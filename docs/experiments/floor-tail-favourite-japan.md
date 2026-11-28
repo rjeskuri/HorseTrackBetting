@@ -565,3 +565,30 @@ Filed under epic #72 as `status:proposed`:
 - The votes read's memory: smaller row groups in `pool_votes` (or a race-scoped layout) would bring the scan filter's
   peak back near the old batch loop's without letting a holdout row reach Python. Not filed yet.
 - This frozen family re-run as more days are logged, so its board-at-t rows rest on more than two meetings.
+
+## L7's skipped and kept favourites on the leaderboard (#466)
+
+L7 is paired against all races, and a race the rule skips returns its stake (`stake_back`, owner), so an L7 rule
+ranks above its comparator largely because skipped races count as stake back. #466 adds the bets themselves, per yen
+actually staked, beside the paired rows. No figure is stated here: it is a change of what a record holds and how the
+leaderboard reads it, not a new run.
+
+- **New metrics.** Each scored L7 comparison (handicap, the flattest entropy quintile, each box pool; final price and
+  at t) records, in its pooled fold, `skipped_mean_return` and `kept_mean_return`: the comparator's favourite ticket
+  or tickets over the races the rule skips and over those it keeps, at what the ticket returns (a skipped race is not
+  1.0), with n its races and the same meeting-clustered one-sided bounds and seed as the other means. Alongside them
+  `skipped_meetings` and `kept_meetings` (the segment's meetings, as the value). A segment with no race records no
+  mean and 0 meetings. The walk-forward twin carries the same four from its test-window races alone. L2, L3, the
+  Plus-10 check and failed variants carry none. The spec is untouched: the family stays `v5`, and a re-run re-freezes
+  it as a no-op.
+- **New rows.** One adapter in `countries/japan/research/leaderboard_backfill.py` reads every
+  `japan-family-l-floor-tail-favourite*` family: per variant the paired row (`<family>/<variant>`) and its
+  comparator (`/comparator`), and for L7 the `/skipped` row (kind comparator, segment `l7_skipped`) and the `/kept`
+  row (kind rule, segment `l7_kept`), each with n in races, its meetings and the 95% one-sided bounds. The
+  walk-forward twins get their own rows under their variant names.
+- **Existing records.** The v5 records already in the registry predate the four metrics, so their `/skipped` and
+  `/kept` rows are on the leaderboard as unmeasured rows whose note says so, until the study is re-run with this
+  change (not done here; it needs the licensed data and the registry's append). Their paired rows are unchanged.
+- **How to read them.** The `/skipped` row is the return of the bets the rule declines to place; the `/kept` row of the
+  bets it places. A rule that helps shows a `/skipped` row below its `/kept` row and below the payout rate of its pool;
+  the paired row above its comparator says nothing of that by itself.
