@@ -3603,7 +3603,14 @@ def check_segments(record: dict, expected, settings: dict, clusters_of) -> None:
         assert mean is not None, (record["variant"], side)
         series = pd.Series(returns, dtype=float)
         clusters = pd.Series({r: clusters_of(r) for r in returns})
-        interval = paired_bootstrap(series, clusters, **settings)
+        # the frozen block also names cluster_unit and sided, which the bootstrap does not take
+        interval = paired_bootstrap(
+            series,
+            clusters,
+            n_boot=settings["n_boot"],
+            level=settings["level"],
+            seed=settings["seed"],
+        )
         assert mean["n"] == len(returns), (record["variant"], side)
         assert math.isclose(mean["value"], series.mean(), rel_tol=1e-9, abs_tol=1e-12)
         assert math.isclose(mean["lo"], interval.lo, rel_tol=1e-9, abs_tol=1e-12), side
