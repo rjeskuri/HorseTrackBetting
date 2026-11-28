@@ -30,6 +30,7 @@ from horsetrack.countries.japan.jravan.horse_runs import (
     horse_runs_command as jravan_horse_runs_command,
 )
 from horsetrack.countries.japan.jravan.masters import masters_command as jravan_masters_command
+from horsetrack.countries.japan.jravan.mining import mining_command as jravan_mining_command
 from horsetrack.countries.japan.jravan.odds import final_odds_command as jravan_final_odds_command
 from horsetrack.countries.japan.jravan.races import races_command as jravan_races_command
 from horsetrack.countries.japan.jravan.reconcile import (
@@ -68,6 +69,7 @@ from horsetrack.countries.japan.studies.debut_members import debut_members_comma
 from horsetrack.countries.japan.studies.late_path_study import late_path_study_command
 from horsetrack.countries.japan.studies.lineage import lineage_study_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
+from horsetrack.countries.japan.studies.selection_run import selection_run_command
 
 app = typer.Typer(no_args_is_help=True)
 japan = typer.Typer(no_args_is_help=True, help="Japan commands.")
@@ -93,6 +95,7 @@ japan.command("nowcast-study")(nowcast_study_command)
 japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
 japan.command("ability-study")(ability_study_command)
+japan.command("selection-run")(selection_run_command)
 japan.command("competition-study")(competition_study_command)
 japan.command("debut-members")(debut_members_command)
 japan.command("interaction-study")(interactions.interaction_study_command)
@@ -118,6 +121,7 @@ jravan.command("dump")(jravan_dump_command)
 jravan.command("final-odds")(jravan_final_odds_command)
 jravan.command("horse-runs")(jravan_horse_runs_command)
 jravan.command("masters")(jravan_masters_command)
+jravan.command("mining")(jravan_mining_command)
 jravan.command("races")(jravan_races_command)
 jravan.command("reconcile")(jravan_reconcile_command)
 jravan.command("runners")(jravan_runners_command)
