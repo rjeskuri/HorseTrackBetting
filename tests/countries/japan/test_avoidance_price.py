@@ -3525,3 +3525,219 @@ def test_the_votes_build_keeps_one_identity_when_the_file_comes_back(study, tmp_
         assert (key, identity) == readable[name][:2], (name, rf[name]["data_builds"])
         assert refresh and refresh != readable[name][2], (name, refresh)
         assert FAILURE_WORDS[first_state].search(refresh), (name, refresh)
+
+
+# ---------------------------------------------------------------------------------------------
+# Ticket #466: L7's skipped and kept favourites, per yen staked, in each L7 record
+# ---------------------------------------------------------------------------------------------
+# Each scored L7 comparison also records the comparator's favourite ticket(s) split by the rule's
+# skip, as the metrics skipped_mean_return and kept_mean_return (return per yen staked over that
+# segment's races, n = its races, meeting-clustered one-sided bounds as the other means) and
+# skipped_meetings and kept_meetings (the segment's meetings, as the value), in the record's pooled
+# fold ('development', or 'walk_forward:test_windows' for the walk-forward twin). A segment with no
+# race records no mean and 0 meetings. L2 and L3 records and the frozen spec are unchanged.
+
+SEGMENT_METRICS = ("skipped_mean_return", "kept_mean_return", "skipped_meetings", "kept_meetings")
+
+
+def meeting_of(race_id: str) -> str:
+    return race_id.rsplit(":", 1)[0]
+
+
+def segment_expectation(kind, pool, at_t, race_ids, last_cut=CUTS[-1]):
+    """({race: return per yen} of the races the rule skips, of those it keeps), from the fixture:
+    one unit on the favourite (the shortest price) of the board, at its pool's paid dividend; a
+    handicap is skipped, and the flattest quintile (entropy above the last cut point)."""
+    skipped, kept = {}, {}
+    for race_id in race_ids:
+        race = RACES[race_id]
+        board = race.at_t if at_t else race.final
+        favourite = min(board, key=board.get)
+        paid = {(r["pool"], r["combination"]): r["dividend"] for r in dividend_rows(race)}
+        back = paid.get((pool, str(favourite)), 0.0) / 100
+        skip = (
+            race.weight_type == "handicap"
+            if kind == "handicap"
+            else reference_entropy(board) > last_cut
+        )
+        (skipped if skip else kept)[race_id] = back
+    return skipped, kept
+
+
+def segment_metric(record: dict, name: str) -> dict | None:
+    found = [m for m in pooled(record) if m["metric"] == name]
+    assert len(found) <= 1, (record["variant"], name)
+    return found[0] if found else None
+
+
+def l7_comparisons(outcome: Outcome):
+    return [r for r in outcome.records if r["hypothesis_id"] == "L7" and is_comparison(r)]
+
+
+L7_CASES = [
+    # (scenario, variant, kind, pool, at t)
+    ("A", "L7:handicap:WIN:final_look_ahead", "handicap", "WIN", False),
+    ("A", "L7:handicap:WIN:board_at_t", "handicap", "WIN", True),
+    ("A", "L7:flattest_quintile:PLACE:final_look_ahead", "flat", "PLACE", False),
+    ("A", "L7:flattest_quintile:PLACE:board_at_t", "flat", "PLACE", True),
+    ("F", "L7:flattest_quintile:PLACE:final_look_ahead", "flat", "PLACE", False),
+    ("F", "L7:flattest_quintile:PLACE:board_at_t", "flat", "PLACE", True),
+]
+
+
+def check_segments(record: dict, expected, settings: dict, clusters_of) -> None:
+    """The record's four segment metrics against `expected` = (skipped, kept) returns by race."""
+    from horsetrack.core.eval.bootstrap import paired_bootstrap
+
+    for side, returns in zip(("skipped", "kept"), expected, strict=True):
+        mean = segment_metric(record, f"{side}_mean_return")
+        meetings = segment_metric(record, f"{side}_meetings")
+        assert meetings is not None, (record["variant"], side)
+        assert meetings["value"] == len({clusters_of(r) for r in returns}), (
+            record["variant"],
+            side,
+        )
+        if not returns:
+            assert mean is None, (record["variant"], side)  # no race, no mean
+            continue
+        assert mean is not None, (record["variant"], side)
+        series = pd.Series(returns, dtype=float)
+        clusters = pd.Series({r: clusters_of(r) for r in returns})
+        interval = paired_bootstrap(series, clusters, **settings)
+        assert mean["n"] == len(returns), (record["variant"], side)
+        assert math.isclose(mean["value"], series.mean(), rel_tol=1e-9, abs_tol=1e-12)
+        assert math.isclose(mean["lo"], interval.lo, rel_tol=1e-9, abs_tol=1e-12), side
+        assert math.isclose(mean["hi"], interval.hi, rel_tol=1e-9, abs_tol=1e-12), side
+        assert mean["lo"] <= mean["hi"]
+
+
+@pytest.mark.parametrize(("scenario", "variant", "kind", "pool", "at_t"), L7_CASES)
+def test_an_l7_record_holds_its_skipped_and_kept_favourites_per_yen(
+    study, scenario, variant, kind, pool, at_t
+):
+    """Each segment's figures, worked by hand from the fixture, on the race days of the record
+    (every race at the final price, the logged ones at t): the mean return per yen on the
+    favourite's ticket, its n, meeting-clustered bounds, its meetings. The hand-worked segments
+    first reproduce the record's comparator mean and, with the skipped races at 1.0, its rule mean:
+    the segments are the races of the paired return."""
+    outcome = study(scenario)
+    record = outcome.by_variant()[variant]
+    assert record["status"] == "scored"
+    last_cut = F_CUTS[-1] if scenario == "F" else CUTS[-1]
+    races = LOGGED_IDS if at_t else ALL_IDS
+    skipped, kept = segment_expectation(kind, pool, at_t, races, last_cut)
+
+    rule, comparator, n = paired_means(record)  # holds today: the hand-worked races are the paired
+    assert n == len(skipped) + len(kept)
+    assert math.isclose(comparator, (sum(skipped.values()) + sum(kept.values())) / n, rel_tol=1e-9)
+    assert math.isclose(rule, (len(skipped) + sum(kept.values())) / n, rel_tol=1e-9)
+
+    check_segments(record, (skipped, kept), outcome.spec["bootstrap"], meeting_of)
+
+
+@pytest.mark.parametrize(("name", "fold_races"), [("A", FOLD_RACES), ("K", LATE_FOLD_RACES)])
+@pytest.mark.parametrize(("variant", "kind", "pool", "at_t"), [c[1:] for c in L7_CASES[:4]])
+def test_the_walk_forward_twin_holds_the_segments_of_its_fold_races(
+    study, name, fold_races, variant, kind, pool, at_t
+):
+    """The walk-forward twin's segments are those of the races of the test windows alone, in its
+    pooled fold, under two schemes (the full TEST_FOLDS, and K's late folds)."""
+    outcome = study(name)
+    twin = outcome.by_variant()[f"{variant}:walk_forward"]
+    assert twin["status"] == "scored"
+    races = [r for day in fold_races.values() for r in day if not at_t or RACES[r].at_t]
+    skipped, kept = segment_expectation(kind, pool, at_t, races)
+    rule, comparator, n = paired_means(twin)  # holds today: the hand-worked races are the paired
+    assert n == len(skipped) + len(kept), (name, variant)
+    assert math.isclose(comparator, (sum(skipped.values()) + sum(kept.values())) / n, rel_tol=1e-9)
+    assert math.isclose(rule, (len(skipped) + sum(kept.values())) / n, rel_tol=1e-9)
+    check_segments(twin, (skipped, kept), outcome.spec["bootstrap"], meeting_of)
+
+
+def test_the_segments_make_up_every_l7_comparison(study):
+    """For every scored L7 variant, descriptive and walk-forward, final and at t, in three
+    scenarios (the box pools among them): the two segments partition the paired races (their n add
+    up to the comparator's, the skipped one is the races the rule changed), the per-yen means
+    recombine into the record's own comparator mean, and with a skipped race at 1.0 into its rule
+    mean; meetings are the segment's and bounded by the record's."""
+    seen = Counter()
+    for name in ("A", "F", "K"):
+        for record in l7_comparisons(study(name)):
+            variant = record["variant"]
+            rule, comparator, n = paired_means(record)
+            skipped, kept = (
+                segment_metric(record, f"{s}_mean_return") for s in ("skipped", "kept")
+            )
+            n_skipped = skipped["n"] if skipped else 0
+            n_kept = kept["n"] if kept else 0
+            assert n_skipped + n_kept == n, (name, variant)
+            (changed,) = [m for m in pooled(record) if m["metric"] == "races_changed"]
+            assert n_skipped == changed["value"], (name, variant)
+            total = (skipped["value"] * n_skipped if skipped else 0.0) + (
+                kept["value"] * n_kept if kept else 0.0
+            )
+            assert math.isclose(total / n, comparator, rel_tol=1e-9, abs_tol=1e-12), (name, variant)
+            stake_back = n_skipped + (kept["value"] * n_kept if kept else 0.0)
+            assert math.isclose(stake_back / n, rule, rel_tol=1e-9, abs_tol=1e-12), (name, variant)
+            meetings = {s: segment_metric(record, f"{s}_meetings") for s in ("skipped", "kept")}
+            assert all(m is not None for m in meetings.values()), (name, variant)
+            (all_meetings,) = [m for m in pooled(record) if m["metric"] == "meetings"]
+            top = all_meetings["value"]
+            assert all(0 <= m["value"] <= top for m in meetings.values()), (name, variant)
+            assert sum(m["value"] for m in meetings.values()) >= top, (name, variant)
+            for side, mean in (("skipped", skipped), ("kept", kept)):
+                if mean is None:
+                    assert meetings[side]["value"] == 0, (name, variant, side)
+                else:
+                    assert mean["lo"] is not None and mean["lo"] <= mean["hi"], (variant, side)
+            seen[(name, "walk-forward" if is_walk_forward(record) else "descriptive")] += 1
+    assert all(seen[(n, kind)] for n in ("A", "F", "K") for kind in ("descriptive", "walk-forward"))
+    pools = {r["params"]["pool"] for r in l7_comparisons(study("A"))}
+    assert {"WIN", "PLACE"} <= pools and pools & set(EXOTIC_LEGS)  # handicap, flat and box
+
+
+def test_only_l7_records_hold_the_segment_metrics_and_the_family_stays_frozen(study):
+    """L2 and L3 records, the 100-vs-110 checks and failed records carry no skipped or kept
+    metric, and the segments change no other metric of an L7 record's: the frozen spec names
+    none of them."""
+    a = study("A")
+    for record in a.records:
+        names = {m["metric"] for m in record["metrics"]}
+        if record["hypothesis_id"] == "L7" and is_comparison(record):
+            assert set(SEGMENT_METRICS) <= names, record["variant"]
+        else:
+            assert not names & set(SEGMENT_METRICS), record["variant"]
+    assert not any(name in json.dumps(a.spec) for name in SEGMENT_METRICS)
+    assert avoidance_price.FAMILY_ID == FAMILY_V5  # the same family: v5 is frozen, not v6
+
+
+def test_the_leaderboard_shows_the_studys_own_segment_figures(study, tmp_path):
+    """The two halves together: a registry the study wrote reads, through the leaderboard
+    backfill, into a skipped and a kept row per L7 variant whose figures are the record's, each
+    x100, beside the paired rows."""
+    from horsetrack.countries.japan.research import leaderboard_backfill
+
+    a = study("A")
+    registry = Registry(a.registry_path, holdout_log=tmp_path / "no-holdout.jsonl")
+    rows = {r.option_id: r for r in leaderboard_backfill.legacy_rows(registry)}
+    checked = 0
+    for record in l7_comparisons(a):
+        base = f"{FAMILY_V5}/{record['variant']}"
+        paired, comparator = rows[base], rows[f"{base}/comparator"]
+        assert paired.measured and comparator.measured, base
+        for side in ("skipped", "kept"):
+            row = rows[f"{base}/{side}"]
+            mean = segment_metric(record, f"{side}_mean_return")
+            meetings = segment_metric(record, f"{side}_meetings")
+            assert row.n_meetings == meetings["value"], (base, side)
+            if mean is None:
+                assert not row.measured, (base, side)
+                continue
+            assert row.return_per_100 == pytest.approx(100 * mean["value"]), (base, side)
+            assert (row.ci_lo, row.ci_hi) == (
+                pytest.approx(100 * mean["lo"]),
+                pytest.approx(100 * mean["hi"]),
+            )
+            assert (row.n, row.n_unit, row.pool) == (mean["n"], "races", record["params"]["pool"])
+            checked += 1
+    assert checked >= 2 * len(l7_comparisons(a)) - 2  # (an empty segment aside)
