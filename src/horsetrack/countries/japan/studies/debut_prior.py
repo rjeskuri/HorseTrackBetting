@@ -190,11 +190,11 @@ def latest_export() -> Path:
     stem), under the data dir's features."""
     records = [
         r
-        for r in default_registry(COUNTRY).records(ix.FAMILY_ID)
+        for r in default_registry(COUNTRY).records(ix.V2_FAMILY_ID)
         if r.status == "scored" and ix.ARTIFACTS in r.data_builds
     ]
     if not records:
-        raise FileNotFoundError(f"no scored record of {ix.FAMILY_ID} names an export")
+        raise FileNotFoundError(f"no scored record of {ix.V2_FAMILY_ID} names an export")
     stem = records[-1].data_builds[ix.ARTIFACTS].rsplit("@", 1)[1]
     path = paths.data_dir() / "features" / COUNTRY / f"{stem}.parquet"
     if not path.exists():
@@ -221,7 +221,11 @@ def scored_rows(export: pd.DataFrame, history: pd.DataFrame, log=print) -> pd.Da
     del numbers, dividends
     folds = walk_forward(price["race_date"], scheme=scheme)
     price = price.assign(p_cal=baseline_oof(price, folds))
-    u = {m: export[f"u_{m}"].to_numpy() for m in ix.MEMBERS}
+    u = {m: export[f"u_{m}"].to_numpy() for m in ix.V2_MEMBERS}
+    # `member_frame` joins every member of the current study; #571's all-blocks member is absent
+    # from v2's export, so a constant column stands in: it keeps every race and neither meta here
+    # reads it (each stage-2 meta takes its own member only).
+    u.update({m: np.zeros(len(export)) for m in ix.MEMBERS if m not in u})
     rows, _ = ix.member_frame(price, export, u, _ability.LEVEL1_FROM)
     rfolds = restrict(folds, rows.index.to_numpy(), len(price))
     rows = rows.reset_index(drop=True)

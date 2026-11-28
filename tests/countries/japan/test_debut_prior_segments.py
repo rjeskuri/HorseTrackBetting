@@ -46,14 +46,18 @@ from __future__ import annotations  # noqa: I001
 
 import json
 import math
+from datetime import date
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from horsetrack.core.eval.bootstrap import paired_bootstrap
-from horsetrack.core.eval.registry import Registry
+from horsetrack.core.eval.folds import Fold
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.countries.japan.studies import debut_prior
+from horsetrack.countries.japan.studies import interactions as ix
 from horsetrack.countries.japan.studies.debut_prior import (
     FAMILY_ID,
     TICKET,
@@ -409,3 +413,165 @@ def test_the_spec_is_plain_json_that_freezes_once(tmp_path):
     assert registry.frozen_spec_hash(FAMILY_ID) == first
     other = build_spec({**BOOT, "n_boot": BOOT["n_boot"] + 1})
     assert other != spec  # the bootstrap is part of what is frozen
+
+
+# ---------------------------------------------------------------------------------------------
+# The export is #93's v2 family and v2's shape (the default run after #571's v3 landed)
+# ---------------------------------------------------------------------------------------------
+
+
+def _run(family: str, variant: str, stem: str | None, status: str = "scored") -> RunRecord:
+    builds = {"store": "jra@1"} | ({ix.ARTIFACTS: f"artifacts@{stem}"} if stem else {})
+    return RunRecord(
+        hypothesis_id="E93",
+        family_id=family,
+        variant=variant,
+        ticket=93,
+        git_sha="0" * 40,
+        data_builds=builds,
+        sources=("jra",),
+        fold_scheme="walk_forward:test",
+        components={"model": "models/interactions.py"},
+        params={},
+        metrics=(FoldMetric("development", "delta_ll", 0.01, -0.01, 0.02, 10),),
+        status=status,
+    )
+
+
+def _registry_with(monkeypatch, tmp_path, runs, *stems):
+    data = tmp_path / "data"
+    features = data / "features" / "japan"
+    features.mkdir(parents=True)
+    for stem in stems:
+        (features / f"{stem}.parquet").write_bytes(b"")
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data))
+    registry = Registry(tmp_path / "registry.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    for run in runs:
+        registry.append(run)
+    monkeypatch.setattr(debut_prior, "default_registry", lambda country: registry)
+    return features
+
+
+def test_latest_export_reads_the_v2_family_when_v3_has_no_record(monkeypatch, tmp_path):
+    assert ix.V2_FAMILY_ID != ix.FAMILY_ID  # #571 moved the current family to v3
+    runs = [
+        _run(ix.V2_FAMILY_ID, "older", "v2-first"),
+        _run(ix.V2_FAMILY_ID, "latest", "v2-second"),
+        _run(ix.V2_FAMILY_ID, "failed-last", "v2-failed", status="failed"),
+        _run(ix.V2_FAMILY_ID, "no-export", None),
+    ]
+    features = _registry_with(monkeypatch, tmp_path, runs, "v2-first", "v2-second", "v2-failed")
+    assert debut_prior.latest_export() == features / "v2-second.parquet"
+
+
+def test_latest_export_ignores_a_v3_record_and_the_v3_export(monkeypatch, tmp_path):
+    runs = [
+        _run(ix.V2_FAMILY_ID, "v2", "v2-stem"),
+        _run(ix.FAMILY_ID, "v3", "v3-stem"),  # later, but #573 names #93's v2 export
+    ]
+    features = _registry_with(monkeypatch, tmp_path, runs, "v2-stem", "v3-stem")
+    assert debut_prior.latest_export() == features / "v2-stem.parquet"
+
+
+def test_latest_export_does_not_fall_back_to_a_v3_only_registry(monkeypatch, tmp_path):
+    _registry_with(monkeypatch, tmp_path, [_run(ix.FAMILY_ID, "v3", "v3-stem")], "v3-stem")
+    with pytest.raises(FileNotFoundError):
+        debut_prior.latest_export()
+
+
+N_RACES, FIELD, TRAIN_RACES = 60, 8, 40
+
+
+def _store_world(seed: int):
+    """A synthetic price frame (the store's `store_frame` shape), the level-1 history, and a v2
+    export (the six v2 members' `u_` columns), over N_RACES races of FIELD starters."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for r in range(N_RACES):
+        odds = np.round(rng.uniform(2.0, 30.0, size=FIELD), 1)
+        q = (1.0 / odds) / (1.0 / odds).sum()
+        win = int(rng.choice(FIELD, p=q))
+        for k in range(FIELD):
+            rows.append(
+                {
+                    "race_id": f"jra:v{r:03d}",
+                    "race_date": pd.Timestamp("2020-01-01") + pd.Timedelta(days=r),
+                    "horse_id": f"h:{(r * 3 + k * 5) % 40:02d}",
+                    "win_odds": float(odds[k]),
+                    "won": k == win,
+                    "dead_heat": False,
+                    "meeting_id": f"m:{r // 3:03d}",
+                    "q": float(q[k]),
+                    "race_class": ["DEBUT", "MAIDEN", "C1"][r % 3],
+                }
+            )
+    frame = pd.DataFrame(rows)
+    price = frame.drop(columns="race_class")
+    history = frame[["race_id", "race_date", "horse_id", "race_class"]].assign(
+        race_utc=frame["race_date"].dt.tz_localize("UTC")
+    )
+    export = frame[["race_id", "horse_id"]].copy()
+    for m in ix.V2_MEMBERS:
+        export[f"u_{m}"] = rng.normal(0.0, 1.0, size=len(export))
+    return price, history, export
+
+
+def _patch_the_store(monkeypatch, price):
+    """Replace only the store reads and the date-driven fold cut; the stage-2 metas run for real."""
+    n, cut, mid = len(price), TRAIN_RACES * FIELD, (TRAIN_RACES + 10) * FIELD
+    d = date(2020, 1, 1)
+    folds = [
+        Fold(np.arange(0, cut), np.arange(cut, mid), d, d, d),
+        Fold(np.arange(0, mid), np.arange(mid, n), d, d, d),
+    ]
+    monkeypatch.setattr(debut_prior, "load_country_scheme", lambda country: None)
+    monkeypatch.setattr(debut_prior, "read_development", lambda: (None, None))
+    monkeypatch.setattr(debut_prior, "store_frame", lambda runners, races: (price.copy(), {}))
+    monkeypatch.setattr(debut_prior, "load_source", lambda c, s: SimpleNamespace(unit_stake=100))
+    monkeypatch.setattr(ix, "read_win_dividends", lambda race_ids: (None, None))
+    monkeypatch.setattr(
+        ix,
+        "win_paid",
+        lambda p, nums, divs, stake: (p["win_odds"].to_numpy() * p["won"].to_numpy(), {}),
+    )
+    monkeypatch.setattr(debut_prior, "walk_forward", lambda dates, scheme: folds)
+    monkeypatch.setattr(debut_prior, "baseline_oof", lambda p, f: p["q"])
+    return folds
+
+
+def test_scored_rows_works_on_a_v2_shaped_export(monkeypatch):
+    price, history, export = _store_world(573)
+    assert f"u_{ix.ALL_BLOCKS}" not in export.columns
+    folds = _patch_the_store(monkeypatch, price)
+    out = debut_prior.scored_rows(export, history, log=lambda *_: None)
+
+    # the scored runners are exactly the folds' test rows, every race whole
+    expect = price.iloc[np.concatenate([f.test_idx for f in folds])]
+    assert len(out) == len(expect) == (N_RACES - TRAIN_RACES) * FIELD
+    assert set(out["race_id"]) == set(expect["race_id"])
+    assert out.groupby("race_id").size().eq(FIELD).all()
+    assert out.groupby("race_id")["won"].sum().eq(1).all()
+    assert out["win_odds"].sum() == pytest.approx(expect["win_odds"].sum())
+    assert out["paid"].sum() == pytest.approx((expect["win_odds"] * expect["won"]).sum())
+    for column in ("p_member", "p_base"):
+        assert (out[column] > 0).all()
+        assert out.groupby("race_id")[column].sum().to_numpy() == pytest.approx(1.0)
+    assert not np.allclose(out["p_member"], out["p_base"])
+
+    # each race carries the segment of the whole history: its class, then any debut starter
+    labelled = brute_segment(history, brute_debut(history))
+    want = labelled.groupby(history["race_id"].to_numpy()).first()
+    assert out["segment"].tolist() == out["race_id"].map(want).tolist()
+    assert len(set(out["segment"])) > 1
+
+
+def test_the_member_probability_follows_the_trainer_debut_column_not_the_base(monkeypatch):
+    price, history, export = _store_world(574)
+    _patch_the_store(monkeypatch, price)
+    first = debut_prior.scored_rows(export, history, log=lambda *_: None)
+    shuffled = np.random.default_rng(9).permutation(export["u_trainer_debut"].to_numpy())
+    second = debut_prior.scored_rows(
+        export.assign(u_trainer_debut=shuffled), history, log=lambda *_: None
+    )
+    assert second["p_base"].to_numpy() == pytest.approx(first["p_base"].to_numpy())
+    assert not np.allclose(second["p_member"], first["p_member"])
