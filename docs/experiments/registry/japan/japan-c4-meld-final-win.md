@@ -404,56 +404,56 @@ built on a licensed source shows no values here.
 | E40 | from2015:encompassing:ix_horse_aptitude | scored | in_sample | encompassing_coef | -0.0532393 | [-0.0740236, -0.0324549] | 22959 |
 | E40 | from2015:encompassing:ix_trainer_debut | scored | in_sample | encompassing_coef | -0.0529057 | [-0.0735947, -0.0322166] | 22959 |
 | E40 | from2015:encompassing:ix_transfer_step | scored | in_sample | encompassing_coef | -0.0531583 | [-0.0739187, -0.032398] | 22959 |
-| E40 | from2015:ambiguity | scored | withheld (licensed source) | | | | |
-| E40 | from2015:correlations | scored | withheld (licensed source) | | | | |
-| E41 | from2015:e41:ability:c[0.25] | scored | withheld (licensed source) | | | | |
-| E41 | from2015:e41:ability:c[1] | scored | withheld (licensed source) | | | | |
-| E41 | from2015:e41:ability:c[4] | scored | withheld (licensed source) | | | | |
-| E42 | from2015:e42:gates[debut,handicap] | scored | withheld (licensed source) | | | | |
-| E42 | from2015:e42:gates[debut] | scored | withheld (licensed source) | | | | |
-| E42 | from2015:e42:gates[handicap] | scored | withheld (licensed source) | | | | |
-| E40 | from2015:encompassing:ability | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ability | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_base | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_horse_aptitude | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_horse_x_jockey | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_trainer_debut | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_trainer_x_track | scored | withheld (licensed source) | | | | |
-| E40 | from2015:marginal:ix_transfer_step | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_base | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_horse_aptitude | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_horse_x_jockey | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_trainer_debut | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_trainer_x_track | scored | withheld (licensed source) | | | | |
-| E40 | from2015:meld:all minus ix_transfer_step | scored | withheld (licensed source) | | | | |
-| E40 | from2015:standalone:ability | scored | withheld (licensed source) | | | | |
-| E40 | from2020:ambiguity | scored | withheld (licensed source) | | | | |
-| E40 | from2020:correlations | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:ability:c[0.25] | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:ability:c[1] | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:ability:c[4] | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:rating:c[0.25] | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:rating:c[1] | scored | withheld (licensed source) | | | | |
-| E41 | from2020:e41:rating:c[4] | scored | withheld (licensed source) | | | | |
-| E42 | from2020:e42:gates[debut,handicap] | scored | withheld (licensed source) | | | | |
-| E42 | from2020:e42:gates[debut] | scored | withheld (licensed source) | | | | |
-| E42 | from2020:e42:gates[handicap] | scored | withheld (licensed source) | | | | |
-| E40 | from2020:encompassing:ability | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ability | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_base | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_horse_aptitude | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_horse_x_jockey | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_trainer_debut | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_trainer_x_track | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:ix_transfer_step | scored | withheld (licensed source) | | | | |
-| E40 | from2020:marginal:rating | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_base | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_horse_aptitude | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_horse_x_jockey | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_trainer_debut | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_trainer_x_track | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus ix_transfer_step | scored | withheld (licensed source) | | | | |
-| E40 | from2020:meld:all minus rating | scored | withheld (licensed source) | | | | |
-| E40 | from2020:standalone:ability | scored | withheld (licensed source) | | | | |
+| E40 | from2015:ambiguity | withheld (licensed source) | | | | | |
+| E40 | from2015:correlations | withheld (licensed source) | | | | | |
+| E41 | from2015:e41:ability:c[0.25] | withheld (licensed source) | | | | | |
+| E41 | from2015:e41:ability:c[1] | withheld (licensed source) | | | | | |
+| E41 | from2015:e41:ability:c[4] | withheld (licensed source) | | | | | |
+| E42 | from2015:e42:gates[debut,handicap] | withheld (licensed source) | | | | | |
+| E42 | from2015:e42:gates[debut] | withheld (licensed source) | | | | | |
+| E42 | from2015:e42:gates[handicap] | withheld (licensed source) | | | | | |
+| E40 | from2015:encompassing:ability | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ability | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_base | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_horse_aptitude | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_horse_x_jockey | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_trainer_debut | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_trainer_x_track | withheld (licensed source) | | | | | |
+| E40 | from2015:marginal:ix_transfer_step | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_base | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_horse_aptitude | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_horse_x_jockey | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_trainer_debut | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_trainer_x_track | withheld (licensed source) | | | | | |
+| E40 | from2015:meld:all minus ix_transfer_step | withheld (licensed source) | | | | | |
+| E40 | from2015:standalone:ability | withheld (licensed source) | | | | | |
+| E40 | from2020:ambiguity | withheld (licensed source) | | | | | |
+| E40 | from2020:correlations | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:ability:c[0.25] | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:ability:c[1] | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:ability:c[4] | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:rating:c[0.25] | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:rating:c[1] | withheld (licensed source) | | | | | |
+| E41 | from2020:e41:rating:c[4] | withheld (licensed source) | | | | | |
+| E42 | from2020:e42:gates[debut,handicap] | withheld (licensed source) | | | | | |
+| E42 | from2020:e42:gates[debut] | withheld (licensed source) | | | | | |
+| E42 | from2020:e42:gates[handicap] | withheld (licensed source) | | | | | |
+| E40 | from2020:encompassing:ability | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ability | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_base | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_horse_aptitude | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_horse_x_jockey | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_trainer_debut | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_trainer_x_track | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:ix_transfer_step | withheld (licensed source) | | | | | |
+| E40 | from2020:marginal:rating | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_base | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_horse_aptitude | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_horse_x_jockey | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_trainer_debut | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_trainer_x_track | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus ix_transfer_step | withheld (licensed source) | | | | | |
+| E40 | from2020:meld:all minus rating | withheld (licensed source) | | | | | |
+| E40 | from2020:standalone:ability | withheld (licensed source) | | | | | |
