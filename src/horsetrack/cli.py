@@ -41,6 +41,7 @@ from horsetrack.countries.japan.jravan.timeseries import (
     timeseries_command as jravan_timeseries_command,
 )
 from horsetrack.countries.japan.jravan.votes import votes_command as jravan_votes_command
+from horsetrack.countries.japan.jrdb.fetch import fetch_command as jrdb_fetch_command
 from horsetrack.countries.japan.jrdb.tables import build_command as jrdb_build_command
 from horsetrack.countries.japan.logger.compact import compact
 from horsetrack.countries.japan.logger.compare import compare_logs_command
@@ -67,9 +68,11 @@ from horsetrack.countries.japan.studies.ability import ability_study_command
 from horsetrack.countries.japan.studies.competition import competition_study_command
 from horsetrack.countries.japan.studies.debut_members import debut_members_command
 from horsetrack.countries.japan.studies.debut_prior import debut_prior_command
+from horsetrack.countries.japan.studies.exotic_c5 import exotic_c5_command
 from horsetrack.countries.japan.studies.late_path_study import late_path_study_command
 from horsetrack.countries.japan.studies.lineage import lineage_study_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
+from horsetrack.countries.japan.studies.selection_run import selection_run_command
 
 app = typer.Typer(no_args_is_help=True)
 japan = typer.Typer(no_args_is_help=True, help="Japan commands.")
@@ -95,9 +98,11 @@ japan.command("nowcast-study")(nowcast_study_command)
 japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
 japan.command("ability-study")(ability_study_command)
+japan.command("selection-run")(selection_run_command)
 japan.command("competition-study")(competition_study_command)
 japan.command("debut-members")(debut_members_command)
 japan.command("debut-prior")(debut_prior_command)
+japan.command("exotic-c5")(exotic_c5_command)
 japan.command("interaction-study")(interactions.interaction_study_command)
 japan.command("lineage-study")(lineage_study_command)
 japan.command("coverage")(coverage_command)
@@ -110,6 +115,7 @@ japan.add_typer(bets_app, name="bets")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
+jrdb.command("fetch")(jrdb_fetch_command)
 jravan = typer.Typer(no_args_is_help=True, help="JRA-VAN DataLab (JV-Data) commands.")
 japan.add_typer(jravan, name="jravan")
 jravan.command("bloodlines")(jravan_bloodlines_command)
