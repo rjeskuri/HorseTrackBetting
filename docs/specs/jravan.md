@@ -40,6 +40,7 @@ command run by hand. The same inputs give the same bytes.
 | `timeseries` | `timeseries.py` | `odds_timeseries/<YYYY-MM-DD>.parquet` | the odds log's schema | that of `odds_timeseries` |
 | `masters` | `masters.py` | `horses`, `horse_pedigree`; `jockeys`, `trainers` | store tables; jravan-only | `horses` refused, `horse_pedigree` `static`; `current_value` with `in_view` |
 | `bloodlines` | `bloodlines.py` | `breeding_horses`, `produce`, `lineages` | jravan-only | `static` |
+| `sales` | `sales.py` | `sales` | jravan-only | none yet (the frame's `sale` block is `pending`, #914) |
 | `exclusions` | `exclusions.py` | `exclusions` | jravan-only | `offset` on `race_date`, 00:00 JST (#405) |
 | `mining` | `mining.py` | `mining_predictions` | jravan-only | `column` on `created_utc` (the owner's rule C, #406) |
 | `workouts` | `handicap/workouts_jravan.py` | `workouts` | jravan-only | none: its readers apply the module's own publication rule (#229), and the as-of views refuse it |
@@ -662,6 +663,39 @@ share, rate, wall time and peak memory of it is withheld (D21), in two files und
 listed above; `jravan-spec-figures.md` holds the removed text: the wall time and peak memory, the
 per-type table (records, versions dropped, deletions, rows written), and the sire ids, pedigree
 ids and lineages with their resolution.
+
+## HS: market sale prices (#914)
+
+`horsetrack.countries.japan.jravan.sales` writes `processed/jravan/sales.parquet`, one row per
+sale of a horse at a market (HOSN HS records): a horse sold more than once has a row per sale.
+The table is not in `schemas.TABLES` and has no availability rule yet; the frame's `sale` block
+(docs/specs/frame.md) is `pending` until it has one.
+
+- `build_sales(*, raw=None, out=None) -> BuildReport` reads `<raw>/stored/HOSN/HS/all.jvd` (`raw`
+  the export root, default `raw/jravan`; a missing file is a `FileNotFoundError`) with the layout
+  `spec.record_spec('HS')` from the workbook at run time, keeps one version per sale
+  (`latest_versions` on the layout's key items 血統登録番号, 主催者・市場コード and
+  市場の開催期間(開始日); a sale whose latest record is a deletion has no row) and writes the table
+  sorted by its content (every column, in schema order) through `records.write_parquet`: the same
+  records give the same bytes whatever their order in the file. Exported schema `SALES_SCHEMA`.
+- Values: text is `records.text` (trimmed of half- and full-width spaces, blank null). The price
+  is the integer as printed: the layout gives 取引価格 in yen (単位 円), so it is not scaled, and it
+  is the nominal price; normalising it across years or markets is a modeling-time derivation.
+
+| column | type | from |
+|---|---|---|
+| `horse_id` | string | 血統登録番号 (null when blank or all zeros) |
+| `sale_code` | string | 主催者・市場コード, as printed |
+| `sale_name` | string | 主催者名称 and 市場の名称, trimmed, joined by one space (either alone when the other is blank) |
+| `sale_start`, `sale_end` | date32 | 市場の開催期間(開始日), (終了日), `YYYYMMDD` (null when blank, zeros or not a date) |
+| `age_at_sale` | int64 | 取引時の競走馬の年齢 (0, a foal's sale, stays 0) |
+| `price_yen` | int64 | 取引価格, yen (null when not a number) |
+| `available_utc` | timestamp[us, UTC] | midnight Asia/Tokyo of the day after `sale_end`, as UTC (null without `sale_end`) |
+
+`horsetrack japan jravan sales` runs the build and writes `reports/jravan-sales.json` through
+`write_build_report`, counts only: `records`, `versions_dropped`, `deletions`, `sales` (rows
+written), `horses` (distinct horse ids) and `null_horse_id`, `null_sale_end`, `null_price_yen`,
+`null_age_at_sale`. No figure of the build on the export is in the repository (D21).
 
 ## DM and TM: data-mining predictions (#406)
 
