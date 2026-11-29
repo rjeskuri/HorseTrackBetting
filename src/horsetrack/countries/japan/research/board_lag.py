@@ -27,7 +27,7 @@ import json
 import math
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import numpy as np
 import pandas as pd
@@ -465,8 +465,9 @@ def _report(summary: dict, run_id: str, skipped: list[str], lag_path: Path | Non
 
 def run(requested: list[date] | None = None) -> dict[str, Any]:
     """Refuse unless the family is frozen (before any read); then match the days, write the
-    private report and the lag file, and append one registry record. A run with no matched board
-    (or no lag) is appended as failed and raises NoMatchedBoard after its report is written."""
+    private report and the lag file, and append one registry record. A run left with no day (after
+    the holdout and missing-file filter) or with no matched board is appended as failed and raises
+    NoMatchedBoard after its private report is written."""
     registry = default_registry(COUNTRY)
     _check_frozen(registry)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -476,16 +477,13 @@ def run(requested: list[date] | None = None) -> dict[str, Any]:
     try:
         days, skipped = resolve_days(requested)
         if not days:
-            raise NoMatchedBoard("no development day has both a JRA-VAN and a logged day file")
+            error = "no development day has both a JRA-VAN and a logged day file"
+            _fail(registry, {"days": [], "error": error}, days, builds, notes, skipped, stamp)
         frames = [match_boards(*_read_day(day, builds)) for day in days]
         matches = pd.concat(frames, ignore_index=True)
         if not matches["matched"].astype(bool).any():
             summary = {**_counts(matches), "error": "no board matched a logged capture"}
-            record = _record(days, builds, [], "failed", notes)
-            run_id = _sha256(_canonical(_record_data(record)))
-            report = _write_run_report(summary, run_id, skipped, None, stamp)
-            registry.append(record)
-            raise NoMatchedBoard(f"no board matched a logged capture; report {report}")
+            _fail(registry, summary, days, builds, notes, skipped, stamp)
         summary = lag_summary(matches)
         lag_path = paths.reports_dir() / LAG_FILE
         record = _record(days, builds, _metrics(summary), "scored", notes)
@@ -503,6 +501,23 @@ def run(requested: list[date] | None = None) -> dict[str, Any]:
     if appended != run_id:
         raise RuntimeError(f"the registry gave run {appended}; the files name {run_id}")
     return {**summary, "report": str(report), "lag_file": str(written)}
+
+
+def _fail(
+    registry: Registry,
+    summary: dict,
+    days: list[date],
+    builds: dict,
+    notes: dict,
+    skipped: list[str],
+    stamp: str,
+) -> NoReturn:
+    """Write the private failure report, append the run as failed and raise NoMatchedBoard."""
+    record = _record(days, builds, [], "failed", {**notes, "error": summary["error"]})
+    run_id = _sha256(_canonical(_record_data(record)))
+    report = _write_run_report(summary, run_id, skipped, None, stamp)
+    registry.append(record)
+    raise NoMatchedBoard(f"{summary['error']}; report {report}")
 
 
 def _write_run_report(
