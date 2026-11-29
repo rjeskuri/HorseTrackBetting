@@ -7,10 +7,11 @@ how a block reads its sources.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
-  `where` in the scan), and `count` records a count; both reach the build record of the block
-  being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
-  pedigree, the dividends) by key, column-scoped; `read_file` reads a Parquet file that is not a
-  store table (column-scoped, with filters) and records it as an input the same way.
+  `where` in the scan), `read_undated` a whole table without a race day, and `count` records a
+  count; all reach the build record of the block being built (`frame.build`). `read_static` reads
+  a table with no race_date (a master, a pedigree, the dividends) by key, column-scoped;
+  `read_file` reads a Parquet file that is not a store table (column-scoped, with filters) and
+  records it as an input the same way.
 """
 
 from __future__ import annotations
@@ -139,6 +140,17 @@ def read_year(
         source=source,
         full_era=full_era,
     )
+
+
+def read_undated(table: str, *, columns: Sequence[str], source: str = "jravan") -> pa.Table:
+    """The `columns` of a whole table without a race day (such as jravan `course_notes`, #915),
+    which holds no holdout row to drop; the file becomes an input of the block being built."""
+    if not columns:
+        raise ValueError("columns are required: name the columns to read (no whole-table read)")
+    schema = pq.read_schema(paths.data_dir() / "processed" / source / f"{table}.parquet")
+    if "race_date" in schema.names:
+        raise ValueError(f"{table} has race days: read it through read_year")
+    return pq.read_table(_input(source, table), columns=list(columns))
 
 
 def read_file(
