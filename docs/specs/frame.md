@@ -47,6 +47,56 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The final price block
+
+`blocks/prices.py`, the label block `y_price` (#897), rule `label` (`block_rule('final_odds')`).
+
+- It reads the jravan `final_odds` and `pool_votes` through `spec.read_year` with
+  `touches_price=True, full_era=True` (D10 as amended, #805, so every year from 2003 builds), their
+  WIN and PLACE slots and `__pool__` rows only. It reads the jravan `dividends`, which has no
+  race_date, through `spec.read_static` by the spine's race ids. Rows are taken as the tables keep
+  them, whatever their `data_kubun`.
+- Per runner, matched on its horse_no as the WIN or PLACE combination: `y_final_win_odds`,
+  `y_final_win_fav_rank`, `y_final_place_odds_lo`, `y_final_place_odds_hi`,
+  `y_final_place_fav_rank`, `y_win_votes`, `y_place_votes`, `y_win_dividend`, `y_win_refund`,
+  `y_place_dividend` and `y_place_refund`. A dividend is null on a refund row or without a paid
+  row. A refund flag is true on a refund row, false on a paid row and null without a row. A runner
+  without a horse_no matches nothing.
+- Per race, on each runner row:
+  - `y_pool_yen_<pool>`, for the eight pools, is the pool total in yen. It is final_odds'
+    `__pool__` investment, else pool_votes' `__pool__` votes x 100, else null.
+  - `y_div_<pool>_combinations` (list<string>), `_yen` (list<int64>) and `_refund` (list<bool>)
+    are the race's dividends rows of the pool in table order. Dead heats give several entries, and
+    refund rows are included with a null yen. The lists are null without a row of the pool.
+- `y_has_price` (int8) is 1 when any of the three tables has a WIN or PLACE row of the runner.
+
+## The horse static and pedigree blocks
+
+`blocks/static.py` (#905), the blocks `horse_static` (`horse_*` columns) and `pedigree` (`ped_*`).
+Both are `runners` blocks with the `static` rule: only a `has_<block>` flag, no `*_avail_utc`.
+By the owner's answer 4 (2026-11-30), the static attributes of the `horses` current_value table
+enter the frame and the as-of views are unchanged; the dictionary cites it on the `horses` columns.
+
+- Sources are `processed/jravan/<table>.parquet`, read through `spec.read_static` (column-scoped,
+  only the spine's horses or the pedigree's ancestor ids; the file reaches the build record). The
+  joins are pyarrow index lookups, so the spine's order holds, and the frame carries Arrow-backed
+  columns, so the written dtypes are the declared ones in any pandas. A null or repeated key in a
+  source table is a ValueError.
+- `horse_static` joins `produce` by horse_id: `horse_birth_date` (date32), `horse_sex`,
+  `horse_colour`, `horse_import_type_code`, `horse_import_year` (int64), `horse_breeder_code`,
+  `horse_origin`. `horse_colour`, `horse_origin` and `horse_import_type` come from `horses` for a
+  horse `produce` has no row for (per row: a null `produce.colour` stays null). `has_horse_static`
+  is 1 when `produce` or `horses` has the horse.
+- `pedigree` joins `horse_pedigree` by horse_id: `ped_{sire,dam,dam_sire}_{id,name,name_norm}`;
+  `breeding_horses` details `ped_<who>_{birth_year,origin,colour,import_year,name_en}` and
+  `lineages` `ped_{sire,dam_sire}_{lineage_id,lineage_name}`, both on `breeding_id` = the
+  pedigree row's `*_id` (never `breeding_horses.horse_id`; the dam's lineage is not joined). An
+  unknown or null id leaves its details null. `has_pedigree` is 1 whenever a `horse_pedigree` row
+  exists.
+- Never read: `horses.name`, `horses.is_retired`, `horses.profile_scraped_utc`,
+  `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
+- Counts: `rows_without_horse_static`, `rows_without_pedigree`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -61,10 +111,11 @@ in the repository.
   - A block following a `current_value` rule with `in_view` (the jockey and trainer masters) puts
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
-- A block reads its sources through `spec.read_year`, so the files reach its build record, and
-  records any count with `spec.count(name, n)`. A table without a race day (jravan
-  `course_notes`) is read whole through `spec.read_undated`, which records it the same way and
-  refuses a table that has a `race_date`.
+- A block reads its sources through `spec.read_year` (or `spec.read_static` for a table without a
+  race_date, by key), so the files reach its build record, and records any count with
+  `spec.count(name, n)`. A table without a race day read whole (jravan `course_notes`) goes
+  through `spec.read_undated`, which records it the same way and refuses a table that has a
+  `race_date`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
@@ -73,7 +124,7 @@ in the repository.
   |---|---|
   | `avail` | `<block>_avail_utc` (timestamp[us, UTC]) and `has_<block>` (int8: 1 when the source supplied the runner, else 0) |
   | `static` | `has_<block>` only |
-  | `pending` (no owner rule yet) | both, the avail all null |
+  | `pending` (no owner rule yet) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
   | `label` | `y_has_<block>` |
 
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
@@ -129,6 +180,26 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## The JRDB blocks
+
+`blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
+through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
+(a JRDB row's horse_id is not the spine's). One block per family:
+
+| Block | Columns | Rule and avail |
+|---|---|---|
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa` | the table's `kyi_*`, `cyb_*`, `joa_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
+| `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
+| `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
+
+- The value columns follow the source file's schema at run time (its footer). Without the file a
+  block declares its keys and flags only, so `registry()` loads, and building it raises.
+- `has_` is 1 where the family printed the runner: the row is there and the family's columns
+  (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
+- Every year is built; before JRDB's rows begin (2010) the flags are 0 throughout.
+- A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
+
 ## Adding a block
 
 1. Add one module under `src/horsetrack/countries/japan/frame/blocks/` with a `BLOCKS` tuple. No
@@ -181,9 +252,9 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (via `captures`) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
 | `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
 | `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
-| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb | avail; tyb per the owner's answer; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
-| `horse_static`, `pedigree` | open | jravan (produce, breeding_horses, lineages), horses, horse_pedigree | static | #905 Add the horse static and pedigree block to the frame |
+| `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |
 | `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
