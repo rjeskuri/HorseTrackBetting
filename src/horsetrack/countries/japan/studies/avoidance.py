@@ -48,6 +48,8 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
@@ -93,6 +95,7 @@ BOARD_AT_T = "board at t"
 CARD_ONLY = "card only (no price read)"
 CALENDAR = "takeout calendar (no price read)"
 BOARD_TABLE = "odds_timeseries"
+BOARD_SOURCES = (SOURCE, "jravan")  # the odds logger's days; JRA-VAN's series (#369, D21)
 SYNTHETIC = {"TRIO": "TIERCE", "QUINELLA": "FORECAST"}  # the direct pool -> its ordered synthetic
 NEUTRAL_PAIRS = {"TIERCE": "TRIO", "FORECAST": "QUINELLA"}
 LEGS = {"TRIO": 3, "TIERCE": 3, "QUINELLA": 2, "FORECAST": 2, "BRACKET_QUINELLA": 2}
@@ -702,10 +705,20 @@ def _store_file(name: str) -> Path:
     return paths.processed_dir(SOURCE) / f"{name}.parquet"
 
 
-def logged_boards(race_ids: set[str]) -> tuple[dict[str, list[str]], dict[str, Path]]:
+def _board_source(source: str) -> str:
+    if source not in BOARD_SOURCES:
+        raise ValueError(f"unknown board source {source!r}: one of {list(BOARD_SOURCES)}")
+    return source
+
+
+def logged_boards(
+    race_ids: set[str], source: str = SOURCE
+) -> tuple[dict[str, list[str]], dict[str, Path]]:
     """Per pool, the development races with a logged odds_timeseries board (race ids and pool
-    codes only: no price is read here), and each race's day file. Holdout days are not opened."""
-    folder = paths.processed_dir(SOURCE) / BOARD_TABLE
+    codes only: no price is read here), and each race's day file, from
+    `processed/<source>/odds_timeseries/<day>.parquet` (BOARD_SOURCES). Days before 2014-06-07
+    and holdout days are not opened."""
+    folder = paths.processed_dir(_board_source(source)) / BOARD_TABLE
     logged: dict[str, set[str]] = {}
     files: dict[str, Path] = {}
     for path in sorted(folder.glob("*.parquet")) if folder.is_dir() else []:
@@ -729,11 +742,17 @@ def board_view(
 ) -> Callable[[str], RaceView]:
     """race -> its board at t = post_utc (of its latest capture carrying one) - `minutes`, through
     `view_at`. When no capture carries a post_utc, `post_time(race_id)` gives the post when given
-    (a scheduled post time); with neither the board is empty."""
+    (a scheduled post time); with neither the board is empty. A day file is read once for its
+    races (the last one read is kept) and each race's rows are filtered from it."""
     selection = f"{BOARD_AT_T} (T-{minutes})"
+    day: dict[Path, pa.Table] = {}
 
     def view(race_id: str) -> RaceView:
-        rows = pq.read_table(files[race_id], filters=[("race_id", "==", race_id)])
+        path = files[race_id]
+        if path not in day:
+            day.clear()
+            day[path] = pq.read_table(path)
+        rows = day[path].filter(pc.equal(day[path]["race_id"], race_id))
         posts = rows.select(["snapshot_utc", "post_utc"]).to_pandas().dropna()
         if not posts.empty:
             post = posts.sort_values("snapshot_utc")["post_utc"].iloc[-1].to_pydatetime()
@@ -761,10 +780,16 @@ def read_development(
     pools: Sequence[str] = STUDY_POOLS,
     race_columns: Sequence[str] = RACE_COLUMNS,
     post_time: Callable[[str], datetime | None] | None = None,
+    source: str = SOURCE,
 ) -> StudyData:
     """Column- and date-scoped store reads from 2014-06-07, holdout days dropped, then
     `split_off`'s development rows; dividends of `pools` for those races only. `post_time` is
-    `board_view`'s fallback for a race whose captures carry no post_utc."""
+    `board_view`'s fallback for a race whose captures carry no post_utc. `source` is where the
+    board at t comes from (BOARD_SOURCES): 'jra', the odds logger's days (the default), or
+    'jravan', the JRA-VAN time series (#369, `jravan.timeseries`, withheld under D21): the same
+    schema, snapshot_utc the 発表 minute and fetched_utc null, so under the same availability
+    rule a row is available from its announcement minute (#376). The races, runners and
+    dividends are the jra store's either way: the series' race ids are the store's."""
     frames = {}
     for name, columns in (("races", race_columns), ("runners", RUNNER_COLUMNS)):
         table = read_store_table(
@@ -776,7 +801,7 @@ def read_development(
     scope = ds.field("pool").isin(list(pools)) & ds.field("race_id").isin(run)
     dataset = ds.dataset(_store_file("dividends"), format="parquet")
     dividends = dataset.to_table(columns=DIVIDEND_COLUMNS, filter=scope).to_pandas()
-    logged, files = logged_boards(set(run))
+    logged, files = logged_boards(set(run), source)
     rules = load_availability(COUNTRY)
     view = board_view(files, rules, minutes, post_time=post_time)
     board_files = sorted(set(files.values()))
@@ -792,15 +817,16 @@ def _digest(files: Sequence[Path]) -> str:
     return digest.hexdigest()[:16]
 
 
-def store_builds(board_files: Sequence[Path]) -> dict[str, str]:
-    """Each store file read, as '<path>@<sha256 prefix>'."""
+def store_builds(board_files: Sequence[Path], source: str = SOURCE) -> dict[str, str]:
+    """Each store file read, as '<path>@<sha256 prefix>'; the board's day files under `source`."""
     builds = {
         f"{SOURCE}_{name}": f"processed/{SOURCE}/{name}.parquet@{_digest([_store_file(name)])}"
         for name in ("races", "runners", "dividends")
     }
     if board_files:
-        where = f"processed/{SOURCE}/{BOARD_TABLE} ({len(board_files)} days)"
-        builds[f"{SOURCE}_{BOARD_TABLE}"] = f"{where}@{_digest(board_files)}"
+        board = _board_source(source)
+        where = f"processed/{board}/{BOARD_TABLE} ({len(board_files)} days)"
+        builds[f"{board}_{BOARD_TABLE}"] = f"{where}@{_digest(board_files)}"
     return builds
 
 
