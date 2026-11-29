@@ -311,6 +311,7 @@
   /* ------------------------------------------------------------ best bets (#714) */
 
   var BADGES = 3;  // the race's top three best bets carry a badge
+  var BEST_SHOWN = 15;  // owner 2026-11-29: the best-bets page lists each venue's top 15
   var BEST_RULE = "Badges 1–3 mark this race's top three best bets, the owner's selection rule " +
     "(D19): the leaderboard's rows at the current checkpoint (T-10, T-5, T-2) read on the " +
     "nowcast's predicted final board, with at least 100 bets and 20 meetings, ranked by shrunk " +
@@ -460,7 +461,11 @@
       out += '<p class="muted small">No best bet on this board' +
         (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
     } else {
-      out += '<ol class="best-list">' + bets.map(function (b) {
+      if (bets.length > BEST_SHOWN) {
+        out += '<p class="muted small" data-best-shown>Top ' + BEST_SHOWN + " of " + bets.length +
+          " tickets.</p>";
+      }
+      out += '<ol class="best-list">' + bets.slice(0, BEST_SHOWN).map(function (b) {
         return betHtml(b, feed, raceId, race);
       }).join("") + "</ol>";
     }
@@ -470,11 +475,8 @@
       return u && typeof u === "object";
     }) : [];
     if (unmatched.length) {
-      out += '<details class="small"><summary>Rows without a matcher (' + unmatched.length +
-        ')</summary><ul class="best-dups mono">' + unmatched.map(function (u) {
-          return '<li data-unmatched="' + esc(own(u, "option_id")) + '">' +
-            esc(own(u, "option_id")) + " · " + esc(one(own(u, "shrunk_per_100"))) + "</li>";
-        }).join("") + "</ul></details>";
+      out += '<p class="muted small" data-unmatched-count>' + unmatched.length +
+        " leaderboard rows have no matcher on this board.</p>";
     }
     return out + "</section>";
   }
@@ -667,6 +669,69 @@
     board.toTop();
   }
 
+  /* ------------------------------------------------------------ the best-bets page (/best) */
+
+  var bestPage = { venue: null, all: {} };
+
+  function drawBestPage() {
+    var root = document.getElementById("best-page");
+    if (!root || !state.feed) return;
+    var venues = (Array.isArray(state.feed.venues) ? state.feed.venues : []).map(function (v) {
+      return v && v.venue;
+    }).filter(Boolean);
+    if (!venues.length) {
+      root.innerHTML = '<p class="muted small">No venues yet.</p>';
+      return;
+    }
+    if (venues.indexOf(bestPage.venue) < 0) bestPage.venue = venues[0];
+    var tabs = '<nav class="tabs" aria-label="Venues">' + venues.map(function (v) {
+      var name = typeof board.venueName === "function" ? board.venueName(v) : v;
+      return '<button type="button" class="tab" data-best-pick="' + esc(v) + '" aria-pressed="' +
+        (v === bestPage.venue ? "true" : "false") + '">' + esc(name) + "</button>";
+    }).join("") + "</nav>";
+    var best = bestPage.all[bestPage.venue];
+    root.innerHTML = tabs + (best ? renderBestBets(best, state.feed, state.shadow, { now: Date.now() })
+      : '<p class="muted small">No best bets for this venue yet.</p>');
+  }
+
+  function pollBestPage() {
+    return Promise.all([
+      fetchFeed("feed", "feedTag", "feed"),
+      fetchFeed("shadow-feed", "shadowTag", "shadow"),
+    ]).then(function (codes) {
+      var venues = state.feed && Array.isArray(state.feed.venues) ? state.feed.venues : [];
+      return Promise.all(venues.map(function (v) {
+        var code = v && v.venue;
+        if (!code) return null;
+        return fetch("best-bets?venue=" + encodeURIComponent(code), { cache: "no-store" })
+          .then(function (res) { return res.status === 200 ? res.json() : null; })
+          .then(function (body) { if (body) bestPage.all[code] = body; })
+          .catch(function () { return null; });
+      })).then(function () { return codes; });
+    }).then(function (codes) {
+      drawBestPage();
+      var plain = codes[0];
+      if (plain !== 200 && plain !== 304) {
+        setStatus(plain === 0 ? "no connection" : "feed error " + plain, "stale");
+      } else {
+        setStatus("live", "live");
+      }
+    });
+  }
+
+  function startBestPage() {
+    var root = document.getElementById("best-page");
+    root.addEventListener("click", function (event) {
+      var t = event && event.target && event.target.closest ? event.target.closest("[data-best-pick]") : null;
+      if (!t) return;
+      bestPage.venue = t.getAttribute("data-best-pick");
+      drawBestPage();
+    });
+    (function tick() {
+      pollBestPage().then(function () { setTimeout(tick, POLL_MS); });
+    })();
+  }
+
   function start() {
     var root = document.getElementById("shadow");
     if (root) root.addEventListener("click", onClick);
@@ -682,5 +747,9 @@
       document.getElementById("shadow")) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
     else start();
+  } else if (typeof document !== "undefined" && typeof fetch === "function" &&
+      document.getElementById("best-page")) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startBestPage);
+    else startBestPage();
   }
 })();
