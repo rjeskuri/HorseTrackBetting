@@ -101,7 +101,10 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   `horsetrack japan jrdb build` rewrites it when JRDB UKC is delivered: UKC's rows, plus the
   netkeiba rows for horses UKC lacks, in `jrdb.pedigree.OUTPUT_COLUMNS` (the netkeiba-only
   columns dropped; see `countries/japan/jrdb/tables.py`).
-- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners. Declared
+- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners: the
+  jra store's, and the jravan store's (`processed_dir("jravan")`, #909) for every race the jra
+  store lacks, so the 1999-2009 deliveries match; both read with holdout days dropped, and
+  `reports/jrdb-build.json` counts each table's rows per store and year (`matched_by_store`). Declared
   here: the key columns `race_id, race_date, horse_no, horse_id, race_key, jrdb_horse_id,
   matched_by`. The per-family data columns (`<family>_<column>`, from each family's spec under
   `<data dir>/jrdb/specs`) are written by `horsetrack japan jrdb build`

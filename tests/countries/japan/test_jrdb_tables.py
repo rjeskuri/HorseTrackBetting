@@ -41,6 +41,29 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
   build prints a `horse_pedigree:` line. No UKC delivery (no folder, an empty one, or only .lzh):
   horse_pedigree is neither created nor rewritten, the report has no such entry, and the build
   still completes. A build that stops writes nothing.
+- The jravan store (ticket #909): the JRDB rows also join to the jravan store's races and runners
+  (`paths.processed_dir("jravan") / "races.parquet"`, `"runners.parquet"`: the store schemas,
+  race ids in the jra store's format, `source_race_key` set) for every race the jra store does not
+  hold, so 1999-2009 deliveries match. A race the jra store holds (by its source race key, the
+  join's) is matched to the jra store alone: its race_id, race_date and runners come from the jra
+  store, and jravan's runners of that race (another horse at a number, a number the jra store
+  lacks) change nothing, so the 2010-2026 rows keep their keys and values. No jravan store (no
+  races.parquet there): the jra store alone, exactly as before. The tables gain no column:
+  jravan's `horse_id` is 血統登録番号 in the jra store's ten-digit format, so a jravan-matched
+  row's `horse_id` is `join.horse_id` of its JRDB id (or the jravan runner's, matched by number).
+- Holdout (#909): both store reads drop holdout days (`core.store.tables.read_table(...,
+  development="japan")` or v0's `read_store_table(..., source=...)`): no row of a holdout day of
+  either store reaches the tables, and, with each store written a row group per race day, no
+  byte of a holdout day's row group of either store's races or runners is read (the reads are
+  watched by `test_jravan_day_groups.ByteSpy`, so they go through `pyarrow.memory_map` or
+  `pyarrow.OSFile`). Every test here runs under a stand-in holdout rule (`dg.stand_in`) with no
+  holdout day unless it names its own: DAY2 (2026-11-29) is a holdout day by the committed rule.
+- jrdb-build.json per store and year (#909): each table's entry also has `matched_by_store`,
+  `{"jra": {"<YYYY>": n, ...}, "jravan": {"<YYYY>": n, ...}}`: n is the number of the table's
+  kept (written) rows whose race was matched through that store, keyed by the four-digit year of
+  the row's race_date as a string. Both store keys are always present (an empty mapping when the
+  store matched no row); a year with no row is absent; a row matched to an upcoming card counts
+  under "jra". The counts over both stores sum to `table_rows`.
 
 The families' fields, offsets and lengths below are invented (only the family names and the
 race-key part names come from the ported code); every race, horse and id is invented. Expected rows
@@ -166,8 +189,23 @@ U_HALF = Race("HSN", DAY4, 3, 4, 5, _ids(2021, 800, 3), False)  # its folder has
 CARD_RACES = (U1, U2, U11)
 UPCOMING = (*CARD_RACES, U_HALF)
 
+# #909: races only the jravan store holds (the jra store's netkeiba history starts in 2010), in
+# three years, two in 1999 (birth years 95/96 are 19xx), one with nichi 11 printed as 'b'.
+O99A = Race("KYO", date(1999, 4, 25), 3, 2, 5, _ids(1995, 10, 5), False)
+O99B = Race("TOK", date(1999, 11, 28), 5, 8, 11, _ids(1996, 20, 4), False)
+O05 = Race("HSN", date(2005, 6, 12), 3, 4, 10, _ids(2002, 30, 6), False)  # 6 only by number
+O09 = Race("TOK", date(2009, 10, 18), 4, 11, 9, _ids(2006, 40, 3), False)
+OLD = (O99A, O99B, O05, O09)
+M15 = Race("TOK", date(2015, 5, 31), 2, 12, 11, _ids(2012, 50, 5), True)  # in both stores
+# The holdout test's races: on (stand-in) holdout days, one in both stores, one in jravan's only.
+H15 = Race("KYO", date(2015, 5, 30), 3, 1, 7, _ids(2011, 60, 4), True)
+H04 = Race("HSN", date(2004, 3, 7), 1, 4, 2, _ids(2000, 70, 4), False)
+HELD = frozenset({H15.day, H04.day})
+
 MISMATCH = {("KYI", R2, 3): "99999999", ("SED", R11, 2): "88888888"}  # ids naming another horse
 MISMATCH[("KYI", U2, 3)] = "77777777"
+MISMATCH[("KYI", O05, 2)] = "66666666"  # a jravan-matched race checks the id too
+MISMATCH[("SED", O99B, 2)] = "55555555"
 
 
 def selection(family: str, race: Race) -> list[int]:
@@ -176,9 +214,11 @@ def selection(family: str, race: Race) -> list[int]:
     every = list(range(1, n + 1))
     if family == "KYI":  # R1's last horse only in JOA (its id from there); R11's 4 only by number
         # U11's 6 has its id from JOA; U1's 5 is in neither, so it is matched by number
-        return [h for h in every if (race, h) not in ((R1, 6), (R11, 4), (U11, 6), (U1, 5))]
+        # O05's 6 is in neither either: matched by number to the jravan runner
+        skip = ((R1, 6), (R11, 4), (U11, 6), (U1, 5), (O05, 6))
+        return [h for h in every if (race, h) not in skip]
     if family == "JOA":
-        return [h for h in every if (race, h) not in ((R11, 4), (U1, 5))]
+        return [h for h in every if (race, h) not in ((R11, 4), (U1, 5), (O05, 6))]
     if family == "CYB":
         return [*every, n + 1]  # a horse number the store's race does not have
     if family == "TYB":
@@ -286,21 +326,35 @@ def write_specs(data: Path) -> None:
         (specs / f"{family.lower()}.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
-def write_store_table(name: str, rows: list[dict[str, Any]]) -> None:
-    """A store table with every declared column (None where the test has no value), typed."""
+def write_store_table(
+    name: str, rows: list[dict[str, Any]], source: str = "jra", by_day: bool = False
+) -> None:
+    """A store table with every declared column (None where the test has no value), typed; with
+    ``by_day``, in (race_date, race_id) order, one row group per race day (as the jravan builders
+    write their tables, #502)."""
     spec = schemas.TABLES[name]
     schema = pa.schema([(c, store_tables.ARROW_TYPES[k]) for c, k in spec.columns.items()])
-    columns = {c: [r.get(c) for r in rows] for c in spec.columns}
-    path = paths.processed_dir("jra") / f"{name}.parquet"
+    path = paths.processed_dir(source) / f"{name}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.table(columns, schema=schema), path)
+    if not by_day:
+        columns = {c: [r.get(c) for r in rows] for c in spec.columns}
+        pq.write_table(pa.table(columns, schema=schema), path)
+        return
+    ordered = sorted(rows, key=lambda r: (r["race_date"], r["race_id"], r.get("horse_no") or 0))
+    with pq.ParquetWriter(path, schema) as writer:
+        for day in sorted({r["race_date"] for r in ordered}):
+            mine = [r for r in ordered if r["race_date"] == day]
+            writer.write_table(
+                pa.table({c: [r.get(c) for r in mine] for c in spec.columns}, schema)
+            )
 
 
-def write_store() -> None:
+def store_rows(
+    entries: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The races and runners rows of (race, the horse ids by horse_no) entries."""
     races, runners = [], []
-    for race in RACES:
-        if not race.in_store:
-            continue
+    for race, horses in entries:
         keys = {
             "jurisdiction": "jra",
             "race_id": race.race_id,
@@ -312,10 +366,32 @@ def write_store() -> None:
         races.append({**keys, "status": "run", "source_race_key": race.source_key})
         runners += [
             {**keys, "horse_id": hid, "horse_no": i, "is_scratched": False}
-            for i, hid in enumerate(race.horses, 1)
+            for i, hid in enumerate(horses, 1)
         ]
-    write_store_table("races", races)
-    write_store_table("runners", runners)
+    return races, runners
+
+
+def write_store(races: tuple[Race, ...] = RACES, by_day: bool = False) -> None:
+    """The jra (netkeiba) store: the races marked ``in_store``."""
+    race_rows, runner_rows = store_rows((r, r.horses) for r in races if r.in_store)
+    write_store_table("races", race_rows, by_day=by_day)
+    write_store_table("runners", runner_rows, by_day=by_day)
+
+
+def write_jravan_store(entries: list[tuple[Race, tuple[str, ...]]]) -> None:
+    """The jravan store (#909): each (race, jravan's horse ids by horse_no), a row group per day."""
+    race_rows, runner_rows = store_rows(entries)
+    write_store_table("races", race_rows, source="jravan", by_day=True)
+    write_store_table("runners", runner_rows, source="jravan", by_day=True)
+
+
+def disagreeing(race: Race) -> tuple[str, ...]:
+    """jravan's runners of a race the jra store holds, made to disagree with it: another horse
+    at number 2 (the JRDB rows print the jra store's), and a number n+1 the jra store lacks
+    (CYB prints it, without an id)."""
+    other = f"{race.day.year - 4}10{9000 + race.no:04d}"
+    extra = f"{race.day.year - 3}10{9500 + race.no:04d}"
+    return (race.horses[0], other, *race.horses[2:], extra)
 
 
 def zip_of(path: Path, members: dict[str, bytes]) -> None:
@@ -401,6 +477,13 @@ def no_dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("horsetrack.core.env.repo_root", lambda: root)
 
 
+@pytest.fixture(autouse=True)
+def no_holdout_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stand-in holdout rule with no holdout day (the module docstring); a test that needs
+    holdout days calls `dg.stand_in` again with its own."""
+    dg.stand_in(monkeypatch, frozenset())
+
+
 # ------------------------------------------------------------------------------------------------
 # Expected tables, from the rule in the module docstring
 # ------------------------------------------------------------------------------------------------
@@ -411,10 +494,16 @@ def _horse_id(jid: str) -> str:
 
 
 def expected(
-    table: str, delivered: set[str], races: tuple[Race, ...] = RACES
+    table: str,
+    delivered: set[str],
+    races: tuple[Race, ...] = RACES,
+    jravan: frozenset[Race] = frozenset(),
+    held: frozenset[date] = frozenset(),
 ) -> tuple[list[dict[str, Any]], dict[str, float]]:
     """The table's rows in (race_id, horse_no) order, and its counts for jrdb-build.json. A race is
-    found when it is in history or on a card with its runners."""
+    found when it is in history, on a card with its runners, or (#909) one of ``jravan``, the
+    races only the jravan store holds (its horses ``race.horses``), and its day is not one of
+    ``held``, the holdout days."""
     families = [f for f in TABLE_FAMILIES[table] if f in delivered]
     keys: list[tuple[Race, int]] = []
     for race in races:
@@ -425,7 +514,7 @@ def expected(
         printed = [f for f in families if h in selection(f, race)]
         ids = [jrdb_id(f, race, h) for f in printed]
         jid = next((i for i in ids if i is not None), None)
-        if not (race.in_store or race.card):
+        if not (race.in_store or race.card or race in jravan) or race.day in held:
             continue
         race_matched += 1
         if h > len(race.horses):
@@ -487,10 +576,16 @@ def built(table: str) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def assert_table(table: str, delivered: set[str], races: tuple[Race, ...] = RACES) -> None:
+def assert_table(
+    table: str,
+    delivered: set[str],
+    races: tuple[Race, ...] = RACES,
+    jravan: frozenset[Race] = frozenset(),
+    held: frozenset[date] = frozenset(),
+) -> None:
     """The written table has exactly the expected columns, rows, order and values, and the store
     reader reads its key columns."""
-    want, _ = expected(table, delivered, races)
+    want, _ = expected(table, delivered, races, jravan, held)
     frame = built(table)
     assert set(frame.columns) == table_columns(table)
     got = [{c: _plain(v) for c, v in row.items()} for row in frame.to_dict("records")]
@@ -1017,6 +1112,171 @@ def test_history_wins_over_a_stale_card(tmp_path: Path, monkeypatch) -> None:
     build_ok()
     for table in (PRE, POST):
         assert_table(table, set(ALL_FAMILIES))
+
+
+# ------------------------------------------------------------------------------------------------
+# The jravan store (ticket #909): the 1999-2009 deliveries, the 2010-2026 rows, holdout
+# ------------------------------------------------------------------------------------------------
+
+OVERLAP = (R1, R2, R11, M15)  # in both stores; jravan's runners made to disagree (`disagreeing`)
+
+
+def days_of(races: tuple[Race, ...]) -> tuple[date, ...]:
+    return tuple(sorted({r.day for r in races}))
+
+
+def _years(frame: pd.DataFrame) -> list[int]:
+    return [_plain(d).year for d in frame["race_date"]]
+
+
+def by_store_and_year(rows: list[dict[str, Any]], jravan: tuple[Race, ...]) -> dict:
+    """The report's `matched_by_store` for expected rows: jravan's races under "jravan", every
+    other row (history, cards) under "jra", by the race_date's year."""
+    ids = {r.race_id for r in jravan}
+    want: dict[str, Counter] = {"jra": Counter(), "jravan": Counter()}
+    for row in rows:
+        want["jravan" if row["race_id"] in ids else "jra"][str(row["race_date"].year)] += 1
+    return {store: dict(counts) for store, counts in want.items()}
+
+
+def test_a_race_missing_from_the_jra_store_matches_the_jravan_store(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """1999, 2005 and 2009 deliveries whose races only the jravan store holds (beside them the jra
+    store's 2026 races, which jravan holds too, the same) reach both tables with jravan's race_id,
+    race_date and horse_id: by id where a family prints one (`join.horse_id`: 95... -> 1995...),
+    by number where none does (O05's 6); a mismatched id (O05's 2 in KYI, O99B's 2 in SED) or a
+    number jravan's race lacks (CYB's n+1) is dropped, as for the jra store."""
+    races = (*RACES, *OLD)
+    world(tmp_path, monkeypatch)
+    write_jravan_store([(r, r.horses) for r in races if r.in_store or r in OLD])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    build_ok()
+
+    for table in (PRE, POST):
+        assert_table(table, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+        frame = built(table)
+        assert {1999, 2005, 2009} <= set(_years(frame)), table
+        for race in OLD:
+            mine = frame[frame["race_id"] == race.race_id]
+            assert len(mine) and set(mine["horse_id"]) <= set(race.horses), (table, race.race_id)
+    pre = built(PRE)
+    o05 = pre[pre["race_id"] == O05.race_id].set_index("horse_no")
+    assert o05.loc[6, "matched_by"] == "horse_no" and o05.loc[6, "horse_id"] == O05.horses[5]
+    assert 2 not in o05.index and len(O05.horses) + 1 not in o05.index
+
+
+def test_a_race_in_both_stores_keeps_its_jra_match(tmp_path: Path, monkeypatch) -> None:
+    """The 2010-2026 rows are unchanged (#909). Races in both stores (2015's M15 and the 2026
+    ones), where jravan's runners disagree with the jra store's (another horse at number 2, a
+    number n+1 the jra store lacks), keep the jra store's match: the rows from 2010 on are equal,
+    every column, to a build of the same deliveries with no jravan store, while the 1999-2009
+    races only jravan holds are added beside them (so jravan is read)."""
+    jra_races = (*RACES, M15)
+    races = (*jra_races, *OLD)
+
+    world(tmp_path / "jra-only", monkeypatch)
+    write_store(jra_races)
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    build_ok()
+    before = {table: built(table) for table in (PRE, POST)}
+    for table in (PRE, POST):
+        assert_table(table, set(ALL_FAMILIES), races)  # no jravan store: the jra store alone
+
+    world(tmp_path / "both", monkeypatch)
+    write_store(jra_races)
+    write_jravan_store([(r, disagreeing(r)) for r in OVERLAP] + [(r, r.horses) for r in OLD])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    build_ok()
+    jravan_only_ids = {i for r in OVERLAP for i in disagreeing(r)} - {
+        i for r in OVERLAP for i in r.horses
+    }
+    for table in (PRE, POST):
+        assert_table(table, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+        after = built(table)
+        assert not set(after["horse_id"]) & jravan_only_ids, table
+        for race in OVERLAP:
+            numbers = set(after.loc[after["race_id"] == race.race_id, "horse_no"])
+            assert numbers and len(race.horses) + 1 not in numbers, (table, race.race_id)
+        recent = after[[y >= 2010 for y in _years(after)]].reset_index(drop=True)
+        assert len(recent) == len(before[table]) and len(recent) < len(after), table
+        pd.testing.assert_frame_equal(recent, before[table])
+
+
+def test_the_join_report_counts_matches_per_store_and_year(tmp_path: Path, monkeypatch) -> None:
+    """jrdb-build.json's `matched_by_store` (the shape is in the module docstring): per table,
+    `{"jra": {"<YYYY>": n}, "jravan": {"<YYYY>": n}}`, n the kept rows matched through that store
+    by the year of their race_date. World: two 1999 races, one each of 2005 and 2009 only in
+    jravan; the jra store's 2015 and 2026 races (jravan holds them too, disagreeing: they count
+    under jra); an upcoming card (under jra). The counts sum to table_rows. With no jravan store
+    the "jravan" mapping is present and empty."""
+    jra_races = (*RACES, M15)
+    races = (*jra_races, *OLD)
+    world(tmp_path, monkeypatch)
+    write_store(jra_races)
+    write_jravan_store([(r, disagreeing(r)) for r in OVERLAP] + [(r, r.horses) for r in OLD])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    write_day_files(TABLE_FAMILIES[PRE], days=(DAY3,), races=(U1, U2))
+    write_card([U1, U2])
+    build_ok()
+
+    report = report_json()
+    for table in (PRE, POST):
+        table_races = (*races, U1, U2) if table == PRE else races
+        rows, counts = expected(table, set(ALL_FAMILIES), table_races, jravan=frozenset(OLD))
+        want = by_store_and_year(rows, OLD)
+        assert set(want["jravan"]) == {"1999", "2005", "2009"}, want  # guards the fixture
+        assert set(want["jra"]) == {"2015", "2026"} and want["jravan"]["1999"] > 5, want
+        got = report[table]
+        assert "matched_by_store" in got, f"{table}: no matched_by_store in {sorted(got)}"
+        assert got["matched_by_store"] == want, table
+        total = sum(n for years in want.values() for n in years.values())
+        assert got["table_rows"] == counts["table_rows"] == total, table
+
+    world(tmp_path / "no-jravan", monkeypatch)
+    write_store(jra_races)
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    build_ok()
+    report = report_json()
+    for table in (PRE, POST):
+        rows, _ = expected(table, set(ALL_FAMILIES), races)
+        assert report[table].get("matched_by_store") == {
+            "jra": by_store_and_year(rows, ())["jra"],
+            "jravan": {},
+        }, table
+
+
+def test_a_holdout_day_is_read_from_neither_store(tmp_path: Path, monkeypatch) -> None:
+    """Holdout days (#909): under a stand-in rule holding H15's day (a 2015 race in both stores)
+    and H04's (a 2004 race only jravan holds), their deliveries reach neither table and the other
+    races' rows are as without them; with both stores written a row group per race day, no byte
+    of a row group of those days is read from either store's races or runners."""
+    jra_races = (*RACES, M15, H15)
+    jravan_only = (O99A, O05, H04)
+    races = (*jra_races, *jravan_only)
+    world(tmp_path, monkeypatch)
+    write_store(jra_races, by_day=True)
+    write_jravan_store([(r, r.horses) for r in races if r.in_store or r in jravan_only])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    dg.stand_in(monkeypatch, HELD)
+    spies = {src: dg.ByteSpy(monkeypatch, paths.processed_dir(src)) for src in ("jra", "jravan")}
+    build_ok()
+
+    for table in (PRE, POST):
+        assert_table(table, set(ALL_FAMILIES), races, jravan=frozenset(jravan_only), held=HELD)
+        frame = built(table)
+        assert not {_plain(d) for d in frame["race_date"]} & HELD, table
+        assert not frame["race_id"].isin([H15.race_id, H04.race_id]).any(), table
+    for spy in spies.values():
+        for name in ("races", "runners"):
+            spy.assert_isolated(
+                f"{name}.parquet",
+                held=HELD,
+                start=date.min,
+                end=date.max,
+                columns=("race_id",),
+                result_days=Counter(),
+            )
 
 
 # ------------------------------------------------------------------------------------------------
