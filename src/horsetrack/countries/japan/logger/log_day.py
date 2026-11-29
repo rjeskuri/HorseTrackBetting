@@ -30,9 +30,9 @@ whose venues is named sends nothing. Every health line ends ` source=<key>`, and
 its schedule's `on_block` (NAR: a 15-minute pause, then once on a fresh Fetcher at
 `resume_requests_per_second`; JRA since #387: the back-off ladder, under which no block ends the
 day; see `schedule`). JRA's day runs on a fresh Fetcher at logger.yaml's `venue_rates` rate once
-its venues are known (#387: three venues). An error escaping one source's day stops that
-source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log their
-day and get their health lines and markers.
+its venues are known (#801: 2.5 at every venue count). An error escaping one source's day stops
+that source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log
+their day and get their health lines and markers.
 
 Exit codes: 0 clean, 2 with any ALERT, 1 on error (one `ERROR` line on stderr; a bad option is an
 error too, so 2 always means an alert). A failed source exits 1 even with alerts.
@@ -533,9 +533,15 @@ def _plan(run: _SourceRun) -> list[str]:
             f" in rounds every {_number(last['every_s'])} s from {last['from']}"
         )
     tier2 = config.get("tier2")
+    grained = (tier2 or {}).get("grain") and hot.get("every_s") and hot.get("floor_s")
+    when = (  # #801: tier 2 at tier 1's grain
+        f"every {_number(hot['every_s'])} s from T-{hot['within_min']} to post, every"
+        f" {_number(hot['floor_s'])} s before" if grained
+        else f"at T-{',T-'.join(map(str, tier2['grid_min']))} min" if tier2 else ""
+    )  # fmt: skip
     tier2_line = (
-        [f"tier 2: {','.join(tier2['pools'])} at T-{',T-'.join(map(str, tier2['grid_min']))} min,"
-         " from what tier 1 leaves of each round"] if tier2 else []
+        [f"tier 2: {','.join(tier2['pools'])} {when}, from what tier 1 leaves of each round"]
+        if tier2 else []
     )  # fmt: skip
     cards = config.get("cards")
     placed = (  # #387's grain: no tier-1 capture gives way to the cards
@@ -543,6 +549,12 @@ def _plan(run: _SourceRun) -> list[str]:
         if hot.get("every_s") is not None or hot.get("floor_s") is not None
         else "after the hot races, results and tier 2, before spare full-cycle refreshes"
     )
+    if cards and cards.get("within_s") is not None:  # #801
+        placed = (
+            f"each within {_number(cards['within_s'])} s of its point, from a"
+            f" {_number(100 * float(cards.get('reserve_share') or 0))}% reserve of the round"
+            " ahead of tier 2's refreshes outside the hot window"
+        )
     cards_line = (
         [f"race cards: each race's card at T-{',T-'.join(map(str, cards['grid_min']))} min,"
          f" {placed}"] if cards else []
@@ -667,7 +679,10 @@ def _run(runs: Sequence[_SourceRun], *, markers: bool = False) -> int:
             for venue in summary.venues:
                 rows_by_venue[venue], posts = _logged(day, venue, run.key)
                 post_times.update(posts)
-            lines += health_lines(summary, rows_by_venue, post_times, race_date=day, source=run.key)
+            # #801: every pool logged, tier 1's asked and tier 2's
+            pools = [*run.pools, *((run.config.get("tier2") or {}).get("pools") or [])]
+            lines += health_lines(summary, rows_by_venue, post_times, race_date=day,
+                                  source=run.key, pools=pools)  # fmt: skip
         health = logs / "health.log"
         with open(health, "a", encoding="utf-8") as fh:
             fh.write("".join(line + "\n" for line in lines))
