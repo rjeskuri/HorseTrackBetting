@@ -1746,3 +1746,88 @@ def test_the_real_registry_backfills(tmp_path):
     missing = sorted(families - on_board)
     assert not missing, f"families missing from the board: {missing}"
     render_markdown(rows, title="Japan leaderboard", public=True)
+
+
+# ---------------------------------------------------------------------- #798: v2 predicted final
+
+
+def test_v2_predicted_final_rows_carry_t11_and_t6_selections(reg, tmp_path):
+    """#798: #713's v1 run (T-10, T-5, T-2, fold scheme in-sample:development-days) and its v2
+    re-run (`run_study` with the v2 keywords: T-11, T-6 on per-fold nowcasts, fold scheme
+    walk_forward:quarter:expanding:embargo7, ticket 798) in one registry. Every v2 rule x
+    checkpoint is a row '<v2 family>/<rule>@T-k' with selection predicted_final@T-11 or @T-6, the
+    v2 run's own figures and ticket; every v1 row stays as it was before the v2 run, beside them.
+    The races and fits are synthetic (predicted_final_v2_support.py)."""
+    import predicted_final_v2_support as S
+
+    from horsetrack.countries.japan.research import predicted_final as pf
+
+    lb = backfill()
+    out_dir = tmp_path / "guard-data" / "reports"
+    for family_id in pf.FAMILIES:
+        reg.freeze_family(family_id, pf.family_spec(family_id))
+    pf.run_study(
+        races=[S.make_race(n, boards_at=S.V1_BOARDS_AT) for n in S.SCORED],
+        nowcast=S.v1_nowcast(),
+        registry=reg,
+        out_dir=out_dir,
+        seed=S.SEED,
+        n_boot=S.N_BOOT,
+    )
+    before = {r.option_id: r for r in lb.legacy_rows(reg) if r.family_id in pf.FAMILIES}
+
+    for family_id, spec in pf.family_specs(**S.V2).items():
+        reg.freeze_family(family_id, spec)
+    pf.run_study(
+        races=S.study_races(),
+        nowcast_for=S.fold_nowcasts().nowcast_for,
+        registry=reg,
+        out_dir=out_dir,
+        seed=S.SEED,
+        n_boot=S.N_BOOT,
+        **S.V2,
+    )
+    after = {r.option_id: r for r in lb.legacy_rows(reg)}
+
+    v1_ids = {
+        f"{family}/{rule}@T-{k}": (family, rule, k)
+        for family, rules in pf.FAMILIES.items()
+        for rule in rules
+        for k in S.V1_CHECKPOINTS
+    }
+    v2_ids = {
+        f"{S.v2_family_of(family)}/{rule}@T-{k}": (S.v2_family_of(family), rule, k)
+        for family, rules in pf.FAMILIES.items()
+        for rule in rules
+        for k in S.V2_CHECKPOINTS
+    }
+    assert set(before) == set(v1_ids)
+    v1_after = {o: r for o, r in after.items() if r.family_id in pf.FAMILIES}
+    assert v1_after == before, "a v1 row changed when the v2 run was added"
+    v2_after = {o: r for o, r in after.items() if r.family_id.startswith(S.V2_PREFIX + "-")}
+    assert set(v2_after) == set(v2_ids)
+
+    for option, (family, rule, k) in v2_ids.items():
+        row = v2_after[option]
+        assert row.family_id == family and row.rule == rule, option
+        assert row.selection == f"predicted_final@T-{k}", option
+        assert row.ticket == S.V2_TICKET and row.segment == "all" and row.kind == "rule", option
+        assert row.withheld, "built on JRA-VAN: withheld from the public leaderboard (D21)"
+    for option, (_, _, k) in v1_ids.items():
+        assert v1_after[option].selection == f"predicted_final@T-{k}"
+        assert v1_after[option].ticket == S.V1_TICKET
+
+    # the v2 rows carry the v2 run's figures: the favourite rule bet every scored race
+    right = S.ref_totals(S.FOLD_ASSIGN)
+    fav_family = S.v2_family_of(next(f for f, rules in pf.FAMILIES.items() if S.FAV in rules))
+    for k in S.V2_CHECKPOINTS:
+        row = v2_after[f"{fav_family}/{S.FAV}@T-{k}"]
+        n_bets, _, n_meetings, staked, returned = right[(S.FAV, k)]
+        assert row.return_per_100 == pytest.approx(100.0 * returned / staked, rel=1e-9), k
+        assert row.n == n_bets and row.n_meetings == n_meetings, k
+
+    schemes = {(r.family_id, r.fold_scheme, r.ticket) for r in reg.records()}
+    assert schemes == {
+        *((f, S.V1_FOLD_SCHEME, S.V1_TICKET) for f in pf.FAMILIES),
+        *((S.v2_family_of(f), S.V2_FOLD_SCHEME, S.V2_TICKET) for f in pf.FAMILIES),
+    }

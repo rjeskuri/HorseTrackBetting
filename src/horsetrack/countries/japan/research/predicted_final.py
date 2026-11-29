@@ -20,7 +20,14 @@ out_dir inside the repository is refused before anything is written) and appends
 record per (family, checkpoint) whose metrics carry every rule; `leaderboard_backfill` reads them
 as one leaderboard row per (rule, checkpoint), selection `predicted_final@T-k`. D21: the figures
 are JRA-VAN-derived and stay under the data directory. Reading the store and the logs into
-`RaceInput`s is separate (not in this module).
+`RaceInput`s is separate (`predicted_final_inputs`).
+
+The re-run (#798, owner decision 3b) is `run_study` with the v2 keywords (`V2`): one frozen family
+per v1 family (`family_specs(**V2)`, prefix `japan-713-predicted-final-v2`), the history
+checkpoints T-11 and T-6, and per race the fit of its own walk-forward fold (`nowcast_for`,
+`models.v0.nowcast_folds.FoldNowcasts.nowcast_for` of the variant the spec names) in place of one
+shared nowcast; a race `nowcast_for` has no fit for (KeyError: before 2020-Q1, or a fold without a
+fit) is not scored. The defaults are v1's: its families, spec hash and records are unchanged.
 """
 
 from __future__ import annotations
@@ -28,8 +35,8 @@ from __future__ import annotations
 import itertools
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,6 +47,7 @@ import pandas as pd
 import typer
 
 from horsetrack.core import config, env
+from horsetrack.core.eval.folds import load_country_scheme
 from horsetrack.core.eval.holdout import _git_sha, is_holdout_day
 from horsetrack.core.eval.leaderboard import PREDICTED_FINAL_SELECTIONS
 from horsetrack.core.eval.registry import (
@@ -54,7 +62,7 @@ from horsetrack.core.eval.registry import (
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.betting.formations import TicketSet
 from horsetrack.countries.japan.board.shadow_feed import _low, _projector
-from horsetrack.countries.japan.board.snapshot import RaceBoard
+from horsetrack.countries.japan.board.snapshot import HISTORY_CHECKPOINTS, RaceBoard
 from horsetrack.countries.japan.models.v0.nowcast import NowcastV0, band_of
 from horsetrack.countries.japan.research import exacta_rules, pool_scan, spread_scan
 from horsetrack.countries.japan.studies import cross_pool_run
@@ -67,10 +75,22 @@ CHECKPOINTS = (10, 5, 2)  # minutes before the post: T-10 fill, T-5 narrow, T-2 
 STAKE = spread_scan.STAKE  # yen per ticket
 DEFAULT_SEED, DEFAULT_N_BOOT = 20261129, 1000
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"  # projected when the nowcast has cells (#795)
 PROJECTED_POOLS = (WIN, PLACE, WIDE)
 NOT_PROJECTED = "pool not projected by the v0 nowcast"
 DEVELOPMENT = "development"
 REPORT_BUILD = "report"
+# The re-run on per-fold nowcasts at the history checkpoints (#798); `V2` holds its keywords.
+V2_FAMILY_PREFIX = f"{FAMILY_PREFIX}-v2"
+V2_FOLD_SCHEME = "walk_forward:quarter:expanding:embargo7"
+V2_TICKET = 798
+V2 = {
+    "family_prefix": V2_FAMILY_PREFIX,
+    "checkpoints": HISTORY_CHECKPOINTS,
+    "fold_scheme": V2_FOLD_SCHEME,
+    "ticket": V2_TICKET,
+}
+V2_NOWCAST_VARIANT = "full-era"  # models.v0.nowcast_folds.FULL_ERA: D10 as amended (#804)
 
 
 class FamilyNotFrozen(RuntimeError):
@@ -78,10 +98,12 @@ class FamilyNotFrozen(RuntimeError):
 
 
 def selection_label(checkpoint_min: int) -> str:
-    """The leaderboard selection of a rule read on the projection from the board at T-k."""
+    """The leaderboard selection of a rule read on the projection from the board at T-k: v1's
+    checkpoints and the history checkpoints T-11 and T-6 (#798)."""
     label = f"predicted_final@T-{checkpoint_min}"
-    if checkpoint_min not in CHECKPOINTS or label not in PREDICTED_FINAL_SELECTIONS:
-        raise ValueError(f"no checkpoint T-{checkpoint_min} (have {CHECKPOINTS})")
+    known = (*CHECKPOINTS, *HISTORY_CHECKPOINTS)
+    if checkpoint_min not in known or label not in PREDICTED_FINAL_SELECTIONS:
+        raise ValueError(f"no checkpoint T-{checkpoint_min} (have {known})")
     return label
 
 
@@ -107,7 +129,9 @@ class RaceInput:
 def project_board(board: RaceBoard, *, nowcast: NowcastV0, checkpoint_min: float) -> RaceBoard:
     """The board at post - k projected to the final by the ladder's projector (module docstring):
     WIN, PLACE and Wide low figures, the same keys; the high figures are not projected (None). A
-    price the nowcast cannot project (a cell it lacks) is left off the projection."""
+    price the nowcast cannot project (a cell it lacks) is left off the projection. Quinella and
+    bracket pairs (#795) are projected the same way when the nowcast has cells for their pool, and
+    left as the board had them when it has none."""
     project = _projector(SimpleNamespace(nowcast=nowcast))
     tau = float(checkpoint_min)
 
@@ -118,7 +142,21 @@ def project_board(board: RaceBoard, *, nowcast: NowcastV0, checkpoint_min: float
     win = {h: p for h, o in board.win.items() if (p := one(WIN, o)) is not None}
     place = {h: (p, None) for h, f in board.place.items() if (p := one(PLACE, f)) is not None}
     wide = {k: (p, None) for k, f in board.wide.items() if (p := one(WIDE, f)) is not None}
-    return replace(board, win=win, place=place, wide=wide, final=False)
+    pairs = {}
+    for pool, prices in ((QUINELLA, board.quinella), (BRACKET, board.bracket)):
+        if any(key[0] == pool for key in nowcast.cells):
+            pairs[pool] = {k: p for k, o in prices.items() if (p := one(pool, o)) is not None}
+        else:
+            pairs[pool] = prices
+    return replace(
+        board,
+        win=win,
+        place=place,
+        wide=wide,
+        quinella=pairs[QUINELLA],
+        bracket=pairs[BRACKET],
+        final=False,
+    )
 
 
 def _ranked(board: RaceBoard) -> list[int]:
@@ -452,42 +490,151 @@ def _common_spec() -> dict[str, Any]:
     }
 
 
-def family_spec(family_id: str) -> dict[str, Any]:
-    """The plain-JSON spec `family_id` is frozen with: its rules and the study's rules."""
-    if family_id not in FAMILIES:
-        raise KeyError(f"unknown family {family_id!r} (have {sorted(FAMILIES)})")
-    rules = {
+def _checkpoint_text(checkpoints: Sequence[int]) -> str:
+    names = [f"T-{k}" for k in checkpoints]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
+def _rerun_spec(*, checkpoints: tuple[int, ...], fold_scheme: str, ticket: int) -> dict[str, Any]:
+    """v1's study spec with what a re-run on per-fold nowcasts (#798) changes."""
+    first, later = checkpoints[0], checkpoints[1:]
+    spec = _common_spec()
+    spec.update(
+        {
+            "ticket": ticket,
+            "reruns": f"#{TICKET}'s families and rules as frozen (spec hash {spec_hash()}); their "
+            "in-sample rows stay on record (owner decision 3b, 2026-11-29)",
+            "hypothesis": "some pre-registered rule, read on its walk-forward fold's predicted "
+            f"final board at {_checkpoint_text(checkpoints)}, returns more than its stake at the "
+            "real final dividends; the null, the starting point: none beats the takeout",
+            "checkpoints_min": list(checkpoints),
+            "selection_labels": [selection_label(k) for k in checkpoints],
+            "fold_scheme": fold_scheme,
+            "folds": asdict(load_country_scheme(COUNTRY)),
+            "nowcast": {
+                "variant": V2_NOWCAST_VARIANT,
+                "fits": f"models/japan/v0/folds/{V2_NOWCAST_VARIANT}/manifest.json (#794's "
+                "nowcast-fit --folds): one fit per scored quarterly fold at its embargoed "
+                "train_end, its grid the history ages 11 and 6",
+                "per_race": "each race is projected with the fit of the fold whose test window "
+                "holds its day (FoldNowcasts.nowcast_for); a race in no fitted fold (before "
+                "2020-Q1, or in a fold without a fit) is not scored",
+                "era": "pre-2014 races add training only, through the era term (the owner's "
+                "answer on #798; D10 as amended, #804)",
+            },
+            "projection": "per checkpoint k the board named T-k (RaceBoard) projected to the "
+            "final by board/shadow_feed.py _projector with the race's fold fit (NowcastV0): O -> "
+            "round(max(1.0, exp(ln O + mu(k, b))), 2), b = band_of(O, nowcast.bands), mu the "
+            "cell mean at tau k; WIN, PLACE low and Wide low figures; Win not renormalised; a "
+            "price whose cell the fit lacks leaves the projection",
+            "nowcast_provenance": "each record's params nowcast_fit_ids lists, sorted, the fit id "
+            "of every fold that projected a race; its data_builds nowcast names their sha256",
+            "boards": "a JRA-VAN day file (research/predicted_final_inputs.race_inputs): the board "
+            "named T-k is board.snapshot.history_checkpoint under the lag file "
+            "(reports/jravan-board-lag.json): the latest rows stamped at or before post - k and "
+            "outside post_close_min, available at stamp + lag_s, so no post-close capture is a "
+            "checkpoint board (owner decision 3a); a logged development day missing from the "
+            "JRA-VAN export: live_checkpoint at now = post - k from its compacted day file; the "
+            "final board each combination's latest row (is_final_capture); class, surface and "
+            "meeting from the source's races table, dividends (every pool) from its dividends "
+            "table, brackets from its runners table",
+            "data": "the JRA-VAN day files and the logged development days missing from them, "
+            "from the first fold's test start; is_holdout_day days are never opened and "
+            "LockedHoldout is never opened",
+        }
+    )
+    stability = (
+        f"a pick is (race, combination); the share of the T-{first} picks still picked at "
+        f"{' and at '.join(f'T-{k}' for k in later)}, each apart; none when T-{first} picked "
+        "nothing"
+    )
+    spec["metrics"] = {**spec["metrics"], "pick_stability": stability}
+    return spec
+
+
+def _rules_spec(v1_family: str) -> dict[str, dict[str, Any]]:
+    return {
         r: {
             "ticket": RULES[r].ticket,
             "pool": RULES[r].pool,
             "rule": RULES[r].description,
             "unmeasured": RULES[r].unmeasured,
         }
-        for r in FAMILIES[family_id]
+        for r in FAMILIES[v1_family]
     }
-    return {"family_id": family_id, "rules": rules, **_common_spec()}
+
+
+def family_spec(family_id: str) -> dict[str, Any]:
+    """The plain-JSON spec `family_id` is frozen with: its rules and the study's rules."""
+    if family_id not in FAMILIES:
+        raise KeyError(f"unknown family {family_id!r} (have {sorted(FAMILIES)})")
+    return {"family_id": family_id, "rules": _rules_spec(family_id), **_common_spec()}
+
+
+def _version_family(v1_family: str, family_prefix: str) -> str:
+    """`japan-713-predicted-final-<x>` under another prefix: `<family_prefix>-<x>`."""
+    return family_prefix + v1_family.removeprefix(FAMILY_PREFIX)
+
+
+def family_specs(
+    *,
+    family_prefix: str = FAMILY_PREFIX,
+    checkpoints: Sequence[int] = CHECKPOINTS,
+    fold_scheme: str = FOLD_SCHEME,
+    ticket: int = TICKET,
+) -> dict[str, dict[str, Any]]:
+    """The plain-JSON spec of every family of a version, by family id: v1's with the defaults
+    (`family_spec`), else one re-run family per v1 family under `family_prefix`, with the same
+    rules on per-fold nowcasts (#798; `V2` gives its keywords)."""
+    checkpoints = tuple(checkpoints)
+    version = (family_prefix, checkpoints, fold_scheme, ticket)
+    if version == (FAMILY_PREFIX, CHECKPOINTS, FOLD_SCHEME, TICKET):
+        return {family: family_spec(family) for family in FAMILIES}
+    if family_prefix == FAMILY_PREFIX:
+        raise ValueError(f"a re-run takes a family prefix of its own, not v1's {FAMILY_PREFIX!r}")
+    common = _rerun_spec(checkpoints=checkpoints, fold_scheme=fold_scheme, ticket=ticket)
+    out = {}
+    for family in FAMILIES:
+        family_id = _version_family(family, family_prefix)
+        out[family_id] = {
+            "family_id": family_id,
+            "v1_family_id": family,
+            "rules": _rules_spec(family),
+            **common,
+        }
+    return out
 
 
 def spec_hash() -> str:
     return _spec_hash({family: family_spec(family) for family in FAMILIES})
 
 
-def _check_frozen(registry: Registry) -> None:
-    for family_id in FAMILIES:
-        if registry.frozen_spec_hash(family_id) != _spec_hash(family_spec(family_id)):
+def _check_frozen(registry: Registry, specs: Mapping[str, dict[str, Any]]) -> None:
+    for family_id, spec in specs.items():
+        if registry.frozen_spec_hash(family_id) != _spec_hash(spec):
+            flag = "" if family_id in FAMILIES else " --v2"
             raise FamilyNotFrozen(
                 f"{family_id} is not frozen with its spec: run `horsetrack japan predicted-final "
-                "freeze` first; nothing was read"
+                f"freeze{flag}` first; nothing was read"
             )
 
 
 # --------------------------------------------------------------------------- the maths
 
 
-def pick_stability(picks: Mapping[int, set]) -> dict[int, float | None]:
-    """The share of the T-10 picks still picked at T-5 and at T-2; None when T-10 picked none."""
-    base = set(picks.get(10, ()))
-    return {k: len(base & set(picks.get(k, ()))) / len(base) if base else None for k in (5, 2)}
+def _kept(picks: Mapping[int, set], checkpoints: Sequence[int]) -> tuple[int, dict[int, int]]:
+    """How many picks the first checkpoint made, and how many of them each later one kept."""
+    base = set(picks.get(checkpoints[0], ()))
+    return len(base), {k: len(base & set(picks.get(k, ()))) for k in checkpoints[1:]}
+
+
+def pick_stability(
+    picks: Mapping[int, set], checkpoints: Sequence[int] = CHECKPOINTS
+) -> dict[int, float | None]:
+    """The share of the first checkpoint's picks (T-10) still picked at each later one (T-5, T-2);
+    None when the first picked none."""
+    n, kept = _kept(picks, checkpoints)
+    return {k: kept[k] / n if n else None for k in checkpoints[1:]}
 
 
 ACCURACY_COLUMNS = ["checkpoint_min", "pool", "band", "n", "log_error", "log_error_rw"]
@@ -562,7 +709,9 @@ class StudyResult:
     counts: dict[str, int]
 
 
-def _row(rule: Rule, k: int, bets: list[tuple], *, seed: int, n_boot: int, level: float) -> dict:
+def _row(
+    rule: Rule, k: int, bets: list[tuple], *, family_id: str, seed: int, n_boot: int, level: float
+) -> dict:
     by_meeting: dict[str, list[float]] = {}
     for meeting, cost, ret, _ in bets:
         acc = by_meeting.setdefault(meeting, [0.0, 0.0])
@@ -573,7 +722,7 @@ def _row(rule: Rule, k: int, bets: list[tuple], *, seed: int, n_boot: int, level
     note = rule.unmeasured or (None if bets else "no bet on the projected boards")
     return {
         "rule_id": rule.rule_id,
-        "family_id": rule.family_id,
+        "family_id": family_id,
         "ticket": rule.ticket,
         "pool": rule.pool,
         "checkpoint_min": k,
@@ -590,42 +739,71 @@ def _row(rule: Rule, k: int, bets: list[tuple], *, seed: int, n_boot: int, level
     }
 
 
+NO_FOLD = "race: in no fitted fold, not scored"
+
+
 def run_study(
     *,
     races: Iterable[RaceInput],
-    nowcast: NowcastV0,
     registry: Registry,
     out_dir: Path | str,
+    nowcast: NowcastV0 | None = None,
+    nowcast_for: Callable[[date], NowcastV0] | None = None,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
     sources: tuple[str, ...] = SOURCES,
+    checkpoints: Sequence[int] = CHECKPOINTS,
+    family_prefix: str = FAMILY_PREFIX,
+    fold_scheme: str = FOLD_SCHEME,
+    ticket: int = TICKET,
 ) -> StudyResult:
-    """Score every rule at every checkpoint on the development races (module docstring)."""
-    _check_frozen(registry)
+    """Score every rule at every checkpoint on the development races (module docstring): with
+    `nowcast`, one fit for every race (v1); with `nowcast_for`, each race's own fold's fit, a race
+    it raises KeyError for not scored (#798). The families are `family_specs` of the version the
+    other keywords name."""
+    if (nowcast is None) == (nowcast_for is None):
+        raise TypeError("run_study takes one of nowcast (one fit) and nowcast_for (per race)")
+    checkpoints = tuple(checkpoints)
+    specs = family_specs(
+        family_prefix=family_prefix, checkpoints=checkpoints, fold_scheme=fold_scheme, ticket=ticket
+    )
+    _check_frozen(registry, specs)
     out_dir = Path(out_dir)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository; write under the data dir")
+    family_of = {family: _version_family(family, family_prefix) for family in FAMILIES}
     level = _level()
     measured = [rule for rule in RULES.values() if rule.pick is not None]
     bets: dict[tuple[str, int], list[tuple]] = defaultdict(list)
-    picks: dict[tuple[str, int], set] = defaultdict(set)
+    based: Counter = Counter()  # rule -> first-checkpoint picks, summed race by race
+    kept: Counter = Counter()  # (rule, k) -> those still picked at T-k
     examples: list[tuple] = []
     counts: Counter = Counter()
     scored: list[str] = []
+    fits: set[str] = set()
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
             continue
+        model = nowcast
+        if nowcast_for is not None:
+            try:
+                model = nowcast_for(race.race_date)
+            except KeyError:
+                counts[NO_FOLD] += 1
+                continue
         own = race.paid.loc[race.paid["race_id"].to_numpy() == race.race_id]
         paid = spread_scan._paid(own)
         scored.append(race.race_id)
-        for k in CHECKPOINTS:
+        picks: dict[tuple[str, int], set] = defaultdict(set)  # a pick names its race
+        for k in checkpoints:
             board = race.boards.get(k)
             if board is None:
                 counts[f"race: no board at T-{k}"] += 1
                 continue
-            projected = project_board(board, nowcast=nowcast, checkpoint_min=k)
-            examples += _examples(board, projected, race.final, k, nowcast.bands)
+            projected = project_board(board, nowcast=model, checkpoint_min=k)
+            fits.add(model.fit_id or "unidentified")
+            examples += _examples(board, projected, race.final, k, model.bands)
             for rule in measured:
                 tickets = rule.pick(projected, race)
                 if tickets is None or not tickets.combinations or tickets.pool not in paid:
@@ -637,14 +815,29 @@ def run_study(
                 picks[(rule.rule_id, k)].update(
                     (race.race_id, tuple(int(h) for h in c)) for c in tickets.combinations
                 )
+        for rule in measured:  # pick_stability over every race, without holding every pick
+            n, still = _kept(
+                {k: picks.get((rule.rule_id, k), set()) for k in checkpoints}, checkpoints
+            )
+            based[rule.rule_id] += n
+            kept.update({(rule.rule_id, k): m for k, m in still.items()})
     counts["race: scored"] = len(scored)
     rows = [
-        _row(rule, k, bets.get((rule.rule_id, k), []), seed=seed, n_boot=n_boot, level=level)
+        _row(
+            rule,
+            k,
+            bets.get((rule.rule_id, k), []),
+            family_id=family_of[rule.family_id],
+            seed=seed,
+            n_boot=n_boot,
+            level=level,
+        )
         for rule in RULES.values()
-        for k in CHECKPOINTS
+        for k in checkpoints
     ]
     stability = {
-        r: pick_stability({k: picks.get((r, k), set()) for k in CHECKPOINTS}) for r in RULES
+        r: {k: kept[(r, k)] / based[r] if based[r] else None for k in checkpoints[1:]}
+        for r in RULES
     }
     accuracy = accuracy_table(
         pd.DataFrame(
@@ -653,25 +846,51 @@ def run_study(
         )
     )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    digest = spec_hash()
+    digest = _spec_hash(specs)
     fingerprint = _sha256(_canonical(sorted(scored)))[:16]
     report_path = out_dir / f"predicted-final-japan-{digest[:12]}-{stamp}.md"
-    text = _report(rows, stability, accuracy, counts, nowcast, digest, seed, n_boot)
+    if nowcast is not None:
+        fit_ids = [nowcast.fit_id or "unidentified"]
+        nowcast_build = f"nowcast-v0@{fit_ids[0]}"
+        components = {"projector": "board.shadow_feed._projector", "nowcast": "models.v0.NowcastV0"}
+        extra: dict[str, Any] = {}
+    else:
+        fit_ids = sorted(fits)
+        nowcast_build = f"nowcast-v0-folds@{_sha256(_canonical(fit_ids))[:16]}"
+        components = {
+            "projector": "board.shadow_feed._projector",
+            "nowcast": "models.v0.nowcast_folds.FoldNowcasts.nowcast_for",
+        }
+        extra = {"nowcast_fit_ids": fit_ids}
+    version = {"checkpoints": checkpoints, "ticket": ticket, "fold_scheme": fold_scheme}
+    text = _report(rows, stability, accuracy, counts, fit_ids, digest, seed, n_boot, **version)
     write_report(report_path, text, sources=sources)
     builds = {
-        "nowcast": f"nowcast-v0@{nowcast.fit_id or 'unidentified'}",
+        "nowcast": nowcast_build,
         "races": f"race-inputs@{fingerprint}",
         REPORT_BUILD: f"predicted-final-report@{report_path.name}",
     }
     run_ids = {}
     git_sha = _git_sha()
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
-    for family_id in FAMILIES:
-        for k in CHECKPOINTS:
+    for family_id in specs:
+        for k in checkpoints:
             mine = [
                 row for row in rows if row["family_id"] == family_id and row["checkpoint_min"] == k
             ]
-            record = _record(family_id, k, mine, stability, builds, git_sha, sources, level)
+            record = _record(
+                family_id,
+                k,
+                mine,
+                stability,
+                builds,
+                git_sha,
+                sources,
+                level,
+                components=components,
+                extra=extra,
+                **version,
+            )
             run_ids[f"{family_id}@T-{k}"] = registry.append(replace(record, notes=notes))
     return StudyResult(rows, stability, accuracy, report_path, run_ids, dict(counts))
 
@@ -685,7 +904,14 @@ def _record(
     git_sha: str,
     sources: tuple[str, ...],
     level: float,
+    *,
+    checkpoints: tuple[int, ...],
+    ticket: int,
+    fold_scheme: str,
+    components: dict[str, str],
+    extra: Mapping[str, Any],
 ) -> RunRecord:
+    first = checkpoints[0]
     metrics = []
     for row in rows:
         rule_id = row["rule_id"]
@@ -704,11 +930,10 @@ def _record(
                 FoldMetric(DEVELOPMENT, f"n_tickets[{rule_id}]", row["n_tickets"], None, None, n),
                 FoldMetric(DEVELOPMENT, f"staked_yen[{rule_id}]", row["staked_yen"], None, None, n),
             ]
-        share = stability[rule_id].get(k) if k != 10 else None
+        share = stability[rule_id].get(k) if k != first else None
         if share is not None:
-            metrics.append(
-                FoldMetric(DEVELOPMENT, f"stability_from_t10[{rule_id}]", share, None, None, 0)
-            )
+            name = f"stability_from_t{first}[{rule_id}]"
+            metrics.append(FoldMetric(DEVELOPMENT, name, share, None, None, 0))
     rules = {
         row["rule_id"]: {
             "pool": row["pool"],
@@ -721,18 +946,19 @@ def _record(
         hypothesis_id=HYPOTHESIS_ID,
         family_id=family_id,
         variant=selection_label(k),
-        ticket=TICKET,
+        ticket=ticket,
         git_sha=git_sha,
         data_builds=dict(builds),
         sources=tuple(sources),
-        fold_scheme=FOLD_SCHEME,
-        components={"projector": "board.shadow_feed._projector", "nowcast": "models.v0.NowcastV0"},
+        fold_scheme=fold_scheme,
+        components=dict(components),
         params={
             "checkpoint_min": k,
             "selection": selection_label(k),
             "stake_yen": STAKE,
             "ci_level": level,
             "rules": rules,
+            **extra,
         },
         metrics=tuple(metrics),
         status="scored" if any(row["return_per_100"] is not None for row in rows) else "failed",
@@ -746,26 +972,60 @@ def _num(value: float | None, digits: int = 1) -> str:
     return "—" if value is None or not math.isfinite(value) else f"{value:.{digits}f}"
 
 
-def _report(rows, stability, accuracy, counts, nowcast, digest, seed, n_boot) -> str:
+def _report(
+    rows,
+    stability,
+    accuracy,
+    counts,
+    fit_ids,
+    digest,
+    seed,
+    n_boot,
+    *,
+    checkpoints,
+    ticket,
+    fold_scheme,
+) -> str:
     measured = [r for r in rows if r["return_per_100"] is not None]
+    rerun = ticket != TICKET
+    first, later = checkpoints[0], checkpoints[1:]
+    if rerun:
+        title = f"Japan, #{ticket}: #{TICKET} re-run on walk-forward fold nowcasts"
+        fits = f"fold scheme `{fold_scheme}`; {len(fit_ids)} fold nowcast fits (ids on the records)"
+        board = "its walk-forward fold's predicted final board"
+        scope = [
+            f"Each race is projected with its own fold's fit of the {V2_NOWCAST_VARIANT} nowcast. "
+            "Only races in a fitted fold's test window (2020-Q1 on) are scored, so there are "
+            f"fewer than in #{TICKET}'s in-sample run, whose rows stay on record beside these. The "
+            "checkpoint boards are the JRA-VAN history boards at stamp + lag, none post-close.",
+            "",
+        ]
+        alternatives = [
+            f"One shared nowcast (#{TICKET}'s): it was fitted on the days it scored. The reform "
+            f"variant: the frozen spec names {V2_NOWCAST_VARIANT} (D10 as amended, #804).",
+            "",
+        ]
+    else:
+        title, fits = f"Japan, #{TICKET}", f"nowcast fit `{fit_ids[0]}`"
+        board, scope, alternatives = "the nowcast's predicted final board", [], []
     lines = [
-        "# Predicted-final re-measure of the rule families (Japan, #713)",
+        f"# Predicted-final re-measure of the rule families ({title})",
         "",
         "Private: built on JRA-VAN (D21). Never commit this file.",
         "",
-        f"- spec hash `{digest}`; nowcast fit `{nowcast.fit_id or 'unidentified'}`; seed {seed}, "
-        f"{n_boot} bootstrap replicates",
+        f"- spec hash `{digest}`; {fits}; seed {seed}, {n_boot} bootstrap replicates",
         *(f"- {name}: {value}" for name, value in sorted(counts.items())),
         "",
         "## Hypothesis",
         "",
-        "Some pre-registered rule, read on the nowcast's predicted final board at T-10, T-5 or "
-        "T-2, returns more than its stake at the real final dividends. The null (none does) is the "
-        "starting point.",
+        f"Some pre-registered rule, read on {board} at {_checkpoint_text(checkpoints)}, returns "
+        "more than its stake at the real final dividends. The null (none does) is the starting "
+        "point.",
         "",
         "## Variants tried",
         "",
-        f"{len(RULES)} rules x {len(CHECKPOINTS)} checkpoints = {len(rows)} rows, {len(measured)} "
+        *scope,
+        f"{len(RULES)} rules x {len(checkpoints)} checkpoints = {len(rows)} rows, {len(measured)} "
         "with a bet; every row, failures and unmeasured rules included:",
         "",
         "| Rule | Family | T-k | Bets | Tickets | Meetings | Staked | Returned | Per 100 | CI | "
@@ -783,14 +1043,15 @@ def _report(rows, stability, accuracy, counts, nowcast, digest, seed, n_boot) ->
         "",
         "## Pick stability",
         "",
-        "Share of the T-10 picks (race, combination) still picked at T-5 and at T-2.",
+        f"Share of the T-{first} picks (race, combination) still picked at "
+        f"{' and at '.join(f'T-{k}' for k in later)}.",
         "",
-        "| Rule | T-10 to T-5 | T-10 to T-2 |",
-        "| --- | --- | --- |",
+        f"| Rule | {' | '.join(f'T-{first} to T-{k}' for k in later)} |",
+        f"| --- | {' | '.join('---' for _ in later)} |",
         *(
-            f"| `{rule}` | {_num(s[5], 3)} | {_num(s[2], 3)} |"
+            f"| `{rule}` | {' | '.join(_num(s[k], 3) for k in later)} |"
             for rule, s in stability.items()
-            if s[5] is not None
+            if later and s[later[0]] is not None
         ),
         "",
         "## Nowcast accuracy",
@@ -808,6 +1069,7 @@ def _report(rows, stability, accuracy, counts, nowcast, digest, seed, n_boot) ->
         "",
         "## Alternatives rejected and why",
         "",
+        *alternatives,
         "Carrying the T-k exotic boards forward as a predicted final: it is not one, so rules "
         f"that read them are unmeasured ('{NOT_PROJECTED}'). See the frozen spec's left_out.",
         "",
@@ -835,11 +1097,35 @@ predicted_final_app = typer.Typer(
 
 
 @predicted_final_app.command("freeze")
-def freeze_command() -> None:
+def freeze_command(
+    v2: bool = typer.Option(False, "--v2", help="The #798 re-run's families instead of #713's."),
+) -> None:
     """Freeze every family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
-    for family_id in FAMILIES:
-        typer.echo(
-            f"frozen {family_id} {registry.freeze_family(family_id, family_spec(family_id))}"
-        )
-    typer.echo(f"spec_hash={spec_hash()}")
+    specs = family_specs(**V2) if v2 else family_specs()
+    for family_id, spec in specs.items():
+        typer.echo(f"frozen {family_id} {registry.freeze_family(family_id, spec)}")
+    typer.echo(f"spec_hash={_spec_hash(specs)}")
+
+
+@predicted_final_app.command("run")
+def run_command(
+    v2: bool = typer.Option(False, "--v2", help="The #798 re-run (the only run this command has)."),
+) -> None:
+    """Run #798's re-run over the JRA-VAN day files and the logged development days they lack,
+    recording one run per (family, checkpoint) in the japan registry and writing the private
+    report; `freeze --v2` first. #713's in-sample run is on record and is not run again."""
+    from horsetrack.countries.japan.board.snapshot import BoardLagUnknown
+    from horsetrack.countries.japan.research.predicted_final_inputs import run_v2
+
+    if not v2:
+        typer.echo("only the #798 re-run runs here: pass --v2", err=True)
+        raise typer.Exit(2)
+    try:
+        result, inputs = run_v2()
+    except (FamilyNotFrozen, BoardLagUnknown, FileNotFoundError) as exc:
+        typer.echo(f"stopped: {exc}", err=True)
+        raise typer.Exit(1) from None
+    for name, value in sorted({**inputs, **result.counts}.items()):
+        typer.echo(f"{name}: {value}")
+    typer.echo(f"records={len(result.run_ids)} report={result.report_path}")
