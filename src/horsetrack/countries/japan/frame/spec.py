@@ -147,9 +147,7 @@ def read_file(
     """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
     (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
     path = paths.data_dir() / relative
-    collected = _COLLECTED.get()
-    if collected is not None:
-        collected.inputs[Path(relative).as_posix()] = path
+    add_input(path)
     return pq.read_table(path, columns=list(columns), filters=filters)
 
 
@@ -176,7 +174,7 @@ def _input(source: str, table: str) -> Path:
 
 def add_input(path: Path) -> None:
     """Make `path`, a file under the data dir, an input of the block being built (for a file a
-    block reads other than through `read_year` or `read_static`)."""
+    block reads other than through `read_year`, `read_static` or `read_file`)."""
     collected = _COLLECTED.get()
     if collected is not None:
         collected.inputs[path.relative_to(paths.data_dir()).as_posix()] = path
