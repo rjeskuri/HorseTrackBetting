@@ -120,6 +120,28 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
 - Counts: `rows_without_horse_static`, `rows_without_pedigree`.
 
+## The track-condition blocks
+
+`blocks/track.py` (#921), the `runners` blocks `track_first` and `track_last` with the `avail`
+rule of `track_condition` (`available_utc`). Each holds the chosen publication's `<block>_going`,
+`_rail` (strings), `_cushion`, `_moisture_goal`, `_moisture_4c` (double), `<block>_avail_utc` (its
+`available_utc`) and `has_<block>`; every other column is null where `has_` is 0.
+
+- Source: `processed/jra/track_condition.parquet` (#228's backfill, one row per publication of a
+  (venue, race_date, surface)), read through `spec.read_year`. The race's surface is the jravan
+  `races.surface`, its venue the spine's. A publication matches a race when venue, race_date and
+  surface are equal (a null or `jump` surface matches none). A missing file means no
+  publications: `has_` 0 on every row, not an error. A publication with no `available_utc` is
+  dropped and counted (`publications_without_available_utc`).
+- `track_first`: the race date's first publication (smallest `available_utc`) for the race's venue
+  and surface, whenever it came out; one after the race's post time is still carried, with its
+  time, for `mask_at` to null.
+- `track_last`: the latest publication with `available_utc <= post_utc` (a page at the post time
+  counts; a race with no `post_utc` has none).
+- A value the page does not print stays null, never 0: the dirt cushion and rail, a cushion or
+  moisture not yet published. A race before JRA's first publication has `has_` 0.
+- Counts: `rows_without_track_first`, `rows_without_track_last`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -201,6 +223,30 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## The weather blocks
+
+`blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the
+frame.
+
+- Each JRA venue maps to one AMeDAS station (`jma/stations.yaml`, `jma.stations.station_for_venue`),
+  chosen among the stations of `$HORSETRACK_DATA_DIR/processed/jra/weather.parquet`, with the other
+  candidates as `alternates`, and aligned with #89's station map: KYO takes Kyotanabe (0598) and KOK
+  Yahata (0780, 八幡, Kitakyushu, 12.2 km from Kokura; not Yawata in Kyoto).
+- Block `wx_t<k>` takes the station's latest observation with `obs_utc <= post_utc - k minutes` (the
+  boundary counts) and `obs_utc >= post_utc - k minutes - 6 h`: the module constant `TOLERANCE`, 6 h,
+  is the oldest observation a block takes, so a January race still reads December but a race after
+  the table's last hour, or in a station outage, gets none (in the file, ages never exceed 3.9 h).
+  The rows past it are counted (`wx_t<k>_no_observation_in_tolerance`). Its columns are
+  `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg`, `_sunshine_h`,
+  `wx_t<k>_avail_utc` (that row's `available_utc`) and `has_wx_t<k>`.
+- `has_wx_t<k>` is 1 when a row was found, even with null values, and 0 when the station has no row
+  at or before the anchor and within the tolerance, the venue has no station or the race has no post time; every other
+  column is then null.
+- availability.yaml has no weather entry, so the blocks declare `rule='avail'` and take the time
+  from the row. The weather file is read through `spec.read_file`: column-scoped, filtered to the
+  year's stations and to `obs_utc` up to the year's last anchor, and listed among the build
+  record's inputs.
+
 ## The JRDB blocks
 
 `blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
@@ -254,7 +300,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
 | `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |
-| `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
+| `wx_t180`, `wx_t60`, `wx_t0` | runners | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
@@ -269,7 +315,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
 | `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` | open | jra (track_condition, #228) | avail | #921 Add the track-condition block once #228's backfill lands |
+| `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
 | one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
