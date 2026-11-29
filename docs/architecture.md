@@ -416,5 +416,47 @@ flowchart LR
 | --- | --- |
 | ticket, tests, code, review, land, dispatch | the harness tooling outside this repository (`harness-board`, `harness-red`, `harness-pr`, `/harness:work`); templates `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` |
 | commit and push guards | `.githooks/pre-commit`, `.githooks/pre-push`, `.githooks/pre-merge-commit` |
-| CI: verify | `.github/workflows/ci.yml` runs `scripts/verify.sh` on each PR (the required check), on push to main and nightly; the public-tree guard `scripts/check_public_tree.py`; the non-required shadow selection report `scripts/select_tests.py` and the `slow` marker policy (`docs/specs/ci-test-selection.md`) |
+| CI: verify | `.github/workflows/ci.yml` runs lint, the plan, four duration-balanced test shards and the `verify` aggregate (the required check) on each PR, on push to main and nightly (view 5a); `scripts/verify.sh` is the same suite plus lint in one local run; the public-tree guard `scripts/check_public_tree.py`; the non-required shadow selection report `scripts/select_tests.py` and the `slow` marker policy (`docs/specs/ci-test-selection.md`) |
 | deploy guard | `.github/workflows/deploy.yml` runs `scripts/deploy_guard.py` and the smoke check `scripts/smoke.sh` |
+
+### 5a. CI: the shards behind `verify`
+
+The suite runs in four matrix jobs side by side with lint and the plan (#859). Each shard computes
+its own files from the same deterministic plan, so no shard waits for the plan job; only `verify`
+does. `verify` runs `if: always()`, so a failed, cancelled or skipped job turns it red instead of
+skipping it, and it is the one name branch protection and `harness-pr land` require. Pull
+requests, push to main and the nightly run all run these jobs; `select` runs beside them on pull
+requests only, and nothing needs it.
+
+```mermaid
+flowchart LR
+  man[(".test-durations.json")]
+  lint["lint"]
+  plan["plan<br>collect the suite,<br>check the coverage"]
+  s0["shard 0"]
+  s1["shard 1"]
+  s2["shard 2"]
+  s3["shard 3"]
+  ver["verify<br>(required check)"]
+  sel["select<br>(informational)"]
+  man --> plan
+  man --> s0
+  man --> s1
+  man --> s2
+  man --> s3
+  lint --> ver
+  plan -->|"collected total"| ver
+  s0 -->|"JUnit XML"| ver
+  s1 -->|"JUnit XML"| ver
+  s2 -->|"JUnit XML"| ver
+  s3 -->|"JUnit XML"| ver
+```
+
+| Box | Code |
+| --- | --- |
+| .test-durations.json | the repo-root manifest of recorded seconds per test file, written from a JUnit XML by `scripts/durations_manifest.py` |
+| lint | `ruff check .` and `ruff format --check .` |
+| plan | `pytest --collect-only -q`, then `scripts/ci_test_plan.py --check`: every collected file in exactly one shard; the collected count is the job's output |
+| shard 0-3 | `scripts/ci_test_plan.py --shard K` (greedy longest-first on the manifest; a file it lacks weighs the mean recorded cost, at least the median; an empty or unknown shard fails the job), then `pytest -n 4 --dist load` on those files; uploads the JUnit XML and the phase timings as `test-timings-shard-K`, on failure too |
+| verify | `scripts/ci_aggregate.py`: red on any job not succeeded, a missing shard artifact, a failed or errored test, or shard testcases not adding up to the plan's collected total |
+| select | `scripts/select_tests.py`, the shadow selection report (`docs/specs/ci-test-selection.md`) |
