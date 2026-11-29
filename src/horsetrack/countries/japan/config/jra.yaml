@@ -28,6 +28,8 @@ venues:
 
 # Pools. `takeout` = 1 - payout rate, in force since 2014-06-07. Before that date the rate varied per race:
 # estimate it from the overround, never assume today's.
+# D10 as amended 2026-11-29 (#804, docs/problem-statement.md): pre-2014 races enter price reads too, at their own
+# measured race-varying takeout; the code change is a follow-up ticket.
 # Dividends per 100 yen are multiples of 10, with a 110-yen floor ("Plus 10").
 # `takeout_unknown_before_history`: Pool.takeout_on returns None before 2014-06-07.
 # `payout_rule: stake_back_share` on every single-race pool: a winning ticket gets its stake back plus 1/P

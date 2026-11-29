@@ -212,9 +212,43 @@ def _refresh(state: str | None) -> str:
     return f'<div class="refresh_line"><div class="cell time"><strong>{state}</strong></div></div>'
 
 
-def _votes(votes: Sequence[tuple[str, int]]) -> str:
-    rows = "".join(f'<tr><th scope="row">{label}</th><td>{n:,}</td></tr>' for label, n in votes)
-    return f'<div id="votes"><table><tbody>{rows}</tbody></table></div>'
+# The last row of the real 発売票数 table: all pools' tickets together, not a pool (ticket #802).
+VOTES_TOTAL = "総票数合計"
+
+# A votes row (ticket #802): (label, tickets). Tickets print with thousands commas; text prints as
+# is (a cell that is not a number); None prints no `td`. A None label prints no `th`.
+VotesRow = tuple[str | None, int | str | None]
+
+
+def _votes_cell(n: int | str | None) -> str:
+    if n is None:
+        return ""
+    return f"<td>{n:,}</td>" if isinstance(n, int) else f"<td>{n}</td>"
+
+
+def _votes(votes: Sequence[VotesRow], *, grand_total: bool = True) -> str:
+    """The 発売票数 block in the real odds pages' layout (ticket #802): `div#votes`, a captioned
+    table, one row per pool printed (`th` label, `td` tickets), then the 総票数合計 row, the sum of
+    the tickets given, unless `votes` has that row or `grand_total` is off. Nothing at all when
+    `votes` is empty: before the close the real pages print no block. Structure only, every value
+    invented."""
+    if not votes:
+        return ""
+    rows = list(votes)
+    if grand_total and all(label != VOTES_TOTAL for label, _ in rows):
+        rows.append((VOTES_TOTAL, sum(n for _, n in rows if isinstance(n, int))))
+    body = "".join(
+        "<tr>"
+        + (f'<th scope="row">{label}</th>' if label is not None else "")
+        + f"{_votes_cell(n)}</tr>"
+        for label, n in rows
+    )
+    caption = (
+        '<caption class="simple title-s"><div class="inner"><div class="main">発売票数</div>'
+        "</div></caption>"
+    )
+    table = f'<table class="basic narrow auto">{caption}<tbody>{body}</tbody></table>'
+    return f'<div class="mt20" id="votes">{table}</div>'
 
 
 def win_place(
@@ -224,7 +258,7 @@ def win_place(
     runners: Mapping[int, tuple[Cell, Cell]],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """単勝・複勝 page: `runners[n] = (win cell, place cell)`; a place cell is (min, max), a win
     cell a number; either may be text (取消, 除外, or anything not a number)."""
@@ -246,7 +280,7 @@ def pairs(
     odds: Mapping[tuple[int, int], Cell],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """馬連 or ワイド page: one table per first horse (its `caption`), one row per second horse
     (`th`) with the price `td`. `odds[(first, second)]` is a number (馬連), a (min, max) range
@@ -272,7 +306,7 @@ def legs(
     odds: Mapping[tuple[int, ...], Cell],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """枠連, 馬単, 3連複 or 3連単 page (ticket #130), laid out like the 馬連 page: one table per
     leading combination, its `caption` the leading legs joined by '-' ("3" for a two-leg pool,
@@ -454,7 +488,7 @@ def win5(
         for i, (venue, race_no) in enumerate(races, start=1)
     )
     body = f'<div id="win5_list"><table><tbody>{rows}</tbody></table></div>'
-    votes = _votes([("WIN5", tickets)]) if tickets is not None else ""
+    votes = _votes([("WIN5", tickets)], grand_total=False) if tickets is not None else ""
     carry = ""
     if carryover_yen is not None:
         carry = (
