@@ -7,8 +7,9 @@ all read through `spec.read_year` (`models.v0.store.read_store_table(..., source
 full_era=True)`) over the whole of a race year, so no holdout day's row group is read. The form
 history starts long before the frame's rows, so the block starts in RUNS_FIRST_YEAR and builds a
 year with only form runs too. A runner without a horse_id is dropped and counted
-(`null_horse_id`), one whose race is missing keeps null race attributes (`without_race`), and a
-repeated (horse_id, race_date, race_id) is a ValueError.
+(`null_horse_id`), and so is one whose horse_id is JV-Data's all-zero "unset" code
+(`unset_horse_id`: no horse to carry the run's form). A run whose race is missing keeps null race
+attributes (`without_race`), and a repeated (horse_id, race_date, race_id) is a ValueError.
 
 The race attributes come from the run's own race, the rest from the runner (its own
 `finish_time_s`, not the race's winning time). A JRA run's `win_odds` is read in every era (a
@@ -43,6 +44,7 @@ RUNS = "runs"
 RULE_TABLE = "horse_runs"  # availability.yaml: a past run is known from 00:00 JST of the next day
 RUNS_FIRST_YEAR = 1954  # the first race year of the jravan races
 KEY = ("horse_id", "race_date", "race_id")
+UNSET_HORSE_ID = "^0+$"  # JV-Data's all-zero code: no horse named (an unregistered foreign runner)
 ID_COLUMNS = ("horse_id", "race_id", "race_date", "jurisdiction", "venue", "race_no")
 RACE_COLUMNS = (
     "distance_m", "surface", "course_config", "going", "race_class", "race_class_raw",
@@ -102,6 +104,9 @@ def _runs(year: int, races_table: str, runners_table: str, priced: bool) -> pa.T
         runners = runners.append_column(PRICE, pa.nulls(runners.num_rows, pa.float64()))
     named = runners.filter(pc.is_valid(runners["horse_id"]))
     count("null_horse_id", runners.num_rows - named.num_rows)
+    unset = pc.match_substring_regex(named["horse_id"], UNSET_HORSE_ID)
+    count("unset_horse_id", pc.sum(unset).as_py() or 0)
+    named = named.filter(pc.invert(unset))
     count(f"runs_{runners_table}", named.num_rows)
     if not named.num_rows:
         return SCHEMA.empty_table()

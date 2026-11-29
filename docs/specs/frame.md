@@ -59,8 +59,10 @@ frame's rows stay the JRA runners from FRAME_START. NAR and overseas runs feed f
   start=1954-01-01, full_era=True)`, which is `read_store_table(..., source='jravan')` over the
   whole race year, so no holdout day's row group is read. A year with only form runs is built too.
 - The key is `(horse_id, race_date, race_id)` and the rows are sorted by it. A runner without a
-  horse_id is dropped and counted (`null_horse_id`). A run whose race is missing keeps null race
-  attributes and is counted (`without_race`). A repeated key is a ValueError.
+  horse_id is dropped and counted (`null_horse_id`), and so is one whose horse_id is JV-Data's
+  all-zero "unset" code (`unset_horse_id`: some overseas runners carry no registered horse). A
+  run whose race is missing keeps null race attributes and is counted (`without_race`). A repeated
+  key is a ValueError.
 - Its columns, in the store's types:
   - keys: `horse_id, race_id, race_date, jurisdiction, venue, race_no`;
   - from the run's race: `distance_m, surface, course_config, going, race_class, race_class_raw,
