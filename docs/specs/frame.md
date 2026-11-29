@@ -229,6 +229,30 @@ and the checkpoint blocks (#900).
   and with `before` (an aware datetime) only the rows with `avail_utc <= before`, whether or not
   `avail_utc` is among the columns.
 
+## The weather blocks
+
+`blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the
+frame.
+
+- Each JRA venue maps to one AMeDAS station (`jma/stations.yaml`, `jma.stations.station_for_venue`),
+  chosen among the stations of `$HORSETRACK_DATA_DIR/processed/jra/weather.parquet`, with the other
+  candidates as `alternates`, and aligned with #89's station map: KYO takes Kyotanabe (0598) and KOK
+  Yahata (0780, 八幡, Kitakyushu, 12.2 km from Kokura; not Yawata in Kyoto).
+- Block `wx_t<k>` takes the station's latest observation with `obs_utc <= post_utc - k minutes` (the
+  boundary counts) and `obs_utc >= post_utc - k minutes - 6 h`: the module constant `TOLERANCE`, 6 h,
+  is the oldest observation a block takes, so a January race still reads December but a race after
+  the table's last hour, or in a station outage, gets none (in the file, ages never exceed 3.9 h).
+  The rows past it are counted (`wx_t<k>_no_observation_in_tolerance`). Its columns are
+  `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg`, `_sunshine_h`,
+  `wx_t<k>_avail_utc` (that row's `available_utc`) and `has_wx_t<k>`.
+- `has_wx_t<k>` is 1 when a row was found, even with null values, and 0 when the station has no row
+  at or before the anchor and within the tolerance, the venue has no station or the race has no post time; every other
+  column is then null.
+- availability.yaml has no weather entry, so the blocks declare `rule='avail'` and take the time
+  from the row. The weather file is read through `spec.read_file`: column-scoped, filtered to the
+  year's stations and to `obs_utc` up to the year's last anchor, and listed among the build
+  record's inputs.
+
 ## The JRDB blocks
 
 `blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
@@ -282,7 +306,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
 | `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |
-| `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
+| `wx_t180`, `wx_t60`, `wx_t0` | runners | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |

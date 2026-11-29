@@ -8,7 +8,8 @@ how a block reads its sources.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
   `where` in the scan), `read_static` reads a table with no race_date (a master, a pedigree, the
-  dividends) by key, column-scoped, `add_input` names another file a block reads, and `count`
+  dividends) by key, column-scoped, `read_file` reads a Parquet file that is not a store table
+  (column-scoped, with filters), `add_input` names another file a block reads, and `count`
   records a count; all reach the build record of the block being built (`frame.build`).
 """
 
@@ -138,6 +139,18 @@ def read_year(
         source=source,
         full_era=full_era,
     )
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
 
 
 def read_static(
