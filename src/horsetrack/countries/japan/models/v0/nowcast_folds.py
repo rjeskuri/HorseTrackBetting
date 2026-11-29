@@ -40,11 +40,12 @@ pool the fold did not fit are not scored. The family's spec
 is frozen before any day is read. Writes `models/japan/v0/folds/<variant>/nowcast-<fit_id>.json`
 per fitted fold and `manifest.json` beside them (`max_board_age_s` is not applied: the history
 boards are read at their real ages); one registry record per fold (family
-`japan-v0-nowcast-folds-v1`), a fold with no fit a failed one, a scored one with the D8
-diagnostics on the fold's test-window days against the random walk (log predictive density, its
-gain with a 95% interval clustered by race day, and PIT coverage of the central 50% and 90%
-intervals). An unreadable day file fails the whole run, with one failed record. `current.json` and
-the files beside it are never written.
+`japan-v0-nowcast-folds-v2`, #795's spec with the pair pools; #794's WIN and PLACE family
+`japan-v0-nowcast-folds-v1` stays frozen and is never written again), a fold with no fit a
+failed one, a scored one with the D8 diagnostics on the fold's test-window days against the
+random walk (log predictive density, its gain with a 95% interval clustered by race day, and PIT
+coverage of the central 50% and 90% intervals). An unreadable day file fails the whole run, with
+one failed record. `current.json` and the files beside it are never written.
 """
 
 from __future__ import annotations
@@ -119,7 +120,7 @@ COUNTRY = "japan"
 TICKET = 794
 SOURCE = study.SOURCE  # "jravan"
 HYPOTHESIS_ID = "E19"  # the nowcast hypothesis, as nowcast_store records the one-shot fit
-FAMILY_ID = "japan-v0-nowcast-folds-v1"
+FAMILY_ID = "japan-v0-nowcast-folds-v2"  # #795: the pair pools; v1 (#794) stays frozen as it was
 POOLS = (WIN, PLACE)  # the fold fits' pools, and day_stats' default
 PAIR_POOLS = (QUINELLA, BRACKET)
 DAY_POOLS = (*POOLS, *PAIR_POOLS)  # what day_stats can be asked for (#795: O2 and O1 boards)

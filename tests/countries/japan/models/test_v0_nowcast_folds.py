@@ -48,7 +48,8 @@ Module under test: `horsetrack.countries.japan.models.v0.nowcast_folds` (new), a
   scored fold and a JSON manifest with `variant`, `max_board_age_s_applied` (False) and `folds`:
   entries with `fold`, `train_end` (ISO), `days` (the ISO days the fit read), `fit_id` and, for a
   full-era fold, `era_offsets`: a list of {"pool", "age", "delta"} (a reform fold has none). One
-  registry record per fold, family `japan-v0-nowcast-folds-v1`: the variant name in its
+  registry record per fold, family `japan-v0-nowcast-folds-v2` (#795; v1, #794's WIN and PLACE spec,
+  stays frozen and untouched): the variant name in its
   `variant`, "jravan" in its sources; a scored record's `params["fit_id"]` is its fold's fit and
   its metrics hold the D8 diagnostics against the random walk (log predictive density, PIT
   coverage); a fold whose training days give no pair is a "failed" record. `current.json` and
@@ -103,7 +104,8 @@ from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START
 
 MODULE = "horsetrack.countries.japan.models.v0.nowcast_folds"
 COUNTRY = "japan"
-FAMILY_ID = "japan-v0-nowcast-folds-v1"
+FAMILY_ID = "japan-v0-nowcast-folds-v2"  # #795: the target names the pair pools
+V1_FAMILY_ID = "japan-v0-nowcast-folds-v1"  # #794, WIN and PLACE: frozen on the record
 UTC = timezone.utc
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
 POOL_ROW = "__pool__"
@@ -1448,3 +1450,45 @@ def test_fit_folds_reads_the_pair_pools(folds, data_dir):
         assert_fit_equals(model, win_place, wide)
         offsets = manifest_offsets(entry)
         assert {(p, a) for p in PAIR_POOLS for a in AGES} <= set(offsets), entry["fold"]
+
+
+# #794's WIN and PLACE spec as frozen on the owner's registry (its target, in substance): any spec
+# other than v2's under v1's id would make `freeze_family` refuse.
+V1_SPEC = {
+    "family_id": V1_FAMILY_ID,
+    "ticket": 794,
+    "hypothesis_id": "E19",
+    "purpose": "walk-forward nowcasts at the history boards' real ages for #798 and #799",
+    "target": "y = ln O_final - ln O_age on the low figure, WIN and PLACE",
+    "cells": "(pool, age, band); NowcastV0.fit's shrinkage from sums",
+    "max_board_age_s_applied": False,
+}
+
+
+def test_a_frozen_v1_family_does_not_stop_the_v2_folds_run(folds, data_dir):
+    """The owner's registry holds v1 frozen with #794's WIN and PLACE spec. A full-era run freezes
+    and records the v2 family (the spec `family_spec` gives, naming v2) and leaves v1's frozen
+    spec and records as they were."""
+    write_command_store(data_dir, CMD_FULL_DAYS)
+    write_current_fits(data_dir)
+    registry = default_registry(COUNTRY)
+    v1_hash = registry.freeze_family(V1_FAMILY_ID, V1_SPEC)
+    v1_records = registry.records(V1_FAMILY_ID)
+    bands, prior_n = bands_of_config()
+    assert folds.family_spec(bands=bands, prior_n=prior_n) != V1_SPEC
+
+    result = run_folds("full-era")
+
+    assert result.exit_code == 0, result.output
+    registry = default_registry(COUNTRY)
+    assert registry.frozen_spec_hash(V1_FAMILY_ID) == v1_hash
+    assert registry.frozen_spec(V1_FAMILY_ID) == V1_SPEC
+    assert registry.records(V1_FAMILY_ID) == v1_records
+    v2_spec = registry.frozen_spec(FAMILY_ID)
+    assert v2_spec is not None and v2_spec["family_id"] == FAMILY_ID
+    assert v2_spec == folds.family_spec(bands=bands, prior_n=prior_n)
+    manifest, _ = folds_outputs(data_dir, "full-era")
+    records = registry.records(FAMILY_ID)
+    assert len(records) == len(manifest["folds"]) == len(CMD_TRAIN_ENDS)
+    assert [r.status for r in records] == ["scored"] * len(records)
+    assert {r.params["fit_id"] for r in records} == {e["fit_id"] for e in manifest["folds"]}
