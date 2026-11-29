@@ -555,3 +555,132 @@ def test_no_non_date_column_of_a_holdout_day_is_materialised(tmp_path, monkeypat
         assert table.column_names == columns
         rows = Counter(zip(*(table.column(c).to_pylist() for c in columns), strict=True))
         assert rows == want(columns, end, where=keep), columns
+
+
+# ---------------------------------------------------------------------------------------------
+# #805: the D10 amendment (full era term). `read_store_table(..., full_era=True)` may start a
+# price read before PRICE_ERA_START; the default (full_era False) still refuses it (the test
+# above, unchanged). `price_era(day)` is 'pre_reform' before 2014-06-07 and 'reform' on and
+# after; `with_era(frame, *, date_col='race_date')` adds `era_pre_reform` (int8, 0 or 1).
+# Looked up on `store` at call time, so the tests above import without them.
+# ---------------------------------------------------------------------------------------------
+
+FULL_ERA_DAYS = [
+    date(2010, 1, 5),
+    date(2012, 12, 22),
+    date(2014, 1, 4),
+    date(2014, 6, 1),
+    *DAYS_0606_0609,
+]
+
+
+@pytest.mark.parametrize("source", ["jra", "jravan"])
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        (date(2010, 1, 5), date(2014, 6, 9)),
+        (date(2012, 1, 1), date(2014, 6, 6)),
+        (date(2014, 1, 4), date(2014, 6, 8)),
+        (date(2014, 6, 6), date(2014, 6, 7)),
+        (date(2009, 6, 1), date(2013, 12, 31)),
+    ],
+)
+def test_a_full_era_price_read_starts_before_2014_06_07(tmp_path, monkeypatch, source, start, end):
+    runners = runner_rows(FULL_ERA_DAYS)
+    data = (tmp_path / "data").resolve()
+    monkeypatch.setenv(DATA_VAR, str(data))
+    folder = data / "processed" / source
+    folder.mkdir(parents=True)
+    shuffled = runners.sample(frac=1.0, random_state=11).reset_index(drop=True)
+    pq.write_table(
+        pa.Table.from_pandas(shuffled, schema=RUNNERS_SCHEMA, preserve_index=False),
+        folder / "runners.parquet",
+    )
+    columns = ["race_id", "race_date", "win_odds"]
+    table = read_store_table(
+        "runners",
+        columns=columns,
+        start=start,
+        end=end,
+        touches_price=True,
+        full_era=True,
+        source=source,
+    )
+    assert table.column_names == columns
+    want = runners[(runners["race_date"] >= start) & (runners["race_date"] <= end)]
+    assert dates_of(table) == sorted(set(want["race_date"]))
+    got_rows = Counter(zip(*(table.column(c).to_pylist() for c in columns), strict=True))
+    want_rows = Counter(
+        zip(want["race_id"], want["race_date"], want["win_odds"].astype(float), strict=True)
+    )
+    assert got_rows == want_rows
+    assert any(d < PRICE_ERA_START for d in dates_of(table))
+    # the same read without the amendment is still refused, whatever the source
+    for kwargs in ({}, {"full_era": False}):
+        with pytest.raises(PreReformPriceError):
+            read_store_table(
+                "runners",
+                columns=columns,
+                start=start,
+                end=end,
+                touches_price=True,
+                source=source,
+                **kwargs,
+            )
+
+
+def test_a_full_era_read_still_drops_holdout_days(tmp_path, monkeypatch):
+    """The amendment lifts D10's refusal only: holdout days (D14) stay out of a full-era read."""
+    runners = runner_rows(FULL_ERA_DAYS)
+    write_store(tmp_path, monkeypatch, runners)
+    held = [date(2012, 12, 22), date(2014, 6, 8)]
+    patch_holdout(monkeypatch, held)
+    table = read_store_table(
+        "runners",
+        columns=["race_date", "win_odds"],
+        start=date(2010, 1, 1),
+        end=date(2014, 6, 9),
+        touches_price=True,
+        full_era=True,
+    )
+    assert dates_of(table) == [d for d in FULL_ERA_DAYS if d not in held]
+
+
+ERA_CASES = [
+    (date(1999, 1, 9), "pre_reform", 1),
+    (date(2010, 1, 5), "pre_reform", 1),
+    (date(2014, 1, 1), "pre_reform", 1),
+    (date(2014, 6, 1), "pre_reform", 1),
+    (date(2014, 6, 6), "pre_reform", 1),
+    (date(2014, 6, 7), "reform", 0),
+    (date(2014, 6, 8), "reform", 0),
+    (date(2015, 1, 4), "reform", 0),
+    (date(2026, 11, 29), "reform", 0),
+]
+
+
+def test_price_era_and_with_era_mark_pre_reform_days():
+    for day, era, _ in ERA_CASES:
+        assert store.price_era(day) == era, day
+
+    days = [day for day, _, _ in ERA_CASES]
+    frame = pd.DataFrame(
+        {
+            "race_id": [f"jra:{d.isoformat()}:NAK:01" for d in days],
+            "race_date": days,
+            "win_odds": [1.5 + k for k in range(len(days))],
+        }
+    ).sample(frac=1.0, random_state=3)
+    out = store.with_era(frame)
+    assert out["era_pre_reform"].dtype == np.int8
+    want = {f"jra:{d.isoformat()}:NAK:01": flag for d, _, flag in ERA_CASES}
+    assert dict(zip(out["race_id"], out["era_pre_reform"].tolist(), strict=True)) == want
+    for column in frame.columns:  # the frame's own columns are kept as they were
+        assert out[column].tolist() == frame[column].tolist(), column
+
+    # another day column, as timestamps
+    stamped = pd.DataFrame({"day": pd.to_datetime(days), "x": range(len(days))})
+    out = store.with_era(stamped, date_col="day")
+    assert out["era_pre_reform"].dtype == np.int8
+    assert out["era_pre_reform"].tolist() == [flag for _, _, flag in ERA_CASES]
+    assert out["x"].tolist() == list(range(len(days)))
