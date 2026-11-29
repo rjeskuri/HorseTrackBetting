@@ -305,7 +305,8 @@ through `spec.read_year(..., source='jra')` and joins each to the spine on `(rac
   block declares its keys and flags only, so `registry()` loads, and building it raises.
 - `has_` is 1 where the family printed the runner: the row is there and the family's columns
   (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
-- Every year is built; before JRDB's rows begin (2010) the flags are 0 throughout.
+- Every year is built; before JRDB's rows begin the flags are 0 throughout (the deliveries
+  from 1999 match through the jravan store before the jra store's 2010 start, #909).
 - A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
 
 ## Adding a block
