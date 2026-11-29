@@ -311,6 +311,7 @@
   /* ------------------------------------------------------------ best bets (#714) */
 
   var BADGES = 3;  // the race's top three best bets carry a badge
+  var BEST_SHOWN = 15;  // owner 2026-11-29: the best-bets page lists each venue's top 15
   var BEST_RULE = "Badges 1–3 mark this race's top three best bets, the owner's selection rule " +
     "(D19): the leaderboard's rows at the current checkpoint (T-10, T-5, T-2) read on the " +
     "nowcast's predicted final board, with at least 100 bets and 20 meetings, ranked by shrunk " +
@@ -432,6 +433,73 @@
     return out + "</li>";
   }
 
+  /* Owner 2026-11-29: a spread or box is one bet placed together. The payload lists each ticket
+   * once under its best row, the other rows buying it as duplicates; regroup it per row (rule),
+   * every ticket the rule buys on this board, one group per distinct ticket set (its best row),
+   * ranked by that row's shrunk return. */
+  function betGroups(best) {
+    var byRow = {}, order = [];
+    bestBetsOf(best).forEach(function (e) {
+      var dups = own(e, "duplicates");
+      var rows = [e].concat(Array.isArray(dups) ? dups.filter(function (d) {
+        return d && typeof d === "object";
+      }) : []);
+      var ticket = { pool: own(e, "pool"), combination: own(e, "combination"),
+        horses: own(e, "horses") };
+      rows.forEach(function (r) {
+        var id = String(own(r, "option_id"));
+        if (!has.call(byRow, id)) { byRow[id] = { row: r, tickets: [] }; order.push(id); }
+        byRow[id].tickets.push(ticket);
+      });
+    });
+    var shrunk = function (g) { var n = num(own(g.row, "shrunk_per_100")); return n === null ? -1e9 : n; };
+    var groups = order.map(function (id) { return byRow[id]; });
+    groups.sort(function (a, b) {
+      return shrunk(b) - shrunk(a) || String(own(a.row, "option_id")).localeCompare(String(own(b.row, "option_id")));
+    });
+    var seen = {}, out = [];
+    groups.forEach(function (g) {
+      var key = g.tickets.map(function (t) { return t.pool + ":" + t.combination; }).sort().join("|");
+      if (has.call(seen, key)) { seen[key].also.push(g.row); return; }
+      g.also = []; seen[key] = g; out.push(g);
+    });
+    return out;
+  }
+
+  function groupHtml(g, rank, feed, raceId, race) {
+    var r = g.row, t = num(own(r, "shrunk_per_100")) !== null && num(own(r, "shrunk_per_100")) >= 100 ? "strong" : "muted";
+    var pools = {};
+    g.tickets.forEach(function (k) { pools[String(k.pool)] = true; });
+    var poolText = Object.keys(pools).map(function (c) { return has.call(POOL_NAMES, c) ? POOL_NAMES[c] : c; }).join(" + ");
+    var n = g.tickets.length;
+    var out = '<li class="best-bet" data-best-group="' + esc(own(r, "option_id")) + '">' +
+      '<div class="best-head"><span class="' + BADGE_CLASS[t] + '" data-highlight="' + t + '">' +
+      esc(rank) + '</span><b data-col="bet">' + esc(poolText) + " · " + n + " ticket" + (n === 1 ? "" : "s") +
+      " · ¥" + (n * 100).toLocaleString("en") + " at ¥100 each</b></div>" +
+      '<p class="small" data-col="rule">' + esc(own(r, "description")) + "</p>" +
+      '<table class="small mono best-tickets"><thead><tr><th>Ticket</th><th class="num">Odds now</th><th class="num">Model p</th></tr></thead><tbody>' +
+      g.tickets.map(function (k) {
+        var code = String(k.pool), combination = String(k.combination);
+        var p = num(own(pModelOf(race, code), combination));
+        return '<tr data-best-pool="' + esc(code) + '" data-best-combination="' + esc(combination) + '"><td>' +
+          esc(ticketText(k)) + '</td><td class="num">' + esc(currentOdds(plainLine(feed, raceId, code, combination))) +
+          '</td><td class="num">' + esc(percentText(p)) + "</td></tr>";
+      }).join("") + "</tbody></table>" +
+      '<dl class="best-figures">' +
+      item("Shrunk / ¥100", "shrunk", one(own(r, "shrunk_per_100"))) +
+      item("Raw / ¥100", "raw", one(own(r, "return_per_100"))) +
+      item("CI", "ci", one(own(r, "ci_lo")) + " to " + one(own(r, "ci_hi"))) +
+      item("Bets", "bets", own(r, "n") === null ? DASH : String(own(r, "n"))) +
+      item("Meetings", "meetings", own(r, "n_meetings") === null ? DASH : String(own(r, "n_meetings"))) +
+      item("Variants", "variants", String(own(r, "variants_searched"))) + "</dl>";
+    if (g.also.length) {
+      out += '<p class="small muted">Same tickets, lower-ranked rows: ' + g.also.map(function (a) {
+        return esc(own(a, "option_id")) + " · " + esc(one(own(a, "shrunk_per_100")));
+      }).join("; ") + "</p>";
+    }
+    return out + "</li>";
+  }
+
   /* The best-bets tab of one venue: `best` is one /best-bets?venue= payload. */
   function renderBestBets(best, feed, shadowFeed, opts) {
     opts = opts || {};
@@ -460,8 +528,12 @@
       out += '<p class="muted small">No best bet on this board' +
         (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
     } else {
-      out += '<ol class="best-list">' + bets.map(function (b) {
-        return betHtml(b, feed, raceId, race);
+      var groups = betGroups(best);
+      out += '<p class="muted small" data-best-shown>' + (groups.length > BEST_SHOWN ? "Top " +
+        BEST_SHOWN + " of " + groups.length : groups.length) + " bets; each bet is every ticket " +
+        "its rule buys on this board, placed together.</p>";
+      out += '<ol class="best-list">' + groups.slice(0, BEST_SHOWN).map(function (g, i) {
+        return groupHtml(g, i + 1, feed, raceId, race);
       }).join("") + "</ol>";
     }
     out += "</div>";
@@ -470,11 +542,8 @@
       return u && typeof u === "object";
     }) : [];
     if (unmatched.length) {
-      out += '<details class="small"><summary>Rows without a matcher (' + unmatched.length +
-        ')</summary><ul class="best-dups mono">' + unmatched.map(function (u) {
-          return '<li data-unmatched="' + esc(own(u, "option_id")) + '">' +
-            esc(own(u, "option_id")) + " · " + esc(one(own(u, "shrunk_per_100"))) + "</li>";
-        }).join("") + "</ul></details>";
+      out += '<p class="muted small" data-unmatched-count>' + unmatched.length +
+        " leaderboard rows have no matcher on this board.</p>";
     }
     return out + "</section>";
   }
@@ -667,6 +736,69 @@
     board.toTop();
   }
 
+  /* ------------------------------------------------------------ the best-bets page (/best) */
+
+  var bestPage = { venue: null, all: {} };
+
+  function drawBestPage() {
+    var root = document.getElementById("best-page");
+    if (!root || !state.feed) return;
+    var venues = (Array.isArray(state.feed.venues) ? state.feed.venues : []).map(function (v) {
+      return v && v.venue;
+    }).filter(Boolean);
+    if (!venues.length) {
+      root.innerHTML = '<p class="muted small">No venues yet.</p>';
+      return;
+    }
+    if (venues.indexOf(bestPage.venue) < 0) bestPage.venue = venues[0];
+    var tabs = '<nav class="tabs" aria-label="Venues">' + venues.map(function (v) {
+      var name = typeof board.venueName === "function" ? board.venueName(v) : v;
+      return '<button type="button" class="tab" data-best-pick="' + esc(v) + '" aria-pressed="' +
+        (v === bestPage.venue ? "true" : "false") + '">' + esc(name) + "</button>";
+    }).join("") + "</nav>";
+    var best = bestPage.all[bestPage.venue];
+    root.innerHTML = tabs + (best ? renderBestBets(best, state.feed, state.shadow, { now: Date.now() })
+      : '<p class="muted small">No best bets for this venue yet.</p>');
+  }
+
+  function pollBestPage() {
+    return Promise.all([
+      fetchFeed("feed", "feedTag", "feed"),
+      fetchFeed("shadow-feed", "shadowTag", "shadow"),
+    ]).then(function (codes) {
+      var venues = state.feed && Array.isArray(state.feed.venues) ? state.feed.venues : [];
+      return Promise.all(venues.map(function (v) {
+        var code = v && v.venue;
+        if (!code) return null;
+        return fetch("best-bets?venue=" + encodeURIComponent(code), { cache: "no-store" })
+          .then(function (res) { return res.status === 200 ? res.json() : null; })
+          .then(function (body) { if (body) bestPage.all[code] = body; })
+          .catch(function () { return null; });
+      })).then(function () { return codes; });
+    }).then(function (codes) {
+      drawBestPage();
+      var plain = codes[0];
+      if (plain !== 200 && plain !== 304) {
+        setStatus(plain === 0 ? "no connection" : "feed error " + plain, "stale");
+      } else {
+        setStatus("live", "live");
+      }
+    });
+  }
+
+  function startBestPage() {
+    var root = document.getElementById("best-page");
+    root.addEventListener("click", function (event) {
+      var t = event && event.target && event.target.closest ? event.target.closest("[data-best-pick]") : null;
+      if (!t) return;
+      bestPage.venue = t.getAttribute("data-best-pick");
+      drawBestPage();
+    });
+    (function tick() {
+      pollBestPage().then(function () { setTimeout(tick, POLL_MS); });
+    })();
+  }
+
   function start() {
     var root = document.getElementById("shadow");
     if (root) root.addEventListener("click", onClick);
@@ -682,5 +814,9 @@
       document.getElementById("shadow")) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
     else start();
+  } else if (typeof document !== "undefined" && typeof fetch === "function" &&
+      document.getElementById("best-page")) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startBestPage);
+    else startBestPage();
   }
 })();

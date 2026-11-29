@@ -326,7 +326,11 @@ def _make_handler(
     best_bets: BestBets,
     token: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
-    pages = {"/": page_path, "/shadow": page_path.with_name("shadow.html")}
+    pages = {
+        "/": page_path,
+        "/shadow": page_path.with_name("shadow.html"),
+        "/best": page_path.with_name("best.html"),
+    }
     scripts = {"/board.js": "board.js", "/shadow.js": "shadow.js"}
     feeds = {"/feed": feed, "/shadow-feed": shadow_feed}
     best_path = "/best-bets"
