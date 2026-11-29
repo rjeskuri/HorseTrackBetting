@@ -1,0 +1,57 @@
+# The RA (race detail) items `race_extras.py` writes to processed/jravan/race_extras.parquet (#911).
+#
+# Key: the item as `records.decode` keys it (the item name; `group/sub` for a group's sub-item).
+# Every RA item but the record type ID is read by races.py (`races.ITEMS`) or listed here; the
+# builder refuses a layout item that is neither. A few items races.py maps (the grade, track and
+# going codes, the prize) are listed too, so their raw values sit beside races' mapped ones.
+#
+# - column: the ASCII column, `ra_` + a name (no other frame block's column starts with `ra_`).
+# - kind: `card` (the race card), `going` (the weather and the two going codes) or `result`
+#   (known after the race; y_ labels in the frame).
+# - dtype: `string` (the text as printed, trimmed, blank null), `int64` (the digits as an
+#   integer, in the layout's own unit), or `list<...>` of a repeated item's occurrences in layout
+#   order. A going code that is blank or all zeros is JV-Data's unset: null.
+'曜日コード': {column: ra_weekday_code, kind: card, dtype: string}
+'特別競走番号': {column: ra_special_race_no, kind: card, dtype: string}
+'競走名副題': {column: ra_race_subtitle, kind: card, dtype: string}
+'競走名カッコ内': {column: ra_race_name_paren, kind: card, dtype: string}
+'競走名本題欧字': {column: ra_race_name_en, kind: card, dtype: string}
+'競走名副題欧字': {column: ra_race_subtitle_en, kind: card, dtype: string}
+'競走名カッコ内欧字': {column: ra_race_name_paren_en, kind: card, dtype: string}
+'競走名略称10文字': {column: ra_race_name_short10, kind: card, dtype: string}
+'競走名略称6文字': {column: ra_race_name_short6, kind: card, dtype: string}
+'競走名略称3文字': {column: ra_race_name_short3, kind: card, dtype: string}
+'競走名区分': {column: ra_race_name_kind_code, kind: card, dtype: string}
+'重賞回次[第N回]': {column: ra_graded_edition, kind: card, dtype: int64}
+'グレードコード': {column: ra_grade_code, kind: card, dtype: string}
+'変更前グレードコード': {column: ra_grade_code_before, kind: card, dtype: string}
+'競走種別コード': {column: ra_race_type_code, kind: card, dtype: string}
+'競走記号コード': {column: ra_race_symbol_code, kind: card, dtype: string}
+'競走条件コード2歳条件': {column: ra_condition_code_2yo, kind: card, dtype: string}
+'競走条件コード3歳条件': {column: ra_condition_code_3yo, kind: card, dtype: string}
+'競走条件コード4歳条件': {column: ra_condition_code_4yo, kind: card, dtype: string}
+'競走条件コード5歳以上条件': {column: ra_condition_code_5yo_up, kind: card, dtype: string}
+'競走条件名称': {column: ra_condition_name, kind: card, dtype: string}
+'変更前距離': {column: ra_distance_m_before, kind: card, dtype: int64}
+'トラックコード': {column: ra_track_code, kind: card, dtype: string}
+'変更前トラックコード': {column: ra_track_code_before, kind: card, dtype: string}
+'変更前コース区分': {column: ra_course_code_before, kind: card, dtype: string}
+'本賞金': {column: ra_prize_100yen, kind: card, dtype: list<int64>}
+'変更前本賞金': {column: ra_prize_100yen_before, kind: card, dtype: list<int64>}
+'付加賞金': {column: ra_added_prize_100yen, kind: card, dtype: list<int64>}
+'変更前付加賞金': {column: ra_added_prize_100yen_before, kind: card, dtype: list<int64>}
+'変更前発走時刻': {column: ra_post_time_before, kind: card, dtype: string}
+'登録頭数': {column: ra_entries, kind: card, dtype: int64}
+'入線頭数': {column: ra_finishers, kind: result, dtype: int64}
+'天候コード': {column: ra_weather_code, kind: going, dtype: string}
+'芝馬場状態コード': {column: ra_turf_going_code, kind: going, dtype: string}
+'ダート馬場状態コード': {column: ra_dirt_going_code, kind: going, dtype: string}
+'障害マイルタイム': {column: ra_jump_mile_time_raw, kind: result, dtype: string}
+'前3ハロン': {column: ra_first_3f_tenths, kind: result, dtype: int64}
+'前4ハロン': {column: ra_first_4f_tenths, kind: result, dtype: int64}
+'後3ハロン': {column: ra_last_3f_tenths, kind: result, dtype: int64}
+'後4ハロン': {column: ra_last_4f_tenths, kind: result, dtype: int64}
+'コーナー通過順位/コーナー': {column: ra_corner_no, kind: result, dtype: list<string>}
+'コーナー通過順位/周回数': {column: ra_corner_lap, kind: result, dtype: list<string>}
+'コーナー通過順位/各通過順位': {column: ra_corner_order, kind: result, dtype: list<string>}
+'レコード更新区分': {column: ra_record_flag_code, kind: result, dtype: string}

@@ -142,6 +142,22 @@ rule of `track_condition` (`available_utc`). Each holds the chosen publication's
   moisture not yet published. A race before JRA's first publication has `has_` 0.
 - Counts: `rows_without_track_first`, `rows_without_track_last`.
 
+## The race-extras blocks
+
+`blocks/race_extra.py` (#911): the race's `processed/jravan/race_extras.parquet` row (the RA
+items `races.py` does not map, docs/specs/jravan.md) on each of its runners, read through
+`spec.read_year`, column-scoped, of the file's own types. A missing file is an error.
+
+| Block | Columns | Rule |
+|---|---|---|
+| `race_extra` | the mapping's `card` columns under their race_extras names (`ra_*`) | `pending` (`block_rule('race_extras')`: availability.yaml has no entry); `race_extra_avail_utc` all null |
+| `race_extra_going` | the `going` columns (`ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code`) and `weather` | `pending`, as above |
+| `y_race_extra` | each `result` column as `y_ra_*`, with `y_has_race_extra` | `label` |
+
+`has_<block>` (`y_has_race_extra`) is 1 on a runner whose race has a race_extras row, else 0 with
+every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_going`,
+`rows_without_y_race_extra`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -305,7 +321,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
 | `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
-| `race_extra`, `race_extra_going`, `y_race_extra` | open | jravan (RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
+| `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
 | `runner_extra`, `y_runner_extra` | open | jravan (SE) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
 | `horse_extra`, `owner_master`, `breeder_master` | open | jravan (UM, HY, BN, BR, KS, CH) | pending until #916 (`horse_extra` static) | #913 Map the UM, BN and BR master fields with breeder and owner names |
 | `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |

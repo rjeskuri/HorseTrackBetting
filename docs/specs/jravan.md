@@ -32,6 +32,7 @@ command run by hand. The same inputs give the same bytes.
 |---|---|---|---|---|
 | `check` | `check.py` | nothing | the workbook against the export | n/a |
 | `races` | `races.py` | `races`, `meetings` | store tables | those of `races`, `meetings` |
+| `race-extras` | `race_extras.py` | `race_extras` | jravan-only | none yet: the frame's `race_extra` and `race_extra_going` blocks are `pending` (#911) |
 | `runners` | `runners.py` | `runners`; fills `races.finish_time_s` | store table | that of `runners` |
 | `dividends` | `dividends.py` | `dividends` | store table | that of `dividends` |
 | `final-odds` | `odds.py` | `final_odds` | jravan-only | `label_only` |
@@ -198,6 +199,35 @@ codes per column with their years and counts, the races with a course letter out
 races without a post time. Not counted (`rail_setting` is not a counted column): a turf course
 letter other than A-D, such as `A1` or `A2`, gives a null `rail_setting`, and a race without a
 post time a null `post_time_local`.
+
+## Race extras: the RA items races does not map (#911)
+
+`horsetrack.countries.japan.jravan.race_extras`; `horsetrack japan jravan race-extras [--year
+YYYY ...]`. Every RA item but the record type ID is a column of `races` or of `race_extras`.
+
+- `race_extras.yaml` (committed) maps each RA item, keyed as `records.decode` keys it (the item
+  name, `group/sub`, `name#k`), to an ASCII `column` (`ra_` + a name), a `kind` and a `dtype`.
+  The kinds: `card` (names, codes, conditions by age, prizes, the registered horses, the values
+  before a change), `going` (天候コード, 芝馬場状態コード, ダート馬場状態コード) and `result` (入線頭数,
+  障害マイルタイム, the front and back 3F and 4F, the コーナー通過順位 sub-items, レコード更新区分).
+  A few items `races.py` maps are listed too (the grade, track and going codes, 本賞金), so their
+  raw values sit beside the mapped ones. `extras_from_records` and `build_race_extras` refuse,
+  naming it, an item that neither `races.ITEMS` nor the mapping holds.
+- Values are raw: a `string` item is its text as printed (trimmed, blank null), an `int64` item
+  its digits in the layout's own unit (prizes in 100 yen, furlong splits in tenths of a second),
+  a `list<...>` item its occurrences in layout order (a blank occurrence null). A going code that
+  is blank or all zeros is JV-Data's unset: null.
+- `weather` translates 天候コード: `1` FINE, `2` CLOUDY, `3` RAIN, `4` LIGHT RAIN, `5` SNOW, `6`
+  LIGHT SNOW (#402). An unset code gives null in both columns; a code outside the table keeps its
+  raw value with `weather` null and is counted in the report's `unmapped`.
+- `build_race_extras(*, years=None, raw=None, out=None)` reads `stored/RACE/RA/<YYYY>.jvd` one
+  year at a time (the key items and the mapped items only), keeps the races `build_races` keeps
+  (latest version, JRA venues, a race id) and writes `processed/jravan/race_extras.parquet`:
+  `race_id`, `race_date`, the mapping's columns in file order, then `weather`, sorted by
+  `race_id`, one row group per race day, the same bytes for the same inputs. It never writes
+  `races.parquet`. The report, `<reports dir>/jravan-race_extras.json`, holds per year `records`,
+  `versions_dropped`, `deletions`, `non_jra` and `races_written`, and the weather codes outside
+  the table with their counts.
 
 ## SE: runners (#365)
 
