@@ -106,6 +106,7 @@ from horsetrack.countries.japan.studies.avoidance import (
     RuleComparison,
     StudyData,
     Ticket,
+    _ascending,
     _choice,
     _Context,
     _digest,
@@ -119,6 +120,7 @@ from horsetrack.countries.japan.studies.avoidance import (
     _score,
     _settle,
     _unit,
+    canonical_wide,
 )
 from horsetrack.countries.japan.studies.calibration import (
     MissingOwnerDecision,
@@ -867,7 +869,9 @@ class _Ctx(_Context):
 
     @functools.cached_property
     def paying(self) -> dict:
-        return _paying(self.dividends)
+        """#81's `_paying`, each Wide pair keyed as its ascending pair (#580), as the board at t
+        and `settle` key it."""
+        return _paying(canonical_wide(self.dividends))
 
     def runners(self, view: RaceView) -> frozenset[int]:
         """Who may be bet: at the final price the race's starters (look-ahead: the results know
@@ -880,11 +884,14 @@ class _Ctx(_Context):
     def settle(self, race: str, tickets: Iterable[Ticket]) -> tuple[int, float, str | None]:
         """#81's `_settle` (stake, payout, why the race cannot be settled), with every ticket
         holding a runner the results mark scratched refunded, stake back: JRA refunds it, and the
-        store holds no refund row for a scratch."""
+        store holds no refund row for a scratch. A Wide ticket settles on its ascending pair, the
+        key `paying` holds (#580)."""
         out, kept, back = self.scratched.get(race, frozenset()), [], 0
         for ticket in tickets:
             if out and out & set(_horses(ticket.combination)):
                 back += int(ticket.stake)
+            elif ticket.pool == snapshot.WIDE:
+                kept.append(replace(ticket, combination=_ascending(ticket.combination)))
             else:
                 kept.append(ticket)
         stake, payout, why = _settle(kept, self.paying.get(race, {}))
@@ -894,7 +901,10 @@ class _Ctx(_Context):
         """(label, races, view, why a variant without a paired race has none)."""
         if run.tag == FINAL:
             return LOOK_AHEAD, self.race_ids, self.final_win_view, "no paired race"
-        pending = f"data pending: no {run.board_pool} board at t (none logged, or no post time)"
+        pending = (
+            f"data pending: no {run.board_pool} board at t "
+            "(none logged, or no post time known by its cutoff)"
+        )
         return self.at_t, self.logged(run.board_pool), self.view_at_t, pending
 
 
@@ -1782,7 +1792,8 @@ def run_study(out_dir: Path | None = None) -> dict:
     data = avoidance.read_development(
         minutes, pools=PRICE_POOLS, race_columns=RACE_COLUMNS, post_time=posts
     )
-    builds = avoidance.store_builds(data.board_files)
+    builds = avoidance.store_builds()  # the final-price records': no board (#580)
+    board = avoidance.board_build(data.board_files)  # the at-t records' only
     withheld = _withheld_runs(spec)
     reader, votes_build = None, {}
     if withheld:
@@ -1794,7 +1805,7 @@ def run_study(out_dir: Path | None = None) -> dict:
         "races_timed_by_the_scheduled_post": len(posts.timed),
         "races_without_any_post_time": len(posts.untimed),
     }
-    at_t_builds = {**builds, **posts.build()}
+    at_t_builds = {**builds, **board, **posts.build()}
 
     def record(variant: Variant) -> RunRecord:
         at_t = variant.components["selection"] != LOOK_AHEAD
@@ -1813,7 +1824,7 @@ def run_study(out_dir: Path | None = None) -> dict:
     about = {
         "family": f"`{FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "git": git_sha,
-        "store": ", ".join(builds.values()),
+        "store": ", ".join({**builds, **board}.values()),
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     stem = out_dir / f"floor-tail-favourite-{COUNTRY}-{spec_hash[:12]}"
@@ -1823,7 +1834,7 @@ def run_study(out_dir: Path | None = None) -> dict:
     outputs = [("dropped_races", "dropped", ["variant", "race_id", "reason"], (SOURCE,))]
     if withheld:  # D21: the votes' figures go to private files only, never inside the repository
         both = (SOURCE, VOTES_SOURCE)
-        about_private = about | {"store": ", ".join({**builds, **votes_build}.values())}
+        about_private = about | {"store": ", ".join({**builds, **board, **votes_build}.values())}
         text = render_private(study, spec, about_private)
         written["private_report_path"] = str(write_report(private, text, sources=both))
         outputs.append(("plus10_races", f"plus10-{VOTES_SOURCE}", PLUS10_COLUMNS, both))

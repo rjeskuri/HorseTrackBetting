@@ -48,13 +48,17 @@ from datetime import datetime, timedelta, timezone
 import duckdb
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from horsetrack.core.eval.bootstrap import paired_bootstrap
 from horsetrack.core.store.asof import load_availability
+from horsetrack.countries.japan.logger.compact import SCHEMA as ODDS_SCHEMA
 from horsetrack.countries.japan.studies.avoidance import (
     RaceView,
     Ticket,
+    board_view,
     compare,
     express_set,
     neutral_ratio,
@@ -867,3 +871,133 @@ def test_super_premium_day_uses_the_80_percent_rate():
     # The store's pool codes only: "TRIFECTA" is not one.
     with pytest.raises(ValueError):
         neutral_ratio(ORDINARY_RACES[0], "TRIFECTA", "TRIO")
+
+
+# ---------------------------------------------------------------------------------------------
+# #580: the board at t is cut at a post time known by the cutoff
+# ---------------------------------------------------------------------------------------------
+
+POST_DAY = datetime(2026, 6, 7, tzinfo=UTC)
+P0 = POST_DAY + timedelta(hours=6)  # the post first scheduled
+P1 = P0 + timedelta(minutes=5)  # the post the logger's schedule refresh moves it to
+FETCH_LAG = timedelta(seconds=3)  # each capture is fetched 3 s after its snapshot
+# Each capture's snapshot, minutes after 05:00 UTC. No capture sits on a cutoff (05:55, 05:58,
+# 06:00 and 06:03 at T-5 and T-2).
+CAPTURE_MIN = (50, 54, 57, 59, 61, 64)
+CUTOFF_MIN = (2, 5)
+# race -> the post_utc each capture carries (None: it carries none), in capture order
+POST_CASES = {
+    rid("2026-06-07", "TOK", 1): (P0,) * 6,  # never moved
+    # the ticket's case: moved to 06:05, first carried by the 06:04 capture, after its cutoff
+    rid("2026-06-07", "TOK", 2): (P0,) * 5 + (P1,),
+    # moved to 06:05 and carried from 05:57, before its cutoff: known at its cutoff
+    rid("2026-06-07", "TOK", 3): (P0, P0, P1, P1, P1, P1),
+    # no capture carries a post until 06:04: no post is known at any cutoff
+    rid("2026-06-07", "TOK", 4): (None,) * 5 + (P1,),
+}
+PENDING = "pending"
+
+
+def snapshot_of(i: int) -> datetime:
+    return POST_DAY + timedelta(hours=5, minutes=CAPTURE_MIN[i])
+
+
+def capture_odds(race_id: str, i: int) -> float:
+    """Horse 1's WIN odds on capture i of the race: unique per capture, so a board names the
+    capture it was cut at."""
+    return 2.0 + int(race_id.split(":")[3]) + 0.25 * i
+
+
+def post_case_table() -> pa.Table:
+    """One logged day: every case's captures, each capture carrying its own post_utc."""
+    rows = []
+    for race, posts in POST_CASES.items():
+        for i, post in enumerate(posts):
+            snap = snapshot_of(i)
+            for horse, odds in (("1", capture_odds(race, i)), ("2", 9.0 + i)):
+                rows.append(
+                    {
+                        "race_id": race,
+                        "venue": race.split(":")[2],
+                        "race_no": int(race.split(":")[3]),
+                        "pool": "WIN",
+                        "combination": horse,
+                        "snapshot_utc": snap,
+                        "fetched_utc": snap + FETCH_LAG,
+                        "post_utc": post,
+                        "minutes_to_post": None
+                        if post is None
+                        else (post - snap).total_seconds() / 60,
+                        "odds": odds,
+                        "odds_hi": None,
+                        "investment": None,
+                        "status_raw": "",
+                        "is_final_capture": i == len(posts) - 1,
+                        "dividend": None,
+                        "is_refund": False,
+                    }
+                )
+    return pa.Table.from_pylist(rows, schema=ODDS_SCHEMA)
+
+
+def board_at(race_id: str, cut: datetime) -> float:
+    """Horse 1's odds on the latest capture fetched by `cut`."""
+    latest = max(i for i in range(len(CAPTURE_MIN)) if snapshot_of(i) + FETCH_LAG <= cut)
+    return capture_odds(race_id, latest)
+
+
+def allowed_boards(race_id: str, minutes: int) -> set:
+    """What the board at T-`minutes` may be, from first principles: for each post P that a capture
+    taken (and fetched) at or before P - minutes carries, the board at that cutoff. When the
+    race's latest post is not known by its own cutoff, or no post is known in time, the race may
+    be pending (or labelled look-ahead). Never the board at a cutoff set by a post first carried
+    after that cutoff."""
+    posts = POST_CASES[race_id]
+
+    def known(post: datetime) -> bool:
+        cut = post - timedelta(minutes=minutes)
+        return any(p == post and snapshot_of(i) + FETCH_LAG <= cut for i, p in enumerate(posts))
+
+    carried = [p for p in posts if p is not None]
+    out = {board_at(race_id, p - timedelta(minutes=minutes)) for p in carried if known(p)}
+    if not known(carried[-1]):
+        out.add(PENDING)
+    return out
+
+
+def test_a_post_revised_after_the_cutoff_does_not_set_that_cutoff(tmp_path):
+    """#580 (1): `board_view` cuts a race's board at post - minutes only for a post time that a
+    capture taken at or before that cutoff carries. A post first carried after its own cutoff
+    (moved 06:00 -> 06:05, first seen at 06:04) cannot set the 06:03 cutoff: the race is cut at
+    the post known by then, or is pending (no priced board) or labelled look-ahead. A race whose
+    only post-carrying capture comes after every cutoff is pending or look-ahead. A post known in
+    time, moved or not, still gives a scored board."""
+    path = tmp_path / "2026-06-07.parquet"
+    pq.write_table(post_case_table(), path)
+    files = {race: path for race in POST_CASES}
+    rules = load_availability("japan")
+
+    want = {(race, m): allowed_boards(race, m) for race in POST_CASES for m in CUTOFF_MIN}
+    # the fixture's spread: cases that must be scored and cases that may be pending
+    assert any(PENDING in w for w in want.values())
+    assert any(PENDING not in w for w in want.values())
+    # the board the latest capture's post gives (today's reading) is never allowed
+    for race in (rid("2026-06-07", "TOK", 2), rid("2026-06-07", "TOK", 4)):
+        for m in CUTOFF_MIN:
+            assert board_at(race, P1 - timedelta(minutes=m)) not in want[(race, m)], (race, m)
+
+    got = {}
+    for m in CUTOFF_MIN:
+        view_of = board_view(files, rules, m)
+        for race in POST_CASES:
+            view = view_of(race)
+            assert view.race_id == race
+            if "look-ahead" in view.selection:
+                got[(race, m)] = PENDING
+                continue
+            rows = view.board
+            one = rows.loc[rows["pool"].eq("WIN") & rows["combination"].eq("1"), "odds"]
+            one = pd.to_numeric(one, errors="coerce").dropna()
+            got[(race, m)] = PENDING if one.empty else float(one.iloc[0])
+    wrong = {key: (value, want[key]) for key, value in got.items() if value not in want[key]}
+    assert not wrong, wrong
