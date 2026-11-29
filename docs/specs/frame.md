@@ -120,6 +120,24 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
 - Counts: `rows_without_horse_static`, `rows_without_pedigree`.
 
+## The sale block
+
+`blocks/sale.py` (#914), the `runners` block `sale`, rule `block_rule('sales')` (`pending` until
+the rules task gives `sales` a rule; availability.yaml is unchanged). Its source is
+`processed/jravan/sales.parquet` (`jravan/sales.py`, one row per HOSN HS sale), read through
+`spec.read_static` by the spine's horses, column-scoped.
+
+- A sale counts for a runner when its `available_utc` (00:00 JST of the day after `sale_end`) is
+  at or before 00:00 JST of the race date. Of the horse's counting sales, the latest by
+  `available_utc` (a tie going to the later in `sales`' content order) gives `sale_price_yen`
+  (int64), `sale_date` (date32, its `sale_end`), `sale_name`, `sale_code`, `sale_age` (int64, its
+  `age_at_sale`) and `sale_avail_utc` (timestamp[us, UTC], its `available_utc`).
+- `sale_count_before` (int64) is the number of counting sales, 0 for none; `has_sale` (int8) is 1
+  when there is one, else 0 with every other `sale_` column null.
+- `sale_price_yen` is nominal yen as sold; normalising across years or markets is a modeling-time
+  derivation, not in the frame (the dictionary says so).
+- Counts: `rows_without_sale`, `sales_without_available_utc`.
+
 ## The track-condition blocks
 
 `blocks/track.py` (#921), the `runners` blocks `track_first` and `track_last` with the `avail`
@@ -171,6 +189,9 @@ rule of `track_condition` (`available_utc`). Each holds the chosen publication's
   | `static` | `has_<block>` only |
   | `pending` (no owner rule yet) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
   | `label` | `y_has_<block>` |
+
+  Another exception: the `pending` block `sale` (#914) fills `sale_avail_utc` with the chosen sale's
+  `available_utc` (non-null exactly when `has_sale` is 1), the ticket's meaning of the column.
 
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
   block's `y_has_` flag (`Column` refuses any other).
