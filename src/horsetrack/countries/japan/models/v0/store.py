@@ -20,7 +20,11 @@ development read decodes no byte of a holdout day there (D14). A group mixing da
 yet rebuilt; `horse_runs`, follow-up #678), or without statistics, is still read from disk and
 its holdout rows are dropped by the scan's filter. A read
 that touches prices may not start before D10's price era (2014-06-07), whichever the source: the
-requested start is checked, before any clamping.
+requested start is checked, before any clamping. D10 as amended 2026-11-29 (#804, owner decision
+3d, full era term; #805) lets a read that asks with `full_era=True` start earlier: pre-2014 races
+enter with an era term (`price_era`, `with_era`) and their returns are measured at their own
+takeout (`countries.japan.takeout.payout_rate`). The default stays the refusal, so every family
+frozen under the original D10 reads exactly as it was frozen; holdout days are dropped either way.
 
 When #46 lands, this may delegate to its `read_table`.
 """
@@ -54,6 +58,18 @@ def _as_date(value: object) -> date:
     return pd.Timestamp(value).date()
 
 
+def price_era(day: date) -> str:
+    """'pre_reform' before PRICE_ERA_START (2014-06-07), 'reform' on and after it."""
+    return "pre_reform" if _as_date(day) < PRICE_ERA_START else "reform"
+
+
+def with_era(frame: pd.DataFrame, *, date_col: str = DATE_COLUMN) -> pd.DataFrame:
+    """`frame` with `era_pre_reform` added (int8: 1 before PRICE_ERA_START, else 0), the era term
+    of D10 as amended; `date_col` holds dates or timestamps. `frame` itself is not changed."""
+    days = pd.to_datetime(frame[date_col])
+    return frame.assign(era_pre_reform=(days < pd.Timestamp(PRICE_ERA_START)).astype("int8"))
+
+
 def read_store_table(
     name: str,
     *,
@@ -63,16 +79,18 @@ def read_store_table(
     touches_price: bool,
     where: ds.Expression | None = None,
     source: str = SOURCE,
+    full_era: bool = False,
 ) -> pa.Table:
     """Rows of the store table `name` with `start <= race_date <= end`, holding exactly `columns`
     in the order asked; holdout days are dropped. `where`, a dataset expression (it may name
     columns not read), narrows the rows further inside the scan. `source` names the store copy under
-    `processed_dir` (default `SOURCE`, 'jra')."""
+    `processed_dir` (default `SOURCE`, 'jra'). A price read (`touches_price`) starting before
+    PRICE_ERA_START raises PreReformPriceError unless `full_era` (D10 as amended 2026-11-29)."""
     if columns is None or len(columns) == 0:
         raise ValueError("columns are required: name the columns to read (no whole-table read)")
     columns = list(columns)
     start, end = _as_date(start), _as_date(end)
-    if touches_price and start < PRICE_ERA_START:
+    if touches_price and not full_era and start < PRICE_ERA_START:
         raise PreReformPriceError(
             f"a price read may not start before {PRICE_ERA_START.isoformat()} (D10), "
             f"got start {start.isoformat()}"

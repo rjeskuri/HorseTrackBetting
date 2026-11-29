@@ -1,12 +1,13 @@
 # CI runs, the `slow` marker and shadow test selection
 
-Ticket #865, epic #857 (CI under 15 minutes). The required check does not change: the `verify` job
-in `.github/workflows/ci.yml` runs `scripts/verify.sh`, the whole suite plus lint, on every pull
-request. Everything below is scheduling and reporting around it.
+Ticket #865, epic #857 (CI under 15 minutes). The required check is the whole suite plus lint on
+every pull request: the `verify` job in `.github/workflows/ci.yml`, since #859 the aggregate of the
+lint, plan and four test-shard jobs (`docs/architecture.md`, view 5a); `scripts/verify.sh` runs the
+same in one local run. Everything below is scheduling and reporting around it.
 
 ## Full-suite runs
 
-`ci.yml` runs the same `verify` job on three events:
+`ci.yml` runs the same jobs behind `verify` on three events:
 
 | Event | When | Purpose |
 | --- | --- | --- |
@@ -23,7 +24,8 @@ tests the latest `main`.
 `slow` is registered in `pyproject.toml` (`--strict-markers` refuses an unregistered one). It marks
 a test whose measured cost is high, so CI can schedule it (for example first, or on its own worker)
 and report its time. It never deselects: no required run uses `-m "not slow"`, in `addopts`,
-`scripts/verify.sh` or the `verify` job, and `tests/scripts/test_ci_parallel.py` checks that.
+`scripts/verify.sh` or the CI jobs behind `verify`, and `tests/scripts/test_ci_parallel.py` checks
+that.
 
 A test gets the marker only from a measurement (the per-test timings of #858), and each marked test
 is listed here with:
