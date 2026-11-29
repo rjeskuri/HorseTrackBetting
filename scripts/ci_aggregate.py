@@ -61,7 +61,9 @@ def decide(
                 reasons.append(f"shard {k}: {counts[k][key]} {key}")
     for k in sorted(set(counts) - set(range(shards))):
         reasons.append(f"shard {k}: results from a shard outside 0..{shards - 1}")
-    if total is None or total <= 0:
+    if total is None:
+        reasons.append("plan: gave no collected total")
+    elif total <= 0:
         reasons.append(f"plan: the collected total is {total}, not a positive count")
     else:
         collected = sum(c.get("collected", 0) for c in counts.values())
