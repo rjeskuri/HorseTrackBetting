@@ -663,3 +663,5 @@ any change to a decision needs owner sign-off on a ticket.
   races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns are measured at their
   own (race-varying) takeout." The code change follows in its own ticket ("Allow full-era price reads with an era
   column and measured takeout"); until it lands the store still refuses a price read before 2014-06-07.
+  The D2 note on the history horizons (T-11 and T-6 boards) is not recorded here: its wording waits for the owner's
+  confirmation on #838.
