@@ -211,8 +211,14 @@ YYYY ...]`. Every RA item but the record type ID is a column of `races` or of `r
   The kinds: `card` (names, codes, conditions by age, prizes, the registered horses, the values
   before a change), `going` (天候コード, 芝馬場状態コード, ダート馬場状態コード) and `result` (入線頭数,
   障害マイルタイム, the front and back 3F and 4F, the コーナー通過順位 sub-items, レコード更新区分).
-  A few items `races.py` maps are listed too (the grade, track and going codes, 本賞金), so their
-  raw values sit beside the mapped ones. `extras_from_records` and `build_race_extras` refuse,
+  The items `races.py` maps with a loss are listed too, so their raw values sit beside the mapped
+  ones: グレードコード, 重量種別コード (an unknown code gives a null `weight_type`), 競走条件コード最若年条件
+  (`000` gives a null `race_class_raw`), トラックコード, コース区分 (`ra_course_code`: `rail_setting`
+  keeps only a turf race's A-D, so a jump race's letter is here alone), 本賞金 (`prize` keeps the
+  winner's), 発走時刻 (`ra_post_time`: an invalid time gives a null `post_time_local`) and the two
+  going codes. The rest of `races.ITEMS` maps without a loss: 競走名本題 trimmed, 距離 and 出走頭数
+  as integers, ラップタイム as cumulative splits (only the unused zero laps dropped).
+  `extras_from_records` and `build_race_extras` refuse,
   naming it, an item that neither `races.ITEMS` nor the mapping holds.
 - Values are raw: a `string` item is its text as printed (trimmed, blank null), an `int64` item
   its digits in the layout's own unit (prizes in 100 yen, furlong splits in tenths of a second),

@@ -2,8 +2,9 @@
 #
 # Key: the item as `records.decode` keys it (the item name; `group/sub` for a group's sub-item).
 # Every RA item but the record type ID is read by races.py (`races.ITEMS`) or listed here; the
-# builder refuses a layout item that is neither. A few items races.py maps (the grade, track and
-# going codes, the prize) are listed too, so their raw values sit beside races' mapped ones.
+# builder refuses a layout item that is neither. The items races.py maps with a loss (the grade,
+# weight type, track, course and going codes, the youngest-age condition, the post time, the
+# prize) are listed too, so their raw values sit beside races' mapped ones.
 #
 # - column: the ASCII column, `ra_` + a name (no other frame block's column starts with `ra_`).
 # - kind: `card` (the race card), `going` (the weather and the two going codes) or `result`
@@ -25,8 +26,10 @@
 '重賞回次[第N回]': {column: ra_graded_edition, kind: card, dtype: int64}
 'グレードコード': {column: ra_grade_code, kind: card, dtype: string}
 '変更前グレードコード': {column: ra_grade_code_before, kind: card, dtype: string}
+'重量種別コード': {column: ra_weight_type_code, kind: card, dtype: string}
 '競走種別コード': {column: ra_race_type_code, kind: card, dtype: string}
 '競走記号コード': {column: ra_race_symbol_code, kind: card, dtype: string}
+'競走条件コード最若年条件': {column: ra_condition_code_youngest, kind: card, dtype: string}
 '競走条件コード2歳条件': {column: ra_condition_code_2yo, kind: card, dtype: string}
 '競走条件コード3歳条件': {column: ra_condition_code_3yo, kind: card, dtype: string}
 '競走条件コード4歳条件': {column: ra_condition_code_4yo, kind: card, dtype: string}
@@ -34,12 +37,14 @@
 '競走条件名称': {column: ra_condition_name, kind: card, dtype: string}
 '変更前距離': {column: ra_distance_m_before, kind: card, dtype: int64}
 'トラックコード': {column: ra_track_code, kind: card, dtype: string}
+'コース区分': {column: ra_course_code, kind: card, dtype: string}
 '変更前トラックコード': {column: ra_track_code_before, kind: card, dtype: string}
 '変更前コース区分': {column: ra_course_code_before, kind: card, dtype: string}
 '本賞金': {column: ra_prize_100yen, kind: card, dtype: list<int64>}
 '変更前本賞金': {column: ra_prize_100yen_before, kind: card, dtype: list<int64>}
 '付加賞金': {column: ra_added_prize_100yen, kind: card, dtype: list<int64>}
 '変更前付加賞金': {column: ra_added_prize_100yen_before, kind: card, dtype: list<int64>}
+'発走時刻': {column: ra_post_time, kind: card, dtype: string}
 '変更前発走時刻': {column: ra_post_time_before, kind: card, dtype: string}
 '登録頭数': {column: ra_entries, kind: card, dtype: int64}
 '入線頭数': {column: ra_finishers, kind: result, dtype: int64}
