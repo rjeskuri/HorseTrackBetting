@@ -44,6 +44,7 @@ from horsetrack.countries.japan.jravan.timeseries import (
     timeseries_command as jravan_timeseries_command,
 )
 from horsetrack.countries.japan.jravan.votes import votes_command as jravan_votes_command
+from horsetrack.countries.japan.jrdb.catalogue import catalogue_command as jrdb_catalogue_command
 from horsetrack.countries.japan.jrdb.fetch import fetch_command as jrdb_fetch_command
 from horsetrack.countries.japan.jrdb.tables import build_command as jrdb_build_command
 from horsetrack.countries.japan.logger.compact import compact
@@ -127,6 +128,7 @@ jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
 jrdb.command("fetch")(jrdb_fetch_command)
+jrdb.command("catalogue")(jrdb_catalogue_command)
 jravan = typer.Typer(no_args_is_help=True, help="JRA-VAN DataLab (JV-Data) commands.")
 japan.add_typer(jravan, name="jravan")
 jravan.command("bloodlines")(jravan_bloodlines_command)
