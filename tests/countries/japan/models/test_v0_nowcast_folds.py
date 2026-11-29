@@ -16,25 +16,38 @@ Module under test: `horsetrack.countries.japan.models.v0.nowcast_folds` (new), a
   The result is cached under `$HORSETRACK_DATA_DIR/features/japan/nowcast_stats/`, keyed by the
   file's digest and the lag: an unchanged file and lag read no parquet the second time, a changed
   file or lag is recomputed, and a call with other bands gets its own bands' stats.
+- `era_offsets(stats, *, train_end) -> Mapping[(pool, age), float]`: the era term (the owner's
+  answer on #794, D10 as amended: "pre-2014 races add training only, with the era term"). Per
+  (pool, age), the least-squares fit of the training moves y_i = m_band(i) + delta *
+  1[day_i < PRICE_ERA_START] over the days on or before `train_end`; exact from per-(pool, age,
+  band) sums split by the day's era: delta = (S_pre - sum_b n_b_pre S_b / n_b) / (N_pre - sum_b
+  n_b_pre^2 / n_b), n_b and S_b over both eras. Without a pre-2014 day it is empty (or every
+  value is 0). The unidentified case (pre-2014 moves only in bands with no later move) is not
+  pinned.
 - `fit_fold(stats, *, train_end, wide, bands, prior_n) -> NowcastV0`: `stats` maps an ISO day
-  ("YYYY-MM-DD") to its DayStats; only days on or before `train_end` (a date) enter. Its WIN and
-  PLACE cells and sigma0 equal `NowcastV0.fit` on those days' (odds_t, odds_final) pairs, its grid's
-  minutes are the ages, and its QUINELLA_PLACE cells and sigma0 are `wide`'s (the logged-days fit)
-  unchanged, as nowcast_store's `_with_wide`; `fit_id` is non-empty.
+  ("YYYY-MM-DD") to its DayStats; only days on or before `train_end` (a date) enter. Each
+  pre-2014 move is shifted by -delta (`era_offsets`), then its WIN and PLACE cells and sigma0 are
+  `NowcastV0.fit`'s maths on the moves: equal to `NowcastV0.fit` on those days' (odds_t,
+  odds_final) pairs with each pre-2014 odds_final times exp(-delta[(pool, age)]) (with no
+  pre-2014 day, exactly `NowcastV0.fit`). Its grid's minutes are the ages. Wide on the fold grid:
+  its QUINELLA_PLACE cell at age a is `wide`'s (the logged-days fit) cell at `bucket_for(a,
+  wide.grid)` relabelled `tau_min=a`, sigma0[(WIDE, a)] likewise, and no Wide cell at any other
+  tau; `fit_id` is non-empty.
 - `FoldNowcasts.fit(stats, *, variant, wide, bands, prior_n) -> FoldNowcasts`: the scored folds are
   `walk_forward` under `load_country_scheme("japan")` over the stats' days on or after
   `PRICE_ERA_START`, so either variant's first scored quarter is 2020-Q1 (the owner's answer on
   #794). One `fit_fold` per fold at its embargoed `train_end`, on the variant's days: "reform"
-  from PRICE_ERA_START, "full-era" from the first day (pre-2014 days add training only).
-  `nowcast_for(race_date)` is the fit of the fold whose test window (test_start..test_end) holds
-  the date, and raises KeyError outside every scored fold.
+  from PRICE_ERA_START (no era term), "full-era" from the first day (pre-2014 days add training
+  only, through the era term). `nowcast_for(race_date)` is the fit of the fold whose test window
+  (test_start..test_end) holds the date, and raises KeyError outside every scored fold.
 - `horsetrack japan nowcast-fit --folds --variant <name>`: the development day files (holdout days
   dropped by file name and never opened, D14), the lag from
   `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`, the Wide cells of the fit `current.json`
   names and nowcast_v0.yaml's bands and prior_n. Writes under
   `$HORSETRACK_DATA_DIR/models/japan/v0/folds/` (any layout below it) one NowcastV0 fit file per
   scored fold and a JSON manifest with `variant`, `max_board_age_s_applied` (False) and `folds`:
-  entries with `fold`, `train_end` (ISO), `days` (the ISO days the fit read) and `fit_id`. One
+  entries with `fold`, `train_end` (ISO), `days` (the ISO days the fit read), `fit_id` and, for a
+  full-era fold, `era_offsets`: a list of {"pool", "age", "delta"} (a reform fold has none). One
   registry record per fold, family `japan-v0-nowcast-folds-v1`: the variant name in its
   `variant`, "jravan" in its sources; a scored record's `params["fit_id"]` is its fold's fit and
   its metrics hold the D8 diagnostics against the random walk (log predictive density, PIT
@@ -42,13 +55,16 @@ Module under test: `horsetrack.countries.japan.models.v0.nowcast_folds` (new), a
   every file beside it stay byte for byte unchanged.
 
 Every row is synthetic and written here (D21). Expected sums and examples are derived from the
-synthetic prices by the rule above, never read back from the module; the one-shot fits are
-`NowcastV0.fit` (#116, unchanged) on those examples.
+synthetic prices by the rule above, never read back from the module; the era offsets are
+`numpy.linalg.lstsq` on band dummies and the pre-2014 indicator; the one-shot fits are
+`NowcastV0.fit` (#116, unchanged) on those (era-shifted) examples. The pre-2014 days carry a
+common drift of their own (`ERA_LEVEL`), so a pooled fit without the era term fails.
 """
 
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import importlib
 import io
 import json
@@ -59,6 +75,7 @@ from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.dataset as ds
@@ -71,7 +88,13 @@ from horsetrack.core.eval.folds import load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import default_registry
 from horsetrack.countries.japan.board import snapshot
-from horsetrack.countries.japan.board.snapshot import BoardLag, DecisionGrid, load_decision_grid
+from horsetrack.countries.japan.board.snapshot import (
+    BoardLag,
+    DecisionGrid,
+    RaceBoard,
+    bucket_for,
+    load_decision_grid,
+)
 from horsetrack.countries.japan.logger.compact import SCHEMA
 from horsetrack.countries.japan.models.v0.calibration import WinCalibration
 from horsetrack.countries.japan.models.v0.nowcast import DriftCell, NowcastV0
@@ -110,6 +133,8 @@ FOLD_DAYS = {
     date(2020, 11, 8): ("KYO", -1.6),
 }
 PRE_ERA = (date(2012, 5, 6), date(2013, 10, 13))
+# The pre-2014 days' common drift (log move per unit of progress to the final): the era term
+ERA_LEVEL = {date(2012, 5, 6): 0.30, date(2013, 10, 13): 0.18}
 # (test_start, test_end, train_end) of the japan scheme on FOLD_DAYS' reform-era days
 FOLD_WINDOWS = (
     (date(2020, 1, 1), date(2020, 3, 31), date(2019, 12, 29)),
@@ -120,12 +145,15 @@ VARIANT_START = {"reform": PRICE_ERA_START, "full-era": date.min}
 
 # The command's store: a pre-2014 day, a quinella-only day on PRICE_ERA_START (no pair), three
 # scored-era days, and two holdout days (one valid with a sharp drift, one not parquet at all).
+# The full-era store adds a 2016 day, so its 2020-Q1 fold has a reform-era move and its era term
+# is identified; on CMD_DAYS alone reform's 2020-Q1 fold has no pair at all (a failed fold).
 CMD_DAYS = {
     date(2013, 10, 13): ("TOK", -2.0),
     date(2020, 1, 12): ("NAK", 0.8),
     date(2020, 5, 10): ("TOK", 1.5),
     date(2020, 11, 8): ("KYO", -1.0),
 }
+CMD_FULL_DAYS = {**CMD_DAYS, date(2016, 4, 10): ("HAN", -0.8)}
 QUINELLA_DAY = date(2014, 6, 7)
 CMD_TRAIN_ENDS = (date(2019, 12, 31), date(2020, 3, 31), date(2020, 9, 30))
 HELD = (date(2026, 11, 29), date(2026, 12, 1))
@@ -140,8 +168,9 @@ def win_odds(day: date, scale: float, race_no: int, runner: int, minutes: float)
     phase = ((runner * 7 + race_no * 3 + day.toordinal()) % 11 - 5) / 5.0
     progress = (13.0 - minutes) / 14.0
     wobble = 0.02 * ((runner * 13 + round(minutes * 10) * 7 + race_no) % 7 - 3)
+    level = ERA_LEVEL.get(day, 0.0) * progress  # a pre-2014 day's common drift
     base = WIN_BASE[runner - 1] * (1.0 + 0.03 * race_no)
-    return round(max(1.05, base * math.exp(0.3 * scale * phase * progress + wobble)), 4)
+    return round(max(1.05, base * math.exp(0.3 * scale * phase * progress + wobble + level)), 4)
 
 
 def place_odds(win: float) -> tuple[float, float]:
@@ -315,39 +344,93 @@ def examples_of(specs: dict, days) -> pd.DataFrame:
     )
 
 
-def one_shot(specs: dict, days, *, bands, prior_n) -> NowcastV0:
-    return NowcastV0.fit(
-        examples_of(specs, days), bands=bands, grid=DecisionGrid(AGES, 6), prior_n=prior_n
-    )
+def era_deltas(examples: pd.DataFrame, bands) -> dict[tuple[str, int], float]:
+    """The era term from first principles: per (pool, age) with a pre-2014 move, the coefficient
+    of the pre-2014 indicator in the least-squares fit of y on band dummies plus that indicator
+    (`numpy.linalg.lstsq`). Every (pool, age) the tests use is identified (asserted here)."""
+    y = np.log(examples["odds_final"].to_numpy(float)) - np.log(examples["odds_t"].to_numpy(float))
+    band = np.array([bisect_right(list(bands), o) for o in examples["odds_t"].to_numpy(float)])
+    pre = (examples["day"] < PRICE_ERA_START.isoformat()).to_numpy()
+    pools, ages = examples["pool"].to_numpy(), examples["tau_min"].to_numpy(int)
+    out = {}
+    for pool, age in sorted({(str(p), int(a)) for p, a in zip(pools, ages, strict=True)}):
+        mask = (pools == pool) & (ages == age)
+        if not pre[mask].any():
+            continue
+        dummies = [band[mask] == b for b in sorted(set(band[mask].tolist()))]
+        x = np.column_stack([*dummies, pre[mask]]).astype(float)
+        assert np.linalg.matrix_rank(x) == x.shape[1], (pool, age)  # the fixture identifies it
+        out[(pool, age)] = float(np.linalg.lstsq(x, y[mask], rcond=None)[0][-1])
+    return out
+
+
+def era_shifted(examples: pd.DataFrame, deltas: dict) -> pd.DataFrame:
+    """Each pre-2014 example's odds_final times exp(-delta[(pool, age)]): its move less delta."""
+    pre = (examples["day"] < PRICE_ERA_START.isoformat()).to_numpy()
+    factor = [
+        math.exp(-deltas[(str(p), int(a))]) if is_pre else 1.0
+        for p, a, is_pre in zip(examples["pool"], examples["tau_min"], pre, strict=True)
+    ]
+    return examples.assign(odds_final=examples["odds_final"].to_numpy(float) * np.array(factor))
+
+
+def one_shot(specs: dict, days, *, bands, prior_n, era: bool = True) -> NowcastV0:
+    """`NowcastV0.fit` on the days' pairs, the pre-2014 ones shifted by the era term (`era=False`:
+    pooled as they are, the fit the era term must beat)."""
+    examples = examples_of(specs, days)
+    if era:
+        examples = era_shifted(examples, era_deltas(examples, bands))
+    return NowcastV0.fit(examples, bands=bands, grid=DecisionGrid(AGES, 6), prior_n=prior_n)
+
+
+def history_differs(a: NowcastV0, b: NowcastV0) -> bool:
+    """Whether two fits' WIN and PLACE cells differ by more than the comparison tolerance."""
+    ka = {k for k in a.cells if k[0] != WIDE}
+    kb = {k for k in b.cells if k[0] != WIDE}
+    return ka != kb or any(abs(a.cells[k].mu - b.cells[k].mu) > 1e-6 for k in ka)
+
+
+def remapped_wide(wide: NowcastV0) -> tuple[dict, dict]:
+    """Wide on the fold grid: at each age a, the logged cells and sigma0 at bucket_for(a, its
+    grid), relabelled tau_min=a; nothing at any other tau."""
+    cells, sigma0 = {}, {}
+    for age in AGES:
+        source = bucket_for(age, wide.grid)
+        for (pool, tau, band), cell in wide.cells.items():
+            if pool == WIDE and tau == source:
+                cells[(WIDE, age, band)] = dataclasses.replace(cell, tau_min=age)
+        sigma0[(WIDE, age)] = wide.sigma0[(WIDE, source)]
+    return cells, sigma0
 
 
 def assert_fit_equals(model: NowcastV0, want: NowcastV0, wide: NowcastV0) -> None:
-    """WIN and PLACE cells and sigma0 are `want`'s; Wide cells and sigma0 are `wide`'s."""
+    """WIN and PLACE cells and sigma0 are `want`'s; Wide cells and sigma0 are `wide`'s at the
+    bucket of each age, relabelled (`remapped_wide`)."""
     history = {k: c for k, c in model.cells.items() if k[0] != WIDE}
     assert set(history) == set(want.cells), sorted(set(history) ^ set(want.cells))
     for key, cell in want.cells.items():
         got = history[key]
         assert got.n == cell.n, key
-        assert got.mu == pytest.approx(cell.mu, rel=1e-9, abs=1e-12), key
+        assert got.mu == pytest.approx(cell.mu, rel=1e-9, abs=1e-11), key
         assert got.sigma == pytest.approx(cell.sigma, rel=1e-7, abs=1e-7), key
     sigma0 = {k: s for k, s in model.sigma0.items() if k[0] != WIDE}
     assert set(sigma0) == set(want.sigma0)
     for key, s0 in want.sigma0.items():
         assert sigma0[key] == pytest.approx(s0, rel=1e-7, abs=1e-9), key
-    assert {k: c for k, c in model.cells.items() if k[0] == WIDE} == {
-        k: c for k, c in wide.cells.items() if k[0] == WIDE
-    }
-    for key, s0 in wide.sigma0.items():
-        if key[0] == WIDE:
-            assert model.sigma0[key] == pytest.approx(s0, rel=1e-12), key
+    wide_cells, wide_sigma0 = remapped_wide(wide)
+    assert {k: c for k, c in model.cells.items() if k[0] == WIDE} == wide_cells
+    got_sigma0 = {k: s for k, s in model.sigma0.items() if k[0] == WIDE}
+    assert set(got_sigma0) == set(wide_sigma0)
+    for key, s0 in wide_sigma0.items():
+        assert got_sigma0[key] == pytest.approx(s0, rel=1e-12), key
     assert set(model.days) - set(wide.days) == set(want.days)
     assert model.fit_id
 
 
-def logged_wide() -> NowcastV0:
-    """The logged-days fit the pointer names: Wide cells at every shipped grid tau, and WIN cells
-    and sigma0 at the D2 taus that no fold fit may keep."""
-    grid = load_decision_grid()
+def logged_wide(grid: DecisionGrid | None = None) -> NowcastV0:
+    """The logged-days fit the pointer names (default on the shipped grid): Wide cells at every
+    grid tau, and WIN cells and sigma0 at the D2 taus that no fold fit may keep."""
+    grid = load_decision_grid() if grid is None else grid
     bands, prior_n = bands_of_config()
     sigma0 = {
         (pool, tau): 0.03 + 0.002 * tau + 0.01 * i
@@ -360,7 +443,7 @@ def logged_wide() -> NowcastV0:
             cells[(WIDE, tau, band)] = DriftCell(
                 WIDE, tau, band, 10 + tau + band, 0.001 * tau - 0.01 * band, 0.02 + 0.001 * tau
             )
-    cells[(WIN, 5, 1)] = DriftCell(WIN, 5, 1, 999, 0.5, 0.5)
+    cells[(WIN, 2, 1)] = DriftCell(WIN, 2, 1, 999, 0.5, 0.5)
     cells[(WIN, 60, 6)] = DriftCell(WIN, 60, 6, 999, -0.5, 0.5)
     return NowcastV0(bands, grid, prior_n, ("2026-11-21", "2026-11-22"), sigma0, cells, OLD_ID)
 
@@ -610,7 +693,8 @@ def test_day_stats_are_cached_per_file_digest_and_lag(folds, data_dir, monkeypat
 )
 def test_fold_fits_equal_one_shot_fits_on_the_same_days(folds, data_dir, days, prior_n):
     """The sufficient statistics are exact: fit_fold on the days' stats is NowcastV0.fit on the
-    same days' pairs (cells, sigma0), Wide carried over from the logged fit."""
+    same days' pairs (cells, sigma0), the pre-2014 ones shifted by the least-squares era term
+    when the days hold any, Wide from the logged fit at each age's bucket."""
     bands, _ = bands_of_config()
     stats = fold_stats(folds, data_dir, bands=bands)
     chosen = {d.isoformat(): stats[d.isoformat()] for d in days}
@@ -653,7 +737,7 @@ def test_a_fold_fit_uses_only_days_on_or_before_its_train_end(folds, data_dir):
 def test_nowcast_for_returns_the_fit_of_the_fold_holding_the_date(folds, data_dir, variant):
     """Each date of a scored window (race day or not, its first and last day) gets that fold's
     fit: the one-shot fit on the variant's days on or before the fold's embargoed train_end.
-    Both variants score from 2020-Q1; full-era trains on the pre-2014 days too."""
+    Both variants score from 2020-Q1; full-era trains on the pre-2014 days too, era-shifted."""
     assert_fold_windows_hold()
     bands, prior_n = bands_of_config()
     stats = fold_stats(folds, data_dir, bands=bands)
@@ -676,9 +760,10 @@ def test_nowcast_for_returns_the_fit_of_the_fold_holding_the_date(folds, data_di
     assert len(set(fit_ids)) == len(FOLD_WINDOWS)
 
 
-def test_full_era_and_reform_fits_differ_only_by_the_pre_2014_days(folds, data_dir):
-    """The variants share their scored windows; a fold's full-era fit is the reform fit's days
-    plus the pre-2014 ones, so the two differ (the pre-era days drift apart)."""
+def test_full_era_fits_carry_the_era_term_of_the_pre_2014_days(folds, data_dir):
+    """The variants share their scored windows; a fold's full-era fit reads the reform fit's days
+    plus the pre-2014 ones, shifted by the era term: it is neither the pooled fit on every day
+    nor the reform fit, and the reform fit has no era term."""
     bands, prior_n = bands_of_config()
     stats = fold_stats(folds, data_dir, bands=bands)
     wide = logged_wide()
@@ -687,14 +772,95 @@ def test_full_era_and_reform_fits_differ_only_by_the_pre_2014_days(folds, data_d
         for v in ("reform", "full-era")
     )
     for test_start, _, train_end in FOLD_WINDOWS:
+        days = training_days("full-era", train_end)
+        shifted = one_shot(FOLD_DAYS, days, bands=bands, prior_n=prior_n)
+        pooled = one_shot(FOLD_DAYS, days, bands=bands, prior_n=prior_n, era=False)
+        plain = one_shot(
+            FOLD_DAYS, training_days("reform", train_end), bands=bands, prior_n=prior_n
+        )
+        assert history_differs(shifted, pooled) and history_differs(shifted, plain)  # fixture
+
         r, f = reform.nowcast_for(test_start), full.nowcast_for(test_start)
         assert r.fit_id != f.fit_id
         assert set(f.days) - set(r.days) == {d.isoformat() for d in PRE_ERA}
-        assert_fit_equals(
-            f,
-            one_shot(FOLD_DAYS, training_days("full-era", train_end), bands=bands, prior_n=prior_n),
-            wide,
+        assert_fit_equals(f, shifted, wide)
+        assert_fit_equals(r, plain, wide)
+
+
+def test_era_offsets_are_the_least_squares_era_term_of_the_training_days(folds, data_dir):
+    """delta per (pool, age) is the pre-2014 indicator's coefficient in the least-squares fit on
+    band dummies over the days on or before train_end; days with no pre-2014 day have none."""
+    bands, _ = bands_of_config()
+    stats = fold_stats(folds, data_dir, bands=bands)
+    for train_end in (date(2014, 6, 7), date(2019, 12, 29), date(2020, 9, 30)):
+        days = [d for d in FOLD_DAYS if d <= train_end]
+        want = era_deltas(examples_of(FOLD_DAYS, days), bands)
+        assert set(want) == {(p, a) for p in (WIN, PLACE) for a in AGES}
+        assert all(abs(v) > 0.01 for v in want.values()), want  # the fixture has an era term
+
+        got = folds.era_offsets(stats, train_end=train_end)
+
+        got = {(str(p), int(a)): float(v) for (p, a), v in got.items()}
+        assert set(got) == set(want)
+        for key, delta in want.items():
+            assert got[key] == pytest.approx(delta, rel=1e-9, abs=1e-12), key
+    reform_only = {d: s for d, s in stats.items() if d >= PRICE_ERA_START.isoformat()}
+    offsets = folds.era_offsets(reform_only, train_end=date(2020, 9, 30))
+    assert all(float(v) == 0.0 for v in offsets.values()), offsets
+
+
+def wide_board() -> RaceBoard:
+    """A three-runner board with Wide pairs in bands 1 and 3 of nowcast_v0.yaml."""
+    at = datetime(2020, 1, 5, 1, 29, tzinfo=UTC)
+    return RaceBoard(
+        race_id="jra:2020-01-05:NAK:01",
+        post_utc=at + timedelta(minutes=6),
+        at_utc=at,
+        capture_utc=at,
+        final=False,
+        win={1: 2.0, 2: 5.0, 3: 9.0},
+        place={},
+        wide={(1, 2): (3.0, 4.0), (1, 3): (12.0, 15.0), (2, 3): (4.5, 6.0)},
+        totals={},
+        scratched=frozenset(),
+    )
+
+
+def test_a_fold_fit_draws_wide_at_its_ages_from_the_logged_cell_at_the_bucket(folds, data_dir):
+    """Wide on the fold grid: draws at tau 11 and 6 work and use the logged fit's cell at
+    bucket_for(age, its grid). On a logged grid with an 8-minute horizon 11 reads the 16-minute
+    cells and 6 the 8-minute ones; on the shipped grid both read 16."""
+    bands, prior_n = bands_of_config()
+    specs = {date(2016, 4, 10): ("HAN", -0.8)}
+    files = write_days(data_dir, specs)
+    stats = {d: folds.day_stats(p, lag=LAG, bands=bands) for d, p in files.items()}
+    board = wide_board()
+    shocks = {
+        1: np.array([0.0, 1.0, -0.5]),
+        2: np.array([0.5, -1.0, 0.25]),
+        3: np.array([-0.3, 0.2, 1.5]),
+    }
+    custom = DecisionGrid((60, 30, 16, 8, 2, 1), 2)
+    assert [bucket_for(a, custom) for a in AGES] == [16, 8]
+    for grid in (load_decision_grid(), custom):
+        wide = logged_wide(grid)
+
+        model = folds.fit_fold(
+            stats, train_end=date(2016, 4, 10), wide=wide, bands=bands, prior_n=prior_n
         )
+
+        assert_fit_equals(model, one_shot(specs, specs, bands=bands, prior_n=prior_n), wide)
+        for age in AGES:
+            source = bucket_for(age, grid)
+            drawn = model.draws(board, pool=WIDE, tau_min=age, shocks=shocks)
+            assert drawn.combinations == ("1,2", "1,3", "2,3")
+            for j, (a, b) in enumerate(sorted(board.wide)):
+                lo = board.wide[(a, b)][0]
+                cell = wide.cells[(WIDE, source, bisect_right(list(bands), lo))]
+                assert model.cell(WIDE, age, cell.band) == dataclasses.replace(cell, tau_min=age)
+                eps = (shocks[a] + shocks[b]) / math.sqrt(2.0)
+                want = np.maximum(lo * np.exp(cell.mu + cell.sigma * eps), 1.0)
+                assert drawn.odds[:, j] == pytest.approx(want, rel=1e-12), (grid, age, (a, b))
 
 
 @pytest.mark.parametrize("variant", ["reform", "full-era"])
@@ -767,8 +933,8 @@ def write_current_fits(data_dir: Path) -> dict:
     return names
 
 
-def write_command_store(data_dir: Path) -> None:
-    write_days(data_dir, CMD_DAYS)
+def write_command_store(data_dir: Path, specs: dict) -> None:
+    write_days(data_dir, specs)
     folder = jravan_dir(data_dir)
     write_parquet(folder / f"{QUINELLA_DAY.isoformat()}.parquet", quinella_rows(QUINELLA_DAY))
     write_parquet(folder / f"{HELD[0].isoformat()}.parquet", day_rows(HELD[0], "HAN", 8.0))
@@ -806,29 +972,36 @@ def run_folds(variant: str):
     return CliRunner().invoke(app, ["japan", "nowcast-fit", "--folds", "--variant", variant])
 
 
-def cmd_pair_days(train_end: date, variant: str) -> list[date]:
-    return [d for d in CMD_DAYS if VARIANT_START[variant] <= d <= train_end]
+def cmd_pair_days(specs: dict, train_end: date, variant: str) -> list[date]:
+    return [d for d in specs if VARIANT_START[variant] <= d <= train_end]
 
 
-def assert_manifest_days(entry: dict, variant: str) -> None:
+def assert_manifest_days(entry: dict, variant: str, specs: dict) -> None:
     """The fit read only days on or before its train_end, and every such day with a pair."""
     train_end = date.fromisoformat(entry["train_end"])
     eligible = {
-        d.isoformat() for d in (*CMD_DAYS, QUINELLA_DAY) if VARIANT_START[variant] <= d <= train_end
+        d.isoformat() for d in (*specs, QUINELLA_DAY) if VARIANT_START[variant] <= d <= train_end
     }
-    with_pairs = {d.isoformat() for d in cmd_pair_days(train_end, variant)}
+    with_pairs = {d.isoformat() for d in cmd_pair_days(specs, train_end, variant)}
     assert with_pairs <= set(entry["days"]) <= eligible, entry
+
+
+def manifest_offsets(entry: dict) -> dict[tuple[str, int], float]:
+    return {
+        (str(o["pool"]), int(o["age"])): float(o["delta"]) for o in entry.get("era_offsets") or []
+    }
 
 
 def test_the_folds_command_writes_fits_manifest_and_records_and_leaves_current_json(
     folds, data_dir
 ):
     """A full-era run on a synthetic store: one fit per fold under models/japan/v0/folds/, each
-    the one-shot fit on its days with the logged Wide cells; a manifest saying max_board_age_s is
-    not applied; one scored record per fold with the D8 diagnostics against the random walk; the
-    pointer and every file beside it untouched."""
+    the era-shifted one-shot fit on its days with the logged Wide cells at each age's bucket; a
+    manifest saying max_board_age_s is not applied and recording each fold's era offsets; one
+    scored record per fold with the D8 diagnostics against the random walk; the pointer and every
+    file beside it untouched."""
     assert_fold_windows_hold()
-    write_command_store(data_dir)
+    write_command_store(data_dir, CMD_FULL_DAYS)
     write_current_fits(data_dir)
     before = snapshot_models(data_dir)
     bands, prior_n = bands_of_config()
@@ -844,10 +1017,16 @@ def test_the_folds_command_writes_fits_manifest_and_records_and_leaves_current_j
     assert [date.fromisoformat(e["train_end"]) for e in entries] == list(CMD_TRAIN_ENDS)
     assert len({json.dumps(e["fold"], sort_keys=True) for e in entries}) == len(entries)
     for entry in entries:
-        assert_manifest_days(entry, "full-era")
+        assert_manifest_days(entry, "full-era", CMD_FULL_DAYS)
         model = fits[entry["fit_id"]]
-        days = cmd_pair_days(date.fromisoformat(entry["train_end"]), "full-era")
-        assert_fit_equals(model, one_shot(CMD_DAYS, days, bands=bands, prior_n=prior_n), wide)
+        days = cmd_pair_days(CMD_FULL_DAYS, date.fromisoformat(entry["train_end"]), "full-era")
+        want = one_shot(CMD_FULL_DAYS, days, bands=bands, prior_n=prior_n)
+        assert_fit_equals(model, want, wide)
+        deltas = era_deltas(examples_of(CMD_FULL_DAYS, days), bands)
+        offsets = manifest_offsets(entry)
+        assert set(offsets) == set(deltas) == {(p, a) for p in (WIN, PLACE) for a in AGES}
+        for key, delta in deltas.items():
+            assert offsets[key] == pytest.approx(delta, rel=1e-9, abs=1e-12), (entry["fold"], key)
 
     records = default_registry(COUNTRY).records(FAMILY_ID)
     assert len(records) == len(entries)
@@ -863,12 +1042,13 @@ def test_the_folds_command_writes_fits_manifest_and_records_and_leaves_current_j
 
 
 def test_a_failed_fold_gets_a_failed_record_too(folds, data_dir):
-    """Reform on the same store: 2020-Q1 trains on the quinella-only PRICE_ERA_START day alone,
-    so it has no pair and no fit; it still gets its (failed) record, and the other two folds
-    their fits and scored records."""
-    write_command_store(data_dir)
+    """Reform on CMD_DAYS: 2020-Q1 trains on the quinella-only PRICE_ERA_START day alone, so it
+    has no pair and no fit; it still gets its (failed) record, and the other two folds their
+    fits (plain NowcastV0.fit, no era term) and scored records."""
+    write_command_store(data_dir, CMD_DAYS)
     write_current_fits(data_dir)
     before = snapshot_models(data_dir)
+    bands, prior_n = bands_of_config()
 
     run_folds("reform")
 
@@ -878,9 +1058,13 @@ def test_a_failed_fold_gets_a_failed_record_too(folds, data_dir):
     fitted = [e for e in manifest["folds"] if e.get("fit_id")]
     assert sorted(e["train_end"] for e in fitted) == [d.isoformat() for d in CMD_TRAIN_ENDS[1:]]
     for entry in fitted:
-        assert_manifest_days(entry, "reform")
+        assert_manifest_days(entry, "reform", CMD_DAYS)
         assert entry["fit_id"] in fits
         assert date(2013, 10, 13).isoformat() not in fits[entry["fit_id"]].days
+        days = cmd_pair_days(CMD_DAYS, date.fromisoformat(entry["train_end"]), "reform")
+        want = one_shot(CMD_DAYS, days, bands=bands, prior_n=prior_n, era=False)
+        assert_fit_equals(fits[entry["fit_id"]], want, logged_wide())
+        assert all(v == 0.0 for v in manifest_offsets(entry).values()), entry
     records = default_registry(COUNTRY).records(FAMILY_ID)
     assert len(records) == len(CMD_TRAIN_ENDS)
     assert sorted(r.status for r in records) == ["failed", "scored", "scored"]
@@ -894,7 +1078,7 @@ def test_holdout_day_files_are_never_opened(folds, data_dir, monkeypatch):
     """D14: one holdout day's file is valid parquet with a sharp drift, the other is not parquet;
     every open and parquet read is watched and none names a holdout day, the run still writes
     its folds, and no fold reaches the holdout's quarter."""
-    write_command_store(data_dir)
+    write_command_store(data_dir, CMD_FULL_DAYS)
     write_current_fits(data_dir)
     opened: list[str] = []
 
