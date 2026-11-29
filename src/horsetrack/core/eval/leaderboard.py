@@ -93,8 +93,16 @@ from horsetrack.core.eval.reports import (
 KINDS = ("rule", "comparator", "cell", "model", "member", "other")
 SELECTIONS = ("decision_time", "card_only", "look_ahead", "unknown")
 # #713: the rule read on the nowcast's projection of the final board from the board at post - k,
-# placeable at T-k (not look-ahead) and not the plain board at T-k either; exactly these three.
-PREDICTED_FINAL_SELECTIONS = ("predicted_final@T-10", "predicted_final@T-5", "predicted_final@T-2")
+# placeable at T-k (not look-ahead) and not the plain board at T-k either; exactly these labels.
+# #792: T-11 and T-6, the history boards' checkpoints (owner decision 3a, 2026-11-29); #713's
+# T-10, T-5 and T-2 stay accepted because their rows are on the record.
+PREDICTED_FINAL_SELECTIONS = (
+    "predicted_final@T-11",
+    "predicted_final@T-10",
+    "predicted_final@T-6",
+    "predicted_final@T-5",
+    "predicted_final@T-2",
+)
 ACCEPTED_SELECTIONS = (*SELECTIONS, *PREDICTED_FINAL_SELECTIONS)
 N_UNITS = ("bets", "races", "days")
 

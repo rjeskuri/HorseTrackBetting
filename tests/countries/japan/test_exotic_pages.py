@@ -22,9 +22,20 @@ Contract pinned here (the coder follows it):
   peaks under 200 MB RSS (in a child process, counting its own memory only: child_memory.py).
 
 Pages are synthetic (jradb_pages.legs / jradb_pages.win5). Their layout follows the 馬連 page the
-real-page tests check (one table per leading leg, a row per last leg); no real 枠連 / 馬単 / 3連複
-/ 3連単 / WIN5 page is saved yet. Expected values are written out or derived from a formula here,
-never computed by the code under test.
+real-page tests check (one table per leading leg, a row per last leg). Expected values are written
+out or derived from a formula here, never computed by the code under test.
+
+Ticket #800: the 枠連 and 3連単 pages the site serves are not laid out so (the logged pages of
+2026-11-28: the 3連単 rows and the 枠連 prices were never read). A 枠連 table's caption prints no
+text (the bracket is its class wakuN and an image, alt 枠N + colour); a 3連単 page is one
+`div.tan3_unit` per first-place runner, one `li` per second-place runner (its first two legs in two
+`div.p_line`), and a table whose caption says only 3着. Both print a blank cell (&nbsp;) for a
+combination not sold (a one-runner bracket's own pair, a 3連単 row repeating the second leg):
+no row. 取消 / 除外: no row; 票数なし (no tickets yet): a row with odds None and that text as
+status_raw.
+Built by jradb_pages.bracket_quinella / jradb_pages.tierce, and hand-written in
+tests/fixtures/synthetic/jra_odds_{bracket_quinella,tierce}.html. Both layouts are read: the
+`legs` pages above stay as they are.
 """
 
 from __future__ import annotations
@@ -32,6 +43,7 @@ from __future__ import annotations
 import random
 from datetime import date, datetime, timezone
 from itertools import combinations, combinations_with_replacement, permutations
+from pathlib import Path
 
 import child_memory
 import jradb_pages as pages
@@ -314,6 +326,151 @@ def test_parsing_an_18_runner_trifecta_page_peaks_under_200_mb(tmp_path):
     assert peak < PEAK_LIMIT_BYTES, f"peak RSS {peak / 1e6:.1f} MB"
     logged = odds_log.read_rows(log_file)
     assert {r["combination"]: r["odds"] for r in logged if r["combination"] != POOL} == want
+
+
+# ---------------------------------------------------------------- the site's layout (#800)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "synthetic"
+UNSOLD = "票数なし"  # no ticket sold on the combination yet: printed in place of a price
+
+
+def priced_rows(rows: list[dict]) -> list[dict]:
+    """The rows of a board but its pool total."""
+    return [r for r in rows if r["combination"] != POOL]
+
+
+@pytest.mark.parametrize("field", [18, 8, 3], ids=lambda n: f"{n}-runners")
+def test_a_tierce_page_gives_one_priced_row_per_ordered_triple(field):
+    runners = list(range(1, field + 1))
+    triples = list(permutations(runners, 3))
+    count = {18: 4_896, 8: 336, 3: 6}[field]  # n (n - 1) (n - 2)
+    assert len(triples) == count
+    odds = {t: trifecta_odds(*t) for t in triples}
+    body = pages.tierce(SAT, MEETING, 11, runners, odds, state=NOW_STATE)
+
+    priced = priced_rows(rows_of(body, "TIERCE"))
+
+    assert len(priced) == count, "one row per ordered triple, none for the blank repeated legs"
+    # every row exactly as the odds log keeps it: finishing order "a,b,c", the price as printed
+    want = [price_row("TIERCE", ",".join(map(str, t)), price) for t, price in odds.items()]
+    assert by_key(priced) == by_key(want)
+    assert all(len(set(r["combination"].split(","))) == 3 for r in priced)
+
+
+def bracket_price(a: int, b: int, k: int) -> float:
+    """A distinct price per bracket pair, varied per case by `k`."""
+    return round(2.5 + 11.3 * a + 3.7 * b + k / 10, 1)
+
+
+# case -> (brackets holding two or more runners: their own pair is sold, the others' print blank;
+#          cells printed in place of a price; the 発売票数 table, a final board's only)
+BRACKET_CASES = {
+    "9-runners-live": ({8}, {}, ()),
+    "16-runners-final": (set(range(1, 9)), {}, [("枠連", 54_321), ("総票数合計", 8_765_432)]),
+    "13-runners-final-scratch-and-unsold": (
+        {4, 5, 6, 7, 8},
+        {(6, 6): "取消", (1, 8): UNSOLD, (7, 7): UNSOLD},
+        [("総票数合計", 7_777_777), ("枠連", 22_222)],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(BRACKET_CASES))
+def test_a_bracket_quinella_page_gives_bracket_prices_beside_its_pool_total(case):
+    doubles, printed, votes = BRACKET_CASES[case]
+    k = list(BRACKET_CASES).index(case)
+    race_no = 5 + k
+    race_id = f"jra:2026-11-28:TOK:{race_no:02d}"
+    final = bool(votes)
+    kw = dict(race_id=race_id, state=FINAL, updated=None) if final else dict(race_id=race_id)
+
+    odds: dict[tuple[int, int], object] = {}
+    want = []
+    for a, b in combinations_with_replacement(range(1, 9), 2):
+        if a == b and a not in doubles:
+            continue  # a one-runner bracket's own pair: printed blank, no row
+        cell = printed.get((a, b), bracket_price(a, b, k))
+        odds[(a, b)] = cell
+        if cell in pages.SCRATCH_WORDS:
+            continue
+        status = cell if isinstance(cell, str) else None
+        price = None if status else cell
+        want.append(price_row("BRACKET_QUINELLA", f"{a},{b}", price, status, **kw))
+    page_state = FINAL if final else NOW_STATE
+    body = pages.bracket_quinella(SAT, MEETING, race_no, odds, state=page_state, votes=votes)
+
+    rows = rows_of(body, "BRACKET_QUINELLA", race_id=race_id)
+
+    assert len(want) == 28 + len(doubles) - sum(1 for c in printed.values() if c == "取消")
+    assert by_key(priced_rows(rows)) == by_key(want), "one row per bracket pair, ascending"
+    tickets = dict(votes).get("枠連")
+    if tickets is not None:  # the pool total beside the prices, from the page's own 枠連 line
+        assert [r for r in rows if r["combination"] == POOL] == [
+            pool_row("BRACKET_QUINELLA", float(tickets * UNIT_STAKE), **kw)
+        ]
+
+
+TIERCE_FIXTURE = {  # jra_odds_tierce.html: five declared, No 4 scratched (取消), live
+    "1,2,3": 48.2, "1,2,5": 96.0, "1,3,2": 61.7, "1,3,5": 130.4, "1,5,2": 155.9,
+    "1,5,3": 210.3,
+    "2,1,3": 52.6, "2,1,5": 118.1, "2,3,1": 74.5, "2,3,5": 240.8, "2,5,1": 199.0,
+    "2,5,3": 333.3,
+    "3,1,2": 88.8, "3,1,5": 270.2, "3,2,1": 101.5, "3,2,5": 412.6, "3,5,1": 388.4,
+    "3,5,2": 455.7,
+    "5,1,2": 520.9, "5,1,3": 610.0, "5,2,1": 702.3, "5,2,3": UNSOLD, "5,3,1": 845.1,
+    "5,3,2": UNSOLD,
+}  # fmt: skip
+BRACKET_FIXTURE = {  # jra_odds_bracket_quinella.html: final, 1-4 one runner, 6-6 取消, 8-8 unsold
+    "1,2": 14.6, "1,3": 22.1, "1,4": 9.8, "1,5": 31.4, "1,6": 18.0, "1,7": 45.3, "1,8": 27.7,
+    "2,3": 36.2, "2,4": 12.9, "2,5": 52.0, "2,6": 24.4, "2,7": 61.8, "2,8": 33.5,
+    "3,4": 16.3, "3,5": 70.6, "3,6": 41.2, "3,7": 88.1, "3,8": 58.9,
+    "4,5": 7.4, "4,6": 5.1, "4,7": 11.7, "4,8": 8.6,
+    "5,5": 120.5, "5,6": 19.9, "5,7": 64.0, "5,8": 39.3,
+    "6,7": 26.8, "6,8": 15.2,
+    "7,7": 233.4, "7,8": 47.6,
+    "8,8": UNSOLD,
+}  # fmt: skip
+# file -> (pool, race number, page state, fetched, its source update, prices, pool total or None)
+FIXTURE_CASES = {
+    "jra_odds_tierce.html": (
+        "TIERCE",
+        9,
+        "14時02分現在オッズ",
+        datetime(2026, 11, 28, 5, 2, 40, tzinfo=UTC),
+        datetime(2026, 11, 28, 5, 2, tzinfo=UTC),
+        TIERCE_FIXTURE,
+        None,
+    ),
+    "jra_odds_bracket_quinella.html": (
+        "BRACKET_QUINELLA",
+        11,
+        FINAL,
+        datetime(2026, 11, 28, 6, 40, 5, tzinfo=UTC),
+        None,
+        BRACKET_FIXTURE,
+        12_345_600.0,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(FIXTURE_CASES))
+def test_the_synthetic_site_pages_parse_to_their_hand_checked_rows(name):
+    pool, race_no, state, fetched, updated, table, investment = FIXTURE_CASES[name]
+    race_id = f"jra:2026-11-28:TOK:{race_no:02d}"
+    body = (FIXTURES / name).read_text(encoding="utf-8").encode("cp932")
+    kw = dict(race_id=race_id, state=state, updated=updated, fetched=fetched)
+
+    board = ep.read_board(body, pool)
+    rows = list(ep.board_rows(board, race_id, pool, snapshot_utc=SNAP, fetched_utc=fetched))
+
+    assert (board.meeting, board.race_no) == ((SAT, "TOK"), race_no)
+    want = [
+        price_row(pool, c, None, v, **kw) if v == UNSOLD else price_row(pool, c, v, **kw)
+        for c, v in table.items()
+    ]
+    assert by_key(priced_rows(rows)) == by_key(want)
+    if investment is not None:
+        assert [r for r in rows if r["combination"] == POOL] == [pool_row(pool, investment, **kw)]
 
 
 # ---------------------------------------------------------------- WIN5
