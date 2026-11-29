@@ -68,6 +68,7 @@ per family, each holding that family's runs.
 - [japan-jrdb-10am-e15-coplacer-place-v2](japan-jrdb-10am-e15-coplacer-place-v2.md)
 - [japan-late-path-jravan](japan-late-path-jravan.md)
 - [japan-late-path-jravan-trial](japan-late-path-jravan-trial.md)
+- [japan-late-window-v1](japan-late-window-v1.md)
 - [japan-n8-spread-scan-bracket](japan-n8-spread-scan-bracket.md)
 - [japan-n8-spread-scan-exacta](japan-n8-spread-scan-exacta.md)
 - [japan-n8-spread-scan-quinella](japan-n8-spread-scan-quinella.md)
