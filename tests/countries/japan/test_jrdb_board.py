@@ -1,80 +1,76 @@
-"""JRDB 10am-board proxies for the floor and co-placer rules (ticket #84, epic #72; 08 §5.4 step 2,
-§4 E14, E15).
+"""The JRDB 10am-board proxies for the floor and co-placer rules (ticket #84, epic #72; 08 §5.4
+step 2, §4 E14, E15).
 
 Contract pinned here (`horsetrack.countries.japan.studies.jrdb_board`). Where the ticket left a
 choice open, the test-author's choice is marked (*).
 
-- `board_10am(con, race_ids, *, rules, decision_utc=None) -> pd.DataFrame`: JRDB's pre-race board
-  of `race_ids` from the store table `jrdb_pre_race` in the DuckDB connection `con`, read through
-  `core.store.asof.read_asof` at the JRDB release time. Columns `race_id`, `horse_id`, `odds` and
-  `available_utc` (the ticket's; (*) others may follow them), at most one row per runner, only for
-  the requested races. The board is TYB's `tyb_win_odds` taken at `tyb_odds_time` ("HHMM" on the
-  clock of `rules["tz"]` on `race_date`), the board #103's `board_vs_final.jrdb_board` reads.
-  availability.yaml has no release-time rule for it (its `tyb_` columns are labels), so by the
-  owner's amendment of 2026-11-27 the release time is a counted variant: (*) `rules` is #103's
-  rule, `{"tz": ..., "release_lag_min": minutes}`; a row is released at its odds time plus the lag,
-  and `available_utc` is that instant, timezone-aware. (*) `decision_utc` is `jrdb_board`'s: a
-  Series of timezone-aware instants indexed by race_id, each race's own t. A runner is on the
-  board at t only if available_utc <= its race's t (the boundary included); a race without a t has
-  no board; without `decision_utc` the board is read as of now. A row without a release time (no
-  odds time, or one that is not a clock time) is on no board. `odds` is never filled from another
-  price (the store's final `runners.win_odds`, a `final_odds` table, KYI's `kyi_base_odds`): a
-  runner without TYB odds is absent or null.
-- (*) `select_10am(con, race_ids, *, rules, decision_utc=None) -> pd.DataFrame`: the picks made on
-  `board_10am`'s board (same arguments), one row per selected runner: `hypothesis_id` ("E14" or
-  "E15"), `race_id`, and the runner as `horse_no` or `horse_id`. Other columns are allowed; a
-  `variant` column, if there is one, groups the picks of each variant.
-  - E14, heavy-favourite Place: the board's unique favourite when it is heavy. The cut-off is the
-    frozen spec's; these tests only bound it: a favourite at or under 1.1 (#82's floor) with five
-    or more runners priced is heavy, one at 1.6 or over is not, and no pick is priced above 1.5.
-  - E15 step 2, #83's `step2_selections` on this board: five or more runners priced on the board,
-    a unique favourite at or under 1.5 (within 1e-9), then the runners ranked 2 and 3 by board WIN
-    odds (rank = 1 + the runners priced strictly shorter).
-  The selection reads the JRDB board only. Removing the final-odds tables (`final_odds`, the
-  store's `runners` with their final win_odds) or the dividends from `con`, or reordering the
-  final odds, leaves the picks unchanged.
-- `run_study(out_dir) -> dict` on the store under `$HORSETRACK_DATA_DIR/processed/jra` (races,
-  runners, dividends, jrdb_pre_race, meetings; the store's own column names and types):
-  - both specs, E14's and E15's, are frozen in `default_registry("japan")` before any store row is
-    read, (*) as two families: here the store appears only once two families are frozen, every
-    freeze line comes before every run line, and E14's and E15's records are in different
-    families. Each frozen spec names the sources 'netkeiba' and 'jrdb'. A family already frozen
-    with another spec stops the run with `FamilyAlreadyFrozen` and no record;
-  - development rows only: a race on a holdout day is never selected or scored, and the holdout
-    is never opened;
-  - every record has ticket 84 and 'netkeiba' and 'jrdb' among its sources. Each 10am record
-    names its release-time assumption under a `components` or `params` key that says "release" or
-    "lag", so the assumption is part of the variant (counted);
-  - the Japan private leaderboard (`leaderboard_build.build_rows`, from the registry through
-    docs/specs/leaderboard.md's convention or an adapter) holds, for E14 and for E15, a measured
-    PLACE row selected at the decision time ('decision_time'), withheld (D21). Its return per ¥100
-    is the mean final Place dividend (yen per 100, 0 when unplaced) of the 10am picks; it is never
-    the value a board read after t, a holdout race, a board filled from the final price or a
-    selection on the final price would give. E14 also has a measured 'look_ahead' row (selected at
-    the final);
-  - every file under `out_dir` is written through `write_report` with 'jrdb' among its sources,
-    and the report (.md) with 'netkeiba' and 'jrdb'. An `out_dir` inside the repository raises
-    `LicensedOutputInRepo` and nothing is written there;
-  - the committed registry summary (`registry.summary_dir("japan")`, redirected here) has each
-    family's file with `WITHHELD_LABEL` and no figure, and nothing in the repository's summary or
-    leaderboard folders changes.
+- The 10am board is SED's: `sed_win_odds_10am` (pool "WIN") and `sed_place_odds_10am` (pool
+  "PLACE") in the store table `jrdb_post_race`. It is never TYB's board (`jrdb_pre_race`'s
+  `tyb_win_odds` / `tyb_place_odds`, taken at a per-race `tyb_odds_time`: #103's board, not the
+  10am one) and never a final price (SED's `sed_win_odds`, `sed_place_odds_low`,
+  `sed_win_pop_rank`, the store's `runners.win_odds`, the jravan `final_odds`).
+- `board_10am(con, race_ids, *, rules, decision_utc) -> pd.DataFrame`: that board from the DuckDB
+  connection `con`, read through `read_asof` at its release time. `rules` (*):
+  `release_lag_min`, minutes >= 0, finite, not a bool (required: ValueError when it is missing or
+  not such a number), and `tz` (default Asia/Tokyo). A row is released at race_date 10:00 on the
+  `tz` clock + release_lag_min: an assumption (availability.yaml has no rule for it and the store
+  keeps no JRDB release log), so the study's config lists the lags as counted variants.
+  `decision_utc` (*): a Series of timezone-aware instants indexed by race_id, each race's own t;
+  a runner's board counts only if released at or before its own race's t (the boundary
+  included), never by another race's later t; a requested race without a t (missing, or NaT) has
+  no board. (*) The frame is long, one row per runner and pool at most: race_id, horse_no,
+  horse_id, pool, odds and available_utc (the release, timezone-aware), for the requested races
+  only. A runner whose 10am figure is null has no row in that pool, or a null odds: never a value
+  from another price.
+- (*) `race_view(board, race_id) -> studies.avoidance.RaceView`: the race's rows of a
+  `board_10am` frame as #81's RaceView, the view #82's floor rule and #83's ranks read: board
+  columns pool, combination (the horse number as a string) and odds, one row per (pool,
+  combination), the WIN and the PLACE figures both; its selection label is not look-ahead. A race
+  without rows has an empty board that still has those columns.
+- (*) `e14_selection(view) -> list[int]`: E14 on the view, #82's L2 'never bet at the floor' on
+  the 10am PLACE figure: the horse numbers whose PLACE price on the view is at the floor
+  (`avoidance_price.at_floor`: 1.0 <= odds <= 1.1 within 1e-9; an unpriced figure, missing or
+  under 1.0, never is).
+- (*) `e15_selection(view) -> list[int]`: E15 step 2 on the view, #83's `select_at_t` rule: the
+  horse numbers ranked 2 or 3 by WIN price (rank 1 + the runners priced strictly shorter) when
+  the race has a unique favourite at or under 1.5 (`coplacer.STEP2_FAV_MAX`) and Place is sold
+  (`jra.yaml`) for the number of runners priced on the view's WIN board; [] otherwise. Both
+  selections are compared as sets.
+- `run_study(out_dir)`: (*) the release lags are `config/jrdb_board.yaml`'s
+  `board.release_lags_min` (a non-empty list of distinct minutes >= 0), each a counted variant.
+  The run freezes both specs in the japan registry, an E14 family (records' hypothesis `E14` or
+  #82's `L2`) and an E15 family (`E15`), before it reads anything: here the store appears only
+  once two families are frozen. Its family ids are new: the TYB design's two families,
+  `japan-jrdb-10am-e14-heavy-favourite-place-v1` and `japan-jrdb-10am-e15-coplacer-place-v1`,
+  frozen and never run, stay as recorded and do not stop the run; a family of its own frozen
+  with another spec raises FamilyAlreadyFrozen, with nothing appended and nothing written. It
+  reads the development store under $HORSETRACK_DATA_DIR (holdout days never read, the holdout
+  never opened); selects each race on its 10am board at t = its post_utc - the primary decision
+  minutes (D2, config/decision.yaml); appends records of ticket 84 whose sources carry 'jrdb';
+  writes the committed registry summary, which shows them withheld; and writes its private
+  outputs through `write_report` under `out_dir`: a Markdown report and the private leaderboard
+  as `leaderboard.to_json` JSON. Every row of both families there is withheld (D21); each
+  hypothesis x lag has at least one 10am row (segment 'all', not look-ahead, its option id
+  naming `lag=<minutes:g>`, variants_searched counting at least the lags). An E15 10am row's n
+  is its selections (n_unit 'bets') or the races selected in ('races'). An `out_dir` inside the
+  repository raises LicensedOutputInRepo and nothing is created there.
 
-All data is synthetic: tables shaped like the store's, with no JRDB file or value. Expected picks
-and returns come from the fixture prices and the reference rules written below, never from the
-code under test. No date but one is in the Japan holdout; that one race is the holdout case.
+All data is synthetic: frames shaped like the store's JRDB SED and TYB tables and the JRA store,
+no JRDB file or value. Every TYB and final price in the fixtures differs from the 10am figure it
+sits beside. Expected values come from the tables written out here and from the clock and price
+arithmetic below, never from the code under test. CI runs pandas 3 (Arrow-backed strings): every
+key read from a frame is passed through str() or int().
 """
 
-# Ruff reads the module under test as third-party until it exists, then as first-party; the
-# block is written in its final order and I001 is waived so lint passes before and after.
-from __future__ import annotations  # noqa: I001
+from __future__ import annotations
 
+import contextlib
 import json
 import math
-import shutil
-import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -86,11 +82,10 @@ import pyarrow.parquet as pq
 import pytest
 
 from horsetrack.core import env
-from horsetrack.core.eval import holdout as holdout_mod
-from horsetrack.core.eval import leaderboard as leaderboard_mod
-from horsetrack.core.eval import registry as registry_mod
-from horsetrack.core.eval import reports as reports_mod
+from horsetrack.core.config import load_country_yaml, load_source
+from horsetrack.core.eval import holdout
 from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.core.eval.leaderboard import RowRefused, from_json
 from horsetrack.core.eval.registry import (
     WITHHELD_LABEL,
     FamilyAlreadyFrozen,
@@ -101,946 +96,1102 @@ from horsetrack.core.eval.registry import (
 from horsetrack.core.eval.reports import LicensedOutputInRepo
 from horsetrack.core.store import schemas
 from horsetrack.core.store.tables import ARROW_TYPES
-from horsetrack.countries.japan.research import leaderboard_build, pool_depth
-from horsetrack.countries.japan.studies import avoidance, avoidance_price, board_vs_final, coplacer
-from horsetrack.countries.japan.studies import jrdb_board as study
-from horsetrack.countries.japan.studies.jrdb_board import board_10am, run_study, select_10am
+from horsetrack.countries.japan.studies import jrdb_board as jb
+from horsetrack.countries.japan.studies.avoidance import RaceView
 
 JST = ZoneInfo("Asia/Tokyo")
-TZ = "Asia/Tokyo"
-EPS = 1e-9
-BOARD_COLUMNS = ("race_id", "horse_id", "odds", "available_utc")
-HYPOTHESES = ("E14", "E15")
+TEN_AM = {"WIN": "sed_win_odds_10am", "PLACE": "sed_place_odds_10am"}  # SED's 10時 figures
+FINAL = {"WIN": "sed_win_odds", "PLACE": "sed_place_odds_low"}  # SED's 確定 figures
+POP_RANK = "sed_win_pop_rank"
+SED = (*TEN_AM.values(), *FINAL.values(), POP_RANK)
+TYB = ("kyi_base_odds", "tyb_odds_time", "tyb_win_odds", "tyb_place_odds", "tyb_fetched_utc")
+BOARD_COLUMNS = {"race_id", "horse_no", "horse_id", "pool", "odds", "available_utc"}
+FLOOR, EPS = 1.1, 1e-9  # #82's floor (owner, 2026-11-24) and core.pricing's tolerance
+FAV_MAX = 1.5  # #83: "behind a ≤ 1.5 favourite" (08 §4 E15)
+PLACE_POOL = load_source("japan", "jra").pools["PLACE"]
+PRIMARY_MIN = int(load_country_yaml("japan", "decision")["primary_min"])  # D2: T-2
+TYB_FAMILIES = (  # the TYB design's families: frozen in the private registry, never run
+    "japan-jrdb-10am-e14-heavy-favourite-place-v1",
+    "japan-jrdb-10am-e15-coplacer-place-v1",
+)
+REAL_SUMMARY = env.repo_root() / "docs" / "experiments" / "registry" / "japan"
+REAL_HOLDOUT_LOG = holdout.DEFAULT_COUNTRIES_DIR / "japan" / holdout.LOG_NAME
+LAG_TOKEN = re.compile(r"(?<![0-9A-Za-z])lag=([0-9]+(?:\.[0-9]+)?)")
 
 
-def rules_for(lag: float) -> dict:
-    return {"tz": TZ, "release_lag_min": lag}
+def configured_lags() -> list:
+    board = load_country_yaml("japan", "jrdb_board")["board"]
+    return list(board["release_lags_min"])
 
 
-def released_at(day: date, hhmm: str, lag_min: float) -> pd.Timestamp:
-    """race_date at the HHMM wall-clock time in Tokyo, as a UTC instant, plus the release lag."""
-    clock = datetime.combine(day, time(int(hhmm[:2]), int(hhmm[2:])), tzinfo=JST)
-    return pd.Timestamp(clock.astimezone(timezone.utc) + timedelta(minutes=lag_min))
+def lag_rules(lag: float) -> dict:
+    """The config's board rules (whatever else it holds) with one release lag set."""
+    board = load_country_yaml("japan", "jrdb_board")["board"]
+    return {k: v for k, v in board.items() if k != "release_lags_min"} | {"release_lag_min": lag}
 
 
-def put(con, name: str, frame: pd.DataFrame, casts: dict[str, str]) -> None:
-    """A real DuckDB table `name` from a pandas frame, the named columns cast to a DuckDB type."""
-    con.register("_frame", frame)
-    replaced = ", ".join(f'CAST("{c}" AS {kind}) AS "{c}"' for c, kind in casts.items())
-    con.execute(f'CREATE TABLE "{name}" AS SELECT * REPLACE ({replaced}) FROM _frame')
-    con.unregister("_frame")
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """The data directory and the repository root are under tmp_path; the holdout is never
+    opened; no test changes the real committed summary or the holdout log."""
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(env, "repo_root", lambda: repo)
+    opened = []
+
+    def refuse(*args, **kwargs):
+        opened.append(kwargs)
+        raise AssertionError("the locked holdout was opened")
+
+    monkeypatch.setattr(holdout.LockedHoldout, "open", refuse)
+
+    def snapshot() -> dict[Path, bytes]:
+        files = [*REAL_SUMMARY.rglob("*"), REAL_HOLDOUT_LOG]
+        return {p: p.read_bytes() for p in files if p.is_file()}
+
+    before = snapshot()
+    yield repo
+    assert opened == [], "the locked holdout was opened"
+    assert snapshot() == before, "a test changed the committed summary or the holdout log"
 
 
-def other_price(board: tuple, i: int) -> float:
-    """A price for runner i that is not its board price: the next runner's board price (40 + i
-    where that one is unpriced), nudged when it happens to equal runner i's own."""
-    src = board[(i + 1) % len(board)]
-    value = 40.0 + i if src is None else float(src)
-    if board[i] is not None and math.isclose(value, board[i]):
-        value += 0.3
-    return value
+# ---------------------------------------------------------------------------------------------
+# Synthetic store tables
+# ---------------------------------------------------------------------------------------------
 
 
-def put_board_store(con, races, finals: Mapping[str, tuple] | None = None) -> pd.DataFrame:
-    """The store's `jrdb_pre_race` (its key columns, KYI's day-before odds, TYB's odds time, board
-    and fetch time), `runners` with the final Win odds, a jravan-shaped `final_odds` table and the
-    PLACE `dividends`, for `races`: (race_id, race_date, tyb_odds_time or None, board), the board a
-    tuple of WIN odds by horse number, None where TYB prices no odds. Final odds come from `finals`
-    or `other_price`; KYI's differ from both. Returns one row per runner."""
-    finals = finals or {}
-    rows = []
-    for k, (race_id, day, odds_time, board) in enumerate(races):
-        venue, race_no = race_id.split(":")[2:]
-        final = finals.get(race_id) or tuple(other_price(board, i) for i in range(len(board)))
-        for i, odds in enumerate(board):
-            rows.append(
-                {
-                    "jurisdiction": "jra",
-                    "race_id": race_id,
-                    "race_date": day,
-                    "horse_no": i + 1,
-                    "horse_id": f"2019{k:03d}{i + 1:03d}",
-                    "race_key": f"{venue}{day:%y}{race_no}",
-                    "jrdb_horse_id": f"j{k:03d}{i + 1:03d}",
-                    "matched_by": "id",
-                    "kyi_base_odds": round(final[i] * 1.5 + 0.2, 1),
-                    "tyb_odds_time": odds_time or "0000",
-                    "tyb_win_odds": np.nan if odds is None else float(odds),
-                    "tyb_fetched_utc": None,
-                    "final": float(final[i]),
-                }
-            )
-    frame = pd.DataFrame(rows)
-    frame["race_id"] = frame["race_id"].astype(object)
-    frame["horse_id"] = frame["horse_id"].astype(object)
-    frame["tyb_fetched_utc"] = pd.to_datetime(frame["tyb_fetched_utc"], utc=True)
-    pre_race = frame.drop(columns=["final"])
-    casts = {
-        "race_date": "DATE",
-        "horse_no": "BIGINT",
-        "tyb_odds_time": "VARCHAR",
-        "tyb_win_odds": "DOUBLE",
-        "tyb_fetched_utc": "TIMESTAMPTZ",
+def jst(day: date, hhmm: str) -> pd.Timestamp:
+    """`hhmm` ("HHMM" or "HH:MM") on the Tokyo clock of `day`, as a UTC instant."""
+    digits = hhmm.replace(":", "")
+    clock = datetime.combine(day, time(int(digits[:2]), int(digits[2:])), tzinfo=JST)
+    return pd.Timestamp(clock).tz_convert("UTC")
+
+
+def released(day: date, lag: float) -> pd.Timestamp:
+    """The 10am board's release: race_date 10:00 on the Tokyo clock + the lag."""
+    return jst(day, "1000") + pd.Timedelta(minutes=lag)
+
+
+@dataclass(frozen=True)
+class Horse:
+    no: int
+    win10: float | None
+    place10: float | None
+    win_final: float
+    place_final: float
+
+
+def jrdb_schema(table: str, extra: Sequence[tuple[str, pa.DataType]]) -> pa.Schema:
+    keys = schemas.TABLES[table].columns
+    return pa.schema([(c, ARROW_TYPES[kind]) for c, kind in keys.items()] + list(extra))
+
+
+def post_race_schema() -> pa.Schema:
+    return jrdb_schema("jrdb_post_race", [(c, pa.float64()) for c in SED])
+
+
+def pre_race_schema() -> pa.Schema:
+    types = [pa.float64(), pa.string(), pa.float64(), pa.float64(), pa.timestamp("us", tz="UTC")]
+    return jrdb_schema("jrdb_pre_race", list(zip(TYB, types, strict=True)))
+
+
+def jrdb_keys(race_id: str, day: date, no: int) -> dict:
+    venue, race_no = race_id.split(":")[2:]
+    return {
+        "jurisdiction": "jra",
+        "race_id": race_id,
+        "race_date": day,
+        "horse_no": no,
+        "horse_id": f"horse-{day:%Y%m%d}-{venue}-{race_no}-{no}",
+        "race_key": f"{venue}{day:%y%m%d}{race_no}",
+        "jrdb_horse_id": f"jrdb-{day:%Y%m%d}-{venue}-{race_no}-{no}",
+        "matched_by": "id",
     }
-    put(con, "jrdb_pre_race", pre_race, casts)
-    con.execute("UPDATE jrdb_pre_race SET tyb_win_odds = NULL WHERE isnan(tyb_win_odds)")
-    for race_id, _, odds_time, _ in races:
-        if odds_time is None:
-            con.execute(
-                "UPDATE jrdb_pre_race SET tyb_odds_time = NULL WHERE race_id = ?", [race_id]
+
+
+def post_race_row(race_id: str, day: date, horse: Horse, pop_rank: int) -> dict:
+    return jrdb_keys(race_id, day, horse.no) | {
+        TEN_AM["WIN"]: horse.win10,
+        TEN_AM["PLACE"]: horse.place10,
+        FINAL["WIN"]: horse.win_final,
+        FINAL["PLACE"]: horse.place_final,
+        POP_RANK: float(pop_rank),
+    }
+
+
+def pre_race_row(race_id: str, day: date, no: int, win: float, place: float, clock: str) -> dict:
+    """TYB's board for one runner: a per-race odds time and prices that are not the 10am ones."""
+    return jrdb_keys(race_id, day, no) | {
+        "kyi_base_odds": round(win * 1.7 + 0.3, 1),
+        "tyb_odds_time": clock,
+        "tyb_win_odds": win,
+        "tyb_place_odds": place,
+        "tyb_fetched_utc": None,
+    }
+
+
+def put(con, name: str, rows: list[dict], schema: pa.Schema) -> None:
+    """A real DuckDB table `name` from rows (None is null), typed by an Arrow schema."""
+    con.register("_rows", pa.Table.from_pylist(rows, schema=schema))
+    con.execute(f'CREATE TABLE "{name}" AS SELECT * FROM _rows')
+    con.unregister("_rows")
+
+
+TybOf = Callable[[str, Horse], tuple[float, float, str]]
+
+
+def final_as_tyb(race_id: str, horse: Horse) -> tuple[float, float, str]:
+    return horse.win_final, horse.place_final, "1000"
+
+
+def put_races(
+    con, races: Mapping[str, tuple[date, Sequence[Horse]]], tyb: TybOf = final_as_tyb
+) -> None:
+    """`jrdb_post_race` for `races` and, beside it, every other price a wrong reader could take:
+    TYB's board in `jrdb_pre_race` (`tyb` gives a runner's TYB Win and Place prices and odds time),
+    the store's `runners` (final Win odds) and the jravan `final_odds` (WIN and PLACE)."""
+    post, pre, runners, final = [], [], [], []
+    for race_id, (day, horses) in races.items():
+        by_final = sorted(horses, key=lambda h: (h.win_final, h.no))
+        for horse in horses:
+            rank = 1 + sum(1 for o in horses if o.win_final < horse.win_final)
+            row = post_race_row(race_id, day, horse, rank)
+            post.append(row)
+            pre.append(pre_race_row(race_id, day, horse.no, *tyb(race_id, horse)))
+            runners.append(
+                {"race_id": race_id, "race_date": day, "horse_no": horse.no}
+                | {"horse_id": row["horse_id"], "win_odds": horse.win_final}
+                | {"finish_pos": by_final.index(horse) + 1}
             )
-    runners = frame[["race_id", "race_date", "horse_no", "horse_id", "final"]].rename(
-        columns={"final": "win_odds"}
+            for pool, odds in (("WIN", horse.win_final), ("PLACE", horse.place_final)):
+                final.append(
+                    {"race_id": race_id, "race_date": day, "pool": pool}
+                    | {"combination": str(horse.no), "odds": odds}
+                )
+    put(con, "jrdb_post_race", post, post_race_schema())
+    put(con, "jrdb_pre_race", pre, pre_race_schema())
+    runner_schema = pa.schema(
+        [
+            ("race_id", pa.string()),
+            ("race_date", pa.date32()),
+            ("horse_no", pa.int64()),
+            ("horse_id", pa.string()),
+            ("win_odds", pa.float64()),
+            ("finish_pos", pa.int64()),
+        ]
     )
-    put(con, "runners", runners, {"race_date": "DATE", "horse_no": "BIGINT"})
-    final_odds = frame[["race_id", "race_date"]].assign(
-        pool="WIN", combination=frame["horse_no"].astype(str).astype(object), odds=frame["final"]
+    put(con, "runners", runners, runner_schema)
+    final_schema = pa.schema(
+        [
+            ("race_id", pa.string()),
+            ("race_date", pa.date32()),
+            ("pool", pa.string()),
+            ("combination", pa.string()),
+            ("odds", pa.float64()),
+        ]
     )
-    put(con, "final_odds", final_odds, {"race_date": "DATE"})
-    paid = frame.loc[frame["horse_no"] <= 3, ["race_id", "horse_no"]]
-    dividends = pd.DataFrame(
-        {
-            "jurisdiction": "jra",
-            "race_id": paid["race_id"].astype(object),
-            "pool": "PLACE",
-            "combination": paid["horse_no"].astype(str).astype(object),
-            "dividend": 150.0,
-            "is_refund": False,
-        }
+    put(con, "final_odds", final, final_schema)
+
+
+def decisions(times: Mapping[str, pd.Timestamp | None], zone: str = "UTC") -> pd.Series:
+    """`decision_utc`: race_id -> its t, in `zone`; None is NaT."""
+    stamps = pd.DatetimeIndex([pd.NaT if t is None else t for t in times.values()], tz="UTC")
+    return pd.Series(stamps.tz_convert(zone), index=pd.Index(list(times), dtype=object))
+
+
+def nan_free(value):
+    return None if value is None or pd.isna(value) else value
+
+
+def board_rows(board: pd.DataFrame) -> dict[tuple[str, int, str], tuple]:
+    """(race_id, horse_no, pool) -> (odds or None, available_utc, horse_id); one row each."""
+    assert BOARD_COLUMNS <= set(board.columns), (
+        f"the 10am board's columns: missing {sorted(BOARD_COLUMNS - set(board.columns))}"
     )
-    put(con, "dividends", dividends, {"dividend": "DOUBLE"})
-    return frame
-
-
-def as_utc(value) -> pd.Timestamp:
-    stamp = pd.Timestamp(value)
-    assert stamp.tzinfo is not None, f"{value!r} must be timezone-aware"
-    return stamp.tz_convert("UTC")
-
-
-# ---------------------------------------------------------------------------------------------
-# The board at t: read as of the JRDB release time, never from another price
-# ---------------------------------------------------------------------------------------------
-
-# race_id, race_date, tyb_odds_time, runners, t: minutes after the race's release at the lag (an
-# int, so the race keeps that relation to its board whatever the lag), a JST clock time that does
-# not move with the lag (a str "HHMM"), or "missing" (the race has no decision time).
-RELEASE_RACES = [
-    ("jra:2025-06-01:TOK:01", date(2025, 6, 1), "1000", 6, 30),
-    ("jra:2025-06-01:TOK:02", date(2025, 6, 1), "1000", 5, 0),  # released exactly at t
-    ("jra:2025-06-01:TOK:03", date(2025, 6, 1), "1005", 4, -1),  # released a minute after t
-    ("jra:2025-06-01:TOK:04", date(2025, 6, 1), "1000", 4, "1020"),  # lag 45 misses this t
-    ("jra:2025-06-01:TOK:05", date(2025, 6, 1), None, 4, "1500"),  # no odds time: never released
-    ("jra:2025-06-01:TOK:06", date(2025, 6, 1), "1075", 4, "1500"),  # not a clock time
-    ("jra:2025-06-01:TOK:07", date(2025, 6, 1), "1000", 4, "missing"),  # no t: no board
-    ("jra:2025-06-08:KYO:01", date(2025, 6, 8), "0855", 5, 5),  # 23:55 UTC the day before
-    ("jra:2025-06-08:KYO:12", date(2025, 6, 8), "1000", 4, 30),  # in the table, not requested
-]
-NOT_REQUESTED = "jra:2025-06-08:KYO:12"
-UNKNOWN = "jra:2025-06-08:KYO:99"  # requested, in no table
-NO_ODDS = ("jra:2025-06-01:TOK:01", 3)  # TYB prices no odds for this runner
-CLOCK_TIMES = {"1000", "1005", "0855"}
-LAGS = (0, 10, 45)
-
-
-def release_boards(seed: int = 84) -> list[tuple]:
-    rng = np.random.default_rng(seed)
-    races = []
-    for race_id, day, odds_time, n, _ in RELEASE_RACES:
-        board = tuple(round(float(rng.uniform(1.5, 60.0)), 1) for _ in range(n))
-        if race_id == NO_ODDS[0]:
-            board = tuple(None if h == NO_ODDS[1] else o for h, o in enumerate(board, start=1))
-        races.append((race_id, day, odds_time, board))
-    return races
-
-
-def decision_times(lag: float, zone: str) -> pd.Series:
-    """Each race's own t (RELEASE_RACES' last field), in `zone`; a "missing" race is left out."""
-    ids, stamps = [], []
-    for race_id, day, odds_time, _, t in RELEASE_RACES:
-        if t == "missing":
-            continue
-        if isinstance(t, str):
-            when = released_at(day, t, 0)
-        else:
-            when = released_at(day, odds_time, lag) + pd.Timedelta(minutes=t)
-        ids.append(race_id)
-        stamps.append(when.tz_convert(zone))
-    return pd.Series(stamps, index=pd.Index(ids, dtype=object))
-
-
-@pytest.mark.parametrize("decision", ["UTC", "Asia/Tokyo", "now"])
-@pytest.mark.parametrize("lag", LAGS, ids=[f"lag{m}" for m in LAGS])
-def test_the_10am_board_is_read_as_of_the_jrdb_release_time(lag, decision):
-    requested = [r[0] for r in RELEASE_RACES if r[0] != NOT_REQUESTED] + [UNKNOWN]
-    con = duckdb.connect(":memory:")
-    try:
-        store = put_board_store(con, release_boards())
-        if decision == "now":
-            got = board_10am(con, requested, rules=rules_for(lag))
-        else:
-            t = decision_times(lag, decision)
-            got = board_10am(con, requested, rules=rules_for(lag), decision_utc=t)
-    finally:
-        con.close()
-
-    assert set(BOARD_COLUMNS) <= set(got.columns), f"columns {list(got.columns)}"
-    keys = [(str(r), str(h)) for r, h in zip(got["race_id"], got["horse_id"], strict=True)]
-    assert len(keys) == len(set(keys)), "one row per runner at most"
-    assert {r for r, _ in keys} <= set(requested) - {UNKNOWN}, "only the requested races"
-    at = dict(zip(keys, range(len(got)), strict=True))
-
-    t_of = (
-        {} if decision == "now" else {r: as_utc(v) for r, v in decision_times(lag, "UTC").items()}
-    )
-    expected = {}
-    for row in store.itertuples(index=False):
-        if row.race_id == NOT_REQUESTED or (row.race_id, int(row.horse_no)) == NO_ODDS:
-            continue
-        if row.tyb_odds_time not in CLOCK_TIMES:
-            continue
-        when = released_at(row.race_date, row.tyb_odds_time, lag)
-        if decision != "now" and (row.race_id not in t_of or when > t_of[row.race_id]):
-            continue
-        expected[(row.race_id, row.horse_id)] = (row.tyb_win_odds, when)
-    # The fixture's own cases: TOK:01 (one runner unpriced), TOK:02 at the boundary, KYO:01, and
-    # TOK:04 unless the lag passes its fixed t; as of now every race with a clock time.
-    want = {"now": 5 + 5 + 4 + 4 + 4 + 5}.get(decision, 5 + 5 + 5 + (4 if lag < 20 else 0))
-    assert len(expected) == want
-
-    for key, (odds, when) in expected.items():
-        assert key in at, f"{key}: released at {when}, by its race's t, so it is on the board"
-        row = got.iloc[at[key]]
-        assert float(row["odds"]) == pytest.approx(odds), f"{key}: the board's own TYB odds"
-        stamp = as_utc(row["available_utc"])
-        assert stamp == when, f"{key}: available {stamp}, released {when}"
-
-    others = {(r.race_id, r.horse_id): r for r in store.itertuples(index=False)}
-    for key in set(at) - set(expected):
-        value = got.iloc[at[key]]["odds"]
-        source = others[key]
-        assert pd.isna(value), (
-            f"{key} is not released by its t (or has no TYB odds), yet reads {value} "
-            f"(final {source.final}, KYI {source.kyi_base_odds})"
-        )
-
-
-# ---------------------------------------------------------------------------------------------
-# The selection: E14 and E15 step 2 on the 10am board, never on the final odds
-# ---------------------------------------------------------------------------------------------
-
-D1, D2 = date(2025, 6, 1), date(2025, 6, 8)
-SELECT_RACES = [
-    # fav 1.1; ranks 2-3 are horses 4 and 2
-    ("jra:2025-06-01:TOK:01", D1, "1000", (1.1, 6.0, 8.4, 3.6, 15.0, 22.0, 40.0, 70.0)),
-    # fav 2.4: neither
-    ("jra:2025-06-01:TOK:02", D1, "1000", (5.5, 2.4, 3.9, 7.0, 11.0, 18.0, 30.0, 66.0)),
-    # fav exactly 1.5: E15's boundary, in
-    ("jra:2025-06-01:TOK:03", D1, "1000", (3.8, 9.0, 12.0, 5.5, 20.0, 31.0, 1.5, 45.0)),
-    # fav 1.6: neither
-    ("jra:2025-06-01:TOK:04", D1, "1000", (1.6, 4.4, 5.1, 8.8, 13.0, 19.0, 27.0, 50.0)),
-    # four runners priced: no E15
-    ("jra:2025-06-01:TOK:05", D1, "1000", (1.05, 4.0, None, 6.5, None, None, 9.0, None)),
-    # two favourites at 1.4: no E15
-    ("jra:2025-06-01:TOK:06", D1, "1000", (6.0, 1.4, 8.0, 10.0, 15.0, 1.4, 25.0, 40.0)),
-    # released a minute after t: no board
-    ("jra:2025-06-08:KYO:01", D2, "1000", (1.05, 3.3, 5.0, 7.0, 12.0, 18.0, 26.0, 44.0)),
-    # fav 1.0; ranks 2-3 are horses 2 and 3
-    ("jra:2025-06-08:KYO:02", D2, "1000", (12.0, 7.5, 9.1, 15.0, 22.0, 1.0, 30.0, 48.0)),
-    # no TYB board at all
-    ("jra:2025-06-08:KYO:03", D2, None, (None,) * 8),
-    # five runners priced: Place sold; ranks 2-3 are horses 4 and 2
-    ("jra:2025-06-08:KYO:04", D2, "1000", (1.1, 4.0, None, 3.0, 9.5, None, 14.0, None)),
-]
-LATE_RACE = "jra:2025-06-08:KYO:01"
-SELECT_LAG = 10
-# Final prices that would pick other horses (the default for the rest is `other_price`).
-SELECT_FINALS = {
-    "jra:2025-06-01:TOK:01": (2.6, 5.0, 9.0, 1.3, 14.0, 21.0, 41.0, 72.0),
-    "jra:2025-06-01:TOK:02": (5.0, 2.6, 4.2, 1.05, 12.0, 17.0, 29.0, 60.0),
-    "jra:2025-06-01:TOK:04": (2.0, 4.0, 1.1, 9.0, 12.0, 20.0, 26.0, 55.0),
-    "jra:2025-06-08:KYO:02": (11.0, 1.5, 8.0, 16.0, 20.0, 2.5, 33.0, 50.0),
-    "jra:2025-06-08:KYO:03": (1.05, 5.0, 6.0, 9.0, 14.0, 22.0, 31.0, 60.0),
-}
-
-
-def priced(board: tuple) -> dict[int, float]:
-    return {h: float(o) for h, o in enumerate(board, start=1) if o is not None}
-
-
-def win_ranks(prices: Mapping[int, float]) -> dict[int, int]:
-    return {h: 1 + sum(1 for q in prices.values() if q < p - EPS) for h, p in prices.items()}
-
-
-def favourites(prices: Mapping[int, float]) -> list[int]:
-    fav = min(prices.values())
-    return [h for h, p in prices.items() if abs(p - fav) <= EPS]
-
-
-def e15_reference(prices: Mapping[int, float]) -> set[int]:
-    """#83's step 2 on one board: five or more priced, a unique favourite at or under 1.5, ranks
-    2 and 3."""
-    if len(prices) < 5:
-        return set()
-    favs = favourites(prices)
-    if len(favs) != 1 or prices[favs[0]] > 1.5 + EPS:
-        return set()
-    return {h for h, r in win_ranks(prices).items() if r in (2, 3)}
-
-
-def e14_reference(prices: Mapping[int, float]) -> set[int] | None:
-    """The heavy favourite of one board where any cut-off in [1.1, 1.5] agrees; None where the
-    frozen cut-off (or Place's sale on four priced runners, or a tie) decides."""
-    if not prices:
-        return set()
-    favs = favourites(prices)
-    fav = prices[favs[0]]
-    if fav >= 1.6 - EPS:
-        return set()
-    if fav <= 1.1 + EPS and len(favs) == 1 and len(prices) >= 5:
-        return set(favs)
-    return None
-
-
-def select_times() -> pd.Series:
-    """t per race: 15:00 JST, except LATE_RACE's, a minute before its board's release."""
-    ids, stamps = [], []
-    for race_id, day, odds_time, _ in SELECT_RACES:
-        if race_id == LATE_RACE:
-            when = released_at(day, odds_time, SELECT_LAG) - pd.Timedelta(minutes=1)
-        else:
-            when = released_at(day, "1500", 0)
-        ids.append(race_id)
-        stamps.append(when)
-    return pd.Series(stamps, index=pd.Index(ids, dtype=object))
-
-
-def pick_sets(frame: pd.DataFrame, horse_of: Mapping) -> dict[tuple[str, str], set]:
-    """{(hypothesis_id, variant or ""): {(race_id, horse_no)}} of a select_10am frame."""
-    assert {"hypothesis_id", "race_id"} <= set(frame.columns), list(frame.columns)
-    assert {"horse_no", "horse_id"} & set(frame.columns), "the runner as horse_no or horse_id"
-    out: dict[tuple[str, str], set] = {}
-    for row in frame.to_dict("records"):
-        race = str(row["race_id"])
-        if "horse_no" in row and not pd.isna(row["horse_no"]):
-            horse = int(row["horse_no"])
-        else:
-            horse = horse_of[(race, str(row["horse_id"]))]
-        key = (str(row["hypothesis_id"]), str(row.get("variant", "")))
-        out.setdefault(key, set()).add((race, horse))
+    out = {}
+    columns = ["race_id", "horse_no", "pool", "odds", "available_utc", "horse_id"]
+    for rid, h, pool, odds, at, hid in board[columns].itertuples(index=False):
+        key = (str(rid), int(h), str(pool))
+        assert key not in out, f"{key}: one row per runner and pool at most"
+        out[key] = (nan_free(odds), nan_free(at), str(hid))
     return out
 
 
-def board_references() -> tuple[set, set, set]:
-    """The picks the 10am board makes: E15's, E14's where the cut-off cannot matter, and the races
-    where it can (E14 not pinned there)."""
-    e14, e15, open_races = set(), set(), set()
-    for race_id, _, odds_time, board in SELECT_RACES:
-        prices = {} if race_id == LATE_RACE or odds_time is None else priced(board)
-        e15 |= {(race_id, h) for h in e15_reference(prices)}
-        heavy = e14_reference(prices)
-        if heavy is None:
-            open_races.add(race_id)
-        else:
-            e14 |= {(race_id, h) for h in heavy}
-    return e14, e15, open_races
+# ---------------------------------------------------------------------------------------------
+# DoD 1: the 10am board is read as of the JRDB release time
+# ---------------------------------------------------------------------------------------------
+
+# race_id, day, runners, t: ("release", minutes after the race's release), ("jst", "HHMM") a fixed
+# clock, "missing" (not in decision_utc) or "nat"; and TYB's odds time for the race, spread over
+# the day as TYB's is, so a TYB reader releases at other times than 10:00.
+BOARD_RACES = [
+    ("jra:2025-06-01:TOK:01", date(2025, 6, 1), 6, ("release", -1), "0930"),  # a minute late
+    ("jra:2025-06-01:TOK:02", date(2025, 6, 1), 5, ("release", 0), "1130"),  # exactly at t
+    ("jra:2025-06-01:TOK:03", date(2025, 6, 1), 4, ("jst", "1035"), "0900"),  # lag > 35 misses
+    ("jra:2025-06-01:TOK:05", date(2025, 6, 1), 3, "missing", "1200"),
+    ("jra:2025-06-01:TOK:06", date(2025, 6, 1), 3, "nat", "1230"),
+    ("jra:2025-06-01:TOK:11", date(2025, 6, 1), 7, ("jst", "1538"), "1700"),  # the last t
+    ("jra:2025-06-08:KYO:01", date(2025, 6, 8), 4, ("jst", "0957"), "0905"),  # before 10:00
+    ("jra:2025-06-08:KYO:11", date(2025, 6, 8), 5, ("jst", "1545"), "1500"),
+    ("jra:2025-06-08:KYO:12", date(2025, 6, 8), 3, ("jst", "1610"), "1000"),  # not requested
+]
+NOT_REQUESTED = "jra:2025-06-08:KYO:12"
+UNKNOWN = "jra:2025-06-15:HAN:01"  # requested, in no table
+NULL_WIN = ("jra:2025-06-01:TOK:11", 2)  # no 10am WIN figure (its final and TYB prices are there)
+NULL_PLACE = ("jra:2025-06-01:TOK:11", 5)  # no 10am PLACE figure
+TYB_CLOCK = {r[0]: r[4] for r in BOARD_RACES}
 
 
-WAYS = ["final_odds", "runners", "dividends", "all three", "reordered"]
+def board_races(seed: int) -> dict[str, tuple[date, list[Horse]]]:
+    """BOARD_RACES' runners: every final price differs from its 10am figure."""
+    rng = np.random.default_rng(seed)
+    races = {}
+    for race_id, day, n, _, _ in BOARD_RACES:
+        horses = []
+        for no in range(1, n + 1):
+            win10 = round(float(rng.uniform(1.5, 60.0)), 1)
+            place10 = round(1.0 + win10 / 4.0, 1)
+            horses.append(
+                Horse(
+                    no,
+                    None if (race_id, no) == NULL_WIN else win10,
+                    None if (race_id, no) == NULL_PLACE else place10,
+                    round(win10 * 0.8 + 0.3, 1),
+                    round(place10 + 0.2, 1),
+                )
+            )
+        races[race_id] = (day, horses)
+    return races
 
 
-@pytest.mark.parametrize("way", WAYS)
-def test_selection_never_reads_final_odds(way):
-    races = [r[0] for r in SELECT_RACES]
-    t = select_times()
+def board_tyb(race_id: str, horse: Horse) -> tuple[float, float, str]:
+    """TYB's prices for a BOARD_RACES runner: neither its 10am nor its final figures."""
+    return (
+        round(horse.win_final * 1.3 + 0.4, 1),
+        round(horse.place_final + 0.5, 1),
+        TYB_CLOCK[race_id],
+    )
+
+
+def t_of(day: date, spec, lag: float) -> pd.Timestamp | None:
+    if spec == "nat":
+        return None
+    kind, value = spec
+    return (
+        released(day, lag) + pd.Timedelta(minutes=value) if kind == "release" else jst(day, value)
+    )
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo"])
+@pytest.mark.parametrize("lag", ["configured", 0, 7, 45])
+def test_the_10am_board_is_read_as_of_the_jrdb_release_time(lag, zone):
+    lags = configured_lags() if lag == "configured" else [lag]
+    for minutes in lags:
+        races = board_races(seed=84 + int(minutes))
+        times = {
+            rid: t_of(day, spec, minutes)
+            for rid, day, _, spec, _ in BOARD_RACES
+            if spec != "missing"
+        }
+        requested = [r[0] for r in BOARD_RACES if r[0] != NOT_REQUESTED] + [UNKNOWN]
+        con = duckdb.connect(":memory:")
+        try:
+            put_races(con, races, tyb=board_tyb)
+            got = board_rows(
+                jb.board_10am(
+                    con, requested, rules=lag_rules(minutes), decision_utc=decisions(times, zone)
+                )
+            )
+        finally:
+            con.close()
+
+        release = {rid: released(day, minutes) for rid, day, _, _, _ in BOARD_RACES}
+        t = {rid: times.get(rid) for rid in requested if rid != UNKNOWN}
+        boarded = {rid for rid, at in t.items() if at is not None and release[rid] <= at}
+        # The fixture holds what a cutoff at the day's last t (or at now) would get wrong.
+        last = max(at for at in t.values() if at is not None)
+        assert "jra:2025-06-01:TOK:01" not in boarded and release["jra:2025-06-01:TOK:01"] <= last
+        assert "jra:2025-06-01:TOK:02" in boarded, "a board released exactly at t is read"
+        assert ("jra:2025-06-01:TOK:03" in boarded) == (minutes <= 35)
+
+        assert {k[0] for k in got} <= set(requested) - {UNKNOWN}, "only the requested races"
+        assert {k[2] for k in got} <= {"WIN", "PLACE"}
+        expected = {}
+        for rid in boarded:
+            day, horses = races[rid]
+            for h in horses:
+                for pool, odds in (("WIN", h.win10), ("PLACE", h.place10)):
+                    if odds is not None:
+                        expected[(rid, h.no, pool)] = (odds, h)
+        assert len(expected) >= 2 * (5 + 6)
+        for key, (odds, horse) in expected.items():
+            assert key in got, f"lag {minutes}: {key} was released by its t, so it is read"
+            value, at, horse_id = got[key]
+            tyb_win, tyb_place, _ = board_tyb(key[0], horse)
+            assert value == pytest.approx(odds), (
+                f"lag {minutes}: {key} reads {value}, its 10am figure is {odds} (final "
+                f"{horse.win_final}/{horse.place_final}, TYB {tyb_win}/{tyb_place})"
+            )
+            stamp = pd.Timestamp(at)
+            assert stamp.tzinfo is not None, f"{key}: available_utc must be timezone-aware"
+            assert stamp.tz_convert("UTC") == release[key[0]], f"{key}: available at {stamp}"
+            assert horse_id == jrdb_keys(key[0], races[key[0]][0], key[1])["horse_id"], key
+        for key in set(got) - set(expected):
+            assert got[key][0] is None, (
+                f"lag {minutes}: {key} has no 10am figure released by its t, yet reads "
+                f"{got[key][0]}"
+            )
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {},
+        {"release_lag_min": -5},
+        {"release_lag_min": True},
+        {"release_lag_min": float("nan")},
+        {"release_lag_min": float("inf")},
+        {"release_lag_min": "10"},
+    ],
+    ids=["missing", "negative", "bool", "nan", "inf", "text"],
+)
+def test_the_release_lag_is_required_minutes(rules):
+    race = "jra:2025-06-08:KYO:11"
+    races = board_races(seed=1)
+    t = decisions({race: jst(date(2025, 6, 8), "1545")})
     con = duckdb.connect(":memory:")
     try:
-        store = put_board_store(con, SELECT_RACES, SELECT_FINALS)
-        before = select_10am(con, races, rules=rules_for(SELECT_LAG), decision_utc=t)
-        if way == "reordered":  # the final favourite becomes the longest price, and so on
-            con.execute("UPDATE runners SET win_odds = 1.0 + 100.0 / win_odds")
-            con.execute("UPDATE final_odds SET odds = 1.0 + 100.0 / odds")
-        else:
-            dropped = ["final_odds", "runners", "dividends"] if way == "all three" else [way]
-            for name in dropped:
-                con.execute(f'DROP TABLE "{name}"')
-        after = select_10am(con, races, rules=rules_for(SELECT_LAG), decision_utc=t)
+        put_races(con, races, tyb=board_tyb)
+        read = board_rows(
+            jb.board_10am(
+                con, [race], rules={"tz": "Asia/Tokyo", "release_lag_min": 0}, decision_utc=t
+            )
+        )
+        with pytest.raises(ValueError):
+            jb.board_10am(con, [race], rules={"tz": "Asia/Tokyo"} | rules, decision_utc=t)
+    finally:
+        con.close()
+    # A valid lag reads the race's 10am board, so the refusal is the lag's alone.
+    want = {(race, h.no, "WIN"): h.win10 for h in races[race][1]}
+    assert {k: v[0] for k, v in read.items() if k[2] == "WIN"} == pytest.approx(want)
+
+
+# ---------------------------------------------------------------------------------------------
+# E14 and E15 step 2 on the 10am board, through #81's RaceView
+# ---------------------------------------------------------------------------------------------
+
+SEL_DAY = date(2025, 7, 6)
+
+
+@dataclass(frozen=True)
+class SelRace:
+    race_id: str
+    t: str  # JST clock of the race's decision time
+    horses: tuple[Horse, ...]
+    e14: tuple[int, ...]  # at the floor on the 10am PLACE figure
+    e15: tuple[int, ...]  # ranks 2-3 on the 10am WIN board behind a unique favourite <= 1.5
+    e14_final: tuple[int, ...]  # the same rules on the final prices (also TYB's, in this table)
+    e15_final: tuple[int, ...]
+
+
+def horses(*rows) -> tuple[Horse, ...]:
+    return tuple(Horse(*row) for row in rows)
+
+
+SEL_RACES = [
+    SelRace(  # a favourite at exactly 1.5 qualifies; on the final prices another horse does
+        "jra:2025-07-06:FUK:01",
+        "1300",
+        horses(
+            (1, 6.5, 1.9, 1.2, 1.0),
+            (2, 3.2, 1.4, 5.0, 1.6),
+            (3, 1.5, 1.1, 2.2, 1.2),
+            (4, 20.0, 4.5, 3.1, 1.5),
+            (5, 4.0, 1.6, 9.0, 2.1),
+            (6, 35.0, 7.0, 30.0, 6.0),
+            (7, 9.0, 2.4, 12.0, 2.9),
+            (8, 12.0, 2.8, 4.4, 1.7),
+        ),
+        e14=(3,),
+        e15=(2, 5),
+        e14_final=(1,),
+        e15_final=(3, 4),
+    ),
+    SelRace(  # 1.6 at 10am is above the cut-off; the final favourite at 1.1 would qualify
+        "jra:2025-07-06:FUK:02",
+        "1330",
+        horses(
+            (1, 1.6, 1.2, 1.1, 1.0),
+            (2, 2.8, 1.3, 3.5, 1.4),
+            (3, 5.5, 1.8, 4.0, 1.5),
+            (4, 7.0, 2.0, 9.0, 2.2),
+            (5, 11.0, 3.0, 20.0, 4.0),
+            (6, 15.0, 3.5, 6.0, 1.9),
+        ),
+        e14=(),
+        e15=(),
+        e14_final=(1,),
+        e15_final=(2, 3),
+    ),
+    SelRace(  # tied favourites at 10am: no E15; both their PLACE figures are at the floor
+        "jra:2025-07-06:FUK:03",
+        "1400",
+        horses(
+            (1, 8.0, 2.1, 1.3, 1.1),
+            (2, 1.3, 1.05, 4.0, 1.5),
+            (3, 6.0, 1.9, 6.0, 1.8),
+            (4, 1.3, 1.1, 2.5, 1.3),
+            (5, 25.0, 5.0, 12.0, 3.0),
+            (6, 14.0, 3.6, 18.0, 4.1),
+            (7, 4.5, 1.7, 9.5, 2.6),
+        ),
+        e14=(2, 4),
+        e15=(),
+        e14_final=(1,),
+        e15_final=(2, 4),
+    ),
+    SelRace(  # two horses tied second: both rank 2, the next is rank 4
+        "jra:2025-07-06:FUK:04",
+        "1430",
+        horses(
+            (1, 3.0, 1.3, 2.0, 1.2),
+            (2, 8.0, 2.2, 7.0, 2.0),
+            (3, 5.0, 1.6, 1.4, 1.0),
+            (4, 14.0, 3.4, 16.0, 3.9),
+            (5, 1.2, 1.0, 3.3, 1.4),
+            (6, 3.0, 1.3, 5.5, 1.7),
+        ),
+        e14=(5,),
+        e15=(1, 6),
+        e14_final=(3,),
+        e15_final=(1, 5),
+    ),
+    SelRace(  # six entries, four priced at 10am: Place is not sold on that board
+        "jra:2025-07-06:FUK:05",
+        "1500",
+        horses(
+            (1, 1.2, 1.1, 1.2, 1.0),
+            (2, None, None, 6.0, 1.9),
+            (3, 4.0, 1.5, 4.0, 1.5),
+            (4, 6.5, 1.9, 6.5, 2.0),
+            (5, None, None, 9.0, 2.5),
+            (6, 9.0, 2.6, 9.0, 2.7),
+        ),
+        e14=(1,),
+        e15=(),
+        e14_final=(1,),
+        e15_final=(2, 3),
+    ),
+    SelRace(  # six entries, five priced at 10am: Place is sold
+        "jra:2025-07-06:FUK:06",
+        "1530",
+        horses(
+            (1, 2.6, 1.3, 2.6, 1.3),
+            (2, 1.4, 1.1, 1.9, 1.2),
+            (3, None, None, 1.3, 1.0),
+            (4, 7.5, 2.0, 7.5, 2.1),
+            (5, 5.0, 1.7, 5.0, 1.8),
+            (6, 12.0, 3.0, 12.0, 3.2),
+        ),
+        e14=(2,),
+        e15=(1, 5),
+        e14_final=(3,),
+        e15_final=(1, 2),
+    ),
+    SelRace(  # the floor's edges: 1.0, 1.1, 1.1 within 1e-9 are at it; 1.11, null, 0.9 are not
+        "jra:2025-07-06:FUK:07",
+        "1600",
+        horses(
+            (1, 1.8, 1.0, 1.4, 1.2),
+            (2, 2.5, 1.1, 2.0, 1.3),
+            (3, 3.0, 1.1 + 5e-10, 3.6, 1.4),
+            (4, 4.2, 1.11, 4.0, 1.0),
+            (5, 6.0, 1.3, 7.0, 1.6),
+            (6, 9.5, None, 8.0, 1.8),
+            (7, 15.0, 2.0, 20.0, 3.0),
+            (8, 30.0, 0.9, 25.0, 4.0),
+        ),
+        e14=(1, 2, 3),
+        e15=(),
+        e14_final=(4,),
+        e15_final=(2, 3),
+    ),
+    SelRace(  # decided at 09:58, before any 10am release: no board, whatever its figures say
+        "jra:2025-07-06:FUK:08",
+        "0958",
+        horses(
+            (1, 1.2, 1.0, 1.2, 1.0),
+            (2, 3.0, 1.3, 3.0, 1.3),
+            (3, 4.5, 1.6, 4.5, 1.6),
+            (4, 8.0, 2.2, 8.0, 2.2),
+            (5, 12.0, 3.1, 12.0, 3.1),
+        ),
+        e14=(),
+        e15=(),
+        e14_final=(1,),
+        e15_final=(2, 3),
+    ),
+]
+SEL_LAG = 10
+
+
+def sel_store(con) -> None:
+    """SEL_RACES with TYB's board priced as the final one, at 10:00: a TYB reader at lag 10 has a
+    board at the same release, so only the prices tell it apart."""
+    put_races(con, {r.race_id: (SEL_DAY, list(r.horses)) for r in SEL_RACES})
+
+
+def sel_board(con) -> pd.DataFrame:
+    times = {r.race_id: jst(SEL_DAY, r.t) for r in SEL_RACES}
+    return jb.board_10am(
+        con, list(times), rules=lag_rules(SEL_LAG), decision_utc=decisions(times, "Asia/Tokyo")
+    )
+
+
+def selections(board: pd.DataFrame) -> dict[str, tuple[list[int], list[int]]]:
+    out = {}
+    for r in SEL_RACES:
+        view = jb.race_view(board, r.race_id)
+        out[r.race_id] = (
+            sorted(int(h) for h in jb.e14_selection(view)),
+            sorted(int(h) for h in jb.e15_selection(view)),
+        )
+    return out
+
+
+def test_the_10am_board_is_the_race_view_the_reused_rules_read():
+    con = duckdb.connect(":memory:")
+    try:
+        sel_store(con)
+        board = sel_board(con)
+    finally:
+        con.close()
+    for r in SEL_RACES:
+        view = jb.race_view(board, r.race_id)
+        assert isinstance(view, RaceView), type(view)
+        assert view.race_id == r.race_id
+        assert "look-ahead" not in view.selection, view.selection
+        assert {"pool", "combination", "odds"} <= set(view.board.columns)
+        got = {}
+        for pool, combination, odds in view.board[["pool", "combination", "odds"]].itertuples(
+            index=False
+        ):
+            key = (str(pool), str(combination))
+            assert key not in got, f"{r.race_id} {key}: one price per (pool, combination)"
+            got[key] = nan_free(odds)
+        want = {}
+        if jst(SEL_DAY, r.t) >= released(SEL_DAY, SEL_LAG):
+            for h in r.horses:
+                for pool, odds in (("WIN", h.win10), ("PLACE", h.place10)):
+                    if odds is not None:
+                        want[(pool, str(h.no))] = odds
+        priced = {k: v for k, v in got.items() if v is not None}
+        assert priced.keys() == want.keys(), f"{r.race_id}: the view prices {sorted(priced)}"
+        for key, odds in want.items():
+            assert priced[key] == pytest.approx(odds, abs=1e-12), f"{r.race_id} {key}"
+
+
+def test_e14_selects_the_place_tickets_at_the_floor_on_the_10am_board():
+    con = duckdb.connect(":memory:")
+    try:
+        sel_store(con)
+        got = selections(sel_board(con))
+    finally:
+        con.close()
+    assert sum(len(r.e14) for r in SEL_RACES) >= 6 and any(r.e14_final != r.e14 for r in SEL_RACES)
+    for r in SEL_RACES:
+        assert got[r.race_id][0] == sorted(r.e14), (
+            f"{r.race_id}: at the floor at 10am {sorted(r.e14)}, got {got[r.race_id][0]} "
+            f"(on the final and TYB prices: {sorted(r.e14_final)})"
+        )
+
+
+def test_e15_step2_selects_ranks_2_and_3_behind_a_heavy_favourite_at_10am():
+    con = duckdb.connect(":memory:")
+    try:
+        sel_store(con)
+        got = selections(sel_board(con))
+    finally:
+        con.close()
+    assert sum(1 for r in SEL_RACES if r.e15) >= 3
+    for r in SEL_RACES:
+        assert got[r.race_id][1] == sorted(r.e15), (
+            f"{r.race_id}: ranks 2-3 at 10am {sorted(r.e15)}, got {got[r.race_id][1]} "
+            f"(on the final and TYB prices: {sorted(r.e15_final)})"
+        )
+
+
+def scrambled_win(no: int) -> float:
+    return 1.0 + 0.05 * no  # horse 1 the favourite at 1.05, every race
+
+
+SCRAMBLED_PLACE = 1.0  # every PLACE price at the floor
+
+
+def scramble_other_prices(con) -> None:
+    """Every price but the 10am board rewritten: SED's final columns, TYB's board, the store's
+    final Win odds and the jravan final odds."""
+    win = "1.0 + 0.05 * horse_no"
+    con.execute(
+        f"UPDATE jrdb_post_race SET {FINAL['WIN']} = {win}, "
+        f"{FINAL['PLACE']} = {SCRAMBLED_PLACE}, {POP_RANK} = horse_no"
+    )
+    con.execute(
+        f"UPDATE jrdb_pre_race SET tyb_win_odds = {win}, tyb_place_odds = {SCRAMBLED_PLACE}, "
+        "kyi_base_odds = 1.0 + 0.05 * horse_no"
+    )
+    con.execute(f"UPDATE runners SET win_odds = {win}")
+    con.execute(
+        "UPDATE final_odds SET odds = CASE WHEN pool = 'WIN' THEN 1.0 + 0.05 * "
+        f"CAST(combination AS INTEGER) ELSE {SCRAMBLED_PLACE} END"
+    )
+
+
+def drop_other_tables(con) -> None:
+    for name in ("final_odds", "runners", "jrdb_pre_race"):
+        con.execute(f'DROP TABLE "{name}"')
+
+
+def ranks_2_3(prices: Mapping[int, float | None]) -> list[int]:
+    """E15 step 2 from first principles: ranks 2-3 behind a unique favourite <= 1.5, Place sold
+    for the runners priced."""
+    priced = {h: o for h, o in prices.items() if o is not None and math.isfinite(o) and o >= 1.0}
+    if PLACE_POOL.places_for(len(priced)) == 0:
+        return []
+    fav = min(priced.values())
+    if sum(1 for o in priced.values() if o == fav) != 1 or fav > FAV_MAX + EPS:
+        return []
+    return sorted(
+        h for h, o in priced.items() if 1 + sum(1 for q in priced.values() if q < o) in (2, 3)
+    )
+
+
+@pytest.mark.parametrize("change", ["drop-other-tables", "rewrite-other-prices", "both"])
+def test_selection_never_reads_final_odds(change):
+    con = duckdb.connect(":memory:")
+    try:
+        sel_store(con)
+        board = sel_board(con)
+        before, rows = selections(board), board_rows(board)
+        if change in ("rewrite-other-prices", "both"):
+            scramble_other_prices(con)
+        if change in ("drop-other-tables", "both"):
+            drop_other_tables(con)
+        board = sel_board(con)
+        after, rows_after = selections(board), board_rows(board)
     finally:
         con.close()
 
-    horse_of = {(r.race_id, r.horse_id): int(r.horse_no) for r in store.itertuples(index=False)}
-    picks, again = pick_sets(before, horse_of), pick_sets(after, horse_of)
-    assert again == picks, f"the selection moved once {way} changed: {picks} -> {again}"
-
-    e14, e15, open_races = board_references()
-    finals = {
-        r[0]: priced(SELECT_FINALS.get(r[0]) or tuple(other_price(r[3], i) for i in range(8)))
-        for r in SELECT_RACES
+    # Not vacuous: the selection is the 10am one, and both the original final (and TYB) prices
+    # and the rewritten ones would select otherwise in every race with a board.
+    rewritten = {
+        r.race_id: (
+            sorted(h.no for h in r.horses),  # every PLACE price at the floor
+            ranks_2_3({h.no: scrambled_win(h.no) for h in r.horses}),
+        )
+        for r in SEL_RACES
     }
-    on_final = {(r, h) for r, prices in finals.items() for h in e15_reference(prices)}
-    assert on_final != e15, "the fixture must tell a final-price selection apart"
-    assert e14 and e15
-
-    groups = {h: [s for (hyp, _), s in picks.items() if hyp == h] for h in HYPOTHESES}
-    assert groups["E14"] and groups["E15"], f"both hypotheses select: {sorted(picks)}"
-    for chosen in groups["E15"]:
-        assert chosen == e15, f"E15 step 2 on the 10am board: want {sorted(e15)}"
-    prices_of = {r[0]: priced(r[3]) for r in SELECT_RACES}
-    for chosen in groups["E14"]:
-        pinned = {(r, h) for r, h in chosen if r not in open_races}
-        assert pinned == e14, f"E14 on the 10am board: want {sorted(e14)}, got {sorted(pinned)}"
-        for race, horse in chosen:  # where the cut-off decides, only a favourite at <= 1.5
-            prices = prices_of[race]
-            assert horse in favourites(prices) and prices[horse] <= 1.5 + EPS, (race, horse)
+    for r in SEL_RACES:
+        ten_am = (sorted(r.e14), sorted(r.e15))
+        assert before[r.race_id] == ten_am, f"{r.race_id}: {before[r.race_id]}, want {ten_am}"
+        assert rewritten[r.race_id] != ten_am and (r.e14_final, r.e15_final) != (r.e14, r.e15)
+    assert after == before, f"{change}: the selection moved with the final or TYB prices"
+    assert rows_after == rows, f"{change}: the 10am board moved with the final or TYB prices"
 
 
 # ---------------------------------------------------------------------------------------------
-# The run: a synthetic store that appears only once both specs are frozen
+# The study: a synthetic development store under the data directory
 # ---------------------------------------------------------------------------------------------
 
+DEV_MEETINGS = (
+    (date(2025, 5, 4), "TOK"),
+    (date(2025, 5, 11), "KYO"),
+    (date(2025, 5, 18), "TOK"),
+    (date(2025, 5, 25), "KYO"),
+)
+# race_no, post (JST), the favourite's 10am WIN price (a pair: tied favourites), its final one.
+# Every other runner is priced from OTHERS, so a favourite <= 1.5 is unique and ranks 2-3 are two.
+# TYB's board is priced as the final one, at 10:00, so a TYB reader selects as the final does.
+RACE_PLAN = (
+    (1, "10:01", 1.3, 1.9),  # qualifies at 10am, but its T-2 is before 10:00: never released
+    (2, "10:20", 1.4, 1.6),  # released by T-2 iff the lag is at most 18
+    (3, "10:50", 1.5, 1.8),  # iff the lag is at most 48; 1.5 is the cut-off itself
+    (4, "11:30", 1.7, 1.2),  # the final prices' only, as are races 5 to 8 and 12
+    (5, "12:00", (1.2, 1.2), 1.4),
+    (6, "12:30", 2.0, 1.5),
+    (7, "13:00", 1.6, 1.3),
+    (8, "13:30", 1.8, 1.1),
+    (11, "15:40", 1.1, 1.9),  # qualifies at 10am at any lag
+    (12, "16:10", 2.5, 1.4),
+)
+HOLDOUT_PLAN = ((9, "14:00", 1.3, 1.3), (10, "14:40", 1.2, 1.2), (11, "15:40", 1.4, 1.4))
+OTHERS = (3.4, 5.1, 7.8, 11.2, 15.5, 22.0, 31.0, 48.0, 75.0)
 
-def first_holdout_day() -> date:
-    day = date(2026, 11, 28)
+
+def holdout_day() -> date:
+    day = date(2026, 11, 28)  # A2's start
     while not is_holdout_day("japan", day):
         day += timedelta(days=1)
     return day
 
 
-@dataclass(frozen=True)
-class RunRace:
-    race_id: str
-    post: str  # post_time_local, "H:MM" on the JST clock of the race date
-    odds_time: str | None  # tyb_odds_time
-    board: tuple  # tyb_win_odds by horse number
-    final: tuple  # runners.win_odds by horse number
-    finish: tuple  # horse numbers in finishing order
-    place: tuple  # the PLACE dividends (yen per 100) of finish[0], finish[1], finish[2]
-
-    @property
-    def day(self) -> date:
-        return date.fromisoformat(self.race_id.split(":")[1])
-
-    def paid(self, horse: int) -> int:
-        return dict(zip(self.finish[:3], self.place, strict=True)).get(horse, 0)
+def place_figure(win: float) -> float:
+    return 1.0 if win <= 1.3 + EPS else round(1.0 + win / 6.0, 1)
 
 
-M1, M2 = "jra:2025-05-04:TOK", "jra:2025-05-11:NAK"
-M3, M4 = "jra:2025-05-18:KYO", "jra:2025-05-25:TOK"
-ALL8 = tuple(range(1, 9))
-# Heavy 10am favourites (at or under 1.1, so E14 and E15 both select).
-HEAVY = [
-    RunRace(
-        f"{M1}:02",
-        "13:00",
-        "1000",
-        (1.1, 5.2, 8.4, 3.6, 15.0, 22.0, 40.0, 70.0),
-        (2.6, 4.8, 9.0, 1.3, 13.0, 25.0, 38.0, 80.0),
-        (1, 4, 6, 2, 3, 5, 7, 8),
-        (110, 180, 460),
-    ),
-    RunRace(
-        f"{M1}:03",
-        "13:35",
-        "1000",
-        (6.1, 1.05, 4.4, 9.9, 3.1, 30.0, 18.0, 55.0),
-        (5.0, 2.2, 4.0, 11.0, 1.2, 33.0, 20.0, 60.0),
-        (3, 7, 2, 1, 4, 5, 6, 8),
-        (240, 520, 100),
-    ),
-    RunRace(
-        f"{M2}:01",
-        "12:50",
-        "1000",
-        (7.0, 3.3, 1.1, 12.0, 4.6, 25.0, 16.0, 48.0),
-        (6.0, 3.0, 2.7, 13.0, 1.3, 24.0, 17.0, 50.0),
-        (5, 2, 8, 3, 1, 4, 6, 7),
-        (110, 170, 890),
-    ),
-    RunRace(
-        f"{M3}:01",
-        "15:00",
-        "1000",
-        (9.0, 14.0, 6.2, 1.0, 21.0, 3.9, 44.0, 2.8),
-        (8.0, 15.0, 1.6, 5.5, 20.0, 4.5, 40.0, 3.2),
-        (4, 8, 1, 6, 2, 3, 5, 7),
-        (110, 150, 300),
-    ),
-    RunRace(
-        f"{M4}:02",
-        "12:20",
-        "1000",
-        (4.1, 2.9, 19.0, 7.7, 1.05, 12.0, 33.0, 61.0),
-        (1.4, 3.2, 18.0, 7.0, 4.4, 11.0, 35.0, 65.0),
-        (5, 1, 2, 3, 4, 6, 7, 8),
-        (110, 160, 140),
-    ),
-    RunRace(
-        f"{M3}:03",
-        "16:00",
-        "1000",
-        (5.0, 11.0, 3.5, 8.0, 17.0, 26.0, 1.1, 39.0),
-        (4.0, 10.0, 1.2, 9.0, 18.0, 25.0, 3.0, 41.0),
-        (3, 7, 4, 1, 2, 5, 6, 8),
-        (200, 120, 350),
-    ),
-]
-# 10am favourites at 1.8 or longer: neither selects (two of them have a heavy final favourite).
-LIGHT = [
-    RunRace(
-        f"{M1}:04",
-        "14:10",
-        "1000",
-        (2.2, 4.0, 6.5, 8.0, 12.0, 20.0, 35.0, 60.0),
-        (1.05, 6.0, 7.0, 9.0, 14.0, 21.0, 30.0, 50.0),
-        (2, 1, 3, 4, 5, 6, 7, 8),
-        (150, 110, 200),
-    ),
-    RunRace(
-        f"{M2}:02",
-        "13:25",
-        "1000",
-        (3.0, 1.8, 5.0, 7.5, 11.0, 19.0, 28.0, 66.0),
-        (2.5, 2.0, 6.0, 1.1, 10.0, 18.0, 30.0, 70.0),
-        (1, 3, 2, 4, 5, 6, 7, 8),
-        (130, 210, 120),
-    ),
-    RunRace(
-        f"{M3}:02",
-        "15:35",
-        "1000",
-        (2.6, 3.4, 5.8, 9.0, 13.0, 17.0, 32.0, 58.0),
-        (3.0, 3.1, 6.0, 8.5, 12.0, 18.0, 30.0, 60.0),
-        (2, 1, 4, 3, 5, 6, 7, 8),
-        (140, 130, 330),
-    ),
-    RunRace(
-        f"{M4}:03",
-        "12:55",
-        "1000",
-        (5.5, 1.9, 3.7, 8.8, 12.5, 20.0, 31.0, 57.0),
-        (5.0, 2.1, 3.5, 9.0, 13.0, 21.0, 30.0, 59.0),
-        (3, 2, 1, 4, 5, 6, 7, 8),
-        (170, 120, 190),
-    ),
-]
-# The first race of a day goes off before the 10am board exists: it is released after every t.
-LATE = RunRace(
-    f"{M4}:01",
-    "9:55",
-    "1000",
-    (1.05, 6.0, 4.0, 9.0, 13.0, 20.0, 30.0, 55.0),
-    (2.4, 2.2, 3.9, 8.0, 12.0, 19.0, 29.0, 52.0),
-    (1, 3, 2, 4, 5, 6, 7, 8),
-    (290, 350, 410),
-)
-# No TYB board at all; its final favourite is heavy.
-NO_BOARD = RunRace(
-    f"{M2}:03",
-    "14:00",
-    None,
-    (None,) * 8,
-    (1.05, 5.0, 6.0, 9.0, 14.0, 22.0, 31.0, 60.0),
-    ALL8,
-    (110, 190, 230),
-)
-HOLDOUT_DAY = first_holdout_day()
-HOLDOUT = RunRace(
-    f"jra:{HOLDOUT_DAY.isoformat()}:TOK:11", "15:40", "1000",
-    (1.05, 3.0, 4.5, 9.0, 13.0, 20.0, 30.0, 55.0),
-    (1.1, 3.2, 4.4, 9.5, 12.0, 21.0, 31.0, 50.0), ALL8, (990, 990, 990),
-)  # fmt: skip
-RUN_RACES = [*HEAVY, *LIGHT, LATE, NO_BOARD, HOLDOUT]
-DEVELOPMENT = [r for r in RUN_RACES if r is not HOLDOUT]
-assert not any(is_holdout_day("japan", r.day) for r in DEVELOPMENT)
+def race_prices(rng, favourite) -> list[float]:
+    """Ten WIN prices in horse-number order: the favourite (or a tied pair) among OTHERS."""
+    favs = list(favourite) if isinstance(favourite, tuple) else [favourite]
+    prices = favs + list(OTHERS[: 10 - len(favs)])
+    return [prices[i] for i in rng.permutation(10)]
 
 
-def mean_paid(picks: list[tuple[RunRace, int]]) -> float:
-    """The mean final Place dividend per ¥100 staked of one-unit tickets on `picks`."""
-    return sum(race.paid(h) for race, h in picks) / len(picks)
+def schema_of(name: str) -> pa.Schema:
+    return pa.schema([(c, ARROW_TYPES[k]) for c, k in schemas.TABLES[name].columns.items()])
 
 
-def picks_on(races, board_of, e14_cut: float | None = None) -> dict[str, list]:
-    """E14 (at `e14_cut`, else the cut-off-free reference) and E15 picks on `board_of(race)`."""
-    out: dict[str, list] = {"E14": [], "E15": []}
-    for race in races:
-        prices = priced(board_of(race))
-        if e14_cut is None:
-            heavy = e14_reference(prices)
-            assert heavy is not None, f"{race.race_id}: the run fixture must not hang on a cut-off"
-        else:
-            favs = favourites(prices) if prices else []
-            heavy = set(favs) if len(favs) == 1 and prices[favs[0]] <= e14_cut + EPS else set()
-        out["E14"] += [(race, h) for h in sorted(heavy)]
-        out["E15"] += [(race, h) for h in sorted(e15_reference(prices))]
-    return out
+def full_rows(name: str, rows: list[dict]) -> list[dict]:
+    columns = schemas.TABLES[name].columns
+    return [{c: row.get(c) for c in columns} for row in rows]
 
 
-TEN_AM = picks_on(HEAVY + LIGHT, lambda r: r.board)
-EXPECTED = {h: mean_paid(p) for h, p in TEN_AM.items()}
-
-
-def contaminated() -> dict[str, list[float]]:
-    """What a wrong reading gives: a board read after its race's t, the holdout race, a missing
-    board filled from the final price, or the selection made on the final price."""
-    wrong: dict[str, list[float]] = {"E14": [], "E15": []}
-    readings = [
-        picks_on(HEAVY + LIGHT + [LATE], lambda r: r.board),
-        picks_on(HEAVY + LIGHT + [HOLDOUT], lambda r: r.board),
-        picks_on(HEAVY + LIGHT + [NO_BOARD], lambda r: r.final if r is NO_BOARD else r.board),
-    ]
-    readings += [picks_on(DEVELOPMENT, lambda r: r.final, e14_cut=c) for c in (1.1, 1.3, 1.5)]
-    for reading in readings:
-        for h in HYPOTHESES:
-            if reading[h]:
-                wrong[h].append(mean_paid(reading[h]))
-    return wrong
-
-
-WRONG = contaminated()
-
-
-def close(a, b) -> bool:
-    return a is not None and math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-9)
-
-
-def arrow_table(name: str, rows: list[dict], extra: Mapping[str, pa.DataType] = ()) -> pa.Table:
-    """`rows` as the store's table `name`: every column of its schema (null where a row has no
-    value), then `extra`."""
-    fields = [(c, ARROW_TYPES[kind]) for c, kind in schemas.TABLES[name].columns.items()]
-    fields += list(dict(extra).items())
-    schema = pa.schema(fields)
-    return pa.Table.from_pylist([{c: r.get(c) for c in schema.names} for r in rows], schema=schema)
-
-
-def write_store(data: Path) -> None:
-    """The synthetic store of RUN_RACES under `data`/processed/jra."""
+def write_store(data: Path) -> dict:
+    """The store under `data`/processed/jra: meetings, races, runners, dividends (WIN, PLACE,
+    QUINELLA_PLACE) in their full store schema, `jrdb_post_race` (keys and SED's 10am and final
+    prices) and `jrdb_pre_race` (keys and TYB's board), for DEV_MEETINGS and one holdout day.
+    Returns each race's plan and prices. Deterministic: the same plan on every call."""
     store = data / "processed" / "jra"
     store.mkdir(parents=True)
-    meetings, races, runners, pre, dividends = {}, [], [], [], []
-    for k, race in enumerate(RUN_RACES):
-        meeting, race_no = race.race_id.rsplit(":", 1)
-        venue = meeting.rsplit(":", 1)[1]
-        hh, mm = map(int, race.post.split(":"))
-        post = datetime.combine(race.day, time(hh, mm), tzinfo=JST).astimezone(timezone.utc)
-        keys = {"jurisdiction": "jra", "race_id": race.race_id, "meeting_id": meeting}
-        keys |= {"race_date": race.day, "venue": venue, "race_no": int(race_no)}
-        meetings[meeting] = {"jurisdiction": "jra", "meeting_id": meeting, "race_date": race.day}
-        meetings[meeting] |= {"venue": venue, "status": "held"}
-        races.append(
-            keys
-            | {"race_name": f"race {race_no}", "race_class": "OPEN", "race_class_raw": "OPEN"}
-            | {"distance_m": 1600, "surface": "turf", "going": "good", "going_raw": "good"}
-            | {"post_time_local": race.post, "field_size": len(race.board), "status": "run"}
-            | {"weight_type": "age", "finish_time_s": 95.0, "split_times_s": [12.0, 11.5]}
-            | {"result_published_utc": post + timedelta(minutes=20)}
+    rng = np.random.default_rng(84)
+    meetings, races, runners, dividends, post, pre = [], [], [], [], [], []
+    plan = {}
+    hold = holdout_day()
+    for day, venue, race_plan in [*((d, v, RACE_PLAN) for d, v in DEV_MEETINGS)] + [
+        (hold, "NAK", HOLDOUT_PLAN)
+    ]:
+        meeting = f"jra:{day.isoformat()}:{venue}"
+        meetings.append(
+            {"jurisdiction": "jra", "meeting_id": meeting, "race_date": day, "venue": venue}
+            | {"season": str(day.year), "day_night": "day", "surface_mix": "mixed"}
+            | {"status": "run"}
         )
-        fav_rank = win_ranks(priced(race.final))
-        order = {h: i for i, h in enumerate(race.finish, start=1)}
-        fetched = None
-        if race.odds_time is not None:
-            fetched = released_at(race.day, "1020", 0).to_pydatetime()
-        for h in range(1, len(race.board) + 1):
-            horse_id = f"2020{k:03d}{h:03d}"
-            runners.append(
-                keys
-                | {"horse_id": horse_id, "horse_no": h, "bracket": (h + 1) // 2}
-                | {"win_odds": race.final[h - 1], "win_fav_rank": fav_rank[h]}
-                | {"finish_pos": order[h], "dead_heat": False, "is_scratched": False}
+        for no, post_time, fav10, fav_final in race_plan:
+            race_id = f"{meeting}:{no:02d}"
+            win10, win_final = race_prices(rng, fav10), race_prices(rng, fav_final)
+            plan[race_id] = {
+                "day": day,
+                "post": post_time,
+                "holdout": day == hold,
+                "win10": dict(enumerate(win10, start=1)),
+                "win_final": dict(enumerate(win_final, start=1)),
+            }
+            post_utc = jst(day, post_time).to_pydatetime()
+            races.append(
+                {"jurisdiction": "jra", "race_id": race_id, "meeting_id": meeting}
+                | {"race_date": day, "venue": venue, "race_no": no, "season": str(day.year)}
+                | {"race_index": no, "race_name": "synthetic", "race_class": "C"}
+                | {"distance_m": 1600, "surface": "turf", "course_config": "A", "going": "good"}
+                | {"prize": 1000, "post_time_local": post_time, "field_size": 10}
+                | {"finish_time_s": 96.5, "split_times_s": [12.1, 11.4, 11.9], "status": "run"}
+                | {"weight_type": "age", "race_class_raw": "synthetic", "going_raw": "良"}
+                | {"source_race_key": race_id, "rail_setting": "A"}
+                | {"result_published_utc": post_utc + timedelta(minutes=20)}
             )
-            board = race.board[h - 1]
-            pre.append(
-                {"jurisdiction": "jra", "race_id": race.race_id, "race_date": race.day}
-                | {"horse_no": h, "horse_id": horse_id, "race_key": f"{venue}{race_no}"}
-                | {"jrdb_horse_id": f"j{k:03d}{h:03d}", "matched_by": "id"}
-                | {"kyi_base_odds": race.final[h - 1], "tyb_odds_time": race.odds_time}
-                | {"tyb_win_odds": board, "tyb_fetched_utc": fetched}
-            )
-        row = {"jurisdiction": "jra", "race_id": race.race_id, "is_refund": False}
-        winner = race.finish[0]
-        win = float(round(race.final[winner - 1] * 10) * 10)
-        dividends.append(row | {"pool": "WIN", "combination": str(winner), "dividend": win})
-        for h, paid in zip(race.finish[:3], race.place, strict=True):
-            dividends.append(row | {"pool": "PLACE", "combination": str(h), "dividend": paid})
-    tyb = {
-        "kyi_base_odds": pa.float64(),
-        "tyb_odds_time": pa.string(),
-        "tyb_win_odds": pa.float64(),
-        "tyb_fetched_utc": pa.timestamp("us", tz="UTC"),
-    }
-    for name, rows, extra in (
-        ("meetings", list(meetings.values()), {}),
-        ("races", races, {}),
-        ("runners", runners, {}),
-        ("jrdb_pre_race", pre, tyb),
-        ("dividends", dividends, {}),
+            order = sorted(range(1, 11), key=lambda h: (win_final[h - 1], h))
+            for h in range(1, 11):
+                w10, wf = win10[h - 1], win_final[h - 1]
+                rank = 1 + sum(1 for o in win_final if o < wf)
+                row = post_race_row(race_id, day, Horse(h, w10, place_figure(w10), wf, 0.0), rank)
+                row[FINAL["PLACE"]] = place_figure(wf)
+                post.append(row)
+                pre.append(pre_race_row(race_id, day, h, wf, place_figure(wf), "1000"))
+                runners.append(
+                    {"jurisdiction": "jra", "race_id": race_id, "meeting_id": meeting}
+                    | {"race_date": day, "venue": venue, "race_no": no, "season": str(day.year)}
+                    | {"horse_id": row["horse_id"], "horse_no": h, "horse_name": f"Synthetic {h}"}
+                    | {
+                        "finish_pos": order.index(h) + 1,
+                        "dead_heat": False,
+                        "bracket": (h + 1) // 2,
+                    }
+                    | {"win_odds": wf, "is_scratched": False, "win_fav_rank": rank}
+                    | {"placing_raw": str(order.index(h) + 1), "age": 4, "sex": "牡"}
+                )
+            top3 = order[:3]
+            paid = [("WIN", str(top3[0]), 100.0 * win_final[top3[0] - 1])]
+            paid += [("PLACE", str(h), d) for h, d in zip(top3, (110.0, 160.0, 240.0), strict=True)]
+            pairs = [
+                sorted(p) for p in ((top3[0], top3[1]), (top3[0], top3[2]), (top3[1], top3[2]))
+            ]
+            paid += [
+                ("QUINELLA_PLACE", f"{a},{b}", d)
+                for (a, b), d in zip(pairs, (300.0, 450.0, 700.0), strict=True)
+            ]
+            for pool, combination, dividend in paid:
+                dividends.append(
+                    {"jurisdiction": "jra", "race_id": race_id, "pool": pool}
+                    | {"combination": combination, "dividend": round(dividend, -1)}
+                    | {"is_refund": False}
+                )
+    for name, rows in (
+        ("meetings", meetings),
+        ("races", races),
+        ("runners", runners),
+        ("dividends", dividends),
     ):
-        pq.write_table(arrow_table(name, rows, extra), store / f"{name}.parquet")
+        table = pa.Table.from_pylist(full_rows(name, rows), schema=schema_of(name))
+        pq.write_table(table, store / f"{name}.parquet")
+    for name, rows, schema in (
+        ("jrdb_post_race", post, post_race_schema()),
+        ("jrdb_pre_race", pre, pre_race_schema()),
+    ):
+        pq.write_table(pa.Table.from_pylist(rows, schema=schema), store / f"{name}.parquet")
+    return plan
 
 
-GUARDED = (("docs", "experiments", "registry", "japan"), ("docs", "leaderboard"))
-# The study and the modules it reuses (#81/#82's floor functions, #83's co-placer selection,
-# #103's JRDB board), each of which may hold its own `write_report` and `summary_dir` names.
-REUSED = (study, avoidance, avoidance_price, coplacer, board_vs_final)
+def e15_counts(
+    plan: Mapping, lag: float, *, at_t: bool = True, holdout_too: bool = False, price="win10"
+) -> tuple[int, int]:
+    """(races selected in, selections) of E15 step 2 on the 10am board at T-2 (D2)."""
+    races = bets = 0
+    for p in plan.values():
+        if p["holdout"] and not holdout_too:
+            continue
+        t = jst(p["day"], p["post"]) - pd.Timedelta(minutes=PRIMARY_MIN)
+        if at_t and released(p["day"], lag) > t:
+            continue
+        picked = ranks_2_3(p[price])
+        races, bets = races + bool(picked), bets + len(picked)
+    return races, bets
 
 
-def repo_snapshot() -> dict[Path, bytes]:
-    out = {}
-    for parts in GUARDED:
-        folder = env.repo_root().joinpath(*parts)
-        if folder.is_dir():
-            out |= {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
-    return out
+def registry_lines(data: Path) -> list[dict]:
+    path = data / "registry" / "japan.jsonl"
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def restore(before: dict[Path, bytes]) -> list[str]:
-    """Put the guarded folders back as they were; the paths that had changed."""
-    after = repo_snapshot()
-    changed = sorted(str(p) for p in set(before) | set(after) if before.get(p) != after.get(p))
-    for path, data in before.items():
-        if after.get(path) != data:
-            path.write_bytes(data)
-    for path in set(after) - set(before):
-        path.unlink()
-    return changed
+def leaderboard_rows(out: Path) -> list:
+    rows = []
+    for path in sorted(out.rglob("*.json")):
+        with contextlib.suppress(RowRefused, ValueError, TypeError):
+            rows += from_json(path.read_text(encoding="utf-8"))
+    return rows
 
 
-@dataclass
-class Run:
-    data: Path
-    out: Path
-    summary: Path
-    result: dict | None = None
-    error: BaseException | None = None
-    frozen: list[str] = field(default_factory=list)  # families, in the order first frozen
-    store_written: bool = False
-    entries: list[dict] = field(default_factory=list)  # the registry's lines
-    records: list = field(default_factory=list)
-    writes: list[tuple[Path, tuple[str, ...]]] = field(default_factory=list)
-    rows: list = field(default_factory=list)  # the private leaderboard's rows
-    repo_changed: list[str] = field(default_factory=list)
-    holdout_log_kept: bool = True
+def lag_in(text: str) -> float | None:
+    found = LAG_TOKEN.search(text)
+    return float(found.group(1)) if found else None
 
 
-def run_harness(base: Path, out: Path, prefreeze: Mapping[str, dict] | None = None) -> Run:
-    """`run_study(out)` on a fresh data directory whose store appears only once two families are
-    frozen; every write_report call captured, the committed summary redirected under `base`, the
-    holdout refused. The run's exception, if any, is kept in `error`."""
-    data = base / "data"
-    data.mkdir(parents=True)
-    if out.is_relative_to(data):
-        out.mkdir(parents=True)
-    run = Run(data=data, out=out, summary=base / "summary")
-    original, real_write = Registry.freeze_family, reports_mod.write_report
+def files_under(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
+
+
+def is_figure(value: float) -> bool:
+    """A metric value a leak would show and no label can: finite, with a fourth decimal."""
+    return math.isfinite(value) and abs(value * 1000 - round(value * 1000)) > 1e-6
+
+
+def run_after_both_freezes(monkeypatch, data: Path, out: Path) -> list[str]:
+    """`run_study(out)` on a data directory whose store appears only once the run has frozen two
+    families of its own (a TYB-design family frozen beforehand does not count); the families it
+    froze, in order."""
+    original = Registry.freeze_family
+    frozen: list[str] = []
+    asked: list[str] = []  # every family the run asked to freeze
 
     def freeze(self, family_id, spec):
+        asked.append(family_id)
         spec_hash = original(self, family_id, spec)
-        if family_id not in run.frozen:
-            run.frozen.append(family_id)
-            if len(run.frozen) == 2:
+        if family_id not in frozen and family_id not in TYB_FAMILIES:
+            frozen.append(family_id)
+            if len(frozen) == 2:
                 write_store(data)
-                run.store_written = True
         return spec_hash
 
-    def capture(path, text, *, sources, **kwargs):
-        run.writes.append((Path(path), tuple(sources)))
-        return real_write(path, text, sources=sources, **kwargs)
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("the holdout was opened")
-
-    def summary(country):
-        return run.summary
-
-    before = repo_snapshot()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("HORSETRACK_DATA_DIR", str(data))
-        log = default_registry("japan").holdout_log
-        log_before = log.read_bytes() if log.exists() else None
-        for name, spec in (prefreeze or {}).items():
-            original(default_registry("japan"), name, spec)
-        mp.setattr(Registry, "freeze_family", freeze)
-        for module in (reports_mod, leaderboard_mod, leaderboard_build, pool_depth, *REUSED):
-            mp.setattr(module, "write_report", capture, raising=False)
-        for module in (registry_mod, *REUSED):
-            mp.setattr(module, "summary_dir", summary, raising=False)
-        mp.setattr(holdout_mod.LockedHoldout, "open", refuse)
-        try:
-            run.result = run_study(out)
-        except Exception as exc:  # kept for the test to judge
-            run.error = exc
-        finally:
-            run.repo_changed = restore(before)
-            run.holdout_log_kept = (log.read_bytes() if log.exists() else None) == log_before
-        registry = default_registry("japan")
-        path = data / "registry" / "japan.jsonl"
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        run.entries = [json.loads(line) for line in lines if line.strip()]
-        run.records = registry.records()
-        if run.error is None:
-            empty = base / "no-depth-tables"
-            empty.mkdir()
-            run.rows = leaderboard_build.build_rows(
-                registry=registry,
-                candidate_dir=data / "reports" / leaderboard_build.CANDIDATE_DIR,
-                depth_dir=empty,
-            )
-    return run
-
-
-@pytest.fixture(scope="module")
-def run(tmp_path_factory) -> Run:
-    base = tmp_path_factory.mktemp("jrdb-board-run")
-    done = run_harness(base, base / "data" / "reports" / "jrdb-board")
-    if done.error is not None:
-        if not done.store_written:
-            pytest.fail(
-                "the run read before both specs were frozen as two families (frozen: "
-                f"{done.frozen}); then: {done.error!r}"
-            )
-        raise done.error
-    return done
-
-
-def families_by_hypothesis(records) -> dict[str, set[str]]:
-    out: dict[str, set[str]] = {}
-    for r in records:
-        out.setdefault(r.hypothesis_id, set()).add(r.family_id)
-    return out
-
-
-def test_both_specs_are_frozen_before_any_store_row_is_read(run):
-    assert run.store_written and len(run.frozen) >= 2
-    freezes = [(i, e) for i, e in enumerate(run.entries) if e.get("kind") == "freeze"]
-    lines = [i for i, e in enumerate(run.entries) if e.get("kind") == "run"]
-    assert lines, "the run appended its records"
-    assert max(i for i, _ in freezes) < min(lines), "every spec is frozen before any record"
-
-    frozen = {e["family_id"]: e["spec"] for _, e in freezes}
-    by_hypothesis = families_by_hypothesis(run.records)
-    assert set(HYPOTHESES) <= set(by_hypothesis), f"hypotheses: {sorted(by_hypothesis)}"
-    assert not by_hypothesis["E14"] & by_hypothesis["E15"], "E14 and E15: a spec each"
-    for family in {r.family_id for r in run.records}:
-        assert family in frozen, f"{family} has records but no frozen spec"
-        text = json.dumps(frozen[family])
-        assert "jrdb" in text and "netkeiba" in text, f"{family}: the spec names its sources"
-    for record in run.records:
-        assert record.ticket == 84, record.variant
-        assert {"netkeiba", "jrdb"} <= set(record.sources), (record.variant, record.sources)
-    assert run.holdout_log_kept, "the holdout log is untouched"
-
-
-def test_a_family_frozen_with_another_spec_stops_the_run_before_scoring(run, tmp_path):
-    for k, family in enumerate(sorted({r.family_id for r in run.records})):
-        base = tmp_path / f"refrozen-{k}"
-        again = run_harness(
-            base,
-            base / "data" / "reports" / "jrdb-board",
-            prefreeze={family: {"family_id": family, "another": "spec"}},
-        )
-        assert isinstance(again.error, FamilyAlreadyFrozen), f"{family}: {again.error!r}"
-        assert [e for e in again.entries if e.get("kind") == "run"] == [], "nothing scored"
-        assert not [p for p in again.out.rglob("*") if p.is_file()], "nothing written"
-
-
-def leaderboard_pairs(run) -> list[tuple]:
-    """(row, the record it comes from) for the private leaderboard's rows of the run's records:
-    option id '<family>/<variant>' or '<family>/<variant>[<segment>]'."""
-    pairs = []
-    for row in run.rows:
-        matches = [
-            r
-            for r in run.records
-            if r.family_id == row.family_id
-            and (
-                row.option_id == f"{r.family_id}/{r.variant}"
-                or row.option_id.startswith(f"{r.family_id}/{r.variant}[")
-            )
-        ]
-        if matches:
-            pairs.append((row, max(matches, key=lambda r: len(r.variant))))
-    return pairs
-
-
-def test_each_10am_variant_is_a_withheld_leaderboard_row(run):
-    for h in HYPOTHESES:  # the fixture tells each wrong reading apart from the right one
-        assert WRONG[h] and not any(close(EXPECTED[h], w) for w in WRONG[h]), h
-    pairs = leaderboard_pairs(run)
-    assert pairs, "the run's records give rows on the private leaderboard"
-
-    for h in HYPOTHESES:
-        ten_am = [
-            (row, rec)
-            for row, rec in pairs
-            if rec.hypothesis_id == h
-            and row.selection == "decision_time"
-            and row.segment == "all"
-            and row.measured
-        ]
-        assert ten_am, f"{h}: no measured row selected on the 10am board"
-        for row, rec in ten_am:
-            assert row.withheld and "jrdb" in row.sources, f"{row.option_id}: withheld (D21)"
-            assert row.pool == "PLACE", row.option_id
-            named = [str(k) for k in (*rec.components, *rec.params)]
-            assert any("release" in k or "lag" in k for k in named), (
-                f"{rec.variant}: the release-time assumption is not part of the variant: {named}"
-            )
-            for wrong in WRONG[h]:
-                assert not close(row.return_per_100, wrong), (
-                    f"{row.option_id}: {row.return_per_100} is what a board read after t, the "
-                    "holdout race, a board filled from the final price or a final-price "
-                    "selection gives"
-                )
-        values = [row.return_per_100 for row, _ in ten_am]
-        assert any(close(v, EXPECTED[h]) for v in values), (
-            f"{h}: want the 10am picks' mean Place dividend {EXPECTED[h]:.4f}, got {values}"
-        )
-
-    at_final = [
-        row
-        for row, rec in pairs
-        if rec.hypothesis_id == "E14" and row.selection == "look_ahead" and row.measured
-    ]
-    assert at_final, "E14 is also selected at the final (look-ahead)"
-
-
-def test_the_report_goes_through_write_report_with_source_jrdb(run, tmp_path):
-    files = sorted(p.resolve() for p in run.out.rglob("*") if p.is_file())
-    assert files, "the run wrote its report under out_dir"
-    captured = {p.resolve(): sources for p, sources in run.writes}
-    for path in files:
-        assert path in captured, f"{path.name} was not written through write_report"
-        assert "jrdb" in captured[path], f"{path.name}: sources {captured[path]}"
-    reports = [p for p in files if p.suffix == ".md"]
-    assert any({"netkeiba", "jrdb"} <= set(captured[p]) for p in reports), (
-        f"the report's sources: {[captured[p] for p in reports]}"
-    )
-
-    inside = env.repo_root() / f".tmp-jrdb-board-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(Registry, "freeze_family", freeze)
     try:
-        attempt = run_harness(tmp_path / "inside", inside)
-        assert isinstance(attempt.error, LicensedOutputInRepo), repr(attempt.error)
-        created = [p for p in inside.rglob("*") if p.is_file()] if inside.exists() else []
-        assert created == [], "nothing is written inside the repository"
-        assert attempt.repo_changed == []
-    finally:
-        shutil.rmtree(inside, ignore_errors=True)
+        jb.run_study(out)
+    except Exception as exc:
+        if len(frozen) < 2:
+            pytest.fail(
+                f"the run read or stopped before freezing two new families (it asked for "
+                f"{asked}; the TYB design's {list(TYB_FAMILIES)} do not count): {exc!r}"
+            )
+        raise
+    assert len(frozen) >= 2, (
+        f"the run never froze two new families before reading: it asked for {asked}; the TYB "
+        f"design's {list(TYB_FAMILIES)} do not count"
+    )
+    return frozen
 
 
-def test_the_committed_summary_shows_the_runs_as_withheld(run):
-    assert run.repo_changed == [], "the run wrote into the repository's summary or leaderboard"
-    texts = {p.name: p.read_text(encoding="utf-8") for p in run.summary.glob("*.md")}
-    for family in {r.family_id for r in run.records}:
-        name = f"{summary_stem(family)}.md"
-        assert name in texts, f"{family}: no summary file in {sorted(texts)}"
-        assert WITHHELD_LABEL in texts[name], f"{family}: its runs are not shown as withheld"
-    text = "\n".join(texts.values())
+def test_the_run_freezes_both_specs_and_ranks_every_10am_variant_withheld(
+    tmp_path, monkeypatch, isolated
+):
+    data, repo = tmp_path / "data", isolated
+    plan = write_store(tmp_path / "plan-only")  # the same plan the run's store will hold
+    out = data / "reports" / "jrdb-board"
+    lags = configured_lags()
+    assert lags and len(set(lags)) == len(lags), f"distinct counted lags, got {lags}"
+    for lag in lags:
+        assert isinstance(lag, int | float) and not isinstance(lag, bool), lag
+        assert math.isfinite(lag) and lag >= 0, lag
+        # The fixture tells the right reading apart from a run that ignores the release, reads a
+        # holdout day, or selects on the final prices (or TYB's, priced as the final here).
+        right = e15_counts(plan, lag)
+        assert right[0] >= 4 and right[1] == 2 * right[0], (lag, right)
+        for wrong in (
+            e15_counts(plan, lag, at_t=False),
+            e15_counts(plan, lag, holdout_too=True),
+            e15_counts(plan, lag, price="win_final"),
+        ):
+            assert wrong[0] != right[0] and wrong[1] != right[1], (lag, right, wrong)
+
+    run_after_both_freezes(monkeypatch, data, out)
+
+    # Both specs frozen before any record; every record of ticket 84 carries 'jrdb'.
+    lines = registry_lines(data)
+    frozen = {e["family_id"]: i for i, e in enumerate(lines) if e["kind"] == "freeze"}
+    runs = [(i, e["record"]) for i, e in enumerate(lines) if e["kind"] == "run"]
+    assert runs, "the run appended its records"
+    families = {r["family_id"] for _, r in runs}
+    assert families <= set(frozen), f"every record's family is frozen: {families - set(frozen)}"
+    assert max(frozen[f] for f in families) < min(i for i, _ in runs), (
+        "both specs are frozen before the first record"
+    )
+    assert not families & set(TYB_FAMILIES), "the TYB design's families stay as recorded"
+    records = default_registry("japan").records()
+    assert {r.ticket for r in records} == {84}
+    assert all("jrdb" in r.sources for r in records), [r.sources for r in records]
+    hypotheses = {f: {r.hypothesis_id for r in records if r.family_id == f} for f in families}
+    e14 = {f for f, h in hypotheses.items() if h and h <= {"E14", "L2"}}
+    e15 = {f for f, h in hypotheses.items() if h == {"E15"}}
+    assert e14 and e15 and e14 | e15 == families, f"an E14 and an E15 family: {hypotheses}"
+
+    # Each 10am variant is a withheld row of the private leaderboard, per lag.
+    rows = [r for r in leaderboard_rows(out) if r.family_id in families]
+    assert rows, f"no leaderboard JSON under {out}: {[p.name for p in files_under(out)]}"
+    assert all(r.withheld for r in rows), "D21: every JRDB-derived row is withheld"
+    for hypothesis, fams in (("E14", e14), ("E15", e15)):
+        for lag in lags:
+            at_10am = [
+                r
+                for r in rows
+                if r.family_id in fams
+                and lag_in(r.option_id) == float(lag)
+                and r.selection != "look_ahead"
+                and r.segment == "all"
+            ]
+            assert at_10am, f"{hypothesis}: no 10am row naming lag={lag:g}"
+            assert all(r.variants_searched >= len(lags) for r in at_10am), "the lags are counted"
+    # E15's rows count its selections on the 10am board at T-2, development days only.
+    for lag in lags:
+        races, bets = e15_counts(plan, lag)
+        counted = [
+            r
+            for r in rows
+            if r.family_id in e15
+            and lag_in(r.option_id) == float(lag)
+            and r.selection != "look_ahead"
+            and r.segment == "all"
+            and r.kind != "comparator"
+            and r.n is not None
+        ]
+        assert counted, f"lag {lag:g}: no E15 10am row with its n"
+        for r in counted:
+            want = {"bets": bets, "races": races}.get(r.n_unit)
+            assert want is not None and r.n == want, (
+                f"{r.option_id}: n {r.n} {r.n_unit}; the 10am board at T-2 selects {bets} "
+                f"bets in {races} races at lag {lag:g}"
+            )
+
+    # Every output is under out_dir; the report is there.
+    assert any(p.suffix == ".md" for p in files_under(out)), "the private report"
+    kept = (data / "processed", data / "registry", out)
+    stray = [p for p in files_under(data) if not any(p.is_relative_to(k) for k in kept)]
+    assert stray == [], f"outputs outside out_dir: {stray}"
+
+    # The committed summary shows the families' runs withheld, none of their figures.
+    summary = repo / "docs" / "experiments" / "registry" / "japan"
+    in_repo = [p for p in files_under(repo) if not p.is_relative_to(summary)]
+    assert in_repo == [], f"files written into the repository: {in_repo}"
     figures = {
-        float(v)
-        for r in run.records
+        x
+        for r in records
         for m in r.metrics
-        for v in (m.value, m.lo, m.hi)
-        if v is not None and math.isfinite(v) and not float(v).is_integer()
+        for x in (m.value, m.lo, m.hi)
+        if x is not None and is_figure(x)
     }
-    figures |= {v for v in EXPECTED.values() if not float(v).is_integer()}
-    for value in sorted(figures):
-        assert f"{value:.6g}" not in text, f"a JRDB-derived figure ({value:.6g}) is in the summary"
+    for family in families:
+        path = summary / f"{summary_stem(family)}.md"
+        assert path.is_file(), f"no committed summary for {family}"
+        text = path.read_text(encoding="utf-8")
+        table = [line for line in text.splitlines() if line.startswith("| ")][2:]  # no header
+        assert table and all(WITHHELD_LABEL in line for line in table), (
+            f"{path.name}: every run of the family shows withheld"
+        )
+        leaked = [x for x in figures if f"{x:.6g}" in text]
+        assert leaked == [], f"{path.name} shows JRDB-derived figures {leaked}"
+
+
+def test_the_tyb_design_families_stay_as_recorded_and_do_not_stop_the_run(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    registry = default_registry("japan")
+    held = {}
+    for family in TYB_FAMILIES:  # as the private registry holds them: frozen, never run
+        held[family] = registry.freeze_family(
+            family, {"family_id": family, "board": "TYB tyb_win_odds at tyb_odds_time"}
+        )
+    out = data / "reports" / "jrdb-board"
+
+    run_after_both_freezes(monkeypatch, data, out)  # no FamilyAlreadyFrozen
+
+    registry = default_registry("japan")
+    assert {f: registry.frozen_spec_hash(f) for f in TYB_FAMILIES} == held, "kept as recorded"
+    records = registry.records()
+    assert records, "the run scored under its own families"
+    assert not {r.family_id for r in records} & set(TYB_FAMILIES), "no run under a TYB family"
+
+
+def test_the_report_goes_through_write_report_with_source_jrdb(tmp_path, isolated):
+    data, repo = tmp_path / "data", isolated
+    write_store(data)
+    inside = repo / "reports" / "jrdb-board"
+
+    with pytest.raises(LicensedOutputInRepo):
+        jb.run_study(inside)
+
+    assert files_under(inside) == [], "nothing is created inside the repository"
+
+
+def test_both_specs_are_frozen_before_any_row_is_read_or_scored(tmp_path, monkeypatch):
+    # A store with no file at all: whatever the run does next, both specs are already frozen.
+    empty = tmp_path / "empty-data"
+    empty.mkdir()
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(empty))
+    with contextlib.suppress(Exception):
+        jb.run_study(empty / "reports")
+    lines = registry_lines(empty)
+    frozen = [e["family_id"] for e in lines if e["kind"] == "freeze"]
+    assert len(set(frozen)) >= 2, f"both specs frozen before the store is read, got {frozen}"
+    assert not set(frozen) & set(TYB_FAMILIES), f"new families, not the TYB design's: {frozen}"
+    scored = [e for e in lines if e["kind"] == "run" and e["record"]["status"] != "failed"]
+    assert scored == [], "nothing is scored without a store"
+
+    # A family of its own frozen with another spec stops the run: nothing appended or written.
+    data = tmp_path / "data"
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data))
+    write_store(data)
+    registry = default_registry("japan")
+    for family in dict.fromkeys(frozen):
+        registry.freeze_family(family, {"family_id": family, "another": "spec"})
+    out = data / "reports" / "jrdb-board"
+    with pytest.raises(FamilyAlreadyFrozen):
+        jb.run_study(out)
+    assert [e for e in registry_lines(data) if e["kind"] == "run"] == []
+    assert files_under(out) == []
