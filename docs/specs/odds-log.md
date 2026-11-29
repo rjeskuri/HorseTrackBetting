@@ -41,6 +41,24 @@ Tier-2 pools (ticket #130): `BRACKET_QUINELLA`, `FORECAST`, `TRIO`, `TIERCE` com
 numbers joined by `,`, FORECAST and TIERCE in finishing order, the others sorted ascending
 (`1,1` is a same-bracket pair).
 
+Ticket #800 fixed two gaps of the logs up to 2026-11-28: no `TIERCE` row at all, and
+`BRACKET_QUINELLA` rows that were pool totals only (`__pool__`, from the 発売票数 table a final
+board prints), never a bracket price. Both pages were fetched and kept, but `exotic_pages` read
+them as laid out like the 馬連 page, which neither is:
+- 枠連: one table per first bracket whose caption prints no text; the bracket is read off the
+  caption's class `wakuN`. Each row is the second bracket and its price.
+- 3連単: one block per first-place runner, one list item per second-place runner; the first two
+  legs are read off the two numbered lines printed above each table (its caption names only the
+  third place). Each row is the third-place runner and its price.
+- On both pages a blank cell is a combination not sold (a one-runner bracket's own pair, a 3連単
+  row repeating the second leg) and gives no row; 取消 / 除外 give no row; 票数なし (no ticket sold
+  yet) gives a row with null `odds` and that text as `status_raw`. Pages in the 馬連 layout are
+  read as before.
+- 枠連 is a tier-1 page (#358): a 枠連 page that cannot be read (an error page, an empty body, a
+  parser error; not a page of another meeting or race, which still raises `WrongMeeting`) gives no
+  row and a warning naming the race and the page, and the capture goes on with the race's other
+  pages and the meeting's other races.
+
 Tier-2 and WIN5 rows share the venue's log with tier 1, so a day's log is far larger than its
 tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream it with
 `iter_members` (one decompressed member at a time) rather than `read_rows`:
