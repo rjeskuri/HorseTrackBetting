@@ -6,9 +6,10 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), `add_input`
-  names another file a block reads, and `count` records a count; all reach the build record of
-  the block being built (`frame.build`).
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread),
+  `read_static` reads a table with no race_date (a master, a pedigree) by key, column-scoped,
+  `add_input` names another file a block reads, and `count` records a count; all reach the build
+  record of the block being built (`frame.build`).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -138,9 +140,24 @@ def read_year(
     )
 
 
+def read_static(
+    table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
+) -> pa.Table:
+    """The rows of a table with no race_date (a master, a pedigree) whose `key` is in `values`,
+    holding exactly `columns` (the key among them); the file becomes an input of the block being
+    built. Only the named columns and the matching rows are read."""
+    relative = Path("processed") / source / f"{table}.parquet"
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    return pq.read_table(
+        paths.data_dir() / relative, columns=list(columns), filters=[(key, "in", list(values))]
+    )
+
+
 def add_input(path: Path) -> None:
     """Make `path`, a file under the data dir, an input of the block being built (for a file a
-    block reads other than through `read_year`)."""
+    block reads other than through `read_year` or `read_static`)."""
     collected = _COLLECTED.get()
     if collected is not None:
         collected.inputs[path.relative_to(paths.data_dir()).as_posix()] = path
