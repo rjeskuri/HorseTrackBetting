@@ -40,6 +40,21 @@ Tier-2 pools (ticket #130): `BRACKET_QUINELLA`, `FORECAST`, `TRIO`, `TIERCE` com
 numbers joined by `,`, FORECAST and TIERCE in finishing order, the others sorted ascending
 (`1,1` is a same-bracket pair).
 
+Every pool every minute from T-20 (ticket #801, the owner's decision 3c of 2026-11-29, JRA only):
+with logger.yaml's `tier2.grain: true` tier 2 (`FORECAST`, `TRIO`, `TIERCE`) keeps tier 1's grain:
+from post - `hot_races.within_min` to the post each race's tier-2 pools at least every
+`hot_races.every_s` (60 s), before that at least every `floor_s` (300 s) counted from each
+window's start, and in the day-before window every round, as tier 1. Tier 1 keeps the round first
+(#387's grain unchanged): tier 2 is planned by the same deadlines on its own captures, hot races
+first, in what tier 1, the results polls and the post-time reads leave of the round, and is sent
+after tier 1, in tier 1's waits for `min_poll_interval_s`, and before a tier-1 capture only when a
+hot tier-2 race would otherwise be late and every tier-1 capture still starts by its deadline;
+tier 1's own plan gives way only at 09:30 (from which the floor counts), with races due minutes
+later. In the 07:00 window and the night (rounds of `floor_s` or more) each capture starts at its
+period after the previous one, so every pool keeps its 300 s. Without `grain`: tier 2 once per D2
+grid point (#130). The health line gives each pool's largest gap inside T-20, the tier-2 captures
+there, the pool-total rows per capture and the cards captured on time (`logger/health.py`).
+
 Tier-2 and WIN5 rows share the venue's log with tier 1, so a day's log is far larger than its
 tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream it with
 `iter_members` (one decompressed member at a time) rather than `read_rows`:
@@ -132,6 +147,15 @@ planner (logger.yaml `hot_races.every_s` and `floor_s`, JRA's schedule) no tier-
 way: the cards take only what tier 1, the results polls, the post-time reads and tier 2 leave of a
 round, and only when they end before the next round starts, so every odds call is the same with
 the cards as without.
+
+With `cards.within_s` (ticket #801: 60) each grid point is captured within within_s after the
+point, exactly once in its stretch: at the point itself between rounds, and in a round from tier
+2's share, up to `cards.reserve_share` of the round's budget: a point the next round could not keep
+in its window takes any tier-2 refresh of a race not hot, a point past its window (its one late
+try) any tier-2 refresh but a hot one due at once (a point inside the hot window, T-10 or T-3, that
+one too), the others only the refreshes tier 2's deadlines do not need; at 09:30 tier 1's races due
+minutes later give way too. A point is tried twice at most in its window and late once when it
+never was; a failed capture is no venue's failure. Tier 1 never gives way otherwise.
 
 - Append-only, in the log's format: one gzip member per capture (`odds_log.append_capture`), read
   back with `iter_members`. A later capture never rewrites an earlier one, so every capture of a

@@ -63,6 +63,14 @@ tier2:
   grid_min: [60, 30, 16, 5, 2, 1]
   # the odds menu and the race list, then one page per pool of each race
   requests: {navigation: 2, per_race: 3}
+  # #801 (the owner's decision 3c, 2026-11-29: every pool every minute from T-20 to post, the
+  # 5-minute grain elsewhere): tier 2 keeps tier 1's grain. From post - hot_races.within_min to the
+  # post each race's tier-2 pools at least every hot_races.every_s, before that at least every
+  # floor_s (from each window's start), and every day-before round; planned by tier 1's deadlines
+  # on its own captures, hot races first, in what tier 1 leaves of each round (tier 1 never gives
+  # way but at 09:30, with races due minutes later). The grid above still counts tier2_skipped.
+  # Without the key: the grid points only.
+  grain: true
 # Race cards (ticket #426): each race's 出馬表 (JRADB pw01dde) once per grid point (minutes before
 # post, stretches as tier 2's), within a round's budget: with hot_races.every_s and floor_s (#387)
 # only from what tier 1, the results polls and tier 2 leave of the round, so no odds capture
@@ -75,6 +83,13 @@ cards:
   grid_min: [120, 60, 30, 10, 3]
   # the 出馬表 menu and the card race list, then the card page of each race
   requests: {navigation: 2, per_race: 1}
+  # #801 (decision 3c: the card log must run): each grid point captured within within_s after
+  # the point (a wake between rounds; tried twice at most in its window, late once when it never
+  # was), from tier 2's share of each round up to reserve_share of its budget: ahead of tier 2's
+  # refreshes its deadlines do not need, and of any refresh of a race not hot when the next round
+  # could not keep the point's window. Without within_s: the rules above.
+  within_s: 60
+  reserve_share: 0.25
 # A venue answering for another meeting this many captures in a row stops (that venue only).
 max_wrong_meeting: 3
 # After a 403/429 (or any open circuit). #387 (the owner, 2026-11-29: a block must not end the

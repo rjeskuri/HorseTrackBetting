@@ -319,16 +319,23 @@ class OddsLogStore:
 def _logged(
     race_date: date, venue: str, source: str = SOURCE
 ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
-    """The venue's capture instants per race, read back from the day's log (every run that day),
-    one member at a time; and its post times from the sidecar, as race_id -> post. Tier-2 rows
-    are left out: the gap metric is tier 1's."""
-    seen = {
-        (row.get("race_id"), row.get("snapshot_utc"))
-        for member in odds_log.iter_members(_log_path(race_date, venue, source))
-        for row in member
-        if row.get("pool") in ODDS_POOLS
-    }
-    rows = [{"race_id": race_id, "snapshot_utc": at} for race_id, at in seen]
+    """The venue's captures, read back from the day's log (every run that day) one member at a
+    time: one row per race, pool and snapshot instant (#801: every pool, tier 2's too), its
+    `combination` the pool-total one when the capture logged that pool's total; and its post
+    times from the sidecar, as race_id -> post."""
+    seen: set[tuple[Any, Any, Any]] = set()
+    totals: set[tuple[Any, Any, Any]] = set()
+    for member in odds_log.iter_members(_log_path(race_date, venue, source)):
+        for row in member:
+            key = (row.get("race_id"), row.get("pool"), row.get("snapshot_utc"))
+            seen.add(key)
+            if row.get("combination") == odds_log.POOL_TOTAL:
+                totals.add(key)
+    rows = [
+        {"race_id": race_id, "pool": pool, "snapshot_utc": at,
+         "combination": odds_log.POOL_TOTAL if (race_id, pool, at) in totals else None}
+        for race_id, pool, at in seen
+    ]  # fmt: skip
     posts = odds_log.read_post_times(_sidecar_path(race_date, venue, source))
     prefix = f"{source}:{race_date.isoformat()}:{venue}"
     return rows, {f"{prefix}:{n:02d}": at for n, at in posts.items()}
@@ -529,9 +536,15 @@ def _plan(run: _SourceRun) -> list[str]:
             f" in rounds every {_number(last['every_s'])} s from {last['from']}"
         )
     tier2 = config.get("tier2")
+    grained = (tier2 or {}).get("grain") and hot.get("every_s") and hot.get("floor_s")
+    when = (  # #801: tier 2 at tier 1's grain
+        f"every {_number(hot['every_s'])} s from T-{hot['within_min']} to post, every"
+        f" {_number(hot['floor_s'])} s before" if grained
+        else f"at T-{',T-'.join(map(str, tier2['grid_min']))} min" if tier2 else ""
+    )  # fmt: skip
     tier2_line = (
-        [f"tier 2: {','.join(tier2['pools'])} at T-{',T-'.join(map(str, tier2['grid_min']))} min,"
-         " from what tier 1 leaves of each round"] if tier2 else []
+        [f"tier 2: {','.join(tier2['pools'])} {when}, from what tier 1 leaves of each round"]
+        if tier2 else []
     )  # fmt: skip
     cards = config.get("cards")
     placed = (  # #387's grain: no tier-1 capture gives way to the cards
@@ -539,6 +552,12 @@ def _plan(run: _SourceRun) -> list[str]:
         if hot.get("every_s") is not None or hot.get("floor_s") is not None
         else "after the hot races, results and tier 2, before spare full-cycle refreshes"
     )
+    if cards and cards.get("within_s") is not None:  # #801
+        placed = (
+            f"each within {_number(cards['within_s'])} s of its point, from a"
+            f" {_number(100 * float(cards.get('reserve_share') or 0))}% reserve of the round"
+            " ahead of tier 2's refreshes outside the hot window"
+        )
     cards_line = (
         [f"race cards: each race's card at T-{',T-'.join(map(str, cards['grid_min']))} min,"
          f" {placed}"] if cards else []
@@ -663,7 +682,10 @@ def _run(runs: Sequence[_SourceRun], *, markers: bool = False) -> int:
             for venue in summary.venues:
                 rows_by_venue[venue], posts = _logged(day, venue, run.key)
                 post_times.update(posts)
-            lines += health_lines(summary, rows_by_venue, post_times, race_date=day, source=run.key)
+            # #801: every pool logged, tier 1's asked and tier 2's
+            pools = [*run.pools, *((run.config.get("tier2") or {}).get("pools") or [])]
+            lines += health_lines(summary, rows_by_venue, post_times, race_date=day,
+                                  source=run.key, pools=pools)  # fmt: skip
         health = logs / "health.log"
         with open(health, "a", encoding="utf-8") as fh:
             fh.write("".join(line + "\n" for line in lines))
