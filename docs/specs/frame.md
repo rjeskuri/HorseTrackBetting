@@ -354,6 +354,28 @@ included, and counts the runners it matched (`counts.rows_matched`).
 | `runner_extra` | `block_rule('runner_extras')`: `pending` until #916 | the `card` items, as `runner_extra_<column>` | `runner_extra_avail_utc` (all null while pending), `has_runner_extra` |
 | `y_runner_extra` | label | the `result` items, as `y_runner_extra_<column>` | `y_has_runner_extra` |
 
+## The people blocks (#913)
+
+`blocks/people.py` holds five `runners` blocks on the jravan `horse_extras`, `owners` and
+`breeders` (`jravan/people.py`) and `jockeys` and `trainers` (`jravan/masters.py`) tables. Each
+block's rule is `block_rule(<its table>)` and each value column declares
+`approximations(<its table>)`. A runner whose key finds no row of the table has every value null
+and `has_<block>` 0; each block counts the runners it matched (`counts.rows_matched`).
+
+| Block | Table, joined by | Rule | Columns |
+|---|---|---|---|
+| `horse_extra` | `horse_extras` by horse_id | `pending` until #916 (the outline: `static`, untagged) | `horse_extra_breeder_code`, `horse_extra_breeder_name` (UM's name), `horse_extra_origin` |
+| `owner_master` | `owners` by the runner's `runner_extras.owner_code` | `pending` until #916 (the outline: `current_value` with `in_view`, tagged `accepted-look-ahead`) | `owner_master_code`, `owner_master_name_full`, `owner_master_name` |
+| `breeder_master` | `breeders` by the horse's `horse_extras.breeder_code` | as `owner_master` | `breeder_master_code`, `breeder_master_name_full`, `breeder_master_name` |
+| `jockey_master`, `trainer_master` | `jockeys`, `trainers` by the runner's `runner_extras.jockey_code`, `trainer_code` | `static`: `current_value` with `in_view` (#376), tagged `accepted-look-ahead` | `<block>_name`, `_name_short`, `_birth_date`, `_licence_issued` |
+
+A `pending` block writes `<block>_avail_utc`, all null; a `static` one none. `horse_extra` keeps
+to the epic's static horse fields: the table's breed code, registration date and name meaning stay
+out of the frame. Never joined, by the DoD (no current-value master field but the names under the
+accepted look-ahead): a master's `affiliation`, `licence_revoked`, `is_retired`,
+`apprentice_code`, a jockey's stable (`jockeys.trainer_code`), `owners.silks` and
+`breeders.prefecture`; their per-race values come from `runner_extra`.
+
 ## Planned blocks
 
 Every task of epic #892, one row each. `open` means the task sets it; `-` means the task adds no
@@ -384,7 +406,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
 | `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
 | `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
-| `horse_extra`, `owner_master`, `breeder_master` | open | jravan (UM, HY, BN, BR, KS, CH) | pending until #916 (`horse_extra` static) | #913 Map the UM, BN and BR master fields with breeder and owner names |
+| `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master` | runners | jravan (UM, HY, BN, BR, KS, CH; via runner_extras) | pending until #916 (`horse_extra` static); `jockey_master`, `trainer_master` static, accepted look-ahead | #913 Map the UM, BN and BR master fields with breeder and owner names |
 | `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
 | `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
 | - | - | - | - | #916 Add the owner's availability rules for the frame's new tables |
