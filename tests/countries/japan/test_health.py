@@ -25,8 +25,9 @@ All rows are synthetic.
 
 from __future__ import annotations
 
+import random
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -136,7 +137,9 @@ def test_gap_ignores_captures_outside_t20(as_logged):
 
 LINE = re.compile(
     r"(?P<venue>\S+) snapshots=(?P<snapshots>\d+) rows=(?P<rows>\d+) failures=(?P<failures>\d+)"
-    r" wrong_meeting=(?P<wrong_meeting>\d+) max_gap_t20_s=(?P<gap>\S+) stopped=(?P<stopped>\S+)$"
+    r" wrong_meeting=(?P<wrong_meeting>\d+) max_gap_t20_s=(?P<gap>\S+)"
+    r"(?: pool_totals=\d+/\d+)?"  # pinned by the #802 tests below
+    r" stopped=(?P<stopped>\S+)$"
 )
 
 
@@ -217,3 +220,117 @@ def test_a_venue_stopped_early_or_logging_nothing_is_an_alert(reason):
     assert health["SAP"][0]["stopped"] == reason
     assert int(health["KYO"][0]["rows"]) == 0
     assert alerted(alerts) == {"SAP", "KYO"}
+
+
+# ---------------------------------------------------------------- pool-total coverage (#802)
+#
+# Contract pinned here (ticket #802): every venue line carries `pool_totals=<n>/<m>` (the
+# ticket's "pool totals: n of m captures"), right after `max_gap_t20_s=` and before `stopped=`.
+# A capture is one pool's board of one race at one snapshot: a distinct (race_id, snapshot_utc,
+# pool) among the venue's rows, tier 1 and tier 2 alike; m counts them, n those holding a
+# "__pool__" row (one with no price row included). The WIN5 row (race_id jra:<date>:WIN5) is no
+# race's board and counts in neither. A venue with no rows shows 0/0. Coverage alone raises no
+# ALERT: before the close the pages print no total, so most of a day's captures have none.
+# Ruling: one key=value field, not the ticket's words with spaces: every health-line reader splits
+# the line into key=value fields (test_day_before_cli.py does exactly that), and the field sits
+# before `stopped=` so the readers that end their pattern at stopped/tier2_skipped/source still
+# read the line. The count is per pool board, all pools but WIN5.
+
+COVERAGE = re.compile(r" pool_totals=(?P<n>\d+)/(?P<m>\d+)(?= )")
+WIN5_ID = f"jra:{DAY}:WIN5"
+
+
+def board(race_id: str, at: datetime, pool: str, combos, total, as_logged: bool) -> list[dict]:
+    """The rows of one pool's board at one capture: a price per combination, then its
+    "__pool__" row when `total` (yen) is given."""
+    stamp = at.isoformat() if as_logged else at
+    base = {"snapshot_utc": stamp, "race_id": race_id, "fetched_utc": stamp, "pool": pool}
+    rows = [{**base, "combination": c, "odds": 2.5 + i} for i, c in enumerate(combos)]
+    if total is not None:
+        rows.append({**base, "combination": "__pool__", "odds": None, "investment": float(total)})
+    return rows
+
+
+def coverage_day(as_logged: bool) -> tuple[DaySummary, dict[str, list[dict]], dict[str, tuple]]:
+    """A summary, each venue's rows (shuffled: boards interleaved, totals before prices) and the
+    (n, m) each venue's line must show, counted here board by board."""
+    t1, t2, t3 = post_at(1, 0), post_at(1, 0) + timedelta(seconds=20), post_at(1, 5)
+    ws, ps, qs = ["1", "2", "3"], ["1", "2", "3"], ["1,2", "1,3"]
+    specs = {
+        # venue: [(race no, capture, pool, combinations, total or None)]
+        "TOK": [
+            (1, t1, "WIN", ws, 1_230_000),
+            (1, t1, "PLACE", ps, 450_000),
+            (1, t1, "QUINELLA", qs, None),
+            (1, t2, "WIN", ws, None),
+            (1, t2, "PLACE", ps, None),
+            (1, t2, "QUINELLA", qs, None),
+            (2, t1, "QUINELLA_PLACE", ["1,2"], 70_000),
+            (2, t1, "BRACKET_QUINELLA", [], 400_000),  # a total and no price
+            (1, t3, "TRIO", ["1,2,3"], 990_000),  # tier 2
+            (1, t3, "TIERCE", ["1,2,3", "3,2,1"], None),
+        ],
+        "KYO": [(n, t, p, ws, 100 * n) for n in (1, 2) for t in (t1, t2) for p in ("WIN", "PLACE")],
+        "NAK": [(1, t, p, qs, None) for t in (t1, t2) for p in ("WIN", "QUINELLA")],
+        "HSN": [],  # only the WIN5 row below
+        "SAP": [],  # logged nothing (no entry in rows_by_venue)
+    }
+    want = {"TOK": (5, 10), "KYO": (8, 8), "NAK": (0, 4), "HSN": (0, 0), "SAP": (0, 0)}
+    summary = DaySummary()
+    rows_by_venue: dict[str, list[dict]] = {}
+    for i, (venue, boards) in enumerate(specs.items()):
+        summary.venues[venue] = VenueSummary(snapshots=3 + i, rows=40 + i, stopped="ended")
+        if venue == "SAP":
+            continue
+        rows = []
+        for no, at, pool, combos, total in boards:
+            rows += board(rid(venue, no), at, pool, combos, total, as_logged)
+        if venue in ("TOK", "HSN"):  # the WIN5 row sits in one venue's log
+            rows += board(WIN5_ID, t1, "WIN5", [], 450_000_000, as_logged)
+        random.Random(802 + i).shuffle(rows)
+        rows_by_venue[venue] = rows
+    return summary, rows_by_venue, want
+
+
+def coverage_of(line: str) -> tuple[int, int]:
+    found = COVERAGE.findall(line)
+    assert len(found) == 1, f"not one pool-totals count in {line!r}"
+    return int(found[0][0]), int(found[0][1])
+
+
+@FORMS
+def test_the_health_line_counts_the_captures_carrying_a_pool_total(as_logged):
+    summary, rows_by_venue, want = coverage_day(as_logged)
+
+    lines = health_lines(summary, rows_by_venue, {})
+
+    health, alerts = parse(lines)
+    assert set(health) == set(want)
+    assert alerted(alerts) == set(), "pool-total coverage alone is no alert"
+    got = {}
+    for line in lines:
+        if not line.startswith("ALERT"):
+            got[line.split()[0]] = coverage_of(line)
+    assert got == want
+
+
+PLACED = re.compile(
+    r"^(?:2026-11-28 )?(?P<venue>[A-Z]{3}) snapshots=\d+ rows=\d+ failures=\d+ wrong_meeting=\d+"
+    r" max_gap_t20_s=\S+ pool_totals=(?P<n>\d+)/(?P<m>\d+) stopped=\S+"
+    r"(?P<tier2> tier2_skipped=\d+)?(?P<source> source=jra)?$"
+)
+
+
+def test_the_pool_totals_field_sits_between_the_gap_and_stopped():
+    summary, rows_by_venue, want = coverage_day(as_logged=True)
+    summary.venues["TOK"].tier2_skipped = 3  # with tier 2 on, the line still ends as before
+    for kwargs in ({}, {"race_date": date(2026, 11, 28), "source": "jra"}):
+        lines = health_lines(summary, rows_by_venue, {}, **kwargs)
+        venue_lines = [line for line in lines if not line.startswith("ALERT")]
+        assert len(venue_lines) == len(want), kwargs
+        for line in venue_lines:
+            m = PLACED.match(line)
+            assert m, f"pool totals out of place in {line!r}"
+            assert (int(m["n"]), int(m["m"])) == want[m["venue"]], line
+            assert bool(m["tier2"]) == (m["venue"] == "TOK"), line
+            assert bool(m["source"]) == ("source" in kwargs), line
