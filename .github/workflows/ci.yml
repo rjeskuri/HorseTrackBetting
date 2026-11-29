@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+  # The full suite on main after each land and nightly (#865); the required check is the PR run.
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 17 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -41,3 +46,19 @@ jobs:
             test-results/junit.xml
             test-results/phase-timings.json
           if-no-files-found: warn
+
+  # Shadow test-impact selection (#865): reports which tests the diff would select beside the full
+  # run above. Informational only: never required, never gates (docs/specs/ci-test-selection.md).
+  select:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Report the selected tests
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/select_tests.py --base "origin/$BASE_REF" >> "$GITHUB_STEP_SUMMARY"

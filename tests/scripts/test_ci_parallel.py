@@ -375,3 +375,114 @@ def test_verify_sh_limits_blas_and_openmp_threads_to_one_for_pytest():
                 f"{name} must be 1 for the pytest run (exported before it or set inline), got"
                 f" {'unset' if name not in env else repr(env[name])} for {line!r}"
             )
+
+
+# Ticket #865: full-suite runs on main and nightly, the `slow` marker, the shadow selection report.
+# Every workflow under .github/workflows counts, so the runs may live in ci.yml or their own file,
+# and sibling tickets may add jobs or steps.
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def _workflows() -> dict[str, dict]:
+    files = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+    return {f.name: yaml.safe_load(f.read_text()) for f in files}
+
+
+def _triggers(workflow: dict) -> dict:
+    """The `on:` block as a dict (YAML 1.1 reads the bare key `on` as True)."""
+    on = workflow.get("on", workflow.get(True))
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {name: None for name in on}
+    return on or {}
+
+
+def _run_text(job: dict) -> str:
+    return "\n".join(str(step.get("run", "")) for step in job.get("steps", []) or [])
+
+
+def _full_suite_jobs(workflow: dict, event: str) -> list[str]:
+    """Jobs that run scripts/verify.sh and are not limited to some other event by an `if:`."""
+    names = []
+    for name, job in (workflow.get("jobs") or {}).items():
+        if "scripts/verify.sh" not in _run_text(job):
+            continue
+        condition = str(job.get("if", ""))
+        if not condition or event in condition:
+            names.append(name)
+    return names
+
+
+def _branches(trigger) -> list[str]:
+    if not isinstance(trigger, dict):
+        return []
+    branches = trigger.get("branches", [])
+    return [branches] if isinstance(branches, str) else list(branches or [])
+
+
+def test_full_suite_runs_on_push_to_main():
+    found = [
+        (fname, job)
+        for fname, workflow in _workflows().items()
+        if "main" in _branches(_triggers(workflow).get("push"))
+        for job in _full_suite_jobs(workflow, "push")
+    ]
+    assert found, "no workflow runs scripts/verify.sh (the full suite) on push to main"
+
+
+def test_full_suite_runs_nightly_on_a_schedule():
+    found = []
+    for fname, workflow in _workflows().items():
+        schedule = _triggers(workflow).get("schedule") or []
+        crons = [entry.get("cron", "") for entry in schedule if isinstance(entry, dict)]
+        valid = [c for c in crons if isinstance(c, str) and len(c.split()) == 5]
+        if valid:
+            found += [(fname, job, valid) for job in _full_suite_jobs(workflow, "schedule")]
+    assert found, "no workflow runs scripts/verify.sh (the full suite) on a schedule cron"
+
+
+def test_slow_marker_is_registered_and_never_deselects_the_required_check():
+    pytest_opts = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"][
+        "ini_options"
+    ]
+    markers = {
+        m.split(":", 1)[0].strip(): (m.split(":", 1)[1].strip() if ":" in m else "")
+        for m in pytest_opts.get("markers", [])
+    }
+    assert "slow" in markers, f"the `slow` marker is not registered in pyproject.toml: {markers}"
+    assert markers["slow"], "the `slow` marker has no description"
+
+    addopts = pytest_opts.get("addopts", "")
+    addopts = " ".join(addopts) if isinstance(addopts, list) else addopts
+    assert "not slow" not in addopts, f"pytest addopts deselect slow tests: {addopts!r}"
+    for tokens in _pytest_commands():
+        line = " ".join(tokens)
+        assert "not slow" not in line, f"verify.sh deselects slow tests: {line!r}"
+    verify = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["verify"]
+    assert "not slow" not in _run_text(verify), "the required verify job deselects slow tests"
+
+
+def test_selection_report_runs_on_pull_requests_beside_the_unchanged_verify_job():
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
+    assert "pull_request" in _triggers(ci), "ci.yml no longer runs on pull_request"
+    verify = ci["jobs"]["verify"]
+    assert "scripts/verify.sh" in _run_text(verify), "the verify job no longer runs verify.sh"
+    assert "select_tests.py" not in _run_text(verify), (
+        "the selection must not run inside the required verify job"
+    )
+    assert "if" not in verify, f"the required verify job gained a condition: {verify['if']!r}"
+
+    reporters = [
+        (fname, name, job)
+        for fname, workflow in _workflows().items()
+        if "pull_request" in _triggers(workflow)
+        for name, job in (workflow.get("jobs") or {}).items()
+        if name != "verify" and "scripts/select_tests.py" in _run_text(job)
+    ]
+    assert reporters, "no job runs scripts/select_tests.py on pull requests"
+    for fname, name, _job in reporters:
+        needs = verify.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        assert name not in needs, f"verify must not wait on the informational {fname}:{name} job"
