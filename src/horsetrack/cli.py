@@ -11,6 +11,7 @@ from horsetrack.countries.japan.frame.cli import frame_app
 from horsetrack.countries.japan.handicap.workouts_jravan import (
     workouts_command as jravan_workouts_command,
 )
+from horsetrack.countries.japan.jma.weather import weather_app
 from horsetrack.countries.japan.jra.going_fetch import fetch_going_command
 from horsetrack.countries.japan.jra.win_sales_fetch import fetch_win_sales_command
 from horsetrack.countries.japan.jravan.bloodlines import (
@@ -128,6 +129,7 @@ japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
+japan.add_typer(weather_app, name="weather")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
