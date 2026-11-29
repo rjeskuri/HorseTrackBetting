@@ -47,6 +47,33 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The horse static and pedigree blocks
+
+`blocks/static.py` (#905), the blocks `horse_static` (`horse_*` columns) and `pedigree` (`ped_*`).
+Both are `runners` blocks with the `static` rule: only a `has_<block>` flag, no `*_avail_utc`.
+By the owner's answer 4 (2026-11-30), the static attributes of the `horses` current_value table
+enter the frame and the as-of views are unchanged; the dictionary cites it on the `horses` columns.
+
+- Sources are `processed/jravan/<table>.parquet`, read through `spec.read_static` (column-scoped,
+  only the spine's horses or the pedigree's ancestor ids; the file reaches the build record). The
+  joins are pyarrow index lookups, so the spine's order holds, and the frame carries Arrow-backed
+  columns, so the written dtypes are the declared ones in any pandas. A null or repeated key in a
+  source table is a ValueError.
+- `horse_static` joins `produce` by horse_id: `horse_birth_date` (date32), `horse_sex`,
+  `horse_colour`, `horse_import_type_code`, `horse_import_year` (int64), `horse_breeder_code`,
+  `horse_origin`. `horse_colour`, `horse_origin` and `horse_import_type` come from `horses` for a
+  horse `produce` has no row for (per row: a null `produce.colour` stays null). `has_horse_static`
+  is 1 when `produce` or `horses` has the horse.
+- `pedigree` joins `horse_pedigree` by horse_id: `ped_{sire,dam,dam_sire}_{id,name,name_norm}`;
+  `breeding_horses` details `ped_<who>_{birth_year,origin,colour,import_year,name_en}` and
+  `lineages` `ped_{sire,dam_sire}_{lineage_id,lineage_name}`, both on `breeding_id` = the
+  pedigree row's `*_id` (never `breeding_horses.horse_id`; the dam's lineage is not joined). An
+  unknown or null id leaves its details null. `has_pedigree` is 1 whenever a `horse_pedigree` row
+  exists.
+- Never read: `horses.name`, `horses.is_retired`, `horses.profile_scraped_utc`,
+  `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
+- Counts: `rows_without_horse_static`, `rows_without_pedigree`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -193,7 +220,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb | avail; tyb per the owner's answer; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
-| `horse_static`, `pedigree` | open | jravan (produce, breeding_horses, lineages), horses, horse_pedigree | static | #905 Add the horse static and pedigree block to the frame |
+| `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |
 | `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
