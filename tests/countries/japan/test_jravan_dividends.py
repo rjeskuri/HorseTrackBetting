@@ -61,10 +61,12 @@ Expected rows are written out by hand.
 
 from __future__ import annotations
 
+import io
 import itertools
 import json
 import re
 import shutil
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -77,6 +79,7 @@ import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
 
+import horsetrack.core.eval.holdout as holdout_module
 from horsetrack.cli import app
 from horsetrack.core import paths
 from horsetrack.core.store import schemas, tables
@@ -85,6 +88,7 @@ from horsetrack.core.store.asof import load_availability, read_asof, read_label
 # isort: split
 # (its own block: the sibling helper module, then the module this ticket creates)
 import jravan_workbook as wb
+import test_store_holdout_boundary as hb
 
 from horsetrack.countries.japan.jravan import dividends, records, spec
 from horsetrack.countries.japan.research import pool_scan as ps
@@ -1132,6 +1136,278 @@ def test_two_builds_write_identical_bytes(data: Path) -> None:
     assert path.read_bytes() == first
     assert second_report.to_json() == first_report.to_json()
     assert sorted(p.name for p in path.parent.iterdir()) == ["dividends.parquet"]
+
+
+# ------------------------------------------------------------------------------------------------
+# #908: a row group per race day of the race_id order, and `read_dividends`
+
+
+def day_of_race(race_id: str) -> date:
+    return date.fromisoformat(race_id.split(":")[1])
+
+
+def spread_races() -> dict[int, list[HR]]:
+    """`build_races` and more races: two venues on 2023-12-28, a day before 2024-06-01 and one
+    after 2024-06-02 with two venues, written out of race_id order."""
+    races = build_races()
+    races[2023].insert(0, HR(year="2023", mmdd="1228", venue="09", race="01", created="20231229",
+                             pays={"WIN": [paid("02", 450)]}))  # fmt: skip
+    races[2024] += [
+        HR(year="2024", mmdd="0608", venue="09", race="03", created="20240610",
+           pays={"WIN": [paid("07", 830)], "PLACE": [paid("07", 250), paid("01", 180)]}),
+        HR(year="2024", mmdd="0526", venue="05", race="12", created="20240528",
+           pays={"WIN": [paid("03", 290)]}),
+        HR(year="2024", mmdd="0608", venue="01", race="10", created="20240610",
+           pays={"WIN": [paid("11", 1420)]}),
+    ]  # fmt: skip
+    return races
+
+
+SPREAD_ROWS = by_race(
+    [
+        ("jra:2023-12-28:HSN:01", "WIN", "2", 450.0),
+        *ROWS_2023,
+        ("jra:2024-05-26:TOK:12", "WIN", "3", 290.0),
+        *ROWS_2024,
+        ("jra:2024-06-08:HSN:03", "WIN", "7", 830.0),
+        ("jra:2024-06-08:HSN:03", "PLACE", "7", 250.0),
+        ("jra:2024-06-08:HSN:03", "PLACE", "1", 180.0),
+        ("jra:2024-06-08:SAP:10", "WIN", "11", 1420.0),
+    ]
+)
+
+
+def race_id_groups(path: Path) -> list[tuple[str, str, int]]:
+    """Each row group's race_id statistics (min, max) and its row count; the statistics must be
+    recorded, with no null."""
+    meta = pq.read_metadata(path)
+    at = meta.schema.names.index("race_id")
+    out = []
+    for g in range(meta.num_row_groups):
+        stats = meta.row_group(g).column(at).statistics
+        assert stats is not None and stats.has_min_max, f"row group {g} has no race_id min/max"
+        assert stats.has_null_count and stats.null_count == 0, f"row group {g}: race_id nulls"
+        out.append((stats.min, stats.max, meta.row_group(g).num_rows))
+    return out
+
+
+def test_written_a_row_group_per_race_day_of_its_race_ids(data: Path) -> None:
+    """HR (#908): `build_dividends` writes one row group per race day, in race_id order: each
+    group's race_id statistics fall within one race day, the groups' days strictly ascend (a day
+    is never split across groups nor shares one), and the rows, their order and the bytes are
+    unchanged by the grouping and stable across builds."""
+    for year, races in spread_races().items():
+        write_year(data, year, races)
+
+    dividends.build_dividends()
+    path = tables.table_path(SOURCE, "dividends")
+    assert store_rows() == SPREAD_ROWS
+
+    groups = race_id_groups(path)
+    days = [(day_of_race(lo), day_of_race(hi)) for lo, hi, _ in groups]
+    split = [(lo, hi) for lo, hi in days if lo != hi]
+    assert not split, f"row groups holding more than one race day: {split}"
+    per_day = Counter(day_of_race(race_id) for race_id, *_ in SPREAD_ROWS)
+    # 2023-12-28 (two venues), 2024-05-26, 06-01, 06-02 and 06-08: days in one week, in a
+    # month and across years.
+    assert sorted(per_day) == [
+        date(2023, 12, 28), date(2024, 5, 26), date(2024, 6, 1), date(2024, 6, 2),
+        date(2024, 6, 8),
+    ]  # fmt: skip
+    assert [lo for lo, _ in days] == sorted(per_day), "not one row group per race day, ascending"
+    assert [n for _, _, n in groups] == [per_day[d] for d, _ in days]
+    for (_, hi, _), (lo, _, _) in zip(groups, groups[1:], strict=False):
+        assert hi < lo, "the groups do not follow race_id order"
+    file = pq.ParquetFile(path)
+    for g, (day, _) in enumerate(days):
+        ids = file.read_row_group(g, columns=["race_id"]).column("race_id").to_pylist()
+        assert {day_of_race(r) for r in ids} == {day}, g
+
+    # Rebuilt from the same inputs (rewritten, new mtimes): the same bytes.
+    first = path.read_bytes()
+    for year, races in spread_races().items():
+        write_year(data, year, races)
+    dividends.build_dividends()
+    assert path.read_bytes() == first
+    assert sorted(p.name for p in path.parent.iterdir()) == ["dividends.parquet"]
+
+
+# `read_dividends(race_dates, *, columns) -> pyarrow.Table` (#908, D14): the rows of
+# `processed/jravan/dividends.parquet` whose race day (the race_id's date) is one of `race_dates`
+# and a development day (`core.eval.holdout.is_holdout_day`, looked up at call time), holding
+# exactly `columns` in the order asked, in the file's row order. Its predicate is the race_id
+# ranges of those development days, so on a file written a row group per race day it reads no
+# byte of a holdout day's group, nor of a day it was not asked for. The file is opened with
+# `pyarrow.memory_map` or `pyarrow.OSFile` (looked up on `pyarrow` at call time) and every byte
+# comes through that handle by byte range, as the store's development readers do (the spy is
+# `test_store_holdout_boundary`'s, refusing every read over a holdout day's group). A file still
+# holding groups that mix days (not yet rebuilt) reads the same rows: test_prices' fixtures.
+
+DIVIDEND_SCHEMA = pa.schema(
+    [(c, tables.ARROW_TYPES[k]) for c, k in schemas.TABLES["dividends"].columns.items()]
+)
+
+
+def read_rows(span: Sequence[tuple[date, bool, int]]) -> list[dict]:
+    """Store-shaped dividends rows of `span` (day, holdout, races), in store order (race_id, the
+    race's own order kept): per race every pool's paid rows and some refund rows, the values set
+    by the day, the race, the pool and the slot."""
+    rows = []
+    for k, (day, _, races) in enumerate(span):
+        for r in range(1, races + 1):
+            race_id = f"jra:{day.isoformat()}:{hb.VENUES[r - 1]}:{r:02d}"
+            for p, pool in enumerate(CODES):
+                for s in range(2 + (k + r + p) % 3):
+                    refund = (k + 2 * p + s) % 7 == 0
+                    legs = 1 if p < 2 else 2 if p < 6 else 3
+                    combination = ",".join(str(1 + (s + 3 * i + k) % 16) for i in range(legs))
+                    rows.append({
+                        "jurisdiction": "jra", "race_id": race_id, "pool": pool,
+                        "combination": combination,
+                        "dividend": None if refund else float(100 + 37 * k + 11 * r + 3 * p + s),
+                        "is_refund": refund,
+                    })  # fmt: skip
+    return sorted(rows, key=lambda row: row["race_id"])  # stable
+
+
+def race_id_layout(data: bytes) -> hb.Layout:
+    """`hb.file_layout` with each row group's days taken from its race_ids (no race_date)."""
+    file = pq.ParquetFile(io.BytesIO(data))
+    meta = file.metadata
+    chunks, extents, days = [], [], []
+    for g in range(meta.num_row_groups):
+        group = meta.row_group(g)
+        mine = {}
+        for c in range(group.num_columns):
+            chunk = group.column(c)
+            first = chunk.data_page_offset
+            if chunk.has_dictionary_page and chunk.dictionary_page_offset is not None:
+                first = min(first, chunk.dictionary_page_offset)
+            mine[chunk.path_in_schema] = (first, first + chunk.total_compressed_size)
+        chunks.append(mine)
+        extents.append((min(lo for lo, _ in mine.values()), max(hi for _, hi in mine.values())))
+        ids = file.read_row_group(g, columns=["race_id"]).column("race_id").to_pylist()
+        days.append(frozenset(day_of_race(r) for r in ids))
+    return hb.Layout(tuple(chunks), tuple(extents), tuple(days), hb.footer_reads(data))
+
+
+def write_read_store(root: Path, span: Sequence[tuple[date, bool, int]]) -> hb.Store:
+    """`span`'s dividends as `processed/jravan/dividends.parquet`, one row group per race day,
+    uncompressed and without dictionaries: every group under pyarrow's pre-buffer hole (a
+    coalesced read across a holdout group between development groups would reach it), the file
+    well over pyarrow's footer read."""
+    rows = read_rows(span)
+    path = root / "processed" / SOURCE / "dividends.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = pa.Table.from_pylist(rows, schema=DIVIDEND_SCHEMA)
+    days = [day for day, _, _ in span]
+    of_day = [day_of_race(r) for r in table.column("race_id").to_pylist()]
+    with pq.ParquetWriter(path, DIVIDEND_SCHEMA, compression="none", use_dictionary=False) as w:
+        for day in days:
+            part = table.filter(pa.array([d == day for d in of_day]))
+            w.write_table(part, row_group_size=part.num_rows)
+    data = path.read_bytes()
+    layout = race_id_layout(data)
+    assert [sorted(d) for d in layout.days] == [[day] for day in days]
+    assert max(hi - lo for lo, hi in layout.extents) < hb.COALESCE_HOLE, "every group is small"
+    assert len(data) > 2 * hb.FOOTER_READ, "the file is well over pyarrow's footer read"
+    held = frozenset(day for day, holdout, _ in span if holdout)
+    first_footer = min(lo for lo, _ in layout.footer)
+    clear = [g for g, (_, hi) in enumerate(layout.extents) if hi <= first_footer]
+    assert any(layout.days[g] & held for g in clear), "no holdout group before the footer read"
+    assert any(not layout.days[g] & held for g in clear), "no development group before it"
+    return hb.Store(root, tuple(rows), held, tuple(days), layout, source=SOURCE, table="dividends")
+
+
+@pytest.fixture(scope="module")
+def read_stores(tmp_path_factory: pytest.TempPathFactory) -> dict[str, hb.Store]:
+    spans = {"stand-in": hb.STAND_IN_SPAN, "committed": hb.committed_span()}
+    return {
+        rule: write_read_store(tmp_path_factory.mktemp(f"div-{rule}").resolve(), span)
+        for rule, span in spans.items()
+    }
+
+
+ALL_COLUMNS = ("jurisdiction", "race_id", "pool", "combination", "dividend", "is_refund")
+DIVIDEND_READS = {  # id -> (rule, race_dates, columns)
+    "every-day-of-the-span": (
+        "stand-in", [day for day, _, _ in hb.STAND_IN_SPAN], ALL_COLUMNS,
+    ),
+    "development-days-between-holdout-days-no-race-id": (
+        "stand-in", [hb.day_at(2), hb.day_at(8), hb.day_at(20)], ("pool", "dividend"),
+    ),
+    "one-development-day-between-holdout-days": (
+        "stand-in", [hb.day_at(8)], ("race_id", "combination"),
+    ),
+    "holdout-and-development-days-unsorted-repeated-and-off-the-file": (
+        "stand-in",
+        [hb.day_at(31), hb.day_at(23), hb.day_at(5), hb.day_at(31), date(2024, 1, 1),
+         hb.day_at(0), hb.day_at(39)],
+        ("combination", "race_id", "is_refund"),
+    ),
+    "holdout-days-only": ("stand-in", [hb.day_at(3), hb.day_at(21)], ("race_id", "dividend")),
+    "committed-rule-every-day": (
+        "committed", list(hb.COMMITTED_DAYS), ("race_id", "pool", "dividend"),
+    ),
+    "committed-rule-from-the-holdout-start": (
+        "committed", [d for d in hb.COMMITTED_DAYS if d >= hb.COMMITTED_START], ("race_id",),
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("read_id", list(DIVIDEND_READS))
+def test_read_dividends_touches_no_holdout_row_group(
+    read_stores: dict[str, hb.Store], monkeypatch: pytest.MonkeyPatch, read_id: str
+) -> None:
+    """D14 (#908): `read_dividends(race_dates, columns=...)` returns the development days' rows
+    of the days asked, the columns asked in their order and the rows in file order, and reads no
+    byte of a holdout day's row group, nor of a group of a day it was not asked for."""
+    rule, race_dates, columns = DIVIDEND_READS[read_id]
+    store = read_stores[rule]
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(store.root))
+    asked = None
+    if rule == "stand-in":
+        asked = hb.stand_in(monkeypatch, store.held)
+        # also where the module may hold the rule by name (it is looked up at call time)
+        monkeypatch.setattr(
+            dividends, "is_holdout_day", holdout_module.is_holdout_day, raising=False
+        )
+    spy = hb.ByteSpy(monkeypatch, store)
+
+    error, got = None, None
+    try:
+        got = dividends.read_dividends(list(race_dates), columns=list(columns))
+    except Exception as exc:  # judged below: a refused holdout read first
+        error = exc
+
+    wanted = set(race_dates) - store.held
+    kept = [r for r in store.rows if day_of_race(r["race_id"]) in wanted]
+    if kept:
+        spy.assert_boundary(error, columns, Counter(day_of_race(r["race_id"]) for r in kept))
+    else:
+        assert not spy.refused, f"the read reached holdout row groups: {spy.refused}"
+        if error is not None:
+            raise error
+    assert isinstance(got, pa.Table)
+    assert got.column_names == list(columns)
+    cells = [got.column(c).to_pylist() for c in columns]
+    assert [tuple(row) for row in zip(*cells, strict=True)] == [
+        tuple(r[c] for c in columns) for r in kept
+    ]
+    # No group of a day it was not asked for (holdout or not) was read either.
+    layout = store.layout
+    reads = [r for f in spy.copies for r in f.reads if r[1] > r[0] and r not in layout.footer]
+    opened = {
+        g for g, (lo, hi) in enumerate(layout.extents) if any(a < hi and b > lo for a, b in reads)
+    }
+    stray = sorted(g for g in opened if not layout.days[g] <= wanted)
+    assert not stray, f"read row groups of days not asked for: {layout.describe(stray)}"
+    if asked is not None:
+        assert asked, "the holdout rule was not consulted"
+    if read_id == "holdout-days-only":
+        assert not kept
+    else:
+        assert kept, "the read returns development rows"
 
 
 # ------------------------------------------------------------------------------------------------

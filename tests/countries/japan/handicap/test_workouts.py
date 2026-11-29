@@ -902,7 +902,7 @@ def cha_record(race: BuildRace, h: int) -> bytes:
     return raw + place.encode() + f"{last:3d}".encode()
 
 
-def write_build_world(data: Path) -> None:
+def write_build_world(data: Path, build_races: tuple[BuildRace, ...] = BUILD_RACES) -> None:
     specs = data / "jrdb" / "specs"
     specs.mkdir(parents=True, exist_ok=True)
     rows, pos = ["# synthetic: an invented layout for tests, not a JRDB spec"], 1
@@ -913,7 +913,7 @@ def write_build_world(data: Path) -> None:
     (specs / "cha.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
     races, runners = [], []
-    for race in BUILD_RACES:
+    for race in build_races:
         if not race.in_store:
             continue
         keys = {
@@ -930,10 +930,10 @@ def write_build_world(data: Path) -> None:
 
     folder = paths.raw_dir("jrdb") / "CHA"
     folder.mkdir(parents=True, exist_ok=True)
-    for day in sorted({r.day for r in BUILD_RACES}):
+    for day in sorted({r.day for r in build_races}):
         name = f"CHA{day:%y%m%d}"
         body = b"".join(
-            cha_record(r, h) + b"\r\n" for r in BUILD_RACES if r.day == day for h in r.printed
+            cha_record(r, h) + b"\r\n" for r in build_races if r.day == day for h in r.printed
         )
         with zipfile.ZipFile(folder / f"{name}.zip", "w") as archive:
             archive.writestr(f"{name}.txt", body)
@@ -993,6 +993,62 @@ def test_build_joins_cha_records_to_the_store(tmp_path, monkeypatch):
         no: table.filter(pl.col("horse_no") == no)["workout_race_id"].to_list() for no in (1, 5, 6)
     }
     assert by_horse == {1: [B2.race_id], 5: [B2.race_id, B1.race_id], 6: [B2.race_id]}
+
+
+# #908: more race days, one of them with two venues (B1 and B5), one a day before another
+B4 = BuildRace("KYO", date(2025, 6, 14), 3, 9, 5,
+               {2: "2021100020", 4: "2021100021"}, (2, 4), True)  # fmt: skip
+B5 = BuildRace("TOK", date(2025, 5, 18), 2, 6, 3,
+               {1: "2021100030", 3: "2021100031"}, (3, 1), True)  # fmt: skip
+B6 = BuildRace("KYO", date(2025, 4, 27), 2, 4, 11,
+               {1: "2021100040", 7: "2021100041"}, (1, 7, 9), True)  # fmt: skip
+DAY_RACES = (B1, B2, B3, B4, B5, B6)
+
+
+def test_jrdb_workouts_are_written_a_row_group_per_race_day(tmp_path, monkeypatch):
+    """CHA (#908): `build_workout_table` writes jrdb_workouts one row group per race day, each
+    group's race_date statistics one day with no null, the days ascending; the rows stay in
+    (race_id, horse_no) order, and the same deliveries rebuilt give the same bytes."""
+    data = point_data_dir(tmp_path, monkeypatch)
+    write_build_world(data, DAY_RACES)
+    monkeypatch.setattr(workouts, "cha_workouts", fake_cha_workouts)
+
+    path = Path(workouts.build_workout_table())
+    want = sorted(
+        (race.race_id, h, race.day)
+        for race in DAY_RACES
+        if race.in_store
+        for h in race.printed
+        if h in race.horses
+    )
+    table = pq.read_table(path, columns=["race_id", "horse_no", "race_date"])
+    got = list(zip(*(table.column(c).to_pylist() for c in table.column_names), strict=True))
+    assert got == want  # every matched row, in (race_id, horse_no) order
+
+    per_day: dict[date, int] = {}
+    for _, _, day in want:
+        per_day[day] = per_day.get(day, 0) + 1
+    assert len(per_day) == 4
+    meta = pq.read_metadata(path)
+    at = meta.schema.names.index("race_date")
+    days, sizes = [], []
+    for g in range(meta.num_row_groups):
+        stats = meta.row_group(g).column(at).statistics
+        assert stats is not None and stats.has_min_max, f"row group {g} has no race_date min/max"
+        assert stats.has_null_count and stats.null_count == 0, f"row group {g}: race_date nulls"
+        assert stats.min == stats.max, (
+            f"row group {g} holds the days {stats.min} to {stats.max}, not one race day"
+        )
+        days.append(stats.min)
+        sizes.append(meta.row_group(g).num_rows)
+    assert days == sorted(per_day)
+    assert sizes == [per_day[d] for d in days]
+
+    first = path.read_bytes()
+    write_build_world(data, DAY_RACES)  # the deliveries written again: new mtimes
+    assert Path(workouts.build_workout_table()).read_bytes() == first
+    stray = [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
+    assert not stray, stray
 
 
 @pytest.mark.local

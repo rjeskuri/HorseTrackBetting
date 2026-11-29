@@ -125,12 +125,14 @@ so each family maps fields instead of slicing bytes:
   `race_date`, days ascending, the rows without a day last, each day's rows in table order (a
   table whose days do not already ascend is first stably sorted by `race_date`);
   `write_days(writer, table)` writes each slice as its own row group, so its race_date statistics
-  record that one day. `final_odds`, `pool_votes`, `races` and `runners` are written so, and
-  `read_store_table` skips a holdout day's group from the footer (docs/specs/store.md).
-- Output helpers every family uses: `write_parquet(table, path, *, by_day=False)` writes through
-  a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so the same table
-  gives the same bytes; with `by_day`, as `races` and `runners` ask, through `write_days`, else
-  the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
+  record that one day. `final_odds`, `pool_votes`, `races`, `runners` and `career_counts` (#908)
+  are written so, and `read_store_table` skips a holdout day's group from the footer
+  (docs/specs/store.md). Both take `days=`, a date32 per row standing in for `race_date` in a
+  table without one (`dividends`, its race ids' days, #908).
+- Output helpers every family uses: `write_parquet(table, path, *, by_day=False, days=None)`
+  writes through a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so
+  the same table gives the same bytes; with `by_day`, as `races` and `runners` ask, or `days`, as
+  `dividends` does, through `write_days`, else the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
   counts and codes only, no record content); `write_build_report(report)` writes
   `<reports dir>/jravan-<name>.json` through `core.eval.reports.write_report` with
   `sources=('jravan',)`, which refuses a path inside the repository.
@@ -308,7 +310,14 @@ row for row:
   reads every year file, a named year without a file is a `FileNotFoundError`), keeps JRA venues
   (競馬場コード 01-10) and one version per race (`latest_versions` on 開催年, 開催月日,
   競馬場コード, 開催回, 開催日目, レース番号), and writes `<out>/dividends.parquet` (default
-  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`.
+  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`, one row group per race
+  day of the race ids (`days`, #908: each group's race_id statistics within one day).
+- `read_dividends(race_dates, *, columns) -> pa.Table` (#908, D14): the rows whose race id's day
+  is one of `race_dates` and a development day (`is_holdout_day`, looked up at call time),
+  exactly `columns`, in file order; no development day asked gives an empty table. Only the row
+  groups whose race_id statistics span one of those days are read, through one
+  `pyarrow.memory_map` handle without pre-buffering, so a holdout day's group has no byte read;
+  the rows read are then kept to those days (a file with groups mixing days reads the same rows).
 - `dividends_from_records(cols)` maps decoded HR arrays to rows. Each paid combination is one row:
   `jurisdiction` `jra`, `race_id` (`keys.race_id`), `pool` (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
   `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`, from the groups 単勝払戻,
@@ -1030,8 +1039,9 @@ on (`race_id`, `horse_id`).
   開催月日) has no rows either and counts in `created_after_race`; a version made on the race date
   is kept, and an earlier version never stands in for a later one. A blank or invalid
   データ作成年月日 on a kept version cannot be shown to be on or before the race date, so it is
-  dropped and counted in `created_after_race` too. The kept records are sorted, and written as one
-  row group through a `ParquetWriter` (zstd) into a tmp file, then `os.replace`. Rows are sorted
+  dropped and counted in `created_after_race` too. The kept records are sorted, and written one
+  row group per race day (`write_days`, #908; a group per month before) through a `ParquetWriter`
+  (zstd) into a tmp file, then `os.replace`. Rows are sorted
   by `race_id, horse_id, subject, period, condition` (plain string order); the same records, in any
   order and at any chunk size, give the same bytes.
 - What bounds the build's memory: the streaming pass holds one chunk of `chunk_records` raw
