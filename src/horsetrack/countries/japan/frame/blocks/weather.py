@@ -3,17 +3,23 @@
 
 Each block takes, per runner, the latest observation of the venue's station
 (`jma.stations.station_for_venue`) in `processed/jra/weather.parquet` with
-`obs_utc <= post_utc - k minutes` (the boundary counts), however old it is. Its columns are that
-row's `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg` and `_sunshine_h`,
-`wx_t<k>_avail_utc` (the row's own `available_utc`, normally obs_utc + 2 h) and `has_wx_t<k>`
-(1 when a row was found, even if some of its values are null; 0 when the station has none at or
-before the anchor, the venue has no station or the race has no post time, and then every other
-column is null). A null value of the row stays null.
+`post_utc - k minutes - TOLERANCE <= obs_utc <= post_utc - k minutes` (the boundary counts). Its
+columns are that row's `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg` and
+`_sunshine_h`, `wx_t<k>_avail_utc` (the row's own `available_utc`, normally obs_utc + 2 h) and
+`has_wx_t<k>` (1 when a row was found, even if some of its values are null; 0 when the station has
+none at or before the anchor and within TOLERANCE of it, the venue has no station or the race has
+no post time, and then every other column is null). A null value of the row stays null.
+
+TOLERANCE is 6 hours: an observation older than that before the anchor is not the race's weather.
+Inside the table the ages never exceed 3.9 h; the limit matters past the end of the table (a race
+after the file's last hour would otherwise read it, however old) and for a station outage. The rows
+past it are counted (`wx_t<k>_no_observation_in_tolerance`, which also covers a station with no
+row at all).
 
 availability.yaml has no entry for the weather file, so the blocks declare `rule='avail'` and read
 the time from the row. The file is read column-scoped, for the year's stations, up to the year's
-last anchor; earlier hours are kept because the latest observation has no age limit (a January
-race looks back into December). The file is a build input of each block.
+last anchor, and from the year's first anchor minus TOLERANCE, so a January race still looks back
+into December. The file is a build input of each block.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from horsetrack.countries.japan.jma.stations import station_for_venue
 
 WEATHER = "processed/jra/weather.parquet"
 ANCHORS = (180, 60, 0)  # minutes before the post
+TOLERANCE = pd.Timedelta(hours=6)  # the oldest observation, before the anchor, a block takes
 FIELDS = ("temp_c", "precip_mm", "wind_ms", "wind_dir_deg", "sunshine_h")
 _READ = ["station_id", "obs_utc", *FIELDS, "available_utc"]
 _UTC = "datetime64[us, UTC]"
@@ -40,7 +47,7 @@ def _station(venue: object) -> str | None:
 
 def build_weather(year: int, spine: pd.DataFrame, k: int) -> pd.DataFrame:
     """The `wx_t<k>` rows of `year`: the spine's keys and the venue station's latest observation
-    at or before `post_utc - k minutes`."""
+    at or before `post_utc - k minutes`, no older than TOLERANCE before it."""
     name = f"wx_t{k}"
     station = spine["venue"].map(_station).astype("object").reset_index(drop=True)
     post = pd.to_datetime(spine["post_utc"], utc=True).astype(_UTC).reset_index(drop=True)
@@ -64,6 +71,7 @@ def build_weather(year: int, spine: pd.DataFrame, k: int) -> pd.DataFrame:
             columns=_READ,
             filters=[
                 ("station_id", "in", sorted(set(station[usable]))),
+                ("obs_utc", ">=", anchor[usable].min() - TOLERANCE),
                 ("obs_utc", "<=", anchor[usable].max()),
             ],
         )
@@ -87,7 +95,9 @@ def build_weather(year: int, spine: pd.DataFrame, k: int) -> pd.DataFrame:
             by="station_id",
             direction="backward",
             allow_exact_matches=True,
+            tolerance=TOLERANCE,
         )
+        count(f"{name}_no_observation_in_tolerance", int(picked["obs_utc"].isna().sum()))
         picked = picked.loc[picked["obs_utc"].notna()].set_index("row")
         rows = picked.index
         out.loc[rows, f"{name}_obs_utc"] = picked["obs_utc"].astype(_UTC)
@@ -129,7 +139,7 @@ def _columns(k: int) -> list[Column]:
             "has",
             "int8",
             "jma/weather",
-            "1 when an observation was found at or before the anchor, else 0",
+            "1 when an observation was found at or before the anchor, within 6 h of it, else 0",
         ),
     ]
 

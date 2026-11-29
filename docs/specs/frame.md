@@ -134,14 +134,17 @@ frame.
 
 - Each JRA venue maps to one AMeDAS station (`jma/stations.yaml`, `jma.stations.station_for_venue`),
   chosen among the stations of `$HORSETRACK_DATA_DIR/processed/jra/weather.parquet`, with the other
-  candidates as `alternates`. The file holds no station near Kokura: KOK takes Kobe (47770), the
-  nearest it holds, as a placeholder until a Kitakyushu station is backfilled.
+  candidates as `alternates`, and aligned with #89's station map: KYO takes Kyotanabe (0598) and KOK
+  Yahata (0780, 八幡, Kitakyushu, 12.2 km from Kokura; not Yawata in Kyoto).
 - Block `wx_t<k>` takes the station's latest observation with `obs_utc <= post_utc - k minutes` (the
-  boundary counts, no age limit, so a January race reads December). Its columns are
+  boundary counts) and `obs_utc >= post_utc - k minutes - 6 h`: the module constant `TOLERANCE`, 6 h,
+  is the oldest observation a block takes, so a January race still reads December but a race after
+  the table's last hour, or in a station outage, gets none (in the file, ages never exceed 3.9 h).
+  The rows past it are counted (`wx_t<k>_no_observation_in_tolerance`). Its columns are
   `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg`, `_sunshine_h`,
   `wx_t<k>_avail_utc` (that row's `available_utc`) and `has_wx_t<k>`.
 - `has_wx_t<k>` is 1 when a row was found, even with null values, and 0 when the station has no row
-  at or before the anchor, the venue has no station or the race has no post time; every other
+  at or before the anchor and within the tolerance, the venue has no station or the race has no post time; every other
   column is then null.
 - availability.yaml has no weather entry, so the blocks declare `rule='avail'` and take the time
   from the row. The weather file is read through `spec.read_file`: column-scoped, filtered to the
