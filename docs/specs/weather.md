@@ -5,8 +5,9 @@ Ticket #925 (epic #892), the parsing part of #89's ingest. Code:
 `stations.py` and `stations.yaml`, #906) and `countries/japan/config/jma.yaml`. Tests:
 `tests/countries/japan/test_jma.py` over the synthetic
 `tests/fixtures/synthetic/jma/amedas_hourly_download.csv`; its `local` tests compare real cached
-pages and the full rebuild with the table the #89 backfill wrote. The fetch itself is #926 (the
-backfill to 2003-10 through `core.ingest`); #89 keeps its two-term weather study.
+pages and the full rebuild with the table the #89 backfill wrote. The fetch is #926 (`fetch.py`,
+the backfill to 2003-10 through `core.ingest`, tests `tests/countries/japan/test_jma_fetch.py`);
+#89 keeps its two-term weather study.
 
 ## The table
 
@@ -40,6 +41,42 @@ refuses, a page without its download line. Rows are sorted by `station_id, obs_u
 written through pyarrow with an explicit schema (no pandas metadata), so the same pages give the
 same bytes whatever order or file times they were written with. The command runs the build with
 the defaults and prints the rows written.
+
+## The fetch (`fetch.backfill(start, end=None, *, stations=None, today=None)`, `horsetrack japan weather fetch`)
+
+Ticket #926. `horsetrack japan weather fetch --from YYYY-MM [--to YYYY-MM] [--station ID ...]`
+fetches every station-month of the span into the cache the build reads; `weather build` then
+rebuilds the table. `--to` defaults to the last full month in JST; `--station` (repeatable) to
+every station of `stations.yaml`, each venue's `station` and its `alternates`. An unknown station,
+a month that does not parse or a start after the end is refused before any request; a month that
+has not started in JST is left out.
+
+- **Form.** One POST per station-month to `https://www.data.jma.go.jp/risk/obsdl/show/table`,
+  the form #89 used for the cached pages (`fetch.form`): hourly (`aggrgPeriod` 9) 気温, 降水量,
+  日照時間, 風向・風速, with 品質情報 / 現象なし情報 / 均質番号 (`rmkFlag` 1), numbers
+  (`csvFlag` 1), dates as literals (`ymdLiteral` 1). `stationNumList` names the station as the
+  form does: `s` + id for a 5-digit 47xxx official station, `a` + id for an AMeDAS station
+  (`s47412`, `a1133`, `a0598`); `ymdList` is `[Y, Y, M, M, "1", last day]`.
+- **Cache.** Every request goes through `core.ingest`'s Fetcher (source `jma`), which writes the
+  body as served, gzip'd, at `raw/jma/amedas_hourly/<YYYY>/<station>_<YYYY-MM>.html.gz`.
+- **Refetch rule.** A cached month that parses and whose last hourly line is the month's 24時
+  (the next month's 1st 00:00 JST) is never requested again. A shorter copy (taken before the
+  month ended, or the current month) is fetched again and replaced; the Fetcher keeps it aside
+  and puts it back if JMA's answer is not a download. A body that is not a download (no
+  `年月日時` row, or one the parser refuses) is moved off the cache path (`.blocked`), counted as
+  failed, and asked for again on the next run.
+- **Gaps.** A month whose download holds no observed value is a gap: cached like any month,
+  reported (station and month) on every run, and never filled from another station. A failed
+  month is not a gap.
+- **First month.** The command writes the private report `$HORSETRACK_DATA_DIR/reports/
+  jma-weather-fetch.md` (overwritten each run): the run's span, each station's first month with
+  an observed value within it, its gap and failed months, and the attribution. Stations that
+  started or moved after 2003 show there; nothing is guessed. A first month equal to the span's
+  first may have data before it.
+- **Rate.** The `http` block of `config/jma.yaml`, #89's values: 0.2 requests a second (one per
+  5 s) with jitter 0.2 to `www.data.jma.go.jp`, 2 retries, a 60 s timeout; a 403 or 429 opens the
+  circuit and stops the run (exit 1), and so do 3 failed months in a row. What was fetched stays
+  cached, so rerunning the same command resumes.
 
 ## Parse rules (`parse.parse_amedas_page(html, *, station_id, year, month)`)
 

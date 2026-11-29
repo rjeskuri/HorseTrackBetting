@@ -24,7 +24,7 @@ import typer
 
 from horsetrack.core import paths
 from horsetrack.core.config import load_country_yaml
-from horsetrack.countries.japan.jma import parse
+from horsetrack.countries.japan.jma import fetch, parse
 
 COUNTRY, CONFIG, LAG_KEY = "japan", "jma", "publication_lag_min"
 SOURCE, STORE, PAGE_TYPE = "jma", "jra", "amedas_hourly"
@@ -123,3 +123,7 @@ def build_command() -> None:
         typer.echo(f"ERROR {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(f"wrote {pq.read_metadata(out).num_rows} rows to {out}")
+
+
+# `weather fetch` (#926): the cached pages this build reads, fetched through core.ingest
+weather_app.command("fetch")(fetch.fetch_command)
