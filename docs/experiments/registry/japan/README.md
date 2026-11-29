@@ -86,6 +86,7 @@ per family, each holding that family's runs.
 - [japan-tail-beta-final-win](japan-tail-beta-final-win.md)
 - [japan-tail-hinge-final-win](japan-tail-hinge-final-win.md)
 - [japan-track-bias-day-sd](japan-track-bias-day-sd.md)
+- [japan-v0-nowcast-folds-v1](japan-v0-nowcast-folds-v1.md)
 - [japan-v0-win-residual](japan-v0-win-residual.md)
 - [japan/131-exacta-breakage](japan--131-exacta-breakage.md)
 - [japan/131-exacta-category-b1-v1](japan--131-exacta-category-b1-v1.md)
