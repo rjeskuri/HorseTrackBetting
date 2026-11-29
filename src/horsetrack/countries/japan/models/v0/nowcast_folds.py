@@ -1,7 +1,9 @@
 """#116's drift nowcast refitted per walk-forward fold at the boards' real ages (#794):
 `horsetrack japan nowcast-fit --folds --variant {reform,full-era}`.
 
-Day statistics (`day_stats`): per race and pool (WIN, PLACE) of one JRA-VAN day file, the board
+Day statistics (`day_stats`): per race and pool (WIN and PLACE by default; QUINELLA and
+BRACKET_QUINELLA when asked, #795, their pairs as the board's `quinella` and `bracket` key them)
+of one JRA-VAN day file, the board
 named T-age (`board.snapshot.history_checkpoint`, ages 11 and 6: the minutes from the board's stamp
 to the post, never the D2 labels; a row stamped inside the lag file's `post_close_min` is on no
 board) against the final board (each combination's latest row): y = ln O_final - ln O_age on the
@@ -89,8 +91,10 @@ from horsetrack.countries.japan.board.snapshot import (
 from horsetrack.countries.japan.models.v0 import nowcast_store
 from horsetrack.countries.japan.models.v0.loader import current_pointer
 from horsetrack.countries.japan.models.v0.nowcast import (
+    BRACKET,
     CONFIG_STEM,
     PLACE,
+    QUINELLA,
     WIDE,
     WIN,
     DriftCell,
@@ -110,7 +114,9 @@ TICKET = 794
 SOURCE = study.SOURCE  # "jravan"
 HYPOTHESIS_ID = "E19"  # the nowcast hypothesis, as nowcast_store records the one-shot fit
 FAMILY_ID = "japan-v0-nowcast-folds-v1"
-POOLS = (WIN, PLACE)
+POOLS = (WIN, PLACE)  # the fold fits' pools, and day_stats' default
+PAIR_POOLS = (QUINELLA, BRACKET)
+DAY_POOLS = (*POOLS, *PAIR_POOLS)  # what day_stats can be asked for (#795: O2 and O1 boards)
 AGES = HISTORY_CHECKPOINTS  # (11, 6): the history boards' real ages, minutes from stamp to post
 REFORM, FULL_ERA = "reform", "full-era"
 VARIANTS = {REFORM: PRICE_ERA_START, FULL_ERA: None}  # each variant's first training day
@@ -179,6 +185,15 @@ def _runner(combination) -> int | None:
         return None
 
 
+def _pair(combination) -> tuple[int, int] | None:
+    """'a,b' as (low, high), the board's key of a Quinella or bracket pair (#795)."""
+    try:
+        a, b = sorted(int(part) for part in str(combination).split(","))
+    except (TypeError, ValueError):
+        return None
+    return a, b
+
+
 def _post_times(frame: pd.DataFrame) -> pd.Series:
     """race_id -> post_utc for the races whose rows agree on one post time."""
     grouped = frame.groupby("race_id", sort=True)["post_utc"]
@@ -186,19 +201,19 @@ def _post_times(frame: pd.DataFrame) -> pd.Series:
     return first[(grouped.nunique(dropna=False) == 1) & first.notna()]
 
 
-def _finals(frame: pd.DataFrame) -> dict[tuple[str, str], dict[int, float]]:
-    """(race_id, pool) -> {runner: low figure} of each combination's latest row (by snapshot_utc,
-    the later row in the file on a tie), when that row is priced."""
+def _finals(frame: pd.DataFrame) -> dict[tuple[str, str], dict]:
+    """(race_id, pool) -> {runner, or (a, b) for a pair pool: low figure} of each combination's
+    latest row (by snapshot_utc, the later row in the file on a tie), when that row is priced."""
     rows = frame[frame["snapshot_utc"].notna()].sort_values("snapshot_utc", kind="stable")
     last = rows.groupby(["race_id", "pool", "combination"], sort=False).tail(1)
     last = last[last["odds"].notna() & (last["odds"] > 0) & (last["status_raw"] != SCRATCHED)]
-    out: dict[tuple[str, str], dict[int, float]] = {}
+    out: dict[tuple[str, str], dict] = {}
     for race_id, pool, combination, odds in zip(
         last["race_id"], last["pool"], last["combination"], last["odds"], strict=True
     ):
-        runner = _runner(combination)
-        if runner is not None:
-            out.setdefault((str(race_id), str(pool)), {})[runner] = float(odds)
+        key = _pair(combination) if pool in PAIR_POOLS else _runner(combination)
+        if key is not None:
+            out.setdefault((str(race_id), str(pool)), {})[key] = float(odds)
     return out
 
 
@@ -237,9 +252,18 @@ def _checkpoint_rows(
     return out
 
 
+def _board_prices(board, pool: str) -> dict:
+    """The board's low figures of `pool`, keyed as `_finals` keys them."""
+    if pool == WIN:
+        return board.win
+    if pool == PLACE:
+        return {h: p[0] for h, p in board.place.items()}
+    return board.quinella if pool == QUINELLA else board.bracket
+
+
 def _day_pairs(path: Path, *, lag: BoardLag, pools: tuple[str, ...], ages: tuple[int, ...]):
-    """(pool, age, odds_t, odds_final) of every runner priced on both the T-age and final boards,
-    and how many races had no single post time."""
+    """(pool, age, odds_t, odds_final) of every runner (or Quinella or bracket pair) priced on both
+    the T-age and final boards, and how many races had no single post time."""
     table = pq.read_table(path, columns=READ_COLUMNS, filters=[("pool", "in", list(pools))])
     frame = table.to_pandas()
     del table
@@ -260,7 +284,7 @@ def _day_pairs(path: Path, *, lag: BoardLag, pools: tuple[str, ...], ages: tuple
             if board is None:
                 continue
             for pool in pools:
-                prices = board.win if pool == WIN else {h: p[0] for h, p in board.place.items()}
+                prices = _board_prices(board, pool)
                 final = finals.get((race_id, pool), {})
                 for runner in sorted(prices.keys() & final.keys()):
                     odds_t, odds_final = float(prices[runner]), final[runner]
@@ -291,9 +315,9 @@ def _summed(pairs, bands: tuple[float, ...]) -> tuple[list, list]:
 
 def _normalised(pools, ages, bands) -> tuple[tuple[str, ...], tuple[int, ...], tuple[float, ...]]:
     pools = tuple(sorted({str(p) for p in pools}))
-    unknown = sorted(set(pools) - set(POOLS))
+    unknown = sorted(set(pools) - set(DAY_POOLS))
     if unknown or not pools:
-        raise ValueError(f"day_stats reads {POOLS}, not {unknown or 'no pool'}")
+        raise ValueError(f"day_stats reads {DAY_POOLS}, not {unknown or 'no pool'}")
     ages = tuple(sorted({int(a) for a in ages}, reverse=True))
     off = sorted(set(ages) - set(HISTORY_CHECKPOINTS))
     if off or not ages:
