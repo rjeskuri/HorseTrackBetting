@@ -316,7 +316,10 @@ def test_the_committed_mapping_gives_each_subject_unique_ascii_slugs_and_their_c
     mapping = yaml.safe_load(COMMITTED_MAPPING.read_text(encoding="utf-8"))
     assert set(mapping) == set(SUBJECTS)
 
-    registry = frame_blocks.registry()
+    # The CK blocks themselves, not the whole registry: other blocks' columns() (e.g. #903's
+    # jrdb) read the data dir, which CI leaves unset.
+    registry = {block.name: block for block in career.BLOCKS}
+    assert set(registry) == set(BLOCKS)
     for subject in SUBJECTS:
         slugs = mapping[subject]
         assert isinstance(slugs, dict) and slugs, f"{subject}: no conditions mapped"
