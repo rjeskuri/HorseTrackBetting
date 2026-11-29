@@ -430,17 +430,30 @@ def nowcast_fit_command(
             "with the era term).",
         ),
     ] = None,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live",
+            help=f"Fit the live nowcast (#796): T-11 and T-6 from the {SOURCE} history, the ages "
+            "under T-6 from our logged development days, and point current.json at it.",
+        ),
+    ] = False,
 ) -> None:
     """Refit #116's drift nowcast on the JRA-VAN odds history and point the shadow at it."""
-    if folds and not from_store:
+    if live and not (from_store or folds or variant is not None):
+        from horsetrack.countries.japan.models.v0 import nowcast_folds
+
+        nowcast_folds.run_live_command()
+        return
+    if folds and not from_store and not live:
         from horsetrack.countries.japan.models.v0 import nowcast_folds
 
         nowcast_folds.run_command(variant)
         return
-    if not from_store or folds or variant is not None:
+    if not from_store or folds or live or variant is not None:
         typer.echo(
-            "give --from-store, or --folds --variant reform|full-era; the logged-days fit is "
-            "`python -m horsetrack.countries.japan.models.v0.nowcast --fit`",
+            "give --from-store, --live, or --folds --variant reform|full-era; the logged-days "
+            "fit is `python -m horsetrack.countries.japan.models.v0.nowcast --fit`",
             err=True,
         )
         raise typer.Exit(2)
