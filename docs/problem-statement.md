@@ -313,6 +313,9 @@ OWNER DECISION (D10): How are races before 2014-06-07 (the earlier, race-varying
 Answer: Races before 2014-06-07 are used only for components that do not touch the price (ability, speed/par,
 lineage); excluded wherever the market or a dividend enters.
 
+Amended 2026-11-29 (owner, in chat; ticket #804): Full era term. Races before 2014-06-07 enter everything, returns
+included, with an era term; pre-2014 returns are measured at their own (race-varying) takeout.
+
 ## 5. Holdout
 
 What the brief fixes:
@@ -621,7 +624,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D7 | Bootstrap resampling unit (race, meeting, day, block) and confidence level | Meetings (venue x day); 95%, one-sided | 3. Metric |
 | D8 | How the price half (forecasting O_final from info_t) is scored, its baseline, and whether a closing-line-style measure is a live diagnostic | Log predictive density with PIT and coverage; fitted drift baseline; shadow slope as joint check; closing-line-style measure secondary only | 3. Metric |
 | D9 | Fold scheme: unit, refit cadence, window, minimum training window, nesting, embargo | Quarter folds, quarterly refit, expanding, 5 seasons minimum, nested OOF, 1-week embargo | 4. Splits |
-| D10 | Treatment of races before 2014-06-07 | Only for components that do not touch the price | 4. Splits |
+| D10 | Treatment of races before 2014-06-07 | Full era term: races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns at their own race-varying takeout (amended 2026-11-29, #804; originally: only for components that do not touch the price) | 4. Splits |
 | D11 | Japan holdout design (prospective contiguous, prospective interleaved, historical block, hybrid) | A2: prospective, interleaved (seeded random half of race days) | 5. Holdout |
 | D12 | Japan holdout dates and size | Start 2026-11-28; opened at a power target; rolls forward after an opening | 5. Holdout |
 | D13 | Hong Kong holdout | Prospective from now; ingest keeps running while model work is paused | 5. Holdout |
@@ -656,3 +659,7 @@ any change to a decision needs owner sign-off on a ticket.
   to throw away any data even if it doesn't cross some threshold. All of it is useful. I fully expect most if not
   all findings to not show consistent profitability... We are trying to find the BEST options among the worst. This
   is a fun data experiment not a full time job."
+- 2026-11-29: D10 amended by the owner (ticket #804, owner sign-off on the ticket): "D10 is amended to "Full era term":
+  races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns are measured at their
+  own (race-varying) takeout." The code change follows in its own ticket ("Allow full-era price reads with an era
+  column and measured takeout"); until it lands the store still refuses a price read before 2014-06-07.
