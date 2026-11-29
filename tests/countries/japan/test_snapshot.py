@@ -20,6 +20,12 @@ Contract pinned here (`horsetrack.countries.japan.board.snapshot`):
   capture ~2 s after WIN+PLACE prices the board's Wide, and a one-capture round whose pools are all
   final gives that capture's board as before. `at_utc` is the latest availability among the rows
   taken, `capture_utc` the oldest price row's.
+- Quinella and bracket (#795): QUINELLA 'a,b' -> `quinella[(min, max)] = odds`, BRACKET_QUINELLA
+  'x,y' -> `bracket[(min, max)] = odds` (a same-bracket pair keyed (x, x)), from logged and
+  JRA-VAN history rows alike, on `board_at`, `history_checkpoint` and `final_board` (the first
+  final capture's pairs); both fields empty by default. A scratched runner's Quinella pairs leave
+  the board as its Wide pairs do; bracket pairs are bracket numbers and stay. Win, Place, Wide and
+  the totals read as before.
 - `post_times_for(date, venue)`: the `<VENUE>.races.json` sidecar beside the odds log, else
   HKTrack's stored card `processed/jra/upcoming/jra_<date>_<VENUE>/races.parquet`, else {}; times
   are aware UTC.
@@ -644,6 +650,12 @@ def board_prices(win_snap, wide_snap, *, scratched=(5,)):
     return win, place, wide
 
 
+def quinella_prices(snap, *, scratched=(5,)) -> dict[tuple[int, int], float]:
+    """The QUINELLA pairs as the board shows them (#795): each pair's price in the capture at
+    `snap`, the pairs naming a scratched runner left out."""
+    return {p: sp(QUINELLA, p, snap)[0] for p in PAIRS if not set(p) & set(scratched)}
+
+
 def orders(rows: list[dict]) -> list[list[dict]]:
     """The log as written, reversed and shuffled: log order never decides the board."""
     shuffled = list(rows)
@@ -836,8 +848,9 @@ def test_single_capture_rounds_give_the_anchor_captures_board(hktrack):
         wide=wide,
         totals={pool: pool_total(pool, ANCHOR) for pool in POOL_ORDER},
         scratched=frozenset({5}),
+        quinella=quinella_prices(ANCHOR),  # #795: the anchor capture's QUINELLA pairs
     )
-    assert len(expected.wide) == 6
+    assert len(expected.wide) == 6 and len(expected.quinella) == 6
     for given in orders(rows):
         assert snapshot.final_board(given, SPLIT_RACE, post_utc=SPLIT_POST) == expected
 
@@ -876,6 +889,7 @@ def test_a_pool_still_pre_final_in_the_anchor_capture_comes_from_its_next_final_
         wide=next_wide if pool == WIDE else wide,
         totals=totals,
         scratched=frozenset({5}),
+        quinella=quinella_prices(ANCHOR),  # #795: QUINELLA is final in the anchor capture
     )
     for given in orders(rows):
         assert snapshot.final_board(given, SPLIT_RACE, post_utc=SPLIT_POST) == expected
@@ -903,6 +917,256 @@ def test_a_pool_never_final_is_left_off_the_final_board(pool):
         assert board.scratched == frozenset({5})
         assert board.final is True
         assert board.at_utc == ANCHOR
+
+
+# ---------------------------------------------------------------- Quinella and bracket (#795)
+# `RaceBoard.quinella[(a, b)]` (a < b) from QUINELLA rows 'a,b' and `RaceBoard.bracket[(x, y)]`
+# (x <= y) from BRACKET_QUINELLA rows 'x,y' (docs/specs/odds-log.md: sorted ascending, '1,1' a
+# same-bracket pair), one price each (no high figure), both empty by default. A scratched runner
+# drops its Quinella pairs as it does its Wide pairs; a bracket pair is keyed by bracket numbers
+# (docs/specs/board-feed.md, "The bracket draw"), so a horse's scratch never removes the bracket
+# pair that happens to carry its horse number. Other pools (FORECAST, TRIO) stay off both fields.
+
+BRACKET = "BRACKET_QUINELLA"
+H_POST = datetime(2024, 6, 2, 6, 0, tzinfo=UTC)
+H_RACE = "jra:2024-06-02:TOK:11"
+H_LAG = snapshot.BoardLag(lag_s=75, post_close_min=2)
+
+
+def pair_key(text: str) -> tuple[int, int]:
+    a, b = sorted(int(part) for part in text.split(","))
+    return a, b
+
+
+def latest_by(entries, t):
+    """{key: odds} of the latest (available, key, odds) entry at or before t, the later entry
+    given winning a tie; a None odds leaves the key unpriced."""
+    out: dict = {}
+    for available, key, odds in entries:
+        if available <= t:
+            out[key] = odds
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def h_row(pool: str, combination: str, odds, minutes: float, race_id: str = H_RACE) -> dict:
+    """A JRA-VAN history row stamped `minutes` before H_POST: no fetch time, no page state."""
+    return {
+        "race_id": race_id,
+        "pool": pool,
+        "combination": combination,
+        "snapshot_utc": H_POST - timedelta(minutes=minutes),
+        "fetched_utc": None,
+        "post_utc": H_POST,
+        "odds": odds,
+        "status_raw": None,
+        "source_update_utc": None,
+    }
+
+
+# combination text -> {stamp (minutes to post): price} of the history day; 1.5 is post-close
+H_QUINELLA = {
+    "1,2": {12.0: 9.0, 11.0: 8.5, 6.0: 7.5, 5.0: 7.0, 1.5: 6.1},
+    "2,3": {12.0: 31.0, 11.0: 30.0, 6.0: 27.0, 5.0: 26.0, 1.5: 24.0},
+    "1,3": {12.0: 15.0, 6.0: 14.0, 1.5: 13.0},  # not refreshed at 11 or 5
+}
+H_BRACKET = {
+    "1,1": {12.0: 60.0, 11.0: 55.0, 6.0: 52.0, 5.0: 50.0, 1.5: 47.0},
+    "1,2": {12.0: 12.5, 11.0: 12.0, 6.0: 11.0, 5.0: 10.5, 1.5: 10.0},
+    "2,3": {11.0: 3.2, 6.0: 3.4, 1.5: 3.9},
+}
+
+
+def history_rows() -> list[dict]:
+    rows = []
+    for minutes in (12.0, 11.0, 6.0, 5.0, 1.5):
+        for runner, base in ((1, 2.4), (2, 4.0), (3, 9.0)):
+            rows.append(h_row("WIN", str(runner), round(base + 0.1 * minutes, 2), minutes))
+    for pool, table in ((QUINELLA, H_QUINELLA), (BRACKET, H_BRACKET)):
+        for combination, path in table.items():
+            rows += [h_row(pool, combination, odds, m) for m, odds in path.items()]
+    rows.append(h_row("FORECAST", "1,2", 17.0, 6.0))  # another pool: never a quinella
+    return rows
+
+
+def history_pairs(table: dict, *, read_at: float, close: float | None = None):
+    """{pair: price} of the latest stamp at or before `read_at` minutes to post (minutes count
+    down), stamps under `close` minutes excluded (post-close)."""
+    out = {}
+    for combination, path in table.items():
+        stamps = [m for m in path if m >= read_at and (close is None or m >= close)]
+        if stamps:
+            out[pair_key(combination)] = path[min(stamps)]
+    return out
+
+
+def test_board_at_carries_quinella_and_bracket_pairs():
+    early, late = at(5, 40), at(5, 57, 50)
+    # (fetched, pool, combination text, odds): '3,1' and '3,2' are given high first
+    pair_entries = [
+        (early, QUINELLA, "1,2", 6.4),
+        (early, QUINELLA, "3,1", 12.5),
+        (early, QUINELLA, "2,3", 18.0),
+        (early, QUINELLA, "5,6", 88.0),
+        (early, BRACKET, "1,1", 45.0),
+        (early, BRACKET, "1,2", 7.7),
+        (early, BRACKET, "3,2", 9.3),
+        (early, BRACKET, "4,4", 120.0),
+        (late, QUINELLA, "1,2", 5.9),
+        (late, QUINELLA, "1,3", 13.1),
+        (late, BRACKET, "1,2", 7.1),
+        (late, BRACKET, "2,3", 9.9),
+    ]
+    base = [row("WIN", str(h), 2.0 + h, fetched=early) for h in range(1, 7)]
+    base += [row("WIN", str(h), 1.9 + h, fetched=late) for h in range(1, 7)]
+    base += [
+        row("PLACE", "1", 1.3, fetched=early, odds_hi=1.6),
+        row(WIDE, "1,2", 2.6, fetched=early, odds_hi=3.3),
+        row(WIDE, "1,2", 2.4, fetched=late, odds_hi=3.1),
+        row("FORECAST", "1,2", 11.0, fetched=early),  # other pools never reach quinella
+        row("FORECAST", "2,1", 14.0, fetched=early),
+        row("TRIO", "1,2,3", 40.0, fetched=early),
+        row(QUINELLA, "__pool__", None, fetched=early, investment=70_000_000),
+        row(BRACKET, "__pool__", None, fetched=early, investment=9_000_000),
+    ]
+    unsold = row(QUINELLA, "4,5", None, fetched=early)
+    unsold["status_raw"] = "票数なし"  # no ticket sold yet: unpriced, not a scratch
+    pairs = [row(pool, text, odds, fetched=when) for when, pool, text, odds in pair_entries]
+    rows = base + pairs + [unsold]
+
+    assert snapshot.board_at(rows, RACE, at(5, 39)) is None
+    for t in [at(5, 40), at(5, 50), at(5, 57, 49), at(5, 57, 50), at(6, 30)]:
+        board = snapshot.board_at(rows, RACE, t, post_utc=POST)
+        quinella = latest_by(
+            [(w, pair_key(c), o) for w, p, c, o in pair_entries if p == QUINELLA], t
+        )
+        bracket = latest_by([(w, pair_key(c), o) for w, p, c, o in pair_entries if p == BRACKET], t)
+        assert board.quinella == quinella, t
+        assert board.bracket == bracket, t
+        assert all(a < b for a, b in board.quinella)
+        assert all(x <= y for x, y in board.bracket) and (1, 1) in board.bracket
+        # the pools the board read before #795 are as they were without the pair rows
+        without = snapshot.board_at(base, RACE, t, post_utc=POST)
+        assert board.win == without.win and board.place == without.place, t
+        assert board.wide == without.wide == {(1, 2): (2.6, 3.3) if t < late else (2.4, 3.1)}
+        assert board.totals == without.totals
+        assert board.totals[QUINELLA] == 70_000_000 and board.totals[BRACKET] == 9_000_000
+        assert board.scratched == without.scratched == frozenset()
+        assert board.capture_utc == without.capture_utc and board.final is without.final
+    assert snapshot.board_at(rows, RACE, at(5, 50)).quinella == {
+        (1, 2): 6.4,
+        (1, 3): 12.5,
+        (2, 3): 18.0,
+        (5, 6): 88.0,
+    }
+    assert snapshot.board_at(rows, RACE, at(6, 30)).bracket == {
+        (1, 1): 45.0,
+        (1, 2): 7.1,
+        (2, 3): 9.9,
+        (4, 4): 120.0,
+    }
+
+    # both empty by default: a board without pair rows, and a board built without them
+    plain = snapshot.board_at(base[:6], RACE, at(5, 50))
+    assert plain.quinella == {} and plain.bracket == {}
+    built = snapshot.RaceBoard(
+        RACE, POST, at(5, 50), at(5, 50), False, {1: 3.0}, {}, {}, {}, frozenset()
+    )
+    assert built.quinella == {} and built.bracket == {}
+
+    # JRA-VAN history rows: T-11 and T-6 read the stamps at 11 and 6; the lag holds a row back
+    # until stamp + lag_s, and the post-close stamp (1.5 under H_LAG) is on no board
+    hist = history_rows()
+    for k in snapshot.HISTORY_CHECKPOINTS:
+        board = snapshot.history_checkpoint(hist, H_RACE, post_utc=H_POST, k=k, lag=H_LAG)
+        assert board.quinella == history_pairs(H_QUINELLA, read_at=k), k
+        assert board.bracket == history_pairs(H_BRACKET, read_at=k), k
+    assert snapshot.history_checkpoint(hist, H_RACE, post_utc=H_POST, k=6, lag=H_LAG).quinella == {
+        (1, 2): 7.5,
+        (1, 3): 14.0,
+        (2, 3): 27.0,
+    }
+    for t, read_at in [
+        (H_POST - timedelta(minutes=6, seconds=-30), 11.0),  # stamp 6 not in hand for 75 s
+        (H_POST - timedelta(minutes=4), 6.0),  # stamp 5 is in hand at post - 3:45
+        (H_POST - timedelta(minutes=3), 5.0),
+        (H_POST + timedelta(minutes=1), 5.0),  # the 1.5 stamp is post-close
+    ]:
+        board = snapshot.board_at(hist, H_RACE, t, post_utc=H_POST, jravan_lag=H_LAG)
+        assert board.quinella == history_pairs(H_QUINELLA, read_at=read_at, close=2.0), t
+        assert board.bracket == history_pairs(H_BRACKET, read_at=read_at, close=2.0), t
+
+    # the final board: the first final capture's pairs, in both row shapes
+    for hktrack in (True, False):
+        live = dict(hktrack=hktrack)
+        if not hktrack:
+            live["page_state"] = "発売中"
+        snap = at(6, 0)
+        logged = [
+            row("WIN", "1", 2.0, snap=snap, fetched=None if hktrack else snap, **live),
+            row(QUINELLA, "1,2", 6.0, snap=snap, fetched=None if hktrack else snap, **live),
+            row(BRACKET, "1,1", 40.0, snap=snap, fetched=None if hktrack else snap, **live),
+        ]
+        for snap, scale in ((at(6, 2), 1.0), (at(6, 5), 1.1)):
+            logged += [
+                final_row("WIN", "1", 2.1 * scale, snap=snap, hktrack=hktrack),
+                final_row("WIN", "2", 3.4 * scale, snap=snap, hktrack=hktrack),
+                final_row(QUINELLA, "1,2", 5.5 * scale, snap=snap, hktrack=hktrack),
+                final_row(QUINELLA, "2,3", 21.0 * scale, snap=snap, hktrack=hktrack),
+                final_row(BRACKET, "1,1", 38.0 * scale, snap=snap, hktrack=hktrack),
+                final_row(BRACKET, "1,2", 8.0 * scale, snap=snap, hktrack=hktrack),
+            ]
+        for given in (logged, logged[::-1]):
+            final = snapshot.final_board(given, RACE, post_utc=POST)
+            assert final.final is True
+            assert final.quinella == {(1, 2): 5.5, (2, 3): 21.0}, hktrack
+            assert final.bracket == {(1, 1): 38.0, (1, 2): 8.0}, hktrack
+            assert final.win == {1: 2.1, 2: 3.4}
+
+
+def test_a_scratched_runner_drops_its_quinella_pairs():
+    """Runner 4 of sixteen is scratched at 05:57; its Quinella pairs stop being refreshed and leave
+    the board, and do not set capture_utc. The bracket pairs stay: in a 16-runner draw horse 4 is
+    in bracket 2 with horse 3, and bracket 4 holds horses 7 and 8, so (1, 4) and (4, 4) are bracket
+    numbers, not horse 4."""
+    early, scratch = at(5, 0), at(5, 57)
+    runners = range(1, 17)
+    rows = [row("WIN", str(h), 2.0 + h, fetched=early) for h in runners]
+    rows.append(row("PLACE", "4", 2.2, fetched=early, odds_hi=3.0))
+    quinella_early = {"1,4": 9.0, "4,7": 40.0, "2,4": 15.0, "1,7": 22.0, "3,16": 150.0}
+    bracket_early = {"1,2": 6.0, "1,4": 14.0, "2,5": 21.0, "4,4": 33.0, "8,8": 90.0}
+    rows += [row(QUINELLA, c, o, fetched=early) for c, o in quinella_early.items()]
+    rows += [row(BRACKET, c, o, fetched=early) for c, o in bracket_early.items()]
+    # the scratch: SCR rows for 4, fresh rows for everything else, no Quinella pair naming 4
+    rows += [row("WIN", str(h), None if h == 4 else 1.8 + h, fetched=scratch) for h in runners]
+    rows.append(row("PLACE", "4", None, fetched=scratch))
+    quinella_late = {"1,7": 20.0, "3,16": 140.0}
+    bracket_late = {"1,2": 5.5, "1,4": 15.0, "2,5": 19.0, "4,4": 30.0, "8,8": 95.0}
+    rows += [row(QUINELLA, c, o, fetched=scratch) for c, o in quinella_late.items()]
+    rows += [row(BRACKET, c, o, fetched=scratch) for c, o in bracket_late.items()]
+
+    before = snapshot.board_at(rows, RACE, at(5, 30))
+    assert before.scratched == frozenset()
+    assert before.quinella == {pair_key(c): o for c, o in quinella_early.items()}
+    assert before.bracket == {pair_key(c): o for c, o in bracket_early.items()}
+
+    board = snapshot.board_at(rows, RACE, at(5, 58))
+    assert board.scratched == frozenset({4})
+    assert board.quinella == {(1, 7): 20.0, (3, 16): 140.0}
+    assert not any(4 in pair for pair in board.quinella)
+    assert board.bracket == {pair_key(c): o for c, o in bracket_late.items()}
+    assert (1, 4) in board.bracket and (4, 4) in board.bracket
+    assert board.capture_utc == scratch  # the stale pairs naming 4 are off the board
+    assert board.win == {h: 1.8 + h for h in runners if h != 4}
+
+    # the final board drops them too, in both row shapes
+    for hktrack in (True, False):
+        pools = {WIN: True, PLACE: True, QUINELLA: True}
+        rows = capture(ANCHOR, pools, hktrack=hktrack, scratched=(4, 5))
+        assert any(r["pool"] == QUINELLA and "4" in r["combination"].split(",") for r in rows)
+        final = snapshot.final_board(rows, SPLIT_RACE)
+        assert final.scratched == frozenset({4, 5})
+        assert final.quinella == quinella_prices(ANCHOR, scratched=(4, 5))
+        assert set(final.quinella) == {(1, 2), (1, 3), (2, 3)}
 
 
 # ---------------------------------------------------------------- post times
