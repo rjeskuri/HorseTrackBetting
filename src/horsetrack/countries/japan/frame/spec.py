@@ -6,9 +6,10 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
-  records a count; both reach the build record of the block being built (`frame.build`).
-  `read_static` reads a table with no race_date (a master, a pedigree) by key, column-scoped.
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
+  `where` in the scan), and `count` records a count; both reach the build record of the block
+  being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
+  pedigree, the dividends) by key, column-scoped.
 """
 
 from __future__ import annotations
@@ -126,35 +127,38 @@ def read_year(
     narrowed by `where` inside the scan; the file becomes an input of the block being built."""
     if year < FRAME_START.year:
         raise ValueError(f"the frame starts on {FRAME_START.isoformat()}: no year {year}")
-    relative = Path("processed") / source / f"{table}.parquet"
-    collected = _COLLECTED.get()
-    if collected is not None:
-        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    _input(source, table)
     return read_store_table(
         table,
         columns=columns,
         start=max(date(year, 1, 1), FRAME_START),
         end=date(year, 12, 31),
         touches_price=touches_price,
+        where=where,
         source=source,
         full_era=full_era,
-        where=where,
     )
 
 
 def read_static(
     table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
 ) -> pa.Table:
-    """The rows of a table with no race_date (a master, a pedigree) whose `key` is in `values`,
-    holding exactly `columns` (the key among them); the file becomes an input of the block being
-    built. Only the named columns and the matching rows are read."""
+    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    `values`, holding exactly `columns` (the key among them); the file becomes an input of the
+    block being built. Only the named columns and the matching rows are read."""
+    return pq.read_table(
+        _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
+    )
+
+
+def _input(source: str, table: str) -> Path:
+    """`<data dir>/processed/<source>/<table>.parquet`, recorded as an input of the block being
+    built."""
     relative = Path("processed") / source / f"{table}.parquet"
     collected = _COLLECTED.get()
     if collected is not None:
         collected.inputs[relative.as_posix()] = paths.data_dir() / relative
-    return pq.read_table(
-        paths.data_dir() / relative, columns=list(columns), filters=[(key, "in", list(values))]
-    )
+    return paths.data_dir() / relative
 
 
 def count(name: str, value: int) -> None:
