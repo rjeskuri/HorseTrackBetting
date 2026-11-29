@@ -1,0 +1,927 @@
+"""#116's drift nowcast refitted per walk-forward fold at the boards' real ages (#794):
+`horsetrack japan nowcast-fit --folds --variant {reform,full-era}`.
+
+Day statistics (`day_stats`): per race and pool (WIN, PLACE) of one JRA-VAN day file, the board
+named T-age (`board.snapshot.history_checkpoint`, ages 11 and 6: the minutes from the board's stamp
+to the post, never the D2 labels; a row stamped inside the lag file's `post_close_min` is on no
+board) against the final board (each combination's latest row): y = ln O_final - ln O_age on the
+low figure, in the cell (pool, age, band). Each cell, and each (pool, age) over every band, keeps
+(n, sum y, sum y^2). Only each key's latest row at the checkpoint is handed to
+`history_checkpoint`, which applies the board rule to them unchanged. One day file is read at a
+time, column-scoped and pool-filtered, and dropped once its pairs are built. The statistics and the
+pairs are cached under `$HORSETRACK_DATA_DIR/features/japan/nowcast_stats/`, keyed by the file's
+sha256, the lag, the pools, the ages and the bands, so a second variant reads no parquet again.
+
+Fold fit (`fit_fold`): the cumulative statistics of the days on or before `train_end`, with
+`NowcastV0.fit`'s maths from the sums: mu = n ybar / (n + prior_n), sigma^2 = (sum (y - ybar)^2 +
+prior_n sigma0^2) / (n + prior_n), sigma0 the population SD per (pool, age); its grid's minutes are
+the ages. Pre-2014 moves (D10 as amended, the owner's answer on #794) are shifted by the era term
+first: per (pool, age), delta is the least-squares coefficient of the pre-2014 indicator beside
+the band means (`era_offsets`, exact from the sums). The JRA-VAN series has no Wide pool: a fold
+fit's Wide cell at age a is the logged fit's cell at `bucket_for(a, its grid)` relabelled tau a,
+sigma0 likewise. Its id is the sha256 of its JSON, as `NowcastV0.fit` names a fit.
+
+Folds (`FoldNowcasts`): `walk_forward` under `load_country_scheme("japan")` over the days from
+PRICE_ERA_START, so both variants score from 2020-Q1; each fold fits at its embargoed train_end.
+`reform` trains from PRICE_ERA_START with no era term; `full-era` also trains on every earlier day
+file, through the era term.
+
+Command (JRA-VAN-derived outputs, D21, through `write_report`): the development day files (D14:
+holdout days dropped by file name, never opened), the lag file, Wide from the fit `current.json`
+names (`nowcast_store._wide_from_current`), nowcast_v0.yaml's bands and prior_n. The family's spec
+is frozen before any day is read. Writes `models/japan/v0/folds/<variant>/nowcast-<fit_id>.json`
+per fitted fold and `manifest.json` beside them (`max_board_age_s` is not applied: the history
+boards are read at their real ages); one registry record per fold (family
+`japan-v0-nowcast-folds-v1`), a fold with no fit a failed one, a scored one with the D8
+diagnostics on the fold's test-window days against the random walk (log predictive density, its
+gain with a 95% interval clustered by race day, and PIT coverage of the central 50% and 90%
+intervals). An unreadable day file fails the whole run, with one failed record. `current.json` and
+the files beside it are never written.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import math
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import typer
+
+from horsetrack.core import config, paths
+from horsetrack.core.eval.folds import load_country_scheme, walk_forward
+from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.core.eval.registry import (
+    FamilyAlreadyFrozen,
+    FoldMetric,
+    RecordRefused,
+    Registry,
+    RunRecord,
+    _canonical,
+    _record_data,
+    _sha256,
+    default_registry,
+    summary_dir,
+    write_summary,
+)
+from horsetrack.core.eval.reports import write_report
+from horsetrack.countries.japan.board.snapshot import (
+    HISTORY_CHECKPOINTS,
+    LAG_FILE,
+    SCRATCHED,
+    BoardLag,
+    BoardLagUnknown,
+    DecisionGrid,
+    bucket_for,
+    history_checkpoint,
+    load_board_lag,
+)
+from horsetrack.countries.japan.models.v0 import nowcast_store
+from horsetrack.countries.japan.models.v0.loader import current_pointer
+from horsetrack.countries.japan.models.v0.nowcast import (
+    CONFIG_STEM,
+    PLACE,
+    WIDE,
+    WIN,
+    DriftCell,
+    NowcastV0,
+    _inside,
+    _random_walk,
+    log_predictive_density,
+    pit,
+)
+from horsetrack.countries.japan.models.v0.ordering import _git_sha
+from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START
+from horsetrack.countries.japan.odds_log import POOL_TOTAL
+from horsetrack.countries.japan.studies import nowcast as study
+
+COUNTRY = "japan"
+TICKET = 794
+SOURCE = study.SOURCE  # "jravan"
+HYPOTHESIS_ID = "E19"  # the nowcast hypothesis, as nowcast_store records the one-shot fit
+FAMILY_ID = "japan-v0-nowcast-folds-v1"
+POOLS = (WIN, PLACE)
+AGES = HISTORY_CHECKPOINTS  # (11, 6): the history boards' real ages, minutes from stamp to post
+REFORM, FULL_ERA = "reform", "full-era"
+VARIANTS = {REFORM: PRICE_ERA_START, FULL_ERA: None}  # each variant's first training day
+LEVELS = (0.5, 0.9)  # the central PIT intervals whose coverage is reported
+Z95 = 1.959963984540054
+CACHE_RULE = "nowcast-folds-day-stats-v1"  # bump when the day rule changes: old caches go stale
+READ_COLUMNS = [
+    "race_id",
+    "pool",
+    "combination",
+    "snapshot_utc",
+    "fetched_utc",
+    "post_utc",
+    "odds",
+    "status_raw",
+]
+MAX_BOARD_AGE_NOTE = (
+    "nowcast_v0.yaml's max_board_age_s is not applied: the history boards are read at their real "
+    "ages (the minutes from each board's stamp to the post), not at a D2 label"
+)
+
+
+class EraTermUnidentified(ValueError):
+    """A (pool, age) has pre-2014 moves only in bands with no later move: no era term fits."""
+
+
+class Sums(NamedTuple):
+    n: int
+    sum_y: float
+    sum_y2: float
+
+
+@dataclass(frozen=True)
+class DayStats:
+    """One day's sufficient statistics: (pool, age, band) and (pool, age) -> (n, sum y, sum y^2)."""
+
+    cells: dict[tuple[str, int, int], Sums]
+    totals: dict[tuple[str, int], Sums]
+    bands: tuple[float, ...]
+
+
+# ---------------------------------------------------------------- day statistics
+
+
+def file_digest(path: Path) -> str:
+    """The sha256 of a file's bytes."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cache_dir() -> Path:
+    return paths.data_dir() / "features" / COUNTRY / "nowcast_stats"
+
+
+def _when(value) -> datetime | None:
+    return None if pd.isna(value) else pd.Timestamp(value).to_pydatetime()
+
+
+def _runner(combination) -> int | None:
+    try:
+        return int(combination)
+    except (TypeError, ValueError):
+        return None
+
+
+def _post_times(frame: pd.DataFrame) -> pd.Series:
+    """race_id -> post_utc for the races whose rows agree on one post time."""
+    grouped = frame.groupby("race_id", sort=True)["post_utc"]
+    first = grouped.first()
+    return first[(grouped.nunique(dropna=False) == 1) & first.notna()]
+
+
+def _finals(frame: pd.DataFrame) -> dict[tuple[str, str], dict[int, float]]:
+    """(race_id, pool) -> {runner: low figure} of each combination's latest row (by snapshot_utc,
+    the later row in the file on a tie), when that row is priced."""
+    rows = frame[frame["snapshot_utc"].notna()].sort_values("snapshot_utc", kind="stable")
+    last = rows.groupby(["race_id", "pool", "combination"], sort=False).tail(1)
+    last = last[last["odds"].notna() & (last["odds"] > 0) & (last["status_raw"] != SCRATCHED)]
+    out: dict[tuple[str, str], dict[int, float]] = {}
+    for race_id, pool, combination, odds in zip(
+        last["race_id"], last["pool"], last["combination"], last["odds"], strict=True
+    ):
+        runner = _runner(combination)
+        if runner is not None:
+            out.setdefault((str(race_id), str(pool)), {})[runner] = float(odds)
+    return out
+
+
+def _checkpoint_rows(
+    frame: pd.DataFrame, post: pd.Series, *, age: int, lag: BoardLag
+) -> dict[str, list[dict]]:
+    """Per race, each (pool, combination)'s latest row that `history_checkpoint` could put on the
+    T-age board (available at stamp + lag_s, or at its fetch time; none stamped inside
+    post_close_min without a fetch time), as row dicts in file order. The checkpoint picks among
+    exactly these rows what it would pick among all of them."""
+    snap, fetched = frame["snapshot_utc"], frame["fetched_utc"]
+    has_fetch = fetched.notna()
+    shift = pd.Timedelta(seconds=lag.lag_s)
+    closes = post - pd.Timedelta(minutes=lag.post_close_min)
+    at = post - pd.Timedelta(minutes=age) + shift
+    available = fetched.where(has_fetch, snap + shift)
+    usable = (has_fetch | (snap <= closes)) & available.notna() & (available <= at)
+    rows = frame[usable].assign(_available=available[usable])
+    rows = rows.sort_values("_available", kind="stable")
+    rows = rows.groupby(["race_id", "pool", "combination"], sort=False).tail(1).sort_index()
+    out: dict[str, list[dict]] = {}
+    for values in zip(*(rows[c] for c in READ_COLUMNS), strict=True):
+        race_id, pool, combination, snapshot, fetch, post_utc, odds, status = values
+        out.setdefault(str(race_id), []).append(
+            {
+                "race_id": str(race_id),
+                "pool": str(pool),
+                "combination": str(combination),
+                "snapshot_utc": _when(snapshot),
+                "fetched_utc": _when(fetch),
+                "post_utc": _when(post_utc),
+                "odds": None if pd.isna(odds) else float(odds),
+                "status_raw": None if pd.isna(status) else str(status),
+            }
+        )
+    return out
+
+
+def _day_pairs(path: Path, *, lag: BoardLag, pools: tuple[str, ...], ages: tuple[int, ...]):
+    """(pool, age, odds_t, odds_final) of every runner priced on both the T-age and final boards,
+    and how many races had no single post time."""
+    table = pq.read_table(path, columns=READ_COLUMNS, filters=[("pool", "in", list(pools))])
+    frame = table.to_pandas()
+    del table
+    pa.default_memory_pool().release_unused()
+    frame = frame[frame["combination"] != POOL_TOTAL]  # totals put no price on a board
+    posts = _post_times(frame)
+    untimed = int(frame["race_id"].nunique()) - len(posts)
+    frame = frame[frame["race_id"].isin(posts.index)].reset_index(drop=True)
+    if frame.empty:
+        return [], untimed
+    finals = _finals(frame)
+    post = frame["race_id"].map(posts)
+    pairs = []
+    for age in ages:
+        for race_id, rows in sorted(_checkpoint_rows(frame, post, age=age, lag=lag).items()):
+            post_utc = pd.Timestamp(posts[race_id]).to_pydatetime()
+            board = history_checkpoint(rows, race_id, post_utc=post_utc, k=age, lag=lag)
+            if board is None:
+                continue
+            for pool in pools:
+                prices = board.win if pool == WIN else {h: p[0] for h, p in board.place.items()}
+                final = finals.get((race_id, pool), {})
+                for runner in sorted(prices.keys() & final.keys()):
+                    odds_t, odds_final = float(prices[runner]), final[runner]
+                    if odds_t > 0 and odds_final > 0:
+                        pairs.append((pool, int(age), odds_t, odds_final))
+    del frame
+    return pairs, untimed
+
+
+def _summed(pairs, bands: tuple[float, ...]) -> tuple[list, list]:
+    cells: dict[tuple, list] = {}
+    totals: dict[tuple, list] = {}
+    for pool, age, odds_t, odds_final in pairs:
+        y = math.log(odds_final) - math.log(odds_t)
+        for table, key in (
+            (cells, (pool, age, bisect_right(bands, odds_t))),
+            (totals, (pool, age)),
+        ):
+            slot = table.setdefault(key, [0, 0.0, 0.0])
+            slot[0] += 1
+            slot[1] += y
+            slot[2] += y * y
+    return (
+        [[*key, *value] for key, value in sorted(cells.items())],
+        [[*key, *value] for key, value in sorted(totals.items())],
+    )
+
+
+def _normalised(pools, ages, bands) -> tuple[tuple[str, ...], tuple[int, ...], tuple[float, ...]]:
+    pools = tuple(sorted({str(p) for p in pools}))
+    unknown = sorted(set(pools) - set(POOLS))
+    if unknown or not pools:
+        raise ValueError(f"day_stats reads {POOLS}, not {unknown or 'no pool'}")
+    ages = tuple(sorted({int(a) for a in ages}, reverse=True))
+    off = sorted(set(ages) - set(HISTORY_CHECKPOINTS))
+    if off or not ages:
+        raise ValueError(f"the history boards are T-{HISTORY_CHECKPOINTS}, not {off or 'none'}")
+    return pools, ages, tuple(float(b) for b in bands)
+
+
+def _cached_day(path, *, lag, pools, ages, bands, digest) -> dict:
+    """The day's cache entry: computed and written on a miss, read back on a hit."""
+    path = Path(path)
+    pools, ages, bands = _normalised(pools, ages, bands)
+    key = {
+        "rule": CACHE_RULE,
+        "file_sha256": digest or file_digest(path),
+        "lag_s": int(lag.lag_s),
+        "post_close_min": int(lag.post_close_min),
+        "pools": list(pools),
+        "ages": list(ages),
+        "bands": list(bands),
+    }
+    name = hashlib.sha256(_canonical(key).encode("ascii")).hexdigest()[:16]
+    target = cache_dir() / f"{path.stem}-{name}.json"
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("key") == key:
+            return data
+    except (OSError, ValueError):
+        pass  # missing or unreadable: computed again below
+    pairs, untimed = _day_pairs(path, lag=lag, pools=pools, ages=ages)
+    cells, totals = _summed(pairs, bands)
+    data = {
+        "key": key,
+        "day": path.stem,
+        "races_without_one_post_time": untimed,
+        "cells": cells,
+        "totals": totals,
+        "pairs": {
+            "pool": [p[0] for p in pairs],
+            "tau_min": [p[1] for p in pairs],
+            "odds_t": [p[2] for p in pairs],
+            "odds_final": [p[3] for p in pairs],
+        },
+    }
+    write_report(target, json.dumps(data), sources=(SOURCE,))
+    return data
+
+
+def day_stats(
+    path: Path,
+    *,
+    lag: BoardLag,
+    pools: Sequence[str] = POOLS,
+    ages: Sequence[int] = AGES,
+    bands: Sequence[float],
+    digest: str | None = None,
+) -> DayStats:
+    """The day's (n, sum y, sum y^2) per (pool, age, band) and per (pool, age), from the cache when
+    the file (its sha256, `digest` when the caller has it), lag, pools, ages and bands match."""
+    data = _cached_day(path, lag=lag, pools=pools, ages=ages, bands=bands, digest=digest)
+    cells = {
+        (p, int(a), int(b)): Sums(int(n), float(s1), float(s2))
+        for p, a, b, n, s1, s2 in data["cells"]
+    }
+    totals = {(p, int(a)): Sums(int(n), float(s1), float(s2)) for p, a, n, s1, s2 in data["totals"]}
+    return DayStats(cells, totals, tuple(float(b) for b in data["key"]["bands"]))
+
+
+def day_examples(
+    path: Path,
+    *,
+    lag: BoardLag,
+    pools: Sequence[str] = POOLS,
+    ages: Sequence[int] = AGES,
+    bands: Sequence[float],
+    digest: str | None = None,
+) -> pd.DataFrame:
+    """The day's pairs (pool, tau_min = age, odds_t, odds_final), as `NowcastV0`'s scores read
+    them; the same cache entry as `day_stats`."""
+    data = _cached_day(path, lag=lag, pools=pools, ages=ages, bands=bands, digest=digest)
+    pairs = data["pairs"]
+    return pd.DataFrame(
+        {
+            "pool": np.array(pairs["pool"], dtype=object),
+            "tau_min": np.array(pairs["tau_min"], dtype=np.int64),
+            "odds_t": np.array(pairs["odds_t"], dtype=float),
+            "odds_final": np.array(pairs["odds_final"], dtype=float),
+        }
+    )
+
+
+# ---------------------------------------------------------------- fold fits
+
+
+def _is_pre_era(day: str) -> bool:
+    return day < PRICE_ERA_START.isoformat()
+
+
+def era_offsets(stats: Mapping[str, DayStats], *, train_end: date) -> dict[tuple[str, int], float]:
+    """Per (pool, age) with a pre-2014 move on or before `train_end`, the least-squares
+    coefficient of the pre-2014 indicator in y = m_band + delta * pre, from the sums:
+    delta = sum_b (S_b,pre n_b,post - n_b,pre S_b,post) / n_b over sum_b n_b,pre n_b,post / n_b.
+    Raises EraTermUnidentified when a (pool, age)'s pre-2014 moves share no band with later ones."""
+    end = train_end.isoformat()
+    by: dict[tuple[str, int], dict[int, list]] = {}
+    for day, s in stats.items():
+        if day > end:
+            continue
+        pre = _is_pre_era(day)
+        for (pool, age, band), value in s.cells.items():
+            n, s1, _ = value
+            if int(n) == 0:
+                continue
+            slot = by.setdefault((str(pool), int(age)), {}).setdefault(int(band), [0, 0.0, 0, 0.0])
+            if pre:
+                slot[0] += int(n)
+                slot[1] += float(s1)
+            else:
+                slot[2] += int(n)
+                slot[3] += float(s1)
+    out = {}
+    for key in sorted(by):
+        bands = by[key].values()
+        if not any(n_pre for n_pre, _, _, _ in bands):
+            continue
+        num = sum(
+            (s_pre * n_post - n_pre * s_post) / (n_pre + n_post)
+            for n_pre, s_pre, n_post, s_post in bands
+        )
+        den = sum(n_pre * n_post / (n_pre + n_post) for n_pre, _, n_post, _ in bands)
+        if den == 0:
+            raise EraTermUnidentified(
+                f"{key[0]} T-{key[1]}: the pre-{PRICE_ERA_START.year} moves share no band with a "
+                "later move, so the era term is not identified"
+            )
+        out[key] = num / den
+    return out
+
+
+def _add(acc: dict, key: tuple, n: int, s1: float, s2: float, delta: float) -> None:
+    """Add a cell's sums with each move shifted by -delta."""
+    if delta:
+        s1, s2 = s1 - n * delta, s2 - 2.0 * delta * s1 + n * delta * delta
+    slot = acc.setdefault(key, [0, 0.0, 0.0])
+    slot[0] += n
+    slot[1] += s1
+    slot[2] += s2
+
+
+def _wide_on(grid: DecisionGrid, wide: NowcastV0) -> tuple[dict, dict]:
+    """The logged fit's Wide cells and sigma0 at each grid age's bucket, relabelled to the age."""
+    cells, sigma0 = {}, {}
+    for age in grid.minutes:
+        source = bucket_for(age, wide.grid)
+        for key in sorted(k for k in wide.cells if k[0] == WIDE and k[1] == source):
+            cell = wide.cells[key]
+            cells[(WIDE, age, cell.band)] = dataclasses.replace(cell, tau_min=age)
+        if (WIDE, source) in wide.sigma0:
+            sigma0[(WIDE, age)] = wide.sigma0[(WIDE, source)]
+    return cells, sigma0
+
+
+def fit_fold(
+    stats: Mapping[str, DayStats],
+    *,
+    train_end: date,
+    wide: NowcastV0,
+    bands: Sequence[float],
+    prior_n: float,
+) -> NowcastV0:
+    """`NowcastV0.fit` on the moves of the days on or before `train_end`, each pre-2014 move less
+    its (pool, age)'s era term, from the days' sums; Wide from `wide` at each age's bucket. Raises
+    ValueError without a WIN or PLACE pair, and nowcast_store.MissingHorizons when a pool has no
+    pair at an age."""
+    bands = tuple(float(b) for b in bands)
+    if prior_n < 0:
+        raise ValueError(f"prior_n must be >= 0, got {prior_n}")
+    end = train_end.isoformat()
+    days = sorted(d for d in stats if d <= end)
+    for day in days:
+        if stats[day].bands != bands:
+            raise ValueError(f"{day}'s statistics use bands {stats[day].bands}, not {bands}")
+    offsets = era_offsets({d: stats[d] for d in days}, train_end=train_end)
+    grid = DecisionGrid(AGES, min(AGES))
+    cells_acc: dict[tuple, list] = {}
+    totals_acc: dict[tuple, list] = {}
+    with_pairs = set()
+    for day in days:
+        pre = _is_pre_era(day)
+        for table, acc in ((stats[day].cells, cells_acc), (stats[day].totals, totals_acc)):
+            for key, value in table.items():
+                n, s1, s2 = value
+                if int(n) == 0:
+                    continue
+                pool, age = str(key[0]), int(key[1])
+                if pool not in POOLS or age not in grid.minutes:
+                    raise ValueError(f"{day} has moves of {pool} at T-{age}, off {POOLS} x {AGES}")
+                delta = offsets.get((pool, age), 0.0) if pre else 0.0
+                _add(
+                    acc,
+                    (pool, age, *(int(k) for k in key[2:])),
+                    int(n),
+                    float(s1),
+                    float(s2),
+                    delta,
+                )
+                with_pairs.add(day)
+    if not totals_acc:
+        raise ValueError(f"no {SOURCE} WIN or PLACE pair on the training days to {end}")
+    missing = {p: [a for a in AGES if (p, a) not in totals_acc] for p in POOLS}
+    missing = {p: ages for p, ages in missing.items() if ages}
+    if missing:
+        gaps = "; ".join(f"{p} at T-{', T-'.join(map(str, a))}" for p, a in missing.items())
+        raise nowcast_store.MissingHorizons(f"no {SOURCE} pairs to {end} for {gaps}")
+
+    sigma0 = {}
+    for (pool, age), (n, s1, s2) in sorted(totals_acc.items()):
+        sigma0[(pool, age)] = math.sqrt(max(0.0, (s2 - s1 * s1 / n) / n))
+    cells = {}
+    for (pool, age, band), (n, s1, s2) in sorted(cells_acc.items()):
+        ybar = s1 / n
+        mu = n * ybar / (n + prior_n)
+        spread = max(0.0, s2 - s1 * s1 / n)
+        sigma = math.sqrt((spread + prior_n * sigma0[(pool, age)] ** 2) / (n + prior_n))
+        cells[(pool, age, band)] = DriftCell(pool, age, band, n, mu, sigma)
+    wide_cells, wide_sigma0 = _wide_on(grid, wide)
+    cells.update(wide_cells)
+    sigma0.update(wide_sigma0)
+    fit_days = tuple(sorted(with_pairs | set(wide.days)))
+    model = NowcastV0(bands, grid, float(prior_n), fit_days, sigma0, cells)
+    digest = hashlib.sha256(model.to_json().encode()).hexdigest()[:12]
+    return dataclasses.replace(model, fit_id=digest)
+
+
+def fold_label(test_start: date) -> str:
+    return f"{test_start.year}Q{(test_start.month - 1) // 3 + 1}"
+
+
+@dataclass(frozen=True)
+class FoldFit:
+    fold: str  # the test quarter, e.g. 2020Q1
+    test_start: date
+    test_end: date
+    train_end: date
+    days: tuple[str, ...]  # the training days read
+    test_days: tuple[str, ...]  # the development days of the test window
+    model: NowcastV0 | None  # None when the fold could not be fitted
+    era_offsets: dict[tuple[str, int], float]  # empty for reform
+    error: str | None = None
+
+
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, str):
+        return date.fromisoformat(value[:10])
+    return value
+
+
+@dataclass(frozen=True)
+class FoldNowcasts:
+    variant: str
+    folds: tuple[FoldFit, ...]
+
+    @classmethod
+    def fit(
+        cls,
+        stats: Mapping[str, DayStats],
+        *,
+        variant: str,
+        wide: NowcastV0,
+        bands: Sequence[float],
+        prior_n: float,
+    ) -> FoldNowcasts:
+        """One `fit_fold` per scored fold (the japan scheme over the days from PRICE_ERA_START) at
+        its train_end, on the variant's days; a fold that cannot be fitted keeps its error."""
+        if variant not in VARIANTS:
+            raise ValueError(f"variant must be one of {list(VARIANTS)}, not {variant!r}")
+        scored = sorted(d for d in stats if not _is_pre_era(d))
+        pre = sorted(d for d in stats if _is_pre_era(d)) if variant == FULL_ERA else []
+        scheme = load_country_scheme(COUNTRY)
+        out = []
+        for fold in walk_forward([date.fromisoformat(d) for d in scored], scheme=scheme):
+            train = [*pre, *(scored[i] for i in fold.train_idx)]
+            test = [scored[i] for i in fold.test_idx]
+            subset = {d: stats[d] for d in train}
+            try:
+                offsets = era_offsets(subset, train_end=fold.train_end)
+                model = fit_fold(
+                    subset, train_end=fold.train_end, wide=wide, bands=bands, prior_n=prior_n
+                )
+                error = None
+            except ValueError as exc:
+                offsets, model, error = {}, None, f"{type(exc).__name__}: {exc}"
+            out.append(
+                FoldFit(
+                    fold_label(fold.test_start),
+                    fold.test_start,
+                    fold.test_end,
+                    fold.train_end,
+                    tuple(train),
+                    tuple(test),
+                    model,
+                    offsets,
+                    error,
+                )
+            )
+        return cls(variant, tuple(out))
+
+    def nowcast_for(self, race_date) -> NowcastV0:
+        """The fit of the fold whose test window holds `race_date`; KeyError outside every scored
+        fold, and for a fold that has no fit."""
+        day = _as_date(race_date)
+        for fold in self.folds:
+            if fold.test_start <= day <= fold.test_end:
+                if fold.model is None:
+                    raise KeyError(f"fold {fold.fold} of {self.variant} has no fit: {fold.error}")
+                return fold.model
+        raise KeyError(f"{day.isoformat()} is in no scored fold of the {self.variant} nowcasts")
+
+
+# ---------------------------------------------------------------- diagnostics
+
+
+def _clustered_gain(days: list[tuple[int, float]]) -> tuple[float, float | None, float | None]:
+    """The mean gain per example and its 95% interval, clustered by race day (a ratio estimator
+    of per-day sums); no interval with fewer than two days."""
+    n = sum(k for k, _ in days)
+    mean = sum(d for _, d in days) / n
+    j = len(days)
+    if j < 2:
+        return mean, None, None
+    var = j / (j - 1) * sum((d - mean * k) ** 2 for k, d in days) / n**2
+    half = Z95 * math.sqrt(var)
+    return mean, mean - half, mean + half
+
+
+def diagnostics(fold: FoldFit, test: Mapping[str, pd.DataFrame]) -> tuple[FoldMetric, ...]:
+    """D8 on the fold's test-window days (`test`: day -> pairs) against the random walk (the same
+    cells with mu = 0): mean log predictive density of each, the gain (with its day-clustered
+    interval), and PIT coverage of the central 50% and 90% intervals; per pool and age, and all."""
+    model = fold.model
+    rw = _random_walk(model)
+    per_day: dict[str, list[tuple[int, dict]]] = {}
+    for day in sorted(test):
+        examples = test[day]
+        if examples.empty:
+            continue
+        columns = {
+            "lpd": log_predictive_density(model, examples).to_numpy(),
+            "lpd_rw": log_predictive_density(rw, examples).to_numpy(),
+        }
+        u, u_rw = pit(model, examples).to_numpy(), pit(rw, examples).to_numpy()
+        for level in LEVELS:
+            pct = round(level * 100)
+            columns[f"coverage_{pct}"] = _inside(u, level).astype(float)
+            columns[f"coverage_{pct}_rw"] = _inside(u_rw, level).astype(float)
+        groups = {"all": np.arange(len(examples))}
+        for (pool, age), idx in examples.groupby(["pool", "tau_min"]).indices.items():
+            groups[f"{pool} T-{int(age)}"] = idx
+        for name, idx in groups.items():
+            sums = {c: float(v[idx].sum()) for c, v in columns.items()}
+            per_day.setdefault(name, []).append((len(idx), sums))
+    names = ["lpd", "lpd_rw"]
+    names += [f"coverage_{round(lv * 100)}{rw_}" for lv in LEVELS for rw_ in ("", "_rw")]
+    metrics = []
+    for name in sorted(per_day):
+        days = per_day[name]
+        n = sum(k for k, _ in days)
+        for column in names:
+            value = sum(s[column] for _, s in days) / n
+            label = f"{column}_mean" if column.startswith("lpd") else column
+            metrics.append(FoldMetric(fold.fold, f"{name} {label}", value, None, None, n))
+        mean, lo, hi = _clustered_gain([(k, s["lpd"] - s["lpd_rw"]) for k, s in days])
+        metrics.append(FoldMetric(fold.fold, f"{name} lpd_minus_rw_mean", mean, lo, hi, n))
+    return tuple(
+        m
+        for m in metrics
+        if math.isfinite(m.value) and all(b is None or math.isfinite(b) for b in (m.lo, m.hi))
+    )
+
+
+# ---------------------------------------------------------------- the command
+
+
+def development_files(variant: str) -> tuple[list[tuple[str, Path]], int]:
+    """(day, path) of the variant's JRA-VAN day files that are not holdout days, and how many
+    holdout days were skipped; only file names are looked at."""
+    start = VARIANTS[variant] or date.min
+    files = study.day_files(start, None)
+    keep = [(d, p) for d, p in files if not is_holdout_day(COUNTRY, date.fromisoformat(d))]
+    return keep, len(files) - len(keep)
+
+
+def family_spec(*, bands: Sequence[float], prior_n: float) -> dict:
+    """The family's pre-registered spec, frozen before any day is read."""
+    scheme = load_country_scheme(COUNTRY)
+    return {
+        "family_id": FAMILY_ID,
+        "ticket": TICKET,
+        "hypothesis_id": HYPOTHESIS_ID,
+        "purpose": "walk-forward nowcasts at the history boards' real ages for #798 and #799",
+        "variants": {
+            REFORM: f"training from {PRICE_ERA_START.isoformat()}, no era term",
+            FULL_ERA: "training from the first day file, pre-2014 moves less a least-squares "
+            "era offset per (pool, age) fitted with the band means",
+        },
+        "folds": dataclasses.asdict(scheme),
+        "scored_folds": f"walk_forward over the development days from {PRICE_ERA_START}",
+        "boards": "history_checkpoint T-11 and T-6 under the measured lag file; final: each "
+        "combination's latest row",
+        "target": "y = ln O_final - ln O_age on the low figure, WIN and PLACE",
+        "cells": "(pool, age, band); NowcastV0.fit's shrinkage from sums",
+        "bands": [float(b) for b in bands],
+        "prior_n": float(prior_n),
+        "wide": "the logged fit's cell at bucket_for(age, its grid), relabelled to the age",
+        "metrics": "per fold on its test-window days, per pool x age and all: lpd and lpd of the "
+        "random walk (mu = 0), their gain with a 95% interval clustered by race day, PIT coverage "
+        "of the central 50% and 90% intervals for both",
+        "max_board_age_s_applied": False,
+    }
+
+
+def _builds(days: Sequence[str], digests: Mapping[str, str]) -> dict[str, str]:
+    """The data build of `days`: a digest of each day's name and content sha256."""
+    digest = hashlib.sha256()
+    for day in sorted(days):
+        digest.update(f"{day}:{digests[day]}\n".encode())
+    build = f"processed/{SOURCE}/odds_timeseries@{digest.hexdigest()[:16]}"
+    return {"jravan_odds_timeseries": f"{build} ({len(days)} days)"}
+
+
+def _append(registry: Registry, record: RunRecord) -> str:
+    """Append the record and return its run id; an identical record already there is that run."""
+    try:
+        return registry.append(record)
+    except RecordRefused:
+        if record in registry.records(record.family_id):
+            return _sha256(_canonical(_record_data(record)))
+        raise
+
+
+def _record(
+    *, variant, status, params, builds, git_sha, wide_fit_id, metrics=(), fold="run"
+) -> RunRecord:
+    scheme = load_country_scheme(COUNTRY)
+    return RunRecord(
+        hypothesis_id=HYPOTHESIS_ID,
+        family_id=FAMILY_ID,
+        variant=f"{variant}:{fold}",
+        ticket=TICKET,
+        git_sha=git_sha,
+        data_builds=builds,
+        sources=(SOURCE,),
+        fold_scheme=(
+            f"walk_forward {scheme.unit} x{scheme.test_length} {scheme.window}, min_train "
+            f"{scheme.min_train}, embargo {scheme.embargo_days} d, over the development days from "
+            f"{PRICE_ERA_START.isoformat()}"
+        ),
+        components={"drift": "models.v0.nowcast_folds.fit_fold", "wide_fit": wide_fit_id},
+        params=params,
+        metrics=tuple(metrics),
+        status=status,
+    )
+
+
+def _offsets_list(offsets: Mapping[tuple[str, int], float]) -> list[dict]:
+    return [{"pool": p, "age": a, "delta": float(d)} for (p, a), d in sorted(offsets.items())]
+
+
+def fit_folds(variant: str) -> dict:
+    """Fit every scored fold of `variant`, write the fits and the manifest, and record each fold;
+    returns the manifest. Raises NoWideSource, BoardLagUnknown or FamilyAlreadyFrozen before any
+    day is read, and re-raises (after one failed record) when a day file cannot be read."""
+    if variant not in VARIANTS:
+        raise ValueError(f"variant must be one of {list(VARIANTS)}, not {variant!r}")
+    pointer = current_pointer()
+    source = nowcast_store._wide_from_current(pointer)
+    wide = source.fit
+    cfg = config.load_country_yaml(COUNTRY, CONFIG_STEM)
+    bands = tuple(float(b) for b in cfg["bands"])
+    prior_n = float(cfg["prior_n"])
+    lag = load_board_lag()
+    registry = default_registry(COUNTRY)
+    registry.freeze_family(FAMILY_ID, family_spec(bands=bands, prior_n=prior_n))
+    files, held = development_files(variant)
+    git_sha = _git_sha() or "unknown"
+    common = {
+        "variant": variant,
+        "wide_fit_id": wide.fit_id,
+        "ages": list(AGES),
+        "bands": list(bands),
+        "prior_n": prior_n,
+        "lag_s": lag.lag_s,
+        "post_close_min": lag.post_close_min,
+        "max_board_age_s_applied": False,
+    }
+
+    digests: dict[str, str] = {}
+    stats: dict[str, DayStats] = {}
+    try:
+        if not files:
+            raise ValueError(f"no {SOURCE} development day files for {variant}")
+        for day, path in files:
+            digests[day] = file_digest(path)
+            stats[day] = day_stats(path, lag=lag, bands=bands, digest=digests[day])
+        nowcasts = FoldNowcasts.fit(stats, variant=variant, wide=wide, bands=bands, prior_n=prior_n)
+        if not nowcasts.folds:
+            raise ValueError(f"no scored fold on the {SOURCE} development days of {variant}")
+    except Exception as exc:
+        hashed = len(digests) == len(files)
+        builds = _builds(list(digests), digests) if hashed else nowcast_store.unhashed_builds(files)
+        params = {**common, "day_files": len(files), "error": f"{type(exc).__name__}: {exc}"}
+        _append(
+            registry,
+            _record(
+                variant=variant,
+                status="failed",
+                params=params,
+                builds=builds,
+                git_sha=git_sha,
+                wide_fit_id=wide.fit_id,
+            ),
+        )
+        write_summary(registry, summary_dir(COUNTRY))
+        raise
+
+    folder = paths.data_dir() / "models" / COUNTRY / "v0" / "folds" / variant
+    by_day = dict(files)
+    entries = []
+    for fold in nowcasts.folds:
+        model, error, metrics, fit_path = fold.model, fold.error, (), None
+        if model is not None:
+            fit_path = folder / f"nowcast-{model.fit_id}.json"
+            write_report(fit_path, model.to_json(), sources=(SOURCE,))
+            try:
+                test = {
+                    d: day_examples(by_day[d], lag=lag, bands=bands, digest=digests[d])
+                    for d in fold.test_days
+                }
+                metrics = diagnostics(fold, test)
+                del test
+            except Exception as exc:  # the fit stands; its record says why it is unscored
+                error = f"{type(exc).__name__}: {exc}"
+        status = "scored" if model is not None and error is None else "failed"
+        params = {
+            **common,
+            "fold": fold.fold,
+            "test_start": fold.test_start.isoformat(),
+            "test_end": fold.test_end.isoformat(),
+            "train_end": fold.train_end.isoformat(),
+            "train_first": fold.days[0] if fold.days else None,
+            "train_days": len(fold.days),
+            "test_days": len(fold.test_days),
+            "fit_id": model.fit_id if model is not None else "",
+        }
+        if variant == FULL_ERA:
+            params["era_offsets"] = _offsets_list(fold.era_offsets)
+        if error is not None:
+            params["error"] = error
+        record = _record(
+            variant=variant,
+            status=status,
+            params=params,
+            builds=_builds([*fold.days, *fold.test_days], digests),
+            git_sha=git_sha,
+            wide_fit_id=wide.fit_id,
+            metrics=metrics,
+            fold=fold.fold,
+        )
+        entry = {
+            "fold": fold.fold,
+            "test_start": fold.test_start.isoformat(),
+            "test_end": fold.test_end.isoformat(),
+            "train_end": fold.train_end.isoformat(),
+            "days": list(fold.days),
+            "test_days": list(fold.test_days),
+            "fit_id": model.fit_id if model is not None else None,
+            "fit_path": None if fit_path is None else str(fit_path),
+            "status": status,
+            "run_id": _append(registry, record),
+        }
+        if variant == FULL_ERA:
+            entry["era_offsets"] = _offsets_list(fold.era_offsets)
+        if error is not None:
+            entry["error"] = error
+        entries.append(entry)
+    write_summary(registry, summary_dir(COUNTRY))
+
+    manifest = {
+        "variant": variant,
+        "family_id": FAMILY_ID,
+        "ticket": TICKET,
+        "max_board_age_s_applied": False,
+        "max_board_age_s_note": MAX_BOARD_AGE_NOTE,
+        "ages": list(AGES),
+        "lag": {"lag_s": lag.lag_s, "post_close_min": lag.post_close_min},
+        "lag_file": str(paths.reports_dir() / LAG_FILE),
+        "config": {"bands": list(bands), "prior_n": prior_n},
+        "fold_scheme": dataclasses.asdict(load_country_scheme(COUNTRY)),
+        "scored_from": PRICE_ERA_START.isoformat(),
+        "train_from": files[0][0],
+        "wide_fit_id": wide.fit_id,
+        "wide_fit_file": source.fit_name,
+        "pointer": str(pointer),
+        "holdout_days_skipped": held,
+        "data_builds": _builds(list(digests), digests),
+        "git_sha": git_sha,
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "folds": entries,
+    }
+    write_report(folder / "manifest.json", json.dumps(manifest, indent=2) + "\n", sources=(SOURCE,))
+    return manifest
+
+
+def run_command(variant: str | None) -> None:
+    """`nowcast-fit --folds --variant <name>`."""
+    if variant not in VARIANTS:
+        typer.echo(f"--folds needs --variant {' or '.join(VARIANTS)}, not {variant!r}", err=True)
+        raise typer.Exit(2)
+    try:
+        manifest = fit_folds(variant)
+    except (nowcast_store.NoWideSource, BoardLagUnknown, FamilyAlreadyFrozen) as exc:
+        typer.echo(f"refused: {exc}; nothing written to the models folder", err=True)
+        raise typer.Exit(1) from exc
+    folds = manifest["folds"]
+    scored = sum(e["status"] == "scored" for e in folds)
+    where = paths.data_dir() / "models" / COUNTRY / "v0" / "folds" / variant
+    typer.echo(
+        f"{variant}: {len(folds)} folds, {scored} scored and {len(folds) - scored} failed, "
+        f"from {folds[0]['fold']} to {folds[-1]['fold']}: {where}"
+    )
