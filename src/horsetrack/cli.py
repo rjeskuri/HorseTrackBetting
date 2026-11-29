@@ -53,6 +53,7 @@ from horsetrack.countries.japan.logger.log_day import log_day
 from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
+from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
@@ -116,6 +117,7 @@ japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
 japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(late_window_app, name="late-window")
+japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(bets_app, name="bets")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
