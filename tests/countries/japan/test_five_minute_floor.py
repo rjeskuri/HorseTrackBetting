@@ -110,6 +110,37 @@ Not pinned: the order of jobs, which race fills spare budget, tier 2's share, ra
 the cooldown's length within its range, the marker line's fields beyond the host and the race
 date (the restart tests read only what run_day itself wrote). Everything is synthetic: no HTTP,
 no real sleep, no scraped page.
+
+Every pool every minute from T-20, and the card log (ticket #801, decision 3c: the owner,
+2026-11-29: "The VM logger captures every pool every minute from T-20 to post (5-minute grain
+elsewhere)"; the card log must run too: there was none on 2026-11-28). Pinned here, on top of the
+above; test_card_schedule.py and test_capture_priority.py reuse this simulation:
+- Config (Rulings): `tier2.grain: true` makes tier 2 (FORECAST, TRIO, TIERCE) keep tier 1's grain:
+  from post - within_min to post each race's tier-2 pools at least every hot_races.every_s, before
+  that at least every floor_s (from each window's start, as tier 1's floor), and in the day-before
+  window every round, as tier 1 is. Without the key tier 2 keeps #130's D2 grid points only
+  (test_capture_priority.py's and test_card_schedule.py's configs). `cards.within_s` (shipped 60):
+  each card grid point is captured within within_s after the point; `cards.reserve_share` (0 < x <
+  1): the share of a round's budget kept for the card points due, ahead of tier-2 refreshes
+  outside the hot window. A cards block without within_s is #426's (once per stretch, from what
+  the odds leave).
+- The simulation above, extended: the fake site has `capture_cards` (logger.yaml's
+  `cards.requests`: navigation + per_race x races, at the rate's spacing, as every call), every
+  capture's rows carry each pool's pool-total row, and the store has `write_cards`. At two and
+  three venues on both cards, at logger.yaml's rates (three venues at most the owner's 1.25 req/s,
+  #387; two venues at most that: Ruling, #387's, two venues may get a venue_rates entry of their
+  own, the lowest on the grid that holds; a rate above 1.25 is the owner's answer on #801, never a
+  test's), from the rows written:
+  - every pool (tier 1's five and tier 2's three): no gap over every_s + 1/rate (one request's
+    spacing) from post - within_min to post, both edges included;
+  - every pool: no gap over floor_s (or the window's every_s where its rounds are coarser) in the
+    07:00 window (07:00 to 09:30) and from 09:30 to the race's T-15, each span counted from its
+    start (Ruling: the floor runs from the window in force, as #387's), and from a day-before open
+    to 09:30 as one span (the night, the switch at 07:00 and the 07:00 window, as #358's);
+  - every card grid point g of every race: exactly one successful card capture in its stretch, and
+    it starts within within_s after the point (post - g <= start <= post - g + within_s);
+  - #387's tier-1 bounds above hold unchanged, and the lowest-rate rule now means the whole
+    schedule: every pool and the cards too.
 """
 
 from __future__ import annotations
@@ -124,8 +155,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from horsetrack.core.config import load_country_yaml
-from horsetrack.core.ingest.fetcher import CircuitOpen
-from horsetrack.countries.japan.jra.capture import MeetingCapture
+from horsetrack.core.ingest.fetcher import CircuitOpen, FetchError
+from horsetrack.countries.japan.jra.capture import CardCapture, MeetingCapture, WrongMeeting
 from horsetrack.countries.japan.logger.health import MAX_GAP_S, gaps_inside, health_lines
 
 # isort: split
@@ -151,6 +182,10 @@ MAX_RATE = 2.0  # "keep it under 2 req/s"
 STEP = 0.05  # Ruling: the grid the lowest rate is found on
 COOLDOWN_MIN_MIN, COOLDOWN_MAX_MIN = 5, 30  # Ruling: the range of the pause after a block
 CARD_NAMES = ("358", "358-later")
+# #801: the owner's three-venue rate (#387). The rate is the owner's: a test never raises it.
+OWNER_THREE_VENUE_RPS = 1.25
+CARD_WITHIN_S = 60  # decision 3c: each card grid point within 60 s (logger.yaml cards.within_s)
+EVE = DAY - timedelta(days=1)
 
 # The schedule the plan_round tests start from: the shipped one's shape, with the owner's keys.
 CONFIG = {
@@ -512,13 +547,29 @@ class Clock:
 @dataclass
 class Call:
     t: datetime
-    kind: str  # sales_open | discover | post_times | capture | tier2 | results
+    kind: str  # sales_open | discover | post_times | capture | tier2 | results | cards
     venue: str | None
     races: tuple[int, ...] | None
     requests: int
     rps: float  # the rate of the site it went to
     status: int | None = None  # the 403/429 a scripted block answered
     refused: bool = False  # sent to a site whose breaker was open: never sent
+    error: str | None = None  # #801: the exception a failing tier-2 or card call raised
+
+    @property
+    def ok(self) -> bool:
+        return self.status is None and not self.refused and self.error is None
+
+
+# #801: what a failing tier-2 or card capture raises, in turn (the n-th failing call the n-th)
+FAILURES = (
+    lambda: FetchError("HTTP 500", http_status=500),
+    lambda: ValueError("not a JRADB page with a date line"),
+    lambda: KeyError("caption"),  # a parser error
+    lambda: WrongMeeting("a page of another meeting"),
+)
+FAIL_MODES = ("every-other", "all")  # which tier-2 and card calls fail: the odd-numbered, or all
+FAILING_KINDS = ("tier2", "cards")
 
 
 @dataclass
@@ -526,7 +577,8 @@ class Net:
     """What every site of one run shares: the clock, the card, the call log, the scripted blocks
     and the sites `resume` made, as (when, rate). A block (instant, status) refuses the first
     call at or after the instant; (start, end, status) refuses every call from start to end (a
-    host that keeps refusing: each fresh site's first call)."""
+    host that keeps refusing: each fresh site's first call). `fail` (#801): None, or one of
+    FAIL_MODES: the tier-2 and card calls that raise (each sent in full, then failing)."""
 
     clock: Clock
     meetings: dict[str, dict[int, datetime]]
@@ -535,10 +587,23 @@ class Net:
     calls: list[Call] = field(default_factory=list)
     made: list[tuple[datetime, float]] = field(default_factory=list)
     defects: list[str] = field(default_factory=list)
+    fail: str | None = None
 
     def __post_init__(self) -> None:
         self._pending = [list(b) if len(b) == 3 else [b[0], None, b[1]] for b in self.blocks]
         self._pending.sort(key=lambda b: b[0])
+        self._counts: dict[str, int] = {}
+        self._failed = 0
+
+    def failure(self, kind: str) -> BaseException | None:
+        """The exception a call of `kind` raises under `fail`, or None."""
+        if self.fail is None or kind not in FAILING_KINDS:
+            return None
+        n = self._counts[kind] = self._counts.get(kind, 0) + 1
+        if self.fail == "all" or n % 2 == 1:
+            self._failed += 1
+            return FAILURES[(self._failed - 1) % len(FAILURES)]()
+        return None
 
     def refusal(self, t: datetime) -> int | None:
         """The status a call at `t` is refused with, or None."""
@@ -559,9 +624,10 @@ class Net:
 class FakeSite:
     """The JRA site of race date DAY as the scheduler sees it, at one rate: each call is recorded
     at the fake clock's time, then the clock moves by its requests / the rate. A tier-1 capture
-    costs navigation + per_race x races, a tier-2 one its own, a results poll 2; a race's result is
-    published 10 minutes after its post. After a block its breaker is open: every later call to it
-    is refused (CircuitOpen) without being sent."""
+    costs navigation + per_race x races, a tier-2 one its own, a card capture logger.yaml's
+    `cards.requests` (#801), a results poll 2; a race's result is published 10 minutes after its
+    post. Each capture's rows are one pool-total row per pool of each race. After a block its
+    breaker is open: every later call to it is refused (CircuitOpen) without being sent."""
 
     source = "jra"
     host = HOST
@@ -572,6 +638,9 @@ class FakeSite:
         self.nav, self.per_race = cfg["requests"]["navigation"], cfg["requests"]["per_race"]
         tier2 = cfg.get("tier2") or {"requests": {"navigation": 2, "per_race": 3}}
         self.t2_nav, self.t2_per = tier2["requests"]["navigation"], tier2["requests"]["per_race"]
+        self.t2_pools = list(tier2.get("pools") or TIER2)
+        cards = (cfg.get("cards") or {}).get("requests") or {"navigation": 2, "per_race": 1}
+        self.c_nav, self.c_per = cards["navigation"], cards["per_race"]
 
     @property
     def requests_per_second(self) -> float:  # read-only: a new rate is a new site (Fetcher)
@@ -591,10 +660,22 @@ class FakeSite:
             raise CircuitOpen(f"HTTP {status}", http_status=status, host=HOST)
         if venue is not None and venue not in net.meetings:
             net.defects.append(f"{kind} for {venue}, which has no meeting on {DAY}")
-        call = Call(t, kind, venue, races, requests, self._rps)
+        exc = net.failure(kind)
+        call = Call(t, kind, venue, races, requests, self._rps,
+                    error=None if exc is None else type(exc).__name__)  # fmt: skip
         net.calls.append(call)
         net.clock.advance(requests / self._rps)
+        if exc is not None:  # sent in full, then failing (the worst case for the round's time)
+            raise exc
         return call
+
+    def _rows(self, venue: str, races, pools, t: datetime) -> list[dict]:
+        return [
+            {"race_id": f"jra:{DAY.isoformat()}:{venue}:{n:02d}", "pool": pool,
+             "combination": "__pool__", "snapshot_utc": t}
+            for n in races
+            for pool in pools
+        ]  # fmt: skip
 
     def sales_open(self) -> bool:
         self._call("sales_open", None, None, 1)
@@ -621,25 +702,26 @@ class FakeSite:
         wanted = self._asked(venue, races, "capture")
         spent = self.nav + self.per_race * len(wanted)
         call = self._call("capture", venue, tuple(wanted), spent)
-        rows = [
-            {"race_id": f"jra:{DAY.isoformat()}:{venue}:{n:02d}", "pool": pool,
-             "snapshot_utc": call.t}
-            for n in wanted
-            for pool in self.net.cfg["pools"]
-        ]  # fmt: skip
-        return MeetingCapture(rows, call.t, spent)
+        return MeetingCapture(self._rows(venue, wanted, self.net.cfg["pools"], call.t), call.t,
+                              spent)  # fmt: skip
 
     def capture_tier2(self, venue: str, races) -> MeetingCapture:
         wanted = self._asked(venue, races, "tier-2 capture")
         spent = self.t2_nav + self.t2_per * len(wanted)
         call = self._call("tier2", venue, tuple(wanted), spent)
-        rows = [
-            {"race_id": f"jra:{DAY.isoformat()}:{venue}:{n:02d}", "pool": pool,
-             "snapshot_utc": call.t}
-            for n in wanted
-            for pool in TIER2
-        ]  # fmt: skip
-        return MeetingCapture(rows, call.t, spent)
+        return MeetingCapture(self._rows(venue, wanted, self.t2_pools, call.t), call.t, spent)
+
+    def capture_cards(self, venue: str, races) -> CardCapture:
+        wanted = self._asked(venue, races, "card capture")
+        spent = self.c_nav + self.c_per * len(wanted)
+        call = self._call("cards", venue, tuple(wanted), spent)
+        at = {"fetched_utc": call.t, "snapshot_utc": call.t}
+        return CardCapture(
+            races=[{"race_id": f"jra:{DAY.isoformat()}:{venue}:{n:02d}", **at} for n in wanted],
+            runners=[],
+            snapshot_utc=call.t,
+            requests=spent,
+        )
 
     def published_results(self, venue: str) -> set[int]:
         call = self._call("results", venue, None, 2)
@@ -650,6 +732,7 @@ class FakeSite:
 class FakeStore:
     def __init__(self):
         self.writes: list[tuple[str, MeetingCapture]] = []
+        self.cards: list[tuple[str, CardCapture]] = []
 
     def write(self, venue: str, capture: MeetingCapture) -> int:
         self.writes.append((venue, capture))
@@ -661,6 +744,10 @@ class FakeStore:
     def write_published(self, venue, races, seen_utc, unpublished_utc=None) -> None:
         pass
 
+    def write_cards(self, venue: str, capture: CardCapture) -> int:
+        self.cards.append((venue, capture))
+        return len(capture.races) + len(capture.runners)
+
 
 @dataclass
 class Run:
@@ -669,20 +756,39 @@ class Run:
     summary: object
     cfg: dict
     marker: Path
+    _pool_times: dict | None = field(default=None, repr=False, compare=False)
 
     @property
     def meetings(self) -> dict[str, dict[int, datetime]]:
         return self.net.meetings
 
+    def pool_times(self) -> dict[tuple[str, int, str], list[datetime]]:
+        """(venue, race, pool) -> the instants of the rows the store wrote, sorted (#801)."""
+        if self._pool_times is None:
+            out: dict[tuple[str, int, str], set[datetime]] = {}
+            for venue, capture in self.store.writes:
+                for row in capture.rows:
+                    n = int(row["race_id"].rsplit(":", 1)[1])
+                    out.setdefault((venue, n, row["pool"]), set()).add(row["snapshot_utc"])
+            self._pool_times = {key: sorted(times) for key, times in out.items()}
+        return self._pool_times
+
 
 def simulate(
-    meetings, cfg: dict, marker: Path, blocks=(), start: datetime | None = None, die_after=None
+    meetings,
+    cfg: dict,
+    marker: Path,
+    blocks=(),
+    start: datetime | None = None,
+    die_after=None,
+    fail: str | None = None,
 ) -> Run:
     """A race day from `start` (07:00, the first window, by default: no day-before probe) to its
     end, on a site at jra.yaml's rate, with `resume` making a site at any rate. With `die_after`
-    n the run ends (Died) at its first sleep once n blocks have been answered; summary None."""
+    n the run ends (Died) at its first sleep once n blocks have been answered; summary None.
+    `fail`: Net's (#801)."""
     clock = Clock(start or jst(7, 0), die_after=die_after)
-    net = Net(clock, meetings, cfg, blocks=list(blocks))
+    net = Net(clock, meetings, cfg, blocks=list(blocks), fail=fail)
     clock.net = net
     store = FakeStore()
     site = FakeSite(net, jra_rate())
@@ -697,22 +803,38 @@ def simulate(
     return Run(net, store, summary, cfg, marker)
 
 
+# One simulation per key, shared by this module and those that import it (#801: the card and
+# capture-priority tests read the same days), within one process.
+_SIM_CACHE: dict[tuple, Run] = {}
+STARTS = {None: None, "evening-before": jst(17, 0, day=EVE)}  # the day-before probe's start
+
+
 class Sims:
-    """One simulation per (venues, card, rate, hot_races changes), shared by the tests."""
+    """One simulation per (venues, card, rate, hot_races and cards changes, failing calls, start),
+    shared by the tests; `keep=False` runs one without keeping it (a one-off: memory)."""
 
     def __init__(self, root: Path):
-        self.root, self.cache = root, {}
+        self.root = root
 
-    def run(self, venues: int, card_name: str, rate: float | None = None, hot=None) -> Run:
-        key = (venues, card_name, rate, tuple(sorted((hot or {}).items())))
-        if key not in self.cache:
-            cfg = jra_schedule()
-            if rate is not None:
-                cfg = with_rate(cfg, venues, rate)
-            cfg["hot_races"].update(hot or {})
-            marker = self.root / f"jra-block-{len(self.cache)}.txt"
-            self.cache[key] = simulate(card(venues, *CARDS[card_name]), cfg, marker)
-        return self.cache[key]
+    def run(self, venues: int, card_name: str, rate: float | None = None, hot=None, *,
+            cards=None, fail: str | None = None, start: str | None = None,
+            keep: bool = True) -> Run:  # fmt: skip
+        key = (venues, card_name, rate, tuple(sorted((hot or {}).items())),
+               tuple(sorted((cards or {}).items())), fail, start)  # fmt: skip
+        if key in _SIM_CACHE:
+            return _SIM_CACHE[key]
+        cfg = jra_schedule()
+        if rate is not None:
+            cfg = with_rate(cfg, venues, rate)
+        cfg["hot_races"].update(hot or {})
+        if cards:
+            cfg["cards"] = {**cfg.get("cards", {}), **cards}
+        marker = self.root / f"jra-block-{len(_SIM_CACHE)}-{int(keep)}.txt"
+        run = simulate(card(venues, *CARDS[card_name]), cfg, marker, start=STARTS[start],
+                       fail=fail)  # fmt: skip
+        if keep:
+            _SIM_CACHE[key] = run
+        return run
 
 
 @pytest.fixture(scope="module")
@@ -865,6 +987,7 @@ def grid_below(rate: float, base: float) -> list[float]:
 
 
 def test_the_day_s_rate_is_the_lowest_on_the_grid_that_holds_both_bounds(sims):
+    # #801: "holds" is the whole schedule now: tier 1's bounds, every pool's and the cards'.
     shipped, base = jra_schedule(), jra_rate()
     r3 = day_rate(shipped, 3, base)
     assert base < r3 < MAX_RATE, f"three venues at {r3} requests a second: above {base}, under 2"
@@ -875,12 +998,12 @@ def test_the_day_s_rate_is_the_lowest_on_the_grid_that_holds_both_bounds(sims):
         for lower in grid_below(rate, base):
             held = []
             for card_name in CARD_NAMES:
-                run = sims.run(venues, card_name, lower)
+                run = sims.run(venues, card_name, lower, keep=False)
                 # the day ran at the rate venue_rates gave it, not at a constant
                 assert rate_misses(run, lower) == [], rate_misses(run, lower)[:4]
-                held.append(not any(misses(run).values()))
+                held.append(not any(all_misses(run).values()))
             assert not all(held), (
-                f"{venues} venues at {lower} req/s hold both bounds on every card: logger.yaml's "
+                f"{venues} venues at {lower} req/s hold the schedule on every card: logger.yaml's "
                 f"{rate} is not the lowest rate on the {STEP} grid"
             )
 
@@ -893,6 +1016,198 @@ def test_the_floor_and_the_hot_grain_come_from_the_schedule(sims):
     assert rate_misses(run, 2.0) == [], rate_misses(run, 2.0)[:4]
     found = {name: v for name, v in misses(run).items() if v}
     assert not found, f"hot_races {hot}: " + describe(found, run)
+
+
+# ---------------------------------------------------------------- #801: every pool, the cards
+
+
+def pools_of(cfg: dict) -> list[str]:
+    """Every pool the schedule logs: tier 1's, then tier 2's."""
+    return [*cfg["pools"], *((cfg.get("tier2") or {}).get("pools") or [])]
+
+
+def day_rate_of(run: Run) -> float:
+    return day_rate(run.cfg, len(run.meetings), jra_rate())
+
+
+def owner_rate(cfg: dict, venues: int) -> float:
+    """The day's rate as logger.yaml ships it, checked against the owner's: three venues at most
+    OWNER_THREE_VENUE_RPS (#387), two at most the three-venue rate. #801's outline 3: if no rate
+    at or below it holds the schedule, the owner is asked; a test never raises it."""
+    base = jra_rate()
+    r3, rate = day_rate(cfg, 3, base), day_rate(cfg, venues, base)
+    assert base < r3 <= OWNER_THREE_VENUE_RPS + EPS, (
+        f"three venues at {r3} req/s: the owner's rate is {OWNER_THREE_VENUE_RPS} (#387); a "
+        "higher one is the owner's answer on #801"
+    )
+    assert base - EPS <= rate <= r3 + EPS, f"{venues} venues at {rate} req/s, three at {r3}"
+    return rate
+
+
+def race_floor_spans(run: Run, post: datetime) -> list[tuple[datetime, datetime, float]]:
+    """(start, end, bound) of the spans a race's floor holds over (#801): from 07:00 to 09:30 and
+    from 09:30 to its T-15, each from its window's start; after a day-before open, from the open
+    to 09:30 in one. The bound is floor_s, or the span's round interval when that is coarser (no
+    capture comes between two rounds: a 240 s floor in 300 s rounds is every round)."""
+    windows = sorted((jst(*(int(x) for x in w["from"].split(":"))), float(w["every_s"]))
+                     for w in run.cfg["windows"])  # fmt: skip
+    (w1, e1), (w2, e2) = windows
+    floor_s = floor_grain(run.cfg)
+    opened = run.summary.sales_open_utc
+    if opened is not None:
+        night = float(run.cfg["day_before"]["every_s"])
+        return [(opened, w2, max(floor_s, night, e1))]
+    return [(w1, w2, max(floor_s, e1)),
+            (w2, post - timedelta(minutes=FLOOR_END_MIN), max(floor_s, e2))]  # fmt: skip
+
+
+def pool_hot_misses(run: Run) -> list[str]:
+    """(race, pool) with a gap over every_s + 1/rate from post - within_min to post (#801)."""
+    times, within = run.pool_times(), run.cfg["hot_races"]["within_min"]
+    bound = hot_grain(run.cfg) + 1.0 / day_rate_of(run)
+    out = []
+    for venue, races in run.meetings.items():
+        for n, post in races.items():
+            for pool in pools_of(run.cfg):
+                lo = post - timedelta(minutes=within)
+                gap, at = longest_gap(times.get((venue, n, pool), []), lo, post)
+                if gap > bound + EPS:
+                    out.append(f"{venue} {n} {pool} (post {hhmm(post)}): {gap:.1f} s from "
+                               f"{hhmm(at)}")  # fmt: skip
+    return out
+
+
+def pool_floor_misses(run: Run) -> list[str]:
+    """(race, pool) with a gap over its bound in one of its floor spans (#801)."""
+    times, out = run.pool_times(), []
+    for venue, races in run.meetings.items():
+        for n, post in races.items():
+            for pool in pools_of(run.cfg):
+                got = times.get((venue, n, pool), [])
+                for lo, hi, bound in race_floor_spans(run, post):
+                    if hi <= lo:
+                        continue
+                    gap, at = longest_gap(got, lo, hi)
+                    if gap > bound + EPS:
+                        out.append(f"{venue} {n} {pool} (post {hhmm(post)}): {gap:.1f} s from "
+                                   f"{hhmm(at)}")  # fmt: skip
+    return out
+
+
+def card_stretch(post: datetime, t: datetime, grid) -> int | None:
+    """The card grid value whose stretch [post - g, post - next smaller g) holds `t` (#426)."""
+    values = sorted(set(grid), reverse=True)
+    for i, g in enumerate(values):
+        nxt = values[i + 1] if i + 1 < len(values) else 0
+        if post - timedelta(minutes=g) <= t < post - timedelta(minutes=nxt):
+            return g
+    return None
+
+
+def card_misses(run: Run) -> list[str]:
+    """(race, card grid value) without exactly one successful card capture in its stretch that
+    starts within cards.within_s after the point (#801)."""
+    cards = run.cfg["cards"]
+    grid, within = cards["grid_min"], float(cards.get("within_s", CARD_WITHIN_S))
+    calls = [c for c in run.net.calls if c.kind == "cards" and c.ok]
+    out = []
+    for venue, races in run.meetings.items():
+        mine = [c for c in calls if c.venue == venue]
+        for n, post in races.items():
+            for g in grid:
+                due = post - timedelta(minutes=g)
+                got = [c.t for c in mine if n in c.races and card_stretch(post, c.t, grid) == g]
+                if len(got) != 1 or not due <= got[0] <= due + timedelta(seconds=within) + EPS_T:
+                    out.append(f"{venue} {n} T-{g} (due {hhmm(due)}): {[hhmm(t) for t in got]}")
+    return out
+
+
+EPS_T = timedelta(microseconds=1)
+
+
+def every_pool_misses(run: Run) -> dict[str, list[str]]:
+    rate = day_rate_of(run)
+    within = float(run.cfg["cards"].get("within_s", CARD_WITHIN_S))
+    return {
+        f"a pool's gap over every_s {hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post":
+            pool_hot_misses(run),
+        f"a pool's gap over floor_s {floor_grain(run.cfg):g} s in a floor span":
+            pool_floor_misses(run),
+        f"a card grid point not captured once within {within:g} s": card_misses(run),
+    }  # fmt: skip
+
+
+def all_misses(run: Run) -> dict[str, list[str]]:
+    """The whole schedule's misses: #387's tier-1 bounds, then #801's."""
+    return {**misses(run), **every_pool_misses(run)}
+
+
+def tier2_inside_t20(run: Run, venue: str, race: int, post: datetime) -> list[datetime]:
+    within = timedelta(minutes=run.cfg["hot_races"]["within_min"])
+    pools = (run.cfg.get("tier2") or {}).get("pools") or TIER2
+    times = run.pool_times()
+    return sorted({t for p in pools for t in times.get((venue, race, p), [])
+                   if post - within <= t <= post})  # fmt: skip
+
+
+@pytest.mark.parametrize("card_name", CARD_NAMES)
+def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_three_venues(sims, card_name):
+    run = sims.run(3, card_name)
+    rate = owner_rate(run.cfg, 3)
+    assert_day_ended(run)
+    assert rate_misses(run, rate) == [], rate_misses(run, rate)[:4]
+    assert set(pools_of(run.cfg)) == set(TIER1) | set(TIER2), pools_of(run.cfg)
+    missed = pool_hot_misses(run)
+    assert not missed, (
+        f"three venues at {rate} req/s: {len(missed)} (race, pool) with a gap over "
+        f"{hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post: {missed[:6]}"
+    )
+
+
+@pytest.mark.parametrize("card_name", CARD_NAMES)
+def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_two_venues(sims, card_name):
+    run = sims.run(2, card_name)
+    rate = owner_rate(run.cfg, 2)
+    assert_day_ended(run)
+    assert rate_misses(run, rate) == [], rate_misses(run, rate)[:4]
+    missed = pool_hot_misses(run)
+    assert not missed, (
+        f"two venues at {rate} req/s: {len(missed)} (race, pool) with a gap over "
+        f"{hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post: {missed[:6]}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("venues", "card_name", "start"),
+    [(2, "358", None), (2, "358-later", None), (3, "358", None), (3, "358-later", None),
+     (3, "358", "evening-before")],
+    ids=["2-venues-358", "2-venues-358-later", "3-venues-358", "3-venues-358-later",
+         "3-venues-358-from-the-evening-before"],
+)  # fmt: skip
+def test_every_pool_of_every_race_is_captured_every_300_s_outside_the_hot_window(
+    sims, venues, card_name, start
+):
+    run = sims.run(venues, card_name, start=start)
+    rate = owner_rate(run.cfg, venues)
+    assert_day_ended(run)
+    if start is not None:
+        assert run.summary.sales_open_utc is not None, "the evening-before run never opened"
+    missed = pool_floor_misses(run)
+    assert not missed, (
+        f"{venues} venues at {rate} req/s: {len(missed)} (race, pool) with a gap over floor_s "
+        f"{floor_grain(run.cfg):g} s in a floor span: {missed[:6]}"
+    )
+
+
+def test_every_pool_s_grain_and_the_card_window_come_from_the_schedule(sims):
+    # Two venues at 2.5 req/s (the rate is not under test here: budget to spare), with a 50 s hot
+    # grain, a 240 s floor and the cards within 40 s: a constant 60, 300 or 60 misses.
+    hot, cards = {"every_s": 50, "floor_s": 240}, {"within_s": 40}
+    run = sims.run(2, "358", 2.5, hot=hot, cards=cards)
+    assert_day_ended(run)
+    assert rate_misses(run, 2.5) == [], rate_misses(run, 2.5)[:4]
+    found = {name: v for name, v in all_misses(run).items() if v}
+    assert not found, f"hot_races {hot}, cards {cards}: " + describe(found, run)
 
 
 # ---------------------------------------------------------------- a block does not end the day
