@@ -1,8 +1,12 @@
-"""CI parallelism (ticket #600): the verify job stays well under its timeout.
+"""CI parallelism (tickets #600, #860): the verify job stays well under its timeout.
 
 The suite runs in parallel with pytest-xdist from scripts/verify.sh, the dependency is declared and
 locked, and the verify job's timeout is at most 30 minutes (#600 set 20; the owner raised it to 30
-in #697 while many PRs are in flight). These tests read the config files; they never run the suite.
+in #697 while many PRs are in flight). #860 measured the schedule on the 4-vCPU runner: `-n 4
+--dist load` with OMP/OpenBLAS/MKL threads at 1 ran in about 612 s against 1348 s unlimited, since
+4 workers each starting 4 OpenBLAS threads oversubscribe 4 vCPUs. The worker count stays a literal
+because GNU `nproc` prints 1 once OMP_NUM_THREADS=1 is set. These tests read the config files; they
+never run the suite.
 """
 
 import re
@@ -18,6 +22,8 @@ except ModuleNotFoundError:  # Python 3.10
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_TIMEOUT_MINUTES = 30
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 
 
 def _pytest_commands() -> list[list[str]]:
@@ -43,6 +49,80 @@ def _worker_count(tokens: list[str]) -> str | None:
         if re.fullmatch(r"-n.+", token):
             return token[2:]
     return None
+
+
+def _dist_mode(tokens: list[str]) -> str | None:
+    """The value given to --dist in `tokens`, or None when absent."""
+    for i, token in enumerate(tokens):
+        if token == "--dist":
+            return tokens[i + 1] if i + 1 < len(tokens) else ""
+        if token.startswith("--dist="):
+            return token.split("=", 1)[1]
+    return None
+
+
+def _simple_commands(line: str) -> list[list[str]]:
+    """The simple commands of one shell line, split at ; && || | and with comments dropped."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    commands: list[list[str]] = [[]]
+    for token in lexer:
+        if token and set(token) <= set(";&|"):
+            commands.append([])
+        else:
+            commands[-1].append(token)
+    return [c for c in commands if c]
+
+
+def _pytest_environments(script: str) -> list[tuple[str, dict[str, str]]]:
+    """For each pytest command in `script`: the command and the variables its process gets.
+
+    Walks the script top to bottom, so a variable exported only after the pytest line does not
+    count. `export NAME=value`, `NAME=value` then `export NAME`, `unset NAME`, inline prefixes
+    (`NAME=value uv run pytest`) and `env NAME=value ...` are understood; a bare assignment that is
+    never exported does not reach the child.
+    """
+    shell: dict[str, str] = {}
+    exported: dict[str, str] = {}
+    found = []
+    for line in script.splitlines():
+        for tokens in _simple_commands(line):
+            if tokens[0] == "export":
+                for arg in tokens[1:]:
+                    match = _ASSIGNMENT.fullmatch(arg)
+                    if match:
+                        shell[match[1]] = exported[match[1]] = match[2]
+                    elif arg in shell:
+                        exported[arg] = shell[arg]
+                continue
+            if tokens[0] == "unset":
+                for arg in tokens[1:]:
+                    shell.pop(arg, None)
+                    exported.pop(arg, None)
+                continue
+            prefix: dict[str, str] = {}
+            rest = tokens
+            while rest and (match := _ASSIGNMENT.fullmatch(rest[0])):
+                prefix[match[1]] = match[2]
+                rest = rest[1:]
+            if not rest:
+                for name, value in prefix.items():
+                    shell[name] = value
+                    if name in exported:
+                        exported[name] = value
+                continue
+            if "pytest" not in rest:
+                continue
+            env = {**exported, **prefix}
+            if "env" in rest:
+                for arg in rest[rest.index("env") + 1 :]:
+                    match = _ASSIGNMENT.fullmatch(arg)
+                    if not match:
+                        break
+                    env[match[1]] = match[2]
+            found.append((" ".join(tokens), env))
+    return found
 
 
 def _name(requirement: str) -> str:
@@ -98,6 +178,35 @@ def test_uv_lock_has_a_pytest_xdist_package_entry():
     assert "pytest-xdist" in locked_dev, (
         f"uv.lock's dev group for the project does not list pytest-xdist: {locked_dev}"
     )
+
+
+def test_verify_sh_runs_pytest_on_exactly_four_workers_with_load_distribution():
+    commands = _pytest_commands()
+    assert commands, "scripts/verify.sh has no line that runs pytest"
+    for tokens in commands:
+        line = " ".join(tokens)
+        workers = _worker_count(tokens)
+        assert workers == "4", (
+            "#860 measured -n 4 on the 4-vCPU runner; the worker count must be the literal 4"
+            " (not auto, logical or $(nproc), which prints 1 under OMP_NUM_THREADS=1),"
+            f" got {workers!r} in {line!r}"
+        )
+        dist = _dist_mode(tokens)
+        assert dist == "load", (
+            "#860 chose --dist load; it must be explicit on the pytest line, got"
+            f" {'no --dist' if dist is None else repr(dist)} in {line!r}"
+        )
+
+
+def test_verify_sh_limits_blas_and_openmp_threads_to_one_for_pytest():
+    found = _pytest_environments((ROOT / "scripts" / "verify.sh").read_text())
+    assert found, "scripts/verify.sh has no line that runs pytest"
+    for line, env in found:
+        for name in THREAD_VARS:
+            assert env.get(name) == "1", (
+                f"{name} must be 1 for the pytest run (exported before it or set inline), got"
+                f" {'unset' if name not in env else repr(env[name])} for {line!r}"
+            )
 
 
 # Ticket #865: full-suite runs on main and nightly, the `slow` marker, the shadow selection report.
