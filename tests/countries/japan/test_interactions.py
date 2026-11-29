@@ -907,7 +907,8 @@ TRAINER_SD_TOL = 0.15  # the trainer entity, which the horses' stable confounds:
 SD_ABS_TOL = 0.005  # an sd this small moves nothing: the planted effects are 0.2 to 0.3
 
 
-def test_two_local_horse_terms_match_the_dense_fit(monkeypatch):
+@pytest.mark.parametrize("seed", HA_SEEDS, ids=lambda seed: f"seed={seed}")
+def test_two_local_horse_terms_match_the_dense_fit(monkeypatch, seed):
     """The horse_aptitude member's shape (studies.interactions.MEMBERS): jockey and trainer as
     dense base entities, the structured distance/surface block and the low-rank horse x track
     block both on the horse. 60 horses in 1,000 races, each keeping its home trainer in 90% of
@@ -928,50 +929,49 @@ def test_two_local_horse_terms_match_the_dense_fit(monkeypatch):
     that couples the levels of the two terms per horse, which is the exact one up to that
     approximation); it is within 15%. The two fits' utilities agree within 0.05 (measured
     0.014 to 0.022)."""
-    for seed in HA_SEEDS:
-        frame = horse_aptitude_frame(seed)
-        home = frame["horse_id"].str[2:].astype(int) % 6
-        assert (frame["trainer_id"].str[2:].astype(int) == home).mean() > 0.85
-        dense = fit_with_blocks(frame, AbilityModel(**HA_BASE), [APT, HV])
-        assert not dense._model.has_local
+    frame = horse_aptitude_frame(seed)
+    home = frame["horse_id"].str[2:].astype(int) % 6
+    assert (frame["trainer_id"].str[2:].astype(int) == home).mean() > 0.85
+    dense = fit_with_blocks(frame, AbilityModel(**HA_BASE), [APT, HV])
+    assert not dense._model.has_local
 
-        record = []
-        original = interactions._Model._posterior
+    record = []
+    original = interactions._Model._posterior
 
-        def recording(self, z, *, trace, original=original, record=record):
-            out = original(self, z, trace=trace)
-            record.append(trace)
-            return out
+    def recording(self, z, *, trace, original=original, record=record):
+        out = original(self, z, trace=trace)
+        record.append(trace)
+        return out
 
-        with monkeypatch.context() as patch:
-            patch.setattr(interactions, "DENSE_MAX", HA_FORCED_DENSE_MAX)
-            patch.setattr(interactions._Model, "_posterior", recording)
-            local = fit_with_blocks(frame, AbilityModel(**HA_BASE), [APT, HV])  # no RuntimeError
-        is_local = {t.label: t.local for t in local._model.terms}
-        assert is_local == {
-            "entity:jockey_id": False,
-            HA_TRAINER: False,
-            APT.name: True,
-            HV.name: True,
-        }, (seed, is_local)
-        assert 2 <= sum(record) <= EB_MAX, (seed, sum(record))
+    with monkeypatch.context() as patch:
+        patch.setattr(interactions, "DENSE_MAX", HA_FORCED_DENSE_MAX)
+        patch.setattr(interactions._Model, "_posterior", recording)
+        local = fit_with_blocks(frame, AbilityModel(**HA_BASE), [APT, HV])  # no RuntimeError
+    is_local = {t.label: t.local for t in local._model.terms}
+    assert is_local == {
+        "entity:jockey_id": False,
+        HA_TRAINER: False,
+        APT.name: True,
+        HV.name: True,
+    }, (seed, is_local)
+    assert 2 <= sum(record) <= EB_MAX, (seed, sum(record))
 
-        assert set(dense.prior_sd_) == set(local.prior_sd_)
-        for name, sd_dense in dense.prior_sd_.items():
-            sd_local = local.prior_sd_[name]
-            assert math.isfinite(sd_local) and sd_local >= FLOOR_SD * (1 - 1e-9), (seed, name)
-            if name == HA_TRAINER:
-                assert abs(sd_local - sd_dense) < TRAINER_SD_TOL * sd_dense, (
-                    seed,
-                    sd_local,
-                    sd_dense,
-                )
-            else:
-                tol = max(SD_TOL * sd_dense, SD_ABS_TOL)
-                assert abs(sd_local - sd_dense) < tol, (seed, name, sd_local, sd_dense)
-        u_dense = predict_on(dense, frame)["u"].to_numpy(dtype=float)
-        u_local = predict_on(local, frame)["u"].to_numpy(dtype=float)
-        assert np.abs(u_local - u_dense).max() < 0.05, seed
+    assert set(dense.prior_sd_) == set(local.prior_sd_)
+    for name, sd_dense in dense.prior_sd_.items():
+        sd_local = local.prior_sd_[name]
+        assert math.isfinite(sd_local) and sd_local >= FLOOR_SD * (1 - 1e-9), (seed, name)
+        if name == HA_TRAINER:
+            assert abs(sd_local - sd_dense) < TRAINER_SD_TOL * sd_dense, (
+                seed,
+                sd_local,
+                sd_dense,
+            )
+        else:
+            tol = max(SD_TOL * sd_dense, SD_ABS_TOL)
+            assert abs(sd_local - sd_dense) < tol, (seed, name, sd_local, sd_dense)
+    u_dense = predict_on(dense, frame)["u"].to_numpy(dtype=float)
+    u_local = predict_on(local, frame)["u"].to_numpy(dtype=float)
+    assert np.abs(u_local - u_dense).max() < 0.05, seed
 
 
 # ---------------------------------------------------------------------------------------------
