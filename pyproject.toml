@@ -52,4 +52,5 @@ pythonpath = ["src"]
 addopts = "-ra --strict-markers"
 markers = [
     "local: needs real scraped pages under $HORSETRACK_DATA_DIR/fixtures; skipped when absent",
+    "slow: a measured expensive test, with an owner, a reason and a cost budget (docs/specs/ci-test-selection.md); for scheduling and reporting only, never deselected in the required check",
 ]
