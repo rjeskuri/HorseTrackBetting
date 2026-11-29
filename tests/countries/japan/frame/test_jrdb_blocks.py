@@ -563,7 +563,7 @@ def test_kyi_cyb_joa_open_at_race_day_midnight_jst(
         supplied = [
             (s, r) for s, r in zip(spine, rows, strict=True) if r[f"has_jrdb_{family}"] == 1
         ]
-        assert len({s["race_date"] for s, _ in supplied}) == 2, f"{name}: two race days"
+        assert len({s["race_date"] for s, _ in supplied}) == 3, f"{name}: three race days"
         for s, r in supplied:
             assert r[avail] == midnight_jst(s["race_date"]), (name, s["race_id"], s["horse_no"])
     # by hand: 2010-01-05 00:00 JST is 2010-01-04T15:00Z
