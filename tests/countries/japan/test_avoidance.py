@@ -895,6 +895,9 @@ POST_CASES = {
     # no capture carries a post until 06:04: no post is known at any cutoff
     rid("2026-06-07", "TOK", 4): (None,) * 5 + (P1,),
 }
+# race -> the post on the race card, published before race day (`board_view`'s `card_post_time`,
+# the study's `board.snapshot.card_post_times`): every case's card gives the post first scheduled
+CARD_POSTS = dict.fromkeys(POST_CASES, P0)
 PENDING = "pending"
 
 
@@ -908,10 +911,11 @@ def capture_odds(race_id: str, i: int) -> float:
     return 2.0 + int(race_id.split(":")[3]) + 0.25 * i
 
 
-def post_case_table() -> pa.Table:
-    """One logged day: every case's captures, each capture carrying its own post_utc."""
+def post_case_table(cases: dict | None = None) -> pa.Table:
+    """One logged day: every case's captures (`cases`, POST_CASES by default), each capture
+    carrying the post_utc its case gives it."""
     rows = []
-    for race, posts in POST_CASES.items():
+    for race, posts in (POST_CASES if cases is None else cases).items():
         for i, post in enumerate(posts):
             snap = snapshot_of(i)
             for horse, odds in (("1", capture_odds(race, i)), ("2", 9.0 + i)):
@@ -947,16 +951,22 @@ def board_at(race_id: str, cut: datetime) -> float:
 
 
 def allowed_boards(race_id: str, minutes: int) -> set:
-    """What the board at T-`minutes` may be, from first principles: for each post P that a capture
-    taken (and fetched) at or before P - minutes carries, the board at that cutoff. When the
-    race's latest post is not known by its own cutoff, or no post is known in time, the race may
-    be pending (or labelled look-ahead). Never the board at a cutoff set by a post first carried
-    after that cutoff."""
+    """What the board at T-`minutes` may be, from first principles: for each post P known by
+    P - minutes, the board at that cutoff. P is known when it is the race card's post (published
+    before race day), or when the race's captures carry a history of posts (more than one
+    distinct post_utc) and a capture taken (and fetched) at or before P - minutes carries P. When
+    the race's latest post is not known by its own cutoff, or no post is known in time, the race
+    may be pending (or labelled look-ahead). Never the board at a cutoff set by a post first
+    carried after that cutoff."""
     posts = POST_CASES[race_id]
+    history = len({p for p in posts if p is not None}) > 1
 
     def known(post: datetime) -> bool:
+        if post == CARD_POSTS.get(race_id):
+            return True
         cut = post - timedelta(minutes=minutes)
-        return any(p == post and snapshot_of(i) + FETCH_LAG <= cut for i, p in enumerate(posts))
+        seen = any(p == post and snapshot_of(i) + FETCH_LAG <= cut for i, p in enumerate(posts))
+        return history and seen
 
     carried = [p for p in posts if p is not None]
     out = {board_at(race_id, p - timedelta(minutes=minutes)) for p in carried if known(p)}
@@ -971,11 +981,14 @@ def test_a_post_revised_after_the_cutoff_does_not_set_that_cutoff(tmp_path):
     (moved 06:00 -> 06:05, first seen at 06:04) cannot set the 06:03 cutoff: the race is cut at
     the post known by then, or is pending (no priced board) or labelled look-ahead. A race whose
     only post-carrying capture comes after every cutoff is pending or look-ahead. A post known in
-    time, moved or not, still gives a scored board."""
+    time, moved or not, still gives a scored board. Here the captures carry a per-capture history
+    of posts and the race card gives the post first scheduled."""
     path = tmp_path / "2026-06-07.parquet"
     pq.write_table(post_case_table(), path)
     files = {race: path for race in POST_CASES}
     rules = load_availability("japan")
+    # the never-moved race is scored: its post is the card's
+    assert all(PENDING not in allowed_boards(rid("2026-06-07", "TOK", 1), m) for m in CUTOFF_MIN)
 
     want = {(race, m): allowed_boards(race, m) for race in POST_CASES for m in CUTOFF_MIN}
     # the fixture's spread: cases that must be scored and cases that may be pending
@@ -988,16 +1001,81 @@ def test_a_post_revised_after_the_cutoff_does_not_set_that_cutoff(tmp_path):
 
     got = {}
     for m in CUTOFF_MIN:
-        view_of = board_view(files, rules, m)
+        view_of = board_view(files, rules, m, card_post_time=CARD_POSTS.get)
         for race in POST_CASES:
-            view = view_of(race)
-            assert view.race_id == race
-            if "look-ahead" in view.selection:
-                got[(race, m)] = PENDING
-                continue
-            rows = view.board
-            one = rows.loc[rows["pool"].eq("WIN") & rows["combination"].eq("1"), "odds"]
-            one = pd.to_numeric(one, errors="coerce").dropna()
-            got[(race, m)] = PENDING if one.empty else float(one.iloc[0])
+            got[(race, m)] = horse_one(view_of(race), race)
     wrong = {key: (value, want[key]) for key, value in got.items() if value not in want[key]}
+    assert not wrong, wrong
+
+
+def horse_one(view: RaceView, race_id: str):
+    """Horse 1's WIN odds on the view's board, or PENDING for an unpriced board or a view
+    labelled look-ahead."""
+    assert view.race_id == race_id
+    if "look-ahead" in view.selection:
+        return PENDING
+    rows = view.board
+    one = rows.loc[rows["pool"].eq("WIN") & rows["combination"].eq("1"), "odds"]
+    one = pd.to_numeric(one, errors="coerce").dropna()
+    return PENDING if one.empty else float(one.iloc[0])
+
+
+# The shapes `logger.compact` writes: one post per race on every capture (the card's, or the
+# sidecar's last value), so a uniform post carries no date of its own. Each case: (the post every
+# capture carries, or None; the `post_time` fallback; the card's post, or None; the post the
+# board is cut at, or PENDING). A post is known by its cutoff only when it is the card's (or a
+# per-capture history dates it, above); a uniform or fallback post that differs from the card, or
+# with no card, is undated: the race is pending.
+UNIFORM_CASES = {
+    # moved 06:00 -> 06:05 after race day's card, compacted onto every capture: not cut at 06:03
+    rid("2026-06-07", "HSN", 5): (P1, None, P0, PENDING),
+    # the card says 06:05 and every capture carries it: scored at 06:05's cutoff
+    rid("2026-06-07", "HSN", 6): (P1, None, P1, P1),
+    # every capture carries the card's 06:00: scored at 06:00's cutoff
+    rid("2026-06-07", "HSN", 7): (P0, None, P0, P0),
+    # every capture carries a post and there is no card: pending
+    rid("2026-06-07", "HSN", 8): (P0, None, None, PENDING),
+    rid("2026-06-07", "HSN", 9): (P1, None, None, PENDING),
+    # every capture carries an earlier post than the card's: undated, pending
+    rid("2026-06-07", "HSN", 10): (P0, None, P1, PENDING),
+    # no capture carries a post; the fallback differs from the card: pending
+    rid("2026-06-07", "HSN", 11): (None, P1, P0, PENDING),
+    # no capture carries a post; the fallback is the card's: scored at that post's cutoff
+    rid("2026-06-07", "HSN", 12): (None, P0, P0, P0),
+    rid("2026-06-07", "HSN", 13): (None, P1, P1, P1),
+    # the fallback with no card: undated, pending
+    rid("2026-06-07", "HSN", 14): (None, P0, None, PENDING),
+}
+
+
+def test_a_uniform_post_counts_only_when_it_is_the_cards(tmp_path):
+    """#580 (1), the compacted shape: when every capture carries one post (as `logger.compact`
+    writes it) or the post comes from the `post_time` fallback (the sidecar, rewritten whole and
+    undated), the post is known by its cutoff only when it equals the race card's
+    (`card_post_time`, published before race day). Then the board is cut at that post - minutes;
+    otherwise the race is pending (an empty board) or labelled look-ahead. A post moved after the
+    card and compacted onto every capture never sets its own cutoff."""
+    cases = {race: (post,) * len(CAPTURE_MIN) for race, (post, *_) in UNIFORM_CASES.items()}
+    path = tmp_path / "2026-06-07.parquet"
+    pq.write_table(post_case_table(cases), path)
+    files = dict.fromkeys(UNIFORM_CASES, path)
+    rules = load_availability("japan")
+    fallback = {race: case[1] for race, case in UNIFORM_CASES.items()}
+    card = {race: case[2] for race, case in UNIFORM_CASES.items()}
+
+    want = {
+        (race, m): PENDING if cut is PENDING else board_at(race, cut - timedelta(minutes=m))
+        for race, (*_, cut) in UNIFORM_CASES.items()
+        for m in CUTOFF_MIN
+    }
+    # the fixture: the scored boards differ by post and by minutes, and both kinds of case occur
+    scored = [v for v in want.values() if v is not PENDING]
+    assert len(set(scored)) == len(scored) and PENDING in want.values()
+
+    got = {}
+    for m in CUTOFF_MIN:
+        view_of = board_view(files, rules, m, post_time=fallback.get, card_post_time=card.get)
+        for race in UNIFORM_CASES:
+            got[(race, m)] = horse_one(view_of(race), race)
+    wrong = {key: (value, want[key]) for key, value in got.items() if value != want[key]}
     assert not wrong, wrong

@@ -33,7 +33,9 @@ is no pass/fail here and nothing is adopted here.
 
 Selection: on history the final price (runners.win_odds), labelled LOOK_AHEAD; on logged days the
 board at t (odds_timeseries through `read_asof` at the post - 2 min, D2: the post_utc of the
-race's captures, else the scheduled post of `board.snapshot.post_times_for`). At t a runner priced
+race's captures, else the scheduled post of `board.snapshot.post_times_for`, counted only when
+known by its cutoff: the race card's post of `board.snapshot.card_post_times`, or one a
+per-capture history of posts dates; else the race is data pending, #580). At t a runner priced
 on the board is a runner, whatever the results say later, and one whose latest WIN or PLACE row is
 SCR has no price in any pool; a ticket holding a runner the results mark scratched is refunded
 (stake back). Cut points (tail odds, ranks, entropy quintiles) come from
@@ -383,7 +385,7 @@ def entropy_quintile(entropy: float, cut_points: tuple[float, float, float, floa
 
 TICKET = 82
 # A changed pre-registration is a new family; the earlier ones keep their records (SUPERSEDES)
-FAMILY_ID = "japan-family-l-floor-tail-favourite-v5"
+FAMILY_ID = "japan-family-l-floor-tail-favourite-v6"
 SUPERSEDES = {
     "japan-family-l-floor-tail-favourite": "the review of #82 (2026-11-27): t from the scheduled "
     "post time when the captures carry none; selection at t from the board at t alone, a runner "
@@ -407,6 +409,12 @@ SUPERSEDES = {
     "final statuses (attempted, available, unavailable, discrepant); a votes file that cannot be "
     "read is recorded and the run goes on; each paired comparison gains a walk-forward record "
     "over the test windows of config/folds.yaml's scheme",
+    "japan-family-l-floor-tail-favourite-v5": "#580 (2026-11-29, #82's round-5 re-check): the "
+    "board at t is cut at a post known by its cutoff (the race card's post, or one a per-capture "
+    "history of posts dates), a race with none pending, where v5 took the latest capture's "
+    "post_utc or the scheduled post as known; Wide pairs keyed as the ascending pair at t and at "
+    "settlement; the board's data build one identity whatever the days logged "
+    "(processed/jra/odds_timeseries@<n>-days-<digest>), and none on the final-price records",
 }
 CONFIG_NAME = "avoidance_price"
 WALK_FORWARD = "walk_forward"  # E: a walk-forward record's name suffix and fold_scheme prefix
@@ -414,10 +422,17 @@ WALK_FORWARD_FOLD = "walk_forward:test_windows"  # its pooled metrics' fold labe
 STAKE_BACK, NO_BET_RETURN = "stake_back", 1.0  # L2's no-bet race returns its stake, as L7's skip
 VALIDATION_TOLERANCE = 10  # yen per 100 staked: one 10-yen rounding step of a Place dividend
 POST_TIME = (
-    "the post_utc of the race's latest capture carrying one; when no capture carries it, the "
-    "scheduled post of board.snapshot.post_times_for(day, venue) (the <VENUE>.races.json sidecar "
-    "beside the odds log, else HKTrack's stored card); with neither, the race has no t and is data "
-    "pending"
+    "a post known by its cutoff (post - decision_time_min), #580. The candidates are the post_utc "
+    "values the race's captures carry, the one carried last first; when no capture carries one, "
+    "the scheduled post of board.snapshot.post_times_for(day, venue) (the <VENUE>.races.json "
+    "sidecar beside the odds log, else HKTrack's stored card). A candidate is known by its cutoff "
+    "when it equals the race card's post (board.snapshot.card_post_times(day, venue), HKTrack's "
+    "card stored before race day; the card carries no publication time, ledger row 'HKTrack's "
+    "stored JRA race card is written before race day'), or when the captures carry more than one "
+    "distinct post_utc and the latest capture available at that cutoff carries it. One post on "
+    "every capture (as logger.compact writes it) or the scheduled post, other than the card's or "
+    "with no card, is undated. The board is cut at the first known candidate; with none the race "
+    "has no t and is data pending"
 )
 BOOTSTRAP_SEED = 82  # reproducibility only; scoring.yaml signs no seed
 TAIL_RANKS = (9, 13)  # the request (E12): a runner ranked 9th or worse; 13th or worse a variant
@@ -718,9 +733,15 @@ def build_spec(owner: dict, bootstrap: dict, minutes: int, scheme: FoldScheme) -
             LOOK_AHEAD: "history: the final Win odds (runners.win_odds), so the choice sees the "
             "closing price",
             avoidance.BOARD_AT_T: "odds_timeseries through read_asof at the race's post time - "
-            f"{minutes} min, the latest snapshot per (pool, combination)",
+            f"{minutes} min, the latest snapshot per (pool, combination), a Wide "
+            "(QUINELLA_PLACE) pair keyed as its ascending pair ('2,4' for '4,2') before the "
+            "latest is chosen (#580)",
         },
         "post_time": POST_TIME,
+        "data_builds": "the board-at-t records carry the board's build "
+        "'processed/jra/odds_timeseries@<n>-days-<digest>' ('@none' without a logged day), one "
+        "identity whatever the days logged, so a rerun on more days refreshes the same variant; "
+        "the final-price records carry no board build (#580)",
         "decision_time_min": minutes,
         "board_fields": {
             "odds_timeseries": BOARD_COLUMNS,
@@ -735,7 +756,8 @@ def build_spec(owner: dict, bootstrap: dict, minutes: int, scheme: FoldScheme) -
             "SCR is scratched by t and has no price in any pool at t, Wide pairs included, "
             "whatever an older row of another pool says (docs/specs/board-at-t.md)",
             "settlement": "a ticket holding a runner that runners.is_scratched marks is refunded, "
-            "stake back, as JRA settles it (the store holds no refund row for a scratch)",
+            "stake back, as JRA settles it (the store holds no refund row for a scratch); a Wide "
+            "ticket and the Wide dividends are both keyed as the ascending pair (#580)",
         },
         "races": "development races with status 'run' from 2014-06-07 (D10); holdout days unread",
         "evaluation": {
@@ -1711,17 +1733,24 @@ def _csv(study: Study, key: str, columns: list[str]) -> str:
     return pd.DataFrame(study.tables.get(key, []), columns=columns).to_csv(index=False)
 
 
-POST_TIMES_BUILD = "board.snapshot.post_times_for (the <VENUE>.races.json sidecar, else the card)"
+POST_TIMES_BUILD = (
+    "board.snapshot.post_times_for (the <VENUE>.races.json sidecar, else the card) and "
+    "board.snapshot.card_post_times (the card)"
+)
 
 
 class _ScheduledPosts:
     """The scheduled post (aware UTC) of a race whose captures carry no post_utc, from
-    `board.snapshot.post_times_for` (read once per meeting), or None. A race on a holdout day is
-    a ValueError (D14): its card is not read. `timed` and `untimed` are the races asked."""
+    `board.snapshot.post_times_for` (read once per meeting), or None; `card` gives the race
+    card's post from `board.snapshot.card_post_times` (#580), which dates a post. A race on a
+    holdout day is a ValueError (D14): its card is not read. `timed` and `untimed` are the races
+    asked for a scheduled post."""
 
     def __init__(self) -> None:
         self.meetings: dict[tuple[date, str], dict[int, datetime]] = {}
         self.posts: dict[str, datetime | None] = {}
+        self.card_meetings: dict[tuple[date, str], dict[int, datetime]] = {}
+        self.cards: dict[str, datetime | None] = {}
 
     @property
     def timed(self) -> set[str]:
@@ -1732,25 +1761,39 @@ class _ScheduledPosts:
         return {race for race, post in self.posts.items() if post is None}
 
     def __call__(self, race_id: str) -> datetime | None:
+        post = self._read(race_id, self.meetings, snapshot.post_times_for)
+        self.posts[race_id] = post
+        return post
+
+    def card(self, race_id: str) -> datetime | None:
+        post = self._read(race_id, self.card_meetings, snapshot.card_post_times)
+        self.cards[race_id] = post
+        return post
+
+    @staticmethod
+    def _read(race_id: str, meetings: dict, read: Callable) -> datetime | None:
         _, day, venue, race_no = race_id.split(":")
         when = date.fromisoformat(day)
         if is_holdout_day(COUNTRY, when):
             raise ValueError(f"{race_id} is on a holdout day (D14): its post time is not read")
-        if (when, venue) not in self.meetings:
-            self.meetings[(when, venue)] = snapshot.post_times_for(when, venue)
-        post = self.meetings[(when, venue)].get(int(race_no))
-        self.posts[race_id] = post
-        return post
+        if (when, venue) not in meetings:
+            meetings[(when, venue)] = read(when, venue)
+        return meetings[(when, venue)].get(int(race_no))
 
     def build(self) -> dict[str, str]:
         """The at-t records' post-time input as one data build, '<identity>@<digest>': the
-        identity names the source, the digest is of the race -> scheduled post mapping read (None
-        for a race the schedule lacks), so a changed or backfilled post time refreshes the same
-        build. The coverage counts go in the report, not here."""
-        mapping = {
-            race: None if post is None else post.astimezone(timezone.utc).isoformat()
-            for race, post in sorted(self.posts.items())
-        }
+        identity names the sources, the digest is of the race -> scheduled post and race -> card
+        post mappings read (None for a race the schedule or card lacks), so a changed or
+        backfilled post time refreshes the same build. The coverage counts go in the report, not
+        here."""
+
+        def utc(posts: dict[str, datetime | None]) -> dict[str, str | None]:
+            return {
+                race: None if post is None else post.astimezone(timezone.utc).isoformat()
+                for race, post in sorted(posts.items())
+            }
+
+        mapping = {"scheduled": utc(self.posts), "card": utc(self.cards)}
         text = json.dumps(mapping, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
         return {f"{SOURCE}_post_times": f"{POST_TIMES_BUILD}@{digest}"}
@@ -1790,7 +1833,11 @@ def run_study(out_dir: Path | None = None) -> dict:
 
     posts = _ScheduledPosts()
     data = avoidance.read_development(
-        minutes, pools=PRICE_POOLS, race_columns=RACE_COLUMNS, post_time=posts
+        minutes,
+        pools=PRICE_POOLS,
+        race_columns=RACE_COLUMNS,
+        post_time=posts,
+        card_post_time=posts.card,
     )
     builds = avoidance.store_builds()  # the final-price records': no board (#580)
     board = avoidance.board_build(data.board_files)  # the at-t records' only

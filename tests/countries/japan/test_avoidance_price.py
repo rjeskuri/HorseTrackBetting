@@ -198,6 +198,17 @@ Fix round 5 of e487d61 (each pinned by its own test below):
   refreshed checks as further runs of the same variants: the registry's family size stays the
   frozen spec's.
 
+#580 (each pinned by its own test below):
+
+- The board at t is cut at a post known by its cutoff: the race card's post
+  (`board.snapshot.card_post_times`, written before race day; every logged meeting of the
+  fixture has one unless a scenario says otherwise), or a post dated by a per-capture history.
+  One post on every capture (as `logger.compact` writes it) or the scheduled fallback, other than
+  the card's or with no card, is undated: the race is data pending.
+- Wide keys are the ascending pair at t and at settlement. The board build's identity stays as
+  logged days are added; final-price records carry no board build.
+- These rules are a new family, v6, superseding v5; v5's records stay as recorded.
+
 How the run-level tests prove it without fixing the owner's betting rules: the same synthetic
 store is run under one change at a time and the registry records are compared. Rows not available
 at t, and the final odds, must not move any board-at-t record; the board at t must not move any
@@ -247,7 +258,7 @@ from horsetrack.core.eval import folds as folds_module
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval import reports as reports_module
 from horsetrack.core.eval.folds import FoldScheme, walk_forward
-from horsetrack.core.eval.registry import Registry
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import is_withheld
 from horsetrack.core.store import schemas
 from horsetrack.core.store.asof import load_availability
@@ -1324,6 +1335,13 @@ class Scenario:
     reversed_wide: frozenset = frozenset()
     # #580: the days whose odds_timeseries file is written (None: every logged day)
     logged_days: frozenset | None = None
+    # #580 revise: HKTrack's stored race card of every logged meeting, written before race day
+    # with the true posts (`board.snapshot.card_post_times`), unless `schedule` writes that
+    # meeting's card itself; False: no default card (N0, NC)
+    card: bool = True
+    # #580 revise: minutes added to the post_utc every timed capture carries, one post on every
+    # capture as `logger.compact` writes it: a post moved after the card (NM)
+    carried_shift: int = 0
 
 
 def keyed_wide(rows: list[dict], reverse: bool) -> list[dict]:
@@ -1442,6 +1460,14 @@ def write_store(data_dir: Path, scenario: Scenario) -> None:
                                       post + timedelta(minutes=1) + 5 * s, late, final=True,
                                       totals=shift, paying=paying, **after), "final" in flip),
         ]  # fmt: skip
+        if scenario.carried_shift:
+            carried, minute = post + timedelta(minutes=scenario.carried_shift), timedelta(minutes=1)
+            rows = [
+                r | {"post_utc": carried, "minutes_to_post": (carried - r["snapshot_utc"]) / minute}
+                if r["post_utc"] is not None
+                else r
+                for r in rows
+            ]
         by_day.setdefault(race_id.split(":")[1], []).extend(rows)
     for day, rows in by_day.items():
         if scenario.logged_days is not None and day not in scenario.logged_days:
@@ -1449,6 +1475,10 @@ def write_store(data_dir: Path, scenario: Scenario) -> None:
         table = pa.Table.from_pylist(rows, schema=ODDS_SCHEMA)
         pq.write_table(table, folder / "odds_timeseries" / f"{day}.parquet")
     write_schedules(data_dir, scenario.schedule, scenario.post_shift)
+    if scenario.card:  # the race card of each logged meeting the schedule left without one
+        meetings = {tuple(r.race_id.split(":")[1:3]) for r in LOGGED}
+        own = {key for key, (kind, _) in scenario.schedule.items() if kind == "card"}
+        write_schedules(data_dir, dict.fromkeys(sorted(meetings - own), ("card", 0)))
     if scenario.holdout:  # never opened: reading it would fail
         (folder / "odds_timeseries" / f"{HOLDOUT_DAY}.parquet").write_bytes(b"holdout: unread")
 
@@ -1640,7 +1670,7 @@ SCENARIOS = {
     "V": lambda: (Scenario(votes=V_VOTES), owner_config()),
     # review round 1 of b9a6b6d
     "N": lambda: (Scenario(untimed=UNTIMED, schedule=SCHEDULE), owner_config()),
-    "N0": lambda: (Scenario(untimed=frozenset(LOGGED_IDS)), owner_config()),
+    "N0": lambda: (Scenario(untimed=frozenset(LOGGED_IDS), card=False), owner_config()),
     "S": lambda: (Scenario(scratched={SCRATCH_RACE: SCRATCH_HORSE}), owner_config()),
     "M": lambda: (Scenario(place=mispriced()), owner_config()),
     "W": lambda: (Scenario(no_place_at_t=frozenset(LOGGED_IDS)), owner_config()),
@@ -1679,6 +1709,11 @@ SCENARIOS = {
         Scenario(reversed_wide=frozenset({"T-20", "T-3", "late", "final"})),
         owner_config(),
     ),
+    # #580 revise: every capture carries a post 5 minutes after the card's, one post on every
+    # capture as compaction writes it (NM); every capture carries the true post and no meeting
+    # has a card (NC)
+    "NM": lambda: (Scenario(carried_shift=5), owner_config()),
+    "NC": lambda: (Scenario(card=False), owner_config()),
 }
 LOGGED_IDS = tuple(race.race_id for race in LOGGED)
 # N: D3 TOK's captures keep their post_utc beside a stale sidecar (one minute late) that must not
@@ -3426,6 +3461,7 @@ def test_the_cli_summary_tells_no_withheld_result(study):
 
 
 FAMILY_V5 = "japan-family-l-floor-tail-favourite-v5"
+FAMILY_V6 = "japan-family-l-floor-tail-favourite-v6"  # #580: v5's records stay as recorded
 
 
 def holds_mapping(value, wanted: dict) -> bool:
@@ -3439,13 +3475,15 @@ def holds_mapping(value, wanted: dict) -> bool:
 
 def test_the_changed_family_is_frozen_as_v5_before_any_race_is_read(study):
     """Fix round 4 (G): the changed semantics are a new family, v5, superseding v4 (whose records
-    stay), frozen before any race is read, its walk-forward scheme frozen with it."""
+    stay), frozen before any race is read, its walk-forward scheme frozen with it. #580 changed
+    them again: the family is now v6, superseding v5 as v5 superseded v4."""
     a, k = study("A"), study("K")
-    assert avoidance_price.FAMILY_ID == FAMILY_V5
+    assert avoidance_price.FAMILY_ID == FAMILY_V6
     assert a.entries[0]["kind"] == "freeze"  # the store appeared only once it was frozen
-    assert a.freezes[0]["family_id"] == FAMILY_V5
-    assert {r["family_id"] for r in a.records} == {FAMILY_V5}
+    assert a.freezes[0]["family_id"] == FAMILY_V6
+    assert {r["family_id"] for r in a.records} == {FAMILY_V6}
     assert "japan-family-l-floor-tail-favourite-v4" in a.spec["supersedes"]
+    assert FAMILY_V5 in a.spec["supersedes"]
     assert holds_mapping(a.spec, TEST_FOLDS) and not holds_mapping(a.spec, LATE_FOLDS)
     assert holds_mapping(k.spec, LATE_FOLDS)
     assert k.spec_hash != a.spec_hash  # another scheme, another spec
@@ -3705,3 +3743,94 @@ def test_rerunning_the_family_as_logged_days_are_added_keeps_its_size(study, tmp
     registry = Registry(previous.registry_path, holdout_log=tmp_path / "no-holdout.jsonl")
     assert {r.variant for r in registry.records(family)} == set(a.by_variant())
     assert registry.family_size(family) == a.spec["family_size"]
+
+
+# ---------------------------------------------------------------------------------------------
+# #580 revise: a uniform post counts only when it is the card's; v5 left as recorded
+# ---------------------------------------------------------------------------------------------
+
+
+def test_a_uniform_post_other_than_the_cards_leaves_the_board_at_t_pending(study):
+    """#580 (1) through the study: compaction writes one post on every capture, so a post every
+    capture carries is undated and counts as known by its cutoff only when it is the race card's
+    (`board.snapshot.card_post_times`, written before race day). NM: every capture carries the
+    card's post + 5 min (moved after the card), whose cutoff would put the final capture on the
+    board; NC: the true post on every capture and no card. Every board-at-t record is data
+    pending in both, as N0's; A (the card agrees) is scored; no final-price record moves."""
+    a, nm, nc = study("A"), study("NM"), study("NC")
+    ra = a.by_variant()
+    at_t = [name for name, record in ra.items() if is_at_t(record)]
+    assert [name for name in at_t if ra[name]["status"] == "scored"]
+    # the fixture: NM's post + 3 min cutoff is after the final capture's fetch (post + 1:05)
+    assert DECISION_MIN < 5 - 1
+    for outcome in (nm, nc):
+        assert outcome.spec_hash == a.spec_hash  # the posts are data, not the spec
+        got = outcome.by_variant()
+        for name in at_t:
+            assert got[name]["status"] == "failed", (name, got[name]["metrics"])
+            assert reported_pending(outcome, name), name
+        for name, record in ra.items():
+            if is_look_ahead(record):
+                assert same(record, got[name]), name
+
+
+OLD_BOARD_BUILD = "processed/jra/odds_timeseries (2 days)@0123456789abcdef"  # v5's board build
+
+
+def as_v5_record(record: dict) -> RunRecord:
+    """`record` as v5 wrote it: in the v5 family, every record (final-price ones too) carrying the
+    board build v5 wrote, '<folder> (<n> days)@<digest>', in place of any board build."""
+    builds = {
+        key: value
+        for key, value in record["data_builds"].items()
+        if "odds_timeseries" not in key and "odds_timeseries" not in str(value)
+    }
+    data = record | {
+        "family_id": FAMILY_V5,
+        "data_builds": builds | {"jra_odds_timeseries": OLD_BOARD_BUILD},
+        "sources": tuple(record["sources"]),
+        "metrics": tuple(FoldMetric(**m) for m in record["metrics"]),
+    }
+    return RunRecord(**data)
+
+
+def test_the_580_rules_freeze_a_new_family_and_leave_v5_as_recorded(study, tmp_path):
+    """#580 (3): the private registry holds v5's records, each with v5's board build
+    'processed/jra/odds_timeseries (2 days)@<digest>' (final-price records too), and the registry
+    counts a variant by the build's part before its last '@'. The #580 rules are a changed
+    pre-registration: the study freezes a new family, v6 (superseding v5 as v5 superseded v4),
+    and records every variant there; v5's family size, records and frozen spec stay as recorded.
+    The new spec's post-time rule names the race card and the cutoff a post is known by."""
+    a = study("A")
+    base = tmp_path / "seeded"
+    data = base / "data"
+    shutil.copytree(a.base / "data", data, ignore=shutil.ignore_patterns("registry"))
+    seeded = Registry(data / "registry" / "japan.jsonl", holdout_log=tmp_path / "no-holdout.jsonl")
+    seeded.freeze_family(FAMILY_V5, a.spec | {"family_id": FAMILY_V5})
+    old = [as_v5_record(record) for record in a.records]
+    for record in old:
+        seeded.append(record)
+    size, count = seeded.family_size(FAMILY_V5), len(seeded.records(FAMILY_V5))
+    spec_hash = seeded.frozen_spec_hash(FAMILY_V5)
+    assert size == count == len(old)  # the fixture: every record its own variant
+    before = len(seeded.path.read_text().splitlines())
+
+    run = run_scenario(base, Scenario(), owner_config(), again=True)
+
+    after = Registry(run.registry_path, holdout_log=tmp_path / "no-holdout.jsonl")
+    assert after.family_size(FAMILY_V5) == size
+    assert len(after.records(FAMILY_V5)) == count
+    assert after.frozen_spec_hash(FAMILY_V5) == spec_hash
+    new = run.entries[before:]
+    freezes = [e for e in new if e["kind"] == "freeze"]
+    assert [e["family_id"] for e in freezes] == [FAMILY_V6]
+    assert avoidance_price.FAMILY_ID == FAMILY_V6
+    runs = [e["record"] for e in new if e["kind"] == "run"]
+    assert {r["family_id"] for r in runs} == {FAMILY_V6}
+    assert sorted(r["variant"] for r in runs) == sorted(a.by_variant())
+    spec = freezes[0]["spec"]
+    assert after.family_size(FAMILY_V6) == spec["family_size"]
+    assert FAMILY_V5 in spec["supersedes"]
+    post_rule = str(spec["post_time"])
+    assert re.search(r"(?i)\bcard\b", post_rule), post_rule
+    assert re.search(r"(?i)cut-?off", post_rule), post_rule

@@ -747,14 +747,22 @@ def board_view(
     minutes: int,
     *,
     post_time: Callable[[str], datetime | None] | None = None,
+    card_post_time: Callable[[str], datetime | None] | None = None,
 ) -> Callable[[str], RaceView]:
     """race -> its board at t = post - `minutes`, through `view_at`, for a post known by that
-    cutoff (#580): of the post_utc values the race's captures carry, the one carried last (by
-    snapshot_utc) that is still the known post at its own cutoff (`_known_post`: the post the
-    latest capture available then under `rules` carries). A race whose captures carry posts but
-    none known by its own cutoff (a post first learned after it) is pending: an empty board. When
-    no capture carries a post_utc, `post_time(race_id)` gives the post when given (a scheduled
-    post time); with neither the board is empty."""
+    cutoff (#580). The candidates are the post_utc values the race's captures carry, the one
+    carried last (by snapshot_utc) first, or, when no capture carries one, `post_time(race_id)`
+    (a scheduled post time). A candidate is known by its cutoff when it is the race card's post
+    (`card_post_time(race_id)`, the card stored before race day), or when the captures carry a
+    history of posts (more than one distinct post_utc, a shape compaction never writes) and the
+    latest capture available at that cutoff under `rules` carries it (`_known_post`). One post
+    on every capture (as `logger.compact` writes it), or the fallback, that differs from the
+    card or has no card is undated. The board is cut at the first known candidate; with none the
+    race is pending: an empty board.
+
+    Without `card_post_time` (#81's family, whose frozen spec takes the latest capture's post)
+    a carried candidate is known when the latest capture available at its cutoff carries it, and
+    the fallback is taken as known."""
     selection = f"{BOARD_AT_T} (T-{minutes})"
     gap = timedelta(minutes=minutes)
 
@@ -766,12 +774,18 @@ def board_view(
         candidates = [p.to_pydatetime() for p in reversed(carried)]  # latest-carried first
         if not candidates and post_time is not None and (post := post_time(race_id)) is not None:
             candidates = [post]
+        if card_post_time is None:  # #81: the carried post known at its cutoff, or the fallback
+            card, history, trusted = None, not posts.empty, posts.empty
+        else:
+            card = card_post_time(race_id) if candidates else None
+            history, trusted = len(set(candidates)) > 1, False
         con = duckdb.connect(":memory:")
         try:
             con.register(BOARD_TABLE, rows)
             for post in candidates:
                 cut = post - gap
-                if posts.empty or _known_post(con, race_id, cut, rules) == post:
+                known = trusted or post == card
+                if known or (history and _known_post(con, race_id, cut, rules) == post):
                     return view_at(con, race_id, cut, rules=rules, selection=selection)
         finally:
             con.close()
@@ -796,10 +810,12 @@ def read_development(
     pools: Sequence[str] = STUDY_POOLS,
     race_columns: Sequence[str] = RACE_COLUMNS,
     post_time: Callable[[str], datetime | None] | None = None,
+    card_post_time: Callable[[str], datetime | None] | None = None,
 ) -> StudyData:
     """Column- and date-scoped store reads from 2014-06-07, holdout days dropped, then
     `split_off`'s development rows; dividends of `pools` for those races only. `post_time` is
-    `board_view`'s fallback for a race whose captures carry no post_utc."""
+    `board_view`'s fallback for a race whose captures carry no post_utc, `card_post_time` the
+    race card's post that dates a post (#580)."""
     frames = {}
     for name, columns in (("races", race_columns), ("runners", RUNNER_COLUMNS)):
         table = read_store_table(
@@ -813,7 +829,7 @@ def read_development(
     dividends = dataset.to_table(columns=DIVIDEND_COLUMNS, filter=scope).to_pandas()
     logged, files = logged_boards(set(run))
     rules = load_availability(COUNTRY)
-    view = board_view(files, rules, minutes, post_time=post_time)
+    view = board_view(files, rules, minutes, post_time=post_time, card_post_time=card_post_time)
     board_files = sorted(set(files.values()))
     return StudyData(races, frames["runners"], dividends, logged, view, board_files, rules)
 
