@@ -143,6 +143,11 @@ OWNER DECISION (D2): What is the decision time t, and which other horizons are r
 
 Answer: A grid (T-60, T-30, T-16, T-5, T-2, T-1) with T-2 as the primary decision time.
 
+Amended 2026-11-29 (owner, in chat; ticket #804): history timing. JRA-VAN history boards are named T-11 and T-6 by
+their stamp and read at stamp + the measured lag (#792); no post-close board is read, and nothing under T-6 is
+scored on history. Horizons under T-6 come from our own logged development days. T-2 stays the primary live decision
+time until the owner chooses, after the T-3 vs T-2 report (#793, `docs/experiments/late-window-japan.md`).
+
 OWNER DECISION (D3): Which pools does this statement cover first?
 
 - **Win only.** The cleanest estimand and the most history; leaves out the pools where the co-placer structure
@@ -312,6 +317,9 @@ OWNER DECISION (D10): How are races before 2014-06-07 (the earlier, race-varying
 
 Answer: Races before 2014-06-07 are used only for components that do not touch the price (ability, speed/par,
 lineage); excluded wherever the market or a dividend enters.
+
+Amended 2026-11-29 (owner, in chat; ticket #804): Full era term. Races before 2014-06-07 enter everything, returns
+included, with an era term; pre-2014 returns are measured at their own (race-varying) takeout.
 
 ## 5. Holdout
 
@@ -613,7 +621,7 @@ any change to a decision needs owner sign-off on a ticket.
 | ID | Question | Decision | Section |
 |---|---|---|---|
 | D1 | Estimand form: condition on the final price and integrate over a nowcast, condition on the board at t, or a residual on the final price | A: condition on the final price, integrate over a nowcast of the final pools made at t | 1. Decision problem |
-| D2 | Decision time t and the horizons reported | Grid T-60, T-30, T-16, T-5, T-2, T-1; T-2 primary | 1. Decision problem |
+| D2 | Decision time t and the horizons reported | Grid T-60, T-30, T-16, T-5, T-2, T-1; T-2 primary (amended 2026-11-29, #804: history boards are named T-11 and T-6 by stamp and read at stamp + lag, nothing under T-6 is scored on history, horizons under T-6 come from our logged development days, and T-2 stays the live time until the owner chooses after the T-3 vs T-2 report, #793) | 1. Decision problem |
 | D3 | Pools covered first | Win, Place and Wide first (tier 1); all other JRA pools in research scope at lower priority (tier 2), amended 2026-11-24 (#127) | 1. Decision problem |
 | D4 | How the final Win price becomes a probability (normalised 1/odds, power, Shin, calibrated) | Calibrated market (spline in ln q), fitted in-fold only | 2. Baseline |
 | D5 | Baseline for Place, Wide and the exotic pools | Both: pool's own final prices primary, Win-derived ordering secondary | 2. Baseline |
@@ -621,7 +629,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D7 | Bootstrap resampling unit (race, meeting, day, block) and confidence level | Meetings (venue x day); 95%, one-sided | 3. Metric |
 | D8 | How the price half (forecasting O_final from info_t) is scored, its baseline, and whether a closing-line-style measure is a live diagnostic | Log predictive density with PIT and coverage; fitted drift baseline; shadow slope as joint check; closing-line-style measure secondary only | 3. Metric |
 | D9 | Fold scheme: unit, refit cadence, window, minimum training window, nesting, embargo | Quarter folds, quarterly refit, expanding, 5 seasons minimum, nested OOF, 1-week embargo | 4. Splits |
-| D10 | Treatment of races before 2014-06-07 | Only for components that do not touch the price | 4. Splits |
+| D10 | Treatment of races before 2014-06-07 | Full era term: races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns at their own race-varying takeout (amended 2026-11-29, #804; originally: only for components that do not touch the price) | 4. Splits |
 | D11 | Japan holdout design (prospective contiguous, prospective interleaved, historical block, hybrid) | A2: prospective, interleaved (seeded random half of race days) | 5. Holdout |
 | D12 | Japan holdout dates and size | Start 2026-11-28; opened at a power target; rolls forward after an opening | 5. Holdout |
 | D13 | Hong Kong holdout | Prospective from now; ingest keeps running while model work is paused | 5. Holdout |
@@ -656,3 +664,11 @@ any change to a decision needs owner sign-off on a ticket.
   to throw away any data even if it doesn't cross some threshold. All of it is useful. I fully expect most if not
   all findings to not show consistent profitability... We are trying to find the BEST options among the worst. This
   is a fun data experiment not a full time job."
+- 2026-11-29: D10 amended by the owner (ticket #804, owner sign-off on the ticket): "D10 is amended to "Full era term":
+  races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns are measured at their
+  own (race-varying) takeout." The code change follows in its own ticket ("Allow full-era price reads with an era
+  column and measured takeout"); until it lands the store still refuses a price read before 2014-06-07.
+- 2026-11-29: D2 amended by the owner (ticket #804, owner's answer in chat): "record the history timing as a D2
+  amendment, as worded: history boards are named T-11 and T-6 by stamp and read at stamp + lag; nothing under T-6 is
+  scored on history; horizons under T-6 come from our logged development days; T-2 stays the live time until the
+  owner chooses after the T-3 vs T-2 report (#793)."
