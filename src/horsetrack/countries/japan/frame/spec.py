@@ -7,8 +7,11 @@ how a block reads its sources.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after `start` (default
   FRAME_START; a long block such as `runs` passes an earlier one) through
-  `models.v0.store.read_store_table` (holdout days dropped, their row groups unread), and `count`
-  records a count; both reach the build record of the block being built (`frame.build`).
+  `models.v0.store.read_store_table` (holdout days dropped, their row groups unread, narrowed by
+  `where` in the scan), and `count` records a count; both reach the build record of the block
+  being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
+  pedigree, the dividends) by key, column-scoped; `read_file` reads a Parquet file that is not a
+  store table (column-scoped, with filters) and records it as an input the same way.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -120,26 +125,58 @@ def read_year(
     source: str = "jravan",
     touches_price: bool = False,
     full_era: bool = False,
+    where: ds.Expression | None = None,
     start: date = FRAME_START,
 ) -> pa.Table:
     """`read_store_table` of `table` over the development days of `year` on or after `start`
-    (FRAME_START unless a block reads earlier runs); the file becomes an input of the block being
-    built."""
+    (FRAME_START unless a block reads earlier runs), narrowed by `where` inside the scan; the file
+    becomes an input of the block being built."""
     if year < start.year:
         raise ValueError(f"the read starts on {start.isoformat()}: no year {year}")
-    relative = Path("processed") / source / f"{table}.parquet"
-    collected = _COLLECTED.get()
-    if collected is not None:
-        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    _input(source, table)
     return read_store_table(
         table,
         columns=columns,
         start=max(date(year, 1, 1), start),
         end=date(year, 12, 31),
         touches_price=touches_price,
+        where=where,
         source=source,
         full_era=full_era,
     )
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
+
+
+def read_static(
+    table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
+) -> pa.Table:
+    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    `values`, holding exactly `columns` (the key among them); the file becomes an input of the
+    block being built. Only the named columns and the matching rows are read."""
+    return pq.read_table(
+        _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
+    )
+
+
+def _input(source: str, table: str) -> Path:
+    """`<data dir>/processed/<source>/<table>.parquet`, recorded as an input of the block being
+    built."""
+    relative = Path("processed") / source / f"{table}.parquet"
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    return paths.data_dir() / relative
 
 
 def count(name: str, value: int) -> None:
