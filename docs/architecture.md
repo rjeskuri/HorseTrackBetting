@@ -416,5 +416,5 @@ flowchart LR
 | --- | --- |
 | ticket, tests, code, review, land, dispatch | the harness tooling outside this repository (`harness-board`, `harness-red`, `harness-pr`, `/harness:work`); templates `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` |
 | commit and push guards | `.githooks/pre-commit`, `.githooks/pre-push`, `.githooks/pre-merge-commit` |
-| CI: verify | `.github/workflows/ci.yml` runs `scripts/verify.sh`; the public-tree guard `scripts/check_public_tree.py` |
+| CI: verify | `.github/workflows/ci.yml` runs `scripts/verify.sh` on each PR (the required check), on push to main and nightly; the public-tree guard `scripts/check_public_tree.py`; the non-required shadow selection report `scripts/select_tests.py` and the `slow` marker policy (`docs/specs/ci-test-selection.md`) |
 | deploy guard | `.github/workflows/deploy.yml` runs `scripts/deploy_guard.py` and the smoke check `scripts/smoke.sh` |

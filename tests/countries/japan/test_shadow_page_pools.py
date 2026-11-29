@@ -46,7 +46,9 @@ import re
 from datetime import datetime, timedelta
 from itertools import combinations, combinations_with_replacement, permutations
 from pathlib import Path
+from types import MappingProxyType
 
+import pytest
 import test_shadow_page as sp
 
 # isort: split
@@ -273,6 +275,26 @@ def render(race_ids, plain=PLAIN, shadow=SHADOW, *, tmp_path: Path, now=NOW) -> 
     return {r: sp.soup(html) for r, html in zip(race_ids, shown, strict=True)}
 
 
+@pytest.fixture(scope="module")
+def race_html(tmp_path_factory) -> MappingProxyType:
+    """`render(RACES)` on the module's feeds at NOW, run once for the tests that only read it:
+    each race's page as HTML text in a read-only mapping (text cannot be changed in place)."""
+    tmp = tmp_path_factory.mktemp("pool-pages")
+    steps = [
+        sp.call("renderShadow", PLAIN, SHADOW, {"now": sp.ms(NOW), "venue": "TOK", "race": r})
+        for r in RACES
+    ]
+    shown = sp.results(steps, tmp)
+    return MappingProxyType(dict(zip(RACES, shown, strict=True)))
+
+
+@pytest.fixture
+def pages(race_html) -> dict:
+    """What `render(RACES, tmp_path=tmp_path)` returns, parsed afresh for each test from the
+    module's one render, so no test sees another test's parse tree."""
+    return {r: sp.soup(race_html[r]) for r in RACES}
+
+
 def section(page, race_id: str, pool_code: str):
     return sp.pool_block(sp.race_block(page, race_id), pool_code)
 
@@ -308,8 +330,7 @@ def odds_of(race_id: str, pool_code: str, plain: dict = PLAIN) -> dict[str, floa
 
 
 @needs_node
-def test_every_race_shows_a_section_per_bet_type(tmp_path):
-    pages = render(RACES, tmp_path=tmp_path)
+def test_every_race_shows_a_section_per_bet_type(pages, tmp_path):
     bare = render(RACES, shadow=None, tmp_path=tmp_path)
     old = [r["race_id"] for v in sp.FEED["venues"] for r in v["races"]]
     old_pages = {}
@@ -342,8 +363,7 @@ def test_every_race_shows_a_section_per_bet_type(tmp_path):
 
 
 @needs_node
-def test_exotics_list_the_fifteen_most_probable_combinations(tmp_path):
-    pages = render(RACES, tmp_path=tmp_path)
+def test_exotics_list_the_fifteen_most_probable_combinations(pages, tmp_path):
     dashes = 0
     for race_id in RACES:
         p_model = shadow_race(race_id)["p_model"]
@@ -373,8 +393,7 @@ def test_exotics_list_the_fifteen_most_probable_combinations(tmp_path):
 
 
 @needs_node
-def test_every_pool_table_has_a_model_p_column(tmp_path):
-    pages = render(RACES, tmp_path=tmp_path)
+def test_every_pool_table_has_a_model_p_column(pages, tmp_path):
     old = render([sp.rid("TOK", 1)], plain=sp.FEED, shadow=sp.SHADOW, tmp_path=tmp_path)
     checked = {"figure": 0, "dash": 0}
     for race_id in RACES:
@@ -427,8 +446,7 @@ def test_every_pool_table_has_a_model_p_column(tmp_path):
 
 
 @needs_node
-def test_pools_without_a_price_forecast_are_flagged(tmp_path):
-    pages = render(RACES, tmp_path=tmp_path)
+def test_pools_without_a_price_forecast_are_flagged(pages):
     for race_id in RACES:
         for pool_code in ALL_POOLS:
             said = sp.text(section(pages[race_id], race_id, pool_code)).lower()
@@ -437,8 +455,7 @@ def test_pools_without_a_price_forecast_are_flagged(tmp_path):
 
 
 @needs_node
-def test_tier2_sections_show_their_capture_age(tmp_path):
-    pages = render(RACES, tmp_path=tmp_path)
+def test_tier2_sections_show_their_capture_age(pages, tmp_path):
     for race_id, ages in ((RACES[0], AGES_A), (RACES[1], AGES_B), (RACES[2], {})):
         for pool_code in TIER2:
             el = section(pages[race_id], race_id, pool_code)

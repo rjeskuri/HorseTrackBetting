@@ -86,6 +86,7 @@ feed with `feed.build_board` from synthetic odds logs under tmp_path.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import re
@@ -113,7 +114,7 @@ REPO = Path(__file__).resolve().parents[3]
 WEB = REPO / "src" / "horsetrack" / "countries" / "japan" / "board" / "web"
 PAGE, SCRIPT, BOARD_JS = WEB / "shadow.html", WEB / "shadow.js", WEB / "board.js"
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
+needs_node = pytest.mark.needs_node  # skip or fail decided at run time (horsetrack.pytest_plugin)
 
 UTC = timezone.utc
 JST = timezone(timedelta(hours=9))
@@ -387,6 +388,20 @@ const settle = async () => { for (let i = 0; i < 30; i++) await tick(); };
 """.replace("/*BROWSER_FAKES*/", BROWSER_FAKES)
 
 
+# node launches this process made, and the parsed output of every cacheable render (#863): the
+# key is the content of the run (harness text, script bytes, payload), never a path.
+NODE_LAUNCHES = 0
+_RENDER_CACHE: dict[str, dict] = {}
+
+
+def _render_key(payload: dict) -> str:
+    digest = hashlib.sha256()
+    for part in (HARNESS.encode(), SCRIPT.read_bytes(), BOARD_JS.read_bytes()):
+        digest.update(hashlib.sha256(part).digest())
+    digest.update(json.dumps(payload, sort_keys=True).encode())
+    return digest.hexdigest()
+
+
 def run_js(
     steps: list[dict],
     tmp_path: Path,
@@ -396,6 +411,10 @@ def run_js(
     hash_: str = "",
     live_dom: bool = False,
 ) -> dict:
+    """Runs the steps under node. A pure render (no browser, no servers, no poll or fire step)
+    is cached for the session; every caller gets its own deep copy. Browser and polling runs
+    always launch node."""
+    global NODE_LAUNCHES
     for path in (SCRIPT, BOARD_JS):
         assert path.is_file(), f"{path.relative_to(REPO)} is missing"
     out = tmp_path / "node-out.json"
@@ -407,6 +426,11 @@ def run_js(
         "hash": hash_,
         "liveDom": live_dom,
     }
+    cacheable = not browser and not servers and not any("poll" in s or "fire" in s for s in steps)
+    key = _render_key(payload) if cacheable else None
+    if key is not None and key in _RENDER_CACHE:
+        return copy.deepcopy(_RENDER_CACHE[key])
+    NODE_LAUNCHES += 1
     proc = subprocess.run(
         [NODE, "-e", HARNESS, str(BOARD_JS), str(SCRIPT), str(out)],
         input=json.dumps(payload),
@@ -415,7 +439,11 @@ def run_js(
         timeout=60,
     )
     assert proc.returncode == 0, proc.stderr[-3000:]
-    return json.loads(out.read_text(encoding="utf-8"))
+    parsed = json.loads(out.read_text(encoding="utf-8"))
+    if key is not None:
+        _RENDER_CACHE[key] = parsed
+        return copy.deepcopy(parsed)
+    return parsed
 
 
 def call(fn: str, *args, mod: str = "shadow") -> dict:

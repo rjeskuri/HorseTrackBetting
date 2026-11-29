@@ -1,7 +1,10 @@
-"""Shared pytest setup: the `local` marker's `real_fixtures` fixture.
+"""Shared pytest setup: the `local` marker's `real_fixtures` fixture, and the suite's plugin.
 
-This file is copied verbatim into the inner pytester project of tests/test_local_marker.py, so it
-imports only the standard library, pytest and `horsetrack`.
+`horsetrack.pytest_plugin` (#858) gives the `needs_node` marker its run-time skip-or-fail, prints
+the unexpected-skip summary and writes `--phase-timings` (tests/test_pytest_plugin.py).
+
+This file is copied verbatim into the inner pytester projects of tests/test_local_marker.py and
+tests/test_pytest_plugin.py, so it imports only the standard library, pytest and `horsetrack`.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import pytest
 
 from horsetrack.core import paths
 
-pytest_plugins = ["pytester"]
+pytest_plugins = ["pytester", "horsetrack.pytest_plugin"]
 
 
 @pytest.fixture
