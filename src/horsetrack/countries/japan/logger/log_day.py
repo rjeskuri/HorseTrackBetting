@@ -30,9 +30,9 @@ whose venues is named sends nothing. Every health line ends ` source=<key>`, and
 its schedule's `on_block` (NAR: a 15-minute pause, then once on a fresh Fetcher at
 `resume_requests_per_second`; JRA since #387: the back-off ladder, under which no block ends the
 day; see `schedule`). JRA's day runs on a fresh Fetcher at logger.yaml's `venue_rates` rate once
-its venues are known (#387: three venues). An error escaping one source's day stops that
-source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log their
-day and get their health lines and markers.
+its venues are known (#801: 2.5 at every venue count). An error escaping one source's day stops
+that source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log
+their day and get their health lines and markers.
 
 Exit codes: 0 clean, 2 with any ALERT, 1 on error (one `ERROR` line on stderr; a bad option is an
 error too, so 2 always means an alert). A failed source exits 1 even with alerts.
