@@ -329,7 +329,9 @@ store's.
   jravan-only table is readable at t by accident. The dump of unmapped families
   (`interim/jravan/records/`) is not a store table and has no rule.
 - **Guards**: the holdout (D14) and D10 apply to a jravan read as to any other: `read_store_table`
-  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source.
+  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source. D10 was amended
+  2026-11-29 (#804, full era term; `docs/problem-statement.md`); the pre-2014 price-read refusal stays until the
+  follow-up code ticket lifts it.
 
 ## Not here yet
 
