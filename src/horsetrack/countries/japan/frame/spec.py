@@ -9,7 +9,9 @@ how a block reads its sources.
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
   `where` in the scan), `read_undated` a whole table without a race day, and `count` records a
   count; all reach the build record of the block being built (`frame.build`). `read_static` reads
-  a table with no race_date (a master, a pedigree, the dividends) by key, column-scoped.
+  a table with no race_date (a master, a pedigree, the dividends) by key, column-scoped;
+  `read_file` reads a Parquet file that is not a store table (column-scoped, with filters) and
+  records it as an input the same way.
 """
 
 from __future__ import annotations
@@ -149,6 +151,18 @@ def read_undated(table: str, *, columns: Sequence[str], source: str = "jravan") 
     if "race_date" in schema.names:
         raise ValueError(f"{table} has race days: read it through read_year")
     return pq.read_table(_input(source, table), columns=list(columns))
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
 
 
 def read_static(
