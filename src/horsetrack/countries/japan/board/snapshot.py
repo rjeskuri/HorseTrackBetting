@@ -11,10 +11,16 @@ Rules (docs/specs/board-at-t.md):
   capture final for WIN; PLACE and Wide come from each pool's first final capture at or after the
   anchor, else its latest one before it (HKTrack logs Wide as its own capture ~2 s after WIN+PLACE).
 - `bucket_for` maps minutes to post onto the smallest grid horizon at or above it.
+- JRA-VAN history (owner decision 3a, 2026-11-29): with a `BoardLag`, a row without a fetch time
+  is available at its snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes
+  before the post is on no board; logged rows keep their fetch time. `history_checkpoint` names
+  the history boards T-11 and T-6 by their stamps, `live_checkpoint` the logged ones by the page's
+  clock.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -65,6 +71,42 @@ class RaceBoard:
     def context(self) -> RaceContext:
         _, _, venue, race_no = self.race_id.split(":")
         return RaceContext(self.race_id, venue, int(race_no), self.starters)
+
+
+@dataclass(frozen=True)
+class BoardLag:
+    """When a JRA-VAN row reaches a board: `lag_s` seconds after its stamp, and never when it is
+    stamped fewer than `post_close_min` minutes before the post (owner decision 3a, 2026-11-29)."""
+
+    lag_s: int
+    post_close_min: int
+
+
+class BoardLagUnknown(FileNotFoundError):
+    """The private lag file is missing: `horsetrack japan board-lag run` (#791) writes it."""
+
+
+LAG_FILE = "jravan-board-lag.json"
+LAG_COMMAND = "horsetrack japan board-lag run"
+HISTORY_CHECKPOINTS = (11, 6)  # minutes before the post: the JRA-VAN history boards T-11, T-6
+
+
+def load_board_lag(path: Path | None = None) -> BoardLag:
+    """The lag from `path`, else `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (resolved at
+    the call); only its `lag_s` and `post_close_min` are read. A missing file is `BoardLagUnknown`,
+    a value that is not a whole number of at least 0 a ValueError."""
+    path = paths.reports_dir() / LAG_FILE if path is None else path
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise BoardLagUnknown(f"no JRA-VAN board lag at {path}: run `{LAG_COMMAND}`") from exc
+    values = {}
+    for name in ("lag_s", "post_close_min"):
+        value = raw.get(name) if isinstance(raw, dict) else None
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{path}: {name} is not a whole number of at least 0: {value!r}")
+        values[name] = value
+    return BoardLag(**values)
 
 
 # ---------------------------------------------------------------- rows
@@ -198,17 +240,88 @@ def _race_rows(rows: Iterable[dict[str, Any]], race_id: str) -> list[tuple[datet
 # ---------------------------------------------------------------- boards
 
 
+def _lagged(
+    race: list[tuple[datetime, dict]], lag: BoardLag, post_utc: datetime | None
+) -> list[tuple[datetime, dict]]:
+    """The rows under the JRA-VAN rule: a row without a fetch time at its stamp + lag_s, and none
+    stamped fewer than post_close_min minutes before the post; logged rows as they are."""
+    if post_utc is None:
+        raise ValueError("jravan_lag needs post_utc: the post-close rule is read from the post")
+    shift = timedelta(seconds=lag.lag_s)
+    closes = post_utc - timedelta(minutes=lag.post_close_min)
+    out = []
+    for available, row in race:
+        if _instant(row.get("fetched_utc")) is not None:
+            out.append((available, row))
+        elif available <= closes:  # without a fetch time, available is the stamp
+            out.append((available + shift, row))
+    return out
+
+
 def board_at(
     rows: Iterable[dict[str, Any]],
     race_id: str,
     at_utc: datetime,
     *,
     post_utc: datetime | None = None,
+    jravan_lag: BoardLag | None = None,
 ) -> RaceBoard | None:
     """The board of `race_id` as it could be known at `at_utc`; None when no price row of the race
-    (WIN, PLACE or Wide) is available by then."""
-    usable = [(a, r) for a, r in _race_rows(rows, race_id) if a <= at_utc]
+    (WIN, PLACE or Wide) is available by then. With `jravan_lag` (which needs `post_utc`), a row
+    without a fetch time is available at its snapshot_utc + lag_s, and one stamped fewer than
+    post_close_min minutes before `post_utc` is on no board at any t; rows with a fetch time keep
+    it. Without it, every row reads as before."""
+    race = _race_rows(rows, race_id)
+    if jravan_lag is not None:
+        race = _lagged(race, jravan_lag, post_utc)
+    usable = [(a, r) for a, r in race if a <= at_utc]
     return _build(race_id, _latest(usable), at_utc, post_utc)
+
+
+def history_checkpoint(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    lag: BoardLag,
+) -> RaceBoard | None:
+    """The JRA-VAN history board named T-k (k 11 or 6): the latest rows stamped at or before
+    post - k min outside post_close_min, i.e. `board_at` at post - k min + lag_s, so its `at_utc`
+    and `capture_utc` carry the lag. None when there is no such row."""
+    if k not in HISTORY_CHECKPOINTS:
+        raise ValueError(f"no history checkpoint T-{k} (have {HISTORY_CHECKPOINTS})")
+    at_utc = post_utc - timedelta(minutes=k) + timedelta(seconds=lag.lag_s)
+    return board_at(rows, race_id, at_utc, post_utc=post_utc, jravan_lag=lag)
+
+
+def _page_clock(row: dict[str, Any]) -> datetime | None:
+    """The page's own clock (`source_update_utc`), else the row's snapshot_utc."""
+    clock = _instant(row.get("source_update_utc"))
+    return clock if clock is not None else _instant(row.get("snapshot_utc"))
+
+
+def live_checkpoint(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    now: datetime,
+) -> RaceBoard | None:
+    """The logged board named T-k: among the rows fetched at or before `now` whose page clock is at
+    or before post - k min, the latest of each price by fetch time (`board_at` at `now` on those
+    rows). Rows without a fetch time are left out. None when there is no such row."""
+    cutoff = post_utc - timedelta(minutes=k)
+    seen = [
+        row
+        for row in rows
+        if row.get("race_id") == race_id
+        and _instant(row.get("fetched_utc")) is not None
+        and (clock := _page_clock(row)) is not None
+        and clock <= cutoff
+    ]
+    return board_at(seen, race_id, now, post_utc=post_utc)
 
 
 def final_board(

@@ -491,9 +491,15 @@ and is counted (`no_snapshot_records`).
 The snapshot-time rule: `snapshot_utc` is the minute JRA-VAN stamps as announced (発表), written
 as it is. Under the shipped `odds_timeseries` rule (`fetched_utc`, fallback `snapshot_utc`,
 docs/specs/as-of.md) the board at t from a jravan day holds the snapshots announced at or before
-t. **Open (owner decision, the epic's open question):** whether a 発表 minute is a fair
-availability time for a bettor, i.e. how long after it the board was actually in hand. The data
-does not answer it; until the owner rules, nothing here adds a lag.
+t. The build still writes the stamp as it is and adds no lag. Whether a 発表 minute is a fair
+availability time for a bettor was open until the owner's decision 3a (2026-11-29, #792): a
+JRA-VAN board is in hand only at its stamp plus the availability lag measured on our logged days
+(#791, `horsetrack japan board-lag run`), and the captures stamped inside the post-close window
+(the T-1/T-0 captures from 2022 on) are on no decision board. Both values are JRA-VAN-derived and
+stay in the private lag file `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (D21). New
+readers apply them through `board.snapshot`'s `jravan_lag` and name the history checkpoints T-11
+and T-6 (docs/specs/board-at-t.md, "JRA-VAN history: stamp plus lag"); frozen studies keep the
+reads their specs name.
 
 データ区分 on a time-series record: 1 (中間, intermediate), 2 (前日売最終, the day-before close),
 3 (最終) and 4 (確定); which of them the export carries, and how often, is withheld (D21), in
