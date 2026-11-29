@@ -262,7 +262,7 @@ per placing code, the run races with and without the winner's time, the races wh
 differs from their field size, the placed runners without beaten lengths and the demoted ones
 among them, and the runners of abandoned races without a draw.
 
-## SE: runner extras (#912)
+## Runner extras: the SE items runners skips (#912)
 
 `horsetrack.countries.japan.jravan.runner_extras`; `horsetrack japan jravan runner-extras
 [--year YYYY ...]` writes the jravan-only table `processed/jravan/runner_extras.parquet`: the SE
