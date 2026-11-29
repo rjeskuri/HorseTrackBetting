@@ -13,7 +13,8 @@ Publication: JRDB documents CHA as delivered the evening before race day, later 
 eve-of-race files, so the CHA and CYB records for race day D count as published at (D - 1) 20:00
 Asia/Tokyo (`published_at`).
 
-`build_workout_table()` parses every CHA delivery, joins it to the store and writes
+`build_workout_table()` parses every CHA delivery, joins it to the store (the jra store's races,
+then the jravan store's for the races the jra store lacks, #909) and writes
 `processed_dir("jra")/jrdb_workouts.parquet`, sorted by (race_id, horse_no), one row group per
 race day (`jravan.records.write_days`, #908); a delivery in an older layout than the spec's (the
 earliest files lack the workout date) is skipped with a warning, and records of holdout race days
@@ -201,17 +202,26 @@ def cha_workouts(parsed: pd.DataFrame) -> pd.DataFrame:
 
 
 def _store_keys() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The store's races and runners, the join's columns only, through the scoped reader."""
+    """The store's races and runners, the join's columns only, through the scoped reader: the jra
+    store's, then the jravan store's for the races the jra store lacks (#909; none without a
+    jravan store)."""
     race_columns = [
         c
         for c in ("race_id", "race_date", "venue", "race_no", "kai", "nichi", "source_race_key")
         if c in schemas.TABLES["races"].columns
     ]
     scope = {"start": HISTORY_START, "end": date.max, "touches_price": False}
-    races = read_store_table("races", columns=race_columns, **scope).to_pandas()
-    runners = read_store_table(
-        "runners", columns=["race_id", "horse_no", "horse_id"], **scope
-    ).to_pandas()
+
+    def read(source: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        races = read_store_table("races", columns=race_columns, source=source, **scope)
+        runners = read_store_table(
+            "runners", columns=["race_id", "horse_no", "horse_id"], source=source, **scope
+        )
+        return races.to_pandas(), runners.to_pandas()
+
+    races, runners = read(join.SOURCE)
+    if (paths.processed_dir(join.SECOND_SOURCE) / "races.parquet").is_file():
+        races, runners = join.extend_store(races, runners, *read(join.SECOND_SOURCE))
     return races, runners
 
 

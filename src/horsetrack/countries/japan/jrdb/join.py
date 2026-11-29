@@ -33,6 +33,7 @@ import pandas as pd
 from horsetrack.core.config import load_source
 
 COUNTRY, SOURCE = "japan", "jra"
+SECOND_SOURCE = "jravan"  # the jravan store, for the races the jra store lacks (#909)
 CENTURY_PIVOT = 70  # two-digit years >= 70 are 19xx
 _HORSE_ID = re.compile(r"[0-9]{8}")
 _RACE_KEY = re.compile(r"[0-9]{4}[0-9][0-9a-f][0-9]{2}")
@@ -133,6 +134,27 @@ def race_source_keys(races: pd.DataFrame) -> pd.Series:
     ]
     key.loc[usable] = derived
     return key
+
+
+def extend_store(
+    races: pd.DataFrame,
+    runners: pd.DataFrame,
+    more_races: pd.DataFrame,
+    more_runners: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """``races`` and ``runners`` plus another store's races that ``races`` does not hold (by the
+    join's source race key, or by race_id) and those races' runners: a race in both keeps the
+    first store's race and runners alone (#909)."""
+    held_keys = set(race_source_keys(races).dropna())
+    held_ids = set(races["race_id"].dropna())
+    race_id = more_races["race_id"]
+    new = race_id.notna() & ~race_source_keys(more_races).isin(held_keys) & ~race_id.isin(held_ids)
+    added = more_races[new.to_numpy()]
+    added_runners = more_runners[more_runners["race_id"].isin(set(added["race_id"]))]
+    return (
+        pd.concat([races, added], ignore_index=True),
+        pd.concat([runners, added_runners], ignore_index=True),
+    )
 
 
 def _as_dates(values: pd.Series) -> pd.Series:

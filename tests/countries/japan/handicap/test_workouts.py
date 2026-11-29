@@ -79,6 +79,12 @@ Contract pinned here (`horsetrack.countries.japan.handicap.workouts`):
   `test_start`, `test_end` (ISO dates), `n_races`, `baseline_logloss`, `workout_logloss`,
   `logloss_gain`. Overall figures are means over all scored races. Aggregates only: no race id,
   horse id or per-runner row anywhere in it.
+- The jravan store (#909): `build_workout_table` also joins CHA records to the jravan store's
+  races and runners (`processed_dir("jravan")/races.parquet`, `runners.parquet`, the store
+  schemas, read through `read_store_table(..., source="jravan")` so a holdout day is never
+  read) for every race the jra store does not hold, so the 2008-2009 deliveries match with
+  jravan's race_id, race_date and horse_id. A race the jra store holds is matched to the jra
+  store alone (jravan's runners of it change nothing). No jravan store: the jra store alone.
 
 Data: synthetic only, under tmp_path; HORSETRACK_DATA_DIR points there (monkeypatched). One test
 is marked `local`: it runs the real `cha_workouts` over one real CHA delivery on the owner's data
@@ -180,14 +186,14 @@ def point_data_dir(tmp_path: Path, monkeypatch) -> Path:
     return data
 
 
-def write_store_table(name: str, rows: list[dict]) -> None:
+def write_store_table(name: str, rows: list[dict], source: str = "jra") -> None:
     """A store table with every declared column (None where the test has no value), typed."""
     spec = schemas.TABLES[name].columns
     schema = pa.schema([(c, store_tables.ARROW_TYPES[k]) for c, k in spec.items()])
     shuffled = list(rows)
     random.Random(11).shuffle(shuffled)  # nothing may rely on the file's row order
     columns = {c: [r.get(c) for r in shuffled] for c in spec}
-    path = paths.processed_dir("jra") / f"{name}.parquet"
+    path = paths.processed_dir(source) / f"{name}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.table(columns, schema=schema), path)
 
@@ -902,6 +908,29 @@ def cha_record(race: BuildRace, h: int) -> bytes:
     return raw + place.encode() + f"{last:3d}".encode()
 
 
+def build_store_rows(entries) -> tuple[list[dict], list[dict]]:
+    """The races and runners rows of (race, horse_no -> horse_id) entries."""
+    races, runners = [], []
+    for race, horses in entries:
+        keys = {
+            "jurisdiction": "jra", "race_id": race.race_id, "race_date": race.day,
+            "meeting_id": f"jra:{race.day}:{race.venue}", "venue": race.venue, "race_no": race.no,
+        }  # fmt: skip
+        races.append({**keys, "status": "run", "source_race_key": race.source_key})
+        runners += [
+            {**keys, "horse_id": hid, "horse_no": no, "is_scratched": False}
+            for no, hid in horses.items()
+        ]
+    return races, runners
+
+
+def write_jravan_build_store(entries) -> None:
+    """The jravan store (#909): each (race, jravan's horse_no -> horse_id)."""
+    races, runners = build_store_rows(entries)
+    write_store_table("races", races, source="jravan")
+    write_store_table("runners", runners, source="jravan")
+
+
 def write_build_world(data: Path, build_races: tuple[BuildRace, ...] = BUILD_RACES) -> None:
     specs = data / "jrdb" / "specs"
     specs.mkdir(parents=True, exist_ok=True)
@@ -912,19 +941,7 @@ def write_build_world(data: Path, build_races: tuple[BuildRace, ...] = BUILD_RAC
         pos += length
     (specs / "cha.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
-    races, runners = [], []
-    for race in build_races:
-        if not race.in_store:
-            continue
-        keys = {
-            "jurisdiction": "jra", "race_id": race.race_id, "race_date": race.day,
-            "meeting_id": f"jra:{race.day}:{race.venue}", "venue": race.venue, "race_no": race.no,
-        }  # fmt: skip
-        races.append({**keys, "status": "run", "source_race_key": race.source_key})
-        runners += [
-            {**keys, "horse_id": hid, "horse_no": no, "is_scratched": False}
-            for no, hid in race.horses.items()
-        ]
+    races, runners = build_store_rows((r, r.horses) for r in build_races if r.in_store)
     write_store_table("races", races)
     write_store_table("runners", runners)
 
@@ -1049,6 +1066,92 @@ def test_jrdb_workouts_are_written_a_row_group_per_race_day(tmp_path, monkeypatc
     assert Path(workouts.build_workout_table()).read_bytes() == first
     stray = [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
     assert not stray, stray
+
+
+# #909: CHA starts in 2008; the jra store's netkeiba history in 2010. These races only the jravan
+# store holds.
+P08 = BuildRace("KYO", date(2008, 11, 9), 5, 3, 7,
+                {1: "2005100101", 2: "2005100102", 4: "2004100103"}, (1, 2, 3, 4),
+                False)  # fmt: skip
+P09 = BuildRace("TOK", date(2009, 2, 1), 1, 11, 2,  # nichi 11 is printed as 'b'
+                {1: "2006100111", 3: "2006100112"}, (1, 3), False)  # fmt: skip
+P09B = BuildRace("KYO", date(2009, 10, 25), 4, 8, 12,
+                 {2: "2007100121", 5: "2007100122", 6: "2006100123"}, (2, 5, 6), False)  # fmt: skip
+JRAVAN_ONLY = (P08, P09, P09B)
+JRAVAN_B1 = {**B1.horses, 2: "2020109002", 4: "2020109004"}  # disagrees with the jra store's B1
+
+
+def write_jravan_world(data: Path) -> tuple[BuildRace, ...]:
+    """The build world with the 2008-2009 deliveries, and the jravan store: the jravan-only races,
+    B2 as the jra store has it, and B1 with another horse at 2 and a runner 4 the jra store
+    lacks. Returns the races delivered."""
+    races = (*BUILD_RACES, *JRAVAN_ONLY)
+    write_build_world(data, races)
+    write_jravan_build_store(
+        [(B1, JRAVAN_B1), (B2, B2.horses), *[(r, r.horses) for r in JRAVAN_ONLY]]
+    )
+    return races
+
+
+def built_workouts(path: Path) -> list[tuple]:
+    frame = pl.read_parquet(path)
+    return sorted(
+        (r["race_id"], r["race_date"], r["horse_no"], r["horse_id"], r["workout_date"],
+         r["centre"], r["course"], round(r["final_furlong_s"], 6))
+        for r in frame.to_dicts()
+    )  # fmt: skip
+
+
+def expected_workouts(races, jravan=(), held=frozenset()) -> list[tuple]:
+    """Matched rows: a race the jra store holds, or one of `jravan` (only jravan holds it), on a
+    day not `held`, at a number its store's race has; the horse that store's."""
+    want = []
+    for race in races:
+        if not (race.in_store or race in jravan) or race.day in held:
+            continue
+        for h in race.printed:
+            if h not in race.horses:
+                continue
+            day, place, last = syn_values(race, h)
+            centre, course = SYN_PLACES[place]
+            want.append((race.race_id, race.day, h, race.horses[h], day, centre, course,
+                         round(last / 10.0, 6)))  # fmt: skip
+    return sorted(want)
+
+
+def test_cha_rows_before_2010_match_the_jravan_store(tmp_path, monkeypatch):
+    """#909: CHA deliveries of 2008 and 2009 whose races only the jravan store holds reach
+    jrdb_workouts with jravan's race_id, race_date and horse_id (by number: CHA prints no id),
+    a number jravan's race lacks (P08's 3) dropped; B1, in both stores with jravan disagreeing,
+    keeps the jra store's runners (its 2 the jra store's horse, its 4 still no runner); B3, in
+    neither store, still matches nothing."""
+    data = point_data_dir(tmp_path, monkeypatch)
+    races = write_jravan_world(data)
+    monkeypatch.setattr(workouts, "cha_workouts", fake_cha_workouts)
+
+    path = Path(workouts.build_workout_table())
+
+    got, want = built_workouts(path), expected_workouts(races, jravan=JRAVAN_ONLY)
+    assert {r[1].year for r in want} == {2008, 2009, 2025}  # guards the fixture
+    assert got == want
+    b1 = {r[2]: r[3] for r in got if r[0] == B1.race_id}
+    assert b1 == {1: B1.horses[1], 2: B1.horses[2], 3: B1.horses[3]}
+
+
+@pytest.mark.parametrize("held", [P08, B1], ids=["jravan-only-race", "race-in-both-stores"])
+def test_a_holdout_day_in_the_jravan_store_is_never_read(tmp_path, monkeypatch, held):
+    """#909: a holdout day (patched) is read from neither store: a race only jravan holds (P08)
+    or one both hold (B1, whose jra rows the scoped read drops: jravan's copy must not stand in
+    for them) has no row; every other race's rows are as without the holdout day."""
+    data = point_data_dir(tmp_path, monkeypatch)
+    races = write_jravan_world(data)
+    monkeypatch.setattr(workouts, "cha_workouts", fake_cha_workouts)
+    patch_holdout(monkeypatch, [held.day])
+
+    got = built_workouts(Path(workouts.build_workout_table()))
+
+    assert not [r for r in got if r[1] == held.day]
+    assert got == expected_workouts(races, jravan=JRAVAN_ONLY, held={held.day})
 
 
 @pytest.mark.local
