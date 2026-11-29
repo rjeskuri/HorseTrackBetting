@@ -495,6 +495,13 @@ t. **Open (owner decision, the epic's open question):** whether a 発表 minute 
 availability time for a bettor, i.e. how long after it the board was actually in hand. The data
 does not answer it; until the owner rules, nothing here adds a lag.
 
+The measurement (#791): `horsetrack japan board-lag run` (`countries/japan/research/board_lag.py`,
+family `japan-board-lag-v1`, frozen before any read) matches each JRA-VAN WIN board on the logged
+development days to the first of our captures of the race with the same WIN prices on every
+runner, and writes the private report and `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`
+(`lag_s`, `post_close_min`, `statistic`, `days`, `family_id`, `run_id`). The figures are
+withheld (D21). The lag is an upper bound limited by the logger's cadence.
+
 データ区分 on a time-series record: 1 (中間, intermediate), 2 (前日売最終, the day-before close),
 3 (最終) and 4 (確定); which of them the export carries, and how often, is withheld (D21), in
 `jravan-spec-figures.md` (the build report counts the records per データ区分). The 確定 board is
