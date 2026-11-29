@@ -16,6 +16,8 @@
 tables:
   # The board at t: the latest capture fetched by t. HKTrack rows have no fetched_utc, so their
   # snapshot_utc counts. The payout and the final-capture flag come from the whole day's log.
+  # The JRA-VAN history boards (no fetched_utc) read through board.snapshot: boards.jravan_boards
+  # at the end of this file (owner decision 3a, 2026-11-29).
   odds_timeseries:
     kind: column
     column: fetched_utc
@@ -216,3 +218,21 @@ tables:
     anchor: race_date
     tz: Asia/Tokyo
     offset_min: 0
+
+# The boards the board readers build (countries/japan/board/snapshot.py, docs/specs/board-at-t.md),
+# not store views: load_availability reads `tables:` only.
+boards:
+  # JRA-VAN odds history (processed/jravan/odds_timeseries/, rows without fetched_utc): owner
+  # decision 3a, 2026-11-29. A row is available at snapshot_utc + lag_s; a row stamped fewer than
+  # post_close_min minutes before its post is on no board. Both values are JRA-VAN-derived and
+  # stay in the private lag file (D21), written by #791; read with board.snapshot.load_board_lag
+  # and passed as board_at's jravan_lag (frozen studies keep the reads their specs name).
+  jravan_boards:
+    rows: without fetched_utc
+    available: snapshot_utc + lag_s
+    post_close: stamped fewer than post_close_min minutes before the post, on no board
+    lag_file: $HORSETRACK_DATA_DIR/reports/jravan-board-lag.json
+    written_by: horsetrack japan board-lag run
+    logged_rows: fetched_utc, the odds_timeseries rule above
+    checkpoints: T-11 and T-6, stamped at or before post - k min and read at post - k min + lag_s
+    decision: owner decision 3a, 2026-11-29
