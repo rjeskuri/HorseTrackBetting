@@ -433,6 +433,73 @@
     return out + "</li>";
   }
 
+  /* Owner 2026-11-29: a spread or box is one bet placed together. The payload lists each ticket
+   * once under its best row, the other rows buying it as duplicates; regroup it per row (rule),
+   * every ticket the rule buys on this board, one group per distinct ticket set (its best row),
+   * ranked by that row's shrunk return. */
+  function betGroups(best) {
+    var byRow = {}, order = [];
+    bestBetsOf(best).forEach(function (e) {
+      var dups = own(e, "duplicates");
+      var rows = [e].concat(Array.isArray(dups) ? dups.filter(function (d) {
+        return d && typeof d === "object";
+      }) : []);
+      var ticket = { pool: own(e, "pool"), combination: own(e, "combination"),
+        horses: own(e, "horses") };
+      rows.forEach(function (r) {
+        var id = String(own(r, "option_id"));
+        if (!has.call(byRow, id)) { byRow[id] = { row: r, tickets: [] }; order.push(id); }
+        byRow[id].tickets.push(ticket);
+      });
+    });
+    var shrunk = function (g) { var n = num(own(g.row, "shrunk_per_100")); return n === null ? -1e9 : n; };
+    var groups = order.map(function (id) { return byRow[id]; });
+    groups.sort(function (a, b) {
+      return shrunk(b) - shrunk(a) || String(own(a.row, "option_id")).localeCompare(String(own(b.row, "option_id")));
+    });
+    var seen = {}, out = [];
+    groups.forEach(function (g) {
+      var key = g.tickets.map(function (t) { return t.pool + ":" + t.combination; }).sort().join("|");
+      if (has.call(seen, key)) { seen[key].also.push(g.row); return; }
+      g.also = []; seen[key] = g; out.push(g);
+    });
+    return out;
+  }
+
+  function groupHtml(g, rank, feed, raceId, race) {
+    var r = g.row, t = num(own(r, "shrunk_per_100")) !== null && num(own(r, "shrunk_per_100")) >= 100 ? "strong" : "muted";
+    var pools = {};
+    g.tickets.forEach(function (k) { pools[String(k.pool)] = true; });
+    var poolText = Object.keys(pools).map(function (c) { return has.call(POOL_NAMES, c) ? POOL_NAMES[c] : c; }).join(" + ");
+    var n = g.tickets.length;
+    var out = '<li class="best-bet" data-best-group="' + esc(own(r, "option_id")) + '">' +
+      '<div class="best-head"><span class="' + BADGE_CLASS[t] + '" data-highlight="' + t + '">' +
+      esc(rank) + '</span><b data-col="bet">' + esc(poolText) + " · " + n + " ticket" + (n === 1 ? "" : "s") +
+      " · ¥" + (n * 100).toLocaleString("en") + " at ¥100 each</b></div>" +
+      '<p class="small" data-col="rule">' + esc(own(r, "description")) + "</p>" +
+      '<table class="small mono best-tickets"><thead><tr><th>Ticket</th><th class="num">Odds now</th><th class="num">Model p</th></tr></thead><tbody>' +
+      g.tickets.map(function (k) {
+        var code = String(k.pool), combination = String(k.combination);
+        var p = num(own(pModelOf(race, code), combination));
+        return '<tr data-best-pool="' + esc(code) + '" data-best-combination="' + esc(combination) + '"><td>' +
+          esc(ticketText(k)) + '</td><td class="num">' + esc(currentOdds(plainLine(feed, raceId, code, combination))) +
+          '</td><td class="num">' + esc(percentText(p)) + "</td></tr>";
+      }).join("") + "</tbody></table>" +
+      '<dl class="best-figures">' +
+      item("Shrunk / ¥100", "shrunk", one(own(r, "shrunk_per_100"))) +
+      item("Raw / ¥100", "raw", one(own(r, "return_per_100"))) +
+      item("CI", "ci", one(own(r, "ci_lo")) + " to " + one(own(r, "ci_hi"))) +
+      item("Bets", "bets", own(r, "n") === null ? DASH : String(own(r, "n"))) +
+      item("Meetings", "meetings", own(r, "n_meetings") === null ? DASH : String(own(r, "n_meetings"))) +
+      item("Variants", "variants", String(own(r, "variants_searched"))) + "</dl>";
+    if (g.also.length) {
+      out += '<p class="small muted">Same tickets, lower-ranked rows: ' + g.also.map(function (a) {
+        return esc(own(a, "option_id")) + " · " + esc(one(own(a, "shrunk_per_100")));
+      }).join("; ") + "</p>";
+    }
+    return out + "</li>";
+  }
+
   /* The best-bets tab of one venue: `best` is one /best-bets?venue= payload. */
   function renderBestBets(best, feed, shadowFeed, opts) {
     opts = opts || {};
@@ -461,12 +528,12 @@
       out += '<p class="muted small">No best bet on this board' +
         (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
     } else {
-      if (bets.length > BEST_SHOWN) {
-        out += '<p class="muted small" data-best-shown>Top ' + BEST_SHOWN + " of " + bets.length +
-          " tickets.</p>";
-      }
-      out += '<ol class="best-list">' + bets.slice(0, BEST_SHOWN).map(function (b) {
-        return betHtml(b, feed, raceId, race);
+      var groups = betGroups(best);
+      out += '<p class="muted small" data-best-shown>' + (groups.length > BEST_SHOWN ? "Top " +
+        BEST_SHOWN + " of " + groups.length : groups.length) + " bets; each bet is every ticket " +
+        "its rule buys on this board, placed together.</p>";
+      out += '<ol class="best-list">' + groups.slice(0, BEST_SHOWN).map(function (g, i) {
+        return groupHtml(g, i + 1, feed, raceId, race);
       }).join("") + "</ol>";
     }
     out += "</div>";
