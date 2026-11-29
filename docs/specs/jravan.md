@@ -495,7 +495,7 @@ t. The build still writes the stamp as it is and adds no lag. Whether a 発表 m
 availability time for a bettor was open until the owner's decision 3a (2026-11-29, #792): a
 JRA-VAN board is in hand only at its stamp plus the availability lag measured on our logged days
 (#791, `horsetrack japan board-lag run`), and the captures stamped inside the post-close window
-(the T-1/T-0 captures from 2022 on) are on no decision board. Both values are JRA-VAN-derived and
+(the T-1/T-0 captures) are on no decision board. Both values are JRA-VAN-derived and
 stay in the private lag file `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (D21). New
 readers apply them through `board.snapshot`'s `jravan_lag` and name the history checkpoints T-11
 and T-6 (docs/specs/board-at-t.md, "JRA-VAN history: stamp plus lag"); frozen studies keep the

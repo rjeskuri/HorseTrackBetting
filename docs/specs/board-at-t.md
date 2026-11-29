@@ -31,8 +31,8 @@ Code: `src/horsetrack/countries/japan/board/snapshot.py`. Input: rows of the odd
 
 The owner's decision 3a (2026-11-29, #792): a JRA-VAN history row (`processed/jravan/
 odds_timeseries/`, no `fetched_utc`) is in a bettor's hand only after its stamp plus the
-availability lag, and the captures stamped just before the post (the T-1/T-0 captures from 2022
-on) are post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
+availability lag, and the captures stamped just before the post (the T-1/T-0 captures) are
+post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
 
 - `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None)` reads `lag_s` and
   `post_close_min` from the private lag file, `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`
