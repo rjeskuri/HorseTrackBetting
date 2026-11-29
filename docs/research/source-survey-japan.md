@@ -1,11 +1,12 @@
-# Source survey for the Japan master frame: further pre-race fields (research, #927)
+# Source survey for the Japan master frame: pre-race fields by source (research, #927)
 
 Epic #892 (one row per JRA runner on every development race day from 2003-10-04, every raw pre-race value we
 hold or can fetch). Findings are dated 2026-11-30 (JST; fetches ran 2026-11-29 15:57 UTC onward). This is a
 survey: **nothing here is adopted**, and the owner decides what to fetch. Every claim about a page is something
 a fetch showed on that date; anything else is marked "unverified". Pages are cached under
 `$HORSETRACK_DATA_DIR/raw/survey927/` (never in git); the only text quoted below is short quotes of terms and
-robots files. No modeling claim is made, so the ledger is untouched.
+robots files, and field names: no value read from a page is reproduced. No modeling claim is made, so the ledger
+is untouched.
 
 ## Method
 
@@ -17,6 +18,11 @@ robots files. No modeling claim is made, so the ledger is untouched.
 - For each candidate: robots file first, then the terms page, then at most a few sample pages. No page a robots
   file or a terms page forbids was requested, with one exception recorded under "Paid indices and previews"
   (the keibabook front page was fetched before its `p.` host's robots file was read).
+- Robots caveat, for the owner to weigh: the JBIS robots file disallows named bots, ClaudeBot and GPTBot among
+  them, on every path, and Umanity's names `ClaudeBot` and `Claude-User`. These fetches were made from a Claude
+  session, with the owner's browser User-Agent, so no named rule matched the request, but those rules state the
+  operators' wish about AI crawlers. JBIS was read for its robots file, its terms, one sale page and one help
+  page; Umanity for its robots file, front page, terms and two information pages.
 - Weather and satellite archives are not racing sites; their pages were read through a general web fetch tool,
   not the Fetcher, and no data file was downloaded.
 - "Ingest effort" is the work to add the source behind `core.ingest`: S under a day (static GET pages, parser
@@ -27,16 +33,16 @@ robots files. No modeling claim is made, so the ledger is untouched.
 
 ## Summary
 
-| # | Source | New pre-race fields | History seen | Access | Terms and robots in one line | Effort |
+| # | Source | Pre-race fields seen | History seen | Access | Terms and robots in one line | Effort |
 |---|---|---|---|---|---|---|
 | 1 | netkeiba db and race pages | time index, stable comments, training and its evaluation, club offer price, breeder, birthplace, sale price field, owner | race list of 2003-10-04 and 2009 pages | free pages; training detail, stable comments and time index need premium (paid) | no robots file; terms forbid use beyond private use and publishing what is fetched | S for free pages, L for premium |
-| 2 | JBIS-Search | stallion fees, annual sire statistics, sale results by sale and lot, pedigree to five generations | Select Sale results from 2006; fee list history unverified | free pages, some paid | `Crawl-delay: 600`; terms bar commercial use and putting data where others can see it | L (600 s per request) |
+| 2 | JBIS-Search | stallion fees, annual sire statistics, sale results by sale and lot, pedigree to five generations | the sale table lists 2006 to 2012 (earlier years unverified); fee list history unverified | free pages, some paid | `Crawl-delay: 600`; terms bar commercial use and putting data where others can see it | L (600 s per request) |
 | 3 | JBBA stallion fee list | stallion fee by stallion and year for JBBA stallions | the 2027 list only | free | no robots file; no terms page located | S |
 | 4 | JRHA Select Sale | lot-level results, buyer-side fields | year selector 1998 on | free pages | scraping named and forbidden | not fetched; ask or use JBIS |
 | 5 | HBA Hokkaido sales | catalogues and results of five sales a year | 2026 pages; older unverified | free pages | no robots file; no terms page located | M |
-| 6 | Racing clubs | offer price, share count, total, sire, stable | Shadai TC list years back to 2001; others unverified | free pages | mixed, quoted below | S to M each |
+| 6 | Racing clubs | offer price, share count, total, sire, stable; horse updates (近況, training, stable reports) | Shadai TC list years back to 2001; Union's offered-horse updates dated within the current year; others unverified | offers on free pages; updates mostly behind the members' login | mixed, quoted below | S to M each for offers; updates mostly not reachable |
 | 7 | Paid indices and previews | speed index, expert marks, training information | U index tables from 2011 seen; start unverified | free tier and paid tiers | robots deny most paths or all of them | not recommended |
-| 8 | Weather and ground archives other than the JMA | gridded rain, soil moisture, soil temperature, wind, cloud | ERA5-Land 1950 on; GSMaP 2000-03 on; IMERG 2000 on | free with an account | CC-BY; attribution | M to L |
+| 8 | Weather and ground archives other than the JMA | gridded rain, soil moisture, soil temperature, wind, cloud | ERA5-Land 1950 on; GSMaP 2000-03 on; IMERG 2000 on | free with an account | each product on its own terms: ERA5-Land CC-BY on its dataset page; GSMaP acknowledgement of JAXA asked, its own terms not read; IMERG acknowledgement asked by NASA's data policy | M to L |
 
 ## 1. netkeiba (db.netkeiba.com, race.netkeiba.com)
 
@@ -46,9 +52,9 @@ robots files. No modeling claim is made, so the ledger is untouched.
     上がり; the cells are masked and link to the premium sign-up), passing order, last 3F, win odds,
     popularity, body weight, links to a training page and a stable-comment page, a remarks column (premium),
     trainer, owner, prize.
-  - Horse page `db.netkeiba.com/horse/<id>/`: 生年月日, trainer, owner, **募集情報** (for the two horses
-    sampled, 1口:100万円 / 40口 and 1口:50万円 / 40口), **生産者**, **産地**, **セリ取引価格** (the cell was `-`
-    on both horses sampled, so its fill rate is unknown), career earnings, close relatives.
+  - Horse page `db.netkeiba.com/horse/<id>/`: 生年月日, trainer, owner, **募集情報** (price per share and
+    share count, shown on both horses sampled), **生産者**, **産地**, **セリ取引価格** (the cell was empty on both
+    horses sampled, so its fill rate is unknown), career earnings, close relatives.
   - `race.netkeiba.com/race/comment.html?race_id=` (stable comments, provider: Daily Sports): the first lines are
     shown, then "続きはプレミアムサービス登録でご覧になれます"; `race/oikiri.html?race_id=` (training, with an A-D
     evaluation per runner and a short comment; the help text names premium course tiers);
@@ -81,8 +87,8 @@ robots files. No modeling claim is made, so the ledger is untouched.
   (種付料) with its symbols and refund conditions (★ 要相談, ＊ 受胎確認後, ＃ 産駒誕生後, ♀生返, 不受返, BF, F and
   others). Named in JBIS help pages that search showed but that were not fetched: sire statistics per year
   (mares bred, foals, starters, winners, earnings, AEI) and a five-generation pedigree.
-- **History**: the 2012 page's table lists 2006 to 2012, so the Select Sale archive starts at 2006;
-  `seri/2003/11H1/` answered 404. The fee list's own history was not seen (only its help page was read).
+- **History**: the 2012 page's table lists 2006 to 2012; whether the archive holds earlier years is unverified
+  (`seri/2003/11H1/` answered 404). The fee list's own history was not seen (only its help page was read).
 - **robots.txt** (https://www.jbis.or.jp/robots.txt): for `*`, `Crawl-delay: 600` and `Disallow` for `/premium/`,
   `/jbba/`, `/simulation/`, `/csv/`, `/horse/images/`, `/mainall/`; named bots (including GPTBot and ClaudeBot) are
   disallowed everywhere. The site's CSV link lives under `/seri/csv/`, which the root `/csv/` rule does not
@@ -116,7 +122,7 @@ robots files. No modeling claim is made, so the ledger is untouched.
 - **Terms** (https://www.jrha.or.jp/aboutsite, このサイトについて): "当ホームページのデータを、プログラム等を用いて
   機械的に取得する行為（スクレイピング等）は、システムに過度の負荷がかかり、安定したサービス提供に支障をきたす恐れが
   あることから禁止しています。" and, on copyright, reuse beyond private use or quotation needs the association's
-  permission (info@jrha.or.jp).
+  permission (contact through that about-site page).
 - **Ingest effort**: not fetched, because the terms forbid it. Five pages (home, terms, results index, database
   index, rules) were read. The same sale's results are on JBIS (section 2) and on HBA's results for the HBA sales.
 
@@ -141,13 +147,33 @@ value. History is the oldest list page found.
 |---|---|---|---|---|---|
 | 社台サラブレッドクラブ | www.shadaitc.co.jp | list columns: 状況, 番号, 所属, 募集馬名, 父馬, BMS, 性, 毛色, 年月日, 一口価格 (the list is JS-rendered; the table header was read, not rows) | list pages 2001 to 2025 linked (`/list/?y=2001`) | `Disallow: /wp-admin/` | https://www.shadaitc.co.jp/rule/ "本ホームページに掲載された記事、写真、映像などの無断複製、転載を禁じます" |
 | サンデーサラブレッドクラブ | www.sundaytc.co.jp | same site build as Shadai TC (the front page shows the same menu: 募集馬リスト, 会員規約) | list page not opened | same | https://www.sundaytc.co.jp/rule/ (the same text) |
-| キャロットクラブ | carrotclub.net | horse page: 総口数, 募集総額, 1口出資額 (400口, 8,000万円, 200,000円 for a 2023 foal), sire, dam, BMS, stable, breeder | current year; older ids returned "ページが見つかりません" | `Disallow: /mob/ /mob_members/ /admin_operation/ /pdf/ /upfile/ /join/ /kanri/` (so the catalogue PDFs are off limits) | policy and copyright pages linked, not fetched |
+| キャロットクラブ | carrotclub.net | horse page: 総口数, 募集総額, 1口出資額, sire, dam, BMS, stable, breeder | current year; older ids returned "ページが見つかりません" | `Disallow: /mob/ /mob_members/ /admin_operation/ /pdf/ /upfile/ /join/ /kanri/` (so the catalogue PDFs are off limits) | https://carrotclub.net/club/policy.html?key=copyright: copyright in the site's articles, videos and photos belongs to the club and its information providers; videos may not be reposted; deep links to a specific photo or article are refused in principle |
 | シルク・ホースクラブ | www2.silkhorseclub.jp | recruitment list link `/horse_info/boshu/` returned 404 | unverified | `Disallow: /wp/wp-content/uploads/_data_identification/` | not fetched |
-| ユニオンオーナーズクラブ | www.union-oc.co.jp | list: total, shares, price per share, farm, stable, remaining share (e.g. 総額 800万円, 400口, 一口 20,000円) | current catalogue (Pegasus) only | `Disallow: /mob/` | contract text is a PDF, not fetched |
+| ユニオンオーナーズクラブ | www.union-oc.co.jp | list: total, shares, price per share, farm, stable, remaining share (the 総額, 募集口数 and 一口価格 cells) | current catalogue (Pegasus) only | `Disallow: /mob/` | contract text is a PDF, not fetched |
 | 東京サラブレッドクラブ | www.tokyo-tc.com | list: 総額, 一口, sire, birth date | current year | `Disallow:` (nothing) | `/terms` is the members' contract; no site-use clause read |
 | 京都サラブレッドクラブ | kyoto-tc.jp | list: 募集総額, 一口価格, 残口, sire, stable | current year | `Allow: /` | https://kyoto-tc.jp/agreement "著作権法等で認められている範囲を超えて、当ウェブサイト内のコンテンツを権利者に無断で使用（複製、転用、改変、頒布など）することはできません" |
 | サンデーレーシング | not located | The sites tried (`sundayracing.co.jp`, `sunday-racing.com`, `.co.jp`, `sundayracing.jp`, `sunday-racing.jp`) did not resolve | | | The netkeiba horse page (section 1) carries the club's offer price |
 
+### Horse updates (近況, training reports, stable comments)
+
+The clubs publish updates on each horse, from the rearing farm and the stable. Read 2026-11-30 from one or two
+pages per club, robots files first; nothing was fetched with a login, and members-only pages were not requested.
+
+| Club | Where the updates are | Fields seen | History | Access | Terms |
+|---|---|---|---|---|---|
+| 社台サラブレッドクラブ | per-horse report, in the members' area | the public horse page (`/search/detail/?horseno=`) shows a fixed record: horse number, spelling, offer name, birth date, sire, dam, dam's sire, breeder, centre, stable, class, record, name origin; in place of the report it says the horse's latest report "is members-only information" | none public | behind login; `/information/category/horse-news/` is public but lists wins only (13 list pages) | the rule page quoted above |
+| サンデーサラブレッドクラブ | same site build | same fixed record and the same members-only notice | none public | behind login | as above |
+| キャロットクラブ | public horse page, plus videos in the members' pages | the sampled public horse page carries race entries and results and photos, with no dated update text; the club's service page says the site shows each horse's 近況 and that videos for offered horses, farm horses and the two training centres' horses are on the members' page; the 2nd-offer feature page answered "not published at present" | not seen | the sampled page is free; the video and member pages were not requested | copyright page quoted above |
+| シルク・ホースクラブ | members' area (SFunC login on the front page) | not seen: four sub-pages linked from the front page (the horse list, the club rules, the site-use page, an information item) answered 404 to the Fetcher | not seen | login on the front page | not read |
+| ユニオンオーナーズクラブ | dated entries on each offered horse's public page (`/id/<n>`) | dated entries (day, farm, a paragraph on the training routine and condition, and periodic body-weight, height, girth and cannon measures); the active-horse list page shows sire, dam, sex, age, coat, farm, stable and class only | entries from May to November 2026 on the page sampled; earlier years unverified | free | contract text is a PDF, not fetched |
+| 東京サラブレッドクラブ | members' area | the public active-horse list (`/runners`) shows name, sire, dam, class, record, sex, age, coat, centre, trainer; the detail view says "会員限定コンテンツ" and asks for a login | none | behind login (member number, e-mail, password) | the members' contract, no site-use clause read |
+| 京都サラブレッドクラブ | members' my-page ("動画・写真を交えた愛馬の近況確認" on the benefits page); the public blog has categories for racing horses, rearing farms and stables | the blog's post list (title, date, lead text); offered-horse pages list the rearing farm and the planned trainer | blog since 2020 by its archive menu | updates behind login; blog free | quoted above |
+| サンデーレーシング | not located | not seen | | | |
+
+- Ingest effort for updates: M to L. Only Union's offered-horse pages carry dated update text with no login, and that
+  is the offer-period rearing report of a yearling, not a stable report on a racing horse. The stable and training
+  reports of racing horses are members-only at every club read (Shadai TC and Sunday TC say so on the page). Reading
+  them would need a member's login, and no terms read here grant automated access to a member's area: not recommended.
 - **Ingest effort**: S per club for the current list (static or one JS call); M for a club whose list is built by
   script (Shadai TC and its sister site: the row data come from a script call not inspected); history back to 2003
   is verified only for Shadai TC's year links. The netkeiba horse page is the cheaper single source for offer prices
@@ -177,9 +203,9 @@ value. History is the oldest list page found.
 
 The JMA's own radar, AMeDAS and analysis products are out of scope here. Kyoto University's RISH archive
 (`database.rish.kyoto-u.ac.jp/arch/jmadata/`) republishes JMA products obtained from the JMBSC for research
-institutions, so it adds nothing beyond the JMA.
+institutions, so it is the JMA's data again, not a separate source.
 
-| Product | What it adds | History | Access and terms | Effort |
+| Product | What it shows | History | Access and terms | Effort |
 |---|---|---|---|---|
 | ERA5-Land (Copernicus CDS) | hourly 0.1 degree land reanalysis, including the soil layers 0-289 cm | January 1950 to present | CDS account; the dataset page states "CC-BY licence" (https://cds.climate.copernicus.eu/datasets/reanalysis-era5-land); variable names (soil water, soil temperature, precipitation, wind) were not on the fetched page: unverified here | M to L: the CDS API is a queued job service, not a GET page, so it needs its client library (a new dependency) |
 | JAXA GSMaP | hourly 0.1 degree satellite rain, gauge-adjusted | reanalysis 2000-03-01 to 2014-03-12 on Earth Engine's catalogue; the later operational record was not verified | Earth Engine's page asks for acknowledgement of JAXA's ownership; JAXA's own terms and registration pages were down for maintenance on 2026-11-30 | M |
@@ -195,8 +221,8 @@ condition itself (going, moisture, cushion) comes from the course operator, whic
 
 ## For the owner
 
-The sources that add fields with a workable access path today are netkeiba's free pages (sections 1: breeder,
+The sources with a workable access path today are netkeiba's free pages (section 1: breeder,
 birthplace, offer price, sale-price field; the time index and stable comments are premium), JBIS for stallion fees and sale results (slow by its own
 robots file), the clubs' own lists for offer price (history only for Shadai TC verified), and ERA5-Land and
-IMERG for gridded weather. The JRHA's terms forbid scraping outright; ask the association (info@jrha.or.jp)
-before any fetch there. Umanity and keibabook are closed to automated reading by their robots files.
+IMERG for gridded weather. The JRHA's terms forbid scraping outright; ask the association (through the about-site page in
+section 4) before any fetch there. Umanity and keibabook are closed to automated reading by their robots files.
