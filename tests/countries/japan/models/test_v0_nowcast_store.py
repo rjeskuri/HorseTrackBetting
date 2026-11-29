@@ -37,9 +37,10 @@ import importlib
 import json
 import math
 import os
+import shutil
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pandas as pd
 import pyarrow as pa
@@ -189,6 +190,14 @@ def jravan_dir(data_dir: Path) -> Path:
 
 
 def write_store(data_dir: Path, variant: dict) -> None:
+    """The variant's store (`build_store`) under `data_dir`: a fresh, writable copy of the module's
+    template for that variant, built once by `store_templates`."""
+    (name,) = [k for k, v in VARIANTS.items() if v is variant]
+    template = _STORE_TEMPLATES[name]
+    shutil.copytree(template, data_dir, dirs_exist_ok=True, copy_function=shutil.copyfile)
+
+
+def build_store(data_dir: Path, variant: dict) -> None:
     """The variant's development days, a valid holdout day and a corrupt one (any read raises),
     a pre-era day, and the jravan races table. The days outside development drift sharply, so a
     leak would move the cells."""
@@ -322,6 +331,26 @@ def write_current_fits(data_dir: Path) -> dict:
 
 
 # ---------------------------------------------------------------- fixtures
+
+
+_STORE_TEMPLATES: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def store_templates(tmp_path_factory):
+    """Each variant's store, built once per module (per xdist worker) into a template whose files
+    are read-only; `write_store` copies it into each test's own data dir, so every test still
+    reads, rewrites and tampers with a fresh store and its own registry."""
+    root = tmp_path_factory.mktemp("nowcast-store-templates")
+    for name, variant in VARIANTS.items():
+        folder = root / name
+        build_store(folder, variant)
+        for path in folder.rglob("*"):
+            if path.is_file():
+                path.chmod(0o444)
+        _STORE_TEMPLATES[name] = folder
+    yield MappingProxyType(dict(_STORE_TEMPLATES))
+    _STORE_TEMPLATES.clear()
 
 
 @pytest.fixture
