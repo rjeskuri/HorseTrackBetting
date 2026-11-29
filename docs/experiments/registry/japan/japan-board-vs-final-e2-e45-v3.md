@@ -8,27 +8,27 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E45 | PLACE:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | PLACE:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | PLACE:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | PLACE:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | WIN:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E2 | WIN:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | WIN:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E2 | WIN:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:lag=0:fit=q_board | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:lag=0:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:lag=10:fit=q_board | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:lag=10:fit=q_final | scored | withheld (licensed source) | | | | |
+| E45 | PLACE:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | PLACE:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | PLACE:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | PLACE:lag=10:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:lag=10:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | TRIO:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | TRIO:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | TRIO:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | TRIO:lag=10:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | WIN:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | WIN:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | WIN:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | WIN:lag=10:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | coefficients:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | coefficients:lag=0:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | coefficients:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | coefficients:lag=0:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | coefficients:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | coefficients:lag=10:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | coefficients:lag=10:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | coefficients:lag=10:fit=q_final | withheld (licensed source) | | | | | |

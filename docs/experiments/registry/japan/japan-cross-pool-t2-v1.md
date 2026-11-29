@@ -8,8 +8,8 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E25 | x_cross:normalised | scored | withheld (licensed source) | | | | |
-| E25 | x_cross:calibrated | scored | withheld (licensed source) | | | | |
-| E25 | x_cross+fav:normalised | scored | withheld (licensed source) | | | | |
-| E25 | x_cross+fav:calibrated | scored | withheld (licensed source) | | | | |
-| E25 | pair:quinella | scored | withheld (licensed source) | | | | |
+| E25 | pair:quinella | withheld (licensed source) | | | | | |
+| E25 | x_cross+fav:calibrated | withheld (licensed source) | | | | | |
+| E25 | x_cross+fav:normalised | withheld (licensed source) | | | | | |
+| E25 | x_cross:calibrated | withheld (licensed source) | | | | | |
+| E25 | x_cross:normalised | withheld (licensed source) | | | | | |

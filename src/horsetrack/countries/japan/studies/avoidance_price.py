@@ -1297,6 +1297,28 @@ def _evaluated(row: dict, evaluation: str) -> dict:
     return head | {"evaluation": evaluation} | row
 
 
+def _segments(
+    ctx: _Ctx, fold: str, comparison: RuleComparison, changed: set[str], races: pd.Index
+) -> list:
+    """L7 (#466): the comparator's favourite ticket(s) split by the rule's skip over the paired
+    `races`, each per yen staked (a skipped race at what its ticket returns, not at its stake
+    back): per segment its mean return (meeting-clustered bounds as the other means, n its races)
+    and its meetings. A segment with no race has no mean and 0 meetings."""
+    metrics = []
+    for side, picked in (
+        ("skipped", [r for r in races if r in changed]),
+        ("kept", [r for r in races if r not in changed]),
+    ):
+        n, meetings = len(picked), 0
+        if picked:
+            pick = pd.Index(picked, name="race_id", dtype=object)
+            b = paired_bootstrap(comparison.comparator_return.loc[pick], ctx.clusters, **ctx.boot())
+            metrics.append(_metric(fold, f"{side}_mean_return", b.mean, n, b.lo, b.hi))
+            meetings = b.n_clusters
+        metrics.append(_metric(fold, f"{side}_meetings", meetings, n))
+    return metrics
+
+
 def _forward(
     study: Study,
     ctx: _Ctx,
@@ -1346,6 +1368,8 @@ def _forward(
         _metric(WALK_FORWARD_FOLD, "meetings", iv.n_clusters, n),
         _metric(WALK_FORWARD_FOLD, "races_changed", k, n),
     ]
+    if variant.hypothesis_id == "L7":
+        metrics += _segments(ctx, WALK_FORWARD_FOLD, comparison, changed, pick)
     diff = series["paired_return_difference"]
     windows = diff.groupby(diff.index.map(ctx.fold_of), sort=True)
     for label, values in windows:
@@ -1399,6 +1423,8 @@ def _scored(study: Study, ctx: _Ctx, run: _Run, variant: Variant, compute, pendi
     n = comparison.n_races
     k = len(changed & set(comparison.diff.index))
     metrics.append(_metric(FOLD, "races_changed", k, n))
+    if run.rule == "L7":
+        metrics += _segments(ctx, FOLD, comparison, changed, comparison.diff.index)
     study.variants[-1] = replace(done, metrics=tuple(metrics))
     row = study.tables["comparisons"][-1]
     for name, side in SIDES.items():
