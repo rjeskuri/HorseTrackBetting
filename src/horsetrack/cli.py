@@ -41,6 +41,7 @@ from horsetrack.countries.japan.jravan.reconcile import (
     reconcile_command as jravan_reconcile_command,
 )
 from horsetrack.countries.japan.jravan.runners import runners_command as jravan_runners_command
+from horsetrack.countries.japan.jravan.sales import sales_command as jravan_sales_command
 from horsetrack.countries.japan.jravan.timeseries import (
     timeseries_command as jravan_timeseries_command,
 )
@@ -147,6 +148,7 @@ jravan.command("mining")(jravan_mining_command)
 jravan.command("races")(jravan_races_command)
 jravan.command("reconcile")(jravan_reconcile_command)
 jravan.command("runners")(jravan_runners_command)
+jravan.command("sales")(jravan_sales_command)
 jravan.command("timeseries")(jravan_timeseries_command)
 jravan.command("votes")(jravan_votes_command)
 jravan.command("workouts")(jravan_workouts_command)
