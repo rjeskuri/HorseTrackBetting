@@ -414,11 +414,32 @@ def nowcast_fit_command(
             "current.json at it.",
         ),
     ] = False,
+    folds: Annotated[
+        bool,
+        typer.Option(
+            "--folds",
+            help=f"Refit per walk-forward fold on the {SOURCE} history at the boards' real ages "
+            "(#794), under models/japan/v0/folds/; current.json is left alone.",
+        ),
+    ] = False,
+    variant: Annotated[
+        str | None,
+        typer.Option(
+            "--variant",
+            help="With --folds: reform (training from 2014-06-07) or full-era (every day file, "
+            "with the era term).",
+        ),
+    ] = None,
 ) -> None:
     """Refit #116's drift nowcast on the JRA-VAN odds history and point the shadow at it."""
-    if not from_store:
+    if folds and not from_store:
+        from horsetrack.countries.japan.models.v0 import nowcast_folds
+
+        nowcast_folds.run_command(variant)
+        return
+    if not from_store or folds or variant is not None:
         typer.echo(
-            "only --from-store is supported here; the logged-days fit is "
+            "give --from-store, or --folds --variant reform|full-era; the logged-days fit is "
             "`python -m horsetrack.countries.japan.models.v0.nowcast --fit`",
             err=True,
         )
