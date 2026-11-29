@@ -379,3 +379,52 @@ def test_win5_page_gives_the_pool_the_carryover_and_the_five_designated_races(ca
         "source_update_utc": updated,
     }
     assert {key: row.get(key) for key in want} == want
+
+
+# ---------------------------------------------------------------- pool totals when printed (#802)
+#
+# Ticket #802: a tier-2 page (馬単, 3連複, 3連単) gives exactly one "__pool__" row whenever its
+# 発売票数 block prints its own pool's tickets (investment = tickets x 100 yen, a printed 0
+# included): never another pool's row on the table, never the 総票数合計 row (all pools' tickets);
+# and none when the page prints no block (every tier-2 page logged on 2026-11-28 was captured
+# before the close, and none printed one). The block is in the real layout (jradb_pages._votes);
+# the prices are the page's either way.
+
+TIER2_TOTALS = {
+    # pool: (its votes label, the board as laid out, the board as logged)
+    "FORECAST": (
+        "馬単",
+        {(1, 2): 25.3, (2, 1): 31.8, (10, 9): 412.0},
+        {"1,2": 25.3, "2,1": 31.8, "10,9": 412.0},
+    ),
+    "TRIO": ("3連複", {(1, 2, 3): 18.4, (12, 3, 7): 2045.1}, {"1,2,3": 18.4, "3,7,12": 2045.1}),
+    "TIERCE": (
+        "3連単",
+        {(1, 2, 3): 95.2, (3, 2, 1): 333.3, (12, 3, 7): 12345.6},
+        {"1,2,3": 95.2, "3,2,1": 333.3, "12,3,7": 12345.6},
+    ),
+}
+TIER2_TICKETS = (1, 4_321, 98_765_432, 0)
+
+
+@pytest.mark.parametrize("pool", list(TIER2_TOTALS))
+def test_every_tier2_page_gives_its_pool_total_when_printed(pool):
+    label, odds, want = TIER2_TOTALS[pool]
+    others = [lab for p, (lab, _, _) in TIER2_TOTALS.items() if p != pool]
+    for i, tickets in enumerate(TIER2_TICKETS):
+        for votes in (
+            [(label, tickets)],  # as printed: its own pool, then 総票数合計
+            [(others[0], 777 + i), (label, tickets), (others[1], 555 + i), ("枠連", 3 + i)],
+        ):
+            body = pages.legs(SAT, MEETING, 11, odds, state=NOW_STATE, votes=votes)
+            rows = rows_of(body, pool)
+            assert prices(rows) == want, (pool, votes)
+            totals = [r for r in rows if r["combination"] == POOL]
+            assert totals == [pool_row(pool, float(tickets * UNIT_STAKE))], (pool, votes)
+
+    # Before the close: no block, so no "__pool__" row; the prices as printed.
+    body = pages.legs(SAT, MEETING, 11, odds, state=NOW_STATE)
+    assert b'id="votes"' not in body
+    rows = rows_of(body, pool)
+    assert prices(rows) == want
+    assert [r for r in rows if r["combination"] == POOL] == []

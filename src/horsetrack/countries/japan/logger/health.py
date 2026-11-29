@@ -6,8 +6,13 @@ a capture: from the window start to the first capture, between captures, and fro
 to the post. A race with no capture inside its window has the whole window as its gap.
 
 A health line: `<venue> snapshots=N rows=N failures=N wrong_meeting=N max_gap_t20_s=N
-stopped=<reason>`, with `<date> ` in front when the date is given; max_gap_t20_s is in whole
-seconds, `-` when the venue has no post time; with tier 2 on (ticket #130) the line ends
+pool_totals=n/m stopped=<reason>`, with `<date> ` in front when the date is given; max_gap_t20_s
+is in whole seconds, timed on the tier-1 pools' rows (ODDS_POOLS) only, `-` when the venue has no
+post time; pool_totals (ticket #802) is the venue's pool-total coverage: m its pool boards (a
+distinct race_id, snapshot_utc and pool among its rows, tier 1 and tier 2 alike; the WIN5 row,
+race_id `jra:<date>:WIN5`, is no race's board), n those holding a "__pool__" row, `0/0` for a
+venue with no rows. The pages print 発売票数 only once sales have closed, so most of a day's boards
+carry none, and coverage alone is no ALERT. With tier 2 on (ticket #130) the line ends
 ` tier2_skipped=N`, the venue's tier-2 grid points not captured; with the source given (ticket
 #38) it ends ` source=<key>` (`jra`, `nar`). A venue that logged 0 rows, stopped other than
 'ended', or whose max_gap_t20_s is over 120, and every venue of a day with a block (#387: a
@@ -21,8 +26,9 @@ from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from horsetrack.countries.japan.jra.capture import ODDS_POOLS
 from horsetrack.countries.japan.logger.schedule import DaySummary, VenueSummary
-from horsetrack.countries.japan.odds_log import _instant
+from horsetrack.countries.japan.odds_log import POOL_TOTAL, _instant
 
 MAX_GAP_S = 120  # the #34 criterion: no gap over 2 minutes inside T-20
 WITHIN_MIN = 20
@@ -59,6 +65,23 @@ def _venue_of(race_id: str) -> str | None:
     return parts[2] if len(parts) == 4 else None
 
 
+def pool_total_coverage(rows: Iterable[Mapping[str, Any]]) -> tuple[int, int]:
+    """(n, m) of the health line's pool_totals: m the pool boards among `rows`, a distinct
+    (race_id, snapshot_utc, pool) of a race (rows whose race_id is no race's, as the WIN5 row's,
+    left out), n those holding a "__pool__" row."""
+    boards: set[tuple] = set()
+    with_total: set[tuple] = set()
+    for row in rows:
+        race_id = row.get("race_id")
+        if _venue_of(race_id) is None:
+            continue
+        key = (race_id, row.get("snapshot_utc"), row.get("pool"))
+        boards.add(key)
+        if row.get("combination") == POOL_TOTAL:
+            with_total.add(key)
+    return len(with_total), len(boards)
+
+
 def _alert_reasons(
     v: VenueSummary, gap_s: int | None, blocks: list[int | None] | None = None
 ) -> list[str]:
@@ -85,18 +108,21 @@ def health_lines(
 ) -> list[str]:
     """One health line per venue of `summary`, each followed by its ALERT line when it has one.
     `post_times` is race_id -> aware UTC post, for any venue: each venue's races are picked out by
-    the venue in their race_id. With `source`, every line names it."""
+    the venue in their race_id. A venue's rows may hold every pool: the gap is timed on its
+    tier-1 rows, the pool-total coverage counted on all. With `source`, every line names it."""
     head = f"{race_date.isoformat()} " if race_date is not None else ""
     tail = f" source={source}" if source is not None else ""
     lines = []
     for venue, v in summary.venues.items():
         posts = {rid: at for rid, at in post_times.items() if _venue_of(rid) == venue}
-        gaps = gaps_inside(rows_by_venue.get(venue, ()), posts)
+        rows = list(rows_by_venue.get(venue, ()))
+        gaps = gaps_inside((row for row in rows if row.get("pool") in ODDS_POOLS), posts)
         gap_s = round(max(gaps.values())) if gaps else None
+        with_total, boards = pool_total_coverage(rows)
         lines.append(
             f"{head}{venue} snapshots={v.snapshots} rows={v.rows} failures={v.failures}"
             f" wrong_meeting={v.wrong_meeting} max_gap_t20_s={'-' if gap_s is None else gap_s}"
-            f" stopped={v.stopped or '-'}"
+            f" pool_totals={with_total}/{boards} stopped={v.stopped or '-'}"
             + (f" tier2_skipped={v.tier2_skipped}" if v.tier2_skipped is not None else "")
             + tail
         )

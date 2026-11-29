@@ -8,7 +8,8 @@ from HKTrack read exactly like logs written here.
 Path: `$HORSETRACK_DATA_DIR/odds_snapshots/<source>/<YYYY-MM-DD>/<VENUE>.jsonl.gz`
 (`core.paths.odds_snapshot_path(source, race_date, venue)`): `jra` for JRA, `nar` for NAR
 (ticket #38, `log-day --sources nar`, venues of `nar.yaml`). `log-day` appends one health line per
-venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`).
+venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`); its
+`pool_totals=n/m` counts the venue's pool boards carrying a pool total (see Pool totals below).
 
 - One gzip member per capture, appended in one write and fsynced before `append_capture` returns.
   A capture with no rows writes nothing.
@@ -45,7 +46,9 @@ tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream i
 `iter_members` (one decompressed member at a time) rather than `read_rows`:
 - the live board (`board/feed.py`, docs/specs/board-feed.md) keeps tier-1 rows only, row by row;
 - `logger compact` keeps every row, tier 2 and WIN5 included, one Parquet row per logged row, and
-  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row.
+  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row;
+- `log-day`'s health line keeps one key per pool board (race_id, snapshot_utc, pool, whether a
+  `__pool__` row), tier 1 and tier 2: the gap is timed on tier 1's, the pool totals counted on all.
 
 Optional keys are left out of a row, not written as null, when the source does not give them.
 
@@ -62,6 +65,39 @@ Optional keys are left out of a row, not written as null, when the source does n
 - `latest_totals(rows)`: `{(race_id, pool): row}`, pool-total rows with an `investment` only.
 - Newest by `snapshot_utc` compared as instants; at the same instant the later row in the log wins.
   Rows without a readable `snapshot_utc` are never the latest.
+
+### Pool totals (ticket #802)
+
+A JRA `__pool__` row comes from the odds page's 発売票数 block: one row per pool the page prints,
+`investment` = tickets x the unit stake (jra.yaml `unit_stake`, 100 yen). The block's last row,
+総票数合計 (all pools together), is never a pool total. A cell that is no whole number of tickets
+gives its pool no row and never costs the page's prices (`official_pages.votes_investment`).
+
+Measured on the VM's raw pages of 2026-11-28 (`vm/<host>/raw/jra/official_odds/2026-11-28/`), the
+JRADB odds pages print 発売票数 only once a race's sales have closed:
+
+| page | pools | pages kept | printing 発売票数 | with a `__pool__` row logged |
+| --- | --- | --- | --- | --- |
+| 単勝・複勝 | WIN, PLACE | 7,807 | 879 | 879 of 879 |
+| 枠連 | BRACKET_QUINELLA | 7,155 | 785 | 785 of 785 |
+| 馬連 | QUINELLA | 7,807 | 880 | 880 of 880 |
+| ワイド | QUINELLA_PLACE | 7,807 | 879 | 879 of 879 |
+| 馬単, 3連複, 3連単 | FORECAST, TRIO, TIERCE | 105 each | 0 | none printed |
+
+- Tier 1 (単勝・複勝, 枠連, 馬連, ワイド): no capture at or before the post printed it, the evening
+  before's pre-sale captures included. It appears some 5 to 16 minutes after the post time (per
+  race and page, the last capture without it 4.8 to 10.2 minutes after the post, the first with it
+  7.5 to 15.7), and every later capture of that page prints it. 86 of the 94 race x page pairs
+  printed it; the other 8 are race 12 at both venues, last captured 5 to 9 minutes after its post.
+- Tier 2 (馬単, 3連複, 3連単): every page that day was captured by 0.2 minutes after the post, so
+  none printed one; whether they print it after the close was not observed. The parser reads it
+  when printed (synthetic pages in the real layout, `tests/countries/japan/test_exotic_pages.py`).
+- So a live board before the close carries no pool total, and most of a day's boards have none.
+  The health line's `pool_totals=n/m` shows the coverage: m the venue's pool boards (a distinct
+  race_id, snapshot_utc and pool, tier 1 and tier 2; the WIN5 row is none), n those with a
+  `__pool__` row. Coverage alone raises no ALERT. Over the VM's 2026-11-28 logs it reads
+  `pool_totals=2156/16149` (KYO) and `pool_totals=2146/16074` (TOK). A source that prints the
+  money before the close is follow-up #839 (proposed).
 
 ## Post-time sidecar
 

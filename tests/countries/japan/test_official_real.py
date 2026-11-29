@@ -19,6 +19,7 @@ are in test_official_pages.py, unmarked, so CI runs them.
 
 from __future__ import annotations
 
+import gzip
 import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -31,6 +32,9 @@ import pytest
 import jradb_double as dbl
 import jradb_pages as pages
 
+from horsetrack.core import paths
+from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.countries.japan.jra import exotic_pages as ep
 from horsetrack.countries.japan.jra import official_pages as op
 from horsetrack.countries.japan.jra.capture import (
     NotListed,
@@ -466,3 +470,184 @@ def test_synthetic_pages_share_the_real_selectors(real_pages):
                 if not any(links):
                     missing.append((kind, label, "h3 parent > a with a JRADB link"))
     assert not missing, missing
+
+
+# ---------------------------------------------------------------- pages logged 2026-11-28 (#802)
+#
+# The odds pages the VM logger kept on Sat 28 Nov 2026, a development day (Sun 29 Nov is a holdout
+# day: nothing of it is read here): $HORSETRACK_DATA_DIR/vm/<host>/raw/jra/official_odds/
+# 2026-11-28/<VENUE>/<HHMMSS>Z-<RR>-<code>.html.gz (capture.raw_odds_path), skipped when absent.
+# Whether a page prints 発売票数 is read off its bytes (the votes block's id), and each pool's
+# tickets off its text with this file's own pattern, never the parser's. A fixed sample of each
+# race's pages of each kind (the first, middle and last printing the block, the first and last
+# printing none) is parsed as capture parses it: every printed total must come out as its pool's
+# one "__pool__" row at tickets x 100 yen, and a page printing none gives none. Every page is
+# scanned; parsing all ~3,400 printed pages would take minutes, so only the sample is parsed.
+# Failures name files and pool codes only: no page content is quoted.
+
+LOGGED_DAY = date(2026, 11, 28)
+LOGGED_KINDS = {  # the page code in the cname -> (the parser capture reads it with, its pools)
+    "pw151": ("official", ("WIN", "PLACE")),
+    "pw153": ("exotic", ("BRACKET_QUINELLA",)),
+    "pw154": ("official", ("QUINELLA",)),
+    "pw155": ("official", ("QUINELLA_PLACE",)),
+    "pw156": ("exotic", ("FORECAST",)),
+    "pw157": ("exotic", ("TRIO",)),
+    "pw158": ("exotic", ("TIERCE",)),
+}
+TIER1_KINDS = ("pw151", "pw153", "pw154", "pw155")
+VOTES_LABEL = {
+    "WIN": "単勝",
+    "PLACE": "複勝",
+    "BRACKET_QUINELLA": "枠連",
+    "QUINELLA": "馬連",
+    "QUINELLA_PLACE": "ワイド",
+    "FORECAST": "馬単",
+    "TRIO": "3連複",
+    "TIERCE": "3連単",
+}
+_RAW_NAME = re.compile(r"(?P<hms>[0-9]{6})Z-(?P<race>[0-9]{2})-(?P<kind>pw15[0-9])\w*\.html\.gz")
+_VOTES_ID = b'id="votes"'
+
+
+class LoggedPage:
+    """One kept page: its file, venue, race number, page code and whether it prints 発売票数."""
+
+    def __init__(self, path: Path, venue: str, race: int, kind: str, printed: bool):
+        self.path, self.venue, self.race, self.kind, self.printed = path, venue, race, kind, printed
+
+    def body(self) -> bytes:
+        return gzip.decompress(self.path.read_bytes())
+
+
+@pytest.fixture(scope="module")
+def logged_pages() -> list[LoggedPage]:
+    """Every odds page kept on LOGGED_DAY, in file order per venue; skipped when none is."""
+    assert not is_holdout_day("japan", LOGGED_DAY), "the logged day must be a development day"
+    try:
+        root = paths.data_dir()
+    except paths.DataDirNotSet:
+        pytest.skip(f"{paths.DATA_DIR_VAR} is not set: the logged raw pages are unavailable")
+    days = sorted(root.glob(f"vm/*/raw/jra/official_odds/{LOGGED_DAY.isoformat()}"))
+    out = []
+    for venue_dir in (v for day in days for v in sorted(day.iterdir()) if v.is_dir()):
+        for path in sorted(venue_dir.iterdir()):
+            m = _RAW_NAME.fullmatch(path.name)
+            if m is None or m["kind"] not in LOGGED_KINDS:
+                continue
+            printed = _VOTES_ID in gzip.decompress(path.read_bytes())
+            out.append(LoggedPage(path, venue_dir.name, int(m["race"]), m["kind"], printed))
+    if not out:
+        pytest.skip(f"no raw odds pages of {LOGGED_DAY} under {root}/vm/*/raw/jra/official_odds")
+    return out
+
+
+def printed_tickets(text: str, pool: str) -> int | None:
+    """The tickets the votes block prints for `pool`, read by this file's own pattern; None when
+    the block prints no row for it (or no whole number)."""
+    start = text.find('id="votes"')
+    if start < 0:
+        return None
+    block = text[start : text.find("</table>", start)]
+    label = re.escape(VOTES_LABEL[pool])
+    m = re.search(rf"<th[^>]*>\s*{label}\s*</th>\s*<td[^>]*>\s*([0-9][0-9,]*)\s*</td>", block)
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def sample(pages_of_day: list[LoggedPage]) -> list[LoggedPage]:
+    """Per (venue, race, page code): the first, middle and last page printing 発売票数, the first
+    and last printing none."""
+    groups: dict[tuple, list[LoggedPage]] = {}
+    for p in pages_of_day:
+        groups.setdefault((p.venue, p.race, p.kind), []).append(p)
+    out = []
+    for group in groups.values():
+        for printed in (True, False):
+            same = [p for p in group if p.printed is printed]
+            picks = (0, len(same) // 2, -1) if printed else (0, -1)
+            out += list({id(same[i]): same[i] for i in picks if same}.values())
+    return out
+
+
+def parsed_rows(page: LoggedPage, body: bytes) -> list[dict]:
+    reader, pools = LOGGED_KINDS[page.kind]
+    rid = f"jra:{LOGGED_DAY.isoformat()}:{page.venue}:{page.race:02d}"
+    at = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    if reader == "official":
+        return op.odds_rows(op.soup(body), rid, list(pools), snapshot_utc=at, fetched_utc=at)
+    return list(ep.odds_rows(body, rid, pools[0], snapshot_utc=at, fetched_utc=at))
+
+
+def test_logged_2026_11_28_pages_give_a_pool_total_wherever_printed(logged_pages):
+    printed = {kind: sum(p.printed for p in logged_pages if p.kind == kind) for kind in TIER1_KINDS}
+    assert all(printed.values()), f"a tier-1 page kind never printed 発売票数: {printed}"
+
+    wrong, no_prices, unread, checked = [], [], [], {True: 0, False: 0}
+    for page in sample(logged_pages):
+        body = page.body()
+        text = body.decode("cp932", errors="replace")
+        rows = parsed_rows(page, body)
+        reader, pools = LOGGED_KINDS[page.kind]
+        for pool in pools:
+            tickets = printed_tickets(text, pool) if page.printed else None
+            if page.printed and tickets is None and page.kind in TIER1_KINDS:
+                unread.append((page.path.name, pool))  # this file's pattern found no row
+            want = [] if tickets is None else [float(tickets * UNIT_STAKE)]
+            got = [
+                r["investment"]
+                for r in rows
+                if r["pool"] == pool and r["combination"] == "__pool__"
+            ]
+            if got != want:
+                wrong.append((page.path.name, pool, "printed" if page.printed else "not printed"))
+            if reader == "official" and not [
+                r for r in rows if r["pool"] == pool and r["combination"] != "__pool__"
+            ]:
+                no_prices.append((page.path.name, pool))
+        checked[page.printed] += 1
+    assert checked[True] and checked[False], checked
+    assert unread == [], "a printed tier-1 votes block without its own pool's row"
+    assert wrong == [], f"{len(wrong)} sampled pages' pool totals not as printed"
+    assert no_prices == [], f"{len(no_prices)} sampled pages lost their prices"
+
+
+def votes_skeleton(doc) -> tuple[list[tuple], list[str]]:
+    """The #votes block's element tree (depth, tag, attributes; no text) and its row labels."""
+    block = doc.select_one("#votes")
+    if block is None:
+        return [], []
+
+    def walk(el, depth: int) -> list[tuple]:
+        attrs = tuple(
+            sorted((k, " ".join(v) if isinstance(v, list) else v) for k, v in el.attrs.items())
+        )
+        out = [(depth, el.name, attrs)]
+        for child in el.find_all(True, recursive=False):
+            out += walk(child, depth + 1)
+        return out
+
+    return walk(block, 0), [op.clean(th.get_text()) for th in block.select("tr th")]
+
+
+def test_the_synthetic_votes_block_has_the_real_layout(logged_pages):
+    """jradb_pages' 発売票数 block against the first logged page of each tier-1 kind printing one:
+    the same elements and attributes, and the same rows (the page's pools, then 総票数合計)."""
+    day, meeting = LOGGED_DAY, "5回東京7日"
+    synthetic = {
+        "pw151": pages.win_place(
+            day, meeting, 1, {1: (2.0, (1.1, 1.3))}, state=FINAL, votes=[("単勝", 11), ("複勝", 22)]
+        ),
+        "pw153": pages.legs(day, meeting, 1, {(1, 2): 9.9}, state=FINAL, votes=[("枠連", 33)]),
+        "pw154": pages.pairs(day, meeting, 1, {(1, 2): 9.9}, state=FINAL, votes=[("馬連", 44)]),
+        "pw155": pages.pairs(
+            day, meeting, 1, {(1, 2): (2.0, 2.4)}, state=FINAL, votes=[("ワイド", 55)]
+        ),
+    }
+    differ = []
+    for kind, body in synthetic.items():
+        first = next(p for p in logged_pages if p.kind == kind and p.printed)
+        real = votes_skeleton(op.soup(first.body()))
+        assert real[0], f"{kind}: {first.path.name} has no votes block"
+        if votes_skeleton(op.soup(body)) != real:
+            differ.append(kind)
+    assert differ == [], "the synthetic votes block differs from the real one"

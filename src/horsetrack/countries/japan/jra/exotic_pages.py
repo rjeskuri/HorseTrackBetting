@@ -10,7 +10,8 @@ ticket). Combinations are numbers joined by ",": FORECAST and TIERCE in finishin
 TRIO and BRACKET_QUINELLA sorted ascending (a bracket pair may name one bracket twice, "1,1"). A
 combination naming a scratched runner (取消 / 除外) gets no row; a cell that is not a number gets a
 row with odds None and its text as status_raw. 発売票数 of the page's own pool becomes the
-"__pool__" row.
+"__pool__" row (read by `official_pages.votes_investment`: a cell that cannot be read costs the
+pool total only, never the prices).
 
 A 3連単 page of an 18-runner field holds 4,896 prices, so odds pages are read with lxml's pull
 parser: each table is dropped once read, and only (combination, odds, status) tuples are kept.
@@ -39,13 +40,14 @@ _DATE = re.compile(r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日")
 @dataclass
 class Board:
     """What one tier-2 odds page holds: its date line (as `official_pages.page_meeting` reads it),
-    race number, refresh-line text, prices in page order and the tickets sold in its pool."""
+    race number, refresh-line text, prices in page order and the money in its pool (its 発売票数
+    tickets x the unit stake, in yen; None when the page prints none or a cell it cannot read)."""
 
     meeting: tuple[date, str | None] | None = None
     race_no: int | None = None
     state: str = ""
     prices: list[tuple[str, float | None, str | None]] = field(default_factory=list)
-    tickets: int | None = None
+    investment: float | None = None
 
 
 def _shape(pool: str) -> tuple[int, bool]:
@@ -127,7 +129,7 @@ def read_board(body: bytes, pool: str) -> Board:
             head, cell = el.find("th"), el.find("td")
             named = label_pool(_text(head)) if head is not None else None
             if named is not None and named.code == pool and cell is not None:
-                board.tickets = op._int(_text(cell).replace(",", ""))
+                board.investment = op.votes_investment(_text(cell), pool)
         elif "refresh_line" in where and "time" in _classes(el):
             board.state = _text(el)
         elif "date_line" in where and "date" in _classes(el) and board.meeting is None:
@@ -155,10 +157,9 @@ def board_rows(
     base = _base(board.state, race_id, snapshot_utc, fetched_utc)
     for combination, odds, status in board.prices:
         yield {**base, "pool": pool, "combination": combination, "odds": odds, "status_raw": status}
-    if board.tickets is not None:
-        investment = float(board.tickets * op._config().unit_stake)
+    if board.investment is not None:
         yield {**base, "pool": pool, "combination": op.POOL_TOTAL, "odds": None,
-               "status_raw": None, "investment": investment}  # fmt: skip
+               "status_raw": None, "investment": board.investment}  # fmt: skip
 
 
 def odds_rows(
@@ -194,11 +195,11 @@ def win5_rows(body: bytes, *, snapshot_utc: datetime, fetched_utc: datetime) -> 
     if sorted(legs) != [1, 2, 3, 4, 5]:
         raise ValueError(f"WIN5 page for {day}: legs {sorted(legs)}, not 1 to 5")
     config = op._config()
-    tickets = None
+    investment = None
     for tr in doc.select("#votes tr"):
         named = config.pool_by_label(op.clean(tr.th.get_text())) if tr.th is not None else None
         if named is not None and named.code == WIN5 and tr.td is not None:
-            tickets = op._int(tr.td.get_text().replace(",", ""))
+            investment = op.votes_investment(tr.td.get_text(), WIN5)
     carry = doc.select_one(".carryover td")
     carry_yen = op._int(re.sub(r"[,円\s]", "", carry.get_text())) if carry is not None else None
     state = doc.select_one(".refresh_line .time")
@@ -211,7 +212,7 @@ def win5_rows(body: bytes, *, snapshot_utc: datetime, fetched_utc: datetime) -> 
             "combination": op.POOL_TOTAL,
             "odds": None,
             "status_raw": None,
-            "investment": None if tickets is None else float(tickets * config.unit_stake),
+            "investment": investment,
             "carryover": None if carry_yen is None else float(carry_yen),
             "legs": [legs[n] for n in range(1, 6)],
         }
