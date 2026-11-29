@@ -33,6 +33,7 @@ command run by hand. The same inputs give the same bytes.
 | `check` | `check.py` | nothing | the workbook against the export | n/a |
 | `races` | `races.py` | `races`, `meetings` | store tables | those of `races`, `meetings` |
 | `runners` | `runners.py` | `runners`; fills `races.finish_time_s` | store table | that of `runners` |
+| `runner-extras` | `runner_extras.py` | `runner_extras` | jravan-only | none yet (the frame's `runner_extra` block is `pending`, #912) |
 | `dividends` | `dividends.py` | `dividends` | store table | that of `dividends` |
 | `final-odds` | `odds.py` | `final_odds` | jravan-only | `label_only` |
 | `votes` | `votes.py` | `pool_votes` | jravan-only | `label_only` |
@@ -260,6 +261,50 @@ the wall time and peak memory, the join of the runners to `races`, the unmapped 
 per placing code, the run races with and without the winner's time, the races whose starter count
 differs from their field size, the placed runners without beaten lengths and the demoted ones
 among them, and the runners of abandoned races without a draw.
+
+## SE: runner extras (#912)
+
+`horsetrack.countries.japan.jravan.runner_extras`; `horsetrack japan jravan runner-extras
+[--year YYYY ...]` writes the jravan-only table `processed/jravan/runner_extras.parquet`: the SE
+items the runners builder does not map, so that every SE item is a column of `runners` or of
+`runner_extras`. It is not in `schemas.TABLES` and has no availability rule yet (#916;
+`config/availability.yaml` is not changed here). Its frame blocks are `runner_extra` and
+`y_runner_extra` (docs/specs/frame.md).
+
+- The mapping is the committed `jravan/runner_extras.yaml`: each SE item, by its `records.decode`
+  key (`1着馬(相手馬)情報/血統登録番号` for a group's sub-item), to an ASCII `column`, a `kind`
+  (`card`, known before the race, or `result`), a `type` and its `unset` values. Besides every
+  item `runners.py` skips (レコード種別ID, the constant record type, aside) it carries, as
+  printed, the items runners turns into its own vocabulary that the ticket names (異常区分コード,
+  the four corner positions, 後3ハロンタイム) and the jockey's and trainer's codes and short
+  names, so that each name sits beside its code. An item filled only in result versions is a
+  result; the SE mining items are results too (the pre-race forecast, with its publication time,
+  is the DM table of `mining`, #406).
+- `build_runner_extras(*, years=None, raw=None, out=None)` reads `stored/RACE/SE/<YYYY>.jvd` one
+  year at a time and keeps, as `build_runners` does, one version per runner
+  (`records.latest_versions` on the layout's key items; a deletion writes nothing) and the JRA
+  venues (01-10). It never touches `runners.parquet`. Holdout days are kept in the file, as in
+  `runners`, and dropped by every reader (`spec.read_year`). A mapped item the layout lacks, or
+  whose `list` disagrees with the layout's repeat, is a `ValueError` before any SE file is read.
+- Columns: `race_id` (`keys.race_id`), `race_date`, `horse_no` (null for 馬番 99, as in
+  `runners`), `horse_id` (the top-level 血統登録番号), then one column per mapping entry in the
+  file's order. Sorted by (`race_id`, `horse_no`, `horse_id`), one row group per race day; the
+  same inputs give the same bytes.
+- Values are the run's own record, never a master's: owner, jockey and trainer codes keep their
+  leading zeros, and the names are the race's own. `text` is cp932 trimmed of half- and full-width
+  spaces, blank null; `int` the number; `tenths` and `hundredths` the integer over 10 or 100
+  (kg, seconds); `hundred_yen` the prize in yen (the item is in units of 100 yen); `mssff` the
+  mining forecast time M SS ff in seconds. The `unset` values are null: zero for 変更前負担重量,
+  入線順位, the corner positions, the mining time and rank; 0 and 999 for 後3F and 後4F; 9999 for
+  タイム差; an all-zero 血統登録番号 in 1着馬(相手馬)情報. 1着馬(相手馬)情報 is two list columns,
+  `rival_horse_ids` and `rival_horse_names`, one entry per occurrence in order, an unset one null.
+- The report, `<reports dir>/jravan-runner-extras.json`, holds per year and in total `records`,
+  `versions_dropped`, `deletions`, `non_jra` and `rows`.
+
+The run on the export: `horsetrack japan jravan runner-extras`, run 2026-11-30. Its counts, wall
+time and peak memory are withheld (D21), in the build report `jravan-runner-extras.json` and in
+`jravan-spec-figures.md` under `$HORSETRACK_DATA_DIR/reports/`, which also holds the comparison
+of the table's keys with `runners.parquet` and a year's frame block build.
 
 ## HR: payouts (#366)
 
