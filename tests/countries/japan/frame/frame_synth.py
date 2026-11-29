@@ -526,3 +526,60 @@ class BlockModules:
             sys.modules.pop(f"{self.package.__name__}.{module}", None)
             if module in vars(self.package):
                 delattr(self.package, module)
+
+
+# ---------------------------------------------------------------------------------------------
+# The synthetic jravan career_counts table (#904)
+# ---------------------------------------------------------------------------------------------
+
+CK_PLACES = ("first", "second", "third", "fourth", "fifth", "unplaced")
+# The table's schema, restated from docs/specs/jravan.md "CK: career counts (#407)".
+CAREER_COUNTS_SCHEMA = pa.schema(
+    [
+        ("race_id", pa.string()),
+        ("race_date", pa.date32()),
+        ("horse_id", pa.string()),
+        ("subject", pa.string()),
+        ("subject_id", pa.string()),
+        ("period", pa.string()),
+        ("condition", pa.string()),
+        *((place, pa.int64()) for place in CK_PLACES),
+    ]
+)
+
+
+@dataclass(frozen=True)
+class CK:
+    """One long career_counts row: a runner's counts for one subject, period and condition."""
+
+    race_id: str
+    horse_id: str
+    subject: str  # horse, jockey, trainer
+    subject_id: str
+    period: str  # career, this_year
+    condition: str
+    counts: tuple[int | None, ...]  # first, second, third, fourth, fifth, unplaced
+
+
+def ck_row(row: CK) -> dict:
+    assert len(row.counts) == len(CK_PLACES), row
+    return {
+        "race_id": row.race_id,
+        "race_date": day_of(row.race_id),
+        "horse_id": row.horse_id,
+        "subject": row.subject,
+        "subject_id": row.subject_id,
+        "period": row.period,
+        "condition": row.condition,
+        **dict(zip(CK_PLACES, row.counts, strict=True)),
+    }
+
+
+def write_career_counts(root: Path, rows: Sequence[CK]) -> Path:
+    """`root/processed/jravan/career_counts.parquet`, one row group per race day with race_date
+    statistics, each day's rows sorted as the builder sorts them (race_id, horse_id, subject,
+    period, condition)."""
+    path = root / "processed" / SOURCE / "career_counts.parquet"
+    ordered = sorted(rows, key=lambda r: (r.race_id, r.horse_id, r.subject, r.period, r.condition))
+    _write_days(path, [ck_row(r) for r in ordered], CAREER_COUNTS_SCHEMA)
+    return path

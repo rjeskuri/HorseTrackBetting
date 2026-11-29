@@ -22,6 +22,7 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.dataset as ds
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -117,9 +118,10 @@ def read_year(
     source: str = "jravan",
     touches_price: bool = False,
     full_era: bool = False,
+    where: ds.Expression | None = None,
 ) -> pa.Table:
-    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START;
-    the file becomes an input of the block being built."""
+    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START,
+    narrowed by `where` inside the scan; the file becomes an input of the block being built."""
     if year < FRAME_START.year:
         raise ValueError(f"the frame starts on {FRAME_START.isoformat()}: no year {year}")
     relative = Path("processed") / source / f"{table}.parquet"
@@ -134,6 +136,7 @@ def read_year(
         touches_price=touches_price,
         source=source,
         full_era=full_era,
+        where=where,
     )
 
 
