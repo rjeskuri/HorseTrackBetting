@@ -319,23 +319,20 @@ class OddsLogStore:
 def _logged(
     race_date: date, venue: str, source: str = SOURCE
 ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
-    """The venue's captures, read back from the day's log (every run that day) one member at a
-    time: one row per race, pool and snapshot instant (#801: every pool, tier 2's too), its
-    `combination` the pool-total one when the capture logged that pool's total; and its post
-    times from the sidecar, as race_id -> post."""
-    seen: set[tuple[Any, Any, Any]] = set()
-    totals: set[tuple[Any, Any, Any]] = set()
+    """The venue's pool boards, read back from the day's log (every run that day) one member at a
+    time, as one row per distinct (race_id, snapshot_utc, pool, whether a "__pool__" row), tier 1
+    and tier 2 alike (health_lines times the gap on tier 1's, counts pool totals on all); and its
+    post times from the sidecar, as race_id -> post."""
+    total = odds_log.POOL_TOTAL
+    seen: set[tuple[Any, Any, Any, bool]] = set()
     for member in odds_log.iter_members(_log_path(race_date, venue, source)):
         for row in member:
-            key = (row.get("race_id"), row.get("pool"), row.get("snapshot_utc"))
-            seen.add(key)
-            if row.get("combination") == odds_log.POOL_TOTAL:
-                totals.add(key)
+            is_total = row.get("combination") == total
+            seen.add((row.get("race_id"), row.get("snapshot_utc"), row.get("pool"), is_total))
     rows = [
-        {"race_id": race_id, "pool": pool, "snapshot_utc": at,
-         "combination": odds_log.POOL_TOTAL if (race_id, pool, at) in totals else None}
-        for race_id, pool, at in seen
-    ]  # fmt: skip
+        {"race_id": race_id, "snapshot_utc": at, "pool": pool, "combination": total if t else None}
+        for race_id, at, pool, t in seen
+    ]
     posts = odds_log.read_post_times(_sidecar_path(race_date, venue, source))
     prefix = f"{source}:{race_date.isoformat()}:{venue}"
     return rows, {f"{prefix}:{n:02d}": at for n, at in posts.items()}

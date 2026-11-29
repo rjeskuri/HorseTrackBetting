@@ -8,7 +8,8 @@ from HKTrack read exactly like logs written here.
 Path: `$HORSETRACK_DATA_DIR/odds_snapshots/<source>/<YYYY-MM-DD>/<VENUE>.jsonl.gz`
 (`core.paths.odds_snapshot_path(source, race_date, venue)`): `jra` for JRA, `nar` for NAR
 (ticket #38, `log-day --sources nar`, venues of `nar.yaml`). `log-day` appends one health line per
-venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`).
+venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`); its
+`pool_totals=n/m` counts the venue's pool boards carrying a pool total (see Pool totals below).
 
 - One gzip member per capture, appended in one write and fsynced before `append_capture` returns.
   A capture with no rows writes nothing.
@@ -40,11 +41,42 @@ Tier-2 pools (ticket #130): `BRACKET_QUINELLA`, `FORECAST`, `TRIO`, `TIERCE` com
 numbers joined by `,`, FORECAST and TIERCE in finishing order, the others sorted ascending
 (`1,1` is a same-bracket pair).
 
-Every pool every minute from T-20 (ticket #801, the owner's decision 3c of 2026-11-29, JRA only):
-with logger.yaml's `tier2.grain: true` tier 2 (`FORECAST`, `TRIO`, `TIERCE`) is planned to tier
-1's grain: from post - `hot_races.within_min` to the post each race's tier-2 pools are due every
-`hot_races.every_s` (60 s), before that every `floor_s` (300 s) counted from each window's start,
-and in the day-before window every round, as tier 1. Tier 1 keeps the round first (#387's grain
+Ticket #800 fixed two gaps of the logs up to 2026-11-28: no `TIERCE` row at all, and
+`BRACKET_QUINELLA` rows that were pool totals only (`__pool__`, from the 発売票数 table a final
+board prints), never a bracket price. Both pages were fetched and kept, but `exotic_pages` read
+them as laid out like the 馬連 page, which neither is:
+- 枠連: one table per first bracket whose caption prints no text; the bracket is read off the
+  caption's class `wakuN`. Each row is the second bracket and its price.
+- 3連単: one block per first-place runner, one list item per second-place runner; the first two
+  legs are read off the two numbered lines printed above each table (its caption names only the
+  third place). Each row is the third-place runner and its price.
+- On both pages a blank cell is a combination not sold (a one-runner bracket's own pair, a 3連単
+  row repeating the second leg) and gives no row; 取消 / 除外 give no row; 票数なし (no ticket sold
+  yet) gives a row with null `odds` and that text as `status_raw`. Pages in the 馬連 layout are
+  read as before.
+- 枠連 is a tier-1 page (#358): a 枠連 page that cannot be read (an error page, an empty body, a
+  parser error; not a page of another meeting or race, which still raises `WrongMeeting`) gives no
+  row and a warning naming the race and the page, and the capture goes on with the race's other
+  pages and the meeting's other races.
+
+Tier-2 and WIN5 rows share the venue's log with tier 1, so a day's log is far larger than its
+tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream it with
+`iter_members` (one decompressed member at a time) rather than `read_rows`:
+- the live board (`board/feed.py`, docs/specs/board-feed.md) keeps tier-1 rows only, row by row;
+- `logger compact` keeps every row, tier 2 and WIN5 included, one Parquet row per logged row, and
+  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row;
+- `log-day`'s health line keeps one key per pool board (race_id, snapshot_utc, pool, whether a
+  `__pool__` row), tier 1 and tier 2: the gap is timed on tier 1's, the pool totals counted on all.
+
+Optional keys are left out of a row, not written as null, when the source does not give them.
+
+### Every pool every minute from T-20 (ticket #801)
+
+The owner's decision 3c of 2026-11-29 (JRA only): with logger.yaml's `tier2.grain: true` tier 2
+(`FORECAST`, `TRIO`, `TIERCE`) is planned to tier 1's grain: from post - `hot_races.within_min`
+to the post each race's tier-2 pools are due every `hot_races.every_s` (60 s), before that every
+`floor_s` (300 s) counted from each window's start, and in the day-before window every round, as
+tier 1. Tier 1 keeps the round first (#387's grain
 unchanged): tier 2 is planned by the same deadlines on its own captures, hot races first, in what
 tier 1, the results polls and the post-time reads leave of the round, and is sent after tier 1, in
 tier 1's waits for `min_poll_interval_s`, and before a tier-1 capture only when a hot tier-2 race
@@ -52,8 +84,9 @@ would otherwise be late and every tier-1 capture still starts by its deadline; t
 gives way only at 09:30 (from which the floor counts), with races due minutes later. In the 07:00
 window and the night (rounds of `floor_s` or more) each capture starts at its period after the
 previous one. Without `grain`: tier 2 once per D2 grid point (#130). The health line gives each
-pool's largest gap inside T-20, the tier-2 captures there, the pool-total rows per capture and the
-cards captured on time (`logger/health.py`).
+pool's largest gap inside T-20 (`pool_gap_t20_s`), the tier-2 captures there (`tier2_t20`) and the
+cards captured on time (`cards=`), after `tier2_skipped`; the pool-total rows per capture are
+#802's `pool_totals` (`logger/health.py`).
 
 The rate and what it holds (the owner's answer on #801, 2026-11-30: "go with 2.5 req/s for the
 logger"): logger.yaml's `venue_rates` runs every JRA day, one, two or three venues, at 2.5 requests
@@ -72,15 +105,6 @@ unchanged. At that rate:
 - the live check on 2026-12-05 (that day's health line and breaker log) decides whether 2.5
   stays.
 
-Tier-2 and WIN5 rows share the venue's log with tier 1, so a day's log is far larger than its
-tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream it with
-`iter_members` (one decompressed member at a time) rather than `read_rows`:
-- the live board (`board/feed.py`, docs/specs/board-feed.md) keeps tier-1 rows only, row by row;
-- `logger compact` keeps every row, tier 2 and WIN5 included, one Parquet row per logged row, and
-  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row.
-
-Optional keys are left out of a row, not written as null, when the source does not give them.
-
 ### Values on write
 
 - Datetimes are written in UTC with `isoformat()` (`+00:00`), whatever zone they carry; a naive
@@ -94,6 +118,39 @@ Optional keys are left out of a row, not written as null, when the source does n
 - `latest_totals(rows)`: `{(race_id, pool): row}`, pool-total rows with an `investment` only.
 - Newest by `snapshot_utc` compared as instants; at the same instant the later row in the log wins.
   Rows without a readable `snapshot_utc` are never the latest.
+
+### Pool totals (ticket #802)
+
+A JRA `__pool__` row comes from the odds page's 発売票数 block: one row per pool the page prints,
+`investment` = tickets x the unit stake (jra.yaml `unit_stake`, 100 yen). The block's last row,
+総票数合計 (all pools together), is never a pool total. A cell that is no whole number of tickets
+gives its pool no row and never costs the page's prices (`official_pages.votes_investment`).
+
+Measured on the VM's raw pages of 2026-11-28 (`vm/<host>/raw/jra/official_odds/2026-11-28/`), the
+JRADB odds pages print 発売票数 only once a race's sales have closed:
+
+| page | pools | pages kept | printing 発売票数 | with a `__pool__` row logged |
+| --- | --- | --- | --- | --- |
+| 単勝・複勝 | WIN, PLACE | 7,807 | 879 | 879 of 879 |
+| 枠連 | BRACKET_QUINELLA | 7,155 | 785 | 785 of 785 |
+| 馬連 | QUINELLA | 7,807 | 880 | 880 of 880 |
+| ワイド | QUINELLA_PLACE | 7,807 | 879 | 879 of 879 |
+| 馬単, 3連複, 3連単 | FORECAST, TRIO, TIERCE | 105 each | 0 | none printed |
+
+- Tier 1 (単勝・複勝, 枠連, 馬連, ワイド): no capture at or before the post printed it, the evening
+  before's pre-sale captures included. It appears some 5 to 16 minutes after the post time (per
+  race and page, the last capture without it 4.8 to 10.2 minutes after the post, the first with it
+  7.5 to 15.7), and every later capture of that page prints it. 86 of the 94 race x page pairs
+  printed it; the other 8 are race 12 at both venues, last captured 5 to 9 minutes after its post.
+- Tier 2 (馬単, 3連複, 3連単): every page that day was captured by 0.2 minutes after the post, so
+  none printed one; whether they print it after the close was not observed. The parser reads it
+  when printed (synthetic pages in the real layout, `tests/countries/japan/test_exotic_pages.py`).
+- So a live board before the close carries no pool total, and most of a day's boards have none.
+  The health line's `pool_totals=n/m` shows the coverage: m the venue's pool boards (a distinct
+  race_id, snapshot_utc and pool, tier 1 and tier 2; the WIN5 row is none), n those with a
+  `__pool__` row. Coverage alone raises no ALERT. Over the VM's 2026-11-28 logs it reads
+  `pool_totals=2156/16149` (KYO) and `pool_totals=2146/16074` (TOK). A source that prints the
+  money before the close is follow-up #839 (proposed).
 
 ## Post-time sidecar
 

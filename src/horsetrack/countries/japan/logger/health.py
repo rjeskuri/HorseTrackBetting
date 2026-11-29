@@ -6,20 +6,26 @@ a capture: from the window start to the first capture, between captures, and fro
 to the post. A race with no capture inside its window has the whole window as its gap.
 
 A health line: `<venue> snapshots=N rows=N failures=N wrong_meeting=N max_gap_t20_s=N
-stopped=<reason>`, with `<date> ` in front when the date is given; max_gap_t20_s is in whole
-seconds, `-` when the venue has no post time, from tier 1's rows only; with tier 2 on (ticket #130)
-the line ends ` tier2_skipped=N`, the venue's tier-2 grid points not captured; with the source
-given (ticket #38) it ends ` source=<key>` (`jra`, `nar`). Ticket #801 adds, after
-tier2_skipped and before source=: given `pools`, ` pool_gap_t20_s=<POOL>:<s>,...` (each pool's
-largest gap inside T-20 over the venue's races, whole seconds, by the metric above on that pool's
-rows) and ` pool_totals=<n>/<m>` (m the venue's pool captures, distinct race, pool and snapshot
-instant; n those with a pool-total row); with tier 2 on, ` tier2_t20=N` (its captures inside T-20:
-distinct race and instant of its pools' rows); with cards on, ` cards=<captured>/<due>`
-(VenueSummary's: the card points captured on time, of the races with a post time x the grid
-values). A venue that logged 0 rows, stopped other than
+pool_totals=n/m stopped=<reason>`, with `<date> ` in front when the date is given; max_gap_t20_s
+is in whole seconds, timed on the tier-1 pools' rows (ODDS_POOLS) only, `-` when the venue has no
+post time; pool_totals (ticket #802) is the venue's pool-total coverage: m its pool boards (a
+distinct race_id, snapshot_utc and pool among its rows, tier 1 and tier 2 alike; the WIN5 row,
+race_id `jra:<date>:WIN5`, is no race's board), n those holding a "__pool__" row, `0/0` for a
+venue with no rows. The pages print 発売票数 only once sales have closed, so most of a day's boards
+carry none, and coverage alone is no ALERT. With tier 2 on (ticket #130) the line ends
+` tier2_skipped=N`, the venue's tier-2 grid points not captured; with the source given (ticket
+#38) it ends ` source=<key>` (`jra`, `nar`). A venue that logged 0 rows, stopped other than
 'ended', or whose max_gap_t20_s is over 120, and every venue of a day with a block (#387: a
 403/429 this run or in the block marker it resumed from; DaySummary.blocks), also gets
 `ALERT [<date> ]<venue> [source=<key> ]<reasons>`.
+
+Ticket #801 adds, given `pools` (log-day passes the source's tier-1 and tier-2 pools), after
+tier2_skipped and before source=: ` pool_gap_t20_s=<POOL>:<s>,...` (each pool's largest gap inside
+T-20 over the venue's races, whole seconds, by the metric above on that pool's rows); with tier 2
+on too, ` tier2_t20=N` (its captures inside T-20: distinct race and instant of the rows of the
+tier-2 pools among `pools`); with cards on, ` cards=<captured>/<due>` (VenueSummary's: the card
+points captured on time, of the races with a post time x the grid values). The pool-total rows
+per capture are #802's pool_totals above.
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from horsetrack.countries.japan.jra.capture import TIER2_POOLS
+from horsetrack.countries.japan.jra.capture import ODDS_POOLS
 from horsetrack.countries.japan.logger.schedule import DaySummary, VenueSummary
 from horsetrack.countries.japan.odds_log import POOL_TOTAL, _instant
 
@@ -67,6 +73,23 @@ def _venue_of(race_id: str) -> str | None:
     return parts[2] if len(parts) == 4 else None
 
 
+def pool_total_coverage(rows: Iterable[Mapping[str, Any]]) -> tuple[int, int]:
+    """(n, m) of the health line's pool_totals: m the pool boards among `rows`, a distinct
+    (race_id, snapshot_utc, pool) of a race (rows whose race_id is no race's, as the WIN5 row's,
+    left out), n those holding a "__pool__" row."""
+    boards: set[tuple] = set()
+    with_total: set[tuple] = set()
+    for row in rows:
+        race_id = row.get("race_id")
+        if _venue_of(race_id) is None:
+            continue
+        key = (race_id, row.get("snapshot_utc"), row.get("pool"))
+        boards.add(key)
+        if row.get("combination") == POOL_TOTAL:
+            with_total.add(key)
+    return len(with_total), len(boards)
+
+
 def _alert_reasons(
     v: VenueSummary, gap_s: int | None, blocks: list[int | None] | None = None
 ) -> list[str]:
@@ -90,9 +113,9 @@ def _pool_fields(
     v: VenueSummary,
     within_min: int = WITHIN_MIN,
 ) -> str:
-    """#801's tokens of a venue's line: with `pools`, each pool's largest gap inside T-20 and the
-    pool-total rows per capture; with tier 2 on, its captures inside T-20; with cards on, the
-    card points captured against those due."""
+    """#801's tokens of a venue's line: with `pools`, each pool's largest gap inside T-20, and with
+    tier 2 on too, its captures inside T-20; with cards on, the card points captured against
+    those due."""
     out = []
     if pools:
         by_pool: dict[str, list[Mapping[str, Any]]] = {p: [] for p in pools}
@@ -104,22 +127,15 @@ def _pool_fields(
             worst = gaps_inside(mine, posts, within_min).values()
             gaps.append(f"{pool}:{round(max(worst)) if worst else '-'}")
         out.append(f" pool_gap_t20_s={','.join(gaps)}")
-        captures, totals = set(), set()
-        for pool, mine in by_pool.items():
-            for row in mine:
-                key = (row.get("race_id"), pool, _instant(row.get("snapshot_utc")))
-                captures.add(key)
-                if row.get("combination") == POOL_TOTAL:
-                    totals.add(key)
-        out.append(f" pool_totals={len(totals)}/{len(captures)}")
-    if v.tier2_skipped is not None:
-        window = timedelta(minutes=within_min)
-        inside = set()
-        for row in rows:
-            post, at = posts.get(row.get("race_id")), _instant(row.get("snapshot_utc"))
-            if row.get("pool") in TIER2_POOLS and post and at and post - window <= at <= post:
-                inside.add((row["race_id"], at))
-        out.append(f" tier2_t20={len(inside)}")
+        if v.tier2_skipped is not None:
+            window = timedelta(minutes=within_min)
+            inside = set()
+            for pool in (p for p in by_pool if p not in ODDS_POOLS):  # tier 2's, of those logged
+                for row in by_pool[pool]:
+                    post, at = posts.get(row.get("race_id")), _instant(row.get("snapshot_utc"))
+                    if post and at and post - window <= at <= post:
+                        inside.add((row["race_id"], at))
+            out.append(f" tier2_t20={len(inside)}")
     if v.cards_due is not None:
         out.append(f" cards={v.cards_captured or 0}/{v.cards_due}")
     return "".join(out)
@@ -136,24 +152,23 @@ def health_lines(
 ) -> list[str]:
     """One health line per venue of `summary`, each followed by its ALERT line when it has one.
     `post_times` is race_id -> aware UTC post, for any venue: each venue's races are picked out by
-    the venue in their race_id. With `source`, every line names it. `rows_by_venue` may hold
-    every pool's rows (#801): max_gap_t20_s is tier 1's, and `pools` names the pools whose gaps
-    and pool totals the line gives."""
+    the venue in their race_id. A venue's rows may hold every pool: the gap is timed on its
+    tier-1 rows, the pool-total coverage counted on all. With `source`, every line names it."""
     head = f"{race_date.isoformat()} " if race_date is not None else ""
     tail = f" source={source}" if source is not None else ""
     lines = []
     for venue, v in summary.venues.items():
         posts = {rid: at for rid, at in post_times.items() if _venue_of(rid) == venue}
         rows = list(rows_by_venue.get(venue, ()))
-        tier1 = [row for row in rows if row.get("pool") not in TIER2_POOLS]
-        gaps = gaps_inside(tier1, posts)
+        gaps = gaps_inside((row for row in rows if row.get("pool") in ODDS_POOLS), posts)
         gap_s = round(max(gaps.values())) if gaps else None
+        with_total, boards = pool_total_coverage(rows)
         lines.append(
             f"{head}{venue} snapshots={v.snapshots} rows={v.rows} failures={v.failures}"
             f" wrong_meeting={v.wrong_meeting} max_gap_t20_s={'-' if gap_s is None else gap_s}"
-            f" stopped={v.stopped or '-'}"
+            f" pool_totals={with_total}/{boards} stopped={v.stopped or '-'}"
             + (f" tier2_skipped={v.tier2_skipped}" if v.tier2_skipped is not None else "")
-            + _pool_fields(rows, posts, pools or (), v)
+            + _pool_fields(rows, posts, pools or (), v)  # #801's, by `pools`
             + tail
         )
         reasons = _alert_reasons(v, gap_s, summary.blocks)
