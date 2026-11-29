@@ -72,6 +72,7 @@ from horsetrack.countries.japan.feature_boundary import (
 )
 from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START, read_store_table
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
+from horsetrack.countries.japan.research.coverage import load_inputs
 from horsetrack.countries.japan.studies import calibration
 from horsetrack.countries.japan.studies.calibration import (
     MissingOwnerDecision,
@@ -250,12 +251,15 @@ def _latest(rows: pd.DataFrame, race_id: str) -> pd.DataFrame:
     return rows.drop_duplicates(["pool", "combination"], keep="last").reset_index(drop=True)
 
 
-def view_at(con, race_id: str, at_utc: datetime, *, rules, selection: str = BOARD_AT_T) -> RaceView:
+def view_at(
+    con, race_id: str, at_utc: datetime, *, rules, selection: str = BOARD_AT_T, inputs=None
+) -> RaceView:
     """The board at t: odds_timeseries rows available at `at_utc` under `rules`, read through the
     model boundary (`feature_boundary.feature_view`: the identifiers BOARD_KEYS the table has and
     the approved features BOARD_FEATURES only, so no label and no unclassified column),
     `race_id`'s only, the latest snapshot per (pool, combination) among them. The timestamps of
-    BOARD_KEYS are optional: a board without `post_utc`, say, is read without it.
+    BOARD_KEYS are optional: a board without `post_utc`, say, is read without it. `inputs` is the
+    model-input inventory `feature_view` checks (None: config/model_inputs.yaml, read per call).
 
     `scratched` is the board-at-t scratch filter (docs/specs/board-at-t.md): `race_id`'s horses
     whose latest WIN capture, or latest PLACE capture, available at `at_utc` has `status_raw`
@@ -270,7 +274,9 @@ def view_at(con, race_id: str, at_utc: datetime, *, rules, selection: str = BOAR
     table = '"' + BOARD_TABLE.replace('"', '""') + '"'
     present = {d[0] for d in con.execute(f"SELECT * FROM {table} LIMIT 0").description}
     keys = [k for k in BOARD_KEYS if k in present or k not in BOARD_STAMPS]
-    rows = feature_view(con, BOARD_TABLE, at_utc, features=BOARD_FEATURES, keys=keys, rules=rules)
+    rows = feature_view(
+        con, BOARD_TABLE, at_utc, features=BOARD_FEATURES, keys=keys, rules=rules, inputs=inputs
+    )
     latest = _latest(rows, race_id)
     scratched: frozenset[int] = frozenset()
     if SCRATCH_STATUS in present:
@@ -739,19 +745,24 @@ def board_view(
     minutes: int,
     *,
     post_time: Callable[[str], datetime | None] | None = None,
+    pools: Sequence[str] | None = None,
 ) -> Callable[[str], RaceView]:
     """race -> its board at t = post_utc (of its latest capture carrying one) - `minutes`, through
     `view_at`. When no capture carries a post_utc, `post_time(race_id)` gives the post when given
     (a scheduled post time); with neither the board is empty. A day file is read once for its
-    races (the last one read is kept) and each race's rows are filtered from it."""
+    races (the last one read is kept) and each race's rows are filtered from it; with `pools`,
+    only the rows of those pools are read (None: every pool). The model-input inventory is read
+    once."""
     selection = f"{BOARD_AT_T} (T-{minutes})"
     day: dict[Path, pa.Table] = {}
+    inputs = load_inputs()
+    scope = None if pools is None else [("pool", "in", list(pools))]
 
     def view(race_id: str) -> RaceView:
         path = files[race_id]
         if path not in day:
             day.clear()
-            day[path] = pq.read_table(path)
+            day[path] = pq.read_table(path, filters=scope)
         rows = day[path].filter(pc.equal(day[path]["race_id"], race_id))
         posts = rows.select(["snapshot_utc", "post_utc"]).to_pandas().dropna()
         if not posts.empty:
@@ -765,9 +776,8 @@ def board_view(
         con = duckdb.connect(":memory:")
         try:
             con.register(BOARD_TABLE, rows)
-            return view_at(
-                con, race_id, post - timedelta(minutes=minutes), rules=rules, selection=selection
-            )
+            at = post - timedelta(minutes=minutes)
+            return view_at(con, race_id, at, rules=rules, selection=selection, inputs=inputs)
         finally:
             con.close()
 
@@ -781,6 +791,7 @@ def read_development(
     race_columns: Sequence[str] = RACE_COLUMNS,
     post_time: Callable[[str], datetime | None] | None = None,
     source: str = SOURCE,
+    board_pools: Sequence[str] | None = None,
 ) -> StudyData:
     """Column- and date-scoped store reads from 2014-06-07, holdout days dropped, then
     `split_off`'s development rows; dividends of `pools` for those races only. `post_time` is
@@ -789,7 +800,8 @@ def read_development(
     'jravan', the JRA-VAN time series (#369, `jravan.timeseries`, withheld under D21): the same
     schema, snapshot_utc the 発表 minute and fetched_utc null, so under the same availability
     rule a row is available from its announcement minute (#376). The races, runners and
-    dividends are the jra store's either way: the series' race ids are the store's."""
+    dividends are the jra store's either way: the series' race ids are the store's.
+    `board_pools` is `board_view`'s `pools`: the pools of the board at t (None: every pool)."""
     frames = {}
     for name, columns in (("races", race_columns), ("runners", RUNNER_COLUMNS)):
         table = read_store_table(
@@ -803,7 +815,7 @@ def read_development(
     dividends = dataset.to_table(columns=DIVIDEND_COLUMNS, filter=scope).to_pandas()
     logged, files = logged_boards(set(run), source)
     rules = load_availability(COUNTRY)
-    view = board_view(files, rules, minutes, post_time=post_time)
+    view = board_view(files, rules, minutes, post_time=post_time, pools=board_pools)
     board_files = sorted(set(files.values()))
     return StudyData(races, frames["runners"], dividends, logged, view, board_files, rules)
 

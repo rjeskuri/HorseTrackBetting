@@ -1902,7 +1902,13 @@ def run_study(out_dir: Path | None = None, source: str = SOURCE) -> dict:
 
     posts = None if series else _ScheduledPosts()
     data = avoidance.read_development(
-        minutes, pools=PRICE_POOLS, race_columns=RACE_COLUMNS, post_time=posts, source=source
+        minutes,
+        pools=PRICE_POOLS,
+        race_columns=RACE_COLUMNS,
+        post_time=posts,
+        source=source,
+        # the series' QUINELLA and BRACKET_QUINELLA rows (most of a day) are never read at t
+        board_pools=BOARD_POOLS if series else None,
     )
     builds = avoidance.store_builds(data.board_files, source)
     withheld = _withheld_runs(spec)
