@@ -34,6 +34,19 @@ Contract pinned here (the coder follows it), in `horsetrack.countries.japan.logg
 Not pinned: whether a failed card capture is retried in a later round of its stretch, the order of
 the card calls in a round, logging, DaySummary.requests. Everything is synthetic: no HTTP, no real
 sleep; the fake clock moves only on sleep().
+
+Ticket #801 (decision 3c: the card log must run; there was none on 2026-11-28): logger.yaml's
+`cards` gains `within_s` (60) and `reserve_share` (Rulings; test_five_minute_floor.py's docstring
+has the rule). With them, each card grid point is captured within within_s after the point, from
+a reserved share of the round, ahead of tier-2 refreshes outside the hot window. In #387's race-day
+simulation (test_five_minute_floor.py's fakes, every request at the rate's spacing) at two and three
+venues at logger.yaml's rate, the owner's 2.5 req/s (#801, 2026-11-30), a grid point's bound is
+exactly one successful card capture in its stretch, starting within within_s after the point (also
+where the point falls between two of the 07:00 window's 300 s rounds). The owner's rule: "tier 1
+keeps #387's bounds; tier 2 and the cards are measured, not guaranteed, at 2.5": so the day's
+health line reports the cards it measured (`cards=<captured>/<due>`), and at most
+test_five_minute_floor.CARD_MISSES_MAX grid points a day miss their bound (a regression ceiling,
+Ruling). This file's own `CARDS` (no within_s) keeps #426's rules above.
 """
 
 from __future__ import annotations
@@ -50,6 +63,9 @@ import pytest
 from horsetrack.core.config import load_country_yaml
 from horsetrack.core.ingest.fetcher import CircuitOpen, FetchError
 from horsetrack.countries.japan.jra.capture import MeetingCapture, NotListed, WrongMeeting
+
+# isort: split
+import test_five_minute_floor as ff  # #387's race-day simulation (#801 reuses its fakes)
 
 # isort: split
 # The names under test get a block of their own: while they are missing, they are the import error
@@ -513,6 +529,37 @@ def test_when_the_budget_binds_only_spare_full_cycle_refreshes_give_way_to_the_c
             f"round at {t}: {gone} requests of refreshes gone, {cards_spent.get(t, 0)} on cards"
         )
     assert_within_budget(off_site, on_site, cfg, rps)
+
+
+# ---------------------------------------------------------------- #801: within 60 s of the point
+
+
+@pytest.fixture(scope="module")
+def sims(tmp_path_factory) -> ff.Sims:
+    return ff.Sims(tmp_path_factory.mktemp("sims"))
+
+
+@pytest.mark.parametrize(
+    ("venues", "card_name"),
+    [(2, "358"), (2, "358-later"), (3, "358"), (3, "358-later")],
+    ids=["2-venues-358", "2-venues-358-later", "3-venues-358", "3-venues-358-later"],
+)
+def test_every_card_grid_point_is_captured_within_60_s(sims, venues, card_name):
+    """The card log (decision 3c) at logger.yaml's rate, the owner's 2.5, under the owner's rule
+    (#801): measured, not guaranteed. The health line reports what the day measured, and the grid
+    points missing their one capture within within_s stay under the regression ceiling."""
+    run = sims.run(venues, card_name)
+    rate = ff.assert_the_shipped_day(run, venues)
+    cards = run.cfg["cards"]
+    assert cards.get("within_s") == ff.CARD_WITHIN_S, f"logger.yaml cards: {cards}"
+    ok = [c for c in run.net.calls if c.kind == "cards" and c.ok]
+    assert ok, "no card captured"
+    # every successful card capture written once, to the card log
+    assert [v for v, _ in run.store.cards] == [c.venue for c in ok]
+    broken = ff.card_rule_breaks(run)
+    assert not broken, f"{venues} venues at {rate} req/s, grid {cards['grid_min']}: {broken}"
+    wrong = ff.health_card_disagreements(run)
+    assert not wrong, f"the health line does not report the day's cards: {wrong}"
 
 
 # ---------------------------------------------------------------- failures and old sites
