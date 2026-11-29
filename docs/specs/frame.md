@@ -292,11 +292,14 @@ frame.
 
 `blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
 through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
-(a JRDB row's horse_id is not the spine's). One block per family:
+(a JRDB row's horse_id is not the spine's); since #910 also `jrdb_races`, joined on `race_id`
+(the race's row on each of its runners, an undrawn one too), and `jrdb_meetings`, joined on the
+spine's `(race_date, venue)`. One block per family:
 
 | Block | Columns | Rule and avail |
 |---|---|---|
-| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa` | the table's `kyi_*`, `cyb_*`, `joa_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` | the table's `kyi_*`, `cyb_*`, `joa_*`, `kka_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `pending` (no rule in availability.yaml yet), the avail all null; once a rule is added, its `rules.avail_utc` |
 | `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
 | `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
 | `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
@@ -404,7 +407,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
-| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
+| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners | jrdb (jrdb_pre_race, jrdb_races, jrdb_meetings) | avail (kka); bac, kab pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
 | `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
 | `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
 | `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master` | runners | jravan (UM, HY, BN, BR, KS, CH; via runner_extras) | pending until #916 (`horse_extra` static); `jockey_master`, `trainer_master` static, accepted look-ahead | #913 Map the UM, BN and BR master fields with breeder and owner names |

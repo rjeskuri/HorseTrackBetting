@@ -143,6 +143,7 @@ from horsetrack.countries.japan.jrdb import tables
 # isort: split
 # (its own block: the sibling test module whose stand-in holdout rule is reused)
 import test_jravan_day_groups as dg
+import test_jrdb_tables as jt  # its synthetic JRDB specs for every family the build reads
 
 MODULE = "horsetrack.countries.japan.jrdb.fetch"
 HOST = "jrdb.com"
@@ -1028,6 +1029,9 @@ STORE_RACES = {
 
 
 def write_build_inputs(data: Path) -> None:
+    # every family the build reads gets a spec (#910 adds KKA, BAC and KAB), from the shared
+    # synthetic layouts; the families this test delivers are then rewritten with its own layout
+    jt.write_specs(data)
     specs = data / "jrdb" / "specs"
     specs.mkdir(parents=True, exist_ok=True)
     for family in _SPEC_FAMILIES:

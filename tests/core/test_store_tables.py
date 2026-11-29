@@ -32,6 +32,7 @@ VAR = "HORSETRACK_DATA_DIR"
 TABLE_NAMES = (
     "meetings", "races", "runners", "dividends", "sectionals", "incidents", "running_comments",
     "horses", "horse_runs", "horse_pedigree", "jrdb_pre_race", "jrdb_post_race",
+    "jrdb_races", "jrdb_meetings",  # #910: JRDB BAC per race, KAB per meeting day
     "track_condition",  # #90: JRA rail, cushion and moisture as published
     "win_sales",  # #278: JRA per-race Win sales, one row per publication
 )  # fmt: skip
