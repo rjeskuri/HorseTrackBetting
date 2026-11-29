@@ -53,7 +53,7 @@ equals v4's (status, every metric, n and bound).
 
 | Family | Spec sha256 | Git | Records | Status |
 | --- | --- | --- | ---: | --- |
-| `japan-family-l-floor-tail-favourite-v5` | `dd4d0926b6bc...` | `64ccd07` | 98 | Current. The 48 descriptive paired comparisons and their 48 walk-forward records (23 + 23 at the final price, 25 + 25 at t) are scored; the two 100-vs-110 records are withheld (D21). |
+| `japan-family-l-floor-tail-favourite-v5` | `dd4d0926b6bc...` | `64ccd07`; re-run at `dddbc97` (#466) | 98 + 98 | Current. The re-run of 2026-11-29 (#466, last section) appended the same 98 variants again with the L7 skipped and kept metrics; both sets stay in the registry. The 48 descriptive paired comparisons and their 48 walk-forward records (23 + 23 at the final price, 25 + 25 at t) are scored; the two 100-vs-110 records are withheld (D21). |
 | `japan-family-l-floor-tail-favourite-v4` | `1e8f6cc0d7d7...` | `acc0e2b` | 50 | Superseded by fix round 4 (below): a premium PLACE pool was rebuilt with its premium taken as paid, one reconstruction miss rejected the whole 100-vs-110 table, and no record scored the walk-forward test windows alone. Its 48 comparison records equal v5's descriptive ones. |
 | `japan-family-l-floor-tail-favourite-v3` | `c726de4222a4...` | `6b75cac` | 50 | Superseded by the second review (below): its 100-vs-110 check rebuilt Place dividends with an equal split of the profit, not JRA's published rule. |
 | `japan-family-l-floor-tail-favourite-v2` | `d987d60b9b3b...` | `2321118` | 50 | Superseded: at t it counted a horse scratched before t as a runner (below). |
@@ -570,8 +570,8 @@ Filed under epic #72 as `status:proposed`:
 
 L7 is paired against all races, and a race the rule skips returns its stake (`stake_back`, owner), so an L7 rule
 ranks above its comparator largely because skipped races count as stake back. #466 adds the bets themselves, per yen
-actually staked, beside the paired rows. No figure is stated here: it is a change of what a record holds and how the
-leaderboard reads it, not a new run.
+actually staked, beside the paired rows. It changes what a record holds and how the leaderboard reads it, and the
+study was re-run with it (the run and its figures close this section).
 
 - **New metrics.** Each scored L7 comparison (handicap, the flattest entropy quintile, each box pool; final price and
   at t) records, in its pooled fold, `skipped_mean_return` and `kept_mean_return`: the comparator's favourite ticket
@@ -586,9 +586,74 @@ leaderboard reads it, not a new run.
   comparator (`/comparator`), and for L7 the `/skipped` row (kind comparator, segment `l7_skipped`) and the `/kept`
   row (kind rule, segment `l7_kept`), each with n in races, its meetings and the 95% one-sided bounds. The
   walk-forward twins get their own rows under their variant names.
-- **Existing records.** The v5 records already in the registry predate the four metrics, so their `/skipped` and
-  `/kept` rows are on the leaderboard as unmeasured rows whose note says so, until the study is re-run with this
-  change (not done here; it needs the licensed data and the registry's append). Their paired rows are unchanged.
+- **Existing records.** The first v5 records predate the four metrics. The re-run below appended new v5 records that
+  carry them; the old records stay in the registry, and the leaderboard keeps the latest row of each option id, so
+  the paired rows are unchanged and the `/skipped` and `/kept` rows are now measured. The records of the four earlier
+  families (v1 to v4) were frozen under other specs and are not re-run: their `/skipped` and `/kept` rows stay
+  unmeasured rows whose note says so, and v5 supersedes them.
 - **How to read them.** The `/skipped` row is the return of the bets the rule declines to place; the `/kept` row of the
   bets it places. A rule that helps shows a `/skipped` row below its `/kept` row and below the payout rate of its pool;
   the paired row above its comparator says nothing of that by itself.
+
+### The re-run (2026-11-29)
+
+`python -m horsetrack.countries.japan.studies.avoidance_price --run` at git `dddbc97`, on the development races only
+(43,130 races, 2014-06-07 onward, 3,597 meetings; holdout days unread, holdout not opened). It re-froze family
+`japan-family-l-floor-tail-favourite-v5` (spec sha256 `dd4d0926b6bc...`, the spec unchanged) as a no-op and appended
+98 records, none failed, 351 s. The reports and the withheld Plus-10 files are outside the tree. L7 reads the `jra`
+store alone, so the figures below are public; the Plus-10 check is not in them. Every figure is mean return per ¥100
+actually staked, with the one-sided 95% lower and upper bounds (meeting-clustered, seed 82) in brackets; n is the
+races and the meetings the segment spans.
+
+At the final price (look-ahead). "Rule" is the paired stake-back figure (a skipped race returns its stake), as in the
+paired table above. "Kept - comparator" and "kept - skipped" are differences of the means shown, descriptive, with no
+test of their own.
+
+| Variant | Rule (stake back) | Comparator (all races) | Skipped (races / meetings) | Kept (races / meetings) | Paired difference | Kept - comparator | Kept - skipped |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| PLACE, flattest quintile | 88.63 [88.20, 89.06] | 84.10 [83.60, 84.60] | 77.34 [75.91, 78.76] (8,613 / 3,199) | 85.79 [85.27, 86.32] (34,517 / 3,597) | +4.53 | +1.69 | +8.45 |
+| WIN, handicaps | 80.09 [79.16, 81.01] | 78.64 [77.67, 79.58] | 74.48 [70.11, 78.97] (2,454 / 2,143) | 78.89 [77.90, 79.87] (40,676 / 3,597) | +1.45 | +0.25 | +4.41 |
+| PLACE, handicaps | 85.33 [84.85, 85.82] | 84.10 [83.60, 84.60] | 78.40 [75.94, 80.91] (2,454 / 2,143) | 84.45 [83.93, 84.96] (40,676 / 3,597) | +1.23 | +0.34 | +6.05 |
+| QUINELLA_PLACE top-3 box, handicaps | 81.67 [80.92, 82.43] | 80.32 [79.53, 81.10] | 76.14 [72.38, 80.01] (2,454 / 2,143) | 80.57 [79.77, 81.38] (40,676 / 3,597) | +1.36 | +0.25 | +4.43 |
+| QUINELLA top-3 box, handicaps | 80.57 [79.48, 81.64] | 78.87 [77.74, 79.97] | 70.03 [64.99, 75.21] (2,454 / 2,143) | 79.40 [78.24, 80.54] (40,676 / 3,597) | +1.71 | +0.53 | +9.37 |
+| FORECAST top-3 box, handicaps | 77.97 [76.87, 79.03] | 76.11 [74.98, 77.21] | 67.33 [62.39, 72.40] (2,454 / 2,143) | 76.64 [75.48, 77.77] (40,676 / 3,597) | +1.86 | +0.53 | +9.31 |
+| TRIO top-3 box, handicaps | 78.45 [76.24, 80.73] | 77.11 [74.78, 79.56] | 76.48 [64.64, 88.79] (2,454 / 2,143) | 77.15 [74.81, 79.57] (40,676 / 3,597) | +1.34 | +0.04 | +0.67 |
+| TIERCE top-3 box, handicaps | 69.82 [67.77, 71.95] | 67.67 [65.52, 69.88] | 62.20 [52.25, 72.72] (2,454 / 2,143) | 68.00 [65.83, 70.26] (40,676 / 3,597) | +2.15 | +0.33 | +5.79 |
+
+At t (T-2): 21 races on 2 meetings, of which the rule skips 5 (flattest quintile) or 1 (handicap), so no skipped
+figure rests on more than 5 races and these rows rank nothing; they are recorded because the registry holds them.
+Skipped (n / meetings) and kept (n / meetings):
+
+| Variant | Rule | Comparator | Skipped | Kept |
+| --- | --- | --- | --- | --- |
+| PLACE, flattest quintile | 114.76 [111.67, 118.89] | 112.86 [96.67, 125.00] | 92.00 [0.00, 153.33] (5 / 2) | 119.38 [115.56, 124.29] (16 / 2) |
+| WIN, handicaps | 89.52 [67.78, 105.83] | 84.76 [67.78, 97.50] | 0.00 [0.00, 0.00] (1 / 1) | 89.00 [67.78, 106.36] (20 / 2) |
+| PLACE, handicaps | 111.90 [96.67, 123.33] | 112.86 [96.67, 125.00] | 120.00 [120.00, 120.00] (1 / 1) | 112.50 [96.67, 125.45] (20 / 2) |
+| QUINELLA_PLACE top-3 box, handicaps | 125.56 [102.96, 142.50] | 126.35 [102.96, 143.89] | 116.67 [116.67, 116.67] (1 / 1) | 126.83 [102.96, 146.36] (20 / 2) |
+| QUINELLA top-3 box, handicaps | 139.21 [107.78, 181.11] | 134.44 [99.44, 181.11] | 0.00 [0.00, 0.00] (1 / 1) | 141.17 [108.48, 181.11] (20 / 2) |
+| FORECAST top-3 box, handicaps | 128.25 [100.69, 165.00] | 123.49 [92.36, 165.00] | 0.00 [0.00, 0.00] (1 / 1) | 129.67 [100.76, 165.00] (20 / 2) |
+| TRIO top-3 box, handicaps | 93.81 [55.56, 122.50] | 89.05 [55.56, 114.17] | 0.00 [0.00, 0.00] (1 / 1) | 93.50 [55.56, 124.55] (20 / 2) |
+| TIERCE top-3 box, handicaps | 65.71 [46.48, 80.14] | 60.95 [46.48, 71.81] | 0.00 [0.00, 0.00] (1 / 1) | 64.00 [46.48, 78.33] (20 / 2) |
+
+The walk-forward twins (the 28 test windows, 23,871 races, 1,991 meetings) read the same way at the final price: the
+skipped favourites return less than the kept ones for every variant but TRIO (in these windows only), whose skipped mean (83.76 [65.96,
+102.67], 1,326 races) is above its kept mean (77.66 [74.42, 80.97]) with bounds wide enough to cover both. The twins'
+rows are in the registry and on the leaderboard.
+
+What this shows, at the final price:
+
+- The skipped favourites returned less than the kept ones in all eight variants. The skipped upper bound is below the
+  kept lower bound for four (flattest-quintile PLACE, handicap PLACE, QUINELLA, FORECAST). For the other four (WIN,
+  QUINELLA_PLACE, TIERCE, and TRIO by a margin of 0.67 points) the skipped bounds overlap the kept ones, so the gap
+  is not separated from zero on these bounds.
+- Per ¥100 actually staked, the rule's kept bets are above the comparator's all-race mean by 0.04 to 1.69 points,
+  against paired differences of 1.23 to 4.53. The rest of each paired difference is the stake-back credit: a skipped
+  race counts as 100 where the kept bets return less, which is (skipped share) x (100 - kept return). That credit is
+  about 63% of the paired difference for the flattest-quintile PLACE rule, 69% to 85% for the other boxes and for the
+  handicap WIN and PLACE rules, and 97% for TRIO.
+- Every skipped and every kept figure, and every comparator, is below 100 per ¥100 at the final price; the upper
+  bound of the highest (TRIO skipped) is 88.79. No L7 subset of favourite bets returns its stake, so a kept bet loses
+  less than a skipped bet by a few points without ceasing to lose. The paired rows above their comparators say that
+  abstaining from a worse subset helps; they do not say the kept bets win.
+- The null is the starting point and it stands: no kept row returns its stake, and most of each paired edge is the
+  accounting of stake back.
