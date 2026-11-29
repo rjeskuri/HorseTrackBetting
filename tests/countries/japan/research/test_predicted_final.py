@@ -59,6 +59,7 @@ computed by hand (the tables are checked against an independent reference here a
 # Ruff reads the module under test as third-party until it exists, then as first-party.
 from __future__ import annotations  # noqa: I001
 
+import dataclasses
 import itertools
 import json
 import math
@@ -520,6 +521,95 @@ def test_the_projection_follows_the_ladder_over_a_spread_of_prices():
             assert projected.place[h][0] == pytest.approx(ref_project(PLACE, o, k), abs=1e-9)
             seen.add((k, projected.win[h]))
     assert len(seen) > 2 * len(prices), "the projection changes with the checkpoint"
+
+
+# --------------------------------------------------------------------------- Quinella, bracket
+# #795: with QUINELLA and BRACKET_QUINELLA cells in the nowcast, `project_board` projects the
+# board's `quinella` and `bracket` pairs (one price each, the same keys) by the same ladder
+# projector; a pool without cells is left as the board had it; WIN, PLACE and Wide are as before.
+
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
+PAIR_DIRECTION = {
+    QUINELLA: (-1.0, 0.5, -0.5, 1.0, -1.0, 0.5, 1.0),
+    BRACKET: (1.0, -0.5, 1.0, -1.0, 0.5, -0.5, -1.0),
+}
+PAIR_QUINELLA = {(1, 2): 1.05, (1, 3): 3.4, (2, 3): 7.2, (1, 4): 14.0, (2, 5): 33.0,
+                 (4, 6): 75.0, (5, 6): 260.0}  # fmt: skip
+PAIR_BRACKET = {(1, 1): 1.8, (1, 2): 4.4, (2, 2): 8.6, (2, 3): 19.5, (3, 4): 48.0,
+                (4, 4): 99.0, (5, 6): 120.0}  # fmt: skip
+
+
+def make_pair_nowcast(pools=(QUINELLA, BRACKET)) -> NowcastV0:
+    """make_nowcast with hand-set cells for `pools`: mu = PAIR_DIRECTION[pool][band] * BASE[tau]."""
+    base = make_nowcast()
+    cells, sigma0 = dict(base.cells), dict(base.sigma0)
+    for pool in pools:
+        for tau in GRID.minutes:
+            sigma0[(pool, tau)] = 0.3
+            for band in range(len(BANDS) + 1):
+                mu = PAIR_DIRECTION[pool][band] * BASE[tau]
+                cells[(pool, tau, band)] = DriftCell(pool, tau, band, 40, mu, 0.3)
+    return dataclasses.replace(base, cells=cells, sigma0=sigma0)
+
+
+def ref_pair_project(pool: str, odds: float, k: int) -> float:
+    if k in BASE:
+        base = BASE[k]
+    else:
+        lo, hi = max(t for t in BASE if t < k), min(t for t in BASE if t > k)
+        base = BASE[lo] + (k - lo) / (hi - lo) * (BASE[hi] - BASE[lo])
+    mu = PAIR_DIRECTION[pool][ref_band(odds)] * base
+    return round(max(1.0, math.exp(math.log(odds) + mu)), 2)
+
+
+def pair_prices(prices: dict, k: int) -> dict:
+    return {key: round(o * (1.0 + 0.01 * k), 2) for key, o in prices.items()}
+
+
+def test_project_board_projects_quinella_and_bracket():
+    with_pairs, plain_nowcast = make_pair_nowcast(), make_nowcast()
+    quinella_only = make_pair_nowcast((QUINELLA,))
+    floored = 0
+    for name, k in itertools.product(("R1", "R2"), CHECKPOINTS):
+        quinella, bracket = pair_prices(PAIR_QUINELLA, k), pair_prices(PAIR_BRACKET, k)
+        board = dataclasses.replace(make_board(name, k), quinella=quinella, bracket=bracket)
+        projected = pf.project_board(board, nowcast=with_pairs, checkpoint_min=k)
+        want_q = {key: ref_pair_project(QUINELLA, o, k) for key, o in quinella.items()}
+        want_b = {key: ref_pair_project(BRACKET, o, k) for key, o in bracket.items()}
+        assert set(projected.quinella) == set(quinella) and set(projected.bracket) == set(bracket)
+        assert projected.quinella == pytest.approx(want_q, abs=1e-9), (name, k)
+        assert projected.bracket == pytest.approx(want_b, abs=1e-9), (name, k)
+        assert projected.quinella != quinella and projected.bracket != bracket
+        assert projected.final is False
+        floored += sum(o == 1.0 for o in projected.quinella.values())
+
+        # WIN, PLACE and Wide are the projection without pair cells, and the ladder's
+        before = pf.project_board(make_board(name, k), nowcast=plain_nowcast, checkpoint_min=k)
+        assert (
+            projected.win
+            == before.win
+            == pytest.approx({h: ref_project(WIN, o, k) for h, o in board.win.items()}, abs=1e-9)
+        )
+        assert projected.place == before.place and projected.wide == before.wide
+        assert {key: v[0] for key, v in projected.wide.items()} == pytest.approx(
+            {key: ref_project(WIDE, f[0], k) for key, f in board.wide.items()}, abs=1e-9
+        )
+
+        # without pair cells the pairs stay as the board had them, pool by pool
+        unprojected = pf.project_board(board, nowcast=plain_nowcast, checkpoint_min=k)
+        assert unprojected.quinella == quinella and unprojected.bracket == bracket
+        assert unprojected.win == before.win and unprojected.wide == before.wide
+        partly = pf.project_board(board, nowcast=quinella_only, checkpoint_min=k)
+        assert partly.quinella == pytest.approx(want_q, abs=1e-9)
+        assert partly.bracket == bracket
+
+        # a board without pairs projects none
+        empty = pf.project_board(make_board(name, k), nowcast=with_pairs, checkpoint_min=k)
+        assert empty.quinella == {} and empty.bracket == {}
+    # the 1.05 Quinella (band 0 shortens): 1.16 at T-10 and 1.10 at T-5 floor at 1.0 in both
+    # races; 1.07 at T-2 (mu -0.05) projects to 1.02, above the floor
+    assert floored == 4
+    assert ref_pair_project(QUINELLA, pair_prices(PAIR_QUINELLA, 2)[(1, 2)], 2) == 1.02
 
 
 # --------------------------------------------------------------------------- selection

@@ -28,6 +28,7 @@ data is synthetic; HORSETRACK_DATA_DIR points at tmp_path.
 # block is written in its final order and I001 is waived so lint passes before and after.
 from __future__ import annotations  # noqa: I001
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -892,3 +893,133 @@ def test_the_fit_round_trips_through_json(drift):
     np.testing.assert_array_equal(
         np.asarray(pit(model, examples), dtype=float), np.asarray(pit(back, examples), dtype=float)
     )
+
+
+# ---------------------------------------------------------------- Quinella and bracket (#795)
+# QUINELLA and BRACKET_QUINELLA are cells (pool, tau, band) like the others, fitted by the same
+# maths, and project the board's `quinella` and `bracket` pairs (one price each). With zero
+# shocks a draw is the cell's median, max(1, O_t exp(mu)), however a pair's shock is formed. A
+# fit with no example of a pair pool has no cell for it and projects nothing for it: `cell` and
+# `draws` raise KeyError, as for any (pool, tau) without training data.
+
+PAIR_POOLS = (QUINELLA, BRACKET) = ("QUINELLA", "BRACKET_QUINELLA")
+# (pool, odds_t, mean, sd) per cell at tau 2; tau 5 doubles mean and sd. Every band's mean differs
+# in sign or size, so a wrong band, pool or horizon gives another median.
+PAIR_CELLS = [
+    (QUINELLA, 1.3, -0.40, 0.05),
+    (QUINELLA, 3.0, 0.04, 0.08),
+    (QUINELLA, 7.5, -0.05, 0.12),
+    (QUINELLA, 30.0, 0.10, 0.20),
+    (BRACKET, 1.6, -0.02, 0.05),
+    (BRACKET, 12.0, 0.06, 0.15),
+    (BRACKET, 60.0, -0.12, 0.30),
+]
+PAIR_QUINELLA = {(1, 2): 3.0, (1, 3): 7.5, (2, 3): 30.0, (3, 4): 1.05, (1, 4): 150.0}
+PAIR_BRACKET = {(1, 1): 1.6, (2, 4): 12.0, (3, 3): 60.0, (5, 8): 6.0}  # 6.0: band 2, empty
+
+
+def pair_examples() -> pd.DataFrame:
+    rng = np.random.default_rng(795)
+    records = []
+    for tau, scale in ((2, 1.0), (5, 2.0)):
+        for i, (pool, odds_t, mean, sd) in enumerate(PAIR_CELLS):
+            records += cell_records(rng, pool, tau, odds_t, mean * scale, sd * scale, 15 + 4 * i)
+    return frame(records).assign(combination="1,2")
+
+
+@pytest.fixture(scope="module")
+def pair_drift():
+    """(model, reference, the fit without pair examples) on draw_examples plus pair_examples."""
+    examples = pd.concat([draw_examples(), pair_examples()], ignore_index=True)
+    model = NowcastV0.fit(examples, bands=BANDS, grid=DRAW_GRID, prior_n=PRIOR_N)
+    alone = NowcastV0.fit(draw_examples(), bands=BANDS, grid=DRAW_GRID, prior_n=PRIOR_N)
+    return model, ref_cells(examples, BANDS, PRIOR_N), alone
+
+
+def pair_board(**prices) -> RaceBoard:
+    win = {1: 1.6, 2: 3.2, 3: 3.2, 4: 40.0}
+    place = {1: (1.2, 1.4), 2: (1.8, 2.5), 3: (2.2, 3.1)}
+    wide = {(1, 2): (2.0, 2.4), (1, 3): (3.0, 3.6), (2, 3): (6.5, 8.0)}
+    return dataclasses.replace(make_board(win=win, place=place, wide=wide), **prices)
+
+
+def test_quinella_and_bracket_cells_fit_and_project(pair_drift):
+    model, ref, alone = pair_drift
+    cells, sigma0 = ref
+    for pool in PAIR_POOLS:
+        want = {k: v for k, v in cells.items() if k[0] == pool}
+        got = {k for k in model.cells if k[0] == pool}
+        assert got == set(want), pool
+        assert {k[1] for k in got} == {2, 5}
+        for key, (n, mu, sigma) in want.items():
+            cell = model.cell(*key)
+            assert (cell.pool, cell.tau_min, cell.band, cell.n) == (*key, n), key
+            assert cell.mu == pytest.approx(mu, abs=1e-12), key
+            assert cell.sigma == pytest.approx(sigma, rel=1e-9), key
+        for tau in (2, 5):
+            assert model.sigma0[(pool, tau)] == pytest.approx(sigma0[(pool, tau)], rel=1e-9)
+    # the other pools' cells are the fit's without the pair examples
+    for key, cell in alone.cells.items():
+        got = model.cells[key]
+        assert (got.n, got.mu) == (cell.n, pytest.approx(cell.mu, abs=1e-12)), key
+        assert got.sigma == pytest.approx(cell.sigma, rel=1e-12), key
+    assert {k for k in model.cells if k[0] not in PAIR_POOLS} == set(alone.cells)
+    # the pair cells survive the JSON round trip
+    back = NowcastV0.from_json(model.to_json())
+    for key in (k for k in model.cells if k[0] in PAIR_POOLS):
+        assert back.cell(*key) == model.cell(*key), key
+
+    board = pair_board(quinella=dict(PAIR_QUINELLA), bracket=dict(PAIR_BRACKET))
+    n = 6
+    zeros = {h: np.zeros(n) for h in range(1, 19)}
+    floored = 0
+    for tau_min, tau in [(2, 2), (5, 5), (3, 5), (1.5, 2), (40, 5)]:  # off the grid: bucket_for
+        for pool, prices in ((QUINELLA, PAIR_QUINELLA), (BRACKET, PAIR_BRACKET)):
+            draws = model.draws(board, pool=pool, tau_min=tau_min, shocks=zeros)
+            assert draws.pool == pool
+            assert sorted(draws.combinations) == sorted(f"{a},{b}" for a, b in prices)
+            assert draws.odds.shape == (n, len(prices))
+            for (a, b), odds_t in prices.items():
+                mu, _ = ref_mu_sigma(ref, pool, tau, ref_band(odds_t))
+                median = max(1.0, odds_t * math.exp(mu))
+                floored += median == 1.0
+                k = column(draws, f"{a},{b}")
+                np.testing.assert_allclose(draws.odds[:, k], np.full(n, median), rtol=1e-9)
+    assert floored > 0  # the 1.05 Quinella in band 0 drifts below the floor
+    # an empty band of a fitted pool falls back to mu = 0: the board's own price
+    q = model.draws(board, pool=QUINELLA, tau_min=2, shocks=zeros)
+    assert q.odds[0, column(q, "1,4")] == pytest.approx(150.0)
+    # after the post the draws are the board
+    for pool, prices in ((QUINELLA, PAIR_QUINELLA), (BRACKET, PAIR_BRACKET)):
+        draws = model.draws(board, pool=pool, tau_min=0, shocks=zeros)
+        for (a, b), odds_t in prices.items():
+            np.testing.assert_array_equal(draws.odds[:, column(draws, f"{a},{b}")], odds_t)
+
+
+def test_a_fit_without_pair_examples_projects_no_pair(drift):
+    model, _ = drift
+    assert not any(key[0] in PAIR_POOLS for key in model.cells)
+    assert not any(key[0] in PAIR_POOLS for key in model.sigma0)
+    data = json.loads(model.to_json())
+    assert not any(c["pool"] in PAIR_POOLS for c in data["cells"] + data["sigma0"])
+
+    board = pair_board(quinella=dict(PAIR_QUINELLA), bracket=dict(PAIR_BRACKET))
+    plain = pair_board()
+    assert plain.quinella == {} and plain.bracket == {}
+    rng = np.random.default_rng(795)
+    shocks = {h: rng.standard_normal(40) for h in range(1, 19)}
+    for pool in PAIR_POOLS:
+        for tau in (2, 5, 3):
+            with pytest.raises(KeyError):
+                model.cell(pool, tau, 1)
+            with pytest.raises(KeyError):
+                model.draws(board, pool=pool, tau_min=tau, shocks=shocks)
+    # the board's pairs change nothing about the pools the nowcast projected before
+    for pool in (WIN, PLACE, WIDE):
+        for tau in (2, 5):
+            a = model.draws(board, pool=pool, tau_min=tau, shocks=shocks)
+            b = model.draws(plain, pool=pool, tau_min=tau, shocks=shocks)
+            assert a.combinations == b.combinations, pool
+            np.testing.assert_array_equal(a.odds, b.odds)
+            if b.odds_hi is not None:
+                np.testing.assert_array_equal(a.odds_hi, b.odds_hi)

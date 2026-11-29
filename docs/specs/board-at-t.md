@@ -12,18 +12,25 @@ Code: `src/horsetrack/countries/japan/board/snapshot.py`. Input: rows of the odd
   wins. Nothing available after t is used, in any pool or in the totals.
 - Pools read: WIN (`win[runner]`), PLACE (`place[runner] = (odds, odds_hi)`) and QUINELLA_PLACE
   (`wide[(a, b)] = (odds, odds_hi)` with a < b, read from `'a,b'` in either order, so `'2,1'` and
-  `'1,2'` are one pair). `odds_hi` is None when the row has none. Other pools are not read.
+  `'1,2'` are one pair). `odds_hi` is None when the row has none.
+- Quinella and bracket (#795), both empty by default: QUINELLA (`quinella[(a, b)] = odds`, a < b)
+  and BRACKET_QUINELLA (`bracket[(x, y)] = odds`, x <= y, `'1,1'` a same-bracket pair), one price
+  each, from logged and JRA-VAN history rows alike, by the same latest-row rule. Bracket pairs are
+  keyed by bracket numbers (docs/specs/board-feed.md, "The bracket draw"). Other pools (FORECAST,
+  TRIO, TIERCE) are not read.
 - A runner whose latest WIN or PLACE row has `status_raw` `SCR` is in `scratched` and has no price
-  in any pool, Wide pairs included. Any row with null odds is unpriced.
+  in any pool, Wide and Quinella pairs included; a scratch never removes a bracket pair. Any row
+  with null odds is unpriced.
 - `totals[pool]` is the `investment` of the latest `__pool__` row of that pool that carries one.
 - `capture_utc` is the oldest availability time among the price rows used: the rows that reach
   `win`, `place` or `wide`, plus the `SCR` rows that put a runner in `scratched`. Totals do not
   count, and neither does a row dropped for naming a scratched runner (a Wide pair the logger
   stopped refreshing after a scratch, or a stale priced PLACE row), so staleness is neither
   understated nor pinned to rows the board does not show. When no row is used, it is the oldest
-  among all the latest price rows.
+  among all the latest price rows. Quinella and bracket rows never count (#795), so a pair the
+  logger stopped refreshing leaves `capture_utc` as it was before the pairs were read.
 - No price row (WIN, PLACE or Wide) of the race available by t gives None, even when pool totals
-  are.
+  or Quinella and bracket rows are.
 - `starters` is the number of runners with a WIN price; `context()` gives venue and race number
   from the race id `jra:<date>:<VENUE>:<NN>`.
 
@@ -77,7 +84,8 @@ post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
      `__pool__` total, are replaced by that pool's rows from its first final capture at or after
      the anchor, with no round bound; when there is none, from its latest final capture before the
      anchor; when the pool has no final capture at all, it is empty and has no total. A pool final
-     in the anchor comes from the anchor.
+     in the anchor comes from the anchor. Quinella and bracket pairs (#795) are the anchor's, as
+     their totals are.
   4. The rules above apply unchanged (scratched runners from WIN and PLACE rows; Wide pairs naming
      a scratched runner dropped). `at_utc` is the latest availability time among the rows taken,
      `capture_utc` the oldest among its price rows, and `final` is True.

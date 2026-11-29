@@ -6,6 +6,8 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+# Test timings scripts/verify.sh writes (CI uploads them as an artifact)
+/test-results/
 build/
 dist/
 *.egg-info/

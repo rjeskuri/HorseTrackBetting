@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+  # The full suite on main after each land and nightly (#865); the required check is the PR run.
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 17 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -15,12 +20,45 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # A needs_node page test fails here instead of skipping when node is missing (#858).
+      HORSETRACK_REQUIRE_NODE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0
         with:
           enable-cache: true
+          python-version: "3.14"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
       - name: Install
         run: uv sync --locked --all-extras --dev
       - name: Verify
         run: scripts/verify.sh
+      # verify.sh writes the JUnit XML and the per-test phase timings; kept on failure too.
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings
+          path: |
+            test-results/junit.xml
+            test-results/phase-timings.json
+          if-no-files-found: warn
+
+  # Shadow test-impact selection (#865): reports which tests the diff would select beside the full
+  # run above. Informational only: never required, never gates (docs/specs/ci-test-selection.md).
+  select:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Report the selected tests
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/select_tests.py --base "origin/$BASE_REF" >> "$GITHUB_STEP_SUMMARY"
