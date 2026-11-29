@@ -1541,12 +1541,23 @@ class Outcome:
         return out
 
 
-def run_scenario(base: Path, scenario: Scenario, owner: dict, *, again: bool = False) -> Outcome:
+def run_scenario(
+    base: Path,
+    scenario: Scenario,
+    owner: dict,
+    *,
+    again: bool = False,
+    source: str | None = None,
+    jravan: dict | None = None,
+) -> Outcome:
     """The study's command line (main --run --out) on a fresh data directory whose store appears
     only once a family is frozen; run_study's returned summary and main's stdout are kept. With
     `again`, a rerun on the data directory already under `base` (its store and its registry as
     they were left): nothing is written to the store. An untraversable jravan directory (PD) gets
-    its search permission back however the run ends, so the temporary directory can be removed."""
+    its search permission back however the run ends, so the temporary directory can be removed.
+    #464: `source` is passed as `--source <source>` (None: no flag, the default board source), and
+    `jravan` (race -> its board at t) writes the jravan odds_timeseries day files at the same
+    freeze (`write_jravan_days`)."""
     data_dir, out_dir = base / "data", base / "out"
     if not again:
         data_dir.mkdir(parents=True)
@@ -1560,6 +1571,8 @@ def run_scenario(base: Path, scenario: Scenario, owner: dict, *, again: bool = F
         if not written:
             if not again:
                 write_store(data_dir, scenario)
+                if jravan is not None:
+                    write_jravan_days(data_dir, jravan)
             written.append(family_id)
         return spec_hash
 
@@ -1589,7 +1602,8 @@ def run_scenario(base: Path, scenario: Scenario, owner: dict, *, again: bool = F
         printed = io.StringIO()
         try:
             with contextlib.redirect_stdout(printed):
-                code = avoidance_price.main(["--run", "--out", str(out_dir)])
+                flag = ["--source", source] if source is not None else []
+                code = avoidance_price.main(["--run", *flag, "--out", str(out_dir)])
         finally:
             if scenario.votes_dir == "untraversable":
                 (data_dir / "processed" / "jravan").chmod(0o755)
@@ -3525,3 +3539,429 @@ def test_the_votes_build_keeps_one_identity_when_the_file_comes_back(study, tmp_
         assert (key, identity) == readable[name][:2], (name, rf[name]["data_builds"])
         assert refresh and refresh != readable[name][2], (name, refresh)
         assert FAILURE_WORDS[first_state].search(refresh), (name, refresh)
+
+
+# ---------------------------------------------------------------------------------------------
+# #464: #82's L2 (WIN), L3 and L7 at t on history, from the jravan odds_timeseries (#369)
+# ---------------------------------------------------------------------------------------------
+#
+# Contract pinned here (entry points named for the coder):
+# - `avoidance.read_development(minutes, *, pools, race_columns, post_time, source=...)` reads the
+#   board at t from `processed/<source>/odds_timeseries/<day>.parquet`: `source` 'jra' (the odds
+#   logger's days, the default: no argument reads exactly what it reads today) or 'jravan' (the
+#   JRA-VAN series, the same `logger.compact.SCHEMA`: snapshot_utc the 発表 minute, fetched_utc
+#   null, post_utc the scheduled post). The rows go through the same as-of view (#376: a jravan
+#   row is available from its announcement minute, at t included), so the same board gives the
+#   same `view_at_t` board and the same `logged` races. Days before 2014-06-07 (D10) and holdout
+#   days (D14) are never opened.
+# - `avoidance_price.main(["--run", "--source", "jravan", "--out", DIR])` (and
+#   `run_study(out_dir, source="jravan")`) runs the jravan-at-t versions of the frozen #82 rules
+#   as their own family: frozen before any read, every variant a registry record at t (none
+#   look-ahead), L2's WIN floor, L3's and L7's at-t variants among them under the same rule kinds,
+#   pools and cuts (and each its walk-forward twin), every record declaring the jravan source
+#   (D21) and naming the jravan odds_timeseries in its data builds. Without `--source` the run is
+#   #82's v5 family, its frozen spec byte for byte as before.
+# - D21: everything the jravan run writes that moves with the jravan boards is written through
+#   `write_report` with a withheld source; its public writes and its printed summary carry none.
+
+JRAVAN = "jravan"  # jravan.timeseries.SOURCE: withheld under D21
+PRE_ERA_DAY = "2014-06-06"  # the day before D10's 2014-06-07
+MINUTE = timedelta(minutes=1)
+# The frozen spec hash of #82's v5 family in scenario A, before #464 (the default run must not
+# change it: the family is frozen in the real registry, and a changed spec would be refused)
+V5_SPEC_HASH = "f3644c77228f077acf3a3681dd9daa8020757b9168c8b82936be1565fb7167f6"
+
+
+def jravan_capture(race_id, announced, win, *, final=False, paying=None) -> list[dict]:
+    """One JRA-VAN announcement (発表) of the race's WIN, PLACE and QUINELLA boards, as
+    jravan/timeseries.py writes it in logger.compact.SCHEMA: snapshot_utc the announcement minute,
+    fetched_utc null, post_utc the scheduled post. No Wide board: the series has none."""
+    assert announced.second == 0 and announced.microsecond == 0  # minute resolution
+    rows = [
+        r
+        for r in board_capture(race_id, announced, None, win, final=final, paying=paying)
+        if r["pool"] in ("WIN", "PLACE")
+    ]
+    post = post_of(race_id)
+    for a, b in itertools.combinations(HORSES, 2):
+        odds = round(win[a] * win[b] / 2.5, 1)
+        row = odds_row(race_id, post, announced, None, "QUINELLA", f"{a},{b}", odds)
+        rows.append(row | {"is_final_capture": final})
+    return rows
+
+
+def jravan_timeline(race_id: str, at_t: dict[int, float], extra=()) -> list[dict]:
+    """The race's announcements: T-20 (other prices), T-3 (`at_t`, the board at t), T-1 (announced
+    after t: the final prices mirrored) and the final at post + 1 with the paying rows. `extra`:
+    further (announced, board) announcements."""
+    race, post = RACES[race_id], post_of(race_id)
+    paying = {
+        (row["pool"], row["combination"]): row["dividend"]
+        for row in dividend_rows(race)
+        if row["pool"] in ("WIN", "PLACE")
+    }
+    rows = [
+        *jravan_capture(race_id, post - 20 * MINUTE, mirrored(at_t)),
+        *jravan_capture(race_id, post - 3 * MINUTE, at_t),
+        *jravan_capture(race_id, post - MINUTE, mirrored(race.final)),
+        *jravan_capture(race_id, post + MINUTE, race.final, final=True, paying=paying),
+    ]
+    for announced, board in extra:
+        rows += jravan_capture(race_id, announced, board)
+    return rows
+
+
+def write_jravan_days(data_dir: Path, boards: dict, extra: dict | None = None) -> Path:
+    """`processed/jravan/odds_timeseries/<day>.parquet` for the races of `boards` (race -> its
+    board at t), `_build.json` beside them, and two poison day files that cannot be read (a
+    holdout day's, D14; one before 2014-06-07, D10): opening either fails."""
+    folder = data_dir / "processed" / JRAVAN / "odds_timeseries"
+    folder.mkdir(parents=True, exist_ok=True)
+    by_day: dict[str, list[dict]] = {}
+    for race_id, board in boards.items():
+        rows = jravan_timeline(race_id, board, (extra or {}).get(race_id, ()))
+        by_day.setdefault(race_id.split(":")[1], []).extend(rows)
+    for day, rows in by_day.items():
+        rows.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
+        pq.write_table(pa.Table.from_pylist(rows, schema=ODDS_SCHEMA), folder / f"{day}.parquet")
+    (folder / "_build.json").write_text("{}", encoding="utf-8")
+    for day in (HOLDOUT_DAY, PRE_ERA_DAY):  # never opened: reading either fails
+        poison = folder / f"{day}.parquet"
+        poison.write_bytes(b"PAR1 never opened: a holdout or pre-2014-06-07 day")
+        poison.chmod(0)
+    return folder
+
+
+HISTORY_IDS = tuple(race.race_id for race in HISTORY)
+# the jravan series' board at t: the logged races' own, and for the days the logger never saw (the
+# history) a board that is not their final price
+JRAVAN_BOARDS = {race.race_id: race.at_t for race in LOGGED} | {
+    race.race_id: mirrored(race.final) for race in HISTORY
+}
+
+
+def read_boards(data_dir: Path, mp: pytest.MonkeyPatch, **source):
+    """`avoidance.read_development` as #82 calls it, on the data directory, `source` passed only
+    when given."""
+    mp.setenv("HORSETRACK_DATA_DIR", str(data_dir))
+    use_synthetic_holdout(mp)
+    return avoidance.read_development(
+        DECISION_MIN,
+        pools=avoidance_price.PRICE_POOLS,
+        race_columns=avoidance_price.RACE_COLUMNS,
+        **source,
+    )
+
+
+def priced_rows(view: RaceView) -> set[tuple[str, str, float]]:
+    """The view's priced WIN and PLACE rows: (pool, combination, odds)."""
+    board = view.board
+    rows = board.loc[board["pool"].isin(("WIN", "PLACE")) & board["combination"].ne(POOL_TOTAL)]
+    return {
+        (p, str(c), float(o))
+        for p, c, o in zip(rows["pool"], rows["combination"], rows["odds"], strict=True)
+        if o is not None and not pd.isna(o)
+    }
+
+
+def win_of(view: RaceView) -> dict[int, float]:
+    return {int(c): o for p, c, o in priced_rows(view) if p == "WIN"}
+
+
+def place_low_of(view: RaceView) -> dict[int, float]:
+    return {int(c): o for p, c, o in priced_rows(view) if p == "PLACE"}
+
+
+def ranks_of(board: dict[int, float]) -> dict[int, int]:
+    """1 the shortest, by hand from the prices (no fixture board has a tie)."""
+    assert len(set(board.values())) == len(board)
+    return {h: i + 1 for i, h in enumerate(sorted(board, key=board.get))}
+
+
+def test_the_board_reader_takes_a_source_and_defaults_to_the_odds_log(tmp_path, monkeypatch):
+    """DoD 1: the board-at-t reader takes a source; its default is the odds logger's, unchanged;
+    the jravan source reads processed/jravan/odds_timeseries and gives the same board at t as the
+    same board in the odds log, on days the logger never saw too."""
+    data_dir = tmp_path / "data"
+    write_store(data_dir, Scenario())  # the store, and the odds log of D3 and D4 (LOGGED)
+    folder = write_jravan_days(data_dir, JRAVAN_BOARDS)  # D1 to D4
+    log_folder = data_dir / "processed" / "jra" / "odds_timeseries"
+
+    default = read_boards(data_dir, monkeypatch)
+    explicit = read_boards(data_dir, monkeypatch, source="jra")
+    series = read_boards(data_dir, monkeypatch, source=JRAVAN)
+
+    # the default reads the odds log alone, as an explicit 'jra'
+    for pool in ("WIN", "PLACE"):
+        assert set(default.logged[pool]) == set(LOGGED_IDS), pool
+    assert default.logged == explicit.logged
+    assert default.board_files and default.board_files == explicit.board_files
+    assert {Path(f).parent for f in default.board_files} == {log_folder}
+
+    # the jravan source reads its own day files, history days included
+    for pool in ("WIN", "PLACE"):
+        assert set(series.logged[pool]) == set(LOGGED_IDS) | set(HISTORY_IDS), pool
+    assert {Path(f).parent for f in series.board_files} == {folder}
+    assert {Path(f).stem for f in series.board_files} == {D1, D2, D3, D4}
+
+    for race_id, board in JRAVAN_BOARDS.items():
+        view = series.view_at_t(race_id)
+        assert view.selection.startswith(BOARD_AT_T), (race_id, view.selection)
+        assert "look-ahead" not in view.selection
+        # the T-3 announcement: not T-20's, not those announced after t
+        assert win_of(view) == board, race_id
+        assert place_low_of(view) == {h: place_of(o)[0] for h, o in board.items()}, race_id
+        assert win_ranks(view) == ranks_of(board), race_id
+        if race_id in LOGGED_IDS:  # the same board in the odds log: the same board at t
+            logged = default.view_at_t(race_id)
+            assert priced_rows(view) == priced_rows(logged), race_id
+            assert priced_rows(explicit.view_at_t(race_id)) == priced_rows(logged), race_id
+            assert win_ranks(view) == win_ranks(logged), race_id
+
+
+def test_a_jravan_row_is_on_the_board_from_its_announcement_minute(tmp_path, monkeypatch):
+    """#376: a jravan row (fetched_utc null) is available from its 発表 minute: one announced at t
+    itself is on the board at t (G1, G5), one announced a minute after t is not (every race's
+    T-1 announcement)."""
+    data_dir = tmp_path / "data"
+    write_store(data_dir, Scenario())
+    boards = {race.race_id: race.at_t for race in LOGGED}
+    at_t_itself = {G1: C_AT_T[G1], G5: C_AT_T[G5]}
+    extra = {r: [(post_of(r) - DECISION_MIN * MINUTE, b)] for r, b in at_t_itself.items()}
+    write_jravan_days(data_dir, boards, extra)
+    series = read_boards(data_dir, monkeypatch, source=JRAVAN)
+
+    for race_id, board in boards.items():
+        want = at_t_itself.get(race_id, board)
+        assert win_of(series.view_at_t(race_id)) == want, race_id
+    # the fixture: the boards at t itself differ from the T-3 ones
+    assert all(at_t_itself[r] != boards[r] for r in at_t_itself)
+
+
+class OpenSpy:
+    """Every path pyarrow's parquet and dataset readers are asked to open."""
+
+    NAMES = (
+        (pq, "read_table"),
+        (pq, "ParquetFile"),
+        (pq, "read_metadata"),
+        (pq, "read_schema"),
+        (pq, "ParquetDataset"),
+    )
+
+    def __init__(self, mp: pytest.MonkeyPatch) -> None:
+        import pyarrow.dataset as pads
+
+        self.paths: list[str] = []
+        for module, name in (*self.NAMES, (pads, "dataset")):
+            real = getattr(module, name)
+            mp.setattr(module, name, self._wrap(real))
+
+    def _wrap(self, real):
+        def opened(source, *args, **kwargs):
+            items = source if isinstance(source, (list, tuple)) else [source]
+            self.paths += [str(item) for item in items]
+            return real(source, *args, **kwargs)
+
+        return opened
+
+
+def test_the_jravan_reader_never_opens_a_holdout_or_pre_2014_day(tmp_path, monkeypatch):
+    """D14, D10: with the jravan source a holdout day's file and a day before 2014-06-07 are never
+    opened (both are unreadable poison: opening either fails, and no reader is asked for them)."""
+    data_dir = tmp_path / "data"
+    write_store(data_dir, Scenario())
+    folder = write_jravan_days(data_dir, JRAVAN_BOARDS)
+    spy = OpenSpy(monkeypatch)
+    series = read_boards(data_dir, monkeypatch, source=JRAVAN)
+    for race_id in series.logged.get("WIN", []):
+        series.view_at_t(race_id)
+
+    holdout_ids = {race.race_id for race in HOLDOUT}
+    for races in series.logged.values():
+        assert not set(races) & holdout_ids
+    assert set(series.logged["WIN"]) == set(JRAVAN_BOARDS)
+    assert any(str(folder) in p for p in spy.paths)  # the spy sees the series' reads
+    for day in (HOLDOUT_DAY, PRE_ERA_DAY):
+        assert not [p for p in spy.paths if day in p], day
+        assert folder / f"{day}.parquet" not in {Path(f) for f in series.board_files}
+
+
+# The jravan runs: J, the jravan series holding the logged races' own boards at t while the odds
+# log holds C's; JC, the series holding C's while the odds log holds A's. The store is A's.
+JRAVAN_BOARDS_LOGGED = {race.race_id: race.at_t for race in LOGGED}
+JRAVAN_SCENARIOS = {
+    "J": lambda: (Scenario(at_t=C_AT_T), owner_config(), dict(JRAVAN_BOARDS_LOGGED)),
+    "JC": lambda: (
+        Scenario(),
+        owner_config(),
+        {r: C_AT_T.get(r, b) for r, b in JRAVAN_BOARDS_LOGGED.items()},
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def jravan_study(tmp_path_factory):
+    """Each jravan run's outcome (main --run --source jravan), run once for the module."""
+    done: dict[str, Outcome] = {}
+
+    def get(name: str) -> Outcome:
+        if name not in done:
+            scenario, owner, boards = JRAVAN_SCENARIOS[name]()
+            base = tmp_path_factory.mktemp(f"jravan-{name}")
+            done[name] = run_scenario(base, scenario, owner, source=JRAVAN, jravan=boards)
+        return done[name]
+
+    return get
+
+
+def mentions(value, text: str) -> bool:
+    """Whether a string holding `text` is anywhere in the JSON value."""
+    if isinstance(value, str):
+        return text in value
+    if isinstance(value, dict):
+        value = list(value.values())
+    return isinstance(value, list) and any(mentions(v, text) for v in value)
+
+
+def rule_key(record: dict) -> tuple:
+    """What a variant computes, whatever its name or selection label: its rule, rule kind, pool,
+    cut and evaluation."""
+    components, params = record["components"], record["params"]
+    return (
+        record["hypothesis_id"],
+        components.get("rule"),
+        components.get("pool"),
+        params.get("cut"),
+        is_walk_forward(record),
+    )
+
+
+def same_figures(a: dict, b: dict) -> bool:
+    """The same status and metrics (names, folds, n and values; the bounds aside, as a family's
+    own bootstrap may differ)."""
+    if a["status"] != b["status"]:
+        return False
+
+    def ordered(record):
+        return sorted(record["metrics"], key=lambda m: (m["fold"], m["metric"], m["n"]))
+
+    ma, mb = ordered(a), ordered(b)
+    if [(m["fold"], m["metric"], m["n"]) for m in ma] != [
+        (m["fold"], m["metric"], m["n"]) for m in mb
+    ]:
+        return False
+    return all(_close(x["value"], y["value"]) for x, y in zip(ma, mb, strict=True))
+
+
+def counterparts(default: Outcome, series: Outcome) -> dict[str, tuple[dict, dict | None]]:
+    """Each at-t L2 WIN floor, L3 and L7 record of #82's family -> (it, the jravan family's record
+    of the same rule key, or None)."""
+    theirs: dict[tuple, dict] = {}
+    for record in series.records:
+        key = rule_key(record)
+        assert key not in theirs, key
+        theirs[key] = record
+    wanted = [
+        r
+        for r in default.records
+        if is_at_t(r)
+        and (
+            r["hypothesis_id"] in ("L3", "L7")
+            or (r["components"].get("rule") == "floor" and r["components"].get("pool") == "WIN")
+        )
+    ]
+    return {r["variant"]: (r, theirs.get(rule_key(r))) for r in wanted}
+
+
+def test_the_jravan_family_is_frozen_before_any_read_and_records_every_variant(study, jravan_study):
+    """DoD 2: the jravan-at-t variants are frozen before scoring (the store and the series appear
+    only at the freeze) and every one is a registry record; they declare the jravan source (D21).
+    The default run stays #82's v5 family, its spec unchanged."""
+    a = study("A")
+    assert a.freezes[0]["family_id"] == FAMILY_V5
+    assert a.spec_hash == V5_SPEC_HASH, a.spec_hash  # the default family's spec, byte for byte
+
+    j = jravan_study("J")
+    assert j.entries[0]["kind"] == "freeze"
+    assert len(j.freezes) == 1
+    family, spec = j.freezes[0]["family_id"], j.spec
+    assert family not in (FAMILY_V5, avoidance.FAMILY_ID)
+    assert not [f for f in j.freezes if f["family_id"] == FAMILY_V5]
+    # the same frozen rules (the owner's cut points), on the jravan series
+    # (owner_inputs freezes the tail-odds grid ascending: avoidance._grid)
+    assert holds_sequence(spec, sorted(TAIL_ODDS)) and holds_sequence(spec, CUTS)
+    assert mentions(spec, JRAVAN) and mentions(spec, "odds_timeseries")
+
+    records = j.records
+    assert records and {r["family_id"] for r in records} == {family}
+    names = [r["variant"] for r in records]
+    assert len(set(names)) == len(names)
+    assert sorted(names) == sorted(spec["variants"])
+    assert spec["family_size"] == len(records)
+    registry = Registry(j.registry_path, holdout_log=j.registry_path.with_name("no-holdout.jsonl"))
+    registry.verify()
+    assert registry.family_size(family) == spec["family_size"]
+
+    assert {r["hypothesis_id"] for r in records} == set(RULES)
+    by_variant = j.by_variant()
+    for rule in RULES:
+        assert scored(by_variant, by_variant, rule), rule
+    for record in records:
+        name = record["variant"]
+        assert is_at_t(record), (name, selection(record))  # none look-ahead
+        assert record["status"] in ("scored", "failed"), name
+        assert is_withheld(record["sources"]), (name, record["sources"])
+        assert JRAVAN in record["sources"], (name, record["sources"])
+        assert mentions(record["data_builds"], f"{JRAVAN}/odds_timeseries"), (
+            name,
+            record["data_builds"],
+        )
+
+
+def test_a_jravan_board_gives_the_same_at_t_results_as_the_same_logged_board(study, jravan_study):
+    """The ticket's test: the same board at t in the jravan series and in the odds log gives the
+    same L2 (WIN), L3 and L7 results at T-2 (J against A, JC against C), and the jravan run never
+    reads the odds log (J's log holds C's boards; J matches A, not C)."""
+    a, c, j, jc = study("A"), study("C"), jravan_study("J"), jravan_study("JC")
+    for default, series in ((a, j), (c, jc)):
+        pairs = counterparts(default, series)
+        assert {w["hypothesis_id"] for w, _ in pairs.values()} == set(RULES)
+        assert any(is_walk_forward(w) for w, _ in pairs.values())
+        for name, (want, got) in pairs.items():
+            assert got is not None, f"no jravan counterpart of {name}"
+            assert is_at_t(got), (got["variant"], selection(got))
+            assert same_figures(want, got), (name, got["variant"])
+        assert [n for n, (w, _) in pairs.items() if w["status"] == "scored"]
+
+    against_c = counterparts(c, j)
+    moved_rules = {w["hypothesis_id"] for w, g in against_c.values() if not same_figures(w, g)}
+    assert moved_rules == set(RULES)
+
+
+def test_jravan_figures_are_written_only_as_withheld(jravan_study):
+    """DoD 3 (D21): every file the jravan run writes goes through write_report; what moves with
+    the jravan boards (J against JC) is written with a withheld source, a private report among
+    them; the public writes and the printed summary are the same whatever the boards; no write
+    names a holdout day or the pre-2014 day."""
+    j, jc = jravan_study("J"), jravan_study("JC")
+    assert moved(j, jc)  # the fixture: the series' boards move the results
+
+    for outcome in (j, jc):
+        through = {path.resolve() for path, _, _ in outcome.writes}
+        on_disk = {p.resolve() for p in outcome.out_dir.rglob("*") if p.is_file()}
+        assert on_disk and on_disk <= through
+        for _, text, _ in outcome.writes:
+            assert HOLDOUT_DAY not in text and PRE_ERA_DAY not in text
+    wj, wc = j.written(), jc.written()
+    assert wj.keys() == wc.keys()
+    differ = [key for key in wj if wj[key][0] != wc[key][0]]
+    assert differ
+    for key in differ:
+        assert is_withheld(wj[key][1]) and is_withheld(wc[key][1]), (key, wj[key][1])
+    assert any(key.endswith(".md") for key in differ)  # the private report holds the figures
+    for key, (text, sources) in wj.items():
+        if not is_withheld(sources):
+            assert wc[key][0] == text, key
+    assert json.loads(j.stdout) == json.loads(json.dumps(j.summary))
+    assert summary_text(j) == summary_text(jc)

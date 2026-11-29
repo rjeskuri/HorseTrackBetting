@@ -406,6 +406,16 @@ SUPERSEDES = {
     "read is recorded and the run goes on; each paired comparison gains a walk-forward record "
     "over the test windows of config/folds.yaml's scheme",
 }
+# #464: the jravan-at-t versions of v5's at-t rules, on the JRA-VAN series' board at t (#369), a
+# family of their own (withheld under D21)
+BOARD_SOURCE = avoidance.BOARD_SOURCES[1]  # 'jravan'
+SERIES_TICKET = 464
+SERIES_FAMILY_ID = "japan-family-l-floor-tail-favourite-jravan-at-t-v1"
+SERIES_POST_TIME = (
+    "the post_utc of the race's latest capture carrying one (jravan.timeseries: the scheduled "
+    "post_time_local of processed/jravan/races.parquet); there is no other fallback, so a race "
+    "whose captures carry none has no t and is data pending"
+)
 CONFIG_NAME = "avoidance_price"
 WALK_FORWARD = "walk_forward"  # E: a walk-forward record's name suffix and fold_scheme prefix
 WALK_FORWARD_FOLD = "walk_forward:test_windows"  # its pooled metrics' fold label
@@ -550,8 +560,25 @@ class _Run:
         return self.pool if self.kind in ("floor", "plus10") else "WIN"
 
 
-def _plan(rules: dict) -> list[_Run]:
-    """Every variant of the family, in scoring order (D17: each cut point counts)."""
+def _plan(rules: dict, source: str = SOURCE) -> list[_Run]:
+    """Every variant of the family, in scoring order (D17: each cut point counts). On the jravan
+    series (`source` BOARD_SOURCE, #464) the at-t variants of L2's WIN floor, L3 and L7 alone:
+    the series has no Wide board, and the 100-vs-110 check and the look-ahead variants are v5's."""
+    runs = _v5_plan(rules)
+    if source == SOURCE:
+        return runs
+    return [
+        run
+        for run in runs
+        if run.tag == AT_T and (run.rule != "L2" or (run.kind == "floor" and run.pool == "WIN"))
+    ]
+
+
+def _plan_of(spec: dict) -> list[_Run]:
+    return _plan(spec["rules"], spec.get("board_source", SOURCE))
+
+
+def _v5_plan(rules: dict) -> list[_Run]:
     runs = [_Run("L2", "floor", "WIN", tag) for tag in TAGS]
     runs += [_Run("L2", "floor", pool, AT_T) for pool in ("PLACE", "QUINELLA_PLACE")]
     runs += [_Run("L2", "plus10", "PLACE", tag) for tag in TAGS]
@@ -658,11 +685,11 @@ def _rules(owner: dict) -> dict:
     }
 
 
-def _names(rules: dict) -> list[str]:
+def _names(rules: dict, source: str = SOURCE) -> list[str]:
     """Every record's variant in scoring order: each run's whole-development record and, for a
     paired comparison, its walk-forward record next to it."""
     names = []
-    for run in _plan(rules):
+    for run in _plan(rules, source):
         names += [run.name, *([_forward_name(run.name)] if run.kind != "plus10" else [])]
     return names
 
@@ -684,9 +711,83 @@ def walk_forward_scheme(scheme: FoldScheme) -> str:
     )
 
 
-def build_spec(owner: dict, bootstrap: dict, minutes: int, scheme: FoldScheme) -> dict:
+def build_spec(
+    owner: dict, bootstrap: dict, minutes: int, scheme: FoldScheme, source: str = SOURCE
+) -> dict:
     """The family's pre-registered spec, frozen in the registry before any race is read; `scheme`
-    is Japan's walk-forward scheme (config/folds.yaml, core.eval.folds.load_country_scheme)."""
+    is Japan's walk-forward scheme (config/folds.yaml, core.eval.folds.load_country_scheme). With
+    `source` BOARD_SOURCE, the jravan-at-t family's (#464, `_series_spec`)."""
+    spec = _v5_spec(owner, bootstrap, minutes, scheme)
+    if source == SOURCE:
+        return spec
+    if source != BOARD_SOURCE:
+        raise ValueError(f"unknown board source {source!r}: one of {list(avoidance.BOARD_SOURCES)}")
+    return _series_spec(spec, minutes)
+
+
+def _series_spec(v5: dict, minutes: int) -> dict:
+    """#464: v5's frozen rules (the owner's cut points, the bootstrap, the walk-forward scheme) at
+    t only, on the board of the jravan odds_timeseries in place of the odds log: L2's WIN floor,
+    every L3 and L7 at-t variant and each its walk-forward twin."""
+    rules = dict(v5["rules"])
+    rules["L2"] = {key: value for key, value in rules["L2"].items() if key != "plus10"} | {
+        "pools": {AT_T: ["WIN"]},
+        "pools_why": "the WIN floor alone (#464): the series has no Wide board, and the PLACE "
+        "floor and the 100-vs-110 check are v5's",
+    }
+    variants = _names(rules, BOARD_SOURCE)
+    series = f"processed/{BOARD_SOURCE}/{avoidance.BOARD_TABLE}/<day>.parquet"
+    spec = {
+        "family_id": SERIES_FAMILY_ID,
+        "ticket": SERIES_TICKET,
+        "version_of": {
+            FAMILY_ID: "#82's v5 rules, the same cut points and evaluation, at t only, the board "
+            "at t read from the JRA-VAN series in place of the odds logger's days: L2's WIN "
+            "floor, L3 and L7 (#464)"
+        },
+        "board_source": BOARD_SOURCE,
+        "board": {
+            "table": series,
+            "built_by": "jravan.timeseries (#369): JV-Data 0B41/0B42, WIN, PLACE, "
+            "BRACKET_QUINELLA and QUINELLA, in logger.compact.SCHEMA",
+            "availability": "snapshot_utc is the 発表 minute and fetched_utc null, so under "
+            "config/availability.yaml's odds_timeseries rule (fetched_utc, fallback "
+            "snapshot_utc) a row is available from its announcement minute, t included (#376)",
+            "race_ids": "the store's (jra:<day>:<VENUE>:<NN>): the boards join the jra races, "
+            "runners and dividends as they are",
+            "days": "days from 2014-06-07 (D10), holdout days never opened (D14)",
+        },
+        **{key: v5[key] for key in ("hypotheses", "ranked_rows", "difference")},
+        "rules": rules,
+        "selections": {
+            avoidance.BOARD_AT_T: f"the jravan odds_timeseries through read_asof at the race's "
+            f"post time - {minutes} min, the latest snapshot per (pool, combination)",
+        },
+        "post_time": SERIES_POST_TIME,
+        "decision_time_min": minutes,
+        "board_fields": v5["board_fields"],
+        "starters": {k: v for k, v in v5["starters"].items() if k != LOOK_AHEAD},
+        "races": v5["races"],
+        "evaluation": v5["evaluation"],
+        "variants": variants,
+        "family_size": len(variants),  # D17: every cut point counts
+        **{key: v5[key] for key in ("bootstrap", "price_era_start", "adoption")},
+        "decisions": v5["decisions"]
+        | {
+            "D21": "JRA-VAN-derived figures never enter the repository: every record declares "
+            "the jravan source and every output of the run is a private file written through "
+            "write_report with it, outside the repository",
+        },
+        "sources": [SOURCE, BOARD_SOURCE],
+    }
+    spec["hypotheses"] = spec["hypotheses"] | {
+        "L2": "E14: the return of the base strategy's WIN tickets less those at the floor on the "
+        "board at t against the same tickets",
+    }
+    return spec
+
+
+def _v5_spec(owner: dict, bootstrap: dict, minutes: int, scheme: FoldScheme) -> dict:
     rules = _rules(owner)
     variants = _names(rules)
     votes = owner["plus10_inputs"] == JRAVAN_VOTES
@@ -1477,7 +1578,7 @@ def compute_study(data: StudyData, spec: dict, place_votes: VotesReader | None =
             "races_in_walk_forward_test_windows": len(ctx.fold_of),
         }
     )
-    for run in _plan(spec["rules"]):
+    for run in _plan_of(spec):
         _score_run(study, ctx, run)
     return study
 
@@ -1541,18 +1642,24 @@ def _ranked(comparisons: list[dict]) -> list[dict]:
 def _withheld_runs(spec: dict) -> set[str]:
     """The variants built on the jravan votes (D21): the 100-vs-110 check under
     jravan_pool_votes."""
-    if spec["rules"]["L2"]["plus10"]["inputs"] != JRAVAN_VOTES:
+    plus10 = spec["rules"]["L2"].get("plus10")
+    if not isinstance(plus10, dict) or plus10["inputs"] != JRAVAN_VOTES:
         return set()
-    return {run.name for run in _plan(spec["rules"]) if run.kind == "plus10"}
+    return {run.name for run in _plan_of(spec) if run.kind == "plus10"}
 
 
 def render_report(study: Study, spec: dict, about: dict, private: str | None = None) -> str:
     """The main report, on the jra store alone: aggregate tables only (race rows go to the
     companion CSVs). Under jravan_pool_votes the 100-vs-110 prediction is withheld (D21) and the
-    report names `private`, the report that holds it, instead."""
+    report names `private`, the report that holds it, instead. On the jravan series (#464) every
+    figure is JRA-VAN-derived: the report is itself private and has no 100-vs-110 section."""
     withheld = _withheld_runs(spec)
+    series = spec.get("board_source", SOURCE) != SOURCE
+    title = f"Family L rules L2, L3, L7 ({COUNTRY}, #{spec['ticket']})"
+    if series:
+        title += ", at t on the JRA-VAN board: withheld (D21)"
     lines = [
-        f"# Floor, tail and favourite avoidance: Family L rules L2, L3, L7 ({COUNTRY}, #{TICKET})",
+        f"# Floor, tail and favourite avoidance: {title}",
         "",
         *(f"- {key}: {value}" for key, value in about.items()),
         f"- variants searched (the family size): {spec['family_size']}",
@@ -1591,6 +1698,28 @@ def render_report(study: Study, spec: dict, about: dict, private: str | None = N
         " first; the descriptive rows (every development race) are the historical description.",
         "",
         _markdown_table(ranked) if ranked else "_None: no comparison was scored._",
+    ]
+    if not series:
+        lines += _plus10_section(study, withheld, private)
+    reasons = study.tables.get("dropped_reasons")
+    lines += ["", "## Dropped races by reason", ""]
+    lines.append(_markdown_table(reasons) if reasons else "_None._")
+    variants = []
+    for v in study.variants:
+        row = {"rule": v.hypothesis_id, "variant": v.name}
+        row["status"] = "failed" if v.error else "scored"
+        pending = bool(v.error) and v.error.startswith("data pending")
+        if v.name in withheld and not pending:  # its status could tell the check's result (D21)
+            row |= {"status": "withheld (D21)", "why": f"see `{private}`"}
+        elif v.error:
+            row["why"] = v.error
+        variants.append(row)
+    lines += ["", "## Variants (one registry record each)", "", _markdown_table(variants), ""]
+    return "\n".join(lines)
+
+
+def _plus10_section(study: Study, withheld: set[str], private: str | None) -> list[str]:
+    lines = [
         "",
         "## L2: the 100-vs-110 check (Plus-10, 04 §1.3)",
         "",
@@ -1613,21 +1742,7 @@ def render_report(study: Study, spec: dict, about: dict, private: str | None = N
         ]
     else:
         lines += ["", "The prediction is pending: plus10_inputs is data_pending."]
-    reasons = study.tables.get("dropped_reasons")
-    lines += ["", "## Dropped races by reason", ""]
-    lines.append(_markdown_table(reasons) if reasons else "_None._")
-    variants = []
-    for v in study.variants:
-        row = {"rule": v.hypothesis_id, "variant": v.name}
-        row["status"] = "failed" if v.error else "scored"
-        pending = bool(v.error) and v.error.startswith("data pending")
-        if v.name in withheld and not pending:  # its status could tell the check's result (D21)
-            row |= {"status": "withheld (D21)", "why": f"see `{private}`"}
-        elif v.error:
-            row["why"] = v.error
-        variants.append(row)
-    lines += ["", "## Variants (one registry record each)", "", _markdown_table(variants), ""]
-    return "\n".join(lines)
+    return lines
 
 
 def render_private(study: Study, spec: dict, about: dict) -> str:
@@ -1764,8 +1879,13 @@ def _votes_build(path: Path) -> dict[str, str]:
     return {f"{VOTES_SOURCE}_pool_votes": f"{where}@{refresh}"}
 
 
-def run_study(out_dir: Path | None = None) -> dict:
+def run_study(out_dir: Path | None = None, source: str = SOURCE) -> dict:
     """Run the pre-registered study on Japan's development data and write its reports.
+
+    With `source` BOARD_SOURCE (#464) it runs the jravan-at-t family (`_series_spec`): the board at
+    t is the jravan odds_timeseries', with no scheduled-post fallback (SERIES_POST_TIME); every
+    record declares the jravan source and every output is a private file written through
+    `write_report` with it (D21); the returned summary holds counts and variant names only.
 
     Raises `MissingOwnerDecision` before anything is read when config/avoidance_price.yaml lacks
     an input (a ValueError for an unknown key), `paths.DataDirInsideRepo` for an `out_dir` inside
@@ -1773,16 +1893,24 @@ def run_study(out_dir: Path | None = None) -> dict:
     owner = owner_inputs()
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     minutes = int(load_country_yaml(COUNTRY, "decision")["primary_min"])
-    spec = build_spec(owner, bootstrap_settings(), minutes, load_country_scheme(COUNTRY))
+    scheme = load_country_scheme(COUNTRY)
+    spec = build_spec(owner, bootstrap_settings(), minutes, scheme, source)
+    family, ticket, series = spec["family_id"], spec["ticket"], source != SOURCE
     git_sha = _git_sha()
     registry = default_registry(COUNTRY)
-    spec_hash = registry.freeze_family(FAMILY_ID, spec)  # before any race is read or settled
+    spec_hash = registry.freeze_family(family, spec)  # before any race is read or settled
 
-    posts = _ScheduledPosts()
+    posts = None if series else _ScheduledPosts()
     data = avoidance.read_development(
-        minutes, pools=PRICE_POOLS, race_columns=RACE_COLUMNS, post_time=posts
+        minutes,
+        pools=PRICE_POOLS,
+        race_columns=RACE_COLUMNS,
+        post_time=posts,
+        source=source,
+        # the series' QUINELLA and BRACKET_QUINELLA rows (most of a day) are never read at t
+        board_pools=BOARD_POOLS if series else None,
     )
-    builds = avoidance.store_builds(data.board_files)
+    builds = avoidance.store_builds(data.board_files, source)
     withheld = _withheld_runs(spec)
     reader, votes_build = None, {}
     if withheld:
@@ -1790,51 +1918,43 @@ def run_study(out_dir: Path | None = None) -> dict:
         reader, votes_build = functools.partial(read_place_votes, path=path), _votes_build(path)
     study = compute_study(data, spec, reader)
     del data
-    study.counts |= {
-        "races_timed_by_the_scheduled_post": len(posts.timed),
-        "races_without_any_post_time": len(posts.untimed),
-    }
-    at_t_builds = {**builds, **posts.build()}
+    at_t_builds = dict(builds)
+    if posts is not None:
+        study.counts |= {
+            "races_timed_by_the_scheduled_post": len(posts.timed),
+            "races_without_any_post_time": len(posts.untimed),
+        }
+        at_t_builds |= posts.build()
 
     def record(variant: Variant) -> RunRecord:
         at_t = variant.components["selection"] != LOOK_AHEAD
         made = avoidance._record(
-            variant, git_sha, at_t_builds if at_t else builds, family_id=FAMILY_ID, ticket=TICKET
+            variant, git_sha, at_t_builds if at_t else builds, family_id=family, ticket=ticket
         )
+        if series:  # D21: built on the JRA-VAN boards
+            return replace(made, sources=(SOURCE, BOARD_SOURCE))
         if variant.name not in withheld:
             return made
         return replace(
             made, sources=(SOURCE, VOTES_SOURCE), data_builds={**made.data_builds, **votes_build}
         )
 
-    existing = registry.records(FAMILY_ID)
+    existing = registry.records(family)
     records = [record(v) for v in study.variants]
     appended = [registry.append(r) for r in records if r not in existing]
     about = {
-        "family": f"`{FAMILY_ID}`, spec sha256 `{spec_hash}`",
+        "family": f"`{family}`, spec sha256 `{spec_hash}`",
         "git": git_sha,
         "store": ", ".join(builds.values()),
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    stem = out_dir / f"floor-tail-favourite-{COUNTRY}-{spec_hash[:12]}"
-    private = stem.with_name(f"{stem.name}-plus10-{VOTES_SOURCE}.md")
-    text = render_report(study, spec, about, private.name if withheld else None)
-    written = {"report_path": str(write_report(stem.with_suffix(".md"), text, sources=(SOURCE,)))}
-    outputs = [("dropped_races", "dropped", ["variant", "race_id", "reason"], (SOURCE,))]
-    if withheld:  # D21: the votes' figures go to private files only, never inside the repository
-        both = (SOURCE, VOTES_SOURCE)
-        about_private = about | {"store": ", ".join({**builds, **votes_build}.values())}
-        text = render_private(study, spec, about_private)
-        written["private_report_path"] = str(write_report(private, text, sources=both))
-        outputs.append(("plus10_races", f"plus10-{VOTES_SOURCE}", PLUS10_COLUMNS, both))
+    if series:
+        written = _write_series(study, spec, about, out_dir, spec_hash)
     else:
-        outputs.append(("plus10_races", "plus10", PLUS10_COLUMNS, (SOURCE,)))
-    for key, suffix, columns, sources in outputs:
-        path = stem.with_name(f"{stem.name}-{suffix}.csv")
-        text = _csv(study, key, columns)
-        written[f"{suffix.replace('-', '_')}_path"] = str(write_report(path, text, sources=sources))
-    return {  # public (printed by main): a withheld variant's status is the private report's (D21)
-        "family_id": FAMILY_ID,
+        written = _write_v5(study, spec, about, out_dir, spec_hash, votes_build)
+    # public (printed by main): a withheld variant's status is the private report's (D21)
+    summary = {
+        "family_id": family,
         "spec_hash": spec_hash,
         **written,
         "registry_path": str(registry.path),
@@ -1846,6 +1966,54 @@ def run_study(out_dir: Path | None = None) -> dict:
         ],
         "withheld_variants": sorted(withheld),
     }
+    if series:
+        summary["board_source"] = f"{BOARD_SOURCE}: every figure is in the private report (D21)"
+    return summary
+
+
+def _write_v5(
+    study: Study, spec: dict, about: dict, out_dir: Path, spec_hash: str, votes_build: dict
+) -> dict[str, str]:
+    """v5's reports: the main report and its CSVs on the jra store; under jravan_pool_votes the
+    100-vs-110 figures in a private report and CSV (D21)."""
+    withheld = _withheld_runs(spec)
+    stem = out_dir / f"floor-tail-favourite-{COUNTRY}-{spec_hash[:12]}"
+    private = stem.with_name(f"{stem.name}-plus10-{VOTES_SOURCE}.md")
+    text = render_report(study, spec, about, private.name if withheld else None)
+    written = {"report_path": str(write_report(stem.with_suffix(".md"), text, sources=(SOURCE,)))}
+    outputs = [("dropped_races", "dropped", ["variant", "race_id", "reason"], (SOURCE,))]
+    if withheld:  # D21: the votes' figures go to private files only, never inside the repository
+        both = (SOURCE, VOTES_SOURCE)
+        about_private = about | {"store": ", ".join([about["store"], *votes_build.values()])}
+        text = render_private(study, spec, about_private)
+        written["private_report_path"] = str(write_report(private, text, sources=both))
+        outputs.append(("plus10_races", f"plus10-{VOTES_SOURCE}", PLUS10_COLUMNS, both))
+    else:
+        outputs.append(("plus10_races", "plus10", PLUS10_COLUMNS, (SOURCE,)))
+    for key, suffix, columns, sources in outputs:
+        path = stem.with_name(f"{stem.name}-{suffix}.csv")
+        text = _csv(study, key, columns)
+        written[f"{suffix.replace('-', '_')}_path"] = str(write_report(path, text, sources=sources))
+    return written
+
+
+def _write_series(study: Study, spec: dict, about: dict, out_dir: Path, spec_hash: str) -> dict:
+    """The jravan-at-t family's outputs (#464): its report and its dropped races, both private
+    (D21: every figure moves with the JRA-VAN boards)."""
+    both = (SOURCE, BOARD_SOURCE)
+    stem = out_dir / f"floor-tail-favourite-{COUNTRY}-{BOARD_SOURCE}-at-t-{spec_hash[:12]}"
+    about = about | {
+        "board at t": f"the {BOARD_SOURCE} odds_timeseries (#369): JRA-VAN-derived, withheld "
+        "(D21), never in the repository"
+    }
+    text = render_report(study, spec, about)
+    written = {
+        "private_report_path": str(write_report(stem.with_suffix(".md"), text, sources=both))
+    }
+    path = stem.with_name(f"{stem.name}-dropped.csv")
+    text = _csv(study, "dropped_races", ["variant", "race_id", "reason"])
+    written["private_dropped_path"] = str(write_report(path, text, sources=both))
+    return written
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1854,8 +2022,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--run", action="store_true", required=True, help="run the study")
     parser.add_argument("--out", type=Path, default=None, help="report directory, outside the repo")
+    parser.add_argument(
+        "--source",
+        choices=avoidance.BOARD_SOURCES,
+        default=SOURCE,
+        help="the board at t: the odds logger's days (jra, #82's v5 family) or the JRA-VAN series "
+        "(jravan, #464's family; withheld under D21)",
+    )
     args = parser.parse_args(argv)
-    print(json.dumps(run_study(args.out), indent=2))
+    print(json.dumps(run_study(args.out, source=args.source), indent=2))
     return 0
 
 
