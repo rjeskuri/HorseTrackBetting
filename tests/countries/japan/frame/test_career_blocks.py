@@ -310,19 +310,16 @@ def test_an_unmapped_condition_stops_the_build(
     assert not block_path(data, block, 2007).exists(), case
 
 
-def test_the_committed_mapping_gives_every_layout_condition_a_unique_ascii_slug() -> None:
+def test_the_committed_mapping_gives_each_subject_unique_ascii_slugs_and_their_columns() -> None:
+    """Needs no workbook: the default path, each subject's slugs and the columns they declare."""
     assert Path(career.CONDITIONS_PATH).resolve() == COMMITTED_MAPPING.resolve()
     mapping = yaml.safe_load(COMMITTED_MAPPING.read_text(encoding="utf-8"))
     assert set(mapping) == set(SUBJECTS)
 
-    template, _ = ck_source._template(jravan_spec.record_spec("CK"))  # the layout's rows
-    layout: dict[str, set[str]] = {s: set() for s in SUBJECTS}
-    for row in template:
-        layout[row.subject].add(row.condition)
     registry = frame_blocks.registry()
     for subject in SUBJECTS:
         slugs = mapping[subject]
-        assert set(slugs) == layout[subject], subject
+        assert isinstance(slugs, dict) and slugs, f"{subject}: no conditions mapped"
         values = list(slugs.values())
         assert len(set(values)) == len(values), f"{subject}: a slug repeats"
         bad = [v for v in values if not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", str(v))]
@@ -330,6 +327,32 @@ def test_the_committed_mapping_gives_every_layout_condition_a_unique_ascii_slug(
         declared = [c.name for c in registry[f"ck_{subject}"].columns()]
         assert set(count_columns(subject, slugs)) <= set(declared), subject
         assert len(declared) == len(set(declared)), subject
+
+
+@pytest.fixture
+def ck_layout() -> jravan_spec.RecordSpec:
+    """The licensed workbook's CK layout (D21: never in git); skipped where it is absent."""
+    try:
+        workbook = jravan_spec.spec_path()
+    except paths.DataDirNotSet:
+        pytest.skip(f"{paths.DATA_DIR_VAR} is not set: the JV-Data workbook is unavailable")
+    if not workbook.is_file():
+        pytest.skip(f"JV-Data workbook missing: {workbook}")
+    return jravan_spec.record_spec("CK")
+
+
+@pytest.mark.local
+def test_the_committed_mapping_maps_exactly_each_subjects_layout_conditions(
+    ck_layout: jravan_spec.RecordSpec,
+) -> None:
+    mapping = yaml.safe_load(COMMITTED_MAPPING.read_text(encoding="utf-8"))
+    template, _ = ck_source._template(ck_layout)  # the layout's rows
+    layout: dict[str, set[str]] = {s: set() for s in SUBJECTS}
+    for row in template:
+        layout[row.subject].add(row.condition)
+    for subject in SUBJECTS:
+        assert layout[subject], f"{subject}: the layout gives no conditions"
+        assert set(mapping[subject]) == layout[subject], subject
 
 
 # ---------------------------------------------------------------------------------------------
