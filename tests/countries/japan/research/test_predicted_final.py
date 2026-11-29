@@ -606,7 +606,10 @@ def test_project_board_projects_quinella_and_bracket():
         # a board without pairs projects none
         empty = pf.project_board(make_board(name, k), nowcast=with_pairs, checkpoint_min=k)
         assert empty.quinella == {} and empty.bracket == {}
-    assert floored == 6  # the 1.05 Quinella (band 0 shortens) floors at every checkpoint
+    # the 1.05 Quinella (band 0 shortens): 1.16 at T-10 and 1.10 at T-5 floor at 1.0 in both
+    # races; 1.07 at T-2 (mu -0.05) projects to 1.02, above the floor
+    assert floored == 4
+    assert ref_pair_project(QUINELLA, pair_prices(PAIR_QUINELLA, 2)[(1, 2)], 2) == 1.02
 
 
 # --------------------------------------------------------------------------- selection
