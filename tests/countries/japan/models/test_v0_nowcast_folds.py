@@ -679,6 +679,123 @@ def test_day_stats_are_cached_per_file_digest_and_lag(folds, data_dir, monkeypat
     assert_stats(folds.day_stats(path, lag=LAG, bands=bands), *sums(pairs(day, 2.2), bands))
 
 
+# ---------------------------------------------------------------- Quinella and bracket (#795)
+# The JRA-VAN history carries QUINELLA (O2) and BRACKET_QUINELLA (O1) boards. Asked for them,
+# `day_stats` puts each pair priced on both the T-age board (`history_checkpoint`'s `quinella` and
+# `bracket`) and the final (each combination's latest row) in its (pool, age, band) cell, on the
+# low (only) figure, exactly as it does a runner; asked for WIN and PLACE alone (the default), it
+# reads what it read before.
+
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
+PAIR_DAY = date(2019, 3, 10)
+PAIR_STAMPS = (12.0, 11.0, 10.0, 6.0, 5.0, 1.5, FINAL_MIN)
+PAIR_WIN = {1: 3.0, 2: 7.0, 4: 25.0}  # runner 3 is scratched: SCR at every stamp
+# pool -> combination -> (base, slope, stamps it is missing at): price = base * exp(slope * m)
+PAIR_PATHS = {
+    QUINELLA: {
+        "1,2": (8.0, 0.02, ()),
+        "1,4": (30.0, -0.015, (11.0,)),  # not refreshed at 11: the T-11 board shows the 12 row
+        "2,4": (4.2, 0.03, ()),
+        "1,3": (15.0, 0.01, ()),  # names the scratched runner: on no board, so in no cell
+    },
+    BRACKET: {
+        "1,1": (45.0, -0.02, ()),
+        "1,2": (3.1, 0.025, (6.0,)),  # the T-6 board shows the 10 row
+        "2,3": (12.0, 0.01, ()),  # brackets 2 and 3, not horse 3: it stays
+    },
+}
+
+
+def pair_price(pool: str, combination: str, minutes: float) -> float | None:
+    base, slope, missing = PAIR_PATHS[pool][combination]
+    return None if minutes in missing else round(base * math.exp(slope * minutes), 4)
+
+
+def pair_win(runner: int, minutes: float) -> float:
+    return round(PAIR_WIN[runner] * math.exp(0.015 * minutes * (-1) ** runner), 4)
+
+
+def pair_day_rows() -> list[dict]:
+    race_id, post = f"jra:{PAIR_DAY.isoformat()}:NAK:01", post_of(PAIR_DAY, 1)
+    args = (race_id, "NAK", 1)
+    rows = []
+    for m in PAIR_STAMPS:
+        final = m == FINAL_MIN
+        for runner in (1, 2, 3, 4):
+            if runner == 3:
+                for pool in (WIN, PLACE):
+                    scratched = row(*args, pool, "3", post, m, final=final)
+                    scratched["status_raw"] = "SCR"
+                    rows.append(scratched)
+                continue
+            win = pair_win(runner, m)
+            lo, hi = place_odds(win)
+            rows.append(row(*args, WIN, str(runner), post, m, odds=win, final=final))
+            rows.append(row(*args, PLACE, str(runner), post, m, odds=lo, hi=hi, final=final))
+        for pool, table in PAIR_PATHS.items():
+            for combination in table:
+                odds = pair_price(pool, combination, m)
+                if odds is not None:
+                    rows.append(row(*args, pool, combination, post, m, odds=odds, final=final))
+            rows.append(row(*args, pool, POOL_ROW, post, m, investment=2e6, final=final))
+    return rows
+
+
+def pair_quads(pools):
+    """(pool, age, odds_t, odds_final) by the rule: the T-age board is each combination's latest
+    row stamped at or before `age` minutes out, the final its row at FINAL_MIN; a pair naming the
+    scratched runner 3 is on no board, a bracket pair always is."""
+    for pool in pools:
+        if pool in (WIN, PLACE):
+            for runner in sorted(PAIR_WIN):
+                final = pair_win(runner, FINAL_MIN)
+                for age in AGES:
+                    at = pair_win(runner, float(age))
+                    if pool == WIN:
+                        yield pool, age, at, final
+                    else:
+                        yield pool, age, place_odds(at)[0], place_odds(final)[0]
+            continue
+        for combination in PAIR_PATHS[pool]:
+            if pool == QUINELLA and 3 in {int(h) for h in combination.split(",")}:
+                continue
+            final = pair_price(pool, combination, FINAL_MIN)
+            for age in AGES:
+                stamps = [m for m in PAIR_STAMPS if m >= age]
+                shown = [pair_price(pool, combination, m) for m in sorted(stamps)]
+                at = next(o for o in shown if o is not None)
+                yield pool, age, at, final
+
+
+def test_day_stats_cover_quinella_and_bracket(folds, data_dir):
+    assert not is_holdout_day(COUNTRY, PAIR_DAY)
+    path = write_parquet(jravan_dir(data_dir) / f"{PAIR_DAY.isoformat()}.parquet", pair_day_rows())
+    every = (WIN, PLACE, QUINELLA, BRACKET)
+    for bands in (bands_of_config()[0], (5.0, 25.0), (2.5, 8.5, 28.0)):
+        cells, totals = sums(pair_quads(every), bands)
+        assert totals[(QUINELLA, 11)][0] == totals[(QUINELLA, 6)][0] == 3
+        assert totals[(BRACKET, 11)][0] == totals[(BRACKET, 6)][0] == 3
+        stats = folds.day_stats(path, lag=LAG, pools=every, bands=bands)
+        assert_stats(stats, cells, totals)
+        # Quinella without the bracket, and WIN and PLACE (the default) as before
+        no_bracket = (WIN, PLACE, QUINELLA)
+        stats = folds.day_stats(path, lag=LAG, pools=no_bracket, bands=bands)
+        assert_stats(stats, *sums(pair_quads(no_bracket), bands))
+        default = folds.day_stats(path, lag=LAG, bands=bands)
+        assert_stats(default, *sums(pair_quads((WIN, PLACE)), bands))
+    # the history's own pairs: the 11-stamp row the 1,4 Quinella lacks, the 6-stamp row of the 1,2
+    # bracket, and the 1.5 post-close stamp never stand in
+    got = as_table(folds.day_stats(path, lag=LAG, pools=every, bands=(1000.0,)).cells)
+    y = math.log(pair_price(QUINELLA, "1,4", FINAL_MIN)) - math.log(
+        pair_price(QUINELLA, "1,4", 12.0)
+    )
+    others = [
+        math.log(pair_price(QUINELLA, c, FINAL_MIN)) - math.log(pair_price(QUINELLA, c, 11.0))
+        for c in ("1,2", "2,4")
+    ]
+    assert got[(QUINELLA, 11, 0)][1] == pytest.approx(y + sum(others), rel=1e-12)
+
+
 # ---------------------------------------------------------------- fold fits
 
 
