@@ -74,6 +74,28 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
 - Counts: `rows_without_horse_static`, `rows_without_pedigree`.
 
+## The track-condition blocks
+
+`blocks/track.py` (#921), the `runners` blocks `track_first` and `track_last` with the `avail`
+rule of `track_condition` (`available_utc`). Each holds the chosen publication's `<block>_going`,
+`_rail` (strings), `_cushion`, `_moisture_goal`, `_moisture_4c` (double), `<block>_avail_utc` (its
+`available_utc`) and `has_<block>`; every other column is null where `has_` is 0.
+
+- Source: `processed/jra/track_condition.parquet` (#228's backfill, one row per publication of a
+  (venue, race_date, surface)), read through `spec.read_year`. The race's surface is the jravan
+  `races.surface`, its venue the spine's. A publication matches a race when venue, race_date and
+  surface are equal (a null or `jump` surface matches none). A missing file means no
+  publications: `has_` 0 on every row, not an error. A publication with no `available_utc` is
+  dropped and counted (`publications_without_available_utc`).
+- `track_first`: the race date's first publication (smallest `available_utc`) for the race's venue
+  and surface, whenever it came out; one after the race's post time is still carried, with its
+  time, for `mask_at` to null.
+- `track_last`: the latest publication with `available_utc <= post_utc` (a page at the post time
+  counts; a race with no `post_utc` has none).
+- A value the page does not print stays null, never 0: the dirt cushion and rail, a cushion or
+  moisture not yet published. A race before JRA's first publication has `has_` 0.
+- Counts: `rows_without_track_first`, `rows_without_track_last`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -202,7 +224,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
 | `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` | open | jra (track_condition, #228) | avail | #921 Add the track-condition block once #228's backfill lands |
+| `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
 | one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
