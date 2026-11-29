@@ -14,7 +14,8 @@ eve-of-race files, so the CHA and CYB records for race day D count as published 
 Asia/Tokyo (`published_at`).
 
 `build_workout_table()` parses every CHA delivery, joins it to the store and writes
-`processed_dir("jra")/jrdb_workouts.parquet`; a delivery in an older layout than the spec's (the
+`processed_dir("jra")/jrdb_workouts.parquet`, sorted by (race_id, horse_no), one row group per
+race day (`jravan.records.write_days`, #908); a delivery in an older layout than the spec's (the
 earliest files lack the workout date) is skipped with a warning, and records of holdout race days
 are not written (the store read drops them). `workout_table(race_id, as_of=...)` gives each
 declared runner's workouts that count at `as_of`: the horse's records whose race day is on or before
@@ -60,6 +61,7 @@ from horsetrack.core import env, paths
 from horsetrack.core.eval.folds import Fold, FoldScheme, load_country_scheme, walk_forward
 from horsetrack.core.store import schemas
 from horsetrack.countries.japan.handicap.pp import race_day_of
+from horsetrack.countries.japan.jravan.records import write_days
 from horsetrack.countries.japan.jrdb import join, parse
 from horsetrack.countries.japan.jrdb import tables as jrdb_tables
 from horsetrack.countries.japan.models.v0 import calibration as cal
@@ -244,7 +246,8 @@ def build_workout_table() -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        pq.write_table(table, tmp)
+        with pq.ParquetWriter(tmp, table.schema) as writer:
+            write_days(writer, table)  # one row group per race day (#908)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
