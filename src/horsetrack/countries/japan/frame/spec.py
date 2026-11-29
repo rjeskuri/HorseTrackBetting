@@ -6,8 +6,9 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
-  records a count; both reach the build record of the block being built (`frame.build`).
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), `read_races`
+  a table without a race_date for the race ids such a read returned, and `count` records a count;
+  all reach the build record of the block being built (`frame.build`).
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -117,24 +120,45 @@ def read_year(
     source: str = "jravan",
     touches_price: bool = False,
     full_era: bool = False,
+    where: ds.Expression | None = None,
 ) -> pa.Table:
-    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START;
-    the file becomes an input of the block being built."""
+    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START,
+    narrowed by `where` inside the scan; the file becomes an input of the block being built."""
     if year < FRAME_START.year:
         raise ValueError(f"the frame starts on {FRAME_START.isoformat()}: no year {year}")
-    relative = Path("processed") / source / f"{table}.parquet"
-    collected = _COLLECTED.get()
-    if collected is not None:
-        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    _input(source, table)
     return read_store_table(
         table,
         columns=columns,
         start=max(date(year, 1, 1), FRAME_START),
         end=date(year, 12, 31),
         touches_price=touches_price,
+        where=where,
         source=source,
         full_era=full_era,
     )
+
+
+def read_races(
+    table: str, *, columns: Sequence[str], race_ids: Sequence[str], source: str = "jravan"
+) -> pa.Table:
+    """The rows of `table`, a table without a race_date (the jravan `dividends`), whose race_id is
+    one of `race_ids` (the ids a `read_year` returned, so no holdout day's), holding `columns` in
+    file order; the file becomes an input of the block being built. A row group mixing days is
+    decoded and its other races dropped by the scan's filter."""
+    path = _input(source, table)
+    keep = ds.field("race_id").isin(sorted(set(race_ids)))
+    return pq.read_table(path, columns=list(columns), filters=keep)
+
+
+def _input(source: str, table: str) -> Path:
+    """`<data dir>/processed/<source>/<table>.parquet`, recorded as an input of the block being
+    built."""
+    relative = Path("processed") / source / f"{table}.parquet"
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    return paths.data_dir() / relative
 
 
 def count(name: str, value: int) -> None:

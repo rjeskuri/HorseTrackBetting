@@ -47,6 +47,29 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The final price block
+
+`blocks/prices.py`, the label block `y_price` (#897), rule `label` (`block_rule('final_odds')`).
+
+- It reads the jravan `final_odds` and `pool_votes` through `spec.read_year` with
+  `touches_price=True, full_era=True` (D10 as amended, #805, so every year from 2003 builds), their
+  WIN and PLACE slots and `__pool__` rows only. It reads the jravan `dividends`, which has no
+  race_date, through `spec.read_races` for the spine's race ids. Rows are taken as the tables keep
+  them, whatever their `data_kubun`.
+- Per runner, matched on its horse_no as the WIN or PLACE combination: `y_final_win_odds`,
+  `y_final_win_fav_rank`, `y_final_place_odds_lo`, `y_final_place_odds_hi`,
+  `y_final_place_fav_rank`, `y_win_votes`, `y_place_votes`, `y_win_dividend`, `y_win_refund`,
+  `y_place_dividend` and `y_place_refund`. A dividend is null on a refund row or without a paid
+  row. A refund flag is true on a refund row, false on a paid row and null without a row. A runner
+  without a horse_no matches nothing.
+- Per race, on each runner row:
+  - `y_pool_yen_<pool>`, for the eight pools, is the pool total in yen. It is final_odds'
+    `__pool__` investment, else pool_votes' `__pool__` votes x 100, else null.
+  - `y_div_<pool>_combinations` (list<string>), `_yen` (list<int64>) and `_refund` (list<bool>)
+    are the race's dividends rows of the pool in table order. Dead heats give several entries, and
+    refund rows are included with a null yen. The lists are null without a row of the pool.
+- `y_has_price` (int8) is 1 when any of the three tables has a WIN or PLACE row of the runner.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -61,8 +84,9 @@ in the repository.
   - A block following a `current_value` rule with `in_view` (the jockey and trainer masters) puts
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
-- A block reads its sources through `spec.read_year`, so the files reach its build record, and
-  records any count with `spec.count(name, n)`.
+- A block reads its sources through `spec.read_year` (or `spec.read_races` for a table without a
+  race_date), so the files reach its build record, and records any count with
+  `spec.count(name, n)`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
