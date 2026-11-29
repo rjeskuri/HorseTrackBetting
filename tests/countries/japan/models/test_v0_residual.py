@@ -60,6 +60,9 @@ from horsetrack.countries.japan.models.v0.residual import (
     read_segments,
 )
 
+# One worker builds this module's heavy module-scoped fixtures once under --dist loadgroup.
+pytestmark = pytest.mark.xdist_group("test_v0_residual")
+
 TAKEOUT = 0.8
 VENUES = ("TOK", "NAK", "KYO")
 ALL_FOUR = ("field_16_plus", "race_12", "races_10_12", "venue:TOK")

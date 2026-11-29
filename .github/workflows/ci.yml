@@ -12,9 +12,17 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  bench:
+    # Throwaway benchmark for #860: pytest scheduling and thread limits on the CI runner.
+    name: bench ${{ matrix.dist }} ${{ matrix.threads }} r${{ matrix.repeat }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        dist: [load, loadfile]
+        threads: [unlimited, t1]
+        repeat: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0
@@ -22,5 +30,38 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --locked --all-extras --dev
-      - name: Verify
-        run: scripts/verify.sh
+      - name: Machine
+        run: |
+          nproc
+          free -m
+          uv run python -c 'import sys; print(sys.version)'
+          uv run python -c 'import numpy; numpy.show_config()'
+      - name: Bench
+        env:
+          VARIANT: ${{ matrix.dist }}-${{ matrix.threads }}
+          REPEAT: ${{ matrix.repeat }}
+          DIST: ${{ matrix.dist }}
+          THREADS: ${{ matrix.threads }}
+        run: |
+          set +e
+          OUT=$RUNNER_TEMP/bench; mkdir -p $OUT
+          if [ "$THREADS" = t1 ]; then
+            export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+          fi
+          env | grep -E '_NUM_THREADS' || echo "no thread limits"
+          export BENCH_FIXLOG=$OUT/fixtures.csv PYTHONPATH=$GITHUB_WORKSPACE/bench
+          s=$(date +%s.%N)
+          uv run pytest -q -p no:cacheprovider -p bench_plugin -n 4 --dist "$DIST" --durations=15 > $OUT/pytest.log 2>&1 &
+          pid=$!
+          python3 bench/sampler.py $pid $OUT/mem.json &
+          spid=$!
+          wait $pid; rc=$?
+          wait $spid
+          python3 -c "print(round($(date +%s.%N) - $s, 1))" > $OUT/elapsed
+          echo $rc > $OUT/rc
+          grep -A16 "slowest 15 durations" $OUT/pytest.log
+          grep -E "^(FAILED|ERROR) " $OUT/pytest.log
+          tail -3 $OUT/pytest.log
+          echo "nproc $(nproc)"
+          uv run python bench/report.py $OUT
+          exit $rc

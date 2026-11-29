@@ -613,6 +613,7 @@ def run_child(data: Path, *args: str) -> dict[str, Any]:
     return child_memory.run_child(CHILD, *args, env={**os.environ, paths.DATA_DIR_VAR: str(data)})
 
 
+@pytest.mark.xdist_group("test_tier2_log_readers")
 def test_the_board_over_a_day_of_trifecta_captures_holds_only_the_latest_one(heavy_day):
     out = run_child(heavy_day, "feed", DAY.isoformat(), iso(jst(23, 0)))
 
@@ -634,6 +635,7 @@ def test_the_board_over_a_day_of_trifecta_captures_holds_only_the_latest_one(hea
     )
 
 
+@pytest.mark.xdist_group("test_tier2_log_readers")
 def test_compacting_a_day_of_trifecta_captures_stays_under_its_memory_bound(heavy_day):
     out = run_child(heavy_day, "compact", DAY.isoformat())
 

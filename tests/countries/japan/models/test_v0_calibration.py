@@ -69,6 +69,9 @@ from horsetrack.countries.japan.models.v0.calibration import (
 )
 from horsetrack.countries.japan.models.v0.store import PreReformPriceError
 
+# One worker builds this module's heavy module-scoped fixtures once under --dist loadgroup.
+pytestmark = pytest.mark.xdist_group("test_v0_calibration")
+
 DATA_VAR = "HORSETRACK_DATA_DIR"
 TAKEOUT = 0.8
 PROBE = np.array([0.4, 0.2, 0.1, 0.1, 0.1, 0.05, 0.05])
