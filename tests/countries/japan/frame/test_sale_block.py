@@ -303,8 +303,13 @@ def arrow_name(kind: pa.DataType) -> str:
 
 
 def declared_name(dtype: str) -> str:
-    """A declared dtype in the same spelling (aliases folded)."""
-    text = dtype.strip().lower()
+    """A declared dtype in the same spelling (aliases folded; a timestamp's tz kept verbatim)."""
+    text = dtype.strip()
+    if text.lower().startswith("timestamp[") and text.endswith("]") and "," in text:
+        # the tz is case-sensitive in arrow ('utc' != 'UTC'), so only the unit is folded
+        unit, tz = text[len("timestamp[") : -1].split(",", 1)
+        return f"timestamp[{unit.strip().lower()}, {tz.strip()}]"
+    text = text.lower()
     for alias, name in (
         ("large_string", "string"),
         ("double", "float64"),
