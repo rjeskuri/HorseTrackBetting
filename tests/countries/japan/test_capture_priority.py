@@ -36,13 +36,18 @@ scheduling, the token's place in the line. Everything is synthetic: no HTTP, no 
 Ticket #801 (decision 3c, the owner 2026-11-29: "every pool every minute from T-20 to post, 5-minute
 grain elsewhere"). This file's config() has no `tier2.grain` and keeps the rules above. logger.yaml
 ships `tier2.grain: true` (Ruling; test_five_minute_floor.py pins the grain in #387's race-day
-simulation, whose fakes the tests below reuse):
-- Tier 1 keeps #387's grain when tier 2 joins the hot capture: at three venues at logger.yaml's
-  rate, with tier 2 every minute from T-20, every race keeps tier 1's hot grain (every_s through
-  post + after_post_min), its floor (floor_s from 09:30 to T-15) and the health metric, and no
-  ALERT line. The same holds when tier-2 and card captures fail (FetchError, ValueError, a parser's
-  KeyError, WrongMeeting; every other call, or every call, each sent in full first): a failing
-  tier-2 or card capture never delays tier 1 and is no venue's failure.
+simulation, whose fakes the tests below reuse). The owner's rule at logger.yaml's rate (#801,
+2026-11-30: "go with 2.5 req/s for the logger"; "tier 1 keeps #387's bounds; tier 2 and the cards
+are measured, not guaranteed, at 2.5"):
+- Tier 1 keeps #387's grain when tier 2 joins the hot capture, guaranteed: at three venues at the
+  owner's 2.5, with tier 2 joining the hot capture from T-20 (each race's tier-2 calls there at
+  least half the hot grain's count: the D2 grid alone gives 4), every race keeps tier 1's hot
+  grain (every_s through post + after_post_min), its floor (floor_s from 09:30 to T-15) and the
+  health metric, and no ALERT line. The same holds when tier-2 and card captures fail (FetchError,
+  ValueError, a parser's KeyError, WrongMeeting; every other call, or every call, each sent in
+  full first): a failing tier-2 or card capture never delays tier 1 and is no venue's failure.
+- Tier 2's gaps and the cards are measured: the health line below reports them as the simulated
+  day measured them, misses included (test_five_minute_floor.py bounds them by its ceilings).
 - The health line, per venue (`health_lines(summary, rows_by_venue, post_times, *, race_date=None,
   source=None, pools=None)`; rows_by_venue may now hold every pool's rows, pool-total rows
   included; log-day passes the source's tier-1 and tier-2 pools as `pools`):
@@ -586,6 +591,8 @@ def tier2_sent_inside_t20(run, venue: str, race: int, post: datetime) -> set[dat
     ids=["tier2-and-cards-ok", "every-other-fails", "all-fail"],
 )
 def test_tier1_keeps_its_grain_when_tier2_joins_the_hot_capture(sims, fail):
+    """No regression, at logger.yaml's rate (the owner's 2.5, #801): tier 1's #387 bounds are
+    guaranteed with tier 2 in the hot capture, whether tier 2 and the cards succeed or fail."""
     run = sims.run(3, "358", fail=fail)
     rate = ff.owner_rate(run.cfg, 3)
     # Tier 2 joined the hot capture: inside T-20, each race's tier-2 calls at least half the
@@ -762,9 +769,12 @@ def test_the_health_line_reports_gaps_cards_and_pool_totals(sims):
     for line in health_lines(summary, health_rows(), posts):
         assert "pool_gap_t20_s=" not in line and "pool_totals=" not in line, line
 
-    # From a run: the cards count is the scheduler's (VenueSummary), the rest the rows'. Every
-    # other tier-2 and card call fails, so the cards captured fall short of those due.
+    # From a run at logger.yaml's rate (the owner's 2.5, #801): the cards count is the scheduler's
+    # (VenueSummary), the rest the rows'. Every other tier-2 and card call fails, so tier 2's gaps
+    # run over the hot bound and the cards captured fall short of those due: the line reports the
+    # misses as measured (tier 2 and the cards are measured, not guaranteed).
     run = sims.run(3, "358", fail="every-other")
+    rate = ff.assert_the_shipped_day(run, 3)
     cfg = run.cfg
     every = ff.pools_of(cfg)
     rows: dict[str, list[dict]] = {v: [] for v in run.meetings}
@@ -775,6 +785,8 @@ def test_the_health_line_reports_gaps_cards_and_pool_totals(sims):
     within = timedelta(seconds=float(cfg["cards"].get("within_s", ff.CARD_WITHIN_S)))
     times = run.pool_times()
     hot = timedelta(minutes=cfg["hot_races"]["within_min"])
+    bound = ff.hot_grain(cfg) + 1.0 / rate
+    short = []
     for venue, posts_of in run.meetings.items():
         f = fields_of(venue_tokens(lines, venue))
         ok = [c for c in run.net.calls if c.kind == "cards" and c.venue == venue and c.ok]
@@ -796,3 +808,7 @@ def test_the_health_line_reports_gaps_cards_and_pool_totals(sims):
             assert abs(gaps[pool] - worst) <= 0.5 + EPS, (venue, pool, gaps[pool], worst)
         captures = sum(len(t) for (v, _, p), t in times.items() if v == venue and p in every)
         assert f.get("pool_totals") == f"{captures}/{captures}", (venue, f.get("pool_totals"))
+        if got < len(posts_of) * len(grid) and max(gaps[p] for p in TIER2_ALL) > bound:
+            short.append(venue)
+    # the failures show on the line: a tier-2 gap over the hot bound and cards short of those due
+    assert short, f"no venue's line shows a tier-2 gap over {bound:g} s and cards short: {lines}"

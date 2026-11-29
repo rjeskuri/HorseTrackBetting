@@ -28,17 +28,20 @@ Config (logger.yaml's JRA schedule, its top level: `source_config(config, "jra")
   cycles alone, as before). The tests vary both: neither may be a constant in the code.
 - `venue_rates`: a list of `{min_venues: N, requests_per_second: R}`. A day that logs V venues
   (given or discovered) runs at the R of the entry with the greatest N <= V; a day no entry
-  applies to runs at its site's own rate (jra.yaml's www.jra.go.jp). Shipped: an entry that gives
-  three venues a rate above jra.yaml's and under 2; none for one venue (Ruling: two venues stay at
-  jra.yaml's rate unless the simulation fails there, and then an entry of their own, the lowest
-  rate on the same grid). The tests change the rate: it comes from this key, never a constant.
+  applies to runs at its site's own rate (jra.yaml's www.jra.go.jp). The tests change the rate: it
+  comes from this key, never a constant. Shipped since #801 (the owner, 2026-11-30: "go with 2.5
+  req/s for the logger", after a live test from the logger VM: 1,498 JRA requests in 600 s at
+  2.49-2.51/s, every answer a normal page, no 403/429, the breaker never opened): 2.5 req/s at one,
+  two and three venues (an entry from min_venues 1). It replaces rule 2's lowest rate on the grid
+  (#387 shipped 1.25 at three venues, none below): the rate is the owner's, never a test's.
 - `on_block`: `cooldown_min` a number, 5 <= N <= 30 (Ruling: NAR's 15 is the precedent; a shorter
   pause polls a host that refuses too often, a longer one loses the day by other means), and
   `resume_requests_per_second` 1.0 (the owner's 1 req/s). Any other key (the one that makes it
   JRA's ladder rather than NAR's single resume) is the coder's.
 - Unchanged: the windows (07:00 every 300 s, 09:30 every 20 s), within_min 20, after_post_min 5,
   all_every_s 300, min_poll_interval_s 20, the five tier-1 pools at {navigation 2, per_race 4},
-  jra.yaml's 1.0 requests a second, and the health line's MAX_GAP_S 120.
+  jra.yaml's 1.0 requests a second (other tools read it; the logger's rate is venue_rates'), and
+  the health line's MAX_GAP_S 120.
 - NAR's schedule (`source_config(config, "nar")`) inherits none of venue_rates, every_s, floor_s.
 
 VenueState.captured (horsetrack.countries.japan.logger.schedule): dict[int, datetime], default
@@ -101,10 +104,9 @@ lever):
 - the hot grain: for every race no gap over every_s between its hot window's start, its captures in
   the window and the window's end; the health line's own metric (health.gaps_inside of the written
   tier-1 rows) at most MAX_GAP_S, and no ALERT line for the day;
-- the rate: every capture from 09:30 until the first venue ends is sent at the day's rate;
-- the lowest rate (Ruling: a 0.05 req/s grid): for a venue count whose rate is above jra.yaml's
-  (three venues always), the simulation at that rate minus 0.05, 0.10, ... and at jra.yaml's rate
-  itself misses a bound on at least one of the two cards.
+- the rate: every capture from 09:30 until the first venue ends is sent at the day's rate, which
+  is the owner's 2.5 at one, two and three venues (#801; #387's lowest-rate-on-the-grid check is
+  gone with the rule it checked).
 
 Not pinned: the order of jobs, which race fills spare budget, tier 2's share, races already off,
 the cooldown's length within its range, the marker line's fields beyond the host and the race
@@ -126,21 +128,32 @@ above; test_card_schedule.py and test_capture_priority.py reuse this simulation:
   the odds leave).
 - The simulation above, extended: the fake site has `capture_cards` (logger.yaml's
   `cards.requests`: navigation + per_race x races, at the rate's spacing, as every call), every
-  capture's rows carry each pool's pool-total row, and the store has `write_cards`. At two and
-  three venues on both cards, at logger.yaml's rates (three venues at most the owner's 1.25 req/s,
-  #387; two venues at most that: Ruling, #387's, two venues may get a venue_rates entry of their
-  own, the lowest on the grid that holds; a rate above 1.25 is the owner's answer on #801, never a
-  test's), from the rows written:
-  - every pool (tier 1's five and tier 2's three): no gap over every_s + 1/rate (one request's
-    spacing) from post - within_min to post, both edges included;
-  - every pool: no gap over floor_s (or the window's every_s where its rounds are coarser) in the
-    07:00 window (07:00 to 09:30) and from 09:30 to the race's T-15, each span counted from its
-    start (Ruling: the floor runs from the window in force, as #387's), and from a day-before open
-    to 09:30 as one span (the night, the switch at 07:00 and the 07:00 window, as #358's);
-  - every card grid point g of every race: exactly one successful card capture in its stretch, and
-    it starts within within_s after the point (post - g <= start <= post - g + within_s);
-  - #387's tier-1 bounds above hold unchanged, and the lowest-rate rule now means the whole
-    schedule: every pool and the cards too.
+  capture's rows carry each pool's pool-total row, and the store has `write_cards`. It runs at two
+  and three venues on both cards at logger.yaml's rate for the day's venue count: the owner's 2.5
+  (above). From the rows written, a pool's bounds are:
+  - hot: no gap over every_s + 1/rate (one request's spacing) from post - within_min to post, both
+    edges included;
+  - floor: no gap over floor_s (or the window's every_s where its rounds are coarser) in the 07:00
+    window (07:00 to 09:30) and from 09:30 to the race's T-15, each span counted from its start
+    (Ruling: the floor runs from the window in force, as #387's), and from a day-before open to
+    09:30 as one span (the night, the switch at 07:00 and the 07:00 window, as #358's);
+  - a card grid point g of a race: exactly one successful card capture in its stretch, starting
+    within within_s after the point (post - g <= start <= post - g + within_s).
+- The rule at 2.5 (the owner, 2026-11-30: "tier 1 keeps #387's bounds; tier 2 and the cards are
+  measured, not guaranteed, at 2.5"; the coder's simulation left single-race near misses of 61-78
+  s at 2.35-2.70):
+  - guaranteed: #387's tier-1 bounds above, unchanged, and tier 1's five pools within both bounds
+    from the rows; a failing tier-2 or card capture never delays tier 1 (test_capture_priority.py);
+  - measured: tier 2's three pools against both bounds and the cards against theirs. The day's
+    health line reports what the simulation measures: `pool_gap_t20_s` each pool's largest gap
+    inside T-20 to the second, `tier2_t20` the tier-2 captures there, `cards=<captured>/<due>`
+    the grid points with a successful card capture starting within within_s after the point.
+  - regression ceilings on the measured ones, per simulated day (Rulings, the constants below:
+    each well above what the simulation measures at 2.5 and far below what a lost grain gives):
+    at most T2_RACES_MAX races with a tier-2 pool over its hot bound and as many over a floor
+    bound, no tier-2 gap over GAP_CEILING x its grain (hot: every_s, so 120 s at the shipped 60,
+    the health line's MAX_GAP_S; floor: the span's bound), and at most CARD_MISSES_MAX card grid
+    points missing their window.
 """
 
 from __future__ import annotations
@@ -178,13 +191,21 @@ FLOOR_END_MIN = 15  # #358's rule 2: the floor holds until the race's T-15
 OWNER_HOT_S = 60  # the owner's hot grain (logger.yaml hot_races.every_s)
 OWNER_FLOOR_S = 300  # the owner's 5 minutes (logger.yaml hot_races.floor_s)
 OWNER_RESUME_RPS = 1.0  # "back off to 1 req/s" (logger.yaml on_block.resume_requests_per_second)
-MAX_RATE = 2.0  # "keep it under 2 req/s"
-STEP = 0.05  # Ruling: the grid the lowest rate is found on
 COOLDOWN_MIN_MIN, COOLDOWN_MAX_MIN = 5, 30  # Ruling: the range of the pause after a block
 CARD_NAMES = ("358", "358-later")
-# #801: the owner's three-venue rate (#387). The rate is the owner's: a test never raises it.
-OWNER_THREE_VENUE_RPS = 1.25
+# #801, the owner's answer of 2026-11-30: "go with 2.5 req/s for the logger", at every venue count
+# (logger.yaml venue_rates). The rate is the owner's: a test never picks it.
+OWNER_RPS = 2.5
 CARD_WITHIN_S = 60  # decision 3c: each card grid point within 60 s (logger.yaml cards.within_s)
+# #801's regression ceilings on what is measured, not guaranteed, at 2.5 (tier 2 and the cards),
+# per simulated day (Rulings). Measured at 2.5 on #358's cards: races with a tier-2 pool over its
+# hot bound 0 and 0 at three venues, 0 and 1 at two (worst 60.8 s against 60.4), at 2.4 and 2.6 at
+# most 2 (worst 61.7 s); over a floor bound none (worst 300.0 s); card points missing their window
+# none of 180 and 120. #801's run at #387's 1.25 at three venues: 72-90 (race, pool) over the hot
+# bound (worst 427-442 s), 105 over the floor (35 races, worst 5,789 s), 18-20 card points late.
+T2_RACES_MAX = 3  # races a day with a tier-2 pool over its hot bound (and, apart, a floor bound)
+GAP_CEILING = 2.0  # no tier-2 gap over this x its grain: hot every_s (120 s), floor the span's
+CARD_MISSES_MAX = 3  # card grid points a day without their one capture within within_s
 EVE = DAY - timedelta(days=1)
 
 # The schedule the plan_round tests start from: the shipped one's shape, with the owner's keys.
@@ -316,18 +337,20 @@ def test_logger_yaml_ships_the_hot_grain_the_floor_the_three_venue_rate_and_the_
     assert jra["requests"] == {"navigation": 2, "per_race": 4}, jra["requests"]
     assert MAX_GAP_S == 120, "the health line's T-20 criterion is the owner's (#34)"
 
+    # jra.yaml's host rate stays (other tools read it); the logger's day runs at venue_rates': the
+    # owner's 2.5 at every venue count since #801 (2026-11-30), never above it.
     base = jra_rate()
     assert base == 1.0, f"jra.yaml {HOST} at {base} requests a second"
     entries = jra.get("venue_rates")
     assert isinstance(entries, list) and entries, f"JRA venue_rates {entries!r}"
     for entry in entries:
         assert set(entry) == {"min_venues", "requests_per_second"}, entry
-        assert int(entry["min_venues"]) >= 2, f"{entry}: a one-venue day keeps jra.yaml's rate"
-        assert base < float(entry["requests_per_second"]) < MAX_RATE, entry
-    r3, r2 = day_rate(jra, 3, base), day_rate(jra, 2, base)
-    assert base < r3 < MAX_RATE, f"three venues at {r3} requests a second"
-    assert base <= r2 <= r3, f"two venues at {r2}, three at {r3}"
-    assert day_rate(jra, 1, base) == base
+        assert base < float(entry["requests_per_second"]) <= OWNER_RPS + EPS, entry
+    for venues in (1, 2, 3):
+        rate = day_rate(jra, venues, base)
+        assert rate == pytest.approx(OWNER_RPS), (
+            f"{venues} venues at {rate} requests a second: the owner's {OWNER_RPS} (#801)"
+        )
 
     on_block = jra["on_block"]
     assert COOLDOWN_MIN_MIN <= cooldown_of(jra) <= COOLDOWN_MAX_MIN, on_block
@@ -977,35 +1000,19 @@ def test_every_race_keeps_the_floor_and_every_hot_race_the_hot_grain_at_the_day_
     assert alerts(run) == [], alerts(run)
 
 
-def grid_below(rate: float, base: float) -> list[float]:
-    """rate - STEP, rate - 2 STEP, ... while above base, then base."""
-    out, k = [], 1
-    while rate - k * STEP > base + EPS:
-        out.append(round(rate - k * STEP, 6))
-        k += 1
-    return [*out, base]
-
-
-def test_the_day_s_rate_is_the_lowest_on_the_grid_that_holds_both_bounds(sims):
-    # #801: "holds" is the whole schedule now: tier 1's bounds, every pool's and the cards'.
-    shipped, base = jra_schedule(), jra_rate()
-    r3 = day_rate(shipped, 3, base)
-    assert base < r3 < MAX_RATE, f"three venues at {r3} requests a second: above {base}, under 2"
-    for venues in (3, 2):
-        rate = day_rate(shipped, venues, base)
-        if rate <= base + EPS:
-            continue  # two venues at jra.yaml's rate: the test above holds them there
-        for lower in grid_below(rate, base):
-            held = []
-            for card_name in CARD_NAMES:
-                run = sims.run(venues, card_name, lower, keep=False)
-                # the day ran at the rate venue_rates gave it, not at a constant
-                assert rate_misses(run, lower) == [], rate_misses(run, lower)[:4]
-                held.append(not any(all_misses(run).values()))
-            assert not all(held), (
-                f"{venues} venues at {lower} req/s hold the schedule on every card: logger.yaml's "
-                f"{rate} is not the lowest rate on the {STEP} grid"
-            )
+def test_the_day_s_rate_is_the_owner_s_at_every_venue_count(sims):
+    """#801 (the owner, 2026-11-30: "go with 2.5 req/s for the logger"; it replaces #387's lowest
+    rate on a 0.05 grid): a day of one, two or three venues goes on, once its venues are known, on
+    one fresh site at logger.yaml's rate, the owner's 2.5, sends every capture from 09:30 at it, and
+    keeps #387's tier-1 bounds."""
+    for venues in (1, 2, 3):
+        run = sims.run(venues, "358")
+        rate = owner_rate(run.cfg, venues)
+        assert_day_ended(run)
+        assert [r for _, r in run.net.made] == [pytest.approx(rate)], (venues, run.net.made)
+        assert rate_misses(run, rate) == [], rate_misses(run, rate)[:4]
+        found = {name: v for name, v in misses(run).items() if v}
+        assert not found, f"{venues} venues at {rate} req/s: " + describe(found, run)
 
 
 def test_the_floor_and_the_hot_grain_come_from_the_schedule(sims):
@@ -1031,16 +1038,13 @@ def day_rate_of(run: Run) -> float:
 
 
 def owner_rate(cfg: dict, venues: int) -> float:
-    """The day's rate as logger.yaml ships it, checked against the owner's: three venues at most
-    OWNER_THREE_VENUE_RPS (#387), two at most the three-venue rate. #801's outline 3: if no rate
-    at or below it holds the schedule, the owner is asked; a test never raises it."""
-    base = jra_rate()
-    r3, rate = day_rate(cfg, 3, base), day_rate(cfg, venues, base)
-    assert base < r3 <= OWNER_THREE_VENUE_RPS + EPS, (
-        f"three venues at {r3} req/s: the owner's rate is {OWNER_THREE_VENUE_RPS} (#387); a "
-        "higher one is the owner's answer on #801"
+    """The day's rate as logger.yaml ships it, checked against the owner's: OWNER_RPS at every
+    venue count (#801, the owner's answer of 2026-11-30). A test never picks the rate."""
+    rate = day_rate(cfg, venues, jra_rate())
+    assert abs(rate - OWNER_RPS) < EPS, (
+        f"{venues} venues at {rate} req/s: the owner's rate for the logger is {OWNER_RPS} at every "
+        "venue count (#801, 2026-11-30)"
     )
-    assert base - EPS <= rate <= r3 + EPS, f"{venues} venues at {rate} req/s, three at {r3}"
     return rate
 
 
@@ -1061,24 +1065,46 @@ def race_floor_spans(run: Run, post: datetime) -> list[tuple[datetime, datetime,
             (w2, post - timedelta(minutes=FLOOR_END_MIN), max(floor_s, e2))]  # fmt: skip
 
 
-def pool_hot_misses(run: Run) -> list[str]:
-    """(race, pool) with a gap over every_s + 1/rate from post - within_min to post (#801)."""
+@dataclass(frozen=True)
+class Gap:
+    """A pool's longest gap in one span of a race, beside the span's bound and grain (#801)."""
+
+    venue: str
+    race: int
+    pool: str
+    post: datetime
+    gap: float
+    at: datetime  # where the gap starts
+    bound: float  # what a guarantee would allow
+    grain: float  # what GAP_CEILING multiplies: every_s while hot, the span's bound for the floor
+
+    @property
+    def over(self) -> bool:
+        return self.gap > self.bound + EPS
+
+    def __str__(self) -> str:
+        return (f"{self.venue} {self.race} {self.pool} (post {hhmm(self.post)}): {self.gap:.1f} s "
+                f"from {hhmm(self.at)}")  # fmt: skip
+
+
+def pool_hot_gaps(run: Run) -> list[Gap]:
+    """Every (race, pool)'s longest gap from post - within_min to post, both edges included,
+    against every_s + 1/rate (#801)."""
     times, within = run.pool_times(), run.cfg["hot_races"]["within_min"]
-    bound = hot_grain(run.cfg) + 1.0 / day_rate_of(run)
+    grain = hot_grain(run.cfg)
+    bound = grain + 1.0 / day_rate_of(run)
     out = []
     for venue, races in run.meetings.items():
         for n, post in races.items():
             for pool in pools_of(run.cfg):
                 lo = post - timedelta(minutes=within)
                 gap, at = longest_gap(times.get((venue, n, pool), []), lo, post)
-                if gap > bound + EPS:
-                    out.append(f"{venue} {n} {pool} (post {hhmm(post)}): {gap:.1f} s from "
-                               f"{hhmm(at)}")  # fmt: skip
+                out.append(Gap(venue, n, pool, post, gap, at, bound, grain))
     return out
 
 
-def pool_floor_misses(run: Run) -> list[str]:
-    """(race, pool) with a gap over its bound in one of its floor spans (#801)."""
+def pool_floor_gaps(run: Run) -> list[Gap]:
+    """Every (race, pool)'s longest gap in each of its floor spans, against the span's bound."""
     times, out = run.pool_times(), []
     for venue, races in run.meetings.items():
         for n, post in races.items():
@@ -1088,9 +1114,43 @@ def pool_floor_misses(run: Run) -> list[str]:
                     if hi <= lo:
                         continue
                     gap, at = longest_gap(got, lo, hi)
-                    if gap > bound + EPS:
-                        out.append(f"{venue} {n} {pool} (post {hhmm(post)}): {gap:.1f} s from "
-                                   f"{hhmm(at)}")  # fmt: skip
+                    out.append(Gap(venue, n, pool, post, gap, at, bound, bound))
+    return out
+
+
+def pool_hot_misses(run: Run) -> list[str]:
+    """(race, pool) with a gap over every_s + 1/rate from post - within_min to post (#801)."""
+    return [str(g) for g in pool_hot_gaps(run) if g.over]
+
+
+def pool_floor_misses(run: Run) -> list[str]:
+    """(race, pool) with a gap over its bound in one of its floor spans (#801)."""
+    return [str(g) for g in pool_floor_gaps(run) if g.over]
+
+
+def tier2_pools(cfg: dict) -> list[str]:
+    return list((cfg.get("tier2") or {}).get("pools") or TIER2)
+
+
+def measured_rule_breaks(gaps: list[Gap], cfg: dict, what: str) -> list[str]:
+    """#801's rule over one bound (the owner, 2026-11-30): tier 1's pools never over it (#387's
+    guarantee); tier 2's measured, at most T2_RACES_MAX races over it and no gap over GAP_CEILING x
+    its grain. Returns what breaks the rule (nothing: it holds)."""
+    t2 = set(tier2_pools(cfg))
+    out = []
+    tier1 = [g for g in gaps if g.pool not in t2 and g.over]
+    if tier1:
+        out.append(f"{what}: {len(tier1)} tier-1 (race, pool) over the bound (#387's guarantee): "
+                   f"{[str(g) for g in tier1[:6]]}")  # fmt: skip
+    over = [g for g in gaps if g.pool in t2 and g.over]
+    races = sorted({(g.venue, g.race) for g in over})
+    if len(races) > T2_RACES_MAX:
+        out.append(f"{what}: {len(races)} races with a tier-2 pool over the bound, the ceiling "
+                   f"{T2_RACES_MAX}: {[str(g) for g in over[:6]]}")  # fmt: skip
+    worst = [g for g in over if g.gap > GAP_CEILING * g.grain + EPS]
+    if worst:
+        out.append(f"{what}: tier-2 gaps over {GAP_CEILING:g} x the grain: "
+                   f"{[str(g) for g in worst[:6]]}")  # fmt: skip
     return out
 
 
@@ -1125,56 +1185,127 @@ def card_misses(run: Run) -> list[str]:
 EPS_T = timedelta(microseconds=1)
 
 
-def every_pool_misses(run: Run) -> dict[str, list[str]]:
-    rate = day_rate_of(run)
-    within = float(run.cfg["cards"].get("within_s", CARD_WITHIN_S))
-    return {
-        f"a pool's gap over every_s {hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post":
-            pool_hot_misses(run),
-        f"a pool's gap over floor_s {floor_grain(run.cfg):g} s in a floor span":
-            pool_floor_misses(run),
-        f"a card grid point not captured once within {within:g} s": card_misses(run),
-    }  # fmt: skip
+def card_rule_breaks(run: Run) -> list[str]:
+    """#801's measured rule for the cards: at most CARD_MISSES_MAX grid points a day missing
+    their one capture within within_s."""
+    missed = card_misses(run)
+    if len(missed) <= CARD_MISSES_MAX:
+        return []
+    points = sum(len(r) for r in run.meetings.values()) * len(run.cfg["cards"]["grid_min"])
+    return [f"{len(missed)} of {points} card points not captured once within their window, the "
+            f"ceiling {CARD_MISSES_MAX}: {missed[:6]}"]  # fmt: skip
 
 
-def all_misses(run: Run) -> dict[str, list[str]]:
-    """The whole schedule's misses: #387's tier-1 bounds, then #801's."""
-    return {**misses(run), **every_pool_misses(run)}
+def rule_breaks(run: Run) -> list[str]:
+    """Everything that breaks #801's rule at a day's rate: #387's tier-1 bounds, tier 1's pools
+    within both bounds, and tier 2 and the cards under their ceilings."""
+    found = [f"{name}: {v[:4]}" for name, v in misses(run).items() if v]
+    return [*found,
+            *measured_rule_breaks(pool_hot_gaps(run), run.cfg, "from T-20 to post"),
+            *measured_rule_breaks(pool_floor_gaps(run), run.cfg, "in a floor span"),
+            *card_rule_breaks(run)]  # fmt: skip
 
 
 def tier2_inside_t20(run: Run, venue: str, race: int, post: datetime) -> list[datetime]:
     within = timedelta(minutes=run.cfg["hot_races"]["within_min"])
-    pools = (run.cfg.get("tier2") or {}).get("pools") or TIER2
+    pools = tier2_pools(run.cfg)
     times = run.pool_times()
     return sorted({t for p in pools for t in times.get((venue, race, p), [])
                    if post - within <= t <= post})  # fmt: skip
 
 
-@pytest.mark.parametrize("card_name", CARD_NAMES)
-def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_three_venues(sims, card_name):
-    run = sims.run(3, card_name)
-    rate = owner_rate(run.cfg, 3)
+def health_fields(run: Run) -> dict[str, dict[str, str]]:
+    """Each venue's key=value fields on the day's health line, every pool's rows given."""
+    rows: dict[str, list[dict]] = {v: [] for v in run.meetings}
+    for venue, capture in run.store.writes:
+        rows[venue] += capture.rows
+    out: dict[str, dict[str, str]] = {}
+    for line in health_lines(run.summary, rows, post_times(run), pools=pools_of(run.cfg)):
+        tokens = line.split()
+        if line.startswith("ALERT"):
+            continue
+        (venue,) = [v for v in run.meetings if v in tokens[:2]]
+        assert venue not in out, f"two health lines for {venue}"
+        out[venue] = dict(t.split("=", 1) for t in tokens if "=" in t)
+    assert set(out) == set(run.meetings), sorted(out)
+    return out
+
+
+def health_gap_disagreements(run: Run) -> list[str]:
+    """Where the day's health line does not report the gaps the simulation measured (#801: tier
+    2's grain is measured, so it is on the line): pool_gap_t20_s, each pool's largest gap from T-20
+    to post over the venue's races, to the second; tier2_t20, the tier-2 captures there."""
+    fields, out = health_fields(run), []
+    gaps = pool_hot_gaps(run)
+    for venue, races in run.meetings.items():
+        f = fields[venue]
+        parts = [p for p in f.get("pool_gap_t20_s", "").split(",") if p]
+        reported = dict(part.split(":", 1) for part in parts)
+        for pool in pools_of(run.cfg):
+            worst = max(g.gap for g in gaps if g.venue == venue and g.pool == pool)
+            got = reported.get(pool)
+            if got is None or abs(float(got) - worst) > 0.5 + EPS:
+                out.append(f"{venue} {pool}: pool_gap_t20_s {got}, measured {worst:.1f} s")
+        t2 = sum(len(tier2_inside_t20(run, venue, n, post)) for n, post in races.items())
+        if f.get("tier2_t20") != str(t2):
+            out.append(f"{venue}: tier2_t20={f.get('tier2_t20')}, measured {t2}")
+    return out
+
+
+def health_card_disagreements(run: Run) -> list[str]:
+    """Where the day's health line's cards=<captured>/<due> is not what the simulation measured:
+    of every race's grid points, those with a successful card capture starting within within_s
+    after the point (#801)."""
+    fields, out = health_fields(run), []
+    cards = run.cfg["cards"]
+    grid, within = cards["grid_min"], timedelta(seconds=float(cards.get("within_s", CARD_WITHIN_S)))
+    for venue, races in run.meetings.items():
+        ok = [c for c in run.net.calls if c.kind == "cards" and c.venue == venue and c.ok]
+        captured = sum(
+            1
+            for n, post in races.items()
+            for g in grid
+            if any(n in c.races and timedelta(0) <= c.t - (post - timedelta(minutes=g)) <= within
+                   for c in ok)
+        )  # fmt: skip
+        want = f"{captured}/{len(races) * len(grid)}"
+        if fields[venue].get("cards") != want:
+            out.append(f"{venue}: cards={fields[venue].get('cards')}, measured {want}")
+    return out
+
+
+def assert_the_shipped_day(run: Run, venues: int) -> float:
+    """A simulated day at logger.yaml's rate: the owner's, every venue to its end, every capture
+    from 09:30 at the rate, every pool logged. Returns the rate."""
+    rate = owner_rate(run.cfg, venues)
     assert_day_ended(run)
     assert rate_misses(run, rate) == [], rate_misses(run, rate)[:4]
     assert set(pools_of(run.cfg)) == set(TIER1) | set(TIER2), pools_of(run.cfg)
-    missed = pool_hot_misses(run)
-    assert not missed, (
-        f"three venues at {rate} req/s: {len(missed)} (race, pool) with a gap over "
-        f"{hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post: {missed[:6]}"
-    )
+    return rate
+
+
+def assert_every_pool_hot(run: Run, venues: int) -> None:
+    """From T-20 to post at the day's rate: tier 1's pools within every_s + 1/rate, tier 2's under
+    #801's ceilings, and the health line reporting the gaps and tier 2's captures it measured."""
+    rate = assert_the_shipped_day(run, venues)
+    broken = measured_rule_breaks(pool_hot_gaps(run), run.cfg, "from T-20 to post")
+    assert not broken, f"{venues} venues at {rate} req/s: {broken}"
+    wrong = health_gap_disagreements(run)
+    assert not wrong, f"the health line does not report the day's gaps: {wrong[:6]}"
+
+
+@pytest.mark.parametrize("card_name", CARD_NAMES)
+def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_three_venues(sims, card_name):
+    """The owner's grain (decision 3c), under the owner's rule at 2.5 (#801, 2026-11-30): tier 1's
+    five pools every every_s (+ one request's spacing) from T-20 to post, guaranteed; tier 2's
+    three measured: on the health line as measured, and under the regression ceilings."""
+    assert_every_pool_hot(sims.run(3, card_name), 3)
 
 
 @pytest.mark.parametrize("card_name", CARD_NAMES)
 def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_two_venues(sims, card_name):
-    run = sims.run(2, card_name)
-    rate = owner_rate(run.cfg, 2)
-    assert_day_ended(run)
-    assert rate_misses(run, rate) == [], rate_misses(run, rate)[:4]
-    missed = pool_hot_misses(run)
-    assert not missed, (
-        f"two venues at {rate} req/s: {len(missed)} (race, pool) with a gap over "
-        f"{hot_grain(run.cfg):g} s + 1/{rate:g} from T-20 to post: {missed[:6]}"
-    )
+    """As at three venues: two venues run at the owner's 2.5 too (#801)."""
+    assert_every_pool_hot(sims.run(2, card_name), 2)
 
 
 @pytest.mark.parametrize(
@@ -1187,27 +1318,27 @@ def test_every_pool_of_a_hot_race_is_captured_every_60_s_at_two_venues(sims, car
 def test_every_pool_of_every_race_is_captured_every_300_s_outside_the_hot_window(
     sims, venues, card_name, start
 ):
+    """The 5-minute grain elsewhere (decision 3c), under the owner's rule at 2.5 (#801): in each
+    floor span tier 1's pools within the span's bound, guaranteed; tier 2's measured, under the
+    regression ceilings."""
     run = sims.run(venues, card_name, start=start)
-    rate = owner_rate(run.cfg, venues)
-    assert_day_ended(run)
+    rate = assert_the_shipped_day(run, venues)
     if start is not None:
         assert run.summary.sales_open_utc is not None, "the evening-before run never opened"
-    missed = pool_floor_misses(run)
-    assert not missed, (
-        f"{venues} venues at {rate} req/s: {len(missed)} (race, pool) with a gap over floor_s "
-        f"{floor_grain(run.cfg):g} s in a floor span: {missed[:6]}"
-    )
+    broken = measured_rule_breaks(pool_floor_gaps(run), run.cfg, "in a floor span")
+    assert not broken, f"{venues} venues at {rate} req/s: {broken}"
 
 
 def test_every_pool_s_grain_and_the_card_window_come_from_the_schedule(sims):
-    # Two venues at 2.5 req/s (the rate is not under test here: budget to spare), with a 50 s hot
-    # grain, a 240 s floor and the cards within 40 s: a constant 60, 300 or 60 misses.
+    # Two venues at 2.5 req/s with a 50 s hot grain, a 240 s floor and the cards within 40 s, under
+    # #801's rule (tier 1 guaranteed, tier 2 and the cards under their ceilings): a constant 60,
+    # 300 or 60 puts tier 2's pools of most races, or most card points, over the bound.
     hot, cards = {"every_s": 50, "floor_s": 240}, {"within_s": 40}
-    run = sims.run(2, "358", 2.5, hot=hot, cards=cards)
+    run = sims.run(2, "358", OWNER_RPS, hot=hot, cards=cards)
     assert_day_ended(run)
-    assert rate_misses(run, 2.5) == [], rate_misses(run, 2.5)[:4]
-    found = {name: v for name, v in all_misses(run).items() if v}
-    assert not found, f"hot_races {hot}, cards {cards}: " + describe(found, run)
+    assert rate_misses(run, OWNER_RPS) == [], rate_misses(run, OWNER_RPS)[:4]
+    broken = rule_breaks(run)
+    assert not broken, f"hot_races {hot}, cards {cards}: {broken}"
 
 
 # ---------------------------------------------------------------- a block does not end the day

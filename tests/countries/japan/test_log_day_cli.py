@@ -66,8 +66,10 @@ NAR (ticket #38), `log-day --sources jra,nar` (default: logger.yaml's `sources`)
   `make_fetcher("nar", requests_per_second=<nar.on_block.resume_requests_per_second>)` (0.05:
   20 s between requests to nar.netkeiba.com); a second block stops NAR for the day as above, and
   a restart that day sends NAR nothing. In these tests (one JRA venue, no JRA block) JRA never
-  pauses and its make_fetcher is never given a rate; #387's three-venue rate and JRA back-off are
-  the three-venue test below and test_five_minute_floor.py's.
+  pauses: its first make_fetcher is given no rate, and the only other one is the day's
+  venue_rates Fetcher (since #801 the owner's 2.5 req/s at every venue count, one venue too);
+  #387's three-venue rate and JRA back-off are the three-venue test below and
+  test_five_minute_floor.py's.
   Ruling: `make_fetcher(source="jra", *, requests_per_second=None)`; a rate replaces the
   rate of every host of that source's http block, jitter and User-Agent unchanged.
 - An error escaping one source's day (a 500 on NAR's race list at discovery: a FetchError) stops
@@ -792,11 +794,20 @@ def marked_lines() -> list[list[str]]:
 
 
 def nar_fetchers(made: list) -> list[dict]:
-    """The keyword arguments of each make_fetcher call for NAR, in order; JRA's never had a rate."""
-    for source, kwargs in made:
-        if source == "jra":
-            assert kwargs.get("requests_per_second") is None, f"JRA's fetcher given {kwargs}"
-    assert [s for s, _ in made].count("jra") <= 1, made
+    """The keyword arguments of each make_fetcher call for NAR, in order. JRA's (no JRA block
+    here), if any: the first without a rate, then at most one at a logger.yaml venue_rates rate
+    (#387; #801: the owner's 2.5 applies to a one-venue day too); NAR's block never touches
+    JRA's."""
+    jra = [kwargs for source, kwargs in made if source == "jra"]
+    assert not jra or jra[0].get("requests_per_second") is None, f"JRA's fetchers: {jra}"
+    rates = [float(e["requests_per_second"])
+             for e in load_country_yaml("japan", "logger").get("venue_rates") or []]  # fmt: skip
+    assert len(jra) <= 2, f"JRA's fetchers: {jra}"
+    for kwargs in jra[1:]:
+        got = kwargs.get("requests_per_second")
+        assert got is not None and any(abs(float(got) - r) < 1e-9 for r in rates), (
+            f"JRA's fetcher given {kwargs}, not a venue_rates rate {rates}"
+        )
     return [kwargs for source, kwargs in made if source == "nar"]
 
 

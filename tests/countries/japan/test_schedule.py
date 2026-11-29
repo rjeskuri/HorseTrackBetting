@@ -536,6 +536,20 @@ def test_logger_yaml_ships_the_outline_values():
     assert isinstance(share, (int, float)) and not isinstance(share, bool), cards
     assert 0 < share < 1, f"cards.reserve_share {share!r}: a share of the round"
 
+    # The rate decision 3c runs at (the owner's answer on #801, 2026-11-30: "go with 2.5 req/s for
+    # the logger", after a live test from the logger VM: 1,498 JRA requests at 2.49-2.51/s, no
+    # 403/429, the breaker never opened): venue_rates gives 2.5 at one, two and three venues (the
+    # entry with the greatest min_venues not over the day's venues). The back-off after a block
+    # stays 1 req/s (#387), and the breaker, the jitter and the ladder stay as they are.
+    rates = shipped.get("venue_rates") or []
+    for venues in (1, 2, 3):
+        applies = [e for e in rates if int(e["min_venues"]) <= venues]
+        assert applies, f"logger.yaml venue_rates {rates!r}: none for {venues} venues (#801)"
+        rate = float(max(applies, key=lambda e: int(e["min_venues"]))["requests_per_second"])
+        assert rate == 2.5, f"logger.yaml: {venues} venues at {rate} req/s, not the owner's 2.5"
+    assert shipped["on_block"].get("resume_requests_per_second") == 1.0, shipped["on_block"]
+    assert shipped["on_block"].get("ladder") is True, shipped["on_block"]
+
 
 # ---------------------------------------------------------------- plan_round
 
