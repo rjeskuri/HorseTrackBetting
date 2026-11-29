@@ -47,6 +47,29 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The card and result blocks
+
+`blocks/card.py` (#896) puts the jravan `races` and `runners` on the spine's rows, read through
+`spec.read_year(..., full_era=True)`; the runners read that carries `win_odds` is
+`touches_price=True`. Values are the store rows' raw values, of the store's own arrow types, and
+each column keeps its store name except `races.status`, written as `race_status`.
+
+| Block | Rule | Columns | Time |
+|---|---|---|---|
+| `card` | avail | races: race_name, race_class, race_class_raw, weight_type, distance_m, surface, course_config, rail_setting, prize, post_time_local, season, field_size, race_status; runners: horse_name, brand_raw, bracket, draw, sex, age, jockey_key, jockey_code, jockey_name, trainer_key, trainer_code, trainer_name, actual_wt_kg, actual_wt_lb, rating, gear_raw, is_scratched | the later of the races and runners rules: 00:00 JST of race_date |
+| `card_weights` | avail | horse_wt_kg, horse_wt_change_kg, declared_horse_wt_lb | the runners gate: post_utc - 60 min |
+| `card_going` | avail | going, going_raw | the races gate: post_utc - 60 min |
+| `y_result` | label | runners: y_finish_pos, y_placing_raw, y_placing_code, y_dead_heat, y_lbw_raw, y_lbw_lengths, y_running_positions, y_finish_time_s, y_last_3f_s, y_win_odds, y_win_fav_rank; races: y_race_finish_time_s, y_split_times_s, y_result_published_utc; `y_has_result` | none |
+
+- The times are `rules.avail_utc` over the rules as loaded at build time; a gate's time is null
+  without a post time.
+- Names sit beside their codes as published for the race; none is filled from another race.
+- The approximation tags come from `feature_boundary.approximations`: field_size, race_status and
+  is_scratched carry `results-derived` (the accepted leak of docs/specs/as-of.md), the five gated
+  columns `publication-proxy`.
+- A block's `has_` flag (`y_has_result` for the labels) is 1 where the source supplied any of the
+  block's values for the runner, else 0. The pre-race card versions of #401 are not used.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
