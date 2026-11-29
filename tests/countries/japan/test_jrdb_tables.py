@@ -1971,3 +1971,78 @@ def test_new_tables_are_written_a_row_group_per_race_day(tmp_path: Path, monkeyp
     assert_rows(MEETINGS_T, expected_meetings(held=held), MEETING_KEYS, "KAB")
     for table in wants:
         assert DAY2 not in {_plain(d) for d in built(table)["race_date"]}, table
+
+
+# A meeting postponed partway through keeps its key (venue, year, kai, nichi) and runs on two race
+# days; KAB prints the key in each day's delivery, with that day's date and values.
+DAY_B = date(2026, 11, 30)  # the Monday the TOK meeting's later races were run
+SPLIT_A = Race("TOK", DAY1, 4, 8, 1, _ids(2022, 960, 3), True)
+SPLIT_A2 = Race("TOK", DAY1, 4, 8, 2, _ids(2022, 970, 3), True)
+SPLIT_B = Race("TOK", DAY_B, 4, 8, 9, _ids(2022, 980, 3), True)  # same key, the later day
+F1 = Race("HSN", DAY_B, 1, 2, 5, _ids(2021, 990, 3), True)  # KAB prints a date it was not run on
+
+
+def printed_kab(meeting: Meeting, printed: date | None, weather: int, turf: int) -> bytes:
+    """A KAB record for ``meeting``'s key with its own printed date (None: blank) and values."""
+
+    def value_of(column: str) -> tuple[str, Any]:
+        if column == "race_date":
+            return ("", None) if printed is None else (f"{printed:%Y%m%d}", printed)
+        if column == "weather_code":
+            return f"{weather:1d}", float(weather)
+        if column == "turf_variant":
+            return f"{turf:3d}", float(turf)
+        return kab_value(column, meeting)
+
+    return keyed_record("KAB", meeting.key, value_of)
+
+
+def test_a_split_meeting_keeps_a_kab_row_per_race_day(tmp_path: Path, monkeypatch) -> None:
+    """A meeting key whose store races fall on two race days (TOK 4th kai, 8th day: races 1, 2
+    on DAY1, race 9 on DAY_B), printed by KAB in both days' deliveries with different values and
+    each its own date, gives two jrdb_meetings rows, each on its own race day with that day's
+    values (not one row, the later day's values on the earlier day's date). A record whose
+    printed date is no store race day of its key (HSN, printed a week late) or is blank (R11's
+    TOK) falls back to the key alone: the store's race day, the printed date kept as
+    kab_race_date."""
+    world(tmp_path, monkeypatch)
+    write_store((*RACES, SPLIT_A, SPLIT_A2, SPLIT_B, F1))
+    kyo, tok, split, hsn = meeting_of(R1), meeting_of(R11), meeting_of(SPLIT_A), meeting_of(F1)
+    assert split.key == meeting_of(SPLIT_B).key == "052648"  # guards the fixture: one key
+    late = DAY_B + timedelta(days=7)
+    deliveries = {
+        DAY1: [kab_record(kyo), printed_kab(split, DAY1, 2, -4)],
+        DAY2: [printed_kab(tok, None, 3, 6)],
+        DAY_B: [printed_kab(split, DAY_B, 5, 3), printed_kab(hsn, late, 1, 0)],
+    }
+    root = paths.raw_dir("jrdb")
+    for day, records in deliveries.items():
+        name = delivery("KAB", day)
+        zip_of(
+            root / "KAB" / f"{name}.zip", {f"{name}.txt": b"".join(r + b"\r\n" for r in records)}
+        )
+    build_ok()
+
+    def row(meeting: Meeting, day: date, printed: date | None, weather, turf) -> dict[str, Any]:
+        out = {"jurisdiction": "jra", "meeting_id": f"jra:{day.isoformat()}:{meeting.venue}"}
+        out |= {"race_date": day, "venue": meeting.venue, "meeting_key": meeting.key}
+        out |= {"kab_race_date": printed, "kab_weather_code": weather, "kab_turf_variant": turf}
+        return out | {"kab_venue_name": VENUE_NAME[meeting.venue]}
+
+    kab = [kab_value(c, kyo)[1] for c in ("weather_code", "turf_variant")]
+    want = [
+        row(kyo, DAY1, DAY1, *kab),  # an ordinary meeting day, unchanged
+        row(split, DAY1, DAY1, 2.0, -4.0),
+        row(tok, DAY2, None, 3.0, 6.0),
+        row(hsn, DAY_B, late, 1.0, 0.0),
+        row(split, DAY_B, DAY_B, 5.0, 3.0),
+    ]
+    want.sort(key=lambda r: (r["race_date"], r["venue"]))
+    assert_rows(MEETINGS_T, want, MEETING_KEYS, "KAB")
+    frame = built(MEETINGS_T)
+    days = sorted(
+        _plain(d)
+        for d, k in zip(frame["race_date"], frame["meeting_key"], strict=True)
+        if k == split.key
+    )
+    assert days == [DAY1, DAY_B], days

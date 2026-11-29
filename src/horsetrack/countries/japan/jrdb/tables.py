@@ -51,15 +51,20 @@ No UKC delivery (or only .lzh ones): horse_pedigree is left alone and has no rep
 
 BAC and KAB (#910) are read the same way from ``raw/jrdb/BAC/`` and ``raw/jrdb/KAB/`` into two
 more tables of ``processed/jra``, declared in ``schemas.TABLES`` and written one row group per race
-day; a family not delivered gives an empty table with its columns. A race (meeting) printed in two
-deliveries keeps the later delivery's record, as a runner does. Both match the store above.
+day; a family not delivered gives an empty table with its columns. A race printed in two
+deliveries keeps the later delivery's record, as a runner does; a meeting key, the later record per
+printed date (a meeting postponed partway through runs on two race days under one key). Both match
+the store above.
 - ``jrdb_races``: one row per BAC race the store holds (``join.match_races`` on race_key):
   ``jurisdiction``, ``race_id``, ``race_date`` (the store's), ``race_key``, then every parsed BAC
   column as ``bac_<column>``; sorted by race_id.
 - ``jrdb_meetings``: one row per KAB meeting day the store holds a race of (``join.match_meetings``,
-  the meeting key against the store races' source race keys): ``jurisdiction``, ``meeting_id``
-  (``jra:<race_date>:<venue>``), ``race_date`` and ``venue`` (the store race's), ``meeting_key`` (as
-  printed), then every parsed KAB column as ``kab_<column>``; sorted by (race_date, venue).
+  the meeting key against the store races' source race keys, on the printed date when the key has
+  a store race that day, else the key's first store race day; two records on one (race_date,
+  venue) keep the one printing that day, else the later delivery's): ``jurisdiction``,
+  ``meeting_id`` (``jra:<race_date>:<venue>``), ``race_date`` and ``venue`` (the store race's),
+  ``meeting_key`` (as printed), then every parsed KAB column as ``kab_<column>``; sorted by
+  (race_date, venue).
 """
 
 from __future__ import annotations
@@ -185,7 +190,10 @@ def build_keyed(table: str, rows: pd.DataFrame | None, races: pd.DataFrame) -> t
     delivered) and the store's races; and the records read, a repeated key counted once."""
     family, key = KEYED[table]
     rows = parse.parse_bytes(family, b"") if rows is None else rows
-    rows = rows.drop_duplicates(key, keep="last").reset_index(drop=True)  # the later delivery
+    # a key printed twice keeps the later delivery's record; a meeting key, once per printed date
+    # (a meeting postponed partway through runs on two race days under one key)
+    unique = [key] if table == RACES else [key, "race_date"]
+    rows = rows.drop_duplicates(unique, keep="last").reset_index(drop=True)
     prefix = family.lower()
     frame = rows.rename(columns={c: f"{prefix}_{c}" for c in rows.columns if c != key})
     if table == RACES:
@@ -193,11 +201,18 @@ def build_keyed(table: str, rows: pd.DataFrame | None, races: pd.DataFrame) -> t
         frame["race_id"], frame["race_date"] = found["race_id"], found["race_date"]
         order = ["race_id"]
     else:
-        found = join.match_meetings(rows[key], races)
+        found = join.match_meetings(rows[key], races, rows["race_date"])
         frame["race_date"], frame["venue"] = found["race_date"], found["venue"]
+        # two records on one (race_date, venue), e.g. a blank or wrong printed date falling back
+        # onto a day another record prints: the one printing that day, else the later delivery
+        printed = join._as_dates(rows["race_date"])
+        rank = frame.assign(_exact=printed == found["race_date"], _order=range(len(frame)))
+        rank = rank.sort_values(["_exact", "_order"], kind="stable")
+        kept_one = ~rank.duplicated(["race_date", "venue"], keep="last")
+        frame = frame[kept_one.reindex(frame.index)].copy()
         frame["meeting_id"] = [
             None if day is None else f"{join.SOURCE}:{day.isoformat()}:{venue}"
-            for day, venue in zip(found["race_date"], found["venue"], strict=True)
+            for day, venue in zip(frame["race_date"], frame["venue"], strict=True)
         ]
         order = ["race_date", "venue"]
     kept = frame[frame["race_date"].notna()].copy()

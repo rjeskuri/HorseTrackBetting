@@ -202,27 +202,38 @@ def match_races(race_keys: pd.Series, races: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def match_meetings(meeting_keys: pd.Series, races: pd.DataFrame) -> pd.DataFrame:
-    """``race_date`` (a date) and ``venue`` of the store meeting each JRDB meeting key names: the
-    first store race whose source race key starts with ``meeting_source_key``; None where no
-    store race does (#910)."""
+def match_meetings(
+    meeting_keys: pd.Series, races: pd.DataFrame, printed: pd.Series | None = None
+) -> pd.DataFrame:
+    """``race_date`` (a date) and ``venue`` of the store meeting each JRDB meeting key names; None
+    where no store race carries the key (#910). A meeting postponed partway through keeps its key
+    on two race days, so a record's ``printed`` date picks the store race day of its key on that
+    date; a blank printed date, or one that is no store race day of the key, falls back to the
+    first store race whose source race key starts with ``meeting_source_key``."""
     lookup = pd.DataFrame(
         {
             "_mkey": _mapped(race_source_keys(races), lambda k: k[:10] if k else None),
-            "race_date": races["race_date"],
+            "race_date": _as_dates(races["race_date"]),
             "venue": races["venue"],
         }
-    )
-    lookup = lookup.dropna().drop_duplicates("_mkey", keep="first")
+    ).dropna()
+    first = lookup.drop_duplicates("_mkey", keep="first")
+    days = lookup.drop_duplicates(["_mkey", "race_date"], keep="first")
+    days = days.rename(columns={"race_date": "_day", "venue": "_day_venue"})
     wanted = pd.DataFrame(
         {"_mkey": _mapped(meeting_keys.astype("object"), meeting_source_key).to_numpy()}
     )
-    found = wanted.merge(lookup, on="_mkey", how="left", validate="many_to_one")
+    on_day = pd.Series(None, index=meeting_keys.index, dtype="object")
+    if printed is not None:
+        on_day = _as_dates(printed.astype("object"))
+    wanted["_day"] = on_day.to_numpy()
+    found = wanted.merge(first, on="_mkey", how="left", validate="many_to_one")
+    found = found.merge(days, on=["_mkey", "_day"], how="left", validate="many_to_one")
     found.index = meeting_keys.index
-    venue = found["venue"].astype("object")
-    return pd.DataFrame(
-        {"race_date": _as_dates(found["race_date"]), "venue": venue.where(venue.notna(), None)}
-    )
+    dated = found["_day_venue"].notna()
+    day = found["_day"].where(dated, found["race_date"])
+    venue = found["_day_venue"].where(dated, found["venue"]).astype("object")
+    return pd.DataFrame({"race_date": _as_dates(day), "venue": venue.where(venue.notna(), None)})
 
 
 def join_store(

@@ -120,13 +120,17 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   KKA (#910; KKA prints no JRDB id, so its runners are matched by number).
 - **jrdb_races**, **jrdb_meetings** (#910): JRDB BAC (the race programme, from 1999) and KAB (the
   meeting, from 1999) records matched to the same stores, holdout days dropped; a record the
-  stores do not hold is dropped, and a race or meeting printed in two deliveries keeps the later
-  delivery's. `jrdb_races`: `jurisdiction, race_id, race_date` (the store's), `race_key` (as
+  stores do not hold is dropped, and a race printed in two deliveries keeps the later delivery's
+  (a meeting, the later per printed date). `jrdb_races`: `jurisdiction, race_id, race_date` (the store's), `race_key` (as
   printed), then every BAC column as `bac_<column>` (BAC's own date is `bac_race_date`); found by
   race key as the runner tables are. `jrdb_meetings`: `jurisdiction, meeting_id`
   (`jra:<race_date>:<venue>`), `race_date, venue` (the store race's), `meeting_key` (as printed:
   venue, year, kai, hex nichi), then every KAB column as `kab_<column>`; found by the meeting key
-  against the store races' source race keys (`jrdb.join.match_meetings`). Written by `horsetrack
+  against the store races' source race keys (`jrdb.join.match_meetings`): the store race day of
+  the key on KAB's printed date (`kab_race_date`), since a meeting postponed partway through keeps
+  its key on two race days, else (blank, or no store race day of the key) the key's first store
+  race day; two records landing on one (race_date, venue) keep the one printing that day, else
+  the later delivery's. Written by `horsetrack
   japan jrdb build` beside the runner tables, a row group per race day; a family not delivered
   gives an empty table with its columns. Both have no availability rule yet (their frame blocks
   are `pending`).
