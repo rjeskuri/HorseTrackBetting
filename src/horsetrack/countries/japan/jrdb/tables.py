@@ -14,7 +14,9 @@ kept. The store here is the history races and runners plus every upcoming meetin
 the store declares (``schemas.TABLES[table].columns``, ``jurisdiction`` "jra" included), then
 every other parsed column of family F as ``<f>_<column>`` (``kyi_idm``, ``tyb_paddock_index``).
 A family that was not delivered still has its columns, all null; a ``date``-kind field is a
-date32 column either way. Rows are stored in the table's sort order (race_id, horse_no).
+date32 column either way. Rows are stored in the table's sort order (race_id, horse_no), one row
+group per race day (``jravan.records.write_days``, #908), so a development read skips a holdout
+day's group from the footer.
 
 ``jrdb_pre_race`` ends with ``tyb_fetched_utc`` (ticket #603), a UTC timestamp: when the TYB
 delivery behind the row was fetched, the ``fetched_utc`` that the downloader (HKTrack's, or
@@ -60,6 +62,7 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.store import schemas
 from horsetrack.core.store import tables as store_tables
+from horsetrack.countries.japan.jravan.records import write_days
 from horsetrack.countries.japan.jrdb import join, parse, pedigree
 
 PRE_RACE, POST_RACE = "jrdb_pre_race", "jrdb_post_race"
@@ -330,6 +333,12 @@ def _write_atomic(path: Path, write) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _write_days(table: pa.Table, path: Path) -> None:
+    """`table` to `path`, one row group per race day (`jravan.records.write_days`, #908)."""
+    with pq.ParquetWriter(path, table.schema) as writer:
+        write_days(writer, table)
+
+
 def _rate(value: float) -> str:
     return "-" if value != value else f"{value:.1%}"
 
@@ -401,7 +410,7 @@ def run() -> BuildOutcome:
     summary: dict[str, Any] = {}
     for table, (data, report) in built.items():
         path = store_tables.table_path(join.SOURCE, table)
-        _write_atomic(path, lambda tmp, data=data: pq.write_table(data, tmp))
+        _write_atomic(path, lambda tmp, data=data: _write_days(data, tmp))
         summary[table] = {**report.to_json(), "table_rows": data.num_rows, "path": str(path)}
         outcome.lines.append(
             f"  {table}: {data.num_rows} rows kept of {report.rows}; races not found "

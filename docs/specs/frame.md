@@ -77,7 +77,9 @@ each column keeps its store name except `races.status`, written as `race_status`
 - It reads the jravan `final_odds` and `pool_votes` through `spec.read_year` with
   `touches_price=True, full_era=True` (D10 as amended, #805, so every year from 2003 builds), their
   WIN and PLACE slots and `__pool__` rows only. It reads the jravan `dividends`, which has no
-  race_date, through `spec.read_static` by the spine's race ids. Rows are taken as the tables keep
+  race_date, through `spec.read_dividends` (`jravan.dividends.read_dividends`, #908) over the
+  spine's race days, kept to the spine's race ids; the file is written a row group per race day,
+  so no byte of a holdout day's group is read. Rows are taken as the tables keep
   them, whatever their `data_kubun`.
 - Per runner, matched on its horse_no as the WIN or PLACE combination: `y_final_win_odds`,
   `y_final_win_fav_rank`, `y_final_place_odds_lo`, `y_final_place_odds_hi`,
@@ -191,10 +193,10 @@ every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_go
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
 - A block reads its sources through `spec.read_year` (or `spec.read_static` for a table without a
-  race_date, by key), so the files reach its build record, and records any count with
-  `spec.count(name, n)`. A table without a race day read whole (jravan `course_notes`) goes
-  through `spec.read_undated`, which records it the same way and refuses a table that has a
-  `race_date`.
+  race_date, by key; `spec.read_dividends` for the dividends), so the files reach its build
+  record, and records any count with `spec.count(name, n)`. A table without a race day read whole
+  (jravan `course_notes`) goes through `spec.read_undated`, which records it the same way and
+  refuses a table that has a `race_date`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
@@ -338,6 +340,20 @@ and course_config through the races builder's mapping (`jravan.races.SURFACES`, 
 renovated on the same day that both match go to the later track_code, counted in
 `counts.course_note_ties`. Each block counts the runners it matched (`counts.rows_matched`).
 
+## The runner extra blocks (#912)
+
+`blocks/runner_extras.py` holds two `runners` blocks on the jravan `runner_extras` table (the SE
+items the runners builder skips, docs/specs/jravan.md). A runner's row is the table's row of its
+(race_id, horse_id); a runner without one has every value null and its flag 0. Each block carries
+the table's columns of one kind of the mapping `jravan/runner_extras.yaml`, in the table's order
+(so the owner's and jockeys' names sit beside their codes), with the table's types, lists
+included, and counts the runners it matched (`counts.rows_matched`).
+
+| Block | Rule | Columns | Flags |
+|---|---|---|---|
+| `runner_extra` | `block_rule('runner_extras')`: `pending` until #916 | the `card` items, as `runner_extra_<column>` | `runner_extra_avail_utc` (all null while pending), `has_runner_extra` |
+| `y_runner_extra` | label | the `result` items, as `y_runner_extra_<column>` | `y_has_runner_extra` |
+
 ## Planned blocks
 
 Every task of epic #892, one row each. `open` means the task sets it; `-` means the task adds no
@@ -367,7 +383,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
 | `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
 | `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
-| `runner_extra`, `y_runner_extra` | open | jravan (SE) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
+| `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
 | `horse_extra`, `owner_master`, `breeder_master` | open | jravan (UM, HY, BN, BR, KS, CH) | pending until #916 (`horse_extra` static) | #913 Map the UM, BN and BR master fields with breeder and owner names |
 | `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
 | `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
