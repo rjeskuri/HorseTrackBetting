@@ -122,7 +122,7 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   |---|---|
   | `avail` | `<block>_avail_utc` (timestamp[us, UTC]) and `has_<block>` (int8: 1 when the source supplied the runner, else 0) |
   | `static` | `has_<block>` only |
-  | `pending` (no owner rule yet) | both, the avail all null |
+  | `pending` (no owner rule yet) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
   | `label` | `y_has_<block>` |
 
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
@@ -212,6 +212,26 @@ A built file of an undeclared block also fails, and so does a `--year` without a
 block's sources (its build records' inputs) whose row groups may mix a holdout day with development
 days, by the footers' race_date min and max, give a warning, never a failure.
 
+## The JRDB blocks
+
+`blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
+through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
+(a JRDB row's horse_id is not the spine's). One block per family:
+
+| Block | Columns | Rule and avail |
+|---|---|---|
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa` | the table's `kyi_*`, `cyb_*`, `joa_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
+| `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
+| `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
+
+- The value columns follow the source file's schema at run time (its footer). Without the file a
+  block declares its keys and flags only, so `registry()` loads, and building it raises.
+- `has_` is 1 where the family printed the runner: the row is there and the family's columns
+  (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
+- Every year is built; before JRDB's rows begin (2010) the flags are 0 throughout.
+- A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
+
 ## Adding a block
 
 1. Add one module under `src/horsetrack/countries/japan/frame/blocks/` with a `BLOCKS` tuple. No
@@ -242,7 +262,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (via `captures`) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
 | `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
 | `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
-| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb | avail; tyb per the owner's answer; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
 | `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |
 | `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
