@@ -127,6 +127,63 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## Loading and masking
+
+`load.py` and `mask.py` (#894). Each takes `blocks=`, the whole block set (name -> `Block`, the
+spine included), in place of `registry()`.
+
+`load_frame(years=None, *, groups=None, columns=None, fill=None, blocks=None)` reads the `runners`
+panel.
+
+- Rows: the spine's rows of each year, years ascending, in the spine file's order, with a
+  RangeIndex. `years=None` is every year with a file under `runners/spine/`.
+- Columns: the spine's always, first and in order. Then each block read, in the mapping's order,
+  with its non-key columns in declared order. A block is read when `groups` names it (all its
+  columns) or `columns` names one of its columns (those, with its `has` and `avail` columns, found
+  by `Column.kind`, so a label block's `y_has_` flag comes along). With neither, every `runners`
+  block is read.
+- Reads: only the asked years' files of the spine and the asked blocks are opened, and of each only
+  the keys and the columns to return (pyarrow `columns=`). A block's keys must equal the spine's in
+  order, else a ValueError. Dtypes are the stored ones as pyarrow's `to_pandas` gives them (an
+  integer column holding a null becomes float64).
+- A year before a block's `first_year` has no file of it: its columns are null there and its `has`
+  flags 0.
+- `fill` replaces nulls in the read blocks' numeric `feature` columns only. Keys, the spine's
+  columns, `avail`, `has`, `y_` and string columns keep their nulls.
+- Errors: an unknown group or column is a KeyError naming it. A missing file is a
+  FileNotFoundError naming `horsetrack japan frame build --year Y --block B`; every file is checked
+  before any is read.
+
+`load_pairs(years=None, *, pools=None, checkpoints=None, columns=None, blocks=None)` reads every
+`pairs` block's files. They are filtered on `pool` (`QUINELLA`, `BRACKET_QUINELLA`) and
+`checkpoint` (`eve`, `morning`, `t60`, `t30`, `t20`, `t11`, `t6`, `t3`, `t2`), concatenated with
+their columns unioned, and sorted by key with a RangeIndex. `columns` keeps the blocks declaring one
+of them, each with its keys, those columns and its `has` and `avail` columns. An unknown pool or
+checkpoint is a ValueError, and so is a block set without a `pairs` block.
+
+`mask_at(frame, t, *, fill=None, keep_labels=True, blocks=None)` returns a copy of `frame` as known
+at `t`.
+
+- `t` is an aware datetime in any zone, or a Series of aware times on the frame's index, one per
+  row. A naive t is a TypeError.
+- A block is present when any of its non-key columns is in the frame. Per present block, by rule:
+
+  | Rule | At t |
+  |---|---|
+  | `avail` | where `<block>_avail_utc` is null or after the row's t, the `feature` columns become null (or `fill`, for a numeric one) and `has_<block>` 0; an avail equal to t is known |
+  | `pending` | masked in every row, whatever its avail holds |
+  | `static`, `label` | unchanged |
+
+- The spine's columns, every key and every `avail` column are kept. A block's `y_` labels are not
+  masked by its rule.
+- `keep_labels=False` nulls every `y_` column, a label block's `y_has_` flag included.
+- A column no block declares, other than the spine's, is `UnknownFrameColumn`, a KeyError naming
+  it. An `avail` block present without its `<block>_avail_utc` is a KeyError.
+
+`decision_times(frame, minutes_before_post)` is each row's `post_utc` minus that many minutes, a
+UTC Series on the frame's index. A row without a post time gets NaT, at which `mask_at` masks
+every `avail` block of that row.
+
 ## Adding a block
 
 1. Add one module under `src/horsetrack/countries/japan/frame/blocks/` with a `BLOCKS` tuple. No
