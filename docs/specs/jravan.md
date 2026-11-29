@@ -41,6 +41,7 @@ command run by hand. The same inputs give the same bytes.
 | `career-counts` | `career_counts.py` | `career_counts` | jravan-only | `offset` on `race_date`, `offset_min: 0` (#407); versions made after the race date dropped |
 | `timeseries` | `timeseries.py` | `odds_timeseries/<YYYY-MM-DD>.parquet` | the odds log's schema | that of `odds_timeseries` |
 | `masters` | `masters.py` | `horses`, `horse_pedigree`; `jockeys`, `trainers` | store tables; jravan-only | `horses` refused, `horse_pedigree` `static`; `current_value` with `in_view` |
+| `people` | `people.py` | `horse_extras`, `owners`, `breeders` | jravan-only | none yet (the frame's `horse_extra`, `owner_master` and `breeder_master` blocks are `pending`, #913) |
 | `bloodlines` | `bloodlines.py` | `breeding_horses`, `produce`, `lineages` | jravan-only | `static` |
 | `sales` | `sales.py` | `sales` | jravan-only | none yet (the frame's `sale` block is `pending`, #914) |
 | `exclusions` | `exclusions.py` | `exclusions` | jravan-only | `offset` on `race_date`, 00:00 JST (#405) |
@@ -677,6 +678,53 @@ memory, the latest データ作成年月日, the unmapped codes, the kept UM ver
 horses by sex, colour, retirement, mark and 産地名, the pedigree names and breeding ids missing
 per ancestor, the retired jockeys and trainers, the jockeys with a stable and their trainer codes,
 and the joins of the jravan runners to `horses`, `jockeys` and `trainers`.
+
+## UM static items, HY, BN and BR: horse extras, owners and breeders (#913)
+
+`horsetrack.countries.japan.jravan.people`; `horsetrack japan jravan people`.
+
+Three jravan-only tables (not in `schemas.TABLES`, no availability rule until #916) beside the
+masters of #370, from the same snapshot export. UM's current items are never read: 馬主コード and
+馬主名, 競走馬抹消区分 and 競走馬抹消年月日, 東西所属コード, 調教師コード and 調教師名略称,
+招待地域名, the prize totals and the placing counts (a runner's owner and trainer at the race are
+in `runner_extras`, #912).
+
+- `build_people(*, raw=None, out=None) -> BuildReport` reads `<raw>/stored/DIFN/{UM,BN,BR}/all.jvd`
+  and `<raw>/stored/HOYU/HY/all.jvd` (`raw` the export root, default `raw/jravan`; a missing file
+  is a `FileNotFoundError`) chunk by chunk, only the items it maps, with the layouts
+  `spec.record_spec('UM'|'HY'|'BN'|'BR')`; keeps one version per key (`records.latest_versions` on
+  血統登録番号, 馬主コード, 生産者コード; a key whose latest record is a deletion, データ区分 0, has no
+  row; UM データ区分 9, a deregistration, is an ordinary version) and writes the three tables in
+  `out` (default `processed/jravan`) through `records.write_parquet`, each sorted by its key, the
+  same records giving the same bytes in any order; no other table there is touched.
+- Text is `records.text` (cp932, trimmed of half- and full-width spaces, blank null), so codes keep
+  their leading zeros. BN's and BR's 本年･累計成績情報 (the year and career totals) are not kept.
+
+| table | column | type | from |
+|---|---|---|---|
+| `horse_extras` | `horse_id` | string | UM 血統登録番号; one row per UM horse |
+| | `horse_mark_code` | string | 馬記号コード, as printed |
+| | `breed_code` | string | 品種コード |
+| | `registered_date` | date32 | 競走馬登録年月日 (null when blank or all zeros; an impossible date null and counted) |
+| | `breeder_code`, `breeder_name` | string | 生産者コード, 生産者名(法人格無) |
+| | `origin` | string | 産地名 |
+| | `name_meaning` | string | HY 馬名の意味由来 of the same 血統登録番号 (null without a kept HY record; an HY horse with no UM row adds no row) |
+| `owners` | `owner_code` | string | BN 馬主コード |
+| | `owner_name_full`, `owner_name` | string | 馬主名(法人格有), 馬主名(法人格無) |
+| | `silks` | string | 服色標示 (the registered silks, current) |
+| `breeders` | `breeder_code` | string | BR 生産者コード (the code UM's 生産者コード carries) |
+| | `breeder_name_full`, `breeder_name` | string | 生産者名(法人格有), 生産者名(法人格無) |
+| | `prefecture` | string | 生産者住所自治省名 (current) |
+
+The owner and breeder masters, like KS and CH, are the export's current values: a name is the name
+at export time. The frame's `owner_master` and `breeder_master` blocks carry the codes and names
+only, tagged `accepted-look-ahead` once #916 gives the tables `current_value` with `in_view`;
+`silks` and `prefecture` stay out of the frame (docs/specs/frame.md, "The people blocks").
+
+The report, `<reports dir>/jravan-people.json`, holds counts only: per record type (UM, HY, BN, BR)
+`records`, `versions_dropped` and `deletions`, the rows written per table,
+`name_meanings_matched` and `invalid_dates`. No figure of the build on the export is in the
+repository (D21).
 
 ## HN, SK, BT: bloodlines (#371)
 
