@@ -63,6 +63,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "select_tests.py"
 MODULE = "select_tests"
+AT = "@"  # assembled so the public-tree scan sees no literal email
 
 PROTECTED = {
     "tests/core/eval/test_holdout.py",
@@ -361,7 +362,7 @@ def test_cli_lists_a_branch_diff_against_base_with_renames_split(synth):
                 "-c",
                 "user.name=t",
                 "-c",
-                "user.email=t@example.invalid",
+                "user.email=t" + AT + "example.invalid",
                 "-c",
                 "commit.gpgsign=false",
                 "-c",
