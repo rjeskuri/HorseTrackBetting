@@ -47,6 +47,44 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The runs table
+
+`blocks/runs.py`, the long block `runs` (#907), holds the raw run history the derivations read:
+one row per run of a horse, from `first_year` 1954, the first race year of the jravan races. The
+frame's rows stay the JRA runners from FRAME_START. NAR and overseas runs feed form only (D20).
+
+- Its rows are every JRA run of the jravan `runners` with its `races` row, and every NAR or
+  overseas run of the jravan form tables (`jravan.runners.FORM_RUNNERS` with
+  `jravan.races.FORM_RACES`, #377). They are read through `spec.read_year(...,
+  start=1954-01-01, full_era=True)`, which is `read_store_table(..., source='jravan')` over the
+  whole race year, so no holdout day's row group is read. A year with only form runs is built too.
+- The key is `(horse_id, race_date, race_id)` and the rows are sorted by it. A runner without a
+  horse_id is dropped and counted (`null_horse_id`). A run whose race is missing keeps null race
+  attributes and is counted (`without_race`). A repeated key is a ValueError.
+- Its columns, in the store's types:
+  - keys: `horse_id, race_id, race_date, jurisdiction, venue, race_no`;
+  - from the run's race: `distance_m, surface, course_config, going, race_class, race_class_raw,
+    weight_type, prize, field_size, post_time_local, status`;
+  - from the runner: `horse_no, bracket, draw, sex, age, jockey_code, jockey_name, trainer_code,
+    trainer_name, actual_wt_kg, horse_wt_kg, horse_wt_change_kg, is_scratched, finish_pos,
+    placing_code, dead_heat, lbw_lengths, running_positions, finish_time_s` (the runner's own
+    time, not the race's winning time), `last_3f_s, win_odds, win_fav_rank`. A JRA run's
+    `win_odds` is read in every era (a price read with `full_era`, D10 as amended). A form run's
+    is null and never scanned, as in `jravan.horse_runs`;
+  - `avail_utc` (timestamp[us, UTC]): availability.yaml's `horse_runs` rule, 00:00 Asia/Tokyo of
+    the day after race_date (offset 1440 min), through `rules.avail_utc`.
+- Each year is `long/runs/<YYYY>.parquet`, YYYY the race_date's year.
+
+`load_runs(years=None, *, columns=None, horse_ids=None, before=None)` reads the built files into a
+DataFrame (nullable integers and booleans):
+
+- `years` names the years to read (None: every built year). A year without a file has no runs.
+- `columns` names the columns, returned in that order (None: every declared column). Only they and
+  the filters' columns are decoded.
+- `horse_ids` keeps those horses' runs.
+- `before`, an aware time, keeps only the runs with `avail_utc <= before`: no run unknown at
+  `before` is returned.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -77,8 +115,11 @@ in the repository.
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
   block's `y_has_` flag (`Column` refuses any other).
 - Missing values are null (NaN in floats), never a sentinel. Blocks hold raw values only.
-- A block name, or a column name other than a key, is declared once over all the block modules.
-  `registry()` raises a ValueError naming both modules otherwise.
+- A block name is declared once over all the block modules, and a column name other than a key
+  once within a table: the `runners` and `pairs` blocks share the frame, and each `long` block is
+  a table of its own (#907). `registry()` raises a ValueError naming both modules otherwise.
+- A block may return a pyarrow Table instead of a DataFrame. It is written as it is, in its own
+  types and without pandas metadata.
 
 ## Availability rules as block rules
 
@@ -110,8 +151,11 @@ known, as a UTC Series on the frame's index. It reckons the time as the as-of vi
 
 `build.build_year(year, blocks=None)` builds one year.
 
-1. It builds the spine and writes it, with every block named.
-2. It builds each named block whose `first_year <= year` from a copy of the spine.
+1. It builds the spine and writes it when a `runners` or `pairs` block (or the spine) is named and
+   `year` is on or after the spine's first year, 2003.
+2. It builds each named `runners` or `pairs` block whose `first_year <= year` from a copy of the
+   spine, and each named `long` block whose `first_year <= year` from its own sources, with or
+   without the spine (`build(year, None)`).
 3. It checks that a block returned exactly its declared columns in order, and that a runners block
    holds the spine's keys in the spine's order. Otherwise it raises a ValueError naming the block
    and writes no file of that block.
@@ -119,7 +163,8 @@ known, as a UTC Series on the frame's index. It reckons the time as the as-of vi
    failed swap leaves the earlier file whole and no tmp file. The same inputs give the same bytes.
 5. A block's record lists the spine file it was aligned to among its inputs.
 
-A year without a development race day writes nothing and reports 0 spine rows.
+A year without a development race day writes no spine and no `runners` or `pairs` block, and
+reports 0 spine rows. A `long` block with no row in the year writes nothing and reports 0 rows.
 
 `horsetrack japan frame build [--year YYYY ...] [--block NAME ...]` runs `build_year` and prints
 `<year> <block>: <rows> rows` per year and block. With no `--year` it builds every year from the

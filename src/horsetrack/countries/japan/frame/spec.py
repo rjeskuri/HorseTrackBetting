@@ -5,8 +5,9 @@ how a block reads its sources.
   block's file is `<panel>/<block>/<YYYY>.parquet` under it (`block_file`), YYYY the race_date's
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
-- `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
+- `read_year` reads a store table over one year's development days on or after `start` (default
+  FRAME_START; a long block such as `runs` passes an earlier one) through
+  `models.v0.store.read_store_table` (holdout days dropped, their row groups unread), and `count`
   records a count; both reach the build record of the block being built (`frame.build`).
 """
 
@@ -64,14 +65,16 @@ class Column:
 
 @dataclass(frozen=True)
 class Block:
-    """A block: `build(year, spine)` returns its rows of `year`, and `columns()` declares every
-    column it writes, keys included, in order. A `runners` block holds exactly the spine's rows."""
+    """A block: `build(year, spine)` returns its rows of `year` (a DataFrame, or a pyarrow Table
+    written as it is), and `columns()` declares every column it writes, keys included, in order. A
+    `runners` block holds exactly the spine's rows; a `long` block is its own table, built from its
+    sources alone (`spine` is None) from its own `first_year`."""
 
     name: str
     panel: Literal["runners", "pairs", "long"]
     rule: Literal["avail", "static", "pending", "label"]
     sources: tuple[str, ...]
-    build: Callable[[int, pd.DataFrame], pd.DataFrame]
+    build: Callable[[int, pd.DataFrame | None], pd.DataFrame | pa.Table]
     columns: Callable[[], list[Column]]
     key: tuple[str, ...] = KEYS
     first_year: int = FRAME_START.year
@@ -117,11 +120,13 @@ def read_year(
     source: str = "jravan",
     touches_price: bool = False,
     full_era: bool = False,
+    start: date = FRAME_START,
 ) -> pa.Table:
-    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START;
-    the file becomes an input of the block being built."""
-    if year < FRAME_START.year:
-        raise ValueError(f"the frame starts on {FRAME_START.isoformat()}: no year {year}")
+    """`read_store_table` of `table` over the development days of `year` on or after `start`
+    (FRAME_START unless a block reads earlier runs); the file becomes an input of the block being
+    built."""
+    if year < start.year:
+        raise ValueError(f"the read starts on {start.isoformat()}: no year {year}")
     relative = Path("processed") / source / f"{table}.parquet"
     collected = _COLLECTED.get()
     if collected is not None:
@@ -129,7 +134,7 @@ def read_year(
     return read_store_table(
         table,
         columns=columns,
-        start=max(date(year, 1, 1), FRAME_START),
+        start=max(date(year, 1, 1), start),
         end=date(year, 12, 31),
         touches_price=touches_price,
         source=source,
