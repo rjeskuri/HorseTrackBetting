@@ -690,7 +690,7 @@ The table is not in `schemas.TABLES` and has no availability rule yet; the frame
 | `sale_start`, `sale_end` | date32 | 市場の開催期間(開始日), (終了日), `YYYYMMDD` (null when blank, zeros or not a date) |
 | `age_at_sale` | int64 | 取引時の競走馬の年齢 (0, a foal's sale, stays 0) |
 | `price_yen` | int64 | 取引価格, yen (null when not a number) |
-| `available_utc` | timestamp[us, UTC] | 00:00 Asia/Tokyo of the day after `sale_end`, as UTC (null without `sale_end`) |
+| `available_utc` | timestamp[us, UTC] | midnight Asia/Tokyo of the day after `sale_end`, as UTC (null without `sale_end`) |
 
 `horsetrack japan jravan sales` runs the build and writes `reports/jravan-sales.json` through
 `write_build_report`, counts only: `records`, `versions_dropped`, `deletions`, `sales` (rows
