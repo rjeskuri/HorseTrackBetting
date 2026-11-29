@@ -3,18 +3,25 @@
 through `horsetrack.core.ingest` (see `capture.capture_tier2`). Pages are cp932 and untrusted data,
 only parsed.
 
-An odds page is laid out as the 馬連 page: one table per leading combination in `#odds_list`, its
-caption the leading legs joined by '-' ("3" or "3-12"), one row per last leg (`th`) with the price
-(`td`). Rows have the keys of `official_pages.odds_rows` rows (no `odds_hi`: one figure per
-ticket). Combinations are numbers joined by ",": FORECAST and TIERCE in finishing order as printed,
-TRIO and BRACKET_QUINELLA sorted ascending (a bracket pair may name one bracket twice, "1,1"). A
-combination naming a scratched runner (取消 / 除外) gets no row; a cell that is not a number gets a
-row with odds None and its text as status_raw. 発売票数 of the page's own pool becomes the
-"__pool__" row (read by `official_pages.votes_investment`: a cell that cannot be read costs the
-pool total only, never the prices).
+An odds page holds one table per leading combination in `#odds_list`, one row per last leg (`th`)
+with the price (`td`). The leading legs are read, in this order, off the table's caption (the 馬連
+layout: the legs joined by '-', "3" or "3-12"), its caption's class `wakuN` (a 枠連 page, #800: the
+caption prints no text, only bracket N's image) or the `div.num` of the `div.p_line` lines printed
+above the table since the previous one (a 3連単 page, #800: one `div.tan3_unit` per first leg, one
+`li` per second, the caption saying only 3着). Rows have the keys of `official_pages.odds_rows`
+rows (no `odds_hi`: one figure per ticket). Combinations are numbers joined by ",": FORECAST and
+TIERCE in finishing order as printed, TRIO and BRACKET_QUINELLA sorted ascending (a bracket pair
+may name one bracket twice, "1,1"). A combination naming a scratched runner (取消 / 除外) gets no
+row; a cell that is not a number gets a row with odds None and its text as status_raw (票数なし: no
+ticket sold yet), except a blank cell under a `wakuN` or `p_line` lead, which those pages print for
+a combination not sold (a one-runner bracket's own pair, a 3連単 row repeating the second leg): no
+row. 発売票数 of the page's own pool becomes the "__pool__" row.
 
 A 3連単 page of an 18-runner field holds 4,896 prices, so odds pages are read with lxml's pull
 parser: each table is dropped once read, and only (combination, odds, status) tuples are kept.
+
+The "__pool__" row is read by `official_pages.votes_investment`: a cell that cannot be read costs
+the pool total only, never the prices.
 """
 
 from __future__ import annotations
