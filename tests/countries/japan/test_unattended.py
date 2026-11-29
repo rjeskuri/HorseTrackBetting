@@ -11,7 +11,8 @@ test_log_day_cli.py: `utc_now`, `sleep` and `make_fetcher`, looked up at call ti
 - It exits 0 at once (no request, no sleep) when any of these holds:
   - the block marker logs_dir('japan')/jra-block.txt has a line `<host> <race date> ...` for the
     JRA official host (jra.yaml hosts.official) and today: the line schedule.run_day appends when
-    a 403/429 opens the breaker;
+    a 403/429 opens the breaker. Since #387 only while the pause after the latest such block
+    (on_block.cooldown_min from its `at=`) is not over: below;
   - another open file holds fcntl.flock(LOCK_EX) on logs_dir('japan')/log-day.lock: another
     --unattended start or an attended log-day (below). A start that goes on takes
     fcntl.flock(fd, LOCK_EX | LOCK_NB) on that file (never a blocking wait) and keeps it until it
@@ -20,8 +21,13 @@ test_log_day_cli.py: `utc_now`, `sleep` and `make_fetcher`, looked up at call ti
     today's date (ISO). Its lines are `<race date> at=<UTC instant>`, appended;
   - the day-done marker logs_dir('japan')/jra-day-done.txt has a line whose first field is today's
     date (ISO). Its lines are `<race date> at=<UTC instant>`, appended;
-  - the time is past today's stop.
+  - the time is past today's stop (#358: and before tomorrow's day-before probe start,
+    logger.yaml `day_before.probe_from` today; from then on the race date is tomorrow, see
+    test_day_before_cli.py).
   The markers are read under the lock.
+- #358: a start in the night (after the evening's probe span, before the first window) reads the
+  オッズ menu once, the day-before probe; on a day without racing that is its one request before
+  the first window.
 - Otherwise it runs the day as log-day does (run_day with logger.yaml and the block marker above);
   as logger.yaml says, nothing is requested before the first window. The venues come from one
   discovery request; when it answers with no venue, the start appends today's no-meeting line and
@@ -37,9 +43,15 @@ test_log_day_cli.py: `utc_now`, `sleep` and `make_fetcher`, looked up at call ti
   line, so the next start resumes the day. (Without the line a start after the last race but
   before the stop rediscovers, rereads post times and appends a health block of 'logged 0 rows'
   alerts.)
-- So after a block, on a day without racing, or once the day's run has finished, every later start
-  that day sends nothing and appends no health line; a line for another day, or for another host,
-  blocks nothing.
+- So on a day without racing, or once the day's run has finished, every later start that day sends
+  nothing and appends no health line; a line for another day, or for another host, blocks
+  nothing.
+- #387 (the owner: a 403 or 429 must not end the day's logging): no JRA block ends a day. Inside
+  one start each block pauses on_block.cooldown_min, with no request meanwhile, then the day goes
+  on at the back-off level (1 req/s, from the second block the floor only:
+  test_five_minute_floor.py); a site that keeps refusing gets one request a pause until the day's
+  end, never a retry loop. A start that finds today's block line sends nothing until the pause
+  after the latest one is over, then logs the day at the back-off level the marker gives.
 
 Ruling: an attended `log-day` (no --unattended; any --date, --venues, --pools) takes the same
 fcntl.flock(fd, LOCK_EX | LOCK_NB) on logs_dir('japan')/log-day.lock for its whole run, so a manual
@@ -133,9 +145,6 @@ HOST = dbl.HOST  # jra.yaml hosts.official
 TESTS_DIR = Path(__file__).resolve().parent
 SRC = Path(__file__).resolve().parents[3] / "src"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-
-_STOP_H, _STOP_M = (int(x) for x in str(load_country_yaml("japan", "logger")["stop"]).split(":"))
-TO_LAST_SECOND_S = 24 * 3600 - 1 - (_STOP_H * 3600 + _STOP_M * 60)  # stop -> 23:59:59
 
 
 @pytest.fixture(autouse=True)
@@ -267,6 +276,22 @@ def stop(day: date) -> datetime:
     return wall(day, load_country_yaml("japan", "logger")["stop"])
 
 
+def no_racing_requests(t: datetime) -> int:
+    """What a start at `t` (between midnight and the first window, or later) sends on a day
+    without racing: its one discovery, at the first window; and, when it starts before that window,
+    one read of the オッズ menu first (#358: the day-before probe of a start after the evening's
+    probe span, which finds no sales open for today)."""
+    return 2 if t < first_window(t.astimezone(TOKYO).date()) else 1
+
+
+def probe_start_after_stop_s() -> float:
+    """Seconds from today's stop to tomorrow's day-before probe start (#358: logger.yaml
+    `day_before.probe_from`, a Tokyo time today)."""
+    config = load_country_yaml("japan", "logger")
+    probe_from = config["day_before"]["probe_from"]
+    return (wall(SAT, probe_from) - wall(SAT, config["stop"])).total_seconds()
+
+
 def week() -> World:
     """A JRA week: racing on Saturday and Sunday only, one race a day."""
     return World({SAT: [Meeting("TOK", 1)], SUN: [Meeting("KYO", 1, nichi=8)]})
@@ -293,12 +318,13 @@ def block_lines() -> list[list[str]]:
     return [line.split()[:2] for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def write_block_lines(*lines: tuple[str, date, int]) -> None:
-    """Block lines as schedule.run_day appends them: `<host> <race date> status=<s> at=<UTC>`."""
+def write_block_lines(*lines: tuple[str, date, int], hm: tuple[int, int] = (9, 41)) -> None:
+    """Block lines as schedule.run_day appends them: `<host> <race date> status=<s> at=<UTC>`,
+    at `hm` Tokyo time on the line's day."""
     path = logs() / "jra-block.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(
-        f"{host} {day.isoformat()} status={status} at={at(day, 9, 41).isoformat()}\n"
+        f"{host} {day.isoformat()} status={status} at={at(day, *hm).isoformat()}\n"
         for host, day, status in lines
     )
     path.write_text(text, encoding="utf-8")
@@ -518,7 +544,9 @@ def test_a_running_logger_holds_the_lock_and_a_second_start_exits_0(monkeypatch,
     assert lock.is_file()
     after = start(monkeypatch, Clock(at(MON, 5, 0)), monday)
     assert after.code == 0, after.output
-    assert after.requests == 1, f"{after.requests} requests once the lock was free"
+    assert after.requests == no_racing_requests(at(MON, 5, 0)), (
+        f"{after.requests} requests once the lock was free"
+    )
 
 
 def one_error_naming_the_lock(stderr: str) -> list[str]:
@@ -560,7 +588,9 @@ def test_an_attended_log_day_takes_the_same_lock(monkeypatch, args):
     # The flock, not the file: once the holder lets go, the same kind of run goes on.
     after = start(monkeypatch, Clock(at(MON, 5, 0)), world, args=["--date", MON.isoformat()])
     assert after.code in (0, 2), after.output
-    assert after.requests == 1, f"{after.requests} requests once the lock was free"
+    assert after.requests == no_racing_requests(at(MON, 5, 0)), (
+        f"{after.requests} requests once the lock was free"
+    )
 
 
 @pytest.mark.parametrize(
@@ -604,43 +634,73 @@ def test_a_running_attended_log_day_holds_the_lock_against_a_second_start(
 # ---------------------------------------------------------------- after a block
 
 
-@pytest.mark.parametrize(
-    "today, first, later",
-    [
-        (SAT, (at(SAT, 6, 0), 1, 403), [at(SAT, 7, 30), at(SAT, 12, 0)]),
-        (SUN, (at(SUN, 9, 20), 6, 429), [at(SUN, 9, 50), at(SUN, 16, 0)]),
-        (SAT, None, [at(SAT, 5, 0), at(SAT, 13, 0)]),
-    ],
-    ids=["403-on-discovery", "429-mid-capture", "marker-left-by-an-earlier-start"],
-)
-def test_a_block_marker_for_today_exits_0_without_a_request(monkeypatch, today, first, later):
-    world = week()
-    if first is None:
-        # Today's line, and lines that must block nothing: another day, another host.
-        write_block_lines((HOST, today, 403), (HOST, FRI, 429), ("odds.example.invalid", MON, 403))
-    else:
-        t0, block_at, status = first
-        clock = Clock(t0)
-        site = Site(dict(world.pages), clock=clock, block_at=block_at, status=status)
-        blocked = start(monkeypatch, clock, world, site=site)
-        assert blocked.code in (0, 2), blocked.output
-        assert blocked.requests == block_at, (
-            f"{blocked.requests} requests: the start went on after the {status}"
-        )
-        assert [HOST, today.isoformat()] in block_lines(), "no block line for today"
-        assert today.isoformat() not in no_meeting_days(), "a block is not a day without racing"
-        assert today.isoformat() not in day_done_days(), "a block is not a finished day"
+def pause() -> timedelta:
+    """logger.yaml's JRA on_block.cooldown_min: the pause after every block (#387)."""
+    minutes = load_country_yaml("japan", "logger")["on_block"]["cooldown_min"]
+    assert isinstance(minutes, (int, float)) and minutes > 0, f"on_block.cooldown_min {minutes!r}"
+    return timedelta(minutes=float(minutes))
 
-    for t in later:
-        s = start(monkeypatch, Clock(t), world)
-        assert s.code == 0, s.output
-        assert s.requests == 0, f"a start at {t:%H:%M}Z sent {s.requests} request(s) after a block"
-        assert s.waited == 0.0, f"a start at {t:%H:%M}Z waited {s.waited} s instead of exiting"
 
-    # The block is for today and that host only: Monday, without racing, has its one discovery.
+def assert_monday_unblocked(monkeypatch, world: World) -> None:
+    """A block is for its day and host only: Monday, without racing, has its one discovery (and,
+    at 05:00, one probe before it: #358)."""
     s = start(monkeypatch, Clock(at(MON, 5, 0)), world)
     assert s.code == 0, s.output
-    assert s.requests == 1, f"Monday sent {s.requests} requests"
+    assert s.requests == no_racing_requests(at(MON, 5, 0)), f"Monday sent {s.requests} requests"
+
+
+@pytest.mark.parametrize(
+    "today, t0, block_at, status",
+    [(SAT, at(SAT, 6, 0), 1, 403), (SUN, at(SUN, 7, 10), 6, 429)],
+    ids=["403-on-discovery", "429-mid-capture"],
+)
+def test_a_start_blocked_for_good_sends_one_request_a_pause_until_its_day_ends(
+    monkeypatch, today, t0, block_at, status
+):
+    """#387 (the owner: a 403 or 429 must not end the day's logging): the site refuses every
+    request from the block_at-th on. The start pauses after each block and tries again, one
+    request a pause (no retry loop: HKTrack's bug f), until its day is over; no block ends it."""
+    world = week()
+    clock = Clock(t0)
+    site = Site(dict(world.pages), clock=clock, block_at=block_at, status=status)
+    blocked = start(monkeypatch, clock, world, site=site)
+    assert blocked.code in (0, 2), blocked.output
+
+    refused = site.at[block_at - 1 :]
+    assert len(refused) >= 3, f"{len(refused)} refused requests: a block ended the day"
+    gaps = [b - a for a, b in zip(refused, refused[1:], strict=False)]
+    assert min(gaps) >= pause(), f"a request {min(gaps)} after the previous block, inside a pause"
+    end = stop(today)
+    assert refused[-1] < end, f"a request at {refused[-1]:%H:%M}Z, after the day's stop"
+    assert len(refused) <= (end - refused[0]) / pause() + 2, f"{len(refused)} refused requests"
+    assert [HOST, today.isoformat()] in block_lines(), "no block line for today"
+    assert today.isoformat() not in no_meeting_days(), "a block is not a day without racing"
+    if today == SUN:  # its venue was known: it ran to its normal end, never stopped by a block
+        assert set(health_stops(today).values()) == {"ended"}, health_stops(today)
+        assert today.isoformat() in day_done_days(), "the day ran to its end"
+    assert_monday_unblocked(monkeypatch, world)
+
+
+@pytest.mark.parametrize("when", ["during-the-pause", "after-the-pause"])
+def test_a_block_line_for_today_holds_a_later_start_only_for_its_pause(monkeypatch, when):
+    """#387: a restart on a blocked day (the logger died after the block) does not send nothing
+    for the rest of the day: nothing until the pause after the latest block is over, then it logs
+    the day at the back-off level. Lines for another day or host hold nothing."""
+    world = week()
+    line_at = at(SAT, 8, 0)
+    write_block_lines(
+        (HOST, SAT, 403), (HOST, FRI, 429), ("odds.example.invalid", MON, 403), hm=(8, 0)
+    )
+    t0 = line_at + (pause() / 2 if when == "during-the-pause" else pause() + timedelta(minutes=1))
+    s = start(monkeypatch, Clock(t0), world)
+    assert s.code in (0, 2), s.output
+    early = [t for t in s.site.at if t < line_at + pause()]
+    assert early == [], f"{len(early)} requests inside the pause after the 08:00 block"
+    if when == "after-the-pause":
+        assert s.site.at and s.site.at[0] < t0 + timedelta(seconds=320), "the start sent nothing"
+        assert logged_rows(SAT, "TOK"), "the restarted day logged no odds"
+        assert set(health_stops(SAT).values()) == {"ended"}, health_stops(SAT)
+    assert_monday_unblocked(monkeypatch, world)
 
 
 # ---------------------------------------------------------------- a day without racing
@@ -654,12 +714,17 @@ def test_a_block_marker_for_today_exits_0_without_a_request(monkeypatch, today, 
     ],
     ids=["first-start-before-the-window", "first-start-mid-morning"],
 )
-def test_a_day_without_racing_costs_one_request_per_day(monkeypatch, today, first, later):
+def test_a_day_without_racing_costs_one_discovery_per_day(monkeypatch, today, first, later):
+    """One discovery a day; a first start in the night also reads the オッズ menu once before it
+    (#358: the day-before probe of a start after the evening's probe span), and nothing else."""
     world = week()
-    s = start(monkeypatch, Clock(at(today, *first)), world)
+    t = at(today, *first)
+    s = start(monkeypatch, Clock(t), world)
     assert s.code == 0, s.output
-    assert s.requests == 1, f"the first start sent {s.requests} requests, not one discovery"
-    assert min(s.site.at) >= first_window(today), "a request before the first window"
+    assert s.requests == no_racing_requests(t), f"the first start sent {s.requests} requests"
+    early = [seen.link for seen, when in zip(s.site.seen, s.site.at, strict=True)
+             if when < first_window(today)]  # fmt: skip
+    assert early == ([dbl.ODDS_MENU] if t < first_window(today) else []), early
     assert no_meeting_days() == [today.isoformat()]
     total = s.requests
 
@@ -669,13 +734,14 @@ def test_a_day_without_racing_costs_one_request_per_day(monkeypatch, today, firs
         assert s.requests == 0, f"a start at {hh:02d}:{mm:02d} sent {s.requests} request(s)"
         assert s.waited == 0.0, f"a start at {hh:02d}:{mm:02d} waited instead of exiting"
         total += s.requests
-    assert total == 1
+    assert total == no_racing_requests(t)
 
-    # The next day is a day of its own: one discovery again, then nothing.
+    # The next day is a day of its own: one discovery again (after one probe at 00:10), then
+    # nothing.
     nxt = today + timedelta(days=1)
     s = start(monkeypatch, Clock(at(nxt, 0, 10)), world)
     assert s.code == 0, s.output
-    assert s.requests == 1, f"the next day's first start sent {s.requests} requests"
+    assert s.requests == no_racing_requests(at(nxt, 0, 10)), f"the next day sent {s.requests}"
     assert sorted(no_meeting_days()) == [today.isoformat(), nxt.isoformat()]
     s = start(monkeypatch, Clock(at(nxt, 11, 0)), world)
     assert (s.code, s.requests, s.waited) == (0, 0, 0.0), s.output
@@ -731,10 +797,11 @@ def test_a_start_after_the_day_has_finished_exits_0_without_a_request(
         assert health_bytes() == health, f"a start at {when} appended health lines"
     assert day_done_days().count(today.isoformat()) == 1, day_done_lines()
 
-    # The day-done line is for today only: Monday, without racing, has its one discovery.
+    # The day-done line is for today only: Monday, without racing, has its one discovery (and,
+    # at 05:00, one probe before it: #358).
     s = start(monkeypatch, Clock(at(MON, 5, 0)), world)
     assert s.code == 0, s.output
-    assert s.requests == 1, f"Monday sent {s.requests} requests"
+    assert s.requests == no_racing_requests(at(MON, 5, 0)), f"Monday sent {s.requests} requests"
 
 
 @pytest.mark.parametrize(
@@ -852,23 +919,32 @@ def test_a_run_interrupted_mid_day_is_resumed_by_the_next_start(monkeypatch, dea
 
 
 @pytest.mark.parametrize(
-    "day, after_stop_s, runs",
+    "day, when, runs",
     [
-        (SAT, 1, False),
-        (SAT, 95 * 60, False),
-        (TUE, TO_LAST_SECOND_S, False),
-        (SUN, -60, True),
-        (TUE, -60, True),
+        (SAT, "a-second-past", False),
+        (SAT, "halfway-to-the-probe", False),
+        (TUE, "a-second-before-the-probe", False),
+        (SUN, "a-minute-before", True),
+        (TUE, "a-minute-before", True),
     ],
     ids=[
         "racing-day-a-second-past",
-        "racing-day-95-min-past",
-        "no-racing-last-second",
+        "racing-day-halfway-to-the-probe",
+        "no-racing-a-second-before-the-probe",
         "racing-day-a-minute-before",
         "no-racing-a-minute-before",
     ],
 )
-def test_after_the_stop_time_it_exits_0(monkeypatch, day, after_stop_s, runs):
+def test_after_the_stop_time_it_exits_0(monkeypatch, day, when, runs):
+    """Past today's stop and before tomorrow's day-before probe start a start sends nothing. From
+    the probe start on it logs tomorrow (#358), so the former cases 95 minutes past the stop and
+    23:59:59 are now test_day_before_cli.py's (a start the evening before logs tomorrow)."""
+    after_stop_s = {
+        "a-second-past": lambda: 1,
+        "halfway-to-the-probe": lambda: probe_start_after_stop_s() / 2,
+        "a-second-before-the-probe": lambda: probe_start_after_stop_s() - 1,
+        "a-minute-before": lambda: -60,
+    }[when]()
     now = stop(day) + timedelta(seconds=after_stop_s)
     assert now.astimezone(TOKYO).date() == day
     s = start(monkeypatch, Clock(now), week())
@@ -1027,8 +1103,10 @@ def test_the_real_sleep_of_no_time_returns_without_sleeping(monkeypatch, no_real
 def test_a_start_before_a_night_asleep_wakes_with_the_mac_and_logs_the_morning(
     monkeypatch, no_real_wait
 ):
-    """launchd's 00:30 start waits for the 07:00 window through log_day's own sleep; the lid is
-    closed 01:00-08:00. The wait ends when the Mac wakes, and the morning's race is logged."""
+    """launchd's 00:30 start waits between rounds through log_day's own sleep; the lid is closed
+    01:00-08:00. The wait ends when the Mac wakes, and the morning's race is logged. (#358: the
+    00:30 start reads the オッズ menu once, finds Saturday's sales open and logs the night's
+    rounds until the lid closes; before #358 it waited for the 07:00 window.)"""
     world = week()  # Saturday: TOK's one race, off at 09:35
     closes, opens = at(SAT, 1, 0), at(SAT, 8, 0)
     wall = WallClock(at(SAT, 0, 30), lid=(closes, opens))
@@ -1038,9 +1116,12 @@ def test_a_start_before_a_night_asleep_wakes_with_the_mac_and_logs_the_morning(
     s = start(monkeypatch, wall, world, site=site, real_sleep=True)
     assert s.code in (0, 2), s.output
     assert s.site.at, "nothing was sent"
-    woke = min(s.site.at)
+    asleep = [t for t in s.site.at if closes < t < opens]
+    assert asleep == [], f"{len(asleep)} requests while the Mac slept"
+    woke = min(t for t in s.site.at if t > closes)
     assert opens <= woke <= opens + timedelta(seconds=60), (
-        f"the first request at {woke.astimezone(TOKYO):%H:%M:%S}: the wait did not end at 08:00"
+        f"the first request after 01:00 at {woke.astimezone(TOKYO):%H:%M:%S}: the wait did not"
+        " end at 08:00"
     )
     [post] = world.expected_post_times(SAT, "TOK").values()
     t20 = [
@@ -1076,21 +1157,40 @@ RACING_SAT = {FRI: [("KYO", 1)], SAT: [("TOK", 1)]}
 
 
 @pytest.mark.parametrize(
-    "tz, now, days, expect",
+    "tz, now, days, race_date, expect",
     [
         # Tokyo Sat 01:30; Friday in UTC and in Los Angeles
-        ("America/Los_Angeles", datetime(2026, 11, 27, 16, 30, tzinfo=UTC), NO_RACING_SAT, "none"),
+        ("America/Los_Angeles", datetime(2026, 11, 27, 16, 30, tzinfo=UTC), NO_RACING_SAT, SAT,
+         "none"),
         # Tokyo Sat 10:00; Los Angeles Fri 17:00, past 16:45 there
-        ("America/Los_Angeles", datetime(2026, 11, 28, 1, 0, tzinfo=UTC), NO_RACING_SAT, "none"),
-        # Tokyo Sat 20:30, past the stop; Auckland Sun 00:30, the day Sunday's racing
-        ("Pacific/Auckland", datetime(2026, 11, 28, 11, 30, tzinfo=UTC), NO_RACING_SAT, "stop"),
+        ("America/Los_Angeles", datetime(2026, 11, 28, 1, 0, tzinfo=UTC), NO_RACING_SAT, SAT,
+         "none"),
+        # Tokyo Sat 16:45:01, past the stop and before Sunday's probe start; Los Angeles Fri 23:45
+        ("America/Los_Angeles", datetime(2026, 11, 28, 7, 45, 1, tzinfo=UTC), NO_RACING_SAT, SAT,
+         "stop"),
+        # #358: Tokyo Sat 19:00, past the stop, after Sunday's probe start: the race date is
+        # Tokyo's tomorrow, Sunday (racing at NAK); Pago Pago (UTC-11) Fri 23:00, whose
+        # "tomorrow" would be Saturday (no racing)
+        ("Pacific/Pago_Pago", datetime(2026, 11, 28, 10, 0, tzinfo=UTC), NO_RACING_SAT, SUN,
+         "NAK"),
+        # Tokyo Sat 20:30, the same; Auckland Sun 00:30
+        ("Pacific/Auckland", datetime(2026, 11, 28, 11, 30, tzinfo=UTC), NO_RACING_SAT, SUN,
+         "NAK"),
         # Tokyo Sat 08:55, racing at TOK; Friday (racing at KYO) in UTC and in Los Angeles
-        ("America/Los_Angeles", datetime(2026, 11, 27, 23, 55, tzinfo=UTC), RACING_SAT, "TOK"),
+        ("America/Los_Angeles", datetime(2026, 11, 27, 23, 55, tzinfo=UTC), RACING_SAT, SAT,
+         "TOK"),
     ],
-    ids=["la-tokyo-ahead-a-day", "la-past-its-local-stop", "auckland-ahead-of-tokyo", "la-racing"],
-)
+    ids=[
+        "la-tokyo-ahead-a-day",
+        "la-past-its-local-stop",
+        "la-past-the-tokyo-stop",
+        "pago-pago-tokyo-evening-tomorrow",
+        "auckland-tokyo-evening-tomorrow",
+        "la-racing",
+    ],
+)  # fmt: skip
 def test_the_race_date_is_tokyo_today_whatever_the_mac_time_zone(
-    monkeypatch, mac_time_zone, tz, now, days, expect
+    monkeypatch, mac_time_zone, tz, now, days, race_date, expect
 ):
     mac_time_zone(tz)
     today = now.astimezone(TOKYO).date()
@@ -1099,21 +1199,21 @@ def test_the_race_date_is_tokyo_today_whatever_the_mac_time_zone(
 
     s = start(monkeypatch, Clock(now), world)
 
-    others = [(d, v) for d, meetings in days.items() for v, _ in meetings if d != today]
+    others = [(d, v) for d, meetings in days.items() for v, _ in meetings if d != race_date]
     for d, venue in others:
-        assert not logged_rows(d, venue), f"{d} {venue} logged: the race date was not {today}"
+        assert not logged_rows(d, venue), f"{d} {venue} logged: the race date was not {race_date}"
     if expect == "none":
         assert s.code == 0, s.output
-        assert s.requests == 1, f"{s.requests} requests, not one discovery"
-        assert no_meeting_days() == [today.isoformat()]
+        assert s.requests == no_racing_requests(now), f"{s.requests} requests"
+        assert no_meeting_days() == [race_date.isoformat()]
     elif expect == "stop":
         assert (s.code, s.requests, s.waited) == (0, 0, 0.0), s.output
         assert no_meeting_days() == []
     else:
         assert s.code in (0, 2), s.output
-        rows = logged_rows(today, expect)
-        assert rows, f"{today} {expect} logged nothing"
-        assert {r["race_id"].rsplit(":", 1)[0] for r in rows} == {f"jra:{today}:{expect}"}
+        rows = logged_rows(race_date, expect)
+        assert rows, f"{race_date} {expect} logged nothing"
+        assert {r["race_id"].rsplit(":", 1)[0] for r in rows} == {f"jra:{race_date}:{expect}"}
         assert no_meeting_days() == []
 
 

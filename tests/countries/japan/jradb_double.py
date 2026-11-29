@@ -23,6 +23,19 @@ Tier 2 (ticket #130): every race list also links 枠連, 馬単, 3連複 and 3�
 for the pools a World is given in `tier2` (built with `jradb_pages.legs`, prices from
 `exotic_board`), so a request for any other pool's page gets the error page (`served` False). A
 `win5` day adds a WIN5 link to that day's オッズ menu and its page (`jradb_pages.win5`).
+Since #358 bracket quinella (枠連) is captured every round with tier 1: its page always exists
+(TIER1_EXOTIC), whatever `tier2` says.
+
+The evening before (#358): `ClockedSite` answers as of a fake clock. Before `opens_at` its オッズ
+menu is `menu_before` (the race date's meetings not on it yet: the day-before sales are not
+open), and from `block_from` on (until `block_until`, when given) every request is refused with
+`status` (403: the breaker opens).
+Every request's fake time is kept in `at`, in the order of `seen`.
+
+Race cards (ticket #426): each meeting's 出馬表 race list links one card page (出馬表, JRADB
+pw01dde) per race, served under a checksum of its own; `make_card` builds its field from the
+race's runners (`card_spec`, `card_page`, `card_link`), and `scratched` prints 取消 / 除外 in place
+of a runner's number, so a test can serve a card changing over time.
 
 Every value is invented. No real page, name or scraped value is copied here.
 """
@@ -31,7 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -87,6 +100,7 @@ TIER2 = {
     "TRIO": ("3連複", "7"),
     "TIERCE": ("3連単", "8"),
 }
+TIER1_EXOTIC = ("BRACKET_QUINELLA",)  # #358: captured every round with tier 1, its page served
 UNIT_STAKE = 100  # yen per ticket, jra.yaml
 
 Link = tuple[str, str]  # (path, cname)
@@ -240,6 +254,53 @@ class Win5Day:
         return [f"jra:{day.isoformat()}:{v}:{n:02d}" for v, n in self.legs]
 
 
+# ---------------------------------------------------------------- race cards (#426)
+
+
+def card_horse_id(race: Race, horse_no: int) -> str:
+    """The 10-character id the card links runner `horse_no` of `race` under (invented)."""
+    return f"20{list(VENUES).index(race.venue):02d}{race.day:%m}{race.number:02d}{horse_no:02d}"
+
+
+def make_card(race: Race, meeting: str, scratched: Mapping[int, str] | None = None) -> pages.Card:
+    """The race card of `race`: one runner per horse of its Win board, numbered as the board,
+    brackets as JRA allots them; `scratched[h]` (取消 / 除外) printed in place of runner h's
+    number. Names, codes and the race's conditions are invented."""
+    runners = sorted(race.win)
+    brackets = _brackets(len(runners))
+    k = _seed(race)
+    field = tuple(
+        pages.CardRunner(
+            number=h,
+            bracket=brackets[h],
+            horse_id=card_horse_id(race, h),
+            name=f"シケンバ{race.number}ノ{h}",
+            sex="牡セ牝"[(h + k) % 3],
+            age=3 + (h + k) % 4,
+            carried_kg=54.0 + (h + k) % 5,
+            jockey_code=f"{(h * 37 + k * 11) % 100000:05d}",
+            jockey=f"騎手 {h}",
+            trainer_code=f"{(h * 53 + k * 7 + 1) % 100000:05d}",
+            trainer=f"調教 {h}",
+            scratched=(scratched or {}).get(h),
+        )
+        for h in runners
+    )
+    return pages.Card(
+        day=race.day,
+        meeting=meeting,
+        race_no=race.number,
+        race_name=f"試験特別{race.number}",
+        category="3歳以上",
+        race_class="1勝クラス",
+        weight_rule="定量",
+        distance_m=1200 + 200 * (race.number % 5),
+        detail="（ダート・右）",
+        post=race.post_text,
+        runners=field,
+    )
+
+
 # ---------------------------------------------------------------- the week
 
 
@@ -277,6 +338,7 @@ class World:
         self._results_lists: dict[tuple[date, str], Link] = {}
         self._result_cnames: dict[tuple[date, str], dict[int, str]] = {}
         self._odds: dict[tuple[date, str, int, str], Link] = {}
+        self._cards: dict[tuple[date, str, int], Link] = {}
         self._meetings: dict[tuple[date, str], Meeting] = {}
         card_menu: dict[date, list[tuple[str, str]]] = {}
         odds_menu: dict[date, list[tuple[str, str]]] = {}
@@ -323,13 +385,14 @@ class World:
                 self._odds[(day, m.venue, n, kind)] = link
                 self.pages[link] = self.odds_page(race, kind, day, m.name)
             # The race list offers more pools than the four (tier 2, #130): their pages exist
-            # only for the World's `tier2` pools; any other is the error page (never served).
+            # only for the World's `tier2` pools and bracket quinella (tier 1 since #358); any
+            # other is the error page (never served).
             extra = {}
             for pool, (label, digit) in TIER2.items():
                 link = (ODDS_PATH, _cname(f"pw15{digit}ou10{mid}{n:02d}{ymd}Z"))
                 extra[label] = link[1]
                 self._odds[(day, m.venue, n, pool)] = link
-                if pool in self.tier2:
+                if pool in self.tier2 or pool in TIER1_EXOTIC:
                     self.pages[link] = pages.legs(
                         day,
                         m.name,
@@ -345,7 +408,13 @@ class World:
                 **extra,
             }
         times = {n: make_race(day, m.venue, n).post_text for n in range(1, m.races + 1)}
-        self.pages[card] = pages.card_race_list(day, m.name, times)
+        cards = {}
+        for n in range(1, m.races + 1):  # each race's card page (#426), its own checksum
+            link = (CARD_PATH, _cname(f"pw01dde10{mid}{n:02d}{ymd}"))
+            self._cards[(day, m.venue, n)] = link
+            cards[n] = link[1]
+            self.pages[link] = pages.card(make_card(make_race(day, m.venue, n), m.name))
+        self.pages[card] = pages.card_race_list(day, m.name, times, cards)
         self.pages[odds] = pages.odds_race_list(day, m.name, buttons, times)
         return card, odds
 
@@ -391,6 +460,21 @@ class World:
 
     def results_list(self, day: date, venue: str) -> Link:
         return self._results_lists[(day, venue)]
+
+    def card_link(self, day: date, venue: str, number: int) -> Link:
+        """Where race `number`'s card page (出馬表, #426) is served."""
+        return self._cards[(day, venue, number)]
+
+    def card_spec(
+        self, day: date, venue: str, number: int, scratched: Mapping[int, str] | None = None
+    ) -> pages.Card:
+        return make_card(self.race(day, venue, number), self.meeting(day, venue).name, scratched)
+
+    def card_page(
+        self, day: date, venue: str, number: int, scratched: Mapping[int, str] | None = None
+    ) -> bytes:
+        """Race `number`'s card page, with `scratched` runners (取消 / 除外) when given."""
+        return pages.card(self.card_spec(day, venue, number, scratched))
 
     def odds_link(self, day: date, venue: str, number: int, kind: str) -> Link:
         return self._odds[(day, venue, number, kind)]
@@ -506,6 +590,51 @@ class JradbSite:
 
     def links(self) -> list[Link]:
         return [s.link for s in self.seen]
+
+
+@dataclass
+class ClockedSite(JradbSite):
+    """The double as of a fake clock (#358). `clock()` is read at each request and kept in `at`.
+    Before `opens_at` (or always, when it is None) the オッズ menu is `menu_before` when given: the
+    race date's meetings not listed yet, the day-before sales not open. From `block_from` on
+    (until `block_until`, when given: #387, a block that lifts), every request is answered
+    `status` with an empty body."""
+
+    clock: Callable[[], datetime] | None = None
+    opens_at: datetime | None = None
+    menu_before: bytes | None = None
+    block_from: datetime | None = None
+    status: int = 403
+    at: list[datetime] = field(default_factory=list)
+    block_until: datetime | None = None
+
+    def __post_init__(self) -> None:
+        self._menu_open = self.pages.get(ODDS_MENU)
+
+    def refused(self, t: datetime) -> bool:
+        """Whether a request at `t` is refused."""
+        if self.block_from is None or t < self.block_from:
+            return False
+        return self.block_until is None or t < self.block_until
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert self.clock is not None, "a ClockedSite needs its clock"
+        t = self.clock()
+        self.at.append(t)
+        if self.refused(t):
+            url = request.url
+            self.seen.append(Seen(request.method, url.host, url.path, None, None, False))
+            return httpx.Response(self.status, content=b"", headers={"Content-Type": "text/html"})
+        is_open = self.opens_at is not None and t >= self.opens_at
+        if self.menu_before is not None and not is_open:
+            self.pages[ODDS_MENU] = self.menu_before
+        elif self._menu_open is not None:
+            self.pages[ODDS_MENU] = self._menu_open
+        return super().handler(request)
+
+    def times_of(self, link: Link) -> list[datetime]:
+        """The fake time of every request for `link`, in order."""
+        return [t for s, t in zip(self.seen, self.at, strict=True) if s.link == link]
 
 
 class RecordingFetcher(Fetcher):

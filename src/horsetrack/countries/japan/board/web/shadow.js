@@ -1,12 +1,40 @@
 /* The shadow page (#122): the live board (board.js, #42) plus each row's shadow value, the bucket
  * the value was read at, and the avoid flags (#117, candidate rules of #82, none adopted).
  *
- * renderShadow draws board.js's renderBoard with four extra cells per row: the move since T-2, the
- * value (WIN: mean with its 5-95% band; other pools: the value at the low and the high odds), the
- * bucket label and the flag chips. Rows come from the plain feed only and keep its order; the
- * shadow feed (#121) is joined on (race_id, pool, combination) and never sorts, highlights or
- * colours a row (a selection rule is the owner's, D19). Values are gross return per 1 yen at the
- * final price: information only, nothing here is a bet.
+ * renderShadow draws board.js's renderBoard with extra cells per row: the odds ladder (#499: T-20,
+ * T-10, T-5, T-2 and the final from the shadow entry's `ladder`, observed odds as figures coloured
+ * by their move since T-20 and, when the point has one (#627), the projection made one rung earlier
+ * muted beside them as '(≈x.x)', the nowcast's projection of a checkpoint still ahead as '≈x.x'; without
+ * a ladder, or when the shadow race's post time is not /feed's (the schedule authority), the plain
+ * row's t20/t10/t5/t2_odds and '-' ahead), the value (WIN: mean with its 5-95%
+ * band; other pools: the value at the low and the high odds), the bucket label and the flag chips.
+ * One race per page, one section per bet type whatever the plain feed holds (#506, SECTIONS):
+ * Win, Place, Quinella, Wide, Exacta, Trio, Trifecta, Bracket quinella. Their rows come from the
+ * plain feed in board.js's order, favourite first by the crowd's current odds (#498, the owner's
+ * display choice), except Exacta, Trio and Trifecta: the shadow race's 15 most likely
+ * combinations by `p_model`, most likely first, each joined to the plain row of its odds ('-'
+ * without one), leaving out first every combination /feed shows scratched (a runner SCR on its
+ * WIN or PLACE row, or the combination's own row SCR). Every row has a Model p cell, the shadow
+ * race's `p_model` as a percent. In a DEBUT or MAIDEN race whose shadow race has a `member`
+ * (#717, display only), the Win section adds a Horse model % column beside Model p: the shadow
+ * race's `p_member` as a percent ('-' without one), a mark (data-member-mark, its title the k) on
+ * the rows of `member.marked` (p_member / q at least the leaderboard's k, an exception to the
+ * rule below), and a note in the section head; with a `member.status` ("no JRDB data") the
+ * note says so and the column shows no figure and no mark. The pools
+ * without a price forecast (NO_FORECAST: no nowcast, #400) show value = Model p x the odds now
+ * and say so; the tier-2 sections show their capture's age. The shadow feed (#121) is joined on
+ * (race_id, pool, combination) and never highlights or colours a row by value or probability.
+ * Besides the member mark, the one highlight is the owner's own selection rule (D19, #714): the
+ * race's top three best bets of /best-bets (the leaderboard's shrunk return per ¥100 at the
+ * current checkpoint's predicted final board) carry a rank badge, strong at ¥100 or more and
+ * muted below, and the page states the rule beside them (BEST_RULE). renderBestBets draws the selected venue's best-bets tab: its
+ * next race's best bets with their figures, the ticket's odds from /feed and its Model % from
+ * /shadow-feed (shown, never selecting), the rule in plain English, the duplicate rows and the
+ * rows no matcher reads. The race follows the URL hash as on the board page.
+ * Values are gross return per 1 yen at the final price: information only, nothing here is a bet.
+ * On a WIN5 day (#135) a line above the board, the element with data-win5, shows the shadow feed's
+ * `win5`: the whole WIN5 pool's gross return per 1 yen with the carryover (two decimals), the
+ * carryover and the tickets sold so far. No such element when `win5` is null.
  * Feed text is untrusted: every feed string goes through esc() before it reaches the markup.
  */
 (function () {
@@ -19,6 +47,15 @@
   var POLL_MS = 5000;
   var DASH = "-";
   var has = Object.prototype.hasOwnProperty;
+  var SECTIONS = ["WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
+    "BRACKET_QUINELLA"];
+  var TOP = 15;  // rows of a ranked section
+  var RANKED = { FORECAST: true, TRIO: true, TIERCE: true };
+  var NO_FORECAST = { QUINELLA: true, BRACKET_QUINELLA: true, FORECAST: true, TRIO: true,
+    TIERCE: true };
+  var LATEST_ONLY = { BRACKET_QUINELLA: true, FORECAST: true, TRIO: true, TIERCE: true };
+  var NO_FORECAST_NOTE = '<span class="muted small">no price forecast: value is Model p × the ' +
+    "odds now</span>";
 
   function own(obj, key) {
     return obj && typeof obj === "object" && has.call(obj, key) ? obj[key] : null;
@@ -43,6 +80,67 @@
     var r = [own(entry, "value_at_low"), own(entry, "value_at_high")];
     if (allNull(r)) return DASH;
     return figure(r[0]) + "–" + figure(r[1]);
+  }
+
+  /* A pool without a price forecast: Model p x the plain row's odds now, two decimals; '-'
+   * without both (a scratched row has no odds). */
+  function productText(p, line) {
+    var odds = line.status === "SCR" ? null : num(line.odds);
+    return p === null || odds === null ? DASH : (p * odds).toFixed(2);
+  }
+
+  /* 0.1234 -> '12.3%'; '-' for none. */
+  function percentText(p) {
+    return p === null ? DASH : (p * 100).toFixed(1) + "%";
+  }
+
+  /* The shadow race's p_model of one pool, {combination: probability}, or null. */
+  function pModelOf(race, code) {
+    var p = own(own(race, "p_model"), code);
+    return p && typeof p === "object" ? p : null;
+  }
+
+  /* The runners the plain feed marks scratched, {horse number text: true}: a current SCR row on
+   * WIN or on PLACE, either is enough. */
+  function scratchedRunners(pools) {
+    var out = Object.create(null);
+    ["WIN", "PLACE"].forEach(function (code) {
+      var body = own(pools, code);
+      (body && Array.isArray(body.rows) ? body.rows : []).forEach(function (l) {
+        if (l && typeof l === "object" && l.status === "SCR") out[String(l.combination)] = true;
+      });
+    });
+    return out;
+  }
+
+  /* A ranked section's rows: the TOP combinations of `p` by probability, most likely first (ties
+   * in the feed's order), each the plain row of the same combination or a row without odds. The
+   * two feeds are polled apart, so `p` can predate a scratch /feed already shows: a combination
+   * with a runner in `scratched`, or whose own plain row is SCR, is left out before the TOP. */
+  function topRows(p, body, scratched) {
+    if (!p) return [];
+    var lines = Object.create(null);
+    (body && Array.isArray(body.rows) ? body.rows : []).forEach(function (l) {
+      if (l && typeof l === "object") lines[String(l.combination)] = l;
+    });
+    var probs = Object.create(null);
+    var keys = Object.keys(p).filter(function (c) {
+      probs[c] = num(p[c]);
+      if (probs[c] === null || (c in lines && lines[c].status === "SCR")) return false;
+      return !c.split(",").some(function (h) { return scratched[h] === true; });
+    });
+    keys.sort(function (a, b) { return probs[b] - probs[a]; });
+    return keys.slice(0, TOP).map(function (c) {
+      return c in lines ? lines[c] : { combination: c, odds: null, odds_hi: null, status: null };
+    });
+  }
+
+  /* The age of a tier-2 pool's capture at nowMs, in whole minutes. */
+  function captureAgeNote(body, nowMs) {
+    var at = board.instantMs(own(body, "capture_utc"));
+    var said = at === null ? "not captured yet"
+      : "captured " + Math.max(0, Math.floor((nowMs - at) / 60000)) + " min ago";
+    return '<span class="muted small mono" data-capture-age>' + esc(said) + "</span>";
   }
 
   function flagLabel(code) { return String(code).replace(/_/g, " "); }
@@ -70,33 +168,462 @@
     return tau === null ? DASH : "@T-" + tau;
   }
 
-  var HEAD = '<th scope="col" class="num">Since T-2</th>' +
-    '<th scope="col" class="num">Value</th><th scope="col">Read at</th>' +
-    '<th scope="col">Flags</th>';
+  /* 1234567 -> '¥1,234,567'; '-' for a null figure. */
+  function yen(value) {
+    var n = num(value);
+    if (n === null) return DASH;
+    return "¥" + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
 
-  /* The HTML of the shadow page for one venue: the board plus value, bucket and flag cells. */
+  /* The WIN5 line of the shadow feed, or '' when the feed has none. */
+  function win5Line(shadowFeed) {
+    var w = own(shadowFeed, "win5");
+    if (!w || typeof w !== "object") return "";
+    return '<p class="win5 small" data-win5>WIN5 pool, gross return per ¥1 with the carryover: ' +
+      '<b class="mono">' + esc(figure(own(w, "pool_ev"))) + "</b> · carryover " +
+      '<span class="mono">' + esc(yen(own(w, "carryover"))) + "</span> · sold so far " +
+      '<span class="mono">' + esc(yen(own(w, "investment"))) + "</span></p>";
+  }
+
+  /* The odds ladder (#499): [column, shadow ladder key, plain-feed reference, header]. */
+  var LADDER = [
+    ["ladder-t20", "20", "t20_odds", "T-20"],
+    ["ladder-t10", "10", "t10_odds", "T-10"],
+    ["ladder-t5", "5", "t5_odds", "T-5"],
+    ["ladder-t2", "2", "t2_odds", "T-2"],
+    ["ladder-final", "0", null, "Final"],
+  ];
+
+  /* The five checkpoints of a row, each {odds, observed} or null. /feed is the schedule
+   * authority: the shadow entry's ladder is used only when the shadow race has /feed's post time
+   * (`sameSchedule`); otherwise its timed checkpoints and a projected Final are for another
+   * schedule and are ignored, but an observed Final is the price that paid and always stays.
+   * With a ladder of the same schedule an observed ladder point stays, else the plain row's
+   * reference replaces a projected or null point (the feeds refresh apart). Without one, the
+   * plain row's references as observed and null ahead (the final unless observed). */
+  function ladderOf(entry, line, sameSchedule) {
+    var ladder = own(entry, "ladder");
+    var hasLadder = ladder && typeof ladder === "object";
+    return LADDER.map(function (c) {
+      var point = hasLadder ? own(ladder, c[1]) : null;
+      if (!point || typeof point !== "object" || num(own(point, "odds")) === null) point = null;
+      else {
+        var earlier = own(point, "projected");
+        point = { odds: num(point.odds), observed: point.observed === true };
+        if (point.observed && num(earlier) !== null) point.projected = num(earlier);
+      }
+      if (point !== null && !sameSchedule && !(c[1] === "0" && point.observed)) point = null;
+      /* the T-2 projection of an observed Final belongs to the shadow race's own schedule */
+      if (point !== null && !sameSchedule) delete point.projected;
+      if (point !== null && point.observed) return point;
+      var ref = c[2] === null ? null : num(own(line, c[2]));
+      return ref !== null ? { odds: ref, observed: true } : point;
+    });
+  }
+
+  /* Observed odds with one decimal, coloured up / down against an observed T-20, and when the
+   * point has the projection made one rung earlier (#627) a muted '(≈x.x)' after it in the same
+   * cell; projected ones as '≈' and the odds, muted; '-' for none. */
+  function ladderCells(entry, line, sameSchedule) {
+    var points = ladderOf(entry, line, sameSchedule);
+    var t20 = points[0] && points[0].observed ? points[0].odds : null;
+    return points.map(function (p, i) {
+      var cls = "num lad", shown = esc(DASH);
+      if (p !== null && p.observed) {
+        shown = esc(p.odds.toFixed(1));
+        if (i > 0 && t20 !== null && p.odds !== t20) {
+          cls += " mv " + (p.odds > t20 ? "up" : "down");
+        }
+        if (p.projected !== undefined) {
+          shown += ' <span class="projected">(≈' + esc(p.projected.toFixed(1)) + ")</span>";
+        }
+      } else if (p !== null) {
+        shown = esc("≈" + p.odds.toFixed(1));
+        cls += " projected";
+      }
+      return '<td data-col="' + LADDER[i][0] + '" class="' + cls + '">' + shown + "</td>";
+    }).join("");
+  }
+
+  var HEAD_P = LADDER.map(function (c) { return '<th scope="col" class="num">' + c[3] + "</th>"; })
+    .join("") + '<th scope="col" class="num">Model p</th>';
+  var HEAD_MEMBER = '<th scope="col" class="num">Horse model %</th>';
+  var HEAD_REST = '<th scope="col" class="num">Value</th>' +
+    '<th scope="col">Read at</th><th scope="col">Flags</th>';
+
+  /* The shadow race's horse member (#717), {segment, k, status, marked}, or null. */
+  function memberOf(race) {
+    var m = own(race, "member");
+    return m && typeof m === "object" ? m : null;
+  }
+
+  /* Whether a section shows the Horse model % column: the Win section of a member race. */
+  function memberShown(race, code) {
+    return code === "WIN" && memberOf(race) !== null;
+  }
+
+  /* The horse-model cell: p_member as a percent ('-' without one), and the p/q mark of a horse
+   * in `marked` (an empty element drawn by CSS, its title naming the k). */
+  function memberCell(race, line) {
+    var m = memberOf(race), horse = String(line.combination);
+    var figures = m.status === null || m.status === undefined;
+    var p = figures ? num(own(own(race, "p_member"), horse)) : null;
+    var marked = figures && Array.isArray(m.marked) && m.marked.map(String).indexOf(horse) >= 0;
+    var k = num(m.k);
+    var mark = marked ? '<span class="member-mark" data-member-mark title="' +
+      esc("p/q ≥ " + (k === null ? "k" : k.toFixed(2))) + '"></span>' : "";
+    return '<td data-col="horse-model" class="num">' + mark + esc(percentText(p)) + "</td>";
+  }
+
+  /* The Win section's note on the member: its status ("no JRDB data") when it has no figures,
+   * else what the column is and the k of the mark. */
+  function memberNote(race) {
+    var m = memberOf(race);
+    if (m === null) return "";
+    if (m.status !== null && m.status !== undefined) {
+      return '<span class="muted small" data-member-status>' + esc(String(m.status)) + "</span>";
+    }
+    var k = num(m.k);
+    return '<span class="muted small">Horse model %: ' + esc(String(m.segment)) +
+      " member" + (k === null ? "" : ", ▲ at p/q ≥ " + esc(k.toFixed(2))) + "</span>";
+  }
+
+  /* race_id -> whether the shadow race has the plain feed's post time (the same instant, or a
+   * null post time on both feeds: the same unknown schedule). */
+  function sameSchedules(feed, races) {
+    var same = {};
+    var venues = feed && Array.isArray(feed.venues) ? feed.venues : [];
+    venues.forEach(function (v) {
+      (v && Array.isArray(v.races) ? v.races : []).forEach(function (r) {
+        var id = r ? String(r.race_id) : null;
+        if (id === null || !has.call(races, id)) return;
+        if (r.post_utc == null && races[id].post_utc == null) {
+          same[id] = true;
+          return;
+        }
+        var plainMs = board.instantMs(r.post_utc);
+        same[id] = plainMs !== null && plainMs === board.instantMs(races[id].post_utc);
+      });
+    });
+    return same;
+  }
+
+  /* ------------------------------------------------------------ best bets (#714) */
+
+  var BADGES = 3;  // the race's top three best bets carry a badge
+  var BEST_SHOWN = 15;  // owner 2026-11-29: the best-bets page lists each venue's top 15
+  var BEST_RULE = "Badges 1–3 mark this race's top three best bets, the owner's selection rule " +
+    "(D19): the leaderboard's rows at the current checkpoint (T-10, T-5, T-2) read on the " +
+    "nowcast's predicted final board, with at least 100 bets and 20 meetings, ranked by shrunk " +
+    "return per ¥100. Provisional before T-2, frozen at T-2. Bright: a shrunk return of ¥100 or " +
+    "more; muted: below ¥100. Model p plays no part.";
+  var BADGE_CLASS = { strong: "best-rank best-strong", muted: "best-rank best-muted" };
+
+  function bestBetsOf(best) {
+    var bets = own(best, "best_bets");
+    return Array.isArray(bets) ? bets.filter(function (b) { return b && typeof b === "object"; })
+      : [];
+  }
+
+  function bestRaceId(best) {
+    var race = own(best, "race");
+    var id = own(race, "race_id");
+    return id === null || id === undefined ? null : String(id);
+  }
+
+  function tone(bet) {
+    var shrunk = num(own(bet, "shrunk_per_100"));
+    return shrunk !== null && shrunk >= 100 ? "strong" : "muted";
+  }
+
+  /* "pool|combination" -> bet, of the first BADGES bets of `best` when it is of race `raceId`. */
+  function badgedBets(best, raceId) {
+    var out = Object.create(null);
+    if (bestRaceId(best) === null || bestRaceId(best) !== String(raceId)) return out;
+    bestBetsOf(best).slice(0, BADGES).forEach(function (b) {
+      out[String(b.pool) + "|" + String(b.combination)] = b;
+    });
+    return out;
+  }
+
+  function badge(bet) {
+    var rank = num(own(bet, "rank"));
+    var t = tone(bet);
+    return '<span class="' + BADGE_CLASS[t] + '" data-best-rank="' + esc(rank) +
+      '" data-highlight="' + t + '" title="Best bet ' + esc(rank) + '">' + esc(rank) + "</span>";
+  }
+
+  /* One decimal, '-' for none. */
+  function one(value) {
+    var n = num(value);
+    return n === null ? DASH : n.toFixed(1);
+  }
+
+  /* The plain feed's row of (race, pool, combination), or null. */
+  function plainLine(feed, raceId, code, combination) {
+    var found = null;
+    ((feed && Array.isArray(feed.venues)) ? feed.venues : []).forEach(function (v) {
+      (v && Array.isArray(v.races) ? v.races : []).forEach(function (r) {
+        if (found || !r || String(r.race_id) !== raceId) return;
+        var body = own(r.pools, code);
+        (body && Array.isArray(body.rows) ? body.rows : []).forEach(function (l) {
+          if (!found && l && String(l.combination) === combination) found = l;
+        });
+      });
+    });
+    return found;
+  }
+
+  /* The current odds of a plain row with one decimal ('low–high' for a range), '-' without. */
+  function currentOdds(line) {
+    var odds = line && line.status !== "SCR" ? num(line.odds) : null;
+    if (odds === null) return DASH;
+    var hi = num(own(line, "odds_hi"));
+    return odds.toFixed(1) + (hi === null ? "" : "–" + hi.toFixed(1));
+  }
+
+  var POOL_NAMES = { WIN: "Win", PLACE: "Place", QUINELLA: "Quinella", QUINELLA_PLACE: "Wide",
+    FORECAST: "Exacta", TRIO: "Trio", TIERCE: "Trifecta", BRACKET_QUINELLA: "Bracket quinella" };
+
+  /* The ticket: the pool and each horse number with its name when the card gave one. */
+  function ticketText(bet) {
+    var code = String(own(bet, "pool"));
+    var horses = own(bet, "horses");
+    var said = Array.isArray(horses) && horses.length ? horses.map(function (h) {
+      var name = own(h, "name");
+      return String(own(h, "no")) + (typeof name === "string" && name ? " " + name : "");
+    }).join(" – ") : String(own(bet, "combination")).split(",").join("-");
+    return (has.call(POOL_NAMES, code) ? POOL_NAMES[code] : code) + " " + said;
+  }
+
+  function item(label, col, shown, cls) {
+    return '<div class="best-item"><dt>' + label + '</dt><dd data-col="' + col + '" class="' +
+      (cls || "num") + '">' + esc(shown) + "</dd></div>";
+  }
+
+  function betHtml(bet, feed, raceId, race) {
+    var code = String(own(bet, "pool")), combination = String(own(bet, "combination"));
+    var p = num(own(pModelOf(race, code), combination));
+    var dups = own(bet, "duplicates");
+    dups = Array.isArray(dups) ? dups.filter(function (d) { return d && typeof d === "object"; })
+      : [];
+    var t = tone(bet);
+    var out = '<li class="best-bet" data-best-bet="' + esc(own(bet, "rank")) +
+      '" data-best-pool="' + esc(code) + '" data-best-combination="' + esc(combination) + '">' +
+      '<div class="best-head"><span class="' + BADGE_CLASS[t] + '" data-highlight="' + t + '">' +
+      esc(own(bet, "rank")) + '</span><b class="mono" data-col="ticket">' + esc(ticketText(bet)) +
+      "</b></div><dl class=\"best-figures\">" +
+      item("Shrunk / ¥100", "shrunk", one(own(bet, "shrunk_per_100"))) +
+      item("Raw / ¥100", "raw", one(own(bet, "return_per_100"))) +
+      item("CI", "ci", one(own(bet, "ci_lo")) + " to " + one(own(bet, "ci_hi"))) +
+      item("Bets", "bets", own(bet, "n") === null ? DASH : String(own(bet, "n"))) +
+      item("Meetings", "meetings",
+        own(bet, "n_meetings") === null ? DASH : String(own(bet, "n_meetings"))) +
+      item("Variants", "variants", String(own(bet, "variants_searched"))) +
+      item("Odds now", "odds", currentOdds(plainLine(feed, raceId, code, combination))) +
+      item("Model p", "p-model", percentText(p)) +
+      "</dl>" + '<p class="small" data-col="rule">' + esc(own(bet, "description")) + "</p>";
+    if (dups.length) {
+      out += '<p class="small muted">Also bought by:</p><ul class="best-dups small mono">' +
+        dups.map(function (d) {
+          return '<li data-duplicate="' + esc(own(d, "option_id")) + '">' +
+            esc(own(d, "option_id")) + " · " + esc(one(own(d, "shrunk_per_100"))) + "</li>";
+        }).join("") + "</ul>";
+    }
+    return out + "</li>";
+  }
+
+  /* Owner 2026-11-29: a spread or box is one bet placed together. The payload lists each ticket
+   * once under its best row, the other rows buying it as duplicates; regroup it per row (rule),
+   * every ticket the rule buys on this board, one group per distinct ticket set (its best row),
+   * ranked by that row's shrunk return. */
+  function betGroups(best) {
+    var byRow = {}, order = [];
+    bestBetsOf(best).forEach(function (e) {
+      var dups = own(e, "duplicates");
+      var rows = [e].concat(Array.isArray(dups) ? dups.filter(function (d) {
+        return d && typeof d === "object";
+      }) : []);
+      var ticket = { pool: own(e, "pool"), combination: own(e, "combination"),
+        horses: own(e, "horses") };
+      rows.forEach(function (r) {
+        var id = String(own(r, "option_id"));
+        if (!has.call(byRow, id)) { byRow[id] = { row: r, tickets: [] }; order.push(id); }
+        byRow[id].tickets.push(ticket);
+      });
+    });
+    var shrunk = function (g) { var n = num(own(g.row, "shrunk_per_100")); return n === null ? -1e9 : n; };
+    var groups = order.map(function (id) { return byRow[id]; });
+    groups.sort(function (a, b) {
+      return shrunk(b) - shrunk(a) || String(own(a.row, "option_id")).localeCompare(String(own(b.row, "option_id")));
+    });
+    var seen = {}, out = [];
+    groups.forEach(function (g) {
+      var key = g.tickets.map(function (t) { return t.pool + ":" + t.combination; }).sort().join("|");
+      if (has.call(seen, key)) { seen[key].also.push(g.row); return; }
+      g.also = []; seen[key] = g; out.push(g);
+    });
+    return out;
+  }
+
+  function groupHtml(g, rank, feed, raceId, race) {
+    var r = g.row, t = num(own(r, "shrunk_per_100")) !== null && num(own(r, "shrunk_per_100")) >= 100 ? "strong" : "muted";
+    var pools = {};
+    g.tickets.forEach(function (k) { pools[String(k.pool)] = true; });
+    var poolText = Object.keys(pools).map(function (c) { return has.call(POOL_NAMES, c) ? POOL_NAMES[c] : c; }).join(" + ");
+    var n = g.tickets.length;
+    var out = '<li class="best-bet" data-best-group="' + esc(own(r, "option_id")) + '">' +
+      '<div class="best-head"><span class="' + BADGE_CLASS[t] + '" data-highlight="' + t + '">' +
+      esc(rank) + '</span><b data-col="bet">' + esc(poolText) + " · " + n + " ticket" + (n === 1 ? "" : "s") +
+      " · ¥" + (n * 100).toLocaleString("en") + " at ¥100 each</b></div>" +
+      '<p class="small" data-col="rule">' + esc(own(r, "description")) + "</p>" +
+      '<table class="small mono best-tickets"><thead><tr><th>Ticket</th><th class="num">Odds now</th><th class="num">Model p</th></tr></thead><tbody>' +
+      g.tickets.map(function (k) {
+        var code = String(k.pool), combination = String(k.combination);
+        var p = num(own(pModelOf(race, code), combination));
+        return '<tr data-best-pool="' + esc(code) + '" data-best-combination="' + esc(combination) + '"><td>' +
+          esc(ticketText(k)) + '</td><td class="num">' + esc(currentOdds(plainLine(feed, raceId, code, combination))) +
+          '</td><td class="num">' + esc(percentText(p)) + "</td></tr>";
+      }).join("") + "</tbody></table>" +
+      '<dl class="best-figures">' +
+      item("Shrunk / ¥100", "shrunk", one(own(r, "shrunk_per_100"))) +
+      item("Raw / ¥100", "raw", one(own(r, "return_per_100"))) +
+      item("CI", "ci", one(own(r, "ci_lo")) + " to " + one(own(r, "ci_hi"))) +
+      item("Bets", "bets", own(r, "n") === null ? DASH : String(own(r, "n"))) +
+      item("Meetings", "meetings", own(r, "n_meetings") === null ? DASH : String(own(r, "n_meetings"))) +
+      item("Variants", "variants", String(own(r, "variants_searched"))) + "</dl>";
+    if (g.also.length) {
+      out += '<p class="small muted">Same tickets, lower-ranked rows: ' + g.also.map(function (a) {
+        return esc(own(a, "option_id")) + " · " + esc(one(own(a, "shrunk_per_100")));
+      }).join("; ") + "</p>";
+    }
+    return out + "</li>";
+  }
+
+  /* The best-bets tab of one venue: `best` is one /best-bets?venue= payload. */
+  function renderBestBets(best, feed, shadowFeed, opts) {
+    opts = opts || {};
+    var venue = String(own(best, "venue") || "");
+    var raceId = bestRaceId(best);
+    var out = '<section class="best" data-best-venue="' + esc(venue) + '"><div class="pool-head">' +
+      "<h2>Best bets · " + esc(venue) + "</h2></div>";
+    if (raceId === null) {
+      return out + '<p class="muted small">No race left at this venue today.</p></section>';
+    }
+    var race = own(shadowRaces(shadowFeed), raceId);
+    var postMs = board.instantMs(own(own(best, "race"), "post_utc"));
+    var k = num(own(best, "checkpoint_min"));
+    var state = own(best, "frozen") === true ? "frozen at T-2"
+      : "provisional" + (k === null ? "" : " at T-" + k);
+    var no = num(own(own(best, "race"), "race_no"));
+    out += '<div data-best-race="' + esc(raceId) + '"><p class="meta mono">' +
+      "<span>" + esc(no === null ? raceId : no + "R") + "</span>" +
+      (postMs === null ? "" : "<span>Post " + esc(new Date(postMs + 9 * 3600 * 1000)
+        .toISOString().slice(11, 16)) + " JST</span>") +
+      "<span>" + esc(state) + "</span></p>" +
+      '<p class="legend" data-best-rule>' + esc(BEST_RULE) + "</p>";
+    var bets = bestBetsOf(best);
+    var note = own(best, "note");
+    if (!bets.length) {
+      out += '<p class="muted small">No best bet on this board' +
+        (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
+    } else {
+      var groups = betGroups(best);
+      out += '<p class="muted small" data-best-shown>' + (groups.length > BEST_SHOWN ? "Top " +
+        BEST_SHOWN + " of " + groups.length : groups.length) + " bets; each bet is every ticket " +
+        "its rule buys on this board, placed together.</p>";
+      out += '<ol class="best-list">' + groups.slice(0, BEST_SHOWN).map(function (g, i) {
+        return groupHtml(g, i + 1, feed, raceId, race);
+      }).join("") + "</ol>";
+    }
+    out += "</div>";
+    var unmatched = own(best, "unmatched");
+    unmatched = Array.isArray(unmatched) ? unmatched.filter(function (u) {
+      return u && typeof u === "object";
+    }) : [];
+    if (unmatched.length) {
+      out += '<p class="muted small" data-unmatched-count>' + unmatched.length +
+        " leaderboard rows have no matcher on this board.</p>";
+    }
+    return out + "</section>";
+  }
+
+  /* The HTML of the shadow page for one race of one venue: the board's header and one section per
+   * bet type, each row with ladder, Model p, value, bucket and flag cells. /feed is the schedule
+   * authority: its post times set the header, the countdown, the strip and the next-race choice.
+   * opts.bestBets (optional): a /best-bets payload; its top three badge their rows when it is of
+   * the race drawn. */
   function renderShadow(feed, shadowFeed, opts) {
     opts = opts || {};
     var races = shadowRaces(shadowFeed);
+    var same = sameSchedules(feed, races);
+    var badged = false;
+    function shadowRace(raceId) {
+      return has.call(races, String(raceId)) ? races[String(raceId)] : null;
+    }
     var columns = {
-      head: HEAD,
+      head: function (raceId, code) {
+        return HEAD_P + (memberShown(shadowRace(raceId), code) ? HEAD_MEMBER : "") + HEAD_REST;
+      },
       cells: function (raceId, code, line) {
-        var race = has.call(races, String(raceId)) ? races[String(raceId)] : null;
+        var race = shadowRace(raceId);
         var entry = own(own(own(race, "pools"), code), String(line.combination));
-        var mv = board.moveClass(line.move_t2_pct);
-        return '<td data-col="move-t2" class="num mv' + (mv ? " " + mv : "") + '">' +
-          esc(board.formatMove(line.move_t2_pct)) + "</td>" +
-          '<td data-col="value" class="num val">' + esc(valueText(code, entry)) + "</td>" +
+        var p = num(own(pModelOf(race, code), String(line.combination)));
+        var value = NO_FORECAST[code] ? productText(p, line) : valueText(code, entry);
+        var bet = own(badgedBets(opts.bestBets, raceId), code + "|" + String(line.combination));
+        if (bet) badged = true;
+        return ladderCells(entry, line, same[String(raceId)] === true) +
+          '<td data-col="p-model" class="num">' + esc(percentText(p)) + "</td>" +
+          (memberShown(race, code) ? memberCell(race, line) : "") +
+          '<td data-col="value" class="num val">' + esc(value) + "</td>" +
           '<td data-col="bucket" class="mono small">' + esc(race ? bucketText(race) : DASH) +
-          "</td>" + '<td data-col="flags" class="flags">' + flagChips(entry) + "</td>";
+          "</td>" + '<td data-col="flags" class="flags">' + (bet ? badge(bet) + " " : "") +
+          flagChips(entry) + "</td>";
       },
     };
-    return board.renderBoard(feed, { now: opts.now, venue: opts.venue, columns: columns });
+    function sections(race, nowMs) {
+      var scratched = scratchedRunners(race.pools);
+      return SECTIONS.map(function (code) {
+        var body = own(race.pools, code);
+        var section = { code: code, body: body,
+          note: (NO_FORECAST[code] ? NO_FORECAST_NOTE : "") +
+            (LATEST_ONLY[code] ? captureAgeNote(body, nowMs) : "") +
+            (memberShown(shadowRace(race.race_id), code) ? memberNote(shadowRace(race.race_id))
+              : "") };
+        if (RANKED[code]) {
+          section.rows = topRows(pModelOf(shadowRace(race.race_id), code), body, scratched);
+        }
+        return section;
+      });
+    }
+    var drawn = board.renderBoard(feed, { now: opts.now, venue: opts.venue, race: opts.race,
+      columns: columns, sections: sections });
+    var rule = badged ? '<p class="legend best-rule" data-best-rule>' + esc(BEST_RULE) + "</p>"
+      : "";
+    return win5Line(shadowFeed) + rule + drawn;
   }
 
   /* ------------------------------------------------------------ the browser glue */
 
-  var state = { feed: null, feedTag: null, shadow: null, shadowTag: null, venue: null };
+  var state = { feed: null, feedTag: null, shadow: null, shadowTag: null, venue: null,
+    best: null, bestTag: null };
+
+  /* The venue drawn: the hash's or the chosen one, else the plain feed's first; null without a
+   * feed. */
+  function selectedVenue() {
+    if (!state.feed) return null;
+    var venues = Array.isArray(state.feed.venues) ? state.feed.venues : [];
+    var asked = board.selection(state.feed, state.venue).venue;
+    var known = venues.some(function (v) { return v && v.venue === asked; });
+    if (known) return asked;
+    return venues.length && venues[0] ? venues[0].venue : null;
+  }
+
+  /* One GET of the venue's best bets; a 200 replaces them. */
+  function fetchBest(venue) {
+    if (venue === null || venue === undefined) return Promise.resolve(0);
+    return fetchFeed("best-bets?venue=" + encodeURIComponent(venue), "bestTag", "best");
+  }
 
   function setStatus(text, cls) {
     if (typeof document === "undefined") return;
@@ -106,10 +633,46 @@
     el.className = "chip" + (cls ? " " + cls : "");
   }
 
+  /* The race drawn in #shadow, or null. */
+  function drawnRace(root) {
+    var block = root.querySelector ? root.querySelector("[data-race]") : null;
+    return block && block.getAttribute ? block.getAttribute("data-race") : null;
+  }
+
+  /* Each pool's horizontal scroll ({pool code: scrollLeft}); the .pool sections scroll sideways
+   * on a narrow screen and innerHTML replaces them. */
+  function poolScroll(root) {
+    var out = {};
+    var pools = root.querySelectorAll ? root.querySelectorAll("[data-pool]") : [];
+    Array.prototype.forEach.call(pools, function (e) {
+      out[e.getAttribute("data-pool")] = e.scrollLeft;
+    });
+    return out;
+  }
+
   function draw() {
     var root = document.getElementById("shadow");
     if (!root || !state.feed) return;
-    root.innerHTML = renderShadow(state.feed, state.shadow, { now: Date.now(), venue: state.venue });
+    var pick = board.selection(state.feed, state.venue);
+    state.venue = pick.venue;
+    var race = drawnRace(root), scroll = poolScroll(root);
+    var venue = selectedVenue();
+    var best = state.best && own(state.best, "venue") === venue ? state.best : null;
+    root.innerHTML = renderShadow(state.feed, state.shadow,
+      { now: Date.now(), venue: pick.venue, race: pick.race, bestBets: best });
+    var tab = document.getElementById("best");
+    if (tab) {
+      tab.innerHTML = best ? renderBestBets(best, state.feed, state.shadow, { now: Date.now() })
+        : '<p class="muted small">No best bets for this venue yet.</p>';
+    }
+    if (race !== null && drawnRace(root) === race) {  // the same race redrawn: keep each pool
+      var pools = root.querySelectorAll ? root.querySelectorAll("[data-pool]") : [];
+      Array.prototype.forEach.call(pools, function (e) {
+        var code = e.getAttribute("data-pool");
+        if (has.call(scroll, code) && scroll[code]) e.scrollLeft = scroll[code];
+      });
+    }
+    board.followSelected("#shadow");
   }
 
   /* One GET with If-None-Match: resolves to the HTTP status (200 stores the body and its ETag). */
@@ -128,14 +691,23 @@
       .catch(function () { return 0; });
   }
 
-  /* One GET of each feed; a 200 replaces that feed, a 304 or an error keeps the last one. */
+  /* One GET of each feed and of the selected venue's best bets (once a plain feed names the
+   * venue: on the first load right after it); a 200 replaces that feed, a 304 or an error keeps
+   * the last one. */
   function poll() {
+    var venue = selectedVenue();
     return Promise.all([
+      fetchBest(venue),
       fetchFeed("feed", "feedTag", "feed"),
       fetchFeed("shadow-feed", "shadowTag", "shadow"),
     ]).then(function (codes) {
+      if (venue === null && state.feed) return fetchBest(selectedVenue()).then(function () {
+        return codes;
+      });
+      return codes;
+    }).then(function (codes) {
       draw();
-      var plain = codes[0], shadow = codes[1];
+      var plain = codes[1], shadow = codes[2];
       if (plain !== 200 && plain !== 304) {
         setStatus(plain === 503 ? "waiting for the first capture"
           : plain === 0 ? "no connection" : "feed error " + plain, "stale");
@@ -152,23 +724,99 @@
     var tab = target && target.closest ? target.closest("[data-venue]") : null;
     if (!tab) return;
     state.venue = tab.getAttribute("data-venue");
+    board.chooseVenue(state.feed, state.venue, Date.now());
     draw();
-    if (typeof window !== "undefined" && window.scrollTo) window.scrollTo(0, 0);
+    board.toTop();
+    fetchBest(selectedVenue()).then(function (code) { if (code === 200) draw(); });
+  }
+
+  /* A strip link, a step link or back: draw the race the hash names, from its top. */
+  function onHashChange() {
+    draw();
+    board.toTop();
+  }
+
+  /* ------------------------------------------------------------ the best-bets page (/best) */
+
+  var bestPage = { venue: null, all: {} };
+
+  function drawBestPage() {
+    var root = document.getElementById("best-page");
+    if (!root || !state.feed) return;
+    var venues = (Array.isArray(state.feed.venues) ? state.feed.venues : []).map(function (v) {
+      return v && v.venue;
+    }).filter(Boolean);
+    if (!venues.length) {
+      root.innerHTML = '<p class="muted small">No venues yet.</p>';
+      return;
+    }
+    if (venues.indexOf(bestPage.venue) < 0) bestPage.venue = venues[0];
+    var tabs = '<nav class="tabs" aria-label="Venues">' + venues.map(function (v) {
+      var name = typeof board.venueName === "function" ? board.venueName(v) : v;
+      return '<button type="button" class="tab" data-best-pick="' + esc(v) + '" aria-pressed="' +
+        (v === bestPage.venue ? "true" : "false") + '">' + esc(name) + "</button>";
+    }).join("") + "</nav>";
+    var best = bestPage.all[bestPage.venue];
+    root.innerHTML = tabs + (best ? renderBestBets(best, state.feed, state.shadow, { now: Date.now() })
+      : '<p class="muted small">No best bets for this venue yet.</p>');
+  }
+
+  function pollBestPage() {
+    return Promise.all([
+      fetchFeed("feed", "feedTag", "feed"),
+      fetchFeed("shadow-feed", "shadowTag", "shadow"),
+    ]).then(function (codes) {
+      var venues = state.feed && Array.isArray(state.feed.venues) ? state.feed.venues : [];
+      return Promise.all(venues.map(function (v) {
+        var code = v && v.venue;
+        if (!code) return null;
+        return fetch("best-bets?venue=" + encodeURIComponent(code), { cache: "no-store" })
+          .then(function (res) { return res.status === 200 ? res.json() : null; })
+          .then(function (body) { if (body) bestPage.all[code] = body; })
+          .catch(function () { return null; });
+      })).then(function () { return codes; });
+    }).then(function (codes) {
+      drawBestPage();
+      var plain = codes[0];
+      if (plain !== 200 && plain !== 304) {
+        setStatus(plain === 0 ? "no connection" : "feed error " + plain, "stale");
+      } else {
+        setStatus("live", "live");
+      }
+    });
+  }
+
+  function startBestPage() {
+    var root = document.getElementById("best-page");
+    root.addEventListener("click", function (event) {
+      var t = event && event.target && event.target.closest ? event.target.closest("[data-best-pick]") : null;
+      if (!t) return;
+      bestPage.venue = t.getAttribute("data-best-pick");
+      drawBestPage();
+    });
+    (function tick() {
+      pollBestPage().then(function () { setTimeout(tick, POLL_MS); });
+    })();
   }
 
   function start() {
     var root = document.getElementById("shadow");
     if (root) root.addEventListener("click", onClick);
+    window.addEventListener("hashchange", onHashChange);
     (function tick() {
       poll().then(function () { setTimeout(tick, POLL_MS); });
     })();
   }
 
-  var api = { renderShadow: renderShadow, poll: poll };
+  var api = { renderShadow: renderShadow, renderBestBets: renderBestBets, poll: poll };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined" && typeof fetch === "function" &&
       document.getElementById("shadow")) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
     else start();
+  } else if (typeof document !== "undefined" && typeof fetch === "function" &&
+      document.getElementById("best-page")) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startBestPage);
+    else startBestPage();
   }
 })();

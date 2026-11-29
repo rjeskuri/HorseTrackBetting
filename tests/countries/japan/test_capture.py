@@ -15,12 +15,18 @@ Contract pinned here (the coder follows it):
   per distinct odds page its asked pools are on. `now()` is called before the first request and
   its value is the snapshot of every row. A page dated for another meeting raises WrongMeeting;
   a meeting the menu does not list raises NotListed (after the menu, 1 request); a pool outside
-  WIN, PLACE, QUINELLA, QUINELLA_PLACE is a ValueError before any request.
+  WIN, PLACE, QUINELLA, QUINELLA_PLACE (and BRACKET_QUINELLA since #358: test_day_before_cli.py)
+  is a ValueError before any request.
 - Every JRADB request is a FetchTask of source "jra" to https://www.jra.go.jp<path>: POST, form
   body cname=<code>, mutable, page type official_menu, official_racelist, official_odds or
   official_card_racelist. Only the two entry codes are known in advance; every other code is
   read off a fetched page (the double's checksums are not derivable, and get scrambled).
 - race_id is `jra:<YYYY-MM-DD>:<VENUE>:<NN>` (docs/specs/odds-log.md).
+- Ticket #800: 枠連 is tier 1 (#358), its page read by `exotic_pages`. A 枠連 page that cannot be
+  read (an error page, an empty body) costs that page's rows only: the capture goes on, every other
+  page of the race and of the meeting is fetched and read, and the failure is logged as a warning
+  by the capture module naming the page or the race. The other races' 枠連 pages are served in the
+  site's layout (`jradb_pages.bracket_quinella`).
 
 Pages are synthetic (jradb_pages.py) and served by jradb_double.py through the real Fetcher.
 Expected values come from the double's invented boards, never from the code under test.
@@ -28,6 +34,7 @@ Expected values come from the double's invented boards, never from the code unde
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -47,6 +54,7 @@ from horsetrack.countries.japan.jra.capture import (
 
 # isort: split
 import jradb_double as dbl
+import jradb_pages as pages
 from jradb_double import CARD_MENU, HOST, KIND_POOLS, KINDS, ODDS_MENU, POOL_KIND, Meeting, World
 
 UTC = timezone.utc
@@ -297,6 +305,71 @@ def test_menu_codes_are_followed_not_computed():
     assert not original & {s.cname for s in site.seen}, "an unscrambled code was requested"
     assert dbl.price_rows(cap.rows) == world.expected_rows(SAT, "TOK", ALL_POOLS)
     assert times == world.expected_post_times(SUN, "TOK")
+
+
+# ---------------------------------------------------------------- a failed 枠連 page (#800)
+
+BRACKET = "BRACKET_QUINELLA"
+CAPTURE_LOG = "horsetrack.countries.japan.jra.capture"
+
+
+def site_bracket_board(race: int) -> dict[tuple[int, int], float]:
+    """An invented 枠連 board of a 12-runner race: brackets 1-4 one runner (their own pair blank),
+    5-8 two; a distinct price per pair and race."""
+    pairs = [(a, b) for a in range(1, 9) for b in range(a, 9) if a < b or a >= 5]
+    return {(a, b): round(3.1 + 9.7 * a + 2.3 * b + race / 10, 1) for a, b in pairs}
+
+
+@pytest.mark.parametrize(
+    ("broken", "pools"),
+    [
+        pytest.param(pages.no_header_page(), [*ALL_POOLS, BRACKET], id="error-page-read-last"),
+        pytest.param(b"", [BRACKET, *ALL_POOLS], id="empty-body-read-first"),
+    ],
+)
+def test_a_failing_bracket_parse_keeps_the_races_other_tier1_rows(broken, pools, caplog):
+    races, bad = 3, 2
+    world = week(tok_races=races)
+    meeting = world.meeting(SAT, "TOK").name
+    want_brackets = {}
+    for n in range(1, races + 1):
+        link = world.odds_link(SAT, "TOK", n, BRACKET)
+        if n == bad:
+            world.pages[link] = broken
+            continue
+        board = site_bracket_board(n)
+        world.pages[link] = pages.bracket_quinella(SAT, meeting, n, board, state=dbl.LIVE_STATE)
+        rid = f"jra:2026-11-28:TOK:{n:02d}"
+        want_brackets.update({(rid, f"{a},{b}"): price for (a, b), price in board.items()})
+    bad_link = world.odds_link(SAT, "TOK", bad, BRACKET)
+    site, fetcher = serve(world.pages)
+
+    with fetcher, caplog.at_level(logging.WARNING, logger=CAPTURE_LOG):
+        cap = capture_meeting(fetcher, SAT, "TOK", pools, now=Ticks(site))
+
+    # every page of every race was still fetched: the failure stopped nothing after it
+    assert cap.requests == 2 + 4 * races
+    assert bad_link in site.links()
+    # the failing race keeps its Win, Place, Quinella and Wide rows; every other race all of its own
+    tier1 = [r for r in cap.rows if r["pool"] != BRACKET]
+    assert dbl.price_rows(tier1) == world.expected_rows(SAT, "TOK", ALL_POOLS)
+    assert {r["race_id"] for r in tier1} == {f"jra:2026-11-28:TOK:{n:02d}" for n in (1, 2, 3)}
+    # the other races' 枠連 prices are read; the failed page gives no row at all
+    brackets = {
+        (r["race_id"], r["combination"]): r["odds"]
+        for r in cap.rows
+        if r["pool"] == BRACKET and r["combination"] != "__pool__"
+    }
+    assert brackets == want_brackets
+    assert not [r for r in cap.rows if r["pool"] == BRACKET and r["race_id"].endswith(":02")]
+    assert {r["snapshot_utc"] for r in cap.rows} == {cap.snapshot_utc}
+    # and the failure is on record: a warning of the capture module naming the page or the race
+    warned = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name.startswith(CAPTURE_LOG) and r.levelno >= logging.WARNING
+    ]
+    assert any(bad_link[1] in m or "jra:2026-11-28:TOK:02" in m for m in warned), warned
 
 
 # ---------------------------------------------------------------- the 出馬表 side

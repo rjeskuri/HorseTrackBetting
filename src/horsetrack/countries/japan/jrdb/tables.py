@@ -1,9 +1,7 @@
 """The JRDB store tables ``jrdb_pre_race`` and ``jrdb_post_race``: one row per runner matched to our
 JRA store, and ``horsetrack japan jrdb build`` (ticket #57).
 
-Ported from HKTrack's ``sources/jra/jrdb/tables.py`` without its backfill checks; the UKC
-pedigree step is skipped (``UKC_SKIPPED``: #209 owns the UKC horse-master merge into
-``horse_pedigree``), so UKC is never read and ``horse_pedigree.parquet`` is never written.
+Ported from HKTrack's ``sources/jra/jrdb/tables.py`` without its backfill checks.
 
 ``jrdb_pre_race`` merges KYI, CYB, JOA and TYB; ``jrdb_post_race`` merges SED and SKB. A table's
 families are merged on (race_key, horse_no) (outer: a runner in any one family is a row), joined to
@@ -18,13 +16,29 @@ every other parsed column of family F as ``<f>_<column>`` (``kyi_idm``, ``tyb_pa
 A family that was not delivered still has its columns, all null; a ``date``-kind field is a
 date32 column either way. Rows are stored in the table's sort order (race_id, horse_no).
 
+``jrdb_pre_race`` ends with ``tyb_fetched_utc`` (ticket #603), a UTC timestamp: when the TYB
+delivery behind the row was fetched, the ``fetched_utc`` that the downloader (HKTrack's, or
+``jrdb fetch``) wrote for the delivery's archive in ``raw/jrdb/manifest.json`` (``{"files":
+[{"file": "TYB/TYB261128.zip", "fetched_utc": "..."}]}``, ``file`` relative to raw/jrdb; a member
+of a year pack takes its pack's time; a .txt with no entry of its own takes the entry of the .zip
+of the same stem beside it, which ``jrdb fetch`` unpacked it from). It is null when there is no
+manifest, no entry for the archive (nor, for a .txt, its sibling .zip), or the entry's time is
+missing or unparseable, and for a runner TYB does not print; the file's mtime is never a
+fallback. ``jrdb_post_race`` has no such column.
+
 ``run`` reads every archive under ``paths.raw_dir("jrdb") / <FAM>/`` and writes both tables to
 ``paths.processed_dir("jra")`` and ``paths.reports_dir() / "jrdb-build.json"`` (per table the
-``JoinReport`` counts and rates plus ``table_rows``; ``horse_pedigree`` holds the UKC skip
-reason). Each delivery file (``<FAM>yymmdd``: a day file, or a member of a year pack) is read
-once: from a day file before a year pack, and within one kind from the first by name. A family
-whose folder holds only .lzh archives (no reader) stops the build before anything is written; a
-.lzh beside a readable .zip or .txt is skipped.
+``JoinReport`` counts and rates plus ``table_rows``). Each delivery file (``<FAM>yymmdd``: a day
+file, or a member of a year pack) is read once: from a day file before a year pack, and within
+one kind from the first by name. A family whose folder holds only .lzh archives (no reader) stops
+the build before anything is written; a .lzh beside a readable .zip or .txt is skipped.
+
+The UKC horse master (ticket #209) is read the same way from ``raw/jrdb/UKC/``. When it holds
+deliveries, ``pedigree.build_horse_pedigree`` of them is merged over the ``horse_pedigree`` already
+in ``processed/jra`` (the netkeiba one; absent or unreadable counts as none) with
+``pedigree.merge_pedigree`` and written back with ``PEDIGREE_SCHEMA``; the report gets a
+``horse_pedigree`` entry (``pedigree.coverage`` plus ``ukc_rows``, ``netkeiba_rows``, ``path``).
+No UKC delivery (or only .lzh ones): horse_pedigree is left alone and has no report entry.
 """
 
 from __future__ import annotations
@@ -35,7 +49,7 @@ import re
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 import pandas as pd
@@ -46,7 +60,7 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.store import schemas
 from horsetrack.core.store import tables as store_tables
-from horsetrack.countries.japan.jrdb import join, parse
+from horsetrack.countries.japan.jrdb import join, parse, pedigree
 
 PRE_RACE, POST_RACE = "jrdb_pre_race", "jrdb_post_race"
 # family order is merge order: the first family that prints a jrdb_horse_id supplies it
@@ -55,11 +69,9 @@ TABLES: dict[str, tuple[str, ...]] = {
     POST_RACE: ("SED", "SKB"),
 }
 REPORT = "jrdb-build.json"
+MANIFEST = "manifest.json"  # the downloader's log under raw/jrdb
+FETCHED = "tyb_fetched_utc"
 UPCOMING_DIR = "upcoming"  # processed/jra/upcoming/<meeting_id with ':' as '_'>/
-UKC_SKIPPED = (
-    "UKC not read: #209 owns the UKC horse-master merge into horse_pedigree; "
-    "the netkeiba-built horse_pedigree is left as it is"
-)
 _RACE_COLUMNS = ("race_id", "race_date", "venue", "race_no", "kai", "nichi", "source_race_key")
 _RUNNER_COLUMNS = ["race_id", "horse_no", "horse_id"]
 MERGE_KEYS = ["race_key", "horse_no"]
@@ -68,6 +80,11 @@ _READABLE = (".zip", ".txt")
 _DELIVERY = re.compile(r"[A-Z]+[0-9]{6}")  # a day file: KYI261128
 _LETTERS = re.compile(r"[A-Z]*")
 _KIND_TYPES = {"num": pa.float64(), "date": pa.date32(), "text": pa.string(), "code": pa.string()}
+_BIRTH_YEARS = ("sire_birth_year", "dam_birth_year", "dam_sire_birth_year")
+# The written horse_pedigree: HKTrack's (the copied store's) schema, whatever the data holds.
+PEDIGREE_SCHEMA = pa.schema(
+    [(c, pa.int64() if c in _BIRTH_YEARS else pa.string()) for c in pedigree.OUTPUT_COLUMNS]
+)
 
 
 def _family_columns(family: str) -> dict[str, pa.DataType]:
@@ -85,6 +102,8 @@ def table_schema(table: str) -> pa.Schema:
     fields = [(c, store_tables.ARROW_TYPES[kind]) for c, kind in keys.items()]
     for family in TABLES[table]:
         fields += list(_family_columns(family).items())
+    if table == PRE_RACE:
+        fields.append((FETCHED, pa.timestamp("us", tz="UTC")))
     return pa.schema(fields)
 
 
@@ -127,6 +146,8 @@ def build_table(
     kept = kept.sort_values(["race_id", "horse_no"], kind="stable").reset_index(drop=True)
     schema = table_schema(table)
     frame = kept.reindex(columns=schema.names)
+    if FETCHED in frame.columns:  # all null when TYB was not delivered or has no recorded time
+        frame[FETCHED] = pd.to_datetime(frame[FETCHED], utc=True)
     return pa.Table.from_pandas(frame, schema=schema, preserve_index=False), report
 
 
@@ -202,14 +223,54 @@ def collect(families: list[str]) -> Archives:
     return found
 
 
-def parse_deliveries(deliveries: list[Delivery]) -> pd.DataFrame:
-    """The deliveries' records as one frame, in delivery-name order."""
+def fetch_times() -> dict[str, pd.Timestamp]:
+    """Archive (relative to raw/jrdb) -> the UTC instant the downloader's manifest says it was
+    fetched. An absent or unreadable manifest, or an entry with a missing or unparseable time,
+    leaves the archive out."""
+    try:
+        files = json.loads((paths.raw_dir("jrdb") / MANIFEST).read_text(encoding="utf-8"))["files"]
+        entries = [e for e in files if isinstance(e, dict)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    out: dict[str, pd.Timestamp] = {}
+    for entry in entries:
+        try:
+            when = pd.Timestamp(entry["fetched_utc"])
+            name = entry["file"]
+        except (KeyError, ValueError, TypeError):
+            continue
+        if isinstance(name, str) and not pd.isna(when):
+            out[name] = when.tz_localize("UTC") if when.tzinfo is None else when.tz_convert("UTC")
+    return out
+
+
+def _fetched_at(archive: str, fetched: Mapping[str, pd.Timestamp]) -> pd.Timestamp:
+    """``archive``'s instant in ``fetched``; a .txt with none of its own takes the .zip's of the
+    same stem in its folder (``jrdb fetch`` unpacks a zip's members beside it), else NaT."""
+    if archive in fetched:
+        return fetched[archive]
+    path = PurePosixPath(archive)
+    if path.suffix.lower() == ".txt":
+        return fetched.get(str(path.with_suffix(".zip")), pd.NaT)
+    return pd.NaT
+
+
+def parse_deliveries(
+    deliveries: list[Delivery], fetched: Mapping[str, pd.Timestamp] | None = None
+) -> pd.DataFrame:
+    """The deliveries' records as one frame, in delivery-name order. With ``fetched`` (archive ->
+    instant, see ``fetch_times``) each row also carries its archive's ``fetched_utc``
+    (``_fetched_at``: an unpacked .txt takes its sibling .zip's), null for an archive not in it."""
     frames = []
     for d in deliveries:
         try:
-            frames.append(parse.parse_bytes(d.family, d.data))
+            frame = parse.parse_bytes(d.family, d.data)
         except parse.RecordLengthError as exc:
             raise ValueError(f"{d.archive} {d.name}: {exc}") from exc
+        if fetched is not None:
+            when = _fetched_at(d.archive, fetched)
+            frame["fetched_utc"] = pd.Series(when, index=frame.index, dtype="datetime64[us, UTC]")
+        frames.append(frame)
     return pd.concat(frames, ignore_index=True)
 
 
@@ -273,6 +334,36 @@ def _rate(value: float) -> str:
     return "-" if value != value else f"{value:.1%}"
 
 
+def _read_pedigree(path: Path) -> pd.DataFrame | None:
+    """The horse_pedigree already on disk, or None when there is none (or it is unreadable)."""
+    if not path.exists():
+        return None
+    try:
+        return pd.read_parquet(path)
+    except (OSError, ValueError):
+        return None
+
+
+@dataclass
+class PedigreeBuild:
+    table: pa.Table
+    ukc_rows: int
+    path: Path
+
+
+def _build_pedigree() -> PedigreeBuild | None:
+    """UKC deliveries merged over the horse_pedigree on disk, or None without a UKC delivery."""
+    ukc = collect([pedigree.UKC_FAMILY]).deliveries.get(pedigree.UKC_FAMILY)
+    if not ukc:
+        return None
+    table = pedigree.build_horse_pedigree(parse_deliveries(ukc))
+    path = store_tables.table_path(join.SOURCE, pedigree.HORSE_PEDIGREE)
+    merged = pedigree.merge_pedigree(table, _read_pedigree(path))
+    frame = merged.reindex(columns=PEDIGREE_SCHEMA.names)
+    data = pa.Table.from_pandas(frame, schema=PEDIGREE_SCHEMA, preserve_index=False)
+    return PedigreeBuild(data, len(table), path)
+
+
 def run() -> BuildOutcome:
     """Parse every archive, build and write both tables and jrdb-build.json (module docstring)."""
     outcome = BuildOutcome()
@@ -288,7 +379,11 @@ def run() -> BuildOutcome:
             "download the .zip versions"
         )
         return outcome
-    parsed = {fam: parse_deliveries(d) for fam, d in archives.deliveries.items()}
+    fetched = fetch_times()
+    parsed = {
+        fam: parse_deliveries(d, fetched if fam == "TYB" else None)
+        for fam, d in archives.deliveries.items()
+    }
     counts = ", ".join(f"{k} {len(v)}" for k, v in parsed.items()) or "none"
     outcome.lines.append(
         f"jrdb build: {archives.read} archives, "
@@ -302,6 +397,7 @@ def run() -> BuildOutcome:
         )
 
     built = {table: build_table(table, parsed, races, runners) for table in TABLES}
+    ped = _build_pedigree()  # built before anything is written: a failure writes nothing
     summary: dict[str, Any] = {}
     for table, (data, report) in built.items():
         path = store_tables.table_path(join.SOURCE, table)
@@ -313,8 +409,21 @@ def run() -> BuildOutcome:
             f"{_rate(report.horse_unmatched_rate)} ({report.matched_by_horse_no} by number, "
             f"{len(report.mismatches)} id mismatches)"
         )
-    summary["horse_pedigree"] = {"skipped": UKC_SKIPPED}
-    outcome.lines.append(f"  horse_pedigree: skipped ({UKC_SKIPPED})")
+    if ped is not None:
+        _write_atomic(ped.path, lambda tmp: pq.write_table(ped.table, tmp))
+        cov = pedigree.coverage(ped.table.to_pandas())
+        fallback = ped.table.num_rows - ped.ukc_rows
+        summary[pedigree.HORSE_PEDIGREE] = {
+            **cov,
+            "ukc_rows": ped.ukc_rows,
+            "netkeiba_rows": fallback,
+            "path": str(ped.path),
+        }
+        outcome.lines.append(
+            f"  horse_pedigree: {cov['rows']} rows, {cov['distinct_horse_ids']} horses, "
+            f"{_rate(cov['sire_line_code_rate'])} with a sire-line code (UKC {ped.ukc_rows}, "
+            f"netkeiba fallback {fallback}, paternal grandsire {cov['with_paternal_grandsire']})"
+        )
     summary["archives"] = {"read": archives.read, "skipped": archives.skipped}
     detail = paths.reports_dir() / REPORT
     text = json.dumps(summary, indent=1, ensure_ascii=False, default=str) + "\n"
@@ -330,7 +439,8 @@ def _die(message: str) -> NoReturn:
 
 def build_command() -> None:
     """Parse the archives under raw/jrdb into processed/jra/jrdb_{pre,post}_race.parquet, joined to
-    the jra store; row counts and join rates in reports/jrdb-build.json."""
+    the jra store, and the UKC horse master into horse_pedigree.parquet; row counts and join rates
+    in reports/jrdb-build.json."""
     try:
         outcome = run()
     except (ValueError, LookupError, OSError, zipfile.BadZipFile) as exc:

@@ -11,8 +11,9 @@ board's runners and p = win.predict(q, board.context()).
   is kept); value_q05 / value_q95 are the 5% and 95% points of p_i O_i over the draws.
 - PLACE runner i: P = ordering.place_probs(p, places); value_at_low = mean_m P_i low_i and
   value_at_high = mean_m P_i high_i. A Wide pair works the same way with
-  ordering.pair_probs(p, places) at the Wide places. Places come from the jra config; 0 places,
-  or no ordering model, leaves both values None.
+  ordering.pair_probs(p, places) at the Wide places. Places come from the jra config for the
+  runners at the start of sales (`starters`, default the runners priced); 0 places, or no
+  ordering model, leaves both values None.
 - A pool whose nowcast raises KeyError (no fit for its (pool, tau) cell) gets its rows with every
   value None and `reason` set; the other pools keep their values. Without WIN draws there is no
   p, so every pool's rows are null. `reason` is for the caller's logs and is not part of the
@@ -24,20 +25,34 @@ v0 limits:
   range figures, not the dividend given who else places;
 - no parameter uncertainty from refits of the win, ordering or nowcast models (#100 adds it);
 - the Win-Place covariance comes only through the shared shocks.
+
+`model_probabilities` (ticket #506) gives the shadow page's `p_model`, display only: every pool's
+probability per combination from one Win vector and the ordering fit's ordered finishes, exact
+sums over the ordered first three. It sits beside the values and never enters a ShadowValue.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from itertools import permutations
+from typing import Any, Protocol
 
 import numpy as np
 
 from horsetrack.core.config import load_source
 from horsetrack.countries.japan.board.snapshot import PLACE, WIDE, WIN, RaceBoard, RaceContext
+from horsetrack.countries.japan.models.v0.ordering import (
+    OrderingFit,
+    _check_family,
+    _check_p,
+    _order_probs,
+)
 
 QUANTILES = (0.05, 0.95)
+QUINELLA, FORECAST, TRIO, TIERCE = "QUINELLA", "FORECAST", "TRIO", "TIERCE"
+BRACKET_QUINELLA = "BRACKET_QUINELLA"
 
 
 class WinModel(Protocol):
@@ -74,6 +89,9 @@ class ShadowModels:
     ordering: OrderingModel | None
     nowcast: NowcastModel
     ids: dict[str, str]
+    # segment -> models.v0.member.MemberEntry (.fit, .k), #717: the shadow page's horse member,
+    # display only; empty for the market only. Never in `ids`, a value or p_model.
+    member: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -90,6 +108,14 @@ class ShadowValue:
     value_at_low: float | None
     value_at_high: float | None
     reason: str | None = None  # why the row has no value when its pool could not be drawn
+
+
+def point_seed(seed: int, race_id: str, tau: int) -> int:
+    """The draws' seed of one (race, tau): a stable hash of (seed, race_id, tau), the same on every
+    run and machine, so a record's values can be recomputed from its board. Shadow-day and the
+    shadow feed both seed their draws with it (moved here from shadow/day.py by #564)."""
+    digest = hashlib.sha256(f"{int(seed)}|{race_id}|{int(tau)}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
 
 
 def _shocks(runners: list[int], n_draws: int, seed: int) -> dict[int, np.ndarray]:
@@ -131,11 +157,30 @@ def _key(a: int, b: int) -> str:
 
 
 def shadow_values(
-    board: RaceBoard, *, tau_min: int, models: ShadowModels, n_draws: int, seed: int
+    board: RaceBoard,
+    *,
+    tau_min: int,
+    models: ShadowModels,
+    n_draws: int,
+    seed: int,
+    starters: int | None = None,
 ) -> list[ShadowValue]:
-    """One ShadowValue per WIN runner, PLACE runner and Wide pair on `board`."""
+    """One ShadowValue per WIN runner, PLACE runner and Wide pair on `board`.
+
+    `starters` is the runners at the start of sales (default `board.starters`, the runners with a
+    WIN price now). JRA fixes the places Place and Wide pay, and whether Wide is sold, then, so a
+    runner scratched after sales opened leaves them unchanged: 8 drawn and one out is still three
+    places over the seven left. Only those places come from it; the shocks, the Win model's inputs
+    and the rows are those of the runners on the board. It cannot be fewer than the runners
+    priced.
+    """
     if n_draws < 1:
         raise ValueError(f"n_draws must be positive, got {n_draws}")
+    starters = board.starters if starters is None else int(starters)
+    if starters < len(board.win):
+        raise ValueError(
+            f"{starters} starters at the start of sales, but {len(board.win)} runners are priced"
+        )
     runners = sorted(board.win)
     shocks = _shocks(runners, n_draws, seed)
     context = board.context()
@@ -203,7 +248,7 @@ def shadow_values(
 
     position = {h: j for j, h in enumerate(runners)}
     for pool, (keys, figures) in keyed.items():
-        places = pools[pool].places_for(board.starters)
+        places = pools[pool].places_for(starters)
         if models.ordering is None or places == 0 or not keys:
             out.extend(row(pool, c, f) for c, f in zip(keys, figures, strict=True))
             continue
@@ -230,4 +275,104 @@ def shadow_values(
                     value_at_high=_mean_or_none(prob[:, j], high[:, j]),
                 )
             )
+    return out
+
+
+# ---------------------------------------------------------------- model probabilities (#506)
+
+
+def model_probabilities(
+    p: Mapping[int, float],
+    ordering: OrderingFit | None,
+    *,
+    brackets: Mapping[int, int] | None = None,
+    starters: int | None = None,
+) -> dict[str, dict[str, float]]:
+    """Pool -> combination text (the odds log's) -> probability, for the runners in `p`.
+
+    `p` (horse number -> Win probability, scratched runners left out) is renormalised to sum to 1
+    and WIN is that; without an ordering fit WIN is all there is. With one, P(i, j, k first three
+    in that order) is the fit's discounted Harville model (`ordering._order_probs`) and every other
+    pool is an exact sum over those ordered triples:
+    - PLACE "7": P(7 in the first `places`), places from the jra config for `starters`;
+    - QUINELLA "a,b" (a < b): P({first two} = {a, b}); FORECAST "a,b": P(a first, b second);
+    - QUINELLA_PLACE "a,b" (a < b): P(a and b both in the first `places`, 3 from 4 starters);
+    - TRIO "a,b,c" (a < b < c): P({first three} = {a, b, c}); TIERCE "a,b,c": P(a, b, c in order);
+    - BRACKET_QUINELLA "x,y" (x <= y), only with `brackets` (horse -> bracket; horses not in `p`
+      are ignored): P({bracket of the first, bracket of the second} = {x, y}).
+    `starters` (default len(p)) is the runners at the start of sales: JRA fixes the places Place and
+    Wide pay, and whether they are sold, then, so a runner scratched after sales opened leaves them
+    unchanged (8 drawn and one out: Place still pays three places over the seven left). Only the
+    places come from it; the ordered finishes are over the runners in `p` alone.
+    Each pool keys every combination of the runners and no other; a pool the config does not sell
+    for `starters` is left out, and so is every pool but WIN with fewer than three runners.
+    One race at a time: an 18-runner race has 4,896 ordered triples.
+    """
+    horses = sorted(int(h) for h in p)
+    if not horses:
+        return {}
+    q = _check_p(np.array([float(p[h]) for h in horses]))
+    names = [str(h) for h in horses]
+    out: dict[str, dict[str, float]] = {WIN: dict(zip(names, q.tolist(), strict=True))}
+    n = len(horses)
+    starters = n if starters is None else int(starters)
+    if starters < n:
+        raise ValueError(f"{starters} starters at the start of sales, but {n} runners in p")
+    if ordering is None or n < 3:
+        return out
+    _check_family(ordering.family)
+    triples = _order_probs(q, ordering.lambdas, 3)  # [i, j, k]: i first, j second, k third
+    # two positions at a time: (first, second), (first, third), (second, third)
+    pairs = {(0, 1): triples.sum(axis=2), (0, 2): triples.sum(axis=1), (1, 2): triples.sum(axis=0)}
+    marginals = [triples.sum(axis=(1, 2)), triples.sum(axis=(0, 2)), triples.sum(axis=(0, 1))]
+    pools = load_source("japan", "jra").pools
+    every = range(n)
+
+    places = pools[PLACE].places_for(starters)
+    if places:
+        place = sum(marginals[:places]).tolist()
+        out[PLACE] = {names[i]: place[i] for i in every}
+    first_two = pairs[(0, 1)].tolist()
+    out[QUINELLA] = {
+        f"{names[i]},{names[j]}": first_two[i][j] + first_two[j][i]
+        for i in every
+        for j in every
+        if i < j
+    }
+    places = pools[WIDE].places_for(starters)
+    if places:
+        one_way = sum(m for (a, b), m in pairs.items() if b < places)
+        wide = (one_way + one_way.T).tolist()
+        out[WIDE] = {f"{names[i]},{names[j]}": wide[i][j] for i in every for j in every if i < j}
+    out[FORECAST] = {
+        f"{names[i]},{names[j]}": first_two[i][j] for i in every for j in every if i != j
+    }
+    unordered = sum(triples.transpose(axes) for axes in permutations(range(3))).tolist()
+    out[TRIO] = {
+        f"{names[i]},{names[j]},{names[k]}": unordered[i][j][k]
+        for i in every
+        for j in every
+        for k in every
+        if i < j < k
+    }
+    ordered = triples.tolist()
+    out[TIERCE] = {
+        f"{names[i]},{names[j]},{names[k]}": ordered[i][j][k]
+        for i in every
+        for j in every
+        for k in every
+        if i != j and k not in (i, j)
+    }
+    if brackets is not None:
+        missing = [h for h in horses if h not in brackets]
+        if missing:
+            raise ValueError(f"runners {missing} have no bracket")
+        of = [int(brackets[h]) for h in horses]
+        sums: dict[tuple[int, int], float] = {}
+        for i in every:
+            for j in every:
+                if i != j:
+                    key = (min(of[i], of[j]), max(of[i], of[j]))
+                    sums[key] = sums.get(key, 0.0) + first_two[i][j]
+        out[BRACKET_QUINELLA] = {f"{x},{y}": v for (x, y), v in sorted(sums.items())}
     return out

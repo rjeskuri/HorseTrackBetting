@@ -1,0 +1,559 @@
+"""Ticket #714: the shadow page's best-bets tab per venue and the top-3 highlights on the race page.
+
+Driven from node as in test_shadow_page.py (its harness and readers are reused). Contract pinned
+here (the coder implements against it), on top of test_shadow_page.py's and
+test_shadow_page_pools.py's:
+
+- `renderBestBets(best, feed, shadowFeed, {now}) -> string` (exported by shadow.js): the venue's
+  best-bets tab for `best`, one `/best-bets?venue=` payload (test_best_bets.py), drawn on its own
+  page, `/best` (owner, race day 2026-11-29). An element `data-best-venue="<venue>"` holds it, with
+  `data-best-race="<race_id>"` naming the payload's race (none when `race` is null, and then no bet
+  is drawn). The payload lists each ticket once under its best row, the other rows buying it as
+  its `duplicates`; the tab regroups it ONE ENTRY PER RULE (leaderboard row, by option_id), every
+  ticket that row buys on the board, since a spread or box is bought together. Rows whose ticket
+  sets are identical collapse into one entry under the best-ranked of them, the others named in it
+  (their option ids in its text) and given no entry of their own. Entries run by the row's
+  shrunk_per_100 descending, ties by option_id, and the first 15 are drawn. Each is an element
+  `data-best-group="<option_id>"` holding:
+  - one element per ticket carrying `data-best-pool` and `data-best-combination`, with the ticket's
+    horse numbers, its odds now (the plain feed's current odds of that (race, pool, combination)
+    with one decimal, its first figure; exactly `-` when the plain feed has no row) and its Model p
+    (the shadow race's `p_model[pool][combination]` as a percent with one decimal, `12.3%`; exactly
+    `-` without one; Model % is shown, it never selects), each in a cell of its own;
+  - the row's figures (`data-col`): `shrunk` and `raw`: shrunk_per_100 and return_per_100 (per
+    ¥100; any rounding to 0.5 or finer); `ci`: ci_lo and ci_hi; `bets`: n; `meetings`:
+    n_meetings; `variants`: variants_searched; `rule`: the row's `description` (the rule in plain
+    English), escaped like every feed text;
+  - its rank (1 first) in an element `data-highlight`, "strong" at shrunk_per_100 >= 100 and
+    "muted" below.
+  An element `data-best-shown` states the number of entries drawn (and of entries in all when
+  more than 15). The unmatched rows are a count only, in an element `data-unmatched-count`: no
+  list, no option id of theirs on the tab.
+- `renderShadow(feed, shadowFeed, {now, venue, race, bestBets})`: when `bestBets` is the payload of
+  the race drawn (same race_id), each of its first three bets whose (pool, combination) has a row
+  on the race page gets one badge inside that row, an element `data-best-rank="<rank>"` whose text
+  holds the rank, `data-highlight="strong"` when its shrunk_per_100 is 100 or more and
+  `"muted"` below; the strong badges share one class list, the muted ones another, and the two
+  differ; no inline style. No other row gets a badge: not rank 4 on, not from a payload of another
+  race, not without a payload. A page with badges has an element `data-best-rule` stating the
+  selection rule (wording left to the reviewer).
+- `poll()` also GETs `best-bets?venue=<the selected venue>` (relative or rooted), and the page
+  draws the badges of the race drawn from it.
+- No stake words and no inputs in either rendering (test_shadow_page.py's rule).
+
+Every payload and feed is a synthetic object built here.
+"""
+
+from __future__ import annotations
+
+import copy
+import random
+import re
+from pathlib import Path
+
+import pytest
+import test_shadow_page as sp
+
+needs_node = sp.needs_node
+NOW = sp.NOW
+KYO3 = sp.rid("KYO", 3)
+KYO10 = sp.rid("KYO", 10)
+
+
+# ---------------------------------------------------------------- the synthetic payloads
+
+
+def bet(rank, pool, combination, shrunk, raw, *, lo, hi, n, meetings, variants, dups=()) -> dict:
+    return {
+        "rank": rank,
+        "pool": pool,
+        "combination": combination,
+        "option_id": f"japan-713-predicted-final-n8/rule-{rank}-{pool}@T-10",
+        "family_id": "japan-713-predicted-final-n8",
+        "rule": f"rule-{rank}",
+        "description": f"plain rule {rank}: {pool} on {combination} of the projected board",
+        "shrunk_per_100": shrunk,
+        "return_per_100": raw,
+        "ci_lo": lo,
+        "ci_hi": hi,
+        "ci_level": 0.95,
+        "n": n,
+        "n_unit": "races",
+        "n_meetings": meetings,
+        "variants_searched": variants,
+        "highlight": "strong" if shrunk >= 100 else "muted",
+        "duplicates": [
+            {"option_id": d, "rule": d.split("/")[-1], "shrunk_per_100": shrunk - 3 - i}
+            for i, d in enumerate(dups)
+        ],
+    }
+
+
+def payload(race_id: str | None, bets: list[dict], unmatched=(), venue="KYO") -> dict:
+    no = None if race_id is None else int(race_id.rsplit(":", 1)[1])
+    return {
+        "race_date": sp.DAY,
+        "generated_utc": sp.utc_text(NOW),
+        "venue": venue,
+        "race": None
+        if race_id is None
+        else {"race_id": race_id, "race_no": no, "post_utc": sp.utc_text(sp.jst(10, 10))},
+        "checkpoint_min": 5,
+        "frozen": False,
+        "best_bets": bets,
+        "unmatched": [{"option_id": o, "family_id": o.split("/")[0]} for o in unmatched],
+    }
+
+
+BEST_1 = payload(
+    KYO3,
+    [
+        bet(1, "WIN", "1", 131.4, 140.2, lo=101.5, hi=171.0, n=412, meetings=57, variants=176,
+            dups=("japan-713-predicted-final-n1/n1:WIN:band:lt2@T-5",
+                  "japan-713-predicted-final-x435/x435:offset:normalised:WIN:top1@T-5")),
+        bet(2, "QUINELLA_PLACE", "1,2", 100.0, 104.0, lo=71.0, hi=139.5, n=100, meetings=20,
+            variants=27),
+        bet(3, "PLACE", "10", 99.6, 120.3, lo=88.25, hi=152.75, n=233, meetings=41, variants=53),
+        bet(4, "WIN", "2", 97.0, 111.0, lo=60.0, hi=160.0, n=180, meetings=33, variants=53),
+        bet(5, "TRIO", "1,2,10", 90.0, 95.5, lo=40.0, hi=150.0, n=150, meetings=25, variants=9),
+    ],
+    unmatched=("japan-82-family-l/L1:TRIO:threshold_3.0", "japan-713-predicted-final-n8/gone@T-5"),
+)  # fmt: skip
+BEST_2 = payload(
+    KYO3,
+    [
+        bet(1, "WIN", "5", 118.0, 164.0, lo=90.0, hi=230.0, n=301, meetings=62, variants=176),
+        bet(2, "WIN", "2", 99.99, 102.5, lo=70.0, hi=135.0, n=510, meetings=88, variants=176,
+            dups=("japan-713-predicted-final-n8/n8:wide:1/2-3@T-5",)),
+        bet(3, "QUINELLA_PLACE", "2,10", 64.0, 77.0, lo=30.0, hi=120.0, n=120, meetings=22,
+            variants=27),
+        bet(4, "PLACE", "1", 50.0, 52.0, lo=40.0, hi=64.0, n=900, meetings=120, variants=53),
+    ],
+)  # fmt: skip
+PAYLOADS = {"one": BEST_1, "two": BEST_2}
+
+
+def shadow_with_p_model() -> dict:
+    shadow = copy.deepcopy(sp.SHADOW)
+    race = next(r for r in shadow["races"] if r["race_id"] == KYO3)
+    race["p_model"] = {
+        "WIN": {"1": 0.412, "2": 0.274, "10": 0.061, "5": 0.023},
+        "PLACE": {"1": 0.81, "2": 0.66, "10": 0.287, "5": 0.12},
+        "QUINELLA_PLACE": {"1,2": 0.333, "1,10": 0.151, "2,10": 0.0849},
+    }  # no TRIO: the tab shows '-'
+    return shadow
+
+
+SHADOW = shadow_with_p_model()
+
+
+def plain_odds(race_id: str) -> dict[tuple[str, str], float | None]:
+    race = next(r for v in sp.FEED["venues"] for r in v["races"] if r["race_id"] == race_id)
+    return {
+        (code, ln["combination"]): ln["odds"]
+        for code, body in race["pools"].items()
+        for ln in body["rows"]
+    }
+
+
+def p_model_of(pool: str, combination: str) -> float | None:
+    race = next(r for r in SHADOW["races"] if r["race_id"] == KYO3)
+    return race.get("p_model", {}).get(pool, {}).get(combination)
+
+
+def numbers(text: str) -> list[float]:
+    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", text)]
+
+
+def near(text: str, value: float, tol: float = 0.5) -> bool:
+    return any(abs(x - value) <= tol + 1e-9 for x in numbers(text))
+
+
+# ---------------------------------------------------------------- the rules and their tickets
+
+N8 = "japan-713-predicted-final-n8"
+
+
+def rule_row(
+    name: str, shrunk: float, *, raw=None, lo=None, hi=None, n=150, meetings=30, variants=40
+) -> dict:
+    """One leaderboard row's figures as the payload carries them (best_bets._figures)."""
+    raw = shrunk + 7.5 if raw is None else raw
+    return {
+        "option_id": f"{N8}/{name}@T-5",
+        "family_id": N8,
+        "rule": name,
+        "selection": "predicted_final@T-5",
+        "description": f"plain rule {name}: the projected board's pick",
+        "shrunk_per_100": shrunk,
+        "return_per_100": raw,
+        "ci_lo": raw - 31.5 if lo is None else lo,
+        "ci_hi": raw + 44.0 if hi is None else hi,
+        "ci_level": 0.95,
+        "n": n,
+        "n_unit": "races",
+        "n_meetings": meetings,
+        "variants_searched": variants,
+        "licensed": False,
+    }  # fmt: skip
+
+
+def payload_of(race_id, buys: list[tuple[dict, list[tuple[str, str]]]], unmatched=()) -> dict:
+    """The /best-bets payload of rules `buys` (row, its tickets) as best_bets.match lays it out:
+    each ticket once under its best row, the other rows buying it as duplicates, tickets by that
+    row's shrunk return."""
+    buyers: dict[tuple[str, str], list[dict]] = {}
+    for row, tickets in buys:
+        for t in tickets:
+            buyers.setdefault(t, []).append(row)
+    key = lambda r: (-r["shrunk_per_100"], r["option_id"])  # noqa: E731
+    entries = sorted(buyers.items(), key=lambda e: (key(min(e[1], key=key)), e[0]))
+    bets = []
+    for i, ((pool, combination), found) in enumerate(entries, 1):
+        found = sorted(found, key=key)
+        top = found[0]
+        bets.append({
+            "rank": i, "pool": pool, "combination": combination, "horses": None, **top,
+            "highlight": "strong" if top["shrunk_per_100"] >= 100 else "muted",
+            "duplicates": [dict(r) for r in found[1:]],
+        })  # fmt: skip
+    return payload(race_id, bets, unmatched=unmatched)
+
+
+def expected_groups(buys) -> list[tuple[dict, set, list[str]]]:
+    """(row, its ticket set, the option ids collapsed under it), from the rules themselves: one
+    entry per distinct ticket set under its best row, by shrunk descending then option id."""
+    ordered = sorted(buys, key=lambda b: (-b[0]["shrunk_per_100"], b[0]["option_id"]))
+    out, seen = [], {}
+    for row, tickets in ordered:
+        key = frozenset(tickets)
+        if key in seen:
+            seen[key][2].append(row["option_id"])
+            continue
+        seen[key] = (row, set(tickets), [])
+        out.append(seen[key])
+    return out
+
+
+def groups_of_payload(best: dict) -> list[tuple[dict, set, list[str]]]:
+    """expected_groups of the rules behind a hand-written payload (each ticket under one entry,
+    its duplicates' rows buying it too)."""
+    rows: dict[str, dict] = {}
+    tickets: dict[str, list] = {}
+    for b in best["best_bets"]:
+        for r in [b, *b["duplicates"]]:
+            rows.setdefault(r["option_id"], r)
+            tickets.setdefault(r["option_id"], []).append((b["pool"], b["combination"]))
+    return expected_groups([(rows[o], tickets[o]) for o in rows])
+
+
+# A spread whose tickets sit under three different top rows, its copy buying the same set, a
+# single that ties another on shrunk, and a ticket of one rule only.
+ROW_A = rule_row("a-quinella-12", 130.0, n=410, meetings=61, variants=12)
+ROW_B = rule_row("b-quinella-13", 120.25, raw=118.0, lo=90.5, hi=150.0, n=222, meetings=35)
+ROW_BOX = rule_row("box-123", 105.0, raw=99.0, lo=70.0, hi=133.0, n=300, meetings=48, variants=9)
+ROW_COPY = rule_row("box-123-copy", 101.5, n=101, meetings=21)
+ROW_PLACE = rule_row("place-10", 95.0, raw=97.5, n=640, meetings=90, variants=53)
+ROW_WIN = rule_row("win-1", 95.0, raw=111.0, n=180, meetings=33, variants=53)
+BOX = [("QUINELLA_PLACE", "1,2"), ("QUINELLA_PLACE", "1,10"), ("QUINELLA_PLACE", "2,10")]
+SPREAD_BUYS = [
+    (ROW_A, [("QUINELLA_PLACE", "1,2")]),
+    (ROW_B, [("QUINELLA_PLACE", "1,10")]),
+    (ROW_BOX, BOX),
+    (ROW_COPY, list(reversed(BOX))),
+    (ROW_PLACE, [("PLACE", "10")]),
+    (ROW_WIN, [("WIN", "1")]),
+]
+SPREAD = payload_of(KYO3, SPREAD_BUYS)
+
+
+# ---------------------------------------------------------------- rendering
+
+
+def render_tab(tmp_path: Path, *payloads: dict) -> list:
+    steps = [sp.call("renderBestBets", p, sp.FEED, SHADOW, {"now": sp.ms(NOW)}) for p in payloads]
+    return [sp.soup(html) for html in sp.results(steps, tmp_path)]
+
+
+def render_race(tmp_path: Path, *payloads, race=KYO3) -> list:
+    steps = []
+    for p in payloads:
+        opts = {"now": sp.ms(NOW), "venue": "KYO", "race": race}
+        if p is not None:
+            opts["bestBets"] = p
+        steps.append(sp.call("renderShadow", sp.FEED, SHADOW, opts))
+    return [sp.soup(html) for html in sp.results(steps, tmp_path)]
+
+
+def badges_by_row(page, race_id: str) -> dict[tuple[str, str], list]:
+    block = sp.race_block(page, race_id)
+    out = {}
+    for pool_el in block.select("[data-pool]"):
+        for row_el in pool_el.select("[data-combination]"):
+            found = row_el.select("[data-best-rank]")
+            if found:
+                out[(pool_el["data-pool"], row_el["data-combination"])] = found
+    return out
+
+
+def ticket_cells(row_el) -> tuple[str, str]:
+    """The odds-now and Model-p cells of a ticket element: the cell holding a decimal figure
+    (or the first '-') and the cell holding a percent (or the second '-')."""
+    cells = [sp.text(c) for c in row_el.find_all(["td", "dd", "span"], recursive=True)
+             if not c.find(["td", "dd", "span"])]  # fmt: skip
+    pct = [c for c in cells if re.fullmatch(r"\d+\.\d\s*%", c)]
+    odds = [c for c in cells if re.match(r"\d+\.\d(?:\D|$)", c) and not c.endswith("%")]
+    dashes = [c for c in cells if c == "-"]
+    shown_odds = odds[0] if odds else (dashes.pop(0) if dashes else None)
+    shown_p = pct[0] if pct else (dashes.pop(0) if dashes else None)
+    return shown_odds, shown_p
+
+
+def check_group(group, row: dict, tickets: set, also: list[str], rank: int, odds, where) -> None:
+    got = {(t["data-best-pool"], t["data-best-combination"])
+           for t in group.select("[data-best-pool][data-best-combination]")}  # fmt: skip
+    assert got == tickets, (where, got)
+    for t in group.select("[data-best-pool][data-best-combination]"):
+        pool, combination = t["data-best-pool"], t["data-best-combination"]
+        here = f"{where} {pool} {combination}"
+        horses = {int(h) for h in combination.split(",")}
+        assert horses <= {int(x) for x in re.findall(r"\d+", sp.text(t))}, (here, sp.text(t))
+        shown_odds, shown_p = ticket_cells(t)
+        o = odds.get((pool, combination))
+        if o is None:
+            assert shown_odds == "-", (here, shown_odds)
+        else:
+            assert shown_odds and re.findall(r"\d+\.\d+", shown_odds)[:1] == [f"{o:.1f}"], (
+                here, shown_odds)  # fmt: skip
+        p = p_model_of(pool, combination)
+        if p is None:
+            assert shown_p == "-", (here, shown_p)
+        else:
+            m = re.fullmatch(r"(\d+\.\d)\s*%", shown_p or "")
+            assert m and abs(float(m.group(1)) - p * 100) <= 0.05 + 1e-9, (here, shown_p)
+    assert near(sp.text(sp.cell(group, "shrunk")), row["shrunk_per_100"]), where
+    assert near(sp.text(sp.cell(group, "raw")), row["return_per_100"]), where
+    ci = sp.text(sp.cell(group, "ci"))
+    assert near(ci, row["ci_lo"]) and near(ci, row["ci_hi"]), (where, ci)
+    assert row["n"] in numbers(sp.text(sp.cell(group, "bets"))), where
+    assert row["n_meetings"] in numbers(sp.text(sp.cell(group, "meetings"))), where
+    assert row["variants_searched"] in numbers(sp.text(sp.cell(group, "variants"))), where
+    assert row["description"] in sp.text(sp.cell(group, "rule")), where
+    marks = group.select("[data-highlight]")
+    assert marks, where
+    tone = "strong" if row["shrunk_per_100"] >= 100 else "muted"
+    assert marks[0]["data-highlight"] == tone, (where, marks[0])
+    assert rank in numbers(sp.text(marks[0])), (where, sp.text(marks[0]))
+    for other in also:
+        assert other in sp.text(group), (where, other)
+
+
+def check_tab(page, buys_or_groups, odds, venue="KYO") -> None:
+    tabs = page.select(f'[data-best-venue="{venue}"]')
+    assert len(tabs) == 1, page
+    groups = tabs[0].select("[data-best-group]")
+    expected = buys_or_groups[:15]
+    assert [g["data-best-group"] for g in groups] == [row["option_id"] for row, _, _ in expected]
+    for i, (group, (row, tickets, also)) in enumerate(zip(groups, expected, strict=True), 1):
+        check_group(group, row, tickets, also, i, odds, f"group {i} {row['option_id']}")
+    shown = tabs[0].select("[data-best-shown]")
+    assert len(shown) == 1, tabs[0]
+    assert len(expected) in numbers(sp.text(shown[0])), sp.text(shown[0])
+    if len(buys_or_groups) > 15:
+        assert len(buys_or_groups) in numbers(sp.text(shown[0])), sp.text(shown[0])
+
+
+# ---------------------------------------------------------------- tests
+
+
+@needs_node
+def test_the_tab_lists_each_rule_with_its_tickets_and_figures(tmp_path):
+    pages = render_tab(tmp_path, BEST_1, BEST_2)
+    odds = plain_odds(KYO3)
+    for page, best in zip(pages, (BEST_1, BEST_2), strict=True):
+        assert {e["data-best-race"] for e in page.select("[data-best-race]")} == {KYO3}
+        check_tab(page, groups_of_payload(best), odds)
+        tab = page.select('[data-best-venue="KYO"]')[0]
+        count = tab.select("[data-unmatched-count]")
+        if best["unmatched"]:
+            assert len(count) == 1 and len(best["unmatched"]) in numbers(sp.text(count[0]))
+        else:
+            assert all(0 in numbers(sp.text(c)) for c in count), count
+        assert not tab.select("[data-unmatched]")
+        html = str(page)
+        assert not sp.stake_words_in(html), sorted(set(sp.stake_words_in(html)))
+        assert not sp.AMOUNT_INPUTS.search(html)
+    # BEST_1's rank 1 has two duplicate rows buying the same single ticket: one entry, not three
+    first = pages[0].select("[data-best-group]")
+    assert len(first) == len(BEST_1["best_bets"])
+    assert first[0]["data-best-group"] == BEST_1["best_bets"][0]["option_id"]
+
+
+@needs_node
+def test_a_spread_is_one_entry_with_every_ticket_its_rule_buys(tmp_path):
+    (page,) = render_tab(tmp_path, SPREAD)
+    expected = expected_groups(SPREAD_BUYS)
+    # worked by hand: A, B, the box (its copy collapsed under it), then the tie by option id
+    assert [r["option_id"] for r, _, _ in expected] == [
+        ROW_A["option_id"], ROW_B["option_id"], ROW_BOX["option_id"],
+        ROW_PLACE["option_id"], ROW_WIN["option_id"],
+    ]  # fmt: skip
+    # the box's three tickets sit under three different top rows in the payload
+    tops = {(b["pool"], b["combination"]): b["option_id"] for b in SPREAD["best_bets"]}
+    assert {tops[t] for t in BOX} == {ROW_A["option_id"], ROW_B["option_id"], ROW_BOX["option_id"]}
+    check_tab(page, expected, plain_odds(KYO3))
+    box = page.select(f'[data-best-group="{ROW_BOX["option_id"]}"]')
+    assert len(box) == 1
+    assert len(box[0].select("[data-best-pool][data-best-combination]")) == len(BOX)
+    assert ROW_COPY["option_id"] in sp.text(box[0])
+    assert not page.select(f'[data-best-group="{ROW_COPY["option_id"]}"]')
+
+
+@needs_node
+def test_rules_with_identical_ticket_sets_collapse_under_the_best_row(tmp_path):
+    """Three rows buy the same two tickets: one entry under the best, whatever the payload's
+    ticket order; a fourth buying one of the two only keeps its own entry."""
+    tickets = [("WIN", "2"), ("PLACE", "2")]
+    best_row = rule_row("same-best", 112.0, n=260, meetings=44)
+    buys = [
+        (rule_row("same-mid", 108.0), list(reversed(tickets))),
+        (best_row, tickets),
+        (rule_row("same-low", 64.0), tickets),
+        (rule_row("one-of-them", 90.0, n=130, meetings=27), [("WIN", "2")]),
+    ]
+    (page,) = render_tab(tmp_path, payload_of(KYO3, buys))
+    expected = expected_groups(buys)
+    assert [len(also) for _, _, also in expected] == [2, 0]
+    check_tab(page, expected, plain_odds(KYO3))
+    groups = page.select("[data-best-group]")
+    assert [g["data-best-group"] for g in groups] == [
+        best_row["option_id"],
+        f"{N8}/one-of-them@T-5",
+    ]
+
+
+@needs_node
+def test_more_than_fifteen_rules_draw_the_best_fifteen(tmp_path):
+    rng = random.Random(20261129)
+    values = rng.sample(range(5000, 15000), 19)
+    horses = list(range(1, 19))
+    buys = [
+        (rule_row(f"r{i:02d}", v / 100, n=100 + i, meetings=20 + i, variants=i + 1),
+         [("WIN" if i % 2 else "PLACE", str(horses[i]))])
+        for i, v in enumerate(values[:18])
+    ]  # fmt: skip
+    spread = [("QUINELLA_PLACE", "1,2"), ("QUINELLA_PLACE", "1,10"), ("WIN", "5")]
+    buys.append((rule_row("spread", values[18] / 100), spread))
+    rng.shuffle(buys)
+    best = payload_of(KYO3, buys)
+    (page,) = render_tab(tmp_path, best)
+    expected = expected_groups(buys)
+    assert len(expected) == 19
+    top = sorted(buys, key=lambda b: -b[0]["shrunk_per_100"])[:15]
+    drawn = [g["data-best-group"] for g in page.select("[data-best-group]")]
+    assert drawn == [r["option_id"] for r, _ in top]
+    check_tab(page, expected, plain_odds(KYO3))
+    left_out = {r["option_id"] for r, _ in buys} - set(drawn)
+    assert len(left_out) == 4 and not left_out & set(drawn)
+
+
+@needs_node
+def test_unmatched_rows_are_a_count_and_no_list(tmp_path):
+    ids = [f"japan-82-family-l/L{i}:TRIO:threshold_{i}.0" for i in range(1, 4)]
+    with_three = payload_of(KYO3, SPREAD_BUYS, unmatched=ids)
+    with_one = payload_of(KYO3, SPREAD_BUYS, unmatched=ids[:1])
+    for page, n in zip(render_tab(tmp_path, with_three, with_one), (3, 1), strict=True):
+        count = page.select("[data-unmatched-count]")
+        assert len(count) == 1, page
+        assert n in numbers(sp.text(count[0])), sp.text(count[0])
+        assert not page.select("[data-unmatched]")
+        for oid in ids:
+            assert oid not in str(page), oid
+
+
+@needs_node
+def test_a_tab_without_a_next_race_draws_no_bet_and_feed_text_is_escaped(tmp_path):
+    hostile = copy.deepcopy(BEST_2)
+    said = '<script>alert("x")</script> & <marquee>loud</marquee>'
+    hostile["best_bets"][0]["description"] = said
+    empty = payload(None, [], venue="TOK")
+    tab, gone = render_tab(tmp_path, hostile, empty)
+    assert not tab.select("script") and not tab.select("marquee")
+    first = tab.select("[data-best-group]")[0]
+    assert first["data-best-group"] == hostile["best_bets"][0]["option_id"]
+    assert said in sp.text(sp.cell(first, "rule"))
+    assert len(gone.select('[data-best-venue="TOK"]')) == 1
+    assert not gone.select("[data-best-group]") and not gone.select("[data-best-race]")
+    assert not gone.select("[data-best-pool]")
+
+
+@needs_node
+@pytest.mark.parametrize("name", sorted(PAYLOADS))
+def test_the_race_page_badges_the_top_three_in_two_colours(tmp_path, name):
+    best = PAYLOADS[name]
+    page, other_race, no_payload = render_race(
+        tmp_path, best, payload(KYO10, best["best_bets"]), None
+    )
+    badges = badges_by_row(page, KYO3)
+    top = best["best_bets"][:3]
+    assert set(badges) == {(b["pool"], b["combination"]) for b in top}, badges
+    tone_classes: dict[str, set] = {"strong": set(), "muted": set()}
+    for b in top:
+        found = badges[(b["pool"], b["combination"])]
+        assert len(found) == 1, found
+        badge = found[0]
+        assert badge["data-best-rank"] == str(b["rank"])
+        assert str(b["rank"]) in sp.text(badge)
+        tone = "strong" if b["shrunk_per_100"] >= 100 else "muted"
+        assert badge.get("data-highlight") == tone, (b, badge)
+        assert not badge.get("style")
+        tone_classes[tone].add(tuple(sorted(sp.classes(badge))))
+    for tone, seen in tone_classes.items():
+        assert len(seen) <= 1, (tone, seen)
+    if tone_classes["strong"] and tone_classes["muted"]:
+        assert tone_classes["strong"] != tone_classes["muted"]
+    rules = page.select("[data-best-rule]")
+    assert rules and sp.text(rules[0]), "the page states the selection rule beside the badges"
+    assert not badges_by_row(other_race, KYO3), "a payload of another race badges nothing"
+    assert not badges_by_row(no_payload, KYO3)
+    html = str(page)
+    assert not sp.stake_words_in(html), sorted(set(sp.stake_words_in(html)))
+
+
+@needs_node
+def test_strong_and_muted_badges_look_different(tmp_path):
+    """BEST_1 has two strong (131.4, 100.0) and one muted (99.6); BEST_2 one strong, two muted."""
+    pages = render_race(tmp_path, BEST_1, BEST_2)
+    strong, muted = set(), set()
+    for page in pages:
+        for found in badges_by_row(page, KYO3).values():
+            key = tuple(sorted(sp.classes(found[0])))
+            (strong if found[0].get("data-highlight") == "strong" else muted).add(key)
+    assert len(strong) == 1 and len(muted) == 1, (strong, muted)
+    assert strong != muted
+
+
+BEST_ROUTE_OLD = r'const key = /(^|\/)shadow-feed(\?|$)/.test(u) ? "shadow"'
+BEST_ROUTE_NEW = (
+    r'const key = /(^|\/)best-bets(\?|$)/.test(u) ? "best" : '
+    r'/(^|\/)shadow-feed(\?|$)/.test(u) ? "shadow"'
+)
+
+
+@needs_node
+def test_the_page_polls_the_selected_venues_best_bets_and_badges_its_race(tmp_path, monkeypatch):
+    assert BEST_ROUTE_OLD in sp.HARNESS
+    monkeypatch.setattr(sp, "HARNESS", sp.HARNESS.replace(BEST_ROUTE_OLD, BEST_ROUTE_NEW))
+    servers = {
+        "plain": {"feed": sp.FEED, "etag": '"p1"'},
+        "shadow": {"feed": SHADOW, "etag": '"s1"'},
+        "best": {"feed": BEST_1, "etag": '"b1"'},
+    }
+    out = sp.run_js([{"fire": 5000}, {"fire": 5000}], tmp_path, servers=servers, browser=True)
+    urls = [r["url"] for step in out["results"] for r in step["requests"]]
+    asked = [u for u in urls if re.search(r"(^|/)best-bets\?", u)]
+    assert asked, urls
+    assert any(re.search(r"[?&]venue=KYO(&|$)", u) for u in asked), asked
+    page = sp.soup(out["results"][-1]["shadow"])
+    badges = badges_by_row(page, KYO3)  # KYO 3 is KYO's next race at NOW, the default draw
+    assert set(badges) == {(b["pool"], b["combination"]) for b in BEST_1["best_bets"][:3]}

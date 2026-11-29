@@ -5,14 +5,25 @@ Contract pinned here (the coder follows it):
 * `check(paths, read) -> list[Violation]`; each Violation has `path` (exactly as given to check),
   `rule` and `detail` (a str). The rule ids are the names below, one per rule (a)-(f) of #16.
 * Size: 256 KB is 256 * 1024 bytes, measured as `len(read(path))`; exactly that size passes.
+  Two exemptions, from the size rule only (every content and name rule still applies to them):
+  `uv.lock`, and (#452, owner 2026-11-28) a `.md` file directly under `docs/leaderboard/`
+  (`docs/leaderboard/<name>.md`, e.g. `docs/leaderboard/japan.md`). The leaderboard match is on
+  the path exactly as given to `check`, case-sensitive like git paths: nothing nested, no other
+  extension or letter case, no other folder of that name; every other path keeps the size rule.
 * A matched secret shows in a detail and in the printed output only as its first 4 characters
   then `***`.
 * `main()` lists the files with `git ls-files` in the current directory (the repo root), reads
   them relative to it, prints one line per violation on stdout (each naming the path and the
   rule, nothing else on stdout) and exits 1, or prints nothing and exits 0.
+* `jravan` (#360) is a path rule on the file's name (the part after the last `/`), whatever its
+  content and folder: a name ending `.jvd` in any letter case is a JV-Data record file
+  (detail JRAVAN_RECORD); a name starting `JV-Data` and ending `.xlsx` or `.pdf`, both in any
+  letter case, is the JV-Data specification (detail JRAVAN_SPEC). A file gives at most one
+  `jravan` violation; the other rules still apply to it as before.
 
-Every input that looks like a secret, a home path, an email address or an artifact link is
-assembled at run time from parts, so this file passes its own tracked-tree test.
+Every input that looks like a secret, a home path, an email address, an artifact link or a
+JV-Data file name is assembled at run time from parts, so this file passes its own tracked-tree
+test.
 """
 
 from __future__ import annotations
@@ -38,6 +49,9 @@ DATA, FIXTURE, SIZE, JRDB, SECRET, PERSONAL = (
     "secret",
     "personal",
 )
+JRAVAN = "jravan"
+JRAVAN_RECORD = "JV-Data record file; licensed data stays under $HORSETRACK_DATA_DIR/raw/jravan"
+JRAVAN_SPEC = "JV-Data specification; it stays under $HORSETRACK_DATA_DIR/specs/jravan"
 LIMIT = 256 * 1024
 MARKER = "<!-- synthetic:"
 
@@ -51,6 +65,10 @@ GH_NOREPLY = "users.noreply" + ".github.com"
 ANTHROPIC_NOREPLY = "noreply" + AT + "anthropic.com"
 KEY_BODY = "MIIEpAIBAAKCAQEA" + "Q7wZ" * 10
 UUID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+JVD = "." + "jvd"
+JV_DATA = "JV-" + "Data"
+# Made-up bytes in the shape of a fixed-width record: a two-letter family, a date, padding.
+RECORD = b"RA" + b"7" + b"20251123" + b"0" * 40 + b"\r\n"
 
 # Files this ticket adds: checked by the tracked-tree test even before they are committed.
 OWN_FILES = (
@@ -87,6 +105,34 @@ def assert_refused_exactly(cpt, files: dict[str, bytes], refused: set[str], rule
     assert not missed, f"not reported under {rule!r}: {missed}"
     wrongly = {p: sorted(r) for p, r in found.items() if p not in refused}
     assert not wrongly, f"clean input reported: {wrongly}"
+
+
+def assert_jravan(cpt, files: dict[str, bytes], expected: dict[str, tuple[str, set[str]]]) -> None:
+    """Each expected path has exactly one `jravan` violation, with that detail, and exactly the
+    other rules named beside it; every other path in `files` is not reported at all."""
+    got: dict[str, list] = defaultdict(list)
+    for v in run(cpt, files):
+        assert isinstance(v.detail, str), v
+        got[v.path].append(v)
+    wrongly = {p: sorted(v.rule for v in vs) for p, vs in got.items() if p not in expected}
+    assert not wrongly, f"clean input reported: {wrongly}"
+    for path, (detail, others) in expected.items():
+        mine = [v.detail for v in got.get(path, []) if v.rule == JRAVAN]
+        assert mine == [detail], (path, mine)
+        rest = sorted(v.rule for v in got.get(path, []) if v.rule != JRAVAN)
+        assert rest == sorted(others), (path, rest)
+
+
+def tracked_repo(root: Path, tracked: dict[str, bytes], untracked: dict[str, bytes]) -> Path:
+    """A fresh git repository under `root` with `tracked` added and `untracked` only on disk."""
+    repo = root / "repo"
+    repo.mkdir()
+    for rel, body in {**tracked, **untracked}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(body)
+    git(repo, "init", "-q")
+    git(repo, "add", "--", *tracked)
+    return repo
 
 
 def key_header(kind: str) -> str:
@@ -293,6 +339,101 @@ def test_a_large_file_is_refused_but_uv_lock_is_allowed(cpt):
     assert found.get("uv.lock") == {SECRET}
 
 
+LEADERBOARD = "docs/" + "leaderboard/"
+
+
+def leaderboard_md(size: int, extra: str = "") -> bytes:
+    """A made-up leaderboard page of exactly `size` bytes, with `extra` right after its title."""
+    head = "# Leaderboard\n\n" + extra + "\n\n| rank | option | kind |\n|---|---|---|\n"
+    rows = "".join(f"| {i} | synthetic-{i % 97}/cell-{i} | cell |\n" for i in range(size // 30 + 1))
+    body = (head + rows).encode()
+    assert len(body) >= size and extra.encode() in body[:size]
+    return body[:size]
+
+
+def test_the_leaderboard_markdown_is_exempt_from_the_size_rule(cpt, tmp_path):
+    just_over = leaderboard_md(LIMIT + 1)
+    full = leaderboard_md(LIMIT * 7)  # about the size of a full public leaderboard
+    exempt = {LEADERBOARD + "japan.md": just_over, LEADERBOARD + "hongkong.md": full}
+    near_misses = (
+        "docs/huge.md",
+        "docs/leaderboard.md",
+        LEADERBOARD + "japan.json",
+        LEADERBOARD + "japan.bin",
+        LEADERBOARD + "nested/japan.md",
+        LEADERBOARD + "japan/2026.md",
+        "docs/leaderboardx/japan.md",
+        "xdocs/leaderboard/japan.md",
+        "docs/Leaderboard/japan.md",
+        "src/" + LEADERBOARD + "japan.md",
+        LEADERBOARD + "japan.MD",
+        LEADERBOARD + "japan.mdx",
+        LEADERBOARD + "japan.md.bak",
+    )
+    # The same bodies as the exempt pages, so only the path decides.
+    refused = {p: (just_over, full)[i % 2] for i, p in enumerate(near_misses)}
+    assert_refused_exactly(cpt, {**exempt, **refused}, set(refused), SIZE)
+
+    # At and under the limit, every one of those paths passes.
+    small = {p: leaderboard_md(LIMIT - (i % 2)) for i, p in enumerate([*exempt, *near_misses])}
+    assert run(cpt, small) == []
+
+    # The command: a tracked oversize leaderboard page passes, a nested one is refused.
+    tracked = {
+        "README.md": b"# demo\n",
+        LEADERBOARD + "japan.md": full,
+        LEADERBOARD + "japan/2026.md": just_over,
+    }
+    proc = run_script(tracked_repo(tmp_path, tracked, {}))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == 1, lines
+    assert lines[0].startswith(LEADERBOARD + "japan/2026.md: " + SIZE + ": "), lines
+    assert LEADERBOARD + "japan.md" not in proc.stdout
+
+
+def test_the_leaderboard_exemption_keeps_every_other_rule(cpt):
+    toks = tokens()
+    email = "alice.smith" + AT + "example.com"
+    artifact = "https://" + CLAUDE_AI + "artifact/" + UUID.replace("-", "")
+    key = key_header("RSA ") + "\n" + KEY_BODY
+    cases = [
+        (LEADERBOARD + "japan.md", toks["aws"], {SECRET}),
+        (LEADERBOARD + "hongkong.md", toks["ghp"], {SECRET}),
+        (LEADERBOARD + "japan.md", toks["xoxb"], {SECRET}),
+        (LEADERBOARD + "japan.md", key, {SECRET}),
+        (LEADERBOARD + "japan.md", f"cd {MAC_HOME}alice/Projects/x", {PERSONAL}),
+        (LEADERBOARD + "hongkong.md", f"{LINUX_HOME}bob/data/", {PERSONAL}),
+        (LEADERBOARD + "japan.md", email, {PERSONAL}),
+        (LEADERBOARD + "hongkong.md", artifact, {PERSONAL}),
+        (LEADERBOARD + "japan.md", toks["aws"] + " and " + email, {SECRET, PERSONAL}),
+        # Not exempt: the size rule still applies beside the content rule.
+        (LEADERBOARD + "japan/2026.md", toks["aws"], {SIZE, SECRET}),
+        (LEADERBOARD + "japan.json", email, {SIZE, PERSONAL}),
+    ]
+    for path, extra, rules in cases:
+        for size in (LIMIT + 1, LIMIT * 3):
+            found = by_path(run(cpt, {path: leaderboard_md(size, extra)}))
+            assert dict(found) == {path: rules}, (path, size, dict(found))
+
+    # Names under docs/leaderboard/ keep their name rules; only .md names there skip the size
+    # rule, and a leaderboard path under another root keeps its own rules.
+    over = leaderboard_md(LIMIT + 1)
+    names = {
+        LEADERBOARD + "KYI150712.txt": (b"x\n", {JRDB}),
+        LEADERBOARD + "SED250105.txt": (b"x\n" * LIMIT, {JRDB, SIZE}),
+        LEADERBOARD + "2025" + JVD: (RECORD, {JRAVAN}),
+        LEADERBOARD + "japan" + JVD.upper(): (RECORD * (LIMIT // len(RECORD) + 1), {JRAVAN, SIZE}),
+        LEADERBOARD + JV_DATA + "4901.pdf": (b"%PDF-1.7\n", {JRAVAN}),
+        LEADERBOARD + JV_DATA + "_full.xlsx": (b"PK\x03\x04" + b"\0" * LIMIT, {JRAVAN, SIZE}),
+        "data/" + LEADERBOARD + "japan.md": (over, {DATA, SIZE}),
+        "tests/fixtures/" + LEADERBOARD + "japan.md": (over, {FIXTURE, SIZE}),
+        LEADERBOARD + "japan.md": (over, set()),
+    }
+    found = by_path(run(cpt, {p: body for p, (body, _) in names.items()}))
+    assert dict(found) == {p: rules for p, (_, rules) in names.items() if rules}, dict(found)
+
+
 def test_a_jrdb_style_file_name_is_refused(cpt):
     files = {
         "KYI150712.txt": b"x\n",
@@ -313,6 +454,142 @@ def test_a_jrdb_style_file_name_is_refused(cpt):
         "tests/fixtures/synthetic/jrdb/BAC201231.txt",
     }
     assert_refused_exactly(cpt, files, refused, JRDB)
+
+
+def test_a_jvdata_record_file_is_refused_in_any_folder_and_case(cpt, tmp_path):
+    refused = {
+        "2025" + JVD: RECORD,
+        "x/2025" + JVD: RECORD,
+        "x/20251123" + JVD.upper(): RECORD,
+        "raw/jravan/RA20251123" + ".J" + "vd": b"",
+        "notes/jravan/2025/11/se_20251123" + ".jV" + "D": b"\x00\xff\x80\x1a",
+        "tests/fixtures/synthetic/jravan/sample" + JVD: RECORD,
+        "src/horsetrack/countries/japan/jravan/samples/hr" + JVD.upper(): RECORD,
+        ".cache/jv/" + JVD: RECORD,
+        # A JV-Data name that is not a spec type: a record file, reported once.
+        "docs/" + JV_DATA + JVD: RECORD,
+    }
+    # The other rules still apply beside jravan.
+    alongside = {
+        "data/raw/jravan/20251123" + JVD: (RECORD, {DATA}),
+        "tests/fixtures/jravan/2025" + JVD: (RECORD, {FIXTURE}),
+        "exports/2025_full" + JVD.upper(): (RECORD * (LIMIT // len(RECORD) + 1), {SIZE}),
+    }
+    clean = {
+        "x/2025.txt": RECORD,
+        "x/2025.jv": RECORD,
+        "x/jvd.txt": b"x\n",
+        "docs/jravan.md": ("Record files end " + JVD + ".\n").encode(),
+    }
+    files = {**refused, **{p: body for p, (body, _) in alongside.items()}, **clean}
+    expected = {p: (JRAVAN_RECORD, set()) for p in refused}
+    expected.update({p: (JRAVAN_RECORD, rules) for p, (_, rules) in alongside.items()})
+    assert_jravan(cpt, files, expected)
+
+    # The command reports tracked record files only, one line each.
+    tracked = {
+        "README.md": b"# demo\n",
+        "2025" + JVD: RECORD,
+        "raw/jravan/20251123" + JVD.upper(): RECORD,
+    }
+    repo = tracked_repo(tmp_path, tracked, {"scratch/2026" + JVD: RECORD})
+    proc = run_script(repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    lines = sorted(ln for ln in proc.stdout.splitlines() if ln.strip())
+    assert lines == sorted(
+        [
+            "2025" + JVD + ": " + JRAVAN + ": " + JRAVAN_RECORD,
+            "raw/jravan/20251123" + JVD.upper() + ": " + JRAVAN + ": " + JRAVAN_RECORD,
+        ]
+    ), lines
+
+
+def test_the_jvdata_specification_is_refused(cpt, tmp_path):
+    xlsx = b"PK\x03\x04" + b"\x00" * 26
+    pdf = b"%PDF-1.7\n%made up\n"
+    refused = {
+        "docs/" + JV_DATA + "4901.xlsx": xlsx,
+        JV_DATA + "4901.pdf": pdf,
+        JV_DATA + ".pdf": pdf,
+        JV_DATA + "4901.XLSX": xlsx,
+        "specs/jravan/" + JV_DATA.lower() + "4901.xlsx": xlsx,
+        "notes/" + JV_DATA.upper() + "_spec.Pdf": pdf,
+        "x/" + "jV-" + "dAtA" + " 4.9.0.1.pDF": pdf,
+        "tests/fixtures/synthetic/" + JV_DATA + "_sample.xlsx": xlsx,
+        "docs/jravan/" + JV_DATA + "仕様書_4.9.0.1.xlsx": xlsx,
+        "blank/" + JV_DATA + "4901.pdf": b"",
+    }
+    alongside = {
+        "data/specs/" + JV_DATA + "4901.pdf": (pdf, {DATA}),
+        "tests/fixtures/jravan/" + JV_DATA + "4901.xlsx": (xlsx, {FIXTURE}),
+        "docs/" + JV_DATA + "_full.pdf": (pdf + b"\0" * LIMIT, {SIZE}),
+    }
+    clean = {
+        JV_DATA + "4901.csv": b"a,b\n",
+        "notes/" + JV_DATA + ".md": b"# notes\n",
+        "docs/spec.pdf": pdf,
+        "reports/jravan_counts.xlsx": xlsx,
+    }
+    files = {**refused, **{p: body for p, (body, _) in alongside.items()}, **clean}
+    expected = {p: (JRAVAN_SPEC, set()) for p in refused}
+    expected.update({p: (JRAVAN_SPEC, rules) for p, (_, rules) in alongside.items()})
+    assert_jravan(cpt, files, expected)
+
+    tracked = {
+        "docs/" + JV_DATA + "4901.xlsx": xlsx,
+        JV_DATA + "4901.pdf": pdf,
+        "notes/" + JV_DATA + ".md": b"# notes\n",
+        "docs/specs/jravan.md": ("Layouts: " + JV_DATA + "4901.xlsx, kept outside git.\n").encode(),
+    }
+    repo = tracked_repo(tmp_path, tracked, {"scratch/" + JV_DATA + "4902.pdf": pdf})
+    proc = run_script(repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    lines = sorted(ln for ln in proc.stdout.splitlines() if ln.strip())
+    assert lines == sorted(
+        [
+            "docs/" + JV_DATA + "4901.xlsx: " + JRAVAN + ": " + JRAVAN_SPEC,
+            JV_DATA + "4901.pdf: " + JRAVAN + ": " + JRAVAN_SPEC,
+        ]
+    ), lines
+
+
+def test_jravan_names_without_data_are_not_refused(cpt):
+    spec_doc = (
+        "# JRA-VAN\n\nRecord files end " + JVD + " and stay under $HORSETRACK_DATA_DIR/raw/jravan;"
+        " the layouts come from " + JV_DATA + "4901.xlsx under $HORSETRACK_DATA_DIR/specs/jravan.\n"
+    )
+    clean = {
+        "notes/jvd.md": ("# What a " + JVD + " file holds\n").encode(),
+        "docs/specs/jravan.md": spec_doc.encode(),
+        "docs/research/jravan-cloud-windows.md": b"# JRA-VAN on a cloud Windows VM\n",
+        "tests/countries/japan/test_jravan_spec.py": ("SPEC = '" + JV_DATA + ".xlsx'\n").encode(),
+        "tests/countries/japan/test_jravan_records.py": b"def test_x():\n    pass\n",
+        "src/horsetrack/countries/japan/jravan/__init__.py": b"",
+        "src/horsetrack/countries/japan/jravan/jvd.py": ("SUFFIX = '" + JVD + "'\n").encode(),
+        "src/horsetrack/countries/japan/jravan/" + JV_DATA.lower() + "_layouts.py": b"X = 1\n",
+        "tests/fixtures/synthetic/jravan/ra_record.txt": RECORD,
+        # Near misses on the record rule: "jvd" in the name, but the name does not end ".jvd".
+        "x/jvd.txt": b"x\n",
+        "x/a.jvdx": b"x\n",
+        "x/2025jvd": RECORD,
+        "docs/jvd": b"x\n",
+        "x/2025_jvd.csv": b"a,b\n",
+        "x/jvd/2025.txt": RECORD,
+        # Near misses on the spec rule: a JV-Data name of another type, or .xlsx/.pdf without
+        # a name starting JV-Data.
+        JV_DATA + "4901.csv": b"a,b\n",
+        "notes/" + JV_DATA + ".md": b"# notes\n",
+        "docs/my" + JV_DATA + ".xlsx": b"PK\x03\x04",
+        "docs/spec.pdf": b"%PDF-1.7\n",
+        "reports/jravan.xlsx": b"PK\x03\x04",
+    }
+    # A live rule beside them, so passing means these names are judged clean, not unchecked.
+    control = {"x/2025" + JVD: RECORD, JV_DATA + "4901.pdf": b"%PDF-1.7\n"}
+    assert_jravan(
+        cpt,
+        {**clean, **control},
+        {"x/2025" + JVD: (JRAVAN_RECORD, set()), JV_DATA + "4901.pdf": (JRAVAN_SPEC, set())},
+    )
 
 
 def test_secret_patterns_are_refused_and_masked(cpt):

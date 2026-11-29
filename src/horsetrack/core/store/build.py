@@ -3,7 +3,8 @@ contract: docs/specs/store.md, "Build").
 
     manifest (read-only) -> pages to parse (new sha256 or parser version) -> parse cache
     parse cache -> one frame per table -> keys denormalised, runners enriched from horse_runs
-    -> processed_dir(source)/<table>.parquet (atomic) + _build.json + reports_dir()/store-build-*.md
+    -> processed_dir(source)/<table>.parquet (atomic; the tables that lead with their day a row
+       group per run of one race day, #510) + _build.json + reports_dir()/store-build-*.md
 
 `page_types` and `limit` only restrict what is PARSED in this run; the tables are always assembled
 from every cached page that still matches the manifest, so a partial run never drops rows an
@@ -31,6 +32,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -502,11 +504,42 @@ def _enrich_runners(
     }
 
 
+def _attach_rail_setting(
+    races: pd.DataFrame, source: str, going_pages: list[dict[str, Any]], summary: BuildSummary
+) -> pd.DataFrame:
+    """`races` with `rail_setting` from the going pages (ticket #253), through the adapter's
+    `parse_going` / `attach_rail_setting`. Read from the raw cache on every build, never through
+    the parse cache: they are few, and a page added since the last build must show. A page that
+    cannot be read or parsed is listed in the summary and leaves the rest alone."""
+    adapter = get_adapter(source)
+    if not going_pages:
+        return races
+    parts = []
+    for row in going_pages:
+        page = parse_worker.read_raw_page(_job(source, row, ""))
+        label = {"page_type": row["page_type"], "key": row["key"]}
+        if page is None:
+            summary.unreadable.append({**label, "error": "raw file missing or corrupt"})
+            continue
+        try:
+            parts.append(adapter.parse_going(page))
+        except Exception as exc:  # an error page or a redesign: not fatal to the build
+            summary.failed.append({**label, "error": " ".join(str(exc).split())[:300]})
+    if not parts:
+        return races
+    return adapter.attach_rail_setting(races, pd.concat(parts, ignore_index=True))
+
+
 def _assemble(
-    frames: dict[str, pd.DataFrame], source: str, summary: BuildSummary, present_types: set[str]
+    frames: dict[str, pd.DataFrame],
+    source: str,
+    summary: BuildSummary,
+    present_types: set[str],
+    going_pages: list[dict[str, Any]],
 ) -> dict[str, pd.DataFrame]:
     """`present_types`: the page types the manifest holds; a SOURCE_TABLES table is written only
-    when one of its page types is among them."""
+    when one of its page types is among them. `going_pages`: the manifest rows of the source's
+    going pages (馬場情報), which fill `races.rail_setting`."""
     start_month = season_start_month(source)
     _drop_duplicate_pages(frames, "races", "race_id", summary)
     _drop_duplicate_pages(frames, "horses", "horse_id", summary, newest="profile_scraped_utc")
@@ -527,6 +560,8 @@ def _assemble(
             [instants.get(rid) for rid in races["race_id"]], index=races.index, dtype=_UTC_DTYPE
         )
 
+    races = _attach_rail_setting(races, source, going_pages, summary)
+
     keys = _race_keys(runners["race_id"])
     for column in ("meeting_id", "race_date", "venue", "race_no"):
         runners[column] = keys[column]
@@ -538,7 +573,11 @@ def _assemble(
     names = [name for name in schemas.FED_BY if name not in schemas.SOURCE_TABLES]
     for name in schemas.SOURCE_TABLES:
         if present_types & set(schemas.FED_BY[name]):
-            frames[name] = _first_non_null(frames[name], schemas.TABLES[name].sort_by[0])
+            keys = schemas.LATEST_FETCH.get(name)
+            if keys is not None:
+                frames[name] = _latest_fetch(frames[name], keys)
+            else:
+                frames[name] = _first_non_null(frames[name], schemas.TABLES[name].sort_by[0])
             names.append(name)
     out = {}
     for name in names:
@@ -562,6 +601,16 @@ def _first_non_null(frame: pd.DataFrame, id_column: str) -> pd.DataFrame:
     return first.astype(object).where(first.notna(), None)
 
 
+def _latest_fetch(frame: pd.DataFrame, keys: tuple[str, ...]) -> pd.DataFrame:
+    """One row per `keys` (e.g. one publication of a race's Win sales): the row with the latest
+    `fetched_utc`, the smaller page key on a tie; rows missing a key are dropped."""
+    frame = frame.loc[frame[list(keys)].notna().all(axis=1)]
+    frame = frame.sort_values(
+        ["fetched_utc", PAGE_KEY], ascending=[False, True], kind="stable", na_position="last"
+    )
+    return frame.drop_duplicates(list(keys), keep="first")
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -580,8 +629,30 @@ def _replace_atomically(tmp: Path, path: Path) -> None:
         raise
 
 
+def _by_day(table: str) -> bool:
+    """A dated table whose declared sort leads with its day (race_id's second part is the day):
+    `meetings`, `races`, `runners`, `win_sales`. `horse_runs` (horse_id first, so its day changes
+    on nearly every row) and the tables without a race_date keep the writer's default row groups
+    (#678)."""
+    spec = schemas.TABLES[table]
+    return "race_date" in spec.columns and spec.sort_by[0] in ("race_id", "race_date")
+
+
+def _day_runs(table: pa.Table) -> list[pa.Table]:
+    """`table` cut, in its own row order, into its maximal runs of one race day (zero-copy
+    slices); a run of rows without a day is a run of its own. Nothing is re-sorted, so a day whose
+    rows come in several runs gives several slices."""
+    day = pc.fill_null(table["race_date"].cast(pa.int32()), _INT32_MAX).to_numpy()
+    edges = [0, *(np.flatnonzero(day[1:] != day[:-1]) + 1).tolist(), table.num_rows]
+    return [table.slice(lo, hi - lo) for lo, hi in zip(edges, edges[1:], strict=False)]
+
+
 def _write_tables(tables: dict[str, pd.DataFrame], folder: Path) -> None:
-    """Every table goes to a tmp file first; only when all are written are they moved into place."""
+    """Every table goes to a tmp file first; only when all are written are they moved into place.
+    A table that leads with its day (`_by_day`) is written a row group per run of one race day in
+    its row order (#510), so each group's race_date statistics record one day with no null and a
+    development read prunes every holdout day's group from the footer alone (D14); the others get
+    the writer's default row groups."""
     folder.mkdir(parents=True, exist_ok=True)
     staged = []
     try:
@@ -589,7 +660,12 @@ def _write_tables(tables: dict[str, pd.DataFrame], folder: Path) -> None:
             tmp = folder / f"{name}.parquet.{os.getpid()}.tmp"
             staged.append((tmp, folder / f"{name}.parquet"))
             table = pa.Table.from_pandas(frame, schema=arrow_schema(name), preserve_index=False)
-            pq.write_table(table, tmp, compression="zstd")
+            if _by_day(name) and table.num_rows:
+                with pq.ParquetWriter(tmp, table.schema, compression="zstd") as writer:
+                    for part in _day_runs(table):
+                        writer.write_table(part, row_group_size=part.num_rows)
+            else:
+                pq.write_table(table, tmp, compression="zstd")
     except BaseException:
         for tmp, _ in staged:
             tmp.unlink(missing_ok=True)
@@ -680,7 +756,11 @@ def build_tables(
     keys first) restrict the parsing of this run only. Safe to run while a backfill adds pages."""
     started = time.monotonic()
     summary = BuildSummary(source)
+    going_type = getattr(get_adapter(source), "going_page_type", None)
     manifest = read_manifest(source)
+    # going pages are consumed at assembly (_attach_rail_setting), not parsed into the cache
+    going_pages = [row for row in manifest if row["page_type"] == going_type]
+    manifest = [row for row in manifest if row["page_type"] != going_type]
 
     by_type = Counter(row["page_type"] for row in manifest)
     versions = {
@@ -699,7 +779,8 @@ def build_tables(
         _parse_pages(jobs, default_workers() if workers is None else int(workers), cache, summary)
         frames, included = _collect(cache, wanted, summary)
 
-    tables = _assemble(frames, source, summary, {page_type for page_type, _ in wanted})
+    present_types = {page_type for page_type, _ in wanted}
+    tables = _assemble(frames, source, summary, present_types, going_pages)
     _write_tables(tables, processed_dir(source))
 
     included = _account(summary, pages, jobs, included)
