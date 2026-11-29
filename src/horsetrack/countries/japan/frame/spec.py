@@ -6,8 +6,9 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
-  records a count; both reach the build record of the block being built (`frame.build`).
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread),
+  `read_undated` a whole table without a race day, and `count` records a count; all reach the
+  build record of the block being built (`frame.build`).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -135,6 +137,21 @@ def read_year(
         source=source,
         full_era=full_era,
     )
+
+
+def read_undated(table: str, *, columns: Sequence[str], source: str = "jravan") -> pa.Table:
+    """The `columns` of a whole table without a race day (such as jravan `course_notes`, #915),
+    which holds no holdout row to drop; the file becomes an input of the block being built."""
+    if not columns:
+        raise ValueError("columns are required: name the columns to read (no whole-table read)")
+    relative = Path("processed") / source / f"{table}.parquet"
+    path = paths.data_dir() / relative
+    if "race_date" in pq.read_schema(path).names:
+        raise ValueError(f"{table} has race days: read it through read_year")
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[relative.as_posix()] = path
+    return pq.read_table(path, columns=list(columns))
 
 
 def count(name: str, value: int) -> None:
