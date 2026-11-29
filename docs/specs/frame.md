@@ -77,8 +77,10 @@ in the repository.
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
   block's `y_has_` flag (`Column` refuses any other).
 - Missing values are null (NaN in floats), never a sentinel. Blocks hold raw values only.
-- A block name, or a column name other than a key, is declared once over all the block modules.
-  `registry()` raises a ValueError naming both modules otherwise.
+- A block name is declared once over all the block modules, and so is a column name, unless it is
+  a key of one of the blocks declaring it (a long block keyed by a spine feature, such as
+  `captures` on `horse_no`, or carrying a spine key, such as its `horse_id`). `registry()` raises
+  a ValueError naming both modules otherwise.
 
 ## Availability rules as block rules
 
@@ -126,6 +128,55 @@ A year without a development race day writes nothing and reports 0 spine rows.
 named blocks' first `first_year` to the last race year of the jravan races, taken from the races
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
+
+## The capture panel
+
+`blocks/captures.py`, the long block `captures` (#899; rule `avail`, key `race_id, horse_no,
+stamp_utc`), holds every kept JRA-VAN history board from the eve to T-post_close_min, a row per
+horse and capture, at its true time under #792's rule (docs/specs/board-at-t.md, "JRA-VAN
+history: stamp plus lag"). It replaces #809's board panel and feeds the money-flow member (#810)
+and the checkpoint blocks (#900).
+
+- The lag is `board.snapshot.load_board_lag()` (`$HORSETRACK_DATA_DIR/reports/
+  jravan-board-lag.json`, private, D21). A missing file is `BoardLagUnknown`, which stops the
+  build before any day is read and writes no file of the block. The lag file is an input of the
+  build record, so its sha256 is there.
+- It reads `processed/jravan/odds_timeseries/<YYYY-MM-DD>.parquet` for each of the year's spine
+  days, one day at a time, column-scoped (`race_id, pool, combination, snapshot_utc, post_utc,
+  odds, odds_hi, investment, status_raw`). A holdout day's file (`is_holdout_day('japan', d)` on
+  the file name's date) is never opened, even when the spine handed in names that day (counted
+  `holdout_day`). A missing day file is counted (`missing_day_file`); each day file read is an
+  input of the build record. Only the spine's races are kept.
+- `frame/checkpoints.py` decides which captures are kept. A capture is the rows of a race sharing
+  a `snapshot_utc`; the post is the row's `post_utc` and the race date the date in its race_id.
+  - `kept_captures(day, lag=)` returns the day file's rows of the kept captures with a `kind`:
+    `eve`, the race's latest capture stamped before 00:00 JST of its race date; `morning`, its
+    first capture stamped at or after 07:00 JST; `window`, every capture stamped from post - 60
+    min to post - post_close_min, both ends included. A capture keeps one kind, eve before morning
+    before window. A row stamped fewer than post_close_min minutes before its post, or without a
+    post, is never kept.
+  - `checkpoint_rows(day, checkpoint=, lag=)`, `checkpoint` one of `CHECKPOINTS` (`eve, morning,
+    t60, t30, t20, t11, t6`; `MINUTES` gives the t's minutes), returns one row per (race_id, pool,
+    combination), `__pool__` totals included, in the day file's columns. For eve and morning it is
+    that kind's rows; for `t<k>` the latest non-post-close row of the whole day file stamped at or
+    before post - k min, so at t11 and t6 the board it makes is `history_checkpoint`. A `__pool__`
+    row without an investment is skipped, and at one stamp the later row wins, as on the board.
+- Each row carries its own time, `avail_utc` (kind `avail`), and the block has no `has_` flag: a
+  row exists only where the history has the capture.
+- Its columns, per (race_id, horse_no, stamp_utc), from the capture's WIN and PLACE rows (a
+  capture with neither, such as a Quinella-only stamp, adds no row):
+  - `horse_id`, the spine's runner of that horse_no (null where the spine has none, counted
+    `no_spine_runner`), and `kind`;
+  - `stamp_utc`, `avail_utc` (stamp + lag_s), both timestamp[us, UTC], and `min_to_post`
+    ((post - stamp) in minutes, float64);
+  - `win_odds`, `place_lo`, `place_hi` (float32, null where unpriced or scratched) and
+    `scratched` (true where the WIN or PLACE row's status_raw is `SCR`, else false);
+  - `win_pool_yen`, `place_pool_yen`, `bracket_pool_yen`, `quinella_pool_yen`: the capture's
+    `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA and QUINELLA, null where it has none.
+- `load_captures(years=None, *, columns=None, before=None)` reads `long/captures/<YYYY>.parquet`:
+  every year built, or the named years (a year not built is a FileNotFoundError); only `columns`;
+  and with `before` (an aware datetime) only the rows with `avail_utc <= before`, whether or not
+  `avail_utc` is among the columns.
 
 ## Adding a block
 

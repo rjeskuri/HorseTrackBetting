@@ -6,8 +6,9 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
-  records a count; both reach the build record of the block being built (`frame.build`).
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), `add_input`
+  names another file a block reads, and `count` records a count; all reach the build record of
+  the block being built (`frame.build`).
 """
 
 from __future__ import annotations
@@ -135,6 +136,14 @@ def read_year(
         source=source,
         full_era=full_era,
     )
+
+
+def add_input(path: Path) -> None:
+    """Make `path`, a file under the data dir, an input of the block being built (for a file a
+    block reads other than through `read_year`)."""
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[path.relative_to(paths.data_dir()).as_posix()] = path
 
 
 def count(name: str, value: int) -> None:
