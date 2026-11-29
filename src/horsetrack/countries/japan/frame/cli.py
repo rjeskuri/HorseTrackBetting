@@ -50,7 +50,8 @@ def build_command(
     ] = None,
 ) -> None:
     """Build the named blocks (default: all) for the named years (default: from each block's
-    first year to the last race year) under the data dir; the spine is written with any block."""
+    first year to the last race year) under the data dir; the spine is written with any runners
+    or pairs block, and a long block such as `runs` is built from its sources alone."""
     try:
         found = registry()
         names = list(found) if not block else list(dict.fromkeys(block))
