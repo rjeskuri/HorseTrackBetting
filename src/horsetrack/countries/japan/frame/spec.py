@@ -6,9 +6,10 @@ how a block reads its sources.
   year.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
-  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), `read_races`
-  a table without a race_date for the race ids such a read returned, and `count` records a count;
-  all reach the build record of the block being built (`frame.build`).
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
+  `where` in the scan), and `count` records a count; both reach the build record of the block
+  being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
+  pedigree, the dividends) by key, column-scoped.
 """
 
 from __future__ import annotations
@@ -139,16 +140,15 @@ def read_year(
     )
 
 
-def read_races(
-    table: str, *, columns: Sequence[str], race_ids: Sequence[str], source: str = "jravan"
+def read_static(
+    table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
 ) -> pa.Table:
-    """The rows of `table`, a table without a race_date (the jravan `dividends`), whose race_id is
-    one of `race_ids` (the ids a `read_year` returned, so no holdout day's), holding `columns` in
-    file order; the file becomes an input of the block being built. A row group mixing days is
-    decoded and its other races dropped by the scan's filter."""
-    path = _input(source, table)
-    keep = ds.field("race_id").isin(sorted(set(race_ids)))
-    return pq.read_table(path, columns=list(columns), filters=keep)
+    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    `values`, holding exactly `columns` (the key among them); the file becomes an input of the
+    block being built. Only the named columns and the matching rows are read."""
+    return pq.read_table(
+        _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
+    )
 
 
 def _input(source: str, table: str) -> Path:

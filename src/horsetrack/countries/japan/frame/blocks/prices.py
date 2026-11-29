@@ -2,7 +2,7 @@
 
 Sources: the jravan `final_odds` and `pool_votes` (`spec.read_year` with `touches_price=True,
 full_era=True`, D10 as amended, #805, so pre-2014 years build; only their WIN and PLACE slots and
-`__pool__` rows are read) and the jravan `dividends` (no race_date: `spec.read_races` for the
+`__pool__` rows are read) and the jravan `dividends` (no race_date: `spec.read_static` by the
 spine's race ids). The rows are taken as the tables keep them, whatever their `data_kubun`.
 
 - Per runner, matched on its horse_no as the WIN or PLACE combination (a runner without one
@@ -24,7 +24,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
 from horsetrack.countries.japan.frame.rules import block_rule
-from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, read_races, read_year
+from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, read_static, read_year
 
 BLOCK = "y_price"
 FLAG = "y_has_price"
@@ -79,10 +79,11 @@ def build_prices(year: int, spine: pd.DataFrame) -> pd.DataFrame:
         ),
         "pool_votes": _read("pool_votes", ["votes"], year, near),
     }
-    paid = read_races(
+    paid = read_static(
         "dividends",
         columns=["race_id", "pool", "combination", "dividend", "is_refund"],
-        race_ids=spine["race_id"].unique().tolist(),
+        key="race_id",
+        values=spine["race_id"].unique().tolist(),
     )
     tables["dividends"] = paid.to_pandas(types_mapper=_NULLABLE)
 
