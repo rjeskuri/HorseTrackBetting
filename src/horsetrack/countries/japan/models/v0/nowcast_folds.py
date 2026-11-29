@@ -1193,6 +1193,40 @@ def fit_folds(variant: str) -> dict:
     return manifest
 
 
+def load_folds(variant: str) -> FoldNowcasts:
+    """The fold fits `fit_folds(variant)` wrote, read back through its manifest; a fold listed
+    without a fit keeps its error. FileNotFoundError without the manifest or a fit file it names,
+    ValueError when the manifest is another variant's or a fit's id is not the one it lists."""
+    folder = paths.data_dir() / "models" / COUNTRY / "v0" / "folds" / variant
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("variant") != variant:
+        raise ValueError(f"{folder}/manifest.json is {manifest.get('variant')!r}, not {variant!r}")
+    folds = []
+    for entry in manifest["folds"]:
+        model = None
+        if entry.get("fit_id"):
+            text = (folder / f"nowcast-{entry['fit_id']}.json").read_text(encoding="utf-8")
+            model = NowcastV0.from_json(text)
+            if model.fit_id != entry["fit_id"]:
+                raise ValueError(f"fold {entry['fold']}: the fit file is not {entry['fit_id']}")
+        offsets = entry.get("era_offsets", [])
+        offsets = {(o["pool"], int(o["age"])): float(o["delta"]) for o in offsets}
+        folds.append(
+            FoldFit(
+                entry["fold"],
+                date.fromisoformat(entry["test_start"]),
+                date.fromisoformat(entry["test_end"]),
+                date.fromisoformat(entry["train_end"]),
+                tuple(entry["days"]),
+                tuple(entry["test_days"]),
+                model,
+                offsets,
+                entry.get("error"),
+            )
+        )
+    return FoldNowcasts(variant, tuple(folds))
+
+
 def run_command(variant: str | None) -> None:
     """`nowcast-fit --folds --variant <name>`."""
     if variant not in VARIANTS:
