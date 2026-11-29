@@ -6,6 +6,6 @@ cd "$(dirname "$0")/.."
 
 uv run ruff check .
 uv run ruff format --check .
-uv run pytest -q -n 4
+uv run pytest -q -n 4 --junitxml=test-results/junit.xml --phase-timings=test-results/phase-timings.json
 
 echo VERIFY OK

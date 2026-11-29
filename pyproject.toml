@@ -52,4 +52,5 @@ pythonpath = ["src"]
 addopts = "-ra --strict-markers"
 markers = [
     "local: needs real scraped pages under $HORSETRACK_DATA_DIR/fixtures; skipped when absent",
+    "needs_node: runs node; skipped when node is missing, failed instead when HORSETRACK_REQUIRE_NODE=1",
 ]

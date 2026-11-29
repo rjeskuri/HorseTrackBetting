@@ -15,12 +15,29 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # A needs_node page test fails here instead of skipping when node is missing (#858).
+      HORSETRACK_REQUIRE_NODE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0
         with:
           enable-cache: true
+          python-version: "3.14"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
       - name: Install
         run: uv sync --locked --all-extras --dev
       - name: Verify
         run: scripts/verify.sh
+      # verify.sh writes the JUnit XML and the per-test phase timings; kept on failure too.
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings
+          path: |
+            test-results/junit.xml
+            test-results/phase-timings.json
+          if-no-files-found: warn

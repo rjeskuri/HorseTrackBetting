@@ -113,7 +113,7 @@ REPO = Path(__file__).resolve().parents[3]
 WEB = REPO / "src" / "horsetrack" / "countries" / "japan" / "board" / "web"
 PAGE, SCRIPT, BOARD_JS = WEB / "shadow.html", WEB / "shadow.js", WEB / "board.js"
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
+needs_node = pytest.mark.needs_node  # skip or fail decided at run time (horsetrack.pytest_plugin)
 
 UTC = timezone.utc
 JST = timezone(timedelta(hours=9))

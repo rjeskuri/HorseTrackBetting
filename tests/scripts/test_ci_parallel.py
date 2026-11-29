@@ -3,8 +3,24 @@
 The suite runs in parallel with pytest-xdist from scripts/verify.sh, the dependency is declared and
 locked, and the verify job's timeout is at most 30 minutes (#600 set 20; the owner raised it to 30
 in #697 while many PRs are in flight). These tests read the config files; they never run the suite.
+
+Ticket #858 (CI cost visible, toolchain explicit) adds, all read from .github/workflows/ci.yml and
+scripts/verify.sh:
+
+* the verify job pins Python (setup-uv's or setup-python's `python-version`, `UV_PYTHON`, or
+  `uv sync --python`) to an explicit 3.x version, and Node with an `actions/setup-node` step whose
+  `node-version` is an explicit major (e.g. `22` or `22.x`, never `lts/*` or `latest`), both before
+  the step that runs scripts/verify.sh;
+* `HORSETRACK_REQUIRE_NODE` is "1" in the workflow, job or verify-step env, so a `needs_node` page
+  test fails in CI when node is missing (tests/test_pytest_plugin.py pins that behaviour);
+* the suite's pytest run (verify.sh's pytest line, plus `PYTEST_ADDOPTS` from the workflow env)
+  writes a JUnit XML (`--junitxml=PATH`) and the per-test phase timings
+  (`--phase-timings=PATH`, horsetrack.pytest_plugin), and an `actions/upload-artifact` step after
+  the verify step, with `if: always()`, uploads a `path` that covers both files, so the timings
+  survive a failing suite.
 """
 
+import fnmatch
 import re
 import shlex
 from pathlib import Path
@@ -97,4 +113,156 @@ def test_uv_lock_has_a_pytest_xdist_package_entry():
     locked_dev = [d["name"].lower().replace("_", "-") for d in project["dev-dependencies"]["dev"]]
     assert "pytest-xdist" in locked_dev, (
         f"uv.lock's dev group for the project does not list pytest-xdist: {locked_dev}"
+    )
+
+
+# ---------- #858: pinned toolchain, require-node flag, timing artifact ----------
+
+VERIFY_SCRIPT = "scripts/verify.sh"
+FLAG = "HORSETRACK_REQUIRE_NODE"
+PYTHON_VERSION = re.compile(r"3\.(\d+)(\.\d+)?")
+NODE_VERSION = re.compile(r"(\d+)(\.(x|\d+)){0,2}")
+
+
+def _workflow() -> dict:
+    return yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+
+def _job() -> dict:
+    return _workflow()["jobs"]["verify"]
+
+
+def _steps() -> list[dict]:
+    return _job()["steps"]
+
+
+def _verify_index(steps: list[dict]) -> int:
+    """The index of the step that runs scripts/verify.sh."""
+    hits = [i for i, step in enumerate(steps) if VERIFY_SCRIPT in str(step.get("run", ""))]
+    assert hits, f"no step of the verify job runs {VERIFY_SCRIPT}"
+    return hits[0]
+
+
+def _uses(step: dict, action: str) -> bool:
+    return str(step.get("uses", "")).split("@", 1)[0] == action
+
+
+def _env_values(name: str) -> list[str]:
+    """`name` as set in the workflow env, the verify job env and the verify step's env."""
+    steps = _steps()
+    scopes = [_workflow().get("env"), _job().get("env"), steps[_verify_index(steps)].get("env")]
+    return [str(scope[name]) for scope in scopes if isinstance(scope, dict) and name in scope]
+
+
+def _pytest_tokens() -> list[str]:
+    """Every token the suite's pytest run receives: verify.sh's pytest lines and PYTEST_ADDOPTS."""
+    tokens = [t for command in _pytest_commands() for t in command]
+    for value in _env_values("PYTEST_ADDOPTS"):
+        tokens += shlex.split(value)
+    return tokens
+
+
+def _option_values(tokens: list[str], names: tuple[str, ...]) -> list[str]:
+    values = []
+    for i, token in enumerate(tokens):
+        for name in names:
+            if token == name and i + 1 < len(tokens):
+                values.append(tokens[i + 1])
+            elif token.startswith(name + "="):
+                values.append(token.split("=", 1)[1])
+    return values
+
+
+def _covers(entry: str, path: str) -> bool:
+    """Whether an upload-artifact `path` line `entry` (file, directory or glob) uploads `path`."""
+    entry = entry.strip()
+    if not entry or entry.startswith("!"):
+        return False
+    entry = entry.removeprefix("./").rstrip("/")
+    path = path.removeprefix("./")
+    return path == entry or path.startswith(entry + "/") or fnmatch.fnmatch(path, entry)
+
+
+def _output_paths() -> dict[str, str]:
+    tokens = _pytest_tokens()
+    found = {
+        "junit": _option_values(tokens, ("--junitxml", "--junit-xml")),
+        "phase timings": _option_values(tokens, ("--phase-timings",)),
+    }
+    for what, values in found.items():
+        assert values, (
+            f"the suite's pytest run writes no {what} file: no such option on verify.sh's pytest"
+            f" line or in PYTEST_ADDOPTS ({tokens})"
+        )
+        assert len(values) == 1, f"more than one {what} path given: {values}"
+        assert "$" not in values[0], f"{what} path must be literal, got {values[0]!r}"
+    return {what: values[0] for what, values in found.items()}
+
+
+def test_ci_pins_an_explicit_python_version_before_verify():
+    steps = _steps()
+    verify = _verify_index(steps)
+    pins = list(_env_values("UV_PYTHON"))
+    for step in steps[:verify]:
+        if _uses(step, "astral-sh/setup-uv") or _uses(step, "actions/setup-python"):
+            version = (step.get("with") or {}).get("python-version")
+            if version is not None:
+                pins.append(str(version))
+        run = str(step.get("run", ""))
+        if "uv sync" in run:
+            pins += _option_values(shlex.split(run, comments=True), ("--python",))
+    assert pins, (
+        "the verify job does not pin Python: give setup-uv or setup-python a python-version,"
+        " set UV_PYTHON, or pass --python to uv sync, before the verify step"
+    )
+    for pin in pins:
+        match = PYTHON_VERSION.fullmatch(pin.strip())
+        assert match, f"Python pin {pin!r} is not an explicit 3.x version"
+        assert int(match.group(1)) >= 10, f"Python pin {pin!r} is below requires-python 3.10"
+
+
+def test_ci_pins_an_explicit_node_major_before_verify():
+    steps = _steps()
+    verify = _verify_index(steps)
+    nodes = [(i, s) for i, s in enumerate(steps) if _uses(s, "actions/setup-node")]
+    assert nodes, "the verify job has no actions/setup-node step"
+    for index, step in nodes:
+        assert index < verify, "actions/setup-node must run before the verify step"
+        version = (step.get("with") or {}).get("node-version")
+        assert version is not None, "actions/setup-node has no node-version"
+        match = NODE_VERSION.fullmatch(str(version).strip())
+        assert match, f"node-version {version!r} is not an explicit major (e.g. 22 or 22.x)"
+        assert int(match.group(1)) >= 18, f"node-version {version!r} is older than Node 18"
+
+
+def test_ci_sets_the_require_node_flag_for_verify():
+    values = _env_values(FLAG)
+    assert values, f"{FLAG} is not set in the workflow, verify job or verify step env"
+    assert all(v == "1" for v in values), f"{FLAG} must be '1', got {values}"
+
+
+def test_suite_run_writes_junit_and_phase_timings():
+    paths = _output_paths()
+    assert paths["junit"] != paths["phase timings"], f"one path for both outputs: {paths}"
+    assert paths["junit"].endswith(".xml"), f"junit path should be an .xml file: {paths}"
+
+
+def test_ci_uploads_the_timing_files_even_when_verify_fails():
+    steps = _steps()
+    verify = _verify_index(steps)
+    uploads = [(i, s) for i, s in enumerate(steps) if _uses(s, "actions/upload-artifact")]
+    assert uploads, "the verify job has no actions/upload-artifact step"
+    paths = _output_paths()
+    good = []
+    for index, step in uploads:
+        lines = str((step.get("with") or {}).get("path", "")).splitlines()
+        if (
+            index > verify
+            and "always()" in str(step.get("if", ""))
+            and all(any(_covers(line, p) for line in lines) for p in paths.values())
+        ):
+            good.append(step)
+    assert good, (
+        "no actions/upload-artifact step after the verify step has `if: always()` and a path"
+        f" covering {sorted(paths.values())}: {[s for _, s in uploads]}"
     )
