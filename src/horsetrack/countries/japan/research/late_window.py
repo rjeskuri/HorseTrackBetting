@@ -316,6 +316,7 @@ class _Records:
     moves: list[tuple] = field(default_factory=list)  # (pool, start, end, band, d)
     boards: list[tuple] = field(default_factory=list)  # (pool, k, page_age | None)
     favourites: list[tuple] = field(default_factory=list)  # (k, changed)
+    captures: list[tuple] = field(default_factory=list)  # (pool, start, end, same capture)
 
     def add(self, race: RaceLog) -> None:
         p = _prepare(race.rows)
@@ -333,6 +334,7 @@ class _Records:
                 first, last = boards[start], boards[end]
                 if first is None or last is None:
                     continue
+                self.captures.append((pool, start, end, first.snapshot_utc == last.snapshot_utc))
                 for combination, o_start in first.odds.items():
                     o_end = last.odds.get(combination)
                     if o_end is not None and o_end > 0:
@@ -388,6 +390,30 @@ def _move_frame(moves: list[tuple], *, by_band: bool = True) -> pd.DataFrame:
         for key, ds in sorted(groups.items(), key=lambda item: order(item[0]))
     ]
     return pd.DataFrame(out, columns=columns)
+
+
+def _capture_frame(captures: list[tuple]) -> pd.DataFrame:
+    """Per (pool, start, end): races with both boards, and those whose two boards are one capture
+    (their moves are zero by construction: the logger's cadence, not a stable price)."""
+    groups: dict[tuple, list[bool]] = {}
+    for pool, start, end, same in captures:
+        groups.setdefault((pool, start, end), []).append(same)
+    out = [
+        (*key, len(same), sum(same))
+        for key, same in sorted(
+            groups.items(), key=lambda i: (_pool_key(i[0][0]), PAIRS.index(i[0][1:]))
+        )
+    ]
+    return pd.DataFrame(out, columns=["pool", "start", "end", "n_races", "n_same_capture"])
+
+
+def _same_capture(captures: pd.DataFrame, pool: str, start: str, end: str) -> tuple[int, int]:
+    mine = captures[
+        (captures["pool"] == pool) & (captures["start"] == start) & (captures["end"] == end)
+    ]
+    if mine.empty:
+        return 0, 0
+    return int(mine["n_same_capture"].iloc[0]), int(mine["n_races"].iloc[0])
 
 
 def _favourite_frame(favourites: list[tuple]) -> pd.DataFrame:
@@ -608,6 +634,17 @@ def _report(days, n_races, no_post, shares, moves, pooled, favourites, records, 
         known = [a for a in values if a is not None]
         median = statistics.median(known) if known else None
         lines.append(f"| {pool} | T-{k} | {len(values)} | {_num(median, 2)} |")
+    captures = _capture_frame(records.captures)
+    lines += [
+        "",
+        "Pairs of boards (races with both boards, and those whose start and end board are one "
+        "and the same capture: every move between them is zero by construction, a measure of "
+        "how often the logger captured the pool, not of a stable price):",
+        "",
+    ]
+    lines += ["| pool | move | races with both boards | same capture |", "| --- " * 4 + "|"]
+    for r in captures.itertuples():
+        lines.append(f"| {r.pool} | {r.start} -> {r.end} | {r.n_races} | {r.n_same_capture} |")
     lines += ["", "Price moves d = ln O_end - ln O_start by the band of the starting price:", ""]
     lines += ["| pool | move | band | n | median d | mean abs d |", "| --- " * 6 + "|"]
     for r in moves.itertuples():
@@ -649,17 +686,32 @@ def _report(days, n_races, no_post, shares, moves, pooled, favourites, records, 
         "## T-3 or T-2: the measured differences",
         "",
         "The choice stays the owner's (D2). Per pool, the mean |d| to the final from T-3 and from "
-        "T-2, and the mean |d| between them (n 0 to the final: the logs hold no final capture "
-        "of that pool):",
+        "T-2, and the mean |d| between them, with the races whose T-3 and T-2 boards are the "
+        "same capture (n 0 to the final: the logs hold no final capture of that pool):",
         "",
     ]
+    cadence = []
     for pool in sorted({r[0] for r in records.moves}, key=_pool_key):
         (m3, n3), (m2, n2), (m32, n32) = (
             _pooled(pooled, pool, *pair) for pair in (PAIRS[1], PAIRS[2], PAIRS[3])
         )
-        lines.append(
+        same, both = _same_capture(captures, pool, *PAIRS[3])
+        line = (
             f"- {pool}: T-3 -> final {_num(m3)} (n {n3}), T-2 -> final {_num(m2)} (n {n2}), "
-            f"T-3 -> T-2 {_num(m32)} (n {n32})."
+            f"T-3 -> T-2 {_num(m32)} (n {n32}; same capture in {same} of {both} races)"
+        )
+        if both and 2 * same > both:
+            cadence.append(pool)
+            line += (
+                ": left out of the T-3 / T-2 comparison, its T-3 -> T-2 figure reflects how "
+                "often the logger captured the pool, not price stability"
+            )
+        lines.append(line + ".")
+    if cadence:
+        lines.append(
+            f"- No T-3 / T-2 conclusion is drawn for {', '.join(cadence)}: in most races the "
+            "logger made no capture of the pool between T-3 and T-2, so these logs cannot say "
+            "how its prices move in that minute."
         )
     fav = {int(r.k): r for r in favourites.itertuples()}
     for k in (3, 2):

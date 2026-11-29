@@ -1,6 +1,6 @@
 # Late window: pool and price moves between T-6, T-3, T-2 and the final (Japan, #793)
 
-Family `japan-late-window-v1` (spec hash `de87413617dcac29c40dd63569cdf1a750265b77ec405feeddd03f9ff1d65db5`), registry run `97dcd138ed5b0a0d6d3b85d7195c398e2c16cef729ecc16b5e913453de522272`, written by `horsetrack japan late-window run`. Figures come from our own logs of public JRA odds pages; no JRA-VAN or JRDB figure is used (D21).
+Family `japan-late-window-v1` (spec hash `de87413617dcac29c40dd63569cdf1a750265b77ec405feeddd03f9ff1d65db5`), registry run `cd8e6d403fd79ce7e316816ce2e181de1054914c1d76128f581909dcecf60a2b`, written by `horsetrack japan late-window run`. Figures come from our own logs of public JRA odds pages; no JRA-VAN or JRDB figure is used (D21).
 
 **This rests on a few logged days only: 3 development days (2026-11-21, 2026-11-22, 2026-11-28), 48 races.** Every figure describes those days; none is a stable estimate. Races logged without a post time, left out: 0. Holdout days are dropped by name before any file is read.
 
@@ -60,6 +60,29 @@ Boards at k (races with a board, median page-clock age in minutes):
 | TRIO | T-6 | 24 | 9.00 |
 | TRIO | T-3 | 24 | 3.00 |
 | TRIO | T-2 | 24 | 4.00 |
+
+Pairs of boards (races with both boards, and those whose start and end board are one and the same capture: every move between them is zero by construction, a measure of how often the logger captured the pool, not of a stable price):
+
+| pool | move | races with both boards | same capture |
+| --- | --- | --- | --- |
+| WIN | T-6 -> final | 45 | 0 |
+| WIN | T-3 -> final | 45 | 0 |
+| WIN | T-2 -> final | 45 | 0 |
+| WIN | T-3 -> T-2 | 45 | 0 |
+| PLACE | T-6 -> final | 45 | 0 |
+| PLACE | T-3 -> final | 45 | 0 |
+| PLACE | T-2 -> final | 45 | 0 |
+| PLACE | T-3 -> T-2 | 45 | 0 |
+| QUINELLA | T-6 -> final | 45 | 0 |
+| QUINELLA | T-3 -> final | 45 | 0 |
+| QUINELLA | T-2 -> final | 45 | 0 |
+| QUINELLA | T-3 -> T-2 | 45 | 0 |
+| QUINELLA_PLACE | T-6 -> final | 45 | 0 |
+| QUINELLA_PLACE | T-3 -> final | 45 | 0 |
+| QUINELLA_PLACE | T-2 -> final | 45 | 0 |
+| QUINELLA_PLACE | T-3 -> T-2 | 45 | 0 |
+| FORECAST | T-3 -> T-2 | 24 | 23 |
+| TRIO | T-3 -> T-2 | 24 | 23 |
 
 Price moves d = ln O_end - ln O_start by the band of the starting price:
 
@@ -224,14 +247,15 @@ None by this run.
 
 ## T-3 or T-2: the measured differences
 
-The choice stays the owner's (D2). Per pool, the mean |d| to the final from T-3 and from T-2, and the mean |d| between them (n 0 to the final: the logs hold no final capture of that pool):
+The choice stays the owner's (D2). Per pool, the mean |d| to the final from T-3 and from T-2, and the mean |d| between them, with the races whose T-3 and T-2 boards are the same capture (n 0 to the final: the logs hold no final capture of that pool):
 
-- WIN: T-3 -> final 0.189 (n 611), T-2 -> final 0.172 (n 611), T-3 -> T-2 0.031 (n 612).
-- PLACE: T-3 -> final 0.139 (n 611), T-2 -> final 0.123 (n 611), T-3 -> T-2 0.032 (n 612).
-- QUINELLA: T-3 -> final 0.205 (n 4067), T-2 -> final 0.193 (n 4067), T-3 -> T-2 0.023 (n 4067).
-- QUINELLA_PLACE: T-3 -> final 0.188 (n 4067), T-2 -> final 0.173 (n 4067), T-3 -> T-2 0.028 (n 4067).
-- FORECAST: T-3 -> final — (n 0), T-2 -> final — (n 0), T-3 -> T-2 0.008 (n 4630).
-- TRIO: T-3 -> final — (n 0), T-2 -> final — (n 0), T-3 -> T-2 0.004 (n 10287).
+- WIN: T-3 -> final 0.189 (n 611), T-2 -> final 0.172 (n 611), T-3 -> T-2 0.031 (n 612; same capture in 0 of 45 races).
+- PLACE: T-3 -> final 0.139 (n 611), T-2 -> final 0.123 (n 611), T-3 -> T-2 0.032 (n 612; same capture in 0 of 45 races).
+- QUINELLA: T-3 -> final 0.205 (n 4067), T-2 -> final 0.193 (n 4067), T-3 -> T-2 0.023 (n 4067; same capture in 0 of 45 races).
+- QUINELLA_PLACE: T-3 -> final 0.188 (n 4067), T-2 -> final 0.173 (n 4067), T-3 -> T-2 0.028 (n 4067; same capture in 0 of 45 races).
+- FORECAST: T-3 -> final — (n 0), T-2 -> final — (n 0), T-3 -> T-2 0.008 (n 4630; same capture in 23 of 24 races): left out of the T-3 / T-2 comparison, its T-3 -> T-2 figure reflects how often the logger captured the pool, not price stability.
+- TRIO: T-3 -> final — (n 0), T-2 -> final — (n 0), T-3 -> T-2 0.004 (n 10287; same capture in 23 of 24 races): left out of the T-3 / T-2 comparison, its T-3 -> T-2 figure reflects how often the logger captured the pool, not price stability.
+- No T-3 / T-2 conclusion is drawn for FORECAST, TRIO: in most races the logger made no capture of the pool between T-3 and T-2, so these logs cannot say how its prices move in that minute.
 - WIN favourite changes after T-3: 8 of 45.
 - WIN favourite changes after T-2: 9 of 45.
 - WIN pool at T-3: median share — over 0 of 48 races.
