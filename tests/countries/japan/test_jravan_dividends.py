@@ -1208,7 +1208,12 @@ def test_written_a_row_group_per_race_day_of_its_race_ids(data: Path) -> None:
     split = [(lo, hi) for lo, hi in days if lo != hi]
     assert not split, f"row groups holding more than one race day: {split}"
     per_day = Counter(day_of_race(race_id) for race_id, *_ in SPREAD_ROWS)
-    assert len(per_day) == 6  # days in one week, in a month and across years
+    # 2023-12-28 (two venues), 2024-05-26, 06-01, 06-02 and 06-08: days in one week, in a
+    # month and across years.
+    assert sorted(per_day) == [
+        date(2023, 12, 28), date(2024, 5, 26), date(2024, 6, 1), date(2024, 6, 2),
+        date(2024, 6, 8),
+    ]  # fmt: skip
     assert [lo for lo, _ in days] == sorted(per_day), "not one row group per race day, ascending"
     assert [n for _, _, n in groups] == [per_day[d] for d, _ in days]
     for (_, hi, _), (lo, _, _) in zip(groups, groups[1:], strict=False):
