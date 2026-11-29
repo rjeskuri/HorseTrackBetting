@@ -66,6 +66,7 @@ PAD_VENUES = ("SAP", "HAK", "FKS", "NII")
 class Race:
     race_id: str  # jra:<YYYY-MM-DD>:<VENUE>:<NN>
     post: str | None  # post_time_local, "H:MM" or "HH:MM"
+    surface: str | None = None  # races.surface: "turf" or "dirt" (#921's blocks read it)
 
     @property
     def day(self) -> date:
@@ -124,6 +125,7 @@ def race_row(race: Race, *, name: str | None = None) -> dict:
         "season": str(race.day.year),
         "race_name": name,
         "distance_m": 1200 + 200 * (race_no_of(race.race_id) % 5),
+        "surface": race.surface,
         "post_time_local": race.post,
     }
 
