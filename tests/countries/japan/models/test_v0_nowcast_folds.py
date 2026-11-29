@@ -48,7 +48,8 @@ Module under test: `horsetrack.countries.japan.models.v0.nowcast_folds` (new), a
   scored fold and a JSON manifest with `variant`, `max_board_age_s_applied` (False) and `folds`:
   entries with `fold`, `train_end` (ISO), `days` (the ISO days the fit read), `fit_id` and, for a
   full-era fold, `era_offsets`: a list of {"pool", "age", "delta"} (a reform fold has none). One
-  registry record per fold, family `japan-v0-nowcast-folds-v1`: the variant name in its
+  registry record per fold, family `japan-v0-nowcast-folds-v2` (#795; v1, #794's WIN and PLACE spec,
+  stays frozen and untouched): the variant name in its
   `variant`, "jravan" in its sources; a scored record's `params["fit_id"]` is its fold's fit and
   its metrics hold the D8 diagnostics against the random walk (log predictive density, PIT
   coverage); a fold whose training days give no pair is a "failed" record. `current.json` and
@@ -103,7 +104,8 @@ from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START
 
 MODULE = "horsetrack.countries.japan.models.v0.nowcast_folds"
 COUNTRY = "japan"
-FAMILY_ID = "japan-v0-nowcast-folds-v1"
+FAMILY_ID = "japan-v0-nowcast-folds-v2"  # #795: the target names the pair pools
+V1_FAMILY_ID = "japan-v0-nowcast-folds-v1"  # #794, WIN and PLACE: frozen on the record
 UTC = timezone.utc
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
 POOL_ROW = "__pool__"
@@ -403,20 +405,25 @@ def remapped_wide(wide: NowcastV0) -> tuple[dict, dict]:
     return cells, sigma0
 
 
-def assert_fit_equals(model: NowcastV0, want: NowcastV0, wide: NowcastV0) -> None:
-    """WIN and PLACE cells and sigma0 are `want`'s; Wide cells and sigma0 are `wide`'s at the
-    bucket of each age, relabelled (`remapped_wide`)."""
-    history = {k: c for k, c in model.cells.items() if k[0] != WIDE}
-    assert set(history) == set(want.cells), sorted(set(history) ^ set(want.cells))
-    for key, cell in want.cells.items():
+def assert_fit_equals(
+    model: NowcastV0, want: NowcastV0, wide: NowcastV0, pools=("WIN", "PLACE")
+) -> None:
+    """The cells and sigma0 of `pools` (WIN and PLACE by default; #795's pair pools are checked
+    where a test passes them) are `want`'s; Wide cells and sigma0 are `wide`'s at the bucket of
+    each age, relabelled (`remapped_wide`)."""
+    history = {k: c for k, c in model.cells.items() if k[0] in pools}
+    want_cells = {k: c for k, c in want.cells.items() if k[0] in pools}
+    assert set(history) == set(want_cells), sorted(set(history) ^ set(want_cells))
+    for key, cell in want_cells.items():
         got = history[key]
         assert got.n == cell.n, key
         assert got.mu == pytest.approx(cell.mu, rel=1e-9, abs=1e-11), key
         assert got.sigma == pytest.approx(cell.sigma, rel=1e-7, abs=1e-7), key
-    sigma0 = {k: s for k, s in model.sigma0.items() if k[0] != WIDE}
-    assert set(sigma0) == set(want.sigma0)
+    sigma0 = {k: s for k, s in model.sigma0.items() if k[0] in pools}
+    assert set(sigma0) == {k for k in want.sigma0 if k[0] in pools}
     for key, s0 in want.sigma0.items():
-        assert sigma0[key] == pytest.approx(s0, rel=1e-7, abs=1e-9), key
+        if key[0] in pools:
+            assert sigma0[key] == pytest.approx(s0, rel=1e-7, abs=1e-9), key
     wide_cells, wide_sigma0 = remapped_wide(wide)
     assert {k: c for k, c in model.cells.items() if k[0] == WIDE} == wide_cells
     got_sigma0 = {k: s for k, s in model.sigma0.items() if k[0] == WIDE}
@@ -677,6 +684,123 @@ def test_day_stats_are_cached_per_file_digest_and_lag(folds, data_dir, monkeypat
 
     write_parquet(path, day_rows(day, "TOK", 2.2))  # same name, new prices
     assert_stats(folds.day_stats(path, lag=LAG, bands=bands), *sums(pairs(day, 2.2), bands))
+
+
+# ---------------------------------------------------------------- Quinella and bracket (#795)
+# The JRA-VAN history carries QUINELLA (O2) and BRACKET_QUINELLA (O1) boards. Asked for them,
+# `day_stats` puts each pair priced on both the T-age board (`history_checkpoint`'s `quinella` and
+# `bracket`) and the final (each combination's latest row) in its (pool, age, band) cell, on the
+# low (only) figure, exactly as it does a runner; asked for WIN and PLACE alone (the default), it
+# reads what it read before.
+
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
+PAIR_DAY = date(2019, 3, 10)
+PAIR_STAMPS = (12.0, 11.0, 10.0, 6.0, 5.0, 1.5, FINAL_MIN)
+PAIR_WIN = {1: 3.0, 2: 7.0, 4: 25.0}  # runner 3 is scratched: SCR at every stamp
+# pool -> combination -> (base, slope, stamps it is missing at): price = base * exp(slope * m)
+PAIR_PATHS = {
+    QUINELLA: {
+        "1,2": (8.0, 0.02, ()),
+        "1,4": (30.0, -0.015, (11.0,)),  # not refreshed at 11: the T-11 board shows the 12 row
+        "2,4": (4.2, 0.03, ()),
+        "1,3": (15.0, 0.01, ()),  # names the scratched runner: on no board, so in no cell
+    },
+    BRACKET: {
+        "1,1": (45.0, -0.02, ()),
+        "1,2": (3.1, 0.025, (6.0,)),  # the T-6 board shows the 10 row
+        "2,3": (12.0, 0.01, ()),  # brackets 2 and 3, not horse 3: it stays
+    },
+}
+
+
+def pair_price(pool: str, combination: str, minutes: float) -> float | None:
+    base, slope, missing = PAIR_PATHS[pool][combination]
+    return None if minutes in missing else round(base * math.exp(slope * minutes), 4)
+
+
+def pair_win(runner: int, minutes: float) -> float:
+    return round(PAIR_WIN[runner] * math.exp(0.015 * minutes * (-1) ** runner), 4)
+
+
+def pair_day_rows() -> list[dict]:
+    race_id, post = f"jra:{PAIR_DAY.isoformat()}:NAK:01", post_of(PAIR_DAY, 1)
+    args = (race_id, "NAK", 1)
+    rows = []
+    for m in PAIR_STAMPS:
+        final = m == FINAL_MIN
+        for runner in (1, 2, 3, 4):
+            if runner == 3:
+                for pool in (WIN, PLACE):
+                    scratched = row(*args, pool, "3", post, m, final=final)
+                    scratched["status_raw"] = "SCR"
+                    rows.append(scratched)
+                continue
+            win = pair_win(runner, m)
+            lo, hi = place_odds(win)
+            rows.append(row(*args, WIN, str(runner), post, m, odds=win, final=final))
+            rows.append(row(*args, PLACE, str(runner), post, m, odds=lo, hi=hi, final=final))
+        for pool, table in PAIR_PATHS.items():
+            for combination in table:
+                odds = pair_price(pool, combination, m)
+                if odds is not None:
+                    rows.append(row(*args, pool, combination, post, m, odds=odds, final=final))
+            rows.append(row(*args, pool, POOL_ROW, post, m, investment=2e6, final=final))
+    return rows
+
+
+def pair_quads(pools):
+    """(pool, age, odds_t, odds_final) by the rule: the T-age board is each combination's latest
+    row stamped at or before `age` minutes out, the final its row at FINAL_MIN; a pair naming the
+    scratched runner 3 is on no board, a bracket pair always is."""
+    for pool in pools:
+        if pool in (WIN, PLACE):
+            for runner in sorted(PAIR_WIN):
+                final = pair_win(runner, FINAL_MIN)
+                for age in AGES:
+                    at = pair_win(runner, float(age))
+                    if pool == WIN:
+                        yield pool, age, at, final
+                    else:
+                        yield pool, age, place_odds(at)[0], place_odds(final)[0]
+            continue
+        for combination in PAIR_PATHS[pool]:
+            if pool == QUINELLA and 3 in {int(h) for h in combination.split(",")}:
+                continue
+            final = pair_price(pool, combination, FINAL_MIN)
+            for age in AGES:
+                stamps = [m for m in PAIR_STAMPS if m >= age]
+                shown = [pair_price(pool, combination, m) for m in sorted(stamps)]
+                at = next(o for o in shown if o is not None)
+                yield pool, age, at, final
+
+
+def test_day_stats_cover_quinella_and_bracket(folds, data_dir):
+    assert not is_holdout_day(COUNTRY, PAIR_DAY)
+    path = write_parquet(jravan_dir(data_dir) / f"{PAIR_DAY.isoformat()}.parquet", pair_day_rows())
+    every = (WIN, PLACE, QUINELLA, BRACKET)
+    for bands in (bands_of_config()[0], (5.0, 25.0), (2.5, 8.5, 28.0)):
+        cells, totals = sums(pair_quads(every), bands)
+        assert totals[(QUINELLA, 11)][0] == totals[(QUINELLA, 6)][0] == 3
+        assert totals[(BRACKET, 11)][0] == totals[(BRACKET, 6)][0] == 3
+        stats = folds.day_stats(path, lag=LAG, pools=every, bands=bands)
+        assert_stats(stats, cells, totals)
+        # Quinella without the bracket, and WIN and PLACE (the default) as before
+        no_bracket = (WIN, PLACE, QUINELLA)
+        stats = folds.day_stats(path, lag=LAG, pools=no_bracket, bands=bands)
+        assert_stats(stats, *sums(pair_quads(no_bracket), bands))
+        default = folds.day_stats(path, lag=LAG, bands=bands)
+        assert_stats(default, *sums(pair_quads((WIN, PLACE)), bands))
+    # the history's own pairs: the 11-stamp row the 1,4 Quinella lacks, the 6-stamp row of the 1,2
+    # bracket, and the 1.5 post-close stamp never stand in
+    got = as_table(folds.day_stats(path, lag=LAG, pools=every, bands=(1000.0,)).cells)
+    y = math.log(pair_price(QUINELLA, "1,4", FINAL_MIN)) - math.log(
+        pair_price(QUINELLA, "1,4", 12.0)
+    )
+    others = [
+        math.log(pair_price(QUINELLA, c, FINAL_MIN)) - math.log(pair_price(QUINELLA, c, 11.0))
+        for c in ("1,2", "2,4")
+    ]
+    assert got[(QUINELLA, 11, 0)][1] == pytest.approx(y + sum(others), rel=1e-12)
 
 
 # ---------------------------------------------------------------- fold fits
@@ -1024,7 +1148,9 @@ def test_the_folds_command_writes_fits_manifest_and_records_and_leaves_current_j
         assert_fit_equals(model, want, wide)
         deltas = era_deltas(examples_of(CMD_FULL_DAYS, days), bands)
         offsets = manifest_offsets(entry)
-        assert set(offsets) == set(deltas) == {(p, a) for p in (WIN, PLACE) for a in AGES}
+        # WIN and PLACE here; the store's constant Quinella row may add a pair pool's (#795)
+        win_place = {k for k in offsets if k[0] in (WIN, PLACE)}
+        assert win_place == set(deltas) == {(p, a) for p in (WIN, PLACE) for a in AGES}
         for key, delta in deltas.items():
             assert offsets[key] == pytest.approx(delta, rel=1e-9, abs=1e-12), (entry["fold"], key)
 
@@ -1108,3 +1234,261 @@ def test_holdout_day_files_are_never_opened(folds, data_dir, monkeypatch):
     assert ends == list(CMD_TRAIN_ENDS)
     for entry in manifest["folds"]:
         assert not {d.isoformat() for d in HELD} & set(entry["days"])
+
+
+# ---------------------------------------------------------------- pair pools in the fold fits
+# #795: `fit_fold` fits QUINELLA and BRACKET_QUINELLA cells from the days' pair sums by the same
+# maths as WIN and PLACE (NowcastV0.fit on the moves, each pre-2014 move less its (pool, age)'s era
+# term). The pair pools are optional: a fold whose days carry none of them, or a pair pool at only
+# one age, fits without them (no MissingHorizons for a pair pool), and WIN and PLACE stay the fit
+# without pair sums. `nowcast-fit --folds` reads both pair pools from the day files.
+
+PAIR_POOLS = (QUINELLA, BRACKET)
+HISTORY_POOLS = (WIN, PLACE, QUINELLA, BRACKET)
+PAIR_BASES = {
+    QUINELLA: (1.8, 3.4, 7.5, 14.0, 33.0, 75.0),
+    BRACKET: (1.6, 4.4, 8.6, 19.5, 48.0, 120.0),
+}
+
+
+def pair_moves(day: date, scale: float, *, pools=PAIR_POOLS, ages=AGES):
+    """(pool, age, odds_t, odds_final) of a day's synthetic pair moves: two pairs per base price,
+    a drift by the day's scale and the pool, and a pre-2014 day's era level."""
+    for pool in pools:
+        sign = 1.0 if pool == QUINELLA else -1.0
+        for i, base in enumerate(PAIR_BASES[pool]):
+            for j in range(2):
+                for age in ages:
+                    odds_t = round(base * (1.0 + 0.03 * j + 0.004 * age), 4)
+                    phase = ((i * 5 + j * 3 + age + day.toordinal()) % 7 - 3) / 3.0
+                    y = 0.05 * scale * phase + sign * 0.002 * age + 0.8 * ERA_LEVEL.get(day, 0.0)
+                    yield pool, int(age), odds_t, round(odds_t * math.exp(y), 4)
+
+
+def stats_of(folds, quads, bands) -> object:
+    """A DayStats built from (pool, age, odds_t, odds_final) by the stated sums."""
+    cells, totals = sums(quads, bands)
+    return folds.DayStats(
+        {k: folds.Sums(*v) for k, v in cells.items()},
+        {k: folds.Sums(*v) for k, v in totals.items()},
+        tuple(float(b) for b in bands),
+    )
+
+
+def fit_on(moves: dict, *, bands, prior_n) -> NowcastV0:
+    """NowcastV0.fit on every day's moves ({date: quads}), the pre-2014 ones less the era term."""
+    records = [(d.isoformat(), *quad) for d in sorted(moves) for quad in moves[d]]
+    examples = pd.DataFrame.from_records(
+        records, columns=["day", "pool", "tau_min", "odds_t", "odds_final"]
+    )
+    examples = era_shifted(examples, era_deltas(examples, bands))
+    return NowcastV0.fit(examples, bands=bands, grid=DecisionGrid(AGES, 6), prior_n=prior_n)
+
+
+def assert_win_place_unchanged(model: NowcastV0, plain: NowcastV0) -> None:
+    for table in ("cells", "sigma0"):
+        got = {k: v for k, v in getattr(model, table).items() if k[0] in (WIN, PLACE)}
+        want = {k: v for k, v in getattr(plain, table).items() if k[0] in (WIN, PLACE)}
+        assert set(got) == set(want), table
+        for key, value in want.items():
+            if table == "cells":
+                assert got[key].n == value.n, key
+                assert got[key].mu == pytest.approx(value.mu, rel=1e-12, abs=1e-14), key
+                assert got[key].sigma == pytest.approx(value.sigma, rel=1e-12), key
+            else:
+                assert got[key] == pytest.approx(value, rel=1e-12), key
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        (date(2016, 4, 10), date(2018, 9, 16)),
+        (date(2013, 10, 13), date(2016, 4, 10), date(2020, 5, 10)),  # a pre-2014 day: era term
+    ],
+)
+def test_fit_fold_fits_pair_cells_from_pair_stats(folds, days):
+    bands, prior_n = bands_of_config()
+    wide = logged_wide()
+    moves = {d: [*pairs(d, FOLD_DAYS[d][1]), *pair_moves(d, FOLD_DAYS[d][1])] for d in days}
+    stats = {d.isoformat(): stats_of(folds, quads, bands) for d, quads in moves.items()}
+    model = folds.fit_fold(stats, train_end=max(days), wide=wide, bands=bands, prior_n=prior_n)
+
+    want = fit_on(moves, bands=bands, prior_n=prior_n)
+    assert {k[0] for k in want.cells} == set(HISTORY_POOLS)
+    assert_fit_equals(model, want, wide, pools=HISTORY_POOLS)
+    for pool in PAIR_POOLS:
+        assert {k[1] for k in model.cells if k[0] == pool} == set(AGES), pool
+        assert len({k[2] for k in model.cells if k[0] == pool}) >= 4, pool
+
+    plain_stats = {d.isoformat(): stats_of(folds, pairs(d, FOLD_DAYS[d][1]), bands) for d in days}
+    plain = folds.fit_fold(
+        plain_stats, train_end=max(days), wide=wide, bands=bands, prior_n=prior_n
+    )
+    assert_win_place_unchanged(model, plain)
+    # a later train_end reads no further day: the same fit up to its id's days
+    early_end = sorted(days)[-2]
+    early = folds.fit_fold(stats, train_end=early_end, wide=wide, bands=bands, prior_n=prior_n)
+    early_want = fit_on({d: q for d, q in moves.items() if d <= early_end}, bands=bands,
+                        prior_n=prior_n)  # fmt: skip
+    assert_fit_equals(early, early_want, wide, pools=HISTORY_POOLS)
+
+
+def test_pair_pools_are_optional_in_a_fold_fit(folds):
+    """No pair sums: the fit has no pair cell or sigma0. Quinella on one day only, bracket at
+    T-11 only: no MissingHorizons; bracket cells and sigma0 at 11 alone; WIN and PLACE the fit
+    without pair sums. Pair sums without WIN or PLACE still refuse (ValueError)."""
+    bands, prior_n = bands_of_config()
+    wide = logged_wide()
+    days = (date(2016, 4, 10), date(2018, 9, 16))
+    end = max(days)
+    plain_moves = {d: list(pairs(d, FOLD_DAYS[d][1])) for d in days}
+    plain = folds.fit_fold(
+        {d.isoformat(): stats_of(folds, q, bands) for d, q in plain_moves.items()},
+        train_end=end,
+        wide=wide,
+        bands=bands,
+        prior_n=prior_n,
+    )
+    assert not any(k[0] in PAIR_POOLS for k in plain.cells)
+    assert not any(k[0] in PAIR_POOLS for k in plain.sigma0)
+
+    partial = {
+        days[0]: [*plain_moves[days[0]], *pair_moves(days[0], 1.0, pools=(QUINELLA,))],
+        days[1]: [*plain_moves[days[1]], *pair_moves(days[1], -0.8, pools=(BRACKET,), ages=(11,))],
+    }
+    stats = {d.isoformat(): stats_of(folds, q, bands) for d, q in partial.items()}
+    model = folds.fit_fold(stats, train_end=end, wide=wide, bands=bands, prior_n=prior_n)
+    assert {k[1] for k in model.cells if k[0] == BRACKET} == {11}
+    assert {k for k in model.sigma0 if k[0] == BRACKET} == {(BRACKET, 11)}
+    assert {k[1] for k in model.cells if k[0] == QUINELLA} == set(AGES)
+    assert_fit_equals(model, fit_on(partial, bands=bands, prior_n=prior_n), wide, HISTORY_POOLS)
+    assert_win_place_unchanged(model, plain)
+
+    only_pairs = {d.isoformat(): stats_of(folds, pair_moves(d, 1.0), bands) for d in days}
+    with pytest.raises(ValueError):
+        folds.fit_fold(only_pairs, train_end=end, wide=wide, bands=bands, prior_n=prior_n)
+
+
+CMD_PAIRS = {
+    QUINELLA: {"1,3": 3.4, "2,4": 14.0, "3,5": 45.0},
+    BRACKET: {"1,1": 1.8, "1,2": 6.5, "2,3": 22.0},
+}
+
+
+def cmd_pair_price(day: date, scale: float, race_no: int, pool: str, combination: str, minutes):
+    """A pair's price stamped `minutes` before the post (FINAL_MIN: the final)."""
+    base = CMD_PAIRS[pool][combination] * (1.0 + 0.02 * race_no)
+    index = list(CMD_PAIRS[pool]).index(combination) + (3 if pool == BRACKET else 0)
+    phase = ((index * 5 + race_no * 3 + day.toordinal()) % 7 - 3) / 3.0
+    progress = (13.0 - minutes) / 14.0
+    level = ERA_LEVEL.get(day, 0.0) * progress
+    return round(base * math.exp(0.25 * scale * phase * progress + level), 4)
+
+
+def cmd_pair_rows(day: date, venue: str, scale: float) -> list[dict]:
+    rows = []
+    for race_no in RACES:
+        race_id, post = f"jra:{day.isoformat()}:{venue}:{race_no:02d}", post_of(day, race_no)
+        for m in (*STAMPS, FINAL_MIN):
+            for pool, table in CMD_PAIRS.items():
+                for combination in table:
+                    odds = cmd_pair_price(day, scale, race_no, pool, combination, m)
+                    rows.append(
+                        row(race_id, venue, race_no, pool, combination, post, m, odds=odds,
+                            final=m == FINAL_MIN)
+                    )  # fmt: skip
+    return rows
+
+
+def cmd_moves(day: date, scale: float) -> list[tuple]:
+    """Every move of a command-store day: WIN and PLACE (`pairs`), the store's constant 1,2
+    Quinella (9.9 at every stamp, so y = 0), and CMD_PAIRS read at the 11 and 6 stamps."""
+    out = list(pairs(day, scale))
+    for _race_no in RACES:
+        out += [(QUINELLA, age, 9.9, 9.9) for age in AGES]
+    for race_no in RACES:
+        for pool, table in CMD_PAIRS.items():
+            for combination in table:
+                final = cmd_pair_price(day, scale, race_no, pool, combination, FINAL_MIN)
+                for age in AGES:
+                    at = cmd_pair_price(day, scale, race_no, pool, combination, float(age))
+                    out.append((pool, age, at, final))
+    return out
+
+
+def test_fit_folds_reads_the_pair_pools(folds, data_dir):
+    """A full-era `nowcast-fit --folds` on day files with Quinella and bracket boards: every fold
+    fit holds QUINELLA and BRACKET_QUINELLA cells at both ages, equal to the era-shifted one-shot
+    fit on its days' pair moves, and its WIN and PLACE cells are those of the fit on WIN and
+    PLACE alone."""
+    specs = {**CMD_FULL_DAYS, QUINELLA_DAY: ("TOK", 1.0)}  # a full day on PRICE_ERA_START
+    folder = jravan_dir(data_dir)
+    for d, (venue, scale) in sorted(specs.items()):
+        rows = day_rows(d, venue, scale) + cmd_pair_rows(d, venue, scale)
+        write_parquet(folder / f"{d.isoformat()}.parquet", rows)
+    lag_file = paths.reports_dir() / snapshot.LAG_FILE
+    lag_file.parent.mkdir(parents=True, exist_ok=True)
+    lag_file.write_text(json.dumps({"lag_s": LAG.lag_s, "post_close_min": LAG.post_close_min}))
+    write_current_fits(data_dir)
+    bands, prior_n = bands_of_config()
+    wide = logged_wide()
+
+    result = run_folds("full-era")
+
+    assert result.exit_code == 0, result.output
+    manifest, fits = folds_outputs(data_dir, "full-era")
+    entries = manifest["folds"]
+    assert [date.fromisoformat(e["train_end"]) for e in entries] == list(CMD_TRAIN_ENDS)
+    for entry in entries:
+        model = fits[entry["fit_id"]]
+        days = cmd_pair_days(specs, date.fromisoformat(entry["train_end"]), "full-era")
+        moves = {d: cmd_moves(d, specs[d][1]) for d in days}
+        for pool in PAIR_POOLS:
+            assert {k[1] for k in model.cells if k[0] == pool} == set(AGES), (entry["fold"], pool)
+        assert_fit_equals(model, fit_on(moves, bands=bands, prior_n=prior_n), wide, HISTORY_POOLS)
+        win_place = one_shot(specs, days, bands=bands, prior_n=prior_n)
+        assert_fit_equals(model, win_place, wide)
+        offsets = manifest_offsets(entry)
+        assert {(p, a) for p in PAIR_POOLS for a in AGES} <= set(offsets), entry["fold"]
+
+
+# #794's WIN and PLACE spec as frozen on the owner's registry (its target, in substance): any spec
+# other than v2's under v1's id would make `freeze_family` refuse.
+V1_SPEC = {
+    "family_id": V1_FAMILY_ID,
+    "ticket": 794,
+    "hypothesis_id": "E19",
+    "purpose": "walk-forward nowcasts at the history boards' real ages for #798 and #799",
+    "target": "y = ln O_final - ln O_age on the low figure, WIN and PLACE",
+    "cells": "(pool, age, band); NowcastV0.fit's shrinkage from sums",
+    "max_board_age_s_applied": False,
+}
+
+
+def test_a_frozen_v1_family_does_not_stop_the_v2_folds_run(folds, data_dir):
+    """The owner's registry holds v1 frozen with #794's WIN and PLACE spec. A full-era run freezes
+    and records the v2 family (the spec `family_spec` gives, naming v2) and leaves v1's frozen
+    spec and records as they were."""
+    write_command_store(data_dir, CMD_FULL_DAYS)
+    write_current_fits(data_dir)
+    registry = default_registry(COUNTRY)
+    v1_hash = registry.freeze_family(V1_FAMILY_ID, V1_SPEC)
+    v1_records = registry.records(V1_FAMILY_ID)
+    bands, prior_n = bands_of_config()
+    assert folds.family_spec(bands=bands, prior_n=prior_n) != V1_SPEC
+
+    result = run_folds("full-era")
+
+    assert result.exit_code == 0, result.output
+    registry = default_registry(COUNTRY)
+    assert registry.frozen_spec_hash(V1_FAMILY_ID) == v1_hash
+    assert registry.frozen_spec(V1_FAMILY_ID) == V1_SPEC
+    assert registry.records(V1_FAMILY_ID) == v1_records
+    v2_spec = registry.frozen_spec(FAMILY_ID)
+    assert v2_spec is not None and v2_spec["family_id"] == FAMILY_ID
+    assert v2_spec == folds.family_spec(bands=bands, prior_n=prior_n)
+    manifest, _ = folds_outputs(data_dir, "full-era")
+    records = registry.records(FAMILY_ID)
+    assert len(records) == len(manifest["folds"]) == len(CMD_TRAIN_ENDS)
+    assert [r.status for r in records] == ["scored"] * len(records)
+    assert {r.params["fit_id"] for r in records} == {e["fit_id"] for e in manifest["folds"]}

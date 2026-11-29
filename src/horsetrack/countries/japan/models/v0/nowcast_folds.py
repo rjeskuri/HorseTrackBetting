@@ -1,7 +1,9 @@
 """#116's drift nowcast refitted per walk-forward fold at the boards' real ages (#794):
 `horsetrack japan nowcast-fit --folds --variant {reform,full-era}`.
 
-Day statistics (`day_stats`): per race and pool (WIN, PLACE) of one JRA-VAN day file, the board
+Day statistics (`day_stats`): per race and pool (WIN and PLACE by default; QUINELLA and
+BRACKET_QUINELLA when asked, #795, their pairs as the board's `quinella` and `bracket` key them)
+of one JRA-VAN day file, the board
 named T-age (`board.snapshot.history_checkpoint`, ages 11 and 6: the minutes from the board's stamp
 to the post, never the D2 labels; a row stamped inside the lag file's `post_close_min` is on no
 board) against the final board (each combination's latest row): y = ln O_final - ln O_age on the
@@ -19,7 +21,11 @@ the ages. Pre-2014 moves (D10 as amended, the owner's answer on #794) are shifte
 first: per (pool, age), delta is the least-squares coefficient of the pre-2014 indicator beside
 the band means (`era_offsets`, exact from the sums). The JRA-VAN series has no Wide pool: a fold
 fit's Wide cell at age a is the logged fit's cell at `bucket_for(a, its grid)` relabelled tau a,
-sigma0 likewise. Its id is the sha256 of its JSON, as `NowcastV0.fit` names a fit.
+sigma0 likewise. Its id is the sha256 of its JSON, as `NowcastV0.fit` names a fit. Quinella and
+bracket sums (#795) fit their own cells and sigma0 with the same per-(pool, age) era term; they
+are optional (no MissingHorizons for them, and WIN and PLACE are still required), and a pair pool
+whose era term is not identified at an age is left out of the fold (`fold_era_offsets`; the
+manifest entry and the record name it in `dropped_pools`), where WIN or PLACE would fail the fold.
 
 Folds (`FoldNowcasts`): `walk_forward` under `load_country_scheme("japan")` over the days from
 PRICE_ERA_START, so both variants score from 2020-Q1; each fold fits at its embargoed train_end.
@@ -28,15 +34,18 @@ file, through the era term.
 
 Command (JRA-VAN-derived outputs, D21, through `write_report`): the development day files (D14:
 holdout days dropped by file name, never opened), the lag file, Wide from the fit `current.json`
-names (`nowcast_store._wide_from_current`), nowcast_v0.yaml's bands and prior_n. The family's spec
+names (`nowcast_store._wide_from_current`), nowcast_v0.yaml's bands and prior_n; the day files are
+read for WIN, PLACE, QUINELLA and BRACKET_QUINELLA (`DAY_POOLS`), and a test day's pairs of a
+pool the fold did not fit are not scored. The family's spec
 is frozen before any day is read. Writes `models/japan/v0/folds/<variant>/nowcast-<fit_id>.json`
 per fitted fold and `manifest.json` beside them (`max_board_age_s` is not applied: the history
 boards are read at their real ages); one registry record per fold (family
-`japan-v0-nowcast-folds-v1`), a fold with no fit a failed one, a scored one with the D8
-diagnostics on the fold's test-window days against the random walk (log predictive density, its
-gain with a 95% interval clustered by race day, and PIT coverage of the central 50% and 90%
-intervals). An unreadable day file fails the whole run, with one failed record. `current.json` and
-the files beside it are never written.
+`japan-v0-nowcast-folds-v2`, #795's spec with the pair pools; #794's WIN and PLACE family
+`japan-v0-nowcast-folds-v1` stays frozen and is never written again), a fold with no fit a
+failed one, a scored one with the D8 diagnostics on the fold's test-window days against the
+random walk (log predictive density, its gain with a 95% interval clustered by race day, and PIT
+coverage of the central 50% and 90% intervals). An unreadable day file fails the whole run, with
+one failed record. `current.json` and the files beside it are never written.
 
 Live fit (#796, `live_fit`, owner decision 3a): WIN and PLACE at ages 11 and 6 from every history
 day's sums (pre-2014 moves less the era term, D10 as amended); every logged pool (LIVE_POOLS) at
@@ -47,7 +56,8 @@ grid is 11, 6 and the logged ages. `nowcast-fit --live` (family `japan-v0-nowcas
 every development day file and day folder (holdout ones dropped by name), writes
 `models/japan/v0/nowcast-<fit_id>.json` and `manifest-nowcast-live-<fit_id>.json` (its
 `cell_sources`) through `write_report`, records each fit_id once and points current.json's
-"nowcast" at the fit, the replaced value kept as "previous_nowcast".
+"nowcast" at the fit, the replaced value kept as "previous_nowcast". Its history sums are WIN
+and PLACE only (`day_stats`' default pools): #795's pair pools reach the fold fits, not this one.
 """
 
 from __future__ import annotations
@@ -105,8 +115,10 @@ from horsetrack.countries.japan.board.snapshot import (
 from horsetrack.countries.japan.models.v0 import nowcast_store
 from horsetrack.countries.japan.models.v0.loader import current_pointer
 from horsetrack.countries.japan.models.v0.nowcast import (
+    BRACKET,
     CONFIG_STEM,
     PLACE,
+    QUINELLA,
     WIDE,
     WIN,
     DriftCell,
@@ -126,8 +138,10 @@ COUNTRY = "japan"
 TICKET = 794
 SOURCE = study.SOURCE  # "jravan"
 HYPOTHESIS_ID = "E19"  # the nowcast hypothesis, as nowcast_store records the one-shot fit
-FAMILY_ID = "japan-v0-nowcast-folds-v1"
-POOLS = (WIN, PLACE)
+FAMILY_ID = "japan-v0-nowcast-folds-v2"  # #795: the pair pools; v1 (#794) stays frozen as it was
+POOLS = (WIN, PLACE)  # the fold fits' pools, and day_stats' default
+PAIR_POOLS = (QUINELLA, BRACKET)
+DAY_POOLS = (*POOLS, *PAIR_POOLS)  # what day_stats can be asked for (#795: O2 and O1 boards)
 AGES = HISTORY_CHECKPOINTS  # (11, 6): the history boards' real ages, minutes from stamp to post
 REFORM, FULL_ERA = "reform", "full-era"
 VARIANTS = {REFORM: PRICE_ERA_START, FULL_ERA: None}  # each variant's first training day
@@ -144,7 +158,7 @@ READ_COLUMNS = [
     "odds",
     "status_raw",
 ]
-QUINELLA, BRACKET_QUINELLA = "QUINELLA", "BRACKET_QUINELLA"
+BRACKET_QUINELLA = BRACKET  # "BRACKET_QUINELLA"; QUINELLA is imported from the nowcast (#795)
 LIVE_TICKET = 796
 LIVE_FAMILY_ID = "japan-v0-nowcast-live-v1"
 LOGGED_SOURCE = "logged"  # cell_sources' name for our own logs of the public JRA pages
@@ -203,6 +217,15 @@ def _runner(combination) -> int | None:
         return None
 
 
+def _pair(combination) -> tuple[int, int] | None:
+    """'a,b' as (low, high), the board's key of a Quinella or bracket pair (#795)."""
+    try:
+        a, b = sorted(int(part) for part in str(combination).split(","))
+    except (TypeError, ValueError):
+        return None
+    return a, b
+
+
 def _post_times(frame: pd.DataFrame) -> pd.Series:
     """race_id -> post_utc for the races whose rows agree on one post time."""
     grouped = frame.groupby("race_id", sort=True)["post_utc"]
@@ -210,19 +233,19 @@ def _post_times(frame: pd.DataFrame) -> pd.Series:
     return first[(grouped.nunique(dropna=False) == 1) & first.notna()]
 
 
-def _finals(frame: pd.DataFrame) -> dict[tuple[str, str], dict[int, float]]:
-    """(race_id, pool) -> {runner: low figure} of each combination's latest row (by snapshot_utc,
-    the later row in the file on a tie), when that row is priced."""
+def _finals(frame: pd.DataFrame) -> dict[tuple[str, str], dict]:
+    """(race_id, pool) -> {runner, or (a, b) for a pair pool: low figure} of each combination's
+    latest row (by snapshot_utc, the later row in the file on a tie), when that row is priced."""
     rows = frame[frame["snapshot_utc"].notna()].sort_values("snapshot_utc", kind="stable")
     last = rows.groupby(["race_id", "pool", "combination"], sort=False).tail(1)
     last = last[last["odds"].notna() & (last["odds"] > 0) & (last["status_raw"] != SCRATCHED)]
-    out: dict[tuple[str, str], dict[int, float]] = {}
+    out: dict[tuple[str, str], dict] = {}
     for race_id, pool, combination, odds in zip(
         last["race_id"], last["pool"], last["combination"], last["odds"], strict=True
     ):
-        runner = _runner(combination)
-        if runner is not None:
-            out.setdefault((str(race_id), str(pool)), {})[runner] = float(odds)
+        key = _pair(combination) if pool in PAIR_POOLS else _runner(combination)
+        if key is not None:
+            out.setdefault((str(race_id), str(pool)), {})[key] = float(odds)
     return out
 
 
@@ -261,9 +284,18 @@ def _checkpoint_rows(
     return out
 
 
+def _board_prices(board, pool: str) -> dict:
+    """The board's low figures of `pool`, keyed as `_finals` keys them."""
+    if pool == WIN:
+        return board.win
+    if pool == PLACE:
+        return {h: p[0] for h, p in board.place.items()}
+    return board.quinella if pool == QUINELLA else board.bracket
+
+
 def _day_pairs(path: Path, *, lag: BoardLag, pools: tuple[str, ...], ages: tuple[int, ...]):
-    """(pool, age, odds_t, odds_final) of every runner priced on both the T-age and final boards,
-    and how many races had no single post time."""
+    """(pool, age, odds_t, odds_final) of every runner (or Quinella or bracket pair) priced on both
+    the T-age and final boards, and how many races had no single post time."""
     table = pq.read_table(path, columns=READ_COLUMNS, filters=[("pool", "in", list(pools))])
     frame = table.to_pandas()
     del table
@@ -284,7 +316,7 @@ def _day_pairs(path: Path, *, lag: BoardLag, pools: tuple[str, ...], ages: tuple
             if board is None:
                 continue
             for pool in pools:
-                prices = board.win if pool == WIN else {h: p[0] for h, p in board.place.items()}
+                prices = _board_prices(board, pool)
                 final = finals.get((race_id, pool), {})
                 for runner in sorted(prices.keys() & final.keys()):
                     odds_t, odds_final = float(prices[runner]), final[runner]
@@ -315,9 +347,9 @@ def _summed(pairs, bands: tuple[float, ...]) -> tuple[list, list]:
 
 def _normalised(pools, ages, bands) -> tuple[tuple[str, ...], tuple[int, ...], tuple[float, ...]]:
     pools = tuple(sorted({str(p) for p in pools}))
-    unknown = sorted(set(pools) - set(POOLS))
+    unknown = sorted(set(pools) - set(DAY_POOLS))
     if unknown or not pools:
-        raise ValueError(f"day_stats reads {POOLS}, not {unknown or 'no pool'}")
+        raise ValueError(f"day_stats reads {DAY_POOLS}, not {unknown or 'no pool'}")
     ages = tuple(sorted({int(a) for a in ages}, reverse=True))
     off = sorted(set(ages) - set(HISTORY_CHECKPOINTS))
     if off or not ages:
@@ -420,6 +452,37 @@ def era_offsets(stats: Mapping[str, DayStats], *, train_end: date) -> dict[tuple
     coefficient of the pre-2014 indicator in y = m_band + delta * pre, from the sums:
     delta = sum_b (S_b,pre n_b,post - n_b,pre S_b,post) / n_b over sum_b n_b,pre n_b,post / n_b.
     Raises EraTermUnidentified when a (pool, age)'s pre-2014 moves share no band with later ones."""
+    offsets, unidentified = _era_terms(stats, train_end=train_end)
+    if unidentified:
+        raise EraTermUnidentified(_unidentified_text(unidentified[0]))
+    return offsets
+
+
+def _unidentified_text(key: tuple[str, int]) -> str:
+    return (
+        f"{key[0]} T-{key[1]}: the pre-{PRICE_ERA_START.year} moves share no band with a later "
+        "move, so the era term is not identified"
+    )
+
+
+def fold_era_offsets(
+    stats: Mapping[str, DayStats], *, train_end: date
+) -> tuple[dict[tuple[str, int], float], tuple[str, ...]]:
+    """The fold's era terms and the pair pools it drops (#795): a WIN or PLACE (pool, age) whose
+    term is not identified raises EraTermUnidentified as `era_offsets` does; a Quinella or bracket
+    pool with such an age is left out of the fold, at every age, and its terms with it."""
+    offsets, unidentified = _era_terms(stats, train_end=train_end)
+    for key in unidentified:
+        if key[0] not in PAIR_POOLS:
+            raise EraTermUnidentified(_unidentified_text(key))
+    dropped = tuple(sorted({pool for pool, _ in unidentified}))
+    return {k: d for k, d in offsets.items() if k[0] not in dropped}, dropped
+
+
+def _era_terms(
+    stats: Mapping[str, DayStats], *, train_end: date
+) -> tuple[dict[tuple[str, int], float], list[tuple[str, int]]]:
+    """`era_offsets`' terms, and the (pool, age) keys whose term is not identified."""
     end = train_end.isoformat()
     by: dict[tuple[str, int], dict[int, list]] = {}
     for day, s in stats.items():
@@ -437,7 +500,7 @@ def era_offsets(stats: Mapping[str, DayStats], *, train_end: date) -> dict[tuple
             else:
                 slot[2] += int(n)
                 slot[3] += float(s1)
-    out = {}
+    out, unidentified = {}, []
     for key in sorted(by):
         bands = by[key].values()
         if not any(n_pre for n_pre, _, _, _ in bands):
@@ -448,12 +511,10 @@ def era_offsets(stats: Mapping[str, DayStats], *, train_end: date) -> dict[tuple
         )
         den = sum(n_pre * n_post / (n_pre + n_post) for n_pre, _, n_post, _ in bands)
         if den == 0:
-            raise EraTermUnidentified(
-                f"{key[0]} T-{key[1]}: the pre-{PRICE_ERA_START.year} moves share no band with a "
-                "later move, so the era term is not identified"
-            )
+            unidentified.append(key)
+            continue
         out[key] = num / den
-    return out
+    return out, unidentified
 
 
 def _add(acc: dict, key: tuple, n: int, s1: float, s2: float, delta: float) -> None:
@@ -479,17 +540,25 @@ def _wide_on(grid: DecisionGrid, wide: NowcastV0) -> tuple[dict, dict]:
     return cells, sigma0
 
 
-def _history_sums(stats: Mapping[str, DayStats], *, train_end: date, bands: tuple[float, ...]):
+def _history_sums(
+    stats: Mapping[str, DayStats],
+    *,
+    train_end: date,
+    bands: tuple[float, ...],
+    pools: tuple[str, ...] = POOLS,
+):
     """The summed (n, sum y, sum y^2) per (pool, age, band) and per (pool, age) of the days on or
     before `train_end`, each pre-2014 move less its (pool, age)'s era term, and the days that gave
-    each (pool, age) a pair. Raises ValueError without a WIN or PLACE pair, and
-    nowcast_store.MissingHorizons when a pool has no pair at an age."""
+    each (pool, age) a pair. `pools` are the pools the sums may hold (a move of another is a
+    ValueError): WIN and PLACE, and for the fold fits (#795) the optional pair pools, a pair pool
+    `fold_era_offsets` drops left out. Raises ValueError without a WIN or PLACE pair, and
+    nowcast_store.MissingHorizons when WIN or PLACE has no pair at an age."""
     end = train_end.isoformat()
     days = sorted(d for d in stats if d <= end)
     for day in days:
         if stats[day].bands != bands:
             raise ValueError(f"{day}'s statistics use bands {stats[day].bands}, not {bands}")
-    offsets = era_offsets({d: stats[d] for d in days}, train_end=train_end)
+    offsets, dropped = fold_era_offsets({d: stats[d] for d in days}, train_end=train_end)
     cells_acc: dict[tuple, list] = {}
     totals_acc: dict[tuple, list] = {}
     pair_days: dict[tuple[str, int], set[str]] = {}
@@ -501,8 +570,10 @@ def _history_sums(stats: Mapping[str, DayStats], *, train_end: date, bands: tupl
                 if int(n) == 0:
                     continue
                 pool, age = str(key[0]), int(key[1])
-                if pool not in POOLS or age not in AGES:
-                    raise ValueError(f"{day} has moves of {pool} at T-{age}, off {POOLS} x {AGES}")
+                if pool not in pools or age not in AGES:
+                    raise ValueError(f"{day} has moves of {pool} at T-{age}, off {pools} x {AGES}")
+                if pool in dropped:
+                    continue
                 delta = offsets.get((pool, age), 0.0) if pre else 0.0
                 _add(
                     acc,
@@ -513,7 +584,7 @@ def _history_sums(stats: Mapping[str, DayStats], *, train_end: date, bands: tupl
                     delta,
                 )
                 pair_days.setdefault((pool, age), set()).add(day)
-    if not totals_acc:
+    if not any(pool in POOLS for pool, _ in totals_acc):
         raise ValueError(f"no {SOURCE} WIN or PLACE pair on the training days to {end}")
     missing = {p: [a for a in AGES if (p, a) not in totals_acc] for p in POOLS}
     missing = {p: ages for p, ages in missing.items() if ages}
@@ -554,12 +625,15 @@ def fit_fold(
 ) -> NowcastV0:
     """`NowcastV0.fit` on the moves of the days on or before `train_end`, each pre-2014 move less
     its (pool, age)'s era term, from the days' sums; Wide from `wide` at each age's bucket. Raises
-    ValueError without a WIN or PLACE pair, and nowcast_store.MissingHorizons when a pool has no
-    pair at an age."""
+    ValueError without a WIN or PLACE pair, and nowcast_store.MissingHorizons when WIN or PLACE
+    has no pair at an age. Quinella and bracket sums (#795) are optional: fitted at the ages they
+    have, and left out when `fold_era_offsets` drops their pool."""
     bands = tuple(float(b) for b in bands)
     if prior_n < 0:
         raise ValueError(f"prior_n must be >= 0, got {prior_n}")
-    cells_acc, totals_acc, pair_days = _history_sums(stats, train_end=train_end, bands=bands)
+    cells_acc, totals_acc, pair_days = _history_sums(
+        stats, train_end=train_end, bands=bands, pools=DAY_POOLS
+    )
     cells, sigma0 = _shrunk(cells_acc, totals_acc, prior_n)
     grid = DecisionGrid(AGES, min(AGES))
     wide_cells, wide_sigma0 = _wide_on(grid, wide)
@@ -585,6 +659,7 @@ class FoldFit:
     model: NowcastV0 | None  # None when the fold could not be fitted
     era_offsets: dict[tuple[str, int], float]  # empty for reform
     error: str | None = None
+    dropped_pools: tuple[str, ...] = ()  # pair pools left out: era term not identified (#795)
 
 
 def _as_date(value) -> date:
@@ -623,13 +698,13 @@ class FoldNowcasts:
             test = [scored[i] for i in fold.test_idx]
             subset = {d: stats[d] for d in train}
             try:
-                offsets = era_offsets(subset, train_end=fold.train_end)
+                offsets, dropped = fold_era_offsets(subset, train_end=fold.train_end)
                 model = fit_fold(
                     subset, train_end=fold.train_end, wide=wide, bands=bands, prior_n=prior_n
                 )
                 error = None
             except ValueError as exc:
-                offsets, model, error = {}, None, f"{type(exc).__name__}: {exc}"
+                offsets, dropped, model, error = {}, (), None, f"{type(exc).__name__}: {exc}"
             out.append(
                 FoldFit(
                     fold_label(fold.test_start),
@@ -641,6 +716,7 @@ class FoldNowcasts:
                     model,
                     offsets,
                     error,
+                    dropped,
                 )
             )
         return cls(variant, tuple(out))
@@ -837,6 +913,9 @@ def diagnostics(fold: FoldFit, test: Mapping[str, pd.DataFrame]) -> tuple[FoldMe
     per_day: dict[str, list[tuple[int, dict]]] = {}
     for day in sorted(test):
         examples = test[day]
+        if not examples.empty:  # a pair pool the fold did not fit is not scored (#795)
+            keys = zip(examples["pool"], examples["tau_min"], strict=True)
+            examples = examples[[(str(p), int(t)) in model.sigma0 for p, t in keys]]
         if examples.empty:
             continue
         columns = {
@@ -902,7 +981,9 @@ def family_spec(*, bands: Sequence[float], prior_n: float) -> dict:
         "scored_folds": f"walk_forward over the development days from {PRICE_ERA_START}",
         "boards": "history_checkpoint T-11 and T-6 under the measured lag file; final: each "
         "combination's latest row",
-        "target": "y = ln O_final - ln O_age on the low figure, WIN and PLACE",
+        "target": "y = ln O_final - ln O_age on the low figure, WIN and PLACE; QUINELLA and "
+        "BRACKET_QUINELLA pairs where the day files carry them (#795), optional per fold, a pair "
+        "pool whose era term is not identified left out of the fold",
         "cells": "(pool, age, band); NowcastV0.fit's shrinkage from sums",
         "bands": [float(b) for b in bands],
         "prior_n": float(prior_n),
@@ -996,7 +1077,7 @@ def fit_folds(variant: str) -> dict:
             raise ValueError(f"no {SOURCE} development day files for {variant}")
         for day, path in files:
             digests[day] = file_digest(path)
-            stats[day] = day_stats(path, lag=lag, bands=bands, digest=digests[day])
+            stats[day] = day_stats(path, lag=lag, pools=DAY_POOLS, bands=bands, digest=digests[day])
         nowcasts = FoldNowcasts.fit(stats, variant=variant, wide=wide, bands=bands, prior_n=prior_n)
         if not nowcasts.folds:
             raise ValueError(f"no scored fold on the {SOURCE} development days of {variant}")
@@ -1028,7 +1109,9 @@ def fit_folds(variant: str) -> dict:
             write_report(fit_path, model.to_json(), sources=(SOURCE,))
             try:
                 test = {
-                    d: day_examples(by_day[d], lag=lag, bands=bands, digest=digests[d])
+                    d: day_examples(
+                        by_day[d], lag=lag, pools=DAY_POOLS, bands=bands, digest=digests[d]
+                    )
                     for d in fold.test_days
                 }
                 metrics = diagnostics(fold, test)
@@ -1049,6 +1132,8 @@ def fit_folds(variant: str) -> dict:
         }
         if variant == FULL_ERA:
             params["era_offsets"] = _offsets_list(fold.era_offsets)
+        if fold.dropped_pools:
+            params["dropped_pools"] = list(fold.dropped_pools)
         if error is not None:
             params["error"] = error
         record = _record(
@@ -1075,6 +1160,8 @@ def fit_folds(variant: str) -> dict:
         }
         if variant == FULL_ERA:
             entry["era_offsets"] = _offsets_list(fold.era_offsets)
+        if fold.dropped_pools:
+            entry["dropped_pools"] = list(fold.dropped_pools)
         if error is not None:
             entry["error"] = error
         entries.append(entry)

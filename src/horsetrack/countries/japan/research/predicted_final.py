@@ -75,6 +75,7 @@ CHECKPOINTS = (10, 5, 2)  # minutes before the post: T-10 fill, T-5 narrow, T-2 
 STAKE = spread_scan.STAKE  # yen per ticket
 DEFAULT_SEED, DEFAULT_N_BOOT = 20261129, 1000
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"  # projected when the nowcast has cells (#795)
 PROJECTED_POOLS = (WIN, PLACE, WIDE)
 NOT_PROJECTED = "pool not projected by the v0 nowcast"
 DEVELOPMENT = "development"
@@ -128,7 +129,9 @@ class RaceInput:
 def project_board(board: RaceBoard, *, nowcast: NowcastV0, checkpoint_min: float) -> RaceBoard:
     """The board at post - k projected to the final by the ladder's projector (module docstring):
     WIN, PLACE and Wide low figures, the same keys; the high figures are not projected (None). A
-    price the nowcast cannot project (a cell it lacks) is left off the projection."""
+    price the nowcast cannot project (a cell it lacks) is left off the projection. Quinella and
+    bracket pairs (#795) are projected the same way when the nowcast has cells for their pool, and
+    left as the board had them when it has none."""
     project = _projector(SimpleNamespace(nowcast=nowcast))
     tau = float(checkpoint_min)
 
@@ -139,7 +142,21 @@ def project_board(board: RaceBoard, *, nowcast: NowcastV0, checkpoint_min: float
     win = {h: p for h, o in board.win.items() if (p := one(WIN, o)) is not None}
     place = {h: (p, None) for h, f in board.place.items() if (p := one(PLACE, f)) is not None}
     wide = {k: (p, None) for k, f in board.wide.items() if (p := one(WIDE, f)) is not None}
-    return replace(board, win=win, place=place, wide=wide, final=False)
+    pairs = {}
+    for pool, prices in ((QUINELLA, board.quinella), (BRACKET, board.bracket)):
+        if any(key[0] == pool for key in nowcast.cells):
+            pairs[pool] = {k: p for k, o in prices.items() if (p := one(pool, o)) is not None}
+        else:
+            pairs[pool] = prices
+    return replace(
+        board,
+        win=win,
+        place=place,
+        wide=wide,
+        quinella=pairs[QUINELLA],
+        bracket=pairs[BRACKET],
+        final=False,
+    )
 
 
 def _ranked(board: RaceBoard) -> list[int]:
