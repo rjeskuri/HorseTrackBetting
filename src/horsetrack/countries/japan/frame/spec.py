@@ -9,13 +9,14 @@ how a block reads its sources.
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
   `where` in the scan), and `count` records a count; both reach the build record of the block
   being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
-  pedigree, the dividends) by key, column-scoped.
+  pedigree) by key, column-scoped; `read_dividends` reads the jravan dividends (no race_date
+  either) over the development days asked, by the race ids' days (#908).
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
@@ -28,6 +29,7 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 from horsetrack.core import paths
+from horsetrack.countries.japan.jravan import dividends
 from horsetrack.countries.japan.models.v0.store import read_store_table
 
 FRAME_START = date(2003, 10, 4)  # the first day of the JRA-VAN live-odds series
@@ -143,12 +145,20 @@ def read_year(
 def read_static(
     table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
 ) -> pa.Table:
-    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    """The rows of a table with no race_date (a master, a pedigree) whose `key` is in
     `values`, holding exactly `columns` (the key among them); the file becomes an input of the
     block being built. Only the named columns and the matching rows are read."""
     return pq.read_table(
         _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
     )
+
+
+def read_dividends(race_dates: Iterable[date], *, columns: Sequence[str]) -> pa.Table:
+    """`jravan.dividends.read_dividends`: the jravan dividends of the development days among
+    `race_dates`, holding exactly `columns`, no byte of a holdout day's row group read (#908); the
+    file becomes an input of the block being built."""
+    _input(dividends.SOURCE, dividends.NAME)
+    return dividends.read_dividends(race_dates, columns=columns)
 
 
 def _input(source: str, table: str) -> Path:

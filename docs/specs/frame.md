@@ -54,7 +54,9 @@ in the repository.
 - It reads the jravan `final_odds` and `pool_votes` through `spec.read_year` with
   `touches_price=True, full_era=True` (D10 as amended, #805, so every year from 2003 builds), their
   WIN and PLACE slots and `__pool__` rows only. It reads the jravan `dividends`, which has no
-  race_date, through `spec.read_static` by the spine's race ids. Rows are taken as the tables keep
+  race_date, through `spec.read_dividends` (`jravan.dividends.read_dividends`, #908) over the
+  spine's race days, kept to the spine's race ids; the file is written a row group per race day,
+  so no byte of a holdout day's group is read. Rows are taken as the tables keep
   them, whatever their `data_kubun`.
 - Per runner, matched on its horse_no as the WIN or PLACE combination: `y_final_win_odds`,
   `y_final_win_fav_rank`, `y_final_place_odds_lo`, `y_final_place_odds_hi`,
@@ -112,7 +114,7 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
 - A block reads its sources through `spec.read_year` (or `spec.read_static` for a table without a
-  race_date), so the files reach its build record, and records any count with
+  race_date, `spec.read_dividends` for the dividends), so the files reach its build record, and records any count with
   `spec.count(name, n)`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.

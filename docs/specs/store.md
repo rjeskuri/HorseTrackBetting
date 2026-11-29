@@ -197,8 +197,16 @@ in each table's sorted order (#510), so once rebuilt the same three readers skip
 day's group there byte-for-byte; every model study reads that store (`read_store_table`'s
 default source). A `jra` store built before #510 holds each table in one row group, so its
 holdout rows are still decoded and dropped by the scan's filter until it is rebuilt.
-`horse_runs` (horse_id first) and the undated tables, `dividends` among them, keep groups
-mixing days in either store (follow-up #678). One group per day costs footer size and read
+#908 writes the frame's other sources the same way, a row group per race day: the JRDB tables
+`jrdb_pre_race` and `jrdb_post_race` (`jrdb.tables`) and `jrdb_workouts`
+(`handicap.workouts`) in the `jra` store, and the jravan `career_counts` (a group per day, not
+per month as before); so `read_store_table` there skips every holdout day's group too. The
+jravan `dividends`, which has no race_date, is written a row group per race day of its race_id
+order (each group's race_id statistics within one day), and its development read
+`jravan.dividends.read_dividends(race_dates, columns=...)` narrows the scan to the race_id range
+of each development day asked, so a holdout day's group is skipped from the footer as well.
+`horse_runs` (horse_id first), the jra store's `dividends` and the other undated tables keep
+groups mixing days (follow-up #678). One group per day costs footer size and read
 time (measured once for #510, pyarrow 25, on a synthetic jra store of 1,762 days: 741,183
 runners, 57,036 races, 4,738 meetings): the runners footer grows from 20 KB to 7.0 MB, races
 from 15 KB to 5.0 MB and meetings from 4 KB to 1.2 MB, and a price-era `read_store_table` of

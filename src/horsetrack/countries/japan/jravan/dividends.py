@@ -3,7 +3,10 @@ dividends`).
 
 `build_dividends` reads `<raw>/stored/RACE/HR/<YYYY>.jvd` year by year with the layout
 `spec.record_spec('HR')`, keeps one version per race (`records.latest_versions`) and JRA venues
-only, and writes `<out>/dividends.parquet`, stable-sorted by `race_id`. Each paid combination is
+only, and writes `<out>/dividends.parquet`, stable-sorted by `race_id`, one row group per race day
+of the race ids (#908: each group's race_id statistics within one day). `read_dividends` is the
+development read of it: the days asked, holdout days dropped before any byte of their group is
+read (D14). Each paid combination is
 one row, in the jra store's shape (`jra.netkeiba.parse_results._dividends`): the pools in `POOLS`
 order, then the record's slot order; `combination` is the legs joined with `,`, leading zeros
 dropped, FORECAST and TIERCE in finishing order and the others ascending; `is_refund` is false.
@@ -25,18 +28,24 @@ records, and its `rows` include the refund rows.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Mapping
+import operator
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from datetime import date, datetime
+from functools import cache, reduce
 from pathlib import Path
 from typing import Annotated, NoReturn
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
 import typer
 
 from horsetrack.core import paths
+from horsetrack.core.eval import holdout
 from horsetrack.core.store import schemas, tables
 from horsetrack.countries.japan.jravan import keys, records, spec
 
@@ -44,6 +53,7 @@ SOURCE = records.SOURCE
 RECORD_TYPE = "HR"
 NAME = "dividends"
 JURISDICTION = "jra"
+COUNTRY = "japan"  # the holdout's country
 FILENAME = "dividends.parquet"
 VERSION_KEY = [
     "開催年", "開催月日", "競馬場コード", "開催回[第N回]", "開催日目[N日目]", "レース番号",
@@ -313,12 +323,62 @@ def build_dividends(
                 by_year.setdefault(int(year), dict.fromkeys(REPORT_KEYS, 0))["rows"] += int(rows)
     frame = pd.concat(frames, ignore_index=True) if frames else _empty()
     frame = frame.sort_values("race_id", kind="stable", ignore_index=True)
-    records.write_parquet(_to_arrow(frame), target)
+    table = _to_arrow(frame)
+    records.write_parquet(table, target, days=_race_days(table["race_id"]))
     counts = {key: sum(y[key] for y in by_year.values()) for key in REPORT_KEYS}
     counts["rows"] = len(frame)
     return records.BuildReport(
         name=NAME, counts=counts, by_year=dict(sorted(by_year.items())), unmapped={}, failures=[]
     )
+
+
+def _race_days(race_ids: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Each race id's race day (`jra:YYYY-MM-DD:...`), date32."""
+    text = pc.utf8_slice_codeunits(race_ids, 4, 14)
+    return pc.strptime(text, format="%Y-%m-%d", unit="s").cast(pa.date32())
+
+
+# ------------------------------------------------------------------------------------------------
+# Development reads
+
+
+def _day_range(day: date) -> ds.Expression:
+    """True for the race ids of `day`: `jra:YYYY-MM-DD:` up to, not including, `jra:YYYY-MM-DD;`
+    (`;` sorts right after `:`), a range the row groups' race_id statistics can rule out."""
+    prefix = f"{JURISDICTION}:{day.isoformat()}"
+    race_id = ds.field("race_id")
+    return (race_id >= pa.scalar(f"{prefix}:")) & (race_id < pa.scalar(f"{prefix};"))
+
+
+def read_dividends(race_dates: Iterable[date], *, columns: Sequence[str]) -> pa.Table:
+    """The rows of `processed/jravan/dividends.parquet` whose race day (the race id's date) is
+    one of `race_dates` and a development day (`core.eval.holdout.is_holdout_day`, looked up at
+    call time, asked about the days in `race_dates` only), holding exactly `columns` in that order,
+    in file order; no development day asked gives an empty table. The scan's predicate is the
+    race_id range of each of those days, so on a file written a row group per race day (#908) the
+    footer statistics rule out every other day's group, a holdout day's included, and no byte of
+    it is read (D14): the file is read through one `pyarrow.memory_map` handle, each column chunk
+    on its own (no pre-buffer, whose coalesced reads could span a skipped group). A file still
+    holding groups that mix days reads the same rows, its other days dropped by the filter."""
+    columns = list(columns)
+    if not columns:
+        raise ValueError("columns are required: name the columns to read (no whole-table read)")
+    days = set()
+    for day in race_dates:
+        if not isinstance(day, date) or isinstance(day, datetime):
+            raise TypeError(f"race_dates must be dates, got {day!r}")
+        days.add(day)
+    wanted = [day for day in sorted(days) if not holdout.is_holdout_day(COUNTRY, day)]
+    path = str(paths.processed_dir(SOURCE) / FILENAME)
+    with pa.memory_map(path) as handle:
+        schema = pq.read_schema(handle)
+        missing = [c for c in columns if c not in schema.names]
+        if missing:
+            raise KeyError(f"{NAME} has no column(s): {', '.join(missing)}")
+        if not wanted:
+            return pa.schema([schema.field(c) for c in columns]).empty_table()
+        keep = reduce(operator.or_, (_day_range(day) for day in wanted))
+        return pq.read_table(handle, columns=columns, filters=keep, pre_buffer=False)
 
 
 def dividends_command(
