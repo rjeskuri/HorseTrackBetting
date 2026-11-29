@@ -56,18 +56,20 @@ are measured, not guaranteed, at 2.5"):
   - with `pools`: `pool_gap_t20_s=<POOL>:<s>,<POOL>:<s>,...`, each pool of `pools` and its largest
     gap inside T-20 over the venue's races, in whole seconds (gaps_inside on that pool's rows: a
     pool with no row in a race's window has the whole window);
-  - with `pools`: `pool_totals=<n>/<m>`: m the venue's pool captures (distinct race_id, pool,
-    snapshot instant among its rows of `pools`, inside T-20 or not), n those with a pool-total row
-    (combination `__pool__`); #802 reads it as "pool totals: n of m captures";
-  - with tier 2 on (tier2_skipped not None): `tier2_t20=N`, the tier-2 captures inside T-20:
-    distinct (race_id, snapshot instant) of its rows of a tier-2 pool (jra.capture.TIER2_POOLS)
-    with post - within_min <= instant <= post;
+  - on every line, `pools` or not: #802's one `pool_totals=<n>/<m>`, right after max_gap_t20_s=
+    and right before stopped= (test_health.py pins it): m the venue's pool captures (distinct
+    race_id, pool, snapshot instant, inside T-20 or not, the WIN5 row left out), n those with a
+    pool-total row (combination `__pool__`); #801 prints no second one;
+  - with `pools` and tier 2 on (tier2_skipped not None): `tier2_t20=N`, the tier-2 captures
+    inside T-20: distinct (race_id, snapshot instant) of its rows of a tier-2 pool
+    (jra.capture.TIER2_POOLS) with post - within_min <= instant <= post;
   - with cards on: VenueSummary gains `cards_captured` and `cards_due` (None, the default: cards
     off); `cards=<captured>/<due>`, due being the venue's races with a post time x card grid
     values, captured those of them with a successful card capture starting within cards.within_s
     after the point.
-  Each is one key=value token after tier2_skipped (when present) and before source= (#38, last),
-  in any order. Without `pools`, tier 2 and cards the line is the #25 line (test_health.py).
+  Each of pool_gap_t20_s, tier2_t20 and cards is one key=value token after tier2_skipped (when
+  present) and before source= (#38, last), in any order. Without `pools`, tier 2 and cards the
+  line is the #25 line with #802's pool_totals (test_health.py).
 """
 
 from __future__ import annotations
@@ -755,8 +757,12 @@ def test_the_health_line_reports_gaps_cards_and_pool_totals(sims):
         assert gaps_of(f["pool_gap_t20_s"]) == want_gap[venue], where
         assert f["pool_totals"] == want_totals[venue], where
         keys = [t.split("=", 1)[0] for t in tokens if "=" in t]
+        # #802's one pool_totals, right after max_gap_t20_s= and right before stopped=
+        assert keys.count("pool_totals") == 1, where
+        at = keys.index("pool_totals")
+        assert keys[at - 1] == "max_gap_t20_s" and keys[at + 1] == "stopped", where
         after = keys.index("tier2_skipped") if "tier2_skipped" in keys else keys.index("stopped")
-        for key in ("pool_gap_t20_s", "pool_totals", "tier2_t20", "cards"):
+        for key in ("pool_gap_t20_s", "tier2_t20", "cards"):
             if key in keys:
                 assert after < keys.index(key) < keys.index("source"), where
     tok, kyo, hsn = (fields_of(venue_tokens(lines, v)) for v in ("TOK", "KYO", "HSN"))
@@ -765,9 +771,17 @@ def test_the_health_line_reports_gaps_cards_and_pool_totals(sims):
     assert tok["cards"] == "9/10" and "cards" not in kyo and "cards" not in hsn
     alerts = [x for x in lines if x.startswith("ALERT")]
     assert any("KYO" in x.split() for x in alerts), f"KYO's 240 s tier-1 gap: {alerts}"
-    # without `pools` no per-pool field: the line as before (#25, #130)
+    # without `pools` no per-pool gap; #802's pool_totals is on every line all the same, in place
     for line in health_lines(summary, health_rows(), posts):
-        assert "pool_gap_t20_s=" not in line and "pool_totals=" not in line, line
+        assert "pool_gap_t20_s=" not in line, line
+        if line.startswith("ALERT"):
+            continue
+        keys = [t.split("=", 1)[0] for t in line.split() if "=" in t]
+        assert keys.count("pool_totals") == 1, line
+        at = keys.index("pool_totals")
+        assert keys[at - 1] == "max_gap_t20_s" and keys[at + 1] == "stopped", line
+        [venue] = [t for t in line.split()[:2] if t in want_totals]  # no date without race_date
+        assert fields_of(line.split())["pool_totals"] == want_totals[venue], line
 
     # From a run at logger.yaml's rate (the owner's 2.5, #801): the cards count is the scheduler's
     # (VenueSummary), the rest the rows'. Every other tier-2 and card call fails, so tier 2's gaps

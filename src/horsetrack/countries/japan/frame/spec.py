@@ -1,0 +1,193 @@
+"""The frame's conventions (#893, docs/specs/frame.md): where it lives, what a block declares and
+how a block reads its sources.
+
+- `frame_dir()` is `<data dir>/processed/japan/frame`, refused inside the repository (D21). A
+  block's file is `<panel>/<block>/<YYYY>.parquet` under it (`block_file`), YYYY the race_date's
+  year.
+- `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
+- `read_year` reads a store table over one year's development days on or after FRAME_START
+  (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
+  `where` in the scan), `read_undated` a whole table without a race day, and `count` records a
+  count; all reach the build record of the block being built (`frame.build`). `read_static` reads
+  a table with no race_date (a master, a pedigree, the dividends) by key, column-scoped;
+  `read_file` reads a Parquet file that is not a store table (column-scoped, with filters) and
+  records it as an input the same way.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable, Iterator, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+from horsetrack.core import paths
+from horsetrack.countries.japan.models.v0.store import read_store_table
+
+FRAME_START = date(2003, 10, 4)  # the first day of the JRA-VAN live-odds series
+FRAME_SUBDIR = Path("processed") / "japan" / "frame"  # under the data dir
+KEYS = ("race_id", "horse_id")
+LABEL_PREFIX = "y_"
+PANELS = ("runners", "pairs", "long")
+RULES = ("avail", "static", "pending", "label")
+KINDS = ("key", "feature", "label", "avail", "has")
+
+
+def frame_dir() -> Path:
+    """`<data dir>/processed/japan/frame`, resolved; DataDirInsideRepo if it is in the repo."""
+    return paths.outside_repo(paths.data_dir() / FRAME_SUBDIR, what="the frame dir")
+
+
+@dataclass(frozen=True)
+class Column:
+    """A column a block writes: `source` is `<source>/<table>.<column>` or a short text, `rule`
+    the availability rule in words with its origin."""
+
+    name: str
+    kind: Literal["key", "feature", "label", "avail", "has"]
+    dtype: str
+    source: str
+    rule: str
+    approximations: tuple[str, ...] = ()
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in KINDS:
+            raise ValueError(f"column {self.name!r}: kind {self.kind!r} is not one of {KINDS}")
+        # a label column is named y_...; a y_ column is a label or a label block's y_has_ flag
+        labelled = self.name.startswith(LABEL_PREFIX)
+        if labelled != (self.kind == "label") and not (labelled and self.kind == "has"):
+            raise ValueError(f"column {self.name!r}: only a label (or its flag) is named y_...")
+
+
+@dataclass(frozen=True)
+class Block:
+    """A block: `build(year, spine)` returns its rows of `year`, and `columns()` declares every
+    column it writes, keys included, in order. A `runners` block holds exactly the spine's rows."""
+
+    name: str
+    panel: Literal["runners", "pairs", "long"]
+    rule: Literal["avail", "static", "pending", "label"]
+    sources: tuple[str, ...]
+    build: Callable[[int, pd.DataFrame], pd.DataFrame]
+    columns: Callable[[], list[Column]]
+    key: tuple[str, ...] = KEYS
+    first_year: int = FRAME_START.year
+
+    def __post_init__(self) -> None:
+        if self.panel not in PANELS or self.rule not in RULES:
+            raise ValueError(f"block {self.name!r}: panel in {PANELS}, rule in {RULES}")
+        if self.panel == "runners" and tuple(self.key) != KEYS:
+            raise ValueError(f"block {self.name!r}: a runners block is keyed by {KEYS}")
+
+
+def block_file(block: Block, year: int) -> Path:
+    """The block's file of `year`, relative to the frame dir."""
+    return Path(block.panel) / block.name / f"{year}.parquet"
+
+
+@dataclass
+class Collected:
+    """What the block being built read (`read_year`: data-dir-relative path -> path) and counted."""
+
+    inputs: dict[str, Path] = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+_COLLECTED: ContextVar[Collected | None] = ContextVar("frame_collected", default=None)
+
+
+@contextlib.contextmanager
+def collecting() -> Iterator[Collected]:
+    """Collect the reads and counts of the block built inside (the build's, per block)."""
+    token = _COLLECTED.set(collected := Collected())
+    try:
+        yield collected
+    finally:
+        _COLLECTED.reset(token)
+
+
+def read_year(
+    table: str,
+    *,
+    columns: Sequence[str],
+    year: int,
+    source: str = "jravan",
+    touches_price: bool = False,
+    full_era: bool = False,
+    where: ds.Expression | None = None,
+) -> pa.Table:
+    """`read_store_table` of `table` over the development days of `year` on or after FRAME_START,
+    narrowed by `where` inside the scan; the file becomes an input of the block being built."""
+    if year < FRAME_START.year:
+        raise ValueError(f"the frame starts on {FRAME_START.isoformat()}: no year {year}")
+    _input(source, table)
+    return read_store_table(
+        table,
+        columns=columns,
+        start=max(date(year, 1, 1), FRAME_START),
+        end=date(year, 12, 31),
+        touches_price=touches_price,
+        where=where,
+        source=source,
+        full_era=full_era,
+    )
+
+
+def read_undated(table: str, *, columns: Sequence[str], source: str = "jravan") -> pa.Table:
+    """The `columns` of a whole table without a race day (such as jravan `course_notes`, #915),
+    which holds no holdout row to drop; the file becomes an input of the block being built."""
+    if not columns:
+        raise ValueError("columns are required: name the columns to read (no whole-table read)")
+    schema = pq.read_schema(paths.data_dir() / "processed" / source / f"{table}.parquet")
+    if "race_date" in schema.names:
+        raise ValueError(f"{table} has race days: read it through read_year")
+    return pq.read_table(_input(source, table), columns=list(columns))
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
+
+
+def read_static(
+    table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
+) -> pa.Table:
+    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    `values`, holding exactly `columns` (the key among them); the file becomes an input of the
+    block being built. Only the named columns and the matching rows are read."""
+    return pq.read_table(
+        _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
+    )
+
+
+def _input(source: str, table: str) -> Path:
+    """`<data dir>/processed/<source>/<table>.parquet`, recorded as an input of the block being
+    built."""
+    relative = Path("processed") / source / f"{table}.parquet"
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[relative.as_posix()] = paths.data_dir() / relative
+    return paths.data_dir() / relative
+
+
+def count(name: str, value: int) -> None:
+    """Add `value` to the count `name` of the block being built (its build record's `counts`)."""
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.counts[name] = collected.counts.get(name, 0) + int(value)

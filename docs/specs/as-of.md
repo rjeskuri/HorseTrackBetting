@@ -177,6 +177,18 @@ and `is_refund` are the payout of each combination, and `is_final_capture` is wo
 whole day's log. Without listing them in `label_columns`, the board at t carries the payout; the
 shipped rule lists all three (see Rules per table).
 
+JRA-VAN history boards (owner decision 3a, 2026-11-29, #792) are read outside the views, by
+`board.snapshot` with a `jravan_lag`: a row without `fetched_utc` is on the board from its
+`snapshot_utc` plus the measured availability lag, and a row stamped fewer than the post-close
+minutes before its post is on no decision board. Both values stay in the private lag file
+`$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (D21); `config/availability.yaml` records
+the rule under `boards.jravan_boards`, outside `tables:`, and names that file, never a number. The
+history checkpoints are T-11 and T-6: the board stamped at or before post - k min, read at post -
+k min + the lag. A logged day's checkpoint is by the page's clock instead (`source_update_utc`,
+else `snapshot_utc`, at or before post - k min, among the captures fetched by then). The column
+rule above is unchanged for logged days, and frozen studies keep the reads their specs name
+(docs/specs/board-at-t.md, "JRA-VAN history: stamp plus lag").
+
 ## Config
 
 `load_availability(country, path=None)` reads `src/horsetrack/countries/<country>/config/

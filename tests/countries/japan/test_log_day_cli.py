@@ -40,8 +40,9 @@ Tier 2 (ticket #130, D3 as amended 2026-11-24: all JRA pools are in scope), with
   fall in none.
 - #801 (decision 3c): after tier2_skipped and before source=, the line carries
   test_capture_priority.py's fields: `pool_gap_t20_s=<POOL>:<s>,...` (every pool logged: tier
-  1's asked and tier 2's), `tier2_t20=N`, `pool_totals=<n>/<m>` and `cards=<captured>/<due>`,
-  each from the day's odds log and card log.
+  1's asked and tier 2's), `tier2_t20=N` and `cards=<captured>/<due>`, each from the day's odds
+  log and card log. The pool totals are #802's single `pool_totals=<n>/<m>` between
+  max_gap_t20_s= and stopped= (test_health.py), not a field of #801's.
 - on a WIN5 day (a WIN5 link on the オッズ menu) one venue's log holds the WIN5 "__pool__" row.
 - only pages of tier 1 and of the configured tier-2 pools are asked for (the double serves those
   alone).
@@ -116,7 +117,9 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 HEALTH = re.compile(
     r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) snapshots=(?P<snapshots>\d+) rows=(?P<rows>\d+)"
     r" failures=(?P<failures>\d+) wrong_meeting=(?P<wrong_meeting>\d+)"
-    r" max_gap_t20_s=(?P<gap>\S+) stopped=(?P<stopped>\S+)"
+    r" max_gap_t20_s=(?P<gap>\S+)"
+    r"(?: pool_totals=(?P<pool_n>\d+)/(?P<pool_m>\d+))?"  # pool-total coverage (#802)
+    r" stopped=(?P<stopped>\S+)"
     r"(?: tier2_skipped=(?P<tier2_skipped>\d+))?"  # with logger.yaml's tier2 on (#130)
     r"(?P<extra>(?: (?!source=)[a-z0-9_]+=\S+)*)"  # #801's fields, in any order
     r"(?: source=(?P<source>[a-z]+))?$"  # the line's source, last (#38)
@@ -461,7 +464,10 @@ def test_log_day_writes_one_health_line_per_venue(
             for r in mine
             if r.get("combination") == "__pool__"
         }
-        assert extra.get("pool_totals") == f"{len(totals)}/{len(captures)}", venue
+        # #802's single pool_totals field (before stopped=), not a second one among #801's
+        assert line["pool_m"] is not None, f"{venue}: no pool_totals=<n>/<m>"
+        assert "pool_totals" not in extra, (venue, extra)
+        assert f"{line['pool_n']}/{line['pool_m']}" == f"{len(totals)}/{len(captures)}", venue
         cards = load_country_yaml("japan", "logger")["cards"]
         within = timedelta(seconds=float(cards.get("within_s", 60)))
         card_log = paths.odds_snapshot_path("jra", SAT.isoformat(), venue).with_name(
@@ -499,6 +505,41 @@ def test_log_day_writes_one_health_line_per_venue(
             assert row["legs"] == win5.race_ids(SAT), row
             assert row["investment"] == win5.tickets * dbl.UNIT_STAKE, row
             assert row["carryover"] == win5.carryover_yen, row
+
+
+def test_the_health_line_counts_the_logged_boards_carrying_a_pool_total(
+    monkeypatch, data_dir, late_posts
+):
+    """Ticket #802: each venue line carries `pool_totals=<n>/<m>` (n of m captures, before
+    `stopped=`), counted from the day's odds log: m its boards, a distinct (race_id, snapshot_utc,
+    pool) of tier 1 or tier 2, the WIN5 row left out; n those holding a "__pool__" row. The double's
+    単勝・複勝, 馬連 and ワイド pages print no 発売票数 (as every page before the close), its 枠連
+    and tier-2 pages do: so 0 < n < m, and only a count of the logged pools themselves gives it."""
+    world = World({SAT: [Meeting("TOK", 1)]}, tier2=tier2_config()["pools"], win5={SAT: WIN5_SAT})
+    clock = Clock(datetime(2026, 11, 27, 21, 0, tzinfo=UTC))  # 06:00 in Tokyo on the race day
+
+    result, _ = run(monkeypatch, clock, world, "--date", SAT.isoformat(), "--venues", "TOK")
+
+    assert result.exit_code == 0, plain(result.output)
+    boards: set[tuple] = set()
+    with_total: set[tuple] = set()
+    win5_rows = 0
+    for row in odds_log.read_rows(paths.odds_snapshot_path("jra", SAT.isoformat(), "TOK")):
+        if row["race_id"] == f"jra:{SAT.isoformat()}:WIN5":
+            win5_rows += 1
+            continue
+        key = (row["race_id"], row["snapshot_utc"], row["pool"])
+        boards.add(key)
+        if row["combination"] == "__pool__":
+            with_total.add(key)
+    assert win5_rows, "a WIN5 day logged no WIN5 row: the case lost its WIN5 exclusion"
+    assert {pool for _, _, pool in with_total} == {"BRACKET_QUINELLA", *tier2_config()["pools"]}
+    assert 0 < len(with_total) < len(boards)
+    health, _ = read_health(SAT.isoformat())
+    [line] = health["TOK"]
+    assert line["pool_m"] is not None, "no `pool_totals=<n>/<m>` on the health line"
+    assert (int(line["pool_n"]), int(line["pool_m"])) == (len(with_total), len(boards))
+    assert line["source"] == "jra"
 
 
 @pytest.mark.parametrize(
@@ -627,8 +668,9 @@ def test_the_default_date_is_today_in_tokyo(monkeypatch, data_dir, late_posts, n
 
 SOURCE_LINE = re.compile(
     r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) snapshots=(?P<snapshots>\d+) rows=(?P<rows>\d+)"
-    r" failures=\d+ wrong_meeting=\d+ max_gap_t20_s=\S+ stopped=(?P<stopped>\S+)"
-    r"(?: tier2_skipped=\d+)?(?: (?!source=)[a-z0-9_]+=\S+)* source=(?P<source>[a-z]+)$"
+    r" failures=\d+ wrong_meeting=\d+ max_gap_t20_s=\S+(?: pool_totals=\d+/\d+)?"
+    r" stopped=(?P<stopped>\S+)(?: tier2_skipped=\d+)?(?: (?!source=)[a-z0-9_]+=\S+)*"
+    r" source=(?P<source>[a-z]+)$"
 )
 SOURCE_ALERT = re.compile(
     r"^ALERT (?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) source=(?P<source>[a-z]+) (?P<reason>\S.*)$"

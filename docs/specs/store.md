@@ -329,7 +329,12 @@ store's.
   jravan-only table is readable at t by accident. The dump of unmapped families
   (`interim/jravan/records/`) is not a store table and has no rule.
 - **Guards**: the holdout (D14) and D10 apply to a jravan read as to any other: `read_store_table`
-  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source.
+  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source. D10 was amended
+  2026-11-29 (#804, owner decision 3d, full era term; `docs/problem-statement.md`): since #805 a read with
+  `full_era=True` may start before 2014-06-07 (holdout days still dropped), `price_era` and `with_era` give the
+  era term (`era_pre_reform`), and pre-2014 returns are measured at their own takeout
+  (`takeout.payout_rate`, from `research/pre_reform_takeout.py`'s rates). The default read still refuses, so
+  every family frozen under the original D10 reads exactly as frozen.
 
 ## Not here yet
 

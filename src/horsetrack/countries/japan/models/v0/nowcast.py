@@ -11,6 +11,15 @@ Draws: ln O = ln O_t + mu + sigma * eps with caller-supplied shocks per runner (
 WIN draws keep the board's sum of 1/O (see `_keep_payout` for when the floor binds); tau <= 0
 gives the board itself.
 
+Quinella and bracket (#795): QUINELLA and BRACKET_QUINELLA moves fit (pool, tau, band) cells by the
+same maths, here from examples that carry them and in `nowcast-fit --folds` from the JRA-VAN
+history's O2 and O1 boards (`nowcast_folds.day_stats` sums fitted by `nowcast_folds.fit_fold`, the
+pair pools optional per fold); `draws` projects the
+board's `quinella` and `bracket` pairs (one price, floored at 1.0): a Quinella pair's shock is
+(eps_a + eps_b) / sqrt 2 as Wide's, a bracket pair's the same over bracket-keyed shocks (eps_x for
+a same-bracket pair). A fit without their examples has no cells for them: `cell` and `draws` raise
+KeyError. A logged day's `training_examples` read WIN, PLACE and Wide only, as before.
+
 Memory: a log is read member by member, keeping per race only the latest WIN, PLACE and Wide row
 per combination available by each grid time, and the rows of captures that show a final price.
 
@@ -52,7 +61,9 @@ from horsetrack.countries.japan.board.snapshot import (
 from horsetrack.countries.japan.models.v0.ordering import _git_sha
 
 WIN, PLACE, WIDE = snapshot.WIN, snapshot.PLACE, snapshot.WIDE
-POOLS = (WIN, PLACE, WIDE)
+QUINELLA, BRACKET = snapshot.QUINELLA, snapshot.BRACKET
+POOLS = (WIN, PLACE, WIDE)  # the pools a logged day's training examples read
+PAIR_POOLS = (QUINELLA, BRACKET)  # one price per pair; cells only from examples that carry them
 COUNTRY = "japan"
 CONFIG_STEM = "nowcast_v0"
 COLUMNS = [
@@ -303,9 +314,14 @@ class NowcastV0:
         self, board: RaceBoard, *, pool: str, tau_min: int, shocks: Mapping[int, np.ndarray]
     ) -> PoolDraws:
         """n draws of the final price of every combination of `pool` on `board`, as seen tau_min
-        minutes before the post (a tau off the grid uses `bucket_for`'s horizon)."""
+        minutes before the post (a tau off the grid uses `bucket_for`'s horizon). For
+        BRACKET_QUINELLA, `shocks` is keyed by bracket number; a pair pool the fit has no data for
+        raises KeyError."""
         if pool == WIN:
             keys, lo, hi = sorted(board.win), [board.win[h] for h in sorted(board.win)], None
+        elif pool in PAIR_POOLS:
+            prices = board.quinella if pool == QUINELLA else board.bracket
+            keys, lo, hi = sorted(prices), [prices[k] for k in sorted(prices)], None
         elif pool in (PLACE, WIDE):
             prices = board.place if pool == PLACE else board.wide
             keys = sorted(prices)
@@ -318,7 +334,8 @@ class NowcastV0:
         if len(lengths) != 1:
             raise ValueError("shocks must be non-empty and the same length for every runner")
         n = lengths.pop()
-        combinations = tuple(f"{k[0]},{k[1]}" if pool == WIDE else str(k) for k in keys)
+        paired = pool == WIDE or pool in PAIR_POOLS
+        combinations = tuple(f"{k[0]},{k[1]}" if paired else str(k) for k in keys)
         if tau_min <= 0:  # after the post the board is final
             odds = np.tile(lo, (n, 1))
             return PoolDraws(pool, combinations, odds, None if hi is None else np.tile(hi, (n, 1)))
@@ -326,7 +343,9 @@ class NowcastV0:
         tau = bucket_for(tau_min, self.grid)
         eps = np.empty((n, len(keys)))
         for j, k in enumerate(keys):
-            if pool == WIDE:
+            if paired and k[0] == k[1]:  # a same-bracket pair: one bracket's shock
+                eps[:, j] = np.asarray(shocks[k[0]])
+            elif paired:
                 eps[:, j] = (np.asarray(shocks[k[0]]) + np.asarray(shocks[k[1]])) / math.sqrt(2.0)
             else:
                 eps[:, j] = np.asarray(shocks[k])
@@ -338,6 +357,8 @@ class NowcastV0:
         if pool == WIN:
             return PoolDraws(pool, combinations, _keep_payout(raw, float((1.0 / lo).sum())), None)
         odds = np.maximum(raw, FLOOR)
+        if hi is None:  # a pair pool: one price
+            return PoolDraws(pool, combinations, odds, None)
         return PoolDraws(pool, combinations, odds, np.maximum(hi * factor, odds))
 
     def to_json(self) -> str:
