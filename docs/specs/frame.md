@@ -175,8 +175,10 @@ rule of `track_condition` (`available_utc`). Each holds the chosen publication's
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
 - A block reads its sources through `spec.read_year` (or `spec.read_static` for a table without a
-  race_date), so the files reach its build record, and records any count with
-  `spec.count(name, n)`.
+  race_date, by key), so the files reach its build record, and records any count with
+  `spec.count(name, n)`. A table without a race day read whole (jravan `course_notes`) goes
+  through `spec.read_undated`, which records it the same way and refuses a table that has a
+  `race_date`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
@@ -297,6 +299,28 @@ through `spec.read_year(..., source='jra')` and joins each to the spine on `(rac
    for `build(year, spine)` and write the flags of the block's rule.
 3. Declare every column with its kind, dtype, source and rule, and test the block on synthetic
    stores (`tests/countries/japan/frame/frame_synth.py`).
+
+## The notice blocks (#915)
+
+`blocks/notices.py` holds three `runners` blocks on the jravan tables of docs/specs/jravan.md
+(TK, YS and CS). Each has `rule=block_rule(<table>)`, `pending` until #916, so it writes
+`<block>_avail_utc` all null and `has_<block>`; under an `avail` rule the avail is
+`rules.avail_utc` of the row, and a `static` block writes no avail column. Each carries every
+column of its table but those the spine holds, as `<block>_<column>` with the table's type, in
+the table's order; a runner without a row has every feature null and `has_<block>` 0.
+
+| Block | Table | A runner's row | Not carried (the spine's) |
+|---|---|---|---|
+| `special_reg` | `special_registrations` | its (race_id, horse_id): a horse nominated for another race, or not at all, has none | `jurisdiction, race_id, race_date, venue, race_no, horse_id` |
+| `schedule` | `schedule` | its meeting day (race_id without the race number = meeting_id), the same for the day's runners | `jurisdiction, meeting_id, race_date, venue` |
+| `course_note` | `course_notes` | its course's version with the latest `renovated_on` on or before race_date | `jurisdiction, venue` |
+
+The course of a race is the jravan races' `(venue, distance_m, surface, course_config)`; a note
+matches when its venue and distance_m are the race's and its track_code gives the race's surface
+and course_config through the races builder's mapping (`jravan.races.SURFACES`, `INNER_TRACKS`,
+`OUTER_TRACKS`). A version applies from its renovation date on, never before. Two versions
+renovated on the same day that both match go to the later track_code, counted in
+`counts.course_note_ties`. Each block counts the runners it matched (`counts.rows_matched`).
 
 ## Planned blocks
 

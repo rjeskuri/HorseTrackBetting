@@ -737,6 +737,62 @@ is withheld (D21).
   only (`records`, `holdout_skipped`, `versions_dropped`, `deletions`, `non_jra`, `kept`, `rows`,
   in total and per year); its figures are withheld (D21).
 
+## TK, YS and CS: special registrations, the schedule and course notes (#915)
+
+`horsetrack.countries.japan.jravan.notices`; `horsetrack japan jravan notices` writes three
+jravan-only tables to `processed/jravan/`: `special_registrations.parquet` (TK, 特別登録馬),
+`schedule.parquet` (YS, 開催スケジュール) and `course_notes.parquet` (CS, コース情報). None is in
+`schemas.TABLES`, and none has an availability rule yet: #916 gives them the owner's rules, and
+`config/availability.yaml` is not changed here. The frame blocks that follow them are
+`special_reg`, `schedule` and `course_note` (docs/specs/frame.md).
+
+- `build_special_registrations`, `build_schedule`, `build_course_notes`, each
+  `(*, raw=None, out=None) -> BuildReport`, read every `*.jvd` directly in
+  `<raw>/stored/TOKU/TK`, `YSCH/YS` and `COMM/CS` (files in name order) with
+  `spec.record_spec`. No file there is a `FileNotFoundError`, and an `out` inside the repository a
+  `paths.DataDirInsideRepo`, both before anything is written. Each table is written through
+  `records.write_parquet`, sorted, so the same inputs give the same bytes.
+- A TK or YS record's type is checked and its race date read from its 開催年 and 開催月日 bytes
+  alone: a record on a holdout day is read no further and counted only in `holdout_skipped`
+  (D14, as for `mining`).
+- Versions (`records.latest_versions`, the latest データ作成年月日, a tie to the later record; a
+  key whose latest record is a deletion, データ区分 `0`, writes nothing):
+  - TK: one version per race (開催年, 開催月日, 競馬場コード, 開催回, 開催日目, レース番号).
+  - YS: one version per meeting day (the same without レース番号); データ区分 `9`, a cancelled
+    day, is an ordinary version and is kept.
+  - CS: one version per course version (競馬場コード, 距離, トラックコード, コース改修年月日):
+    every renovation date of a course is its own row, and a reissue of a version replaces it.
+- Only JRA venues (01-10) are kept: `jurisdiction` `jra`, `venue` the short code.
+- `created_utc` is データ作成年月日 at 00:00 JST, as UTC; these layouts carry no
+  データ作成時分. It is null when blank or not a valid date. It is the kept record's creation
+  stamp, not a known publication time.
+- Text is cp932, trimmed of half- and full-width spaces, blank as null.
+
+Columns:
+
+- `special_registrations`, one row per slot of 登録馬毎情報 with a 血統登録番号, sorted by
+  `race_id, horse_id`: `jurisdiction`, `race_id` (`keys.race_id`), `race_date`, `venue`, `race_no`,
+  `horse_id` (血統登録番号); the slot's `seq_no` (連番), `horse_name` (馬名), `horse_mark_code`,
+  `sex_code`, `trainer_region_code` (調教師東西所属コード), `trainer_code`, `trainer_name`
+  (調教師名略称), `weight_carried_kg` (負担重量, tenths of a kg), `exchange_code` (交流区分); the
+  race's `special_race_no` (特別競走番号, as printed), `race_name` (競走名本題), `grade_code`,
+  `distance_m`, `track_code`, `handicap_date` (ハンデ発表日, null when `00000000`),
+  `registered_count` (登録頭数); `data_kubun`, `created_utc`.
+- `schedule`, one row per meeting day, sorted by `meeting_id`: `jurisdiction`, `meeting_id`
+  (`keys.meeting_id`), `race_date`, `venue`; for each slot k = 1..3 of 重賞案内,
+  `graded_<k>_special_race_no`, `graded_<k>_race_name`, `graded_<k>_grade_code`,
+  `graded_<k>_distance_m`, `graded_<k>_track_code`, all null for a slot whose 特別競走番号 is blank
+  or all zeros; `data_kubun`, `created_utc`. A layout whose 重賞案内 does not repeat 3 times is a
+  `ValueError`.
+- `course_notes`, one row per course version, sorted by `venue, track_code, distance_m,
+  renovated_on`: `jurisdiction`, `venue`, `distance_m` (距離), `track_code` (トラックコード),
+  `renovated_on` (コース改修年月日), `text` (コース説明), `data_kubun`, `created_utc`.
+
+The reports, `reports/jravan-special-registrations.json`, `jravan-schedule.json` and
+`jravan-course-notes.json` through `records.write_build_report`, hold counts only (`records`,
+`holdout_skipped` for TK and YS, `versions_dropped`, `deletions`, `non_jra`, `kept`, `rows`); their
+figures are withheld (D21).
+
 ## The dump of unmapped families (#363)
 
 `horsetrack japan jravan dump [--type RT ...] [--year YYYY ...]`
