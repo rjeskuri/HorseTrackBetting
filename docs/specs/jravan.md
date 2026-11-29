@@ -34,6 +34,7 @@ command run by hand. The same inputs give the same bytes.
 | `races` | `races.py` | `races`, `meetings` | store tables | those of `races`, `meetings` |
 | `race-extras` | `race_extras.py` | `race_extras` | jravan-only | none yet: the frame's `race_extra` and `race_extra_going` blocks are `pending` (#911) |
 | `runners` | `runners.py` | `runners`; fills `races.finish_time_s` | store table | that of `runners` |
+| `runner-extras` | `runner_extras.py` | `runner_extras` | jravan-only | none yet (the frame's `runner_extra` block is `pending`, #912) |
 | `dividends` | `dividends.py` | `dividends` | store table | that of `dividends` |
 | `final-odds` | `odds.py` | `final_odds` | jravan-only | `label_only` |
 | `votes` | `votes.py` | `pool_votes` | jravan-only | `label_only` |
@@ -125,12 +126,14 @@ so each family maps fields instead of slicing bytes:
   `race_date`, days ascending, the rows without a day last, each day's rows in table order (a
   table whose days do not already ascend is first stably sorted by `race_date`);
   `write_days(writer, table)` writes each slice as its own row group, so its race_date statistics
-  record that one day. `final_odds`, `pool_votes`, `races` and `runners` are written so, and
-  `read_store_table` skips a holdout day's group from the footer (docs/specs/store.md).
-- Output helpers every family uses: `write_parquet(table, path, *, by_day=False)` writes through
-  a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so the same table
-  gives the same bytes; with `by_day`, as `races` and `runners` ask, through `write_days`, else
-  the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
+  record that one day. `final_odds`, `pool_votes`, `races`, `runners` and `career_counts` (#908)
+  are written so, and `read_store_table` skips a holdout day's group from the footer
+  (docs/specs/store.md). Both take `days=`, a date32 per row standing in for `race_date` in a
+  table without one (`dividends`, its race ids' days, #908).
+- Output helpers every family uses: `write_parquet(table, path, *, by_day=False, days=None)`
+  writes through a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so
+  the same table gives the same bytes; with `by_day`, as `races` and `runners` ask, or `days`, as
+  `dividends` does, through `write_days`, else the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
   counts and codes only, no record content); `write_build_report(report)` writes
   `<reports dir>/jravan-<name>.json` through `core.eval.reports.write_report` with
   `sources=('jravan',)`, which refuses a path inside the repository.
@@ -297,6 +300,50 @@ per placing code, the run races with and without the winner's time, the races wh
 differs from their field size, the placed runners without beaten lengths and the demoted ones
 among them, and the runners of abandoned races without a draw.
 
+## Runner extras: the SE items runners skips (#912)
+
+`horsetrack.countries.japan.jravan.runner_extras`; `horsetrack japan jravan runner-extras
+[--year YYYY ...]` writes the jravan-only table `processed/jravan/runner_extras.parquet`: the SE
+items the runners builder does not map, so that every SE item is a column of `runners` or of
+`runner_extras`. It is not in `schemas.TABLES` and has no availability rule yet (#916;
+`config/availability.yaml` is not changed here). Its frame blocks are `runner_extra` and
+`y_runner_extra` (docs/specs/frame.md).
+
+- The mapping is the committed `jravan/runner_extras.yaml`: each SE item, by its `records.decode`
+  key (`1着馬(相手馬)情報/血統登録番号` for a group's sub-item), to an ASCII `column`, a `kind`
+  (`card`, known before the race, or `result`), a `type` and its `unset` values. Besides every
+  item `runners.py` skips (レコード種別ID, the constant record type, aside) it carries, as
+  printed, the items runners turns into its own vocabulary that the ticket names (異常区分コード,
+  the four corner positions, 後3ハロンタイム) and the jockey's and trainer's codes and short
+  names, so that each name sits beside its code. An item filled only in result versions is a
+  result; the SE mining items are results too (the pre-race forecast, with its publication time,
+  is the DM table of `mining`, #406).
+- `build_runner_extras(*, years=None, raw=None, out=None)` reads `stored/RACE/SE/<YYYY>.jvd` one
+  year at a time and keeps, as `build_runners` does, one version per runner
+  (`records.latest_versions` on the layout's key items; a deletion writes nothing) and the JRA
+  venues (01-10). It never touches `runners.parquet`. Holdout days are kept in the file, as in
+  `runners`, and dropped by every reader (`spec.read_year`). A mapped item the layout lacks, or
+  whose `list` disagrees with the layout's repeat, is a `ValueError` before any SE file is read.
+- Columns: `race_id` (`keys.race_id`), `race_date`, `horse_no` (null for 馬番 99, as in
+  `runners`), `horse_id` (the top-level 血統登録番号), then one column per mapping entry in the
+  file's order. Sorted by (`race_id`, `horse_no`, `horse_id`), one row group per race day; the
+  same inputs give the same bytes.
+- Values are the run's own record, never a master's: owner, jockey and trainer codes keep their
+  leading zeros, and the names are the race's own. `text` is cp932 trimmed of half- and full-width
+  spaces, blank null; `int` the number; `tenths` and `hundredths` the integer over 10 or 100
+  (kg, seconds); `hundred_yen` the prize in yen (the item is in units of 100 yen); `mssff` the
+  mining forecast time M SS ff in seconds. The `unset` values are null: zero for 変更前負担重量,
+  入線順位, the corner positions, the mining time and rank; 0 and 999 for 後3F and 後4F; 9999 for
+  タイム差; an all-zero 血統登録番号 in 1着馬(相手馬)情報. 1着馬(相手馬)情報 is two list columns,
+  `rival_horse_ids` and `rival_horse_names`, one entry per occurrence in order, an unset one null.
+- The report, `<reports dir>/jravan-runner-extras.json`, holds per year and in total `records`,
+  `versions_dropped`, `deletions`, `non_jra` and `rows`.
+
+The run on the export: `horsetrack japan jravan runner-extras`, run 2026-11-30. Its counts, wall
+time and peak memory are withheld (D21), in the build report `jravan-runner-extras.json` and in
+`jravan-spec-figures.md` under `$HORSETRACK_DATA_DIR/reports/`, which also holds the comparison
+of the table's keys with `runners.parquet` and a year's frame block build.
+
 ## HR: payouts (#366)
 
 `horsetrack.countries.japan.jravan.dividends` writes the store's `dividends` table for `jravan`
@@ -308,7 +355,14 @@ row for row:
   reads every year file, a named year without a file is a `FileNotFoundError`), keeps JRA venues
   (競馬場コード 01-10) and one version per race (`latest_versions` on 開催年, 開催月日,
   競馬場コード, 開催回, 開催日目, レース番号), and writes `<out>/dividends.parquet` (default
-  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`.
+  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`, one row group per race
+  day of the race ids (`days`, #908: each group's race_id statistics within one day).
+- `read_dividends(race_dates, *, columns) -> pa.Table` (#908, D14): the rows whose race id's day
+  is one of `race_dates` and a development day (`is_holdout_day`, looked up at call time),
+  exactly `columns`, in file order; no development day asked gives an empty table. Only the row
+  groups whose race_id statistics span one of those days are read, through one
+  `pyarrow.memory_map` handle without pre-buffering, so a holdout day's group has no byte read;
+  the rows read are then kept to those days (a file with groups mixing days reads the same rows).
 - `dividends_from_records(cols)` maps decoded HR arrays to rows. Each paid combination is one row:
   `jurisdiction` `jra`, `race_id` (`keys.race_id`), `pool` (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
   `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`, from the groups 単勝払戻,
@@ -1030,8 +1084,9 @@ on (`race_id`, `horse_id`).
   開催月日) has no rows either and counts in `created_after_race`; a version made on the race date
   is kept, and an earlier version never stands in for a later one. A blank or invalid
   データ作成年月日 on a kept version cannot be shown to be on or before the race date, so it is
-  dropped and counted in `created_after_race` too. The kept records are sorted, and written as one
-  row group through a `ParquetWriter` (zstd) into a tmp file, then `os.replace`. Rows are sorted
+  dropped and counted in `created_after_race` too. The kept records are sorted, and written one
+  row group per race day (`write_days`, #908; a group per month before) through a `ParquetWriter`
+  (zstd) into a tmp file, then `os.replace`. Rows are sorted
   by `race_id, horse_id, subject, period, condition` (plain string order); the same records, in any
   order and at any chunk size, give the same bytes.
 - What bounds the build's memory: the streaming pass holds one chunk of `chunk_records` raw

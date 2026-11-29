@@ -81,6 +81,7 @@ import random
 import re
 import shutil
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
@@ -103,6 +104,7 @@ from horsetrack.countries.japan.research import coverage as cv
 # isort: split
 # (its own block: the sibling helper module, then the module this ticket creates)
 import jravan_workbook as wb
+import test_jravan_day_groups as dg
 
 from horsetrack.countries.japan.jravan import career_counts, records, spec
 
@@ -982,3 +984,59 @@ def test_the_committed_coverage_doc_lists_the_table_withheld() -> None:
             for s in inputs["career_counts"].supplies]  # fmt: skip
     assert lines == want, lines
     assert all(f"{SOURCE} `{career_counts.NAME}." in line for line in lines), lines
+
+
+# ------------------------------------------------------------------------------------------------
+# #908: a row group per race day (not per month), rows, sort and bytes unchanged
+
+# (race day, its venues): three days in one month, a day in the next and one the year before;
+# within a day several venues, so a day's rows hold several races.
+DAY_SPREAD = (
+    (date(2025, 5, 3), (TOK, KYO)),
+    (date(2025, 5, 4), (NAK,)),
+    (date(2025, 5, 25), (KYO, TOK, KOK)),
+    (date(2025, 6, 1), (TOK,)),
+    (date(2024, 12, 28), (NAK, KYO)),
+)
+
+
+def spread_runners() -> list[Runner]:
+    out = []
+    for d, (day, venues) in enumerate(DAY_SPREAD):
+        for v, venue in enumerate(venues):
+            for h in range(1 + (d + v) % 3):
+                out.append(
+                    Runner(day, venue, 1 + 2 * v + h % 2, f"20{20 + d}10{v}{h:03d}",
+                           jockey=f"0{1200 + 7 * d + h}", trainer=f"0{1300 + d + v}",
+                           seed=900 + 10 * d + 3 * v + h)
+                )  # fmt: skip
+    return out
+
+
+def test_written_a_row_group_per_race_day(data: Path, tmp_path: Path, layout: CKLayout) -> None:
+    """CK (#908): one row group per race day, each group's race_date statistics one day with no
+    null, the days ascending, the rows and their sort unchanged; and the same records in another
+    order or chunking give the same bytes."""
+    path = install(data, layout)
+    runners = spread_runners()
+    shuffled = list(runners)
+    random.Random(908).shuffle(shuffled)
+    put(path, layout, shuffled)
+
+    career_counts.build_career_counts(out=tmp_path / "a", chunk_records=3)
+    target = tmp_path / "a" / FILENAME
+    want = expected_rows(layout, runners)
+    assert table_rows(built(tmp_path / "a")) == want
+    per_day = Counter(row[1] for row in want)
+    assert len(per_day) == len(DAY_SPREAD)
+    meta = pq.read_metadata(target)
+    days = dg.statistics_days(meta)
+    assert days == sorted(per_day), f"row groups by day {days}, not one per race day"
+    assert [meta.row_group(g).num_rows for g in range(meta.num_row_groups)] == [
+        per_day[d] for d in days
+    ]
+
+    put(path, layout, runners)
+    career_counts.build_career_counts(out=tmp_path / "b")
+    assert (tmp_path / "b" / FILENAME).read_bytes() == target.read_bytes()
+    assert not [p.name for p in tmp_path.rglob("*.tmp")], "a tmp file left behind"

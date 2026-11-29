@@ -54,6 +54,7 @@ import json
 import math
 import os
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -73,6 +74,10 @@ from horsetrack.core.store import tables as store_tables
 # isort: split
 # (its own block: ruff ranks a module that does not exist yet as third-party)
 from horsetrack.countries.japan.jrdb import tables
+
+# isort: split
+# (its own block: the sibling test module whose row-group helper is reused)
+import test_jravan_day_groups as dg
 
 PRE, POST = "jrdb_pre_race", "jrdb_post_race"
 TABLE_FAMILIES = {PRE: ("KYI", "CYB", "JOA", "TYB"), POST: ("SED", "SKB")}
@@ -961,6 +966,44 @@ def test_upcoming_card_races_get_their_pre_race_rows(tmp_path: Path, monkeypatch
     _, counts = expected(PRE, set(ALL_FAMILIES), races)
     got = report[PRE]
     assert (got["rows"], got["table_rows"]) == (counts["rows"], counts["table_rows"])
+
+
+def test_tables_are_written_a_row_group_per_race_day(tmp_path: Path, monkeypatch) -> None:
+    """#908: jrdb_pre_race (history and two upcoming meetings: four race days, two races on
+    some) and jrdb_post_race (history: two days) are written one row group per race day,
+    each group's race_date statistics one day with no null, the days ascending; the rows, their
+    order and values are unchanged, and the same deliveries rebuilt give the same bytes."""
+    world(tmp_path, monkeypatch)
+    write_day_files(ALL_FAMILIES)
+    write_day_files(TABLE_FAMILIES[PRE], days=(DAY3, DAY4), races=UPCOMING)
+    write_card([U1, U2], keys="absent")
+    write_card([U11], keys="null")
+    build_ok()
+
+    races_of = {PRE: (*RACES, *UPCOMING), POST: RACES}
+    first = {}
+    for table in (PRE, POST):
+        assert_table(table, set(ALL_FAMILIES), races_of[table])
+        want, _ = expected(table, set(ALL_FAMILIES), races_of[table])
+        per_day = Counter(r["race_date"] for r in want)
+        assert len(per_day) == (4 if table == PRE else 2), (table, per_day)
+        path = paths.processed_dir("jra") / f"{table}.parquet"
+        meta = pq.read_metadata(path)
+        days = dg.statistics_days(meta)
+        assert days == sorted(per_day), (table, days)
+        assert [meta.row_group(g).num_rows for g in range(meta.num_row_groups)] == [
+            per_day[d] for d in days
+        ], table
+        first[table] = path.read_bytes()
+
+    # The same deliveries written again (new mtimes) and rebuilt: the same bytes.
+    write_day_files(ALL_FAMILIES)
+    write_day_files(TABLE_FAMILIES[PRE], days=(DAY3, DAY4), races=UPCOMING)
+    build_ok()
+    for table in (PRE, POST):
+        assert (paths.processed_dir("jra") / f"{table}.parquet").read_bytes() == first[table]
+    stray = [p.name for p in paths.processed_dir("jra").iterdir() if p.name.endswith(".tmp")]
+    assert not stray, stray
 
 
 def test_history_wins_over_a_stale_card(tmp_path: Path, monkeypatch) -> None:

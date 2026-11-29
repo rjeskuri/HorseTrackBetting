@@ -33,8 +33,17 @@ Contract pinned here (the coder follows it):
   way (one row group per table) reads as before, exactly the development rows; no byte-level
   claim is made there (`test_store_build_day_groups` pins the writer itself).
 
+- The JRDB tables (#908). `jrdb_pre_race` and `jrdb_post_race` as `jrdb.tables.run()` writes
+  them and `jrdb_workouts` as `handicap.workouts.build_workout_table()` writes it, from synthetic
+  deliveries over race days with holdout days interleaved, read as the frame's JRDB blocks read
+  them (`frame.spec.read_year(table, ..., source="jra")`): the read touches no holdout day's row
+  group (the builders must write a row group per race day for the reader to skip one), and
+  returns exactly the development rows. These files are small (the footer read covers them), so
+  the claim rests on the refused reads alone; the reader's own byte-level claim is above.
+
 Not covered here: `studies.avoidance.read_development`'s dividends read (no race_date column, and
-its writer does not keep a row group per day).
+its writer does not keep a row group per day); `jravan.dividends.read_dividends` is
+`test_jravan_dividends`'.
 
 All data is synthetic, written under tmp_path, with HORSETRACK_DATA_DIR pointing there. Holdout
 days are a stand-in for `is_holdout_day` (an explicit set of days), and in a few reads the
@@ -47,6 +56,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -61,10 +71,17 @@ import pytest
 import yaml
 
 import horsetrack.core.eval.holdout as holdout_module
-from horsetrack.core import paths
+from horsetrack.core import env, paths
 from horsetrack.core.store import build, schemas, tables
+from horsetrack.countries.japan.frame.spec import read_year
+from horsetrack.countries.japan.handicap import workouts
+from horsetrack.countries.japan.jrdb import tables as jrdb_tables
 from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START, read_store_table
 from horsetrack.countries.japan.research import pool_depth
+
+# isort: split
+# (its own block: the sibling test module whose synthetic JRDB deliveries are reused)
+import test_jrdb_tables as jt
 
 COUNTRY = "japan"
 SOURCE = "jravan"
@@ -853,3 +870,159 @@ def test_a_jra_store_written_a_row_group_per_table_reads_as_before(
     assert kept and {r["race_date"] for r in kept}.isdisjoint(held)
     assert names == list(columns)
     assert Counter(got) == Counter(tuple(plain(r[c]) for c in columns) for r in kept)
+
+
+# ---------------------------------------------------------------------------------------------
+# #908: the JRDB tables as their builders write them, read as the frame's JRDB blocks read them
+# ---------------------------------------------------------------------------------------------
+
+JRDB_SOURCE = "jra"
+JRDB_PATTERN = "DHDDHHDHDD"  # ten consecutive days from 2025-02-01; H a (stand-in) holdout day
+JRDB_DAYS = tuple(date(2025, 2, 1) + timedelta(days=k) for k in range(len(JRDB_PATTERN)))
+JRDB_HELD = frozenset(d for d, m in zip(JRDB_DAYS, JRDB_PATTERN, strict=True) if m == "H")
+JRDB_YEAR = 2025
+JRDB_COLUMNS = {
+    "jrdb_pre_race": ("race_id", "horse_no", "kyi_idm"),
+    "jrdb_post_race": ("race_id", "horse_no", "sed_finish"),
+    "jrdb_workouts": ("race_id", "horse_no", "final_furlong_s"),
+}
+CHA_LAYOUT = (  # invented: the race key parts (parse's names), then synthetic fields
+    ("venue_code", 2, "skip"), ("year", 2, "skip"), ("kai", 1, "skip"), ("nichi", 1, "skip"),
+    ("race_no", 2, "skip"), ("horse_no", 2, "num"), ("syn_day", 8, "date"),
+    ("syn_last", 3, "num"), ("eol", 2, "skip"),
+)  # fmt: skip
+
+
+def jrdb_races() -> tuple[jt.Race, ...]:
+    """Two races a day (TOK and KYO, so a day's rows hold two venues), four to six horses each."""
+    races = []
+    for k, day in enumerate(JRDB_DAYS):
+        for v, venue in enumerate(("TOK", "KYO")):
+            horses = jt._ids(2020 + (k + v) % 4, 100 * k + 10 * v, 4 + (k + v) % 3)
+            races.append(jt.Race(venue, day, 1, 1 + k, 1 + (k + 5 * v) % 12, horses, True))
+    return tuple(races)
+
+
+def write_jrdb_store(races: Sequence[jt.Race]) -> None:
+    """The jra store's races and runners the JRDB rows join to."""
+    race_rows, runner_rows = [], []
+    for race in races:
+        keys = {"jurisdiction": "jra", "race_id": race.race_id,
+                "meeting_id": f"jra:{race.day.isoformat()}:{race.venue}",
+                "race_date": race.day, "venue": race.venue, "race_no": race.no}  # fmt: skip
+        race_rows.append({**keys, "status": "run", "source_race_key": race.source_key})
+        runner_rows += [
+            {**keys, "horse_id": hid, "horse_no": n, "is_scratched": False}
+            for n, hid in enumerate(race.horses, 1)
+        ]
+    jt.write_store_table("races", race_rows)
+    jt.write_store_table("runners", runner_rows)
+
+
+def write_cha(data: Path, races: Sequence[jt.Race]) -> None:
+    """The invented CHA layout and one CHA delivery per race day: every horse of every race."""
+    rows, pos = ["# synthetic: an invented layout for tests, not a JRDB spec"], 1
+    rows.append("name,start,length,kind,added,label")
+    for name, length, kind in CHA_LAYOUT:
+        rows.append(f"{name},{pos},{length},{kind},2020-01-01,synthetic {name}")
+        pos += length
+    (data / "jrdb" / "specs" / "cha.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    folder = paths.raw_dir("jrdb") / "CHA"
+    folder.mkdir(parents=True, exist_ok=True)
+    for k, day in enumerate(JRDB_DAYS):
+        body = b"".join(
+            f"{race.jrdb_key}{h:2d}{day - timedelta(days=3):%Y%m%d}{110 + h + k:3d}\r\n".encode()
+            for race in races
+            if race.day == day
+            for h in range(1, len(race.horses) + 1)
+        )
+        name = f"CHA{day:%y%m%d}"
+        with zipfile.ZipFile(folder / f"{name}.zip", "w") as archive:
+            archive.writestr(f"{name}.txt", body)
+
+
+def fake_cha_workouts(parsed: pd.DataFrame) -> pd.DataFrame:
+    """The layout-specific step over the invented layout."""
+    return pd.DataFrame(
+        {
+            "race_key": parsed["race_key"],
+            "horse_no": parsed["horse_no"],
+            "workout_date": parsed["syn_day"],
+            "centre": "miho",
+            "course": "hill",
+            "furlongs": 4,
+            "split_first_s": None,
+            "split_mid_s": None,
+            "final_furlong_s": parsed["syn_last"] / 10.0,
+            "effort": workouts.EFFORTS[0],
+            "partner": None,
+        }
+    )
+
+
+@pytest.fixture(scope="module")
+def jrdb_stores(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Store]:
+    """The three JRDB tables built by their builders from synthetic deliveries (under the
+    committed rule, which holds none of these days, so every day is written)."""
+    root = tmp_path_factory.mktemp("jrdb").resolve()
+    races = jrdb_races()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(root / "data"))
+        repo = root / "repo"
+        repo.mkdir()
+        mp.setattr(env, "repo_root", lambda: repo)  # no real .env supplies a setting
+        data = paths.data_dir()
+        jt.write_specs(data)
+        write_jrdb_store(races)
+        jt.write_day_files(jt.ALL_FAMILIES, days=JRDB_DAYS, races=races)
+        outcome = jrdb_tables.run()
+        assert outcome.error is None, outcome.error
+        write_cha(data, races)
+        mp.setattr(workouts, "cha_workouts", fake_cha_workouts)
+        workouts.build_workout_table()
+    stores = {}
+    for name in JRDB_COLUMNS:
+        path = data / "processed" / JRDB_SOURCE / f"{name}.parquet"
+        rows = pq.read_table(path).to_pylist()
+        assert {r["race_date"] for r in rows} == set(JRDB_DAYS), name  # held days included
+        layout = file_layout(path.read_bytes())
+        stores[name] = Store(data, tuple(rows), JRDB_HELD, JRDB_DAYS, layout, JRDB_SOURCE, name)
+    return stores
+
+
+JRDB_WHERES = {
+    "the-year": (None, lambda r: True),
+    "the-year-where-horse-no-le-2": (ds.field("horse_no") <= 2, lambda r: r["horse_no"] <= 2),
+}
+
+
+@pytest.mark.parametrize("where_id", list(JRDB_WHERES))
+@pytest.mark.parametrize("table", list(JRDB_COLUMNS))
+def test_jrdb_development_read_touches_no_holdout_row_group(
+    jrdb_stores: dict[str, Store], monkeypatch: pytest.MonkeyPatch, table: str, where_id: str
+) -> None:
+    """D14 (#908): the frame's JRDB read of a table its builder wrote reads no byte of a holdout
+    day's row group (beyond the library's footer reads) and returns exactly the development
+    rows."""
+    store = jrdb_stores[table]
+    columns = JRDB_COLUMNS[table]
+    where, keep = JRDB_WHERES[where_id]
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(store.root))
+    asked = stand_in(monkeypatch, store.held)
+    spy = ByteSpy(monkeypatch, store)
+
+    error = None
+    try:
+        read = read_year(
+            table, columns=list(columns), year=JRDB_YEAR, source=JRDB_SOURCE, where=where
+        )
+        names, got = _table_rows(read, columns)
+    except Exception as exc:  # judged below: a refused holdout read first
+        error = exc
+
+    kept = [r for r in store.rows if r["race_date"] not in store.held and keep(r)]
+    spy.assert_boundary(error, columns, Counter(r["race_date"] for r in kept))
+    assert names == list(columns)
+    assert Counter(got) == Counter(tuple(plain(r[c]) for c in columns) for r in kept)
+    assert kept, "the read returns development rows"
+    assert asked, "the holdout rule was not consulted"
