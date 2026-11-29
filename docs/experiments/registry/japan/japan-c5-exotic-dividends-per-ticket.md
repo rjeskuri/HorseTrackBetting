@@ -1112,75 +1112,75 @@ built on a licensed source shows no values here.
 | E43 | wide:cal:hen:loglin | failed | - | - | - | - | - |
 | E43 | wide:cal:qc:loglin | failed | - | - | - | - | - |
 | E43 | wide:cal:dh:loglin | failed | - | - | - | - | - |
-| E43 | place:form:dh:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:dh:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:harv:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:hen:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:qc:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:none:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:lin:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:lin:tick:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:none:tick:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:none:tick:drop | scored | withheld (licensed source) | | | | |
+| E43 | place:form:dh:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:none:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:lin:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:lin:tick:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:none:tick:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:none:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:lin:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:lin:tick:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:none:tick:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:none:tick:drop | withheld (licensed source) | | | | | |
