@@ -11,8 +11,10 @@ Draws: ln O = ln O_t + mu + sigma * eps with caller-supplied shocks per runner (
 WIN draws keep the board's sum of 1/O (see `_keep_payout` for when the floor binds); tau <= 0
 gives the board itself.
 
-Quinella and bracket (#795): QUINELLA and BRACKET_QUINELLA examples (the JRA-VAN history's, through
-`nowcast_folds.day_stats`) fit (pool, tau, band) cells by the same maths, and `draws` projects the
+Quinella and bracket (#795): QUINELLA and BRACKET_QUINELLA moves fit (pool, tau, band) cells by the
+same maths, here from examples that carry them and in `nowcast-fit --folds` from the JRA-VAN
+history's O2 and O1 boards (`nowcast_folds.day_stats` sums fitted by `nowcast_folds.fit_fold`, the
+pair pools optional per fold); `draws` projects the
 board's `quinella` and `bracket` pairs (one price, floored at 1.0): a Quinella pair's shock is
 (eps_a + eps_b) / sqrt 2 as Wide's, a bracket pair's the same over bracket-keyed shocks (eps_x for
 a same-bracket pair). A fit without their examples has no cells for them: `cell` and `draws` raise
