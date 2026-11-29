@@ -1,0 +1,185 @@
+# Master frame
+
+Code: `src/horsetrack/countries/japan/frame/` (#893, epic #892). The frame is one table with one row
+per JRA runner `(race_id, horse_id)` on every development race day from `FRAME_START`, 2003-10-04
+(the first day of the JRA-VAN live-odds series). Each row holds every raw pre-race value we hold or
+can fetch, and every post-race field of the race as a `y_` label. It is built a block and a year at
+a time. Its sources include JRA-VAN and JRDB (D21), so every file lives under the data dir and never
+in the repository.
+
+## Layout
+
+- `frame_dir()` is `$HORSETRACK_DATA_DIR/processed/japan/frame`, resolved and checked with
+  `paths.outside_repo`. A frame dir that resolves into the repository (a symlink included) raises
+  `DataDirInsideRepo`, and so does a build, before anything is read or written. Each output path is
+  checked again before it is written.
+- `<panel>/<block>/<YYYY>.parquet` is a block's rows of one year. YYYY is the race_date's year, and
+  the panel is `runners`, `pairs` or `long`.
+- `_build/<block>-<YYYY>.json` is that file's build record. It holds:
+  - `rows`, the rows written, and `sha256`, the file's own digest;
+  - `code_version`, `git rev-parse HEAD`, else `unknown`;
+  - `inputs`, each input file by its data-dir-relative path with `{"sha256", "of"}`. `of` is
+    `file`, or `footer` for a file over `build.WHOLE_FILE_SHA_MAX_BYTES` (1 GB, `10**9` bytes),
+    whose Parquet footer (its last 8 + footer-length bytes) is hashed instead;
+  - `counts`, the block's own counts, such as the spine's `null_horse_id`.
+
+  The record holds no wall time.
+
+## The spine
+
+`blocks/spine.py`, the block `spine`, built by `build_spine(year)`, defines the frame's rows.
+
+- It reads jravan `runners` and `races` through `spec.read_year`, which is
+  `models.v0.store.read_store_table(..., source='jravan', touches_price=False)` over the year's days
+  on or after FRAME_START. That reader drops holdout days. The jravan files hold one row group per
+  day (#502), so no byte of a holdout day's row group is read.
+- Its columns are `race_id, horse_id, race_date` (date32), `venue, race_no, horse_no` (int64),
+  `post_utc` (timestamp[us, UTC]) and `era_pre_reform` (int8).
+  - `post_utc` is the races rule's derived column in availability.yaml: race_date at
+    post_time_local on the Asia/Tokyo clock, null without a valid "H:MM" time
+    (`rules.derived_utc`).
+  - `era_pre_reform` comes from `models.v0.store.with_era`: 1 before 2014-06-07, else 0 (D10 as
+    amended, #805).
+- Rows are sorted by race_id, horse_no (nulls last), horse_id.
+- A runner with a null horse_id is dropped and counted (`counts.null_horse_id`, 0 when none). A
+  repeated `(race_id, horse_id)` is a ValueError.
+- The spine's rule is the runners' rule, `avail`: the card, known from 00:00 JST of race_date. It
+  holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
+  is `avail_utc('runners', spine)`.
+
+## Conventions every block follows
+
+- A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
+  `Block(name, panel, rule, sources, build, columns, key=('race_id', 'horse_id'), first_year=2003)`.
+  - `build(year, spine)` returns the block's rows for that year as a pandas DataFrame.
+  - `columns()` declares every column it writes, keys included, in the order it writes them.
+  - A block that follows a table's availability rule sets `rule=block_rule(table)`.
+- Each column is a `Column(name, kind, dtype, source, rule, approximations=(), note='')`.
+  - `kind` is `key`, `feature`, `label`, `avail` or `has`.
+  - `source` is `<source>/<table>.<column>` or a short text.
+  - `rule` is the availability rule in words, with its origin.
+  - A block following a `current_value` rule with `in_view` (the jockey and trainer masters) puts
+    `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
+    `('accepted-look-ahead',)`, on its columns.
+- A block reads its sources through `spec.read_year`, so the files reach its build record, and
+  records any count with `spec.count(name, n)`.
+- A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
+- A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
+- Each block writes its own flags, by rule:
+
+  | Rule | Flags |
+  |---|---|
+  | `avail` | `<block>_avail_utc` (timestamp[us, UTC]) and `has_<block>` (int8: 1 when the source supplied the runner, else 0) |
+  | `static` | `has_<block>` only |
+  | `pending` (no owner rule yet) | both, the avail all null |
+  | `label` | `y_has_<block>` |
+
+- Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
+  block's `y_has_` flag (`Column` refuses any other).
+- Missing values are null (NaN in floats), never a sentinel. Blocks hold raw values only.
+- A block name, or a column name other than a key, is declared once over all the block modules.
+  `registry()` raises a ValueError naming both modules otherwise.
+
+## Availability rules as block rules
+
+`rules.py` reads `core.store.asof.load_availability('japan')` (`config/availability.yaml`, the
+owner's rules). It restates none of them.
+
+| availability kind | `block_rule` |
+|---|---|
+| `column`, `offset` | `avail` |
+| `static` | `static` |
+| `current_value` with `in_view` | `static`, tagged `accepted-look-ahead` |
+| `label_only` | `label` |
+| no entry | `pending` |
+| `current_value` without `in_view` | ValueError: never in the frame |
+
+`avail_utc(table, frame, columns=None)` gives when the rows of `table`, or its gated `columns`, are
+known, as a UTC Series on the frame's index. It reckons the time as the as-of views do
+(docs/specs/as-of.md):
+
+- An offset rule on a date anchor: local midnight of the date in the rule's tz, plus the offset as a
+  duration, in UTC.
+- A column rule: the column, or its fallback where it is null.
+- A gate anchored on `post_utc`: the spine's `post_utc` plus the gate's offset, never before the
+  row's own time.
+- A `via` time: never before the via table's row is known.
+- A null anchor gives a null time. A label column is a ValueError.
+
+## The build
+
+`build.build_year(year, blocks=None)` builds one year.
+
+1. It builds the spine and writes it, with every block named.
+2. It builds each named block whose `first_year <= year` from a copy of the spine.
+3. It checks that a block returned exactly its declared columns in order, and that a runners block
+   holds the spine's keys in the spine's order. Otherwise it raises a ValueError naming the block
+   and writes no file of that block.
+4. Each file is written with zstd and no pandas index, through a tmp file and `os.replace`. A
+   failed swap leaves the earlier file whole and no tmp file. The same inputs give the same bytes.
+5. A block's record lists the spine file it was aligned to among its inputs.
+
+A year without a development race day writes nothing and reports 0 spine rows.
+
+`horsetrack japan frame build [--year YYYY ...] [--block NAME ...]` runs `build_year` and prints
+`<year> <block>: <rows> rows` per year and block. With no `--year` it builds every year from the
+named blocks' first `first_year` to the last race year of the jravan races, taken from the races
+file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
+every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
+
+## Adding a block
+
+1. Add one module under `src/horsetrack/countries/japan/frame/blocks/` with a `BLOCKS` tuple. No
+   other file changes: `registry()` finds every module on the package's `__path__` on each call,
+   imports them in name order and keeps that order (module name, then the tuple's order).
+2. Read through `spec.read_year` (or another reader that keeps holdout days unread), build the rows
+   for `build(year, spine)` and write the flags of the block's rule.
+3. Declare every column with its kind, dtype, source and rule, and test the block on synthetic
+   stores (`tests/countries/japan/frame/frame_synth.py`).
+
+## Planned blocks
+
+Every task of epic #892, one row each. `open` means the task sets it; `-` means the task adds no
+block. The epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00
+JST of race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our
+fetch got it live, its year packs masked until #715 measures the lag. #916 gives the new tables
+their owner rules, and the `pending` blocks of #910 to #915 follow those rules once it lands.
+
+| Block | Panel | Source | Rule | Task |
+|---|---|---|---|---|
+| `spine` | runners | jravan (runners, races) | avail (card; no flags) | #893 Build the master frame's spine and year-by-year block build |
+| - | - | - | - | #894 Add load_frame and mask_at to the master frame |
+| - | - | - | - | #895 Add the frame's data dictionary and the frame check command |
+| `card`, `card_weights`, `card_going`, `y_result` | runners | jravan (races, runners) | avail; `y_result` label | #896 Add the card and race-result blocks to the frame |
+| `y_price` | runners | jravan (final_odds, pool_votes, dividends) | label | #897 Add the final odds, votes and dividends label block to the frame |
+| - | - | - | - | #898 Refuse y_ labels and unruled frame columns at the model boundary |
+| `captures` | long | jravan (odds_timeseries day files) | avail | #899 Build the board capture panel from the JRA-VAN history |
+| `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (via `captures`) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
+| `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
+| `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb | avail; tyb per the owner's answer; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
+| `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
+| `horse_static`, `pedigree` | open | jravan (produce, breeding_horses, lineages), horses, horse_pedigree | static | #905 Add the horse static and pedigree block to the frame |
+| `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
+| `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
+| - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
+| - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
+| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
+| `race_extra`, `race_extra_going`, `y_race_extra` | open | jravan (RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
+| `runner_extra`, `y_runner_extra` | open | jravan (SE) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
+| `horse_extra`, `owner_master`, `breeder_master` | open | jravan (UM, HY, BN, BR, KS, CH) | pending until #916 (`horse_extra` static) | #913 Map the UM, BN and BR master fields with breeder and owner names |
+| `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
+| `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
+| - | - | - | - | #916 Add the owner's availability rules for the frame's new tables |
+| `mining_dm`, `mining_tm`, `exclusions` | runners (mining); open | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
+| - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
+| - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
+| `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
+| `track_first`, `track_last` | open | jra (track_condition, #228) | avail | #921 Add the track-condition block once #228's backfill lands |
+| - | - | - | - | #922 Survey JRDB's member file types against what we hold |
+| - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
+| one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
+| - | - | - | - | #925 Parse the cached JMA pages into the weather table (#89 ingest) |
+| - | - | - | - | #926 Backfill JMA hourly weather to 2003-10 through core.ingest |
+| - | - | - | - | #927 Survey sources none of JRA-VAN, JRDB, JMA or JRA carry |
+| - | - | - | - | #928 Describe the master frame in architecture, modeling and model card |
