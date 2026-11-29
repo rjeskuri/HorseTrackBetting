@@ -82,6 +82,7 @@ from horsetrack.core import env, paths
 from horsetrack.core.eval.leaderboard import (
     ACCEPTED_SELECTIONS,
     LeaderboardRow,
+    shrink,
     to_json,
     write_leaderboard,
 )
@@ -519,12 +520,14 @@ def build_rows(
 
 
 def _write_json(path: Path, rows: list[LeaderboardRow]) -> Path:
-    """``to_json`` through ``write_report``, refused inside the repository when any row is
-    withheld, by its sources or its licensed mark (as ``write_leaderboard`` refuses)."""
+    """``to_json`` of the rows with ``shrunk_per_100`` set by ``shrink`` over all of them (the
+    private markdown's values, which the page's best bets rank by), through ``write_report``,
+    refused inside the repository when any row is withheld, by its sources or its licensed mark
+    (as ``write_leaderboard`` refuses)."""
     if any(row.withheld for row in rows) and is_inside(path, env.repo_root()):
         raise LicensedOutputInRepo(f"{path} is inside the repository and holds a withheld row")
     sources = tuple(sorted({name for row in rows for name in row.sources}))
-    return write_report(path, to_json(rows), sources=sources)
+    return write_report(path, to_json(shrink(rows)), sources=sources)
 
 
 def _die(message: str) -> NoReturn:

@@ -11,6 +11,10 @@ test_board_server.py and board/test_server_access.py):
   file changes; the server's `models` give the nowcast.
 - With a token it is gated like every other path: without the token an empty 404, with `?t=` (beside
   `venue=`) or the cookie it is served.
+- `/best` (owner, race day 2026-11-29) serves `web/best.html` as text/html, gated like `/shadow`:
+  an empty 404 without the token, the page with `?t=` or the cookie. The page holds an element
+  `id="best-page"` and loads `shadow.js`. The race page `/shadow` no longer holds the list (no
+  element `id="best"`) and links to `best`. Neither page has a stake word or an input.
 
 The day, rows and nowcast are synthetic (best_bets_fakes.py); the expected bets are worked out by
 hand there. The clock is faked through `feed.datetime`, as test_board_server.py does.
@@ -31,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from bs4 import BeautifulSoup
 
 from horsetrack.core import paths
 from horsetrack.core.eval.leaderboard import to_json
@@ -39,6 +44,7 @@ from horsetrack.countries.japan.board.flags import FlagRules
 
 # isort: split
 import best_bets_fakes as fx
+import test_shadow_page as sp
 
 UTC = fx.UTC
 WEB = Path(__file__).resolve().parents[3] / "src/horsetrack/countries/japan/board/web"
@@ -217,3 +223,37 @@ def test_best_bets_is_gated_by_the_token(serve, clock):
     check(granted, "TOK", 1, 10, False, "A")
     cookie = granted.headers["Set-Cookie"].split(";")[0]
     check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 10, False, "A")
+
+
+def test_the_best_page_is_served_behind_the_token_like_the_race_page(serve, clock):
+    fx.write_day()
+    write_leaderboard(fx.all_rows())
+    srv = serve(token=ACCESS)
+    for path, name in (("/best", "best.html"), ("/shadow", "shadow.html")):
+        denied = get(srv, path)
+        assert denied.status == 404 and denied.body == b"", path
+        granted = get(srv, f"{path}?t={ACCESS}")
+        assert granted.status == 200, (path, granted.status)
+        assert granted.body == (WEB / name).read_bytes(), path
+        assert granted.headers["Content-Type"].split(";")[0].strip() == "text/html", path
+        cookie = granted.headers["Set-Cookie"].split(";")[0]
+        again = get(srv, path, {"Cookie": cookie})
+        assert again.status == 200 and again.body == granted.body, path
+    for path in ("/best/", "/best.html", "/bests"):
+        assert get(srv, f"{path}?t={ACCESS}").status == 404, path
+
+
+def test_the_race_page_links_to_the_best_page_and_no_longer_lists_the_bets():
+    shadow = BeautifulSoup((WEB / "shadow.html").read_text(encoding="utf-8"), "html.parser")
+    best = BeautifulSoup((WEB / "best.html").read_text(encoding="utf-8"), "html.parser")
+    assert not shadow.select("#best"), "the race page still holds the best-bets list"
+    assert shadow.select("#shadow"), "the race page keeps its board"
+    links = [a.get("href", "") for a in shadow.select("a[href]")]
+    assert any(h.split("?")[0].split("#")[0] in ("best", "/best", "./best") for h in links), links
+    assert len(best.select("#best-page")) == 1
+    scripts = [s.get("src", "") for s in best.select("script[src]")]
+    assert any(src.split("?")[0].rsplit("/", 1)[-1] == "shadow.js" for src in scripts), scripts
+    for name, page in (("shadow.html", shadow), ("best.html", best)):
+        source = str(page)
+        assert not sp.stake_words_in(source), (name, sorted(set(sp.stake_words_in(source))))
+        assert not sp.AMOUNT_INPUTS.search(source), name
