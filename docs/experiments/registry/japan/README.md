@@ -53,6 +53,7 @@ per family, each holding that family's runs.
 - [japan-entropy-gradient-tail-conditioned](japan-entropy-gradient-tail-conditioned.md)
 - [japan-family-l-exotic-pool-choice](japan-family-l-exotic-pool-choice.md)
 - [japan-family-l-floor-tail-favourite](japan-family-l-floor-tail-favourite.md)
+- [japan-family-l-floor-tail-favourite-jravan-at-t-v1](japan-family-l-floor-tail-favourite-jravan-at-t-v1.md)
 - [japan-family-l-floor-tail-favourite-v2](japan-family-l-floor-tail-favourite-v2.md)
 - [japan-family-l-floor-tail-favourite-v3](japan-family-l-floor-tail-favourite-v3.md)
 - [japan-family-l-floor-tail-favourite-v4](japan-family-l-floor-tail-favourite-v4.md)
