@@ -625,7 +625,7 @@ def test_every_result_column_is_a_y_label(data: Path) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_results_derived_and_gated_columns_carry_their_tags() -> None:
+def test_results_derived_and_gated_columns_carry_their_tags(data: Path) -> None:
     # the expectation is the rules' own (feature_boundary reads them), under the store names
     by_rules = {
         **feature_boundary.approximations("races", ["field_size", "status", "going", "going_raw"]),
