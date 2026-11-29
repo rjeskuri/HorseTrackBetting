@@ -356,7 +356,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
 | `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
 | - | - | - | - | #916 Add the owner's availability rules for the frame's new tables |
-| `mining_dm`, `mining_tm`, `exclusions` | runners (mining); open | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
+| `mining_dm`, `mining_tm`, `exclusions` | runners (`exclusions` as race lists repeated per runner) | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
 | `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
