@@ -198,6 +198,17 @@ Fix round 5 of e487d61 (each pinned by its own test below):
   refreshed checks as further runs of the same variants: the registry's family size stays the
   frozen spec's.
 
+#580 (each pinned by its own test below):
+
+- The board at t is cut at a post known by its cutoff: the race card's post
+  (`board.snapshot.card_post_times`, written before race day; every logged meeting of the
+  fixture has one unless a scenario says otherwise), or a post dated by a per-capture history.
+  One post on every capture (as `logger.compact` writes it) or the scheduled fallback, other than
+  the card's or with no card, is undated: the race is data pending.
+- Wide keys are the ascending pair at t and at settlement. The board build's identity stays as
+  logged days are added; final-price records carry no board build.
+- These rules are a new family, v6, superseding v5; v5's records stay as recorded.
+
 How the run-level tests prove it without fixing the owner's betting rules: the same synthetic
 store is run under one change at a time and the registry records are compared. Rows not available
 at t, and the final odds, must not move any board-at-t record; the board at t must not move any
@@ -247,7 +258,7 @@ from horsetrack.core.eval import folds as folds_module
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval import reports as reports_module
 from horsetrack.core.eval.folds import FoldScheme, walk_forward
-from horsetrack.core.eval.registry import Registry
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import is_withheld
 from horsetrack.core.store import schemas
 from horsetrack.core.store.asof import load_availability
@@ -1319,6 +1330,30 @@ class Scenario:
     # fix round 5: "untraversable": the votes file written readable, then the processed jravan
     # directory left without search permission, so its stat is refused (PD)
     votes_dir: str = "open"
+    # #580: the captures ("T-20", "T-3", "late", "final") whose Wide pairs are keyed the other way
+    # round ("4,2" for "2,4"); the dividends keep the store's ascending key (WA, WD)
+    reversed_wide: frozenset = frozenset()
+    # #580: the days whose odds_timeseries file is written (None: every logged day)
+    logged_days: frozenset | None = None
+    # #580 revise: HKTrack's stored race card of every logged meeting, written before race day
+    # with the true posts (`board.snapshot.card_post_times`), unless `schedule` writes that
+    # meeting's card itself; False: no default card (N0, NC)
+    card: bool = True
+    # #580 revise: minutes added to the post_utc every timed capture carries, one post on every
+    # capture as `logger.compact` writes it: a post moved after the card (NM)
+    carried_shift: int = 0
+
+
+def keyed_wide(rows: list[dict], reverse: bool) -> list[dict]:
+    """The capture's rows, each Wide pair keyed the other way round when `reverse`."""
+    if not reverse:
+        return rows
+    return [
+        r | {"combination": ",".join(reversed(r["combination"].split(",")))}
+        if r["pool"] == "QUINELLA_PLACE" and r["combination"] != POOL_TOTAL
+        else r
+        for r in rows
+    ]
 
 
 def store_schema(table: str) -> pa.Schema:
@@ -1408,25 +1443,42 @@ def write_store(data_dir: Path, scenario: Scenario) -> None:
         before = {"timed": timed, "place": place}  # the captures on the board at t
         after = {"timed": timed, "scratched": {out.get(race_id)} - {None}}
         stale = {scenario.stale_scratch.get(race_id)} - {None}
+        flip = scenario.reversed_wide
         rows = [
             # T-20 (the A board at t in every scenario), T-3 (the board at t)
-            *board_capture(race_id, post - timedelta(minutes=20),
-                           post - timedelta(minutes=20) + 3 * s, race.at_t, totals=0.35, **before),
-            *board_capture(race_id, post - timedelta(minutes=3),
-                           post - timedelta(minutes=3) + 2 * s, at_t, totals=0.75, stale=stale,
-                           **before),
+            *keyed_wide(board_capture(race_id, post - timedelta(minutes=20),
+                                      post - timedelta(minutes=20) + 3 * s, race.at_t,
+                                      totals=0.35, **before), "T-20" in flip),
+            *keyed_wide(board_capture(race_id, post - timedelta(minutes=3),
+                                      post - timedelta(minutes=3) + 2 * s, at_t, totals=0.75,
+                                      stale=stale, **before), "T-3" in flip),
             # taken before t but fetched after it, then the final capture: not on the board at t
-            *board_capture(race_id, post - timedelta(minutes=2, seconds=20),
-                           post - timedelta(seconds=100), late, totals=0.9 * shift, **after),
-            *board_capture(race_id, post + timedelta(minutes=1),
-                           post + timedelta(minutes=1) + 5 * s, late, final=True,
-                           totals=shift, paying=paying, **after),
+            *keyed_wide(board_capture(race_id, post - timedelta(minutes=2, seconds=20),
+                                      post - timedelta(seconds=100), late, totals=0.9 * shift,
+                                      **after), "late" in flip),
+            *keyed_wide(board_capture(race_id, post + timedelta(minutes=1),
+                                      post + timedelta(minutes=1) + 5 * s, late, final=True,
+                                      totals=shift, paying=paying, **after), "final" in flip),
         ]  # fmt: skip
+        if scenario.carried_shift:
+            carried, minute = post + timedelta(minutes=scenario.carried_shift), timedelta(minutes=1)
+            rows = [
+                r | {"post_utc": carried, "minutes_to_post": (carried - r["snapshot_utc"]) / minute}
+                if r["post_utc"] is not None
+                else r
+                for r in rows
+            ]
         by_day.setdefault(race_id.split(":")[1], []).extend(rows)
     for day, rows in by_day.items():
+        if scenario.logged_days is not None and day not in scenario.logged_days:
+            continue
         table = pa.Table.from_pylist(rows, schema=ODDS_SCHEMA)
         pq.write_table(table, folder / "odds_timeseries" / f"{day}.parquet")
     write_schedules(data_dir, scenario.schedule, scenario.post_shift)
+    if scenario.card:  # the race card of each logged meeting the schedule left without one
+        meetings = {tuple(r.race_id.split(":")[1:3]) for r in LOGGED}
+        own = {key for key, (kind, _) in scenario.schedule.items() if kind == "card"}
+        write_schedules(data_dir, dict.fromkeys(sorted(meetings - own), ("card", 0)))
     if scenario.holdout:  # never opened: reading it would fail
         (folder / "odds_timeseries" / f"{HOLDOUT_DAY}.parquet").write_bytes(b"holdout: unread")
 
@@ -1618,7 +1670,7 @@ SCENARIOS = {
     "V": lambda: (Scenario(votes=V_VOTES), owner_config()),
     # review round 1 of b9a6b6d
     "N": lambda: (Scenario(untimed=UNTIMED, schedule=SCHEDULE), owner_config()),
-    "N0": lambda: (Scenario(untimed=frozenset(LOGGED_IDS)), owner_config()),
+    "N0": lambda: (Scenario(untimed=frozenset(LOGGED_IDS), card=False), owner_config()),
     "S": lambda: (Scenario(scratched={SCRATCH_RACE: SCRATCH_HORSE}), owner_config()),
     "M": lambda: (Scenario(place=mispriced()), owner_config()),
     "W": lambda: (Scenario(no_place_at_t=frozenset(LOGGED_IDS)), owner_config()),
@@ -1644,6 +1696,24 @@ SCENARIOS = {
     "K": lambda: (Scenario(folds=dict(LATE_FOLDS)), owner_config()),
     # fix round 5 of e487d61
     "PD": lambda: (Scenario(votes_dir="untraversable"), owner_config()),
+    # #580: a T-3 board with a Wide pair at the floor that T-20 prices off it (WC); the same with
+    # the T-3 capture's Wide pairs keyed the other way round, so each pair is keyed both ways
+    # across the captures on the board at t (WA); A's boards with every capture's Wide pairs keyed
+    # the other way round, against the dividends' ascending keys (WD)
+    "WC": lambda: (Scenario(at_t=WIDE_FLOOR_AT_T), owner_config()),
+    "WA": lambda: (
+        Scenario(at_t=WIDE_FLOOR_AT_T, reversed_wide=frozenset({"T-3"})),
+        owner_config(),
+    ),
+    "WD": lambda: (
+        Scenario(reversed_wide=frozenset({"T-20", "T-3", "late", "final"})),
+        owner_config(),
+    ),
+    # #580 revise: every capture carries a post 5 minutes after the card's, one post on every
+    # capture as compaction writes it (NM); every capture carries the true post and no meeting
+    # has a card (NC)
+    "NM": lambda: (Scenario(carried_shift=5), owner_config()),
+    "NC": lambda: (Scenario(card=False), owner_config()),
 }
 LOGGED_IDS = tuple(race.race_id for race in LOGGED)
 # N: D3 TOK's captures keep their post_utc beside a stale sidecar (one minute late) that must not
@@ -1668,6 +1738,10 @@ PREMIUM_RACE = G6
 STALE_RACE, STALE_HORSE = G8, 7
 # N1, N2: G8's scheduled post (its captures carry none in N) a minute later, or not scheduled
 SHIFTED_RACE = G8
+# WC, WA (#580): at T-3 the two shortest of G3 (5, 3) and of G8 (9, 2) at 1.4 and 4.5, so their
+# Wide pair is at the floor (wide_of: sqrt(6.3) / 2.2 -> 1.1); at T-20 (race.at_t, 'semi') it is
+# priced off the floor (sqrt(19.0) / 2.2 -> 2.0). Both pairs pay: both horses place.
+WIDE_FLOOR_AT_T = {G3: priced("conc2", 5, 3, 10), G8: priced("conc2", 9, 2, 5)}
 
 
 def mispriced() -> dict:
@@ -3387,6 +3461,7 @@ def test_the_cli_summary_tells_no_withheld_result(study):
 
 
 FAMILY_V5 = "japan-family-l-floor-tail-favourite-v5"
+FAMILY_V6 = "japan-family-l-floor-tail-favourite-v6"  # #580: v5's records stay as recorded
 
 
 def holds_mapping(value, wanted: dict) -> bool:
@@ -3400,13 +3475,15 @@ def holds_mapping(value, wanted: dict) -> bool:
 
 def test_the_changed_family_is_frozen_as_v5_before_any_race_is_read(study):
     """Fix round 4 (G): the changed semantics are a new family, v5, superseding v4 (whose records
-    stay), frozen before any race is read, its walk-forward scheme frozen with it."""
+    stay), frozen before any race is read, its walk-forward scheme frozen with it. #580 changed
+    them again: the family is now v6, superseding v5 as v5 superseded v4."""
     a, k = study("A"), study("K")
-    assert avoidance_price.FAMILY_ID == FAMILY_V5
+    assert avoidance_price.FAMILY_ID == FAMILY_V6
     assert a.entries[0]["kind"] == "freeze"  # the store appeared only once it was frozen
-    assert a.freezes[0]["family_id"] == FAMILY_V5
-    assert {r["family_id"] for r in a.records} == {FAMILY_V5}
+    assert a.freezes[0]["family_id"] == FAMILY_V6
+    assert {r["family_id"] for r in a.records} == {FAMILY_V6}
     assert "japan-family-l-floor-tail-favourite-v4" in a.spec["supersedes"]
+    assert FAMILY_V5 in a.spec["supersedes"]
     assert holds_mapping(a.spec, TEST_FOLDS) and not holds_mapping(a.spec, LATE_FOLDS)
     assert holds_mapping(k.spec, LATE_FOLDS)
     assert k.spec_hash != a.spec_hash  # another scheme, another spec
@@ -3525,3 +3602,235 @@ def test_the_votes_build_keeps_one_identity_when_the_file_comes_back(study, tmp_
         assert (key, identity) == readable[name][:2], (name, rf[name]["data_builds"])
         assert refresh and refresh != readable[name][2], (name, refresh)
         assert FAILURE_WORDS[first_state].search(refresh), (name, refresh)
+
+
+# ---------------------------------------------------------------------------------------------
+# #580: canonical Wide keys at t, and a board build identity that stays as days are added
+# ---------------------------------------------------------------------------------------------
+
+
+def raw_wide_keys(outcome: Outcome, race_id: str) -> set[str]:
+    """The Wide pair keys of the race's stored captures fetched by t, as the file holds them (read
+    straight from the parquet file, not through the board-at-t readers under test)."""
+    day = race_id.split(":")[1]
+    rows = pq.read_table(odds_dir(outcome) / f"{day}.parquet").to_pandas()
+    t = pd.Timestamp(post_of(race_id) - timedelta(minutes=DECISION_MIN))
+    on = (
+        rows["race_id"].eq(race_id)
+        & rows["pool"].eq("QUINELLA_PLACE")
+        & rows["combination"].ne(POOL_TOTAL)
+        & (rows["fetched_utc"] <= t)
+    )
+    return set(rows.loc[on, "combination"])
+
+
+def wide_at_t(outcome: Outcome) -> dict[str, dict]:
+    """The at-t L2 Wide records (every pair priced at t, less those at the floor)."""
+    return {
+        name: record
+        for name, record in outcome.by_variant().items()
+        if is_at_t(record)
+        and record["hypothesis_id"] == "L2"
+        and record["params"].get("pool") == "QUINELLA_PLACE"
+    }
+
+
+def test_a_wide_pair_keyed_the_other_way_settles_against_its_dividend(study):
+    """#580 (2): the board at t's Wide keys are canonical (the ascending pair, as
+    `board.snapshot._key` keys it) and a ticket settles on the same key, so a board whose every
+    capture keys its pairs "4,2" settles them against the dividends' "2,4" (WD): every record is
+    A's, the at-t L2 Wide comparisons included, where the pairs pay."""
+    a, wd = study("A"), study("WD")
+    assert wd.spec_hash == a.spec_hash
+    # the fixture: WD's raw board at t keys every pair high-low, the dividends low-high
+    for race in LOGGED:
+        keys = raw_wide_keys(wd, race.race_id)
+        assert keys and all(_horses_desc(k) for k in keys), race.race_id
+        paid = [r["combination"] for r in dividend_rows(race) if r["pool"] == "QUINELLA_PLACE"]
+        assert paid and not any(_horses_desc(k) for k in paid), race.race_id
+    wide = wide_at_t(a)
+    assert wide and all(record["status"] == "scored" for record in wide.values()), wide.keys()
+    assert all(paired_means(record)[1] > 0 for record in wide.values())  # the pairs pay in A
+    assert moved(a, wd) == []
+
+
+def _horses_desc(combination: str) -> bool:
+    first, second = (int(h) for h in combination.split(","))
+    return first > second
+
+
+def test_a_wide_pair_keyed_both_ways_across_captures_is_counted_once(study):
+    """#580 (2): with the T-20 capture keying each pair "2,4" and the T-3 capture "4,2" (WA, the
+    boards of WC), the board at t holds each pair once, at its latest (T-3) price, and settles it
+    as one pair: every record is WC's. T-20's price instead gives A's at-t Wide records, which
+    differ from WC's (G3's and G8's paying pair is at the floor at T-3 only); holding both keys
+    bets each pair twice."""
+    a, wc, wa = study("A"), study("WC"), study("WA")
+    assert wa.spec_hash == wc.spec_hash == a.spec_hash
+    # the fixture: on WA's stored board at t every pair is keyed both ways
+    for race in LOGGED:
+        keys = raw_wide_keys(wa, race.race_id)
+        low = {k for k in keys if not _horses_desc(k)}
+        high = {",".join(reversed(k.split(","))) for k in keys if _horses_desc(k)}
+        assert low and low == high, race.race_id
+    for race_id in WIDE_FLOOR_AT_T:
+        race, board = RACES[race_id], WIDE_FLOOR_AT_T[race_id]
+        x, y = sorted(board, key=board.get)[:2]
+        assert {x, y} <= set(race.finish)  # the pair pays
+        assert wide_of(board[x], board[y])[0] <= 1.1 < wide_of(race.at_t[x], race.at_t[y])[0]
+    wide_a, wide_c = wide_at_t(a), wide_at_t(wc)
+    assert wide_c and wide_c.keys() == wide_a.keys()
+    assert any(not same(wide_a[n], wide_c[n]) for n in wide_c), "T-20 and T-3 prices tell apart"
+    assert moved(wc, wa) == []
+
+
+def board_builds(record: dict) -> list[tuple[str, str]]:
+    """The record's board data builds (those naming odds_timeseries in their name or value):
+    (name, identity), the identity as the registry's `family_size` reads it (the part before the
+    last '@', or the whole value when one side of it is empty)."""
+    found = []
+    for key, value in record["data_builds"].items():
+        if "odds_timeseries" not in key and "odds_timeseries" not in str(value):
+            continue
+        identity, _, refresh = str(value).rpartition("@")
+        found.append((key, identity if identity and refresh else str(value)))
+    return found
+
+
+def odds_dir(outcome_or_base) -> Path:
+    base = outcome_or_base.base if isinstance(outcome_or_base, Outcome) else outcome_or_base
+    return base / "data" / "processed" / "jra" / "odds_timeseries"
+
+
+def test_rerunning_the_family_as_logged_days_are_added_keeps_its_size(study, tmp_path):
+    """#580 (3): the same frozen family run against one registry with no logged day, then with
+    D3's, then with D3's and D4's. The registry's family size stays the frozen spec's: each
+    board-at-t record carries one board build whose identity is the same in every run (also with
+    no board), so a rerun on more days is a further run of the same variants; final-price
+    records carry no board build, so a rerun appends none of them."""
+    a = study("A")
+    family = a.freezes[0]["family_id"]
+    first = run_scenario(tmp_path / "none", Scenario(logged_days=frozenset()), owner_config())
+    assert first.spec_hash == a.spec_hash
+    assert not {D3, D4} & {p.stem for p in odds_dir(first).glob("*.parquet")}
+
+    runs = {"none": (first, first.records)}
+    previous = first
+    for day in (D3, D4):
+        base = tmp_path / f"plus-{day}"
+        shutil.copytree(previous.base / "data", base / "data")
+        shutil.copyfile(odds_dir(a) / f"{day}.parquet", odds_dir(base) / f"{day}.parquet")
+        again = run_scenario(base, Scenario(), owner_config(), again=True)
+        assert again.spec_hash == a.spec_hash  # one freeze: the same frozen family
+        new = [e["record"] for e in again.entries[len(previous.entries) :] if e["kind"] == "run"]
+        assert new, day  # the board at t changed: its records are run again
+        assert not [r["variant"] for r in new if not is_at_t(r)], day  # no final-price record
+        runs[day] = (again, new)
+        previous = again
+    runs["A"] = (a, a.records)
+
+    identities = set()
+    for name, (_, records) in runs.items():
+        for record in records:
+            builds = board_builds(record)
+            if is_look_ahead(record):
+                assert builds == [], (name, record["variant"], record["data_builds"])
+            elif is_at_t(record):
+                assert len(builds) == 1, (name, record["variant"], record["data_builds"])
+                identities.add(builds[0])
+    assert len(identities) == 1, identities  # whatever the days logged, one board identity
+
+    registry = Registry(previous.registry_path, holdout_log=tmp_path / "no-holdout.jsonl")
+    assert {r.variant for r in registry.records(family)} == set(a.by_variant())
+    assert registry.family_size(family) == a.spec["family_size"]
+
+
+# ---------------------------------------------------------------------------------------------
+# #580 revise: a uniform post counts only when it is the card's; v5 left as recorded
+# ---------------------------------------------------------------------------------------------
+
+
+def test_a_uniform_post_other_than_the_cards_leaves_the_board_at_t_pending(study):
+    """#580 (1) through the study: compaction writes one post on every capture, so a post every
+    capture carries is undated and counts as known by its cutoff only when it is the race card's
+    (`board.snapshot.card_post_times`, written before race day). NM: every capture carries the
+    card's post + 5 min (moved after the card), whose cutoff would put the final capture on the
+    board; NC: the true post on every capture and no card. Every board-at-t record is data
+    pending in both, as N0's; A (the card agrees) is scored; no final-price record moves."""
+    a, nm, nc = study("A"), study("NM"), study("NC")
+    ra = a.by_variant()
+    at_t = [name for name, record in ra.items() if is_at_t(record)]
+    assert [name for name in at_t if ra[name]["status"] == "scored"]
+    # the fixture: NM's post + 3 min cutoff is after the final capture's fetch (post + 1:05)
+    assert DECISION_MIN < 5 - 1
+    for outcome in (nm, nc):
+        assert outcome.spec_hash == a.spec_hash  # the posts are data, not the spec
+        got = outcome.by_variant()
+        for name in at_t:
+            assert got[name]["status"] == "failed", (name, got[name]["metrics"])
+            assert reported_pending(outcome, name), name
+        for name, record in ra.items():
+            if is_look_ahead(record):
+                assert same(record, got[name]), name
+
+
+OLD_BOARD_BUILD = "processed/jra/odds_timeseries (2 days)@0123456789abcdef"  # v5's board build
+
+
+def as_v5_record(record: dict) -> RunRecord:
+    """`record` as v5 wrote it: in the v5 family, every record (final-price ones too) carrying the
+    board build v5 wrote, '<folder> (<n> days)@<digest>', in place of any board build."""
+    builds = {
+        key: value
+        for key, value in record["data_builds"].items()
+        if "odds_timeseries" not in key and "odds_timeseries" not in str(value)
+    }
+    data = record | {
+        "family_id": FAMILY_V5,
+        "data_builds": builds | {"jra_odds_timeseries": OLD_BOARD_BUILD},
+        "sources": tuple(record["sources"]),
+        "metrics": tuple(FoldMetric(**m) for m in record["metrics"]),
+    }
+    return RunRecord(**data)
+
+
+def test_the_580_rules_freeze_a_new_family_and_leave_v5_as_recorded(study, tmp_path):
+    """#580 (3): the private registry holds v5's records, each with v5's board build
+    'processed/jra/odds_timeseries (2 days)@<digest>' (final-price records too), and the registry
+    counts a variant by the build's part before its last '@'. The #580 rules are a changed
+    pre-registration: the study freezes a new family, v6 (superseding v5 as v5 superseded v4),
+    and records every variant there; v5's family size, records and frozen spec stay as recorded.
+    The new spec's post-time rule names the race card and the cutoff a post is known by."""
+    a = study("A")
+    base = tmp_path / "seeded"
+    data = base / "data"
+    shutil.copytree(a.base / "data", data, ignore=shutil.ignore_patterns("registry"))
+    seeded = Registry(data / "registry" / "japan.jsonl", holdout_log=tmp_path / "no-holdout.jsonl")
+    seeded.freeze_family(FAMILY_V5, a.spec | {"family_id": FAMILY_V5})
+    old = [as_v5_record(record) for record in a.records]
+    for record in old:
+        seeded.append(record)
+    size, count = seeded.family_size(FAMILY_V5), len(seeded.records(FAMILY_V5))
+    spec_hash = seeded.frozen_spec_hash(FAMILY_V5)
+    assert size == count == len(old)  # the fixture: every record its own variant
+    before = len(seeded.path.read_text().splitlines())
+
+    run = run_scenario(base, Scenario(), owner_config(), again=True)
+
+    after = Registry(run.registry_path, holdout_log=tmp_path / "no-holdout.jsonl")
+    assert after.family_size(FAMILY_V5) == size
+    assert len(after.records(FAMILY_V5)) == count
+    assert after.frozen_spec_hash(FAMILY_V5) == spec_hash
+    new = run.entries[before:]
+    freezes = [e for e in new if e["kind"] == "freeze"]
+    assert [e["family_id"] for e in freezes] == [FAMILY_V6]
+    assert avoidance_price.FAMILY_ID == FAMILY_V6
+    runs = [e["record"] for e in new if e["kind"] == "run"]
+    assert {r["family_id"] for r in runs} == {FAMILY_V6}
+    assert sorted(r["variant"] for r in runs) == sorted(a.by_variant())
+    spec = freezes[0]["spec"]
+    assert after.family_size(FAMILY_V6) == spec["family_size"]
+    assert FAMILY_V5 in spec["supersedes"]
+    post_rule = str(spec["post_time"])
+    assert re.search(r"(?i)\bcard\b", post_rule), post_rule
+    assert re.search(r"(?i)cut-?off", post_rule), post_rule

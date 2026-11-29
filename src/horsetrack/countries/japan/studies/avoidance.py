@@ -238,10 +238,31 @@ def settle(tickets: Iterable[Ticket], dividends: pd.DataFrame, race_id: str) -> 
 # --------------------------------------------------------------------------- boards and L1
 
 
+def _ascending(combination) -> str:
+    """A Wide pair's canonical key, the ascending pair "2,4" (as `board.snapshot._key` keys it);
+    a combination that is not two horse numbers as it is."""
+    parts = str(combination).split(",")
+    if len(parts) != 2 or not all(p.strip().isdigit() for p in parts):
+        return combination
+    return _joined(sorted(int(p) for p in parts))
+
+
+def canonical_wide(rows: pd.DataFrame) -> pd.DataFrame:
+    """`rows` with each Wide (QUINELLA_PLACE) combination keyed as its ascending pair; the other
+    pools' rows and the pool totals as they are."""
+    wide = rows["pool"].eq(snapshot.WIDE).to_numpy(dtype=bool, na_value=False)
+    if not wide.any():
+        return rows
+    rows = rows.copy()
+    rows.loc[wide, "combination"] = [_ascending(c) for c in rows.loc[wide, "combination"]]
+    return rows
+
+
 def _latest(rows: pd.DataFrame, race_id: str) -> pd.DataFrame:
     """`race_id`'s rows, the latest per (pool, combination): the last by snapshot_utc, then
-    fetched_utc (of those the rows have)."""
-    rows = rows.loc[rows["race_id"].eq(race_id)]
+    fetched_utc (of those the rows have). A Wide pair is keyed by its canonical combination first,
+    the ascending pair (`canonical_wide`), so "4,2" and "2,4" are one pair (#580)."""
+    rows = canonical_wide(rows.loc[rows["race_id"].eq(race_id)])
     order = [c for c in ("snapshot_utc", "fetched_utc") if c in rows.columns]
     rows = rows.sort_values(order, kind="stable") if order else rows
     return rows.drop_duplicates(["pool", "combination"], keep="last").reset_index(drop=True)
@@ -726,33 +747,61 @@ def board_view(
     minutes: int,
     *,
     post_time: Callable[[str], datetime | None] | None = None,
+    card_post_time: Callable[[str], datetime | None] | None = None,
 ) -> Callable[[str], RaceView]:
-    """race -> its board at t = post_utc (of its latest capture carrying one) - `minutes`, through
-    `view_at`. When no capture carries a post_utc, `post_time(race_id)` gives the post when given
-    (a scheduled post time); with neither the board is empty."""
+    """race -> its board at t = post - `minutes`, through `view_at`, for a post known by that
+    cutoff (#580). The candidates are the post_utc values the race's captures carry, the one
+    carried last (by snapshot_utc) first, or, when no capture carries one, `post_time(race_id)`
+    (a scheduled post time). A candidate is known by its cutoff when it is the race card's post
+    (`card_post_time(race_id)`, the card stored before race day), or when the captures carry a
+    history of posts (more than one distinct post_utc, a shape compaction never writes) and the
+    latest capture available at that cutoff under `rules` carries it (`_known_post`). One post
+    on every capture (as `logger.compact` writes it), or the fallback, that differs from the
+    card or has no card is undated. The board is cut at the first known candidate; with none the
+    race is pending: an empty board.
+
+    Without `card_post_time` (#81's family, whose frozen spec takes the latest capture's post)
+    a carried candidate is known when the latest capture available at its cutoff carries it, and
+    the fallback is taken as known."""
     selection = f"{BOARD_AT_T} (T-{minutes})"
+    gap = timedelta(minutes=minutes)
 
     def view(race_id: str) -> RaceView:
         rows = pq.read_table(files[race_id], filters=[("race_id", "==", race_id)])
         posts = rows.select(["snapshot_utc", "post_utc"]).to_pandas().dropna()
-        if not posts.empty:
-            post = posts.sort_values("snapshot_utc")["post_utc"].iloc[-1].to_pydatetime()
+        carried = posts.sort_values("snapshot_utc", kind="stable")["post_utc"]
+        carried = carried.drop_duplicates(keep="last").tolist()
+        candidates = [p.to_pydatetime() for p in reversed(carried)]  # latest-carried first
+        if not candidates and post_time is not None and (post := post_time(race_id)) is not None:
+            candidates = [post]
+        if card_post_time is None:  # #81: the carried post known at its cutoff, or the fallback
+            card, history, trusted = None, not posts.empty, posts.empty
         else:
-            post = post_time(race_id) if post_time is not None else None
-        if post is None:
-            return RaceView(
-                race_id, pd.DataFrame(columns=["pool", "combination", "odds"]), selection
-            )
+            card = card_post_time(race_id) if candidates else None
+            history, trusted = len(set(candidates)) > 1, False
         con = duckdb.connect(":memory:")
         try:
             con.register(BOARD_TABLE, rows)
-            return view_at(
-                con, race_id, post - timedelta(minutes=minutes), rules=rules, selection=selection
-            )
+            for post in candidates:
+                cut = post - gap
+                known = trusted or post == card
+                if known or (history and _known_post(con, race_id, cut, rules) == post):
+                    return view_at(con, race_id, cut, rules=rules, selection=selection)
         finally:
             con.close()
+        return RaceView(race_id, pd.DataFrame(columns=["pool", "combination", "odds"]), selection)
 
     return view
+
+
+def _known_post(con, race_id: str, at_utc: datetime, rules) -> datetime | None:
+    """The post_utc of `race_id`'s latest capture (by snapshot_utc, then fetched_utc) available at
+    `at_utc` under `rules` that carries one, or None."""
+    rows = read_asof(con, BOARD_TABLE, at_utc, rules=rules)
+    rows = rows.loc[rows["race_id"].eq(race_id)]
+    order = [c for c in ("snapshot_utc", "fetched_utc") if c in rows.columns]
+    known = rows.sort_values(order, kind="stable")["post_utc"].dropna()
+    return None if known.empty else pd.Timestamp(known.iloc[-1]).to_pydatetime()
 
 
 def read_development(
@@ -761,10 +810,12 @@ def read_development(
     pools: Sequence[str] = STUDY_POOLS,
     race_columns: Sequence[str] = RACE_COLUMNS,
     post_time: Callable[[str], datetime | None] | None = None,
+    card_post_time: Callable[[str], datetime | None] | None = None,
 ) -> StudyData:
     """Column- and date-scoped store reads from 2014-06-07, holdout days dropped, then
     `split_off`'s development rows; dividends of `pools` for those races only. `post_time` is
-    `board_view`'s fallback for a race whose captures carry no post_utc."""
+    `board_view`'s fallback for a race whose captures carry no post_utc, `card_post_time` the
+    race card's post that dates a post (#580)."""
     frames = {}
     for name, columns in (("races", race_columns), ("runners", RUNNER_COLUMNS)):
         table = read_store_table(
@@ -778,7 +829,7 @@ def read_development(
     dividends = dataset.to_table(columns=DIVIDEND_COLUMNS, filter=scope).to_pandas()
     logged, files = logged_boards(set(run))
     rules = load_availability(COUNTRY)
-    view = board_view(files, rules, minutes, post_time=post_time)
+    view = board_view(files, rules, minutes, post_time=post_time, card_post_time=card_post_time)
     board_files = sorted(set(files.values()))
     return StudyData(races, frames["runners"], dividends, logged, view, board_files, rules)
 
@@ -792,16 +843,22 @@ def _digest(files: Sequence[Path]) -> str:
     return digest.hexdigest()[:16]
 
 
-def store_builds(board_files: Sequence[Path]) -> dict[str, str]:
-    """Each store file read, as '<path>@<sha256 prefix>'."""
+def board_build(board_files: Sequence[Path]) -> dict[str, str]:
+    """The board's data build, '<path>@<refresh>' (#580): the folder is the identity whatever the
+    days logged, so a rerun on more days is a refresh of the same variant; the refresh is the day
+    count and the digest of the day files, 'none' without a logged day."""
+    refresh = f"{len(board_files)}-days-{_digest(board_files)}" if board_files else "none"
+    return {f"{SOURCE}_{BOARD_TABLE}": f"processed/{SOURCE}/{BOARD_TABLE}@{refresh}"}
+
+
+def store_builds(board_files: Sequence[Path] | None = None) -> dict[str, str]:
+    """Each store file read, as '<path>@<sha256 prefix>', and the board's (`board_build`) unless
+    `board_files` is None."""
     builds = {
         f"{SOURCE}_{name}": f"processed/{SOURCE}/{name}.parquet@{_digest([_store_file(name)])}"
         for name in ("races", "runners", "dividends")
     }
-    if board_files:
-        where = f"processed/{SOURCE}/{BOARD_TABLE} ({len(board_files)} days)"
-        builds[f"{SOURCE}_{BOARD_TABLE}"] = f"{where}@{_digest(board_files)}"
-    return builds
+    return builds if board_files is None else builds | board_build(board_files)
 
 
 # --------------------------------------------------------------------------- the pure study
