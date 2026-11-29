@@ -229,7 +229,8 @@ LOCAL_SKIP = textwrap.dedent(
 PASSING = "def test_fine_{i}():\n    assert True\n"
 RUNTIME_SKIP = "import pytest\n\n\ndef test_dropped_{i}():\n    pytest.skip('reason {i}')\n"
 SKIPIF = (
-    "import pytest\n\n\n@pytest.mark.skipif(True, reason='always {i}')\n"
+    "import pytest\n\n\n"
+    "@pytest.mark.skipif(True, reason='always {i}')\n"
     "def test_never_{i}():\n    pass\n"
 )
 MODULE_SKIP = (

@@ -176,7 +176,8 @@ def test_manifest_from_a_real_pytest_junit(pytester, tmp_path):
     )
     sub = pytester.mkpydir("sub")
     (sub / "test_beta.py").write_text(
-        "import pytest\n\n\n@pytest.mark.parametrize('x', ['1.5', 'a/b'])\ndef test_c(x):\n"
+        "import pytest\n\n\n"
+        "@pytest.mark.parametrize('x', ['1.5', 'a/b'])\ndef test_c(x):\n"
         "    assert False\n"
     )
     junit = tmp_path / "real.xml"
