@@ -27,12 +27,12 @@ records, and its `rows` include the refund rows.
 
 from __future__ import annotations
 
+import bisect
 import itertools
-import operator
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from functools import cache, reduce
+from functools import cache
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -40,7 +40,6 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 import typer
 
@@ -342,24 +341,37 @@ def _race_days(race_ids: pa.ChunkedArray) -> pa.ChunkedArray:
 # Development reads
 
 
-def _day_range(day: date) -> ds.Expression:
-    """True for the race ids of `day`: `jra:YYYY-MM-DD:` up to, not including, `jra:YYYY-MM-DD;`
-    (`;` sorts right after `:`), a range the row groups' race_id statistics can rule out."""
-    prefix = f"{JURISDICTION}:{day.isoformat()}"
-    race_id = ds.field("race_id")
-    return (race_id >= pa.scalar(f"{prefix}:")) & (race_id < pa.scalar(f"{prefix};"))
+def _groups_of(meta: pq.FileMetaData, wanted: Sequence[str]) -> list[int]:
+    """The row groups whose race_id statistics span a day of `wanted` (YYYY-MM-DD, ascending),
+    and every group without them."""
+    at = meta.schema.names.index("race_id")
+    out = []
+    for g in range(meta.num_row_groups):
+        stats = meta.row_group(g).column(at).statistics
+        if stats is None or not stats.has_min_max:
+            out.append(g)
+            continue
+        lo, hi = _day_text(stats.min), _day_text(stats.max)
+        k = bisect.bisect_left(wanted, lo)
+        if k < len(wanted) and wanted[k] <= hi:
+            out.append(g)
+    return out
+
+
+def _day_text(race_id: str) -> str:
+    return race_id[4:14]  # `jra:YYYY-MM-DD:...`
 
 
 def read_dividends(race_dates: Iterable[date], *, columns: Sequence[str]) -> pa.Table:
     """The rows of `processed/jravan/dividends.parquet` whose race day (the race id's date) is
     one of `race_dates` and a development day (`core.eval.holdout.is_holdout_day`, looked up at
     call time, asked about the days in `race_dates` only), holding exactly `columns` in that order,
-    in file order; no development day asked gives an empty table. The scan's predicate is the
-    race_id range of each of those days, so on a file written a row group per race day (#908) the
-    footer statistics rule out every other day's group, a holdout day's included, and no byte of
-    it is read (D14): the file is read through one `pyarrow.memory_map` handle, each column chunk
-    on its own (no pre-buffer, whose coalesced reads could span a skipped group). A file still
-    holding groups that mix days reads the same rows, its other days dropped by the filter."""
+    in file order; no development day asked gives an empty table. Only the row groups whose
+    race_id statistics span one of those days are read, so on a file written a row group per race
+    day (#908) no byte of another day's group, a holdout day's included, is read (D14): the file
+    is read through one `pyarrow.memory_map` handle, each column chunk on its own (no pre-buffer,
+    whose coalesced reads could span a skipped group). The rows read are then kept to those days,
+    so a file still holding groups that mix days reads the same rows."""
     columns = list(columns)
     if not columns:
         raise ValueError("columns are required: name the columns to read (no whole-table read)")
@@ -368,17 +380,22 @@ def read_dividends(race_dates: Iterable[date], *, columns: Sequence[str]) -> pa.
         if not isinstance(day, date) or isinstance(day, datetime):
             raise TypeError(f"race_dates must be dates, got {day!r}")
         days.add(day)
-    wanted = [day for day in sorted(days) if not holdout.is_holdout_day(COUNTRY, day)]
+    wanted = [d.isoformat() for d in sorted(days) if not holdout.is_holdout_day(COUNTRY, d)]
     path = str(paths.processed_dir(SOURCE) / FILENAME)
     with pa.memory_map(path) as handle:
-        schema = pq.read_schema(handle)
+        file = pq.ParquetFile(handle, pre_buffer=False)
+        schema = file.schema_arrow
         missing = [c for c in columns if c not in schema.names]
         if missing:
             raise KeyError(f"{NAME} has no column(s): {', '.join(missing)}")
-        if not wanted:
+        groups = _groups_of(file.metadata, wanted) if wanted else []
+        if not groups:
             return pa.schema([schema.field(c) for c in columns]).empty_table()
-        keep = reduce(operator.or_, (_day_range(day) for day in wanted))
-        return pq.read_table(handle, columns=columns, filters=keep, pre_buffer=False)
+        read = list(dict.fromkeys([*columns, "race_id"]))
+        table = file.read_row_groups(groups, columns=read)
+        day = pc.utf8_slice_codeunits(table["race_id"], 4, 14)
+        table = table.filter(pc.is_in(day, value_set=pa.array(wanted, pa.string())))
+        return table.select(columns)
 
 
 def dividends_command(

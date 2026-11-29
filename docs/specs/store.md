@@ -203,8 +203,9 @@ holdout rows are still decoded and dropped by the scan's filter until it is rebu
 per month as before); so `read_store_table` there skips every holdout day's group too. The
 jravan `dividends`, which has no race_date, is written a row group per race day of its race_id
 order (each group's race_id statistics within one day), and its development read
-`jravan.dividends.read_dividends(race_dates, columns=...)` narrows the scan to the race_id range
-of each development day asked, so a holdout day's group is skipped from the footer as well.
+`jravan.dividends.read_dividends(race_dates, columns=...)` reads only the groups whose race_id
+statistics span a development day asked, so a holdout day's group is skipped from the footer as
+well.
 `horse_runs` (horse_id first), the jra store's `dividends` and the other undated tables keep
 groups mixing days (follow-up #678). One group per day costs footer size and read
 time (measured once for #510, pyarrow 25, on a synthetic jra store of 1,762 days: 741,183

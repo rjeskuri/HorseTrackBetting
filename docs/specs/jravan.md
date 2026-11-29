@@ -277,9 +277,10 @@ row for row:
   day of the race ids (`days`, #908: each group's race_id statistics within one day).
 - `read_dividends(race_dates, *, columns) -> pa.Table` (#908, D14): the rows whose race id's day
   is one of `race_dates` and a development day (`is_holdout_day`, looked up at call time),
-  exactly `columns`, in file order; no development day asked gives an empty table. The scan's
-  predicate is each such day's race_id range, read through one `pyarrow.memory_map` handle
-  without pre-buffering, so a holdout day's group has no byte read.
+  exactly `columns`, in file order; no development day asked gives an empty table. Only the row
+  groups whose race_id statistics span one of those days are read, through one
+  `pyarrow.memory_map` handle without pre-buffering, so a holdout day's group has no byte read;
+  the rows read are then kept to those days (a file with groups mixing days reads the same rows).
 - `dividends_from_records(cols)` maps decoded HR arrays to rows. Each paid combination is one row:
   `jurisdiction` `jra`, `race_id` (`keys.race_id`), `pool` (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
   `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`, from the groups 単勝払戻,
