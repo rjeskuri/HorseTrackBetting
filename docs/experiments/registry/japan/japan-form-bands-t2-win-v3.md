@@ -8,15 +8,15 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E218 | P0 | scored | withheld (licensed source) | | | | |
-| E218 | B1 | scored | withheld (licensed source) | | | | |
-| E218 | B2 | scored | withheld (licensed source) | | | | |
-| E218 | B3 | scored | withheld (licensed source) | | | | |
-| E218 | B4 | scored | withheld (licensed source) | | | | |
-| E218 | B5 | scored | withheld (licensed source) | | | | |
-| E218 | R1 | scored | withheld (licensed source) | | | | |
-| E218 | R2 | scored | withheld (licensed source) | | | | |
-| E218 | R3 | scored | withheld (licensed source) | | | | |
-| E218 | R4 | scored | withheld (licensed source) | | | | |
-| E218 | BA | scored | withheld (licensed source) | | | | |
-| E218 | RA | scored | withheld (licensed source) | | | | |
+| E218 | B1 | withheld (licensed source) | | | | | |
+| E218 | B2 | withheld (licensed source) | | | | | |
+| E218 | B3 | withheld (licensed source) | | | | | |
+| E218 | B4 | withheld (licensed source) | | | | | |
+| E218 | B5 | withheld (licensed source) | | | | | |
+| E218 | BA | withheld (licensed source) | | | | | |
+| E218 | P0 | withheld (licensed source) | | | | | |
+| E218 | R1 | withheld (licensed source) | | | | | |
+| E218 | R2 | withheld (licensed source) | | | | | |
+| E218 | R3 | withheld (licensed source) | | | | | |
+| E218 | R4 | withheld (licensed source) | | | | | |
+| E218 | RA | withheld (licensed source) | | | | | |

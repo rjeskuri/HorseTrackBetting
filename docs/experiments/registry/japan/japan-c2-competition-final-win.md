@@ -8,8 +8,8 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E33 | field_all | scored | withheld (licensed source) | | | | |
-| E33 | field_max | scored | withheld (licensed source) | | | | |
-| E33 | field_mean | scored | withheld (licensed source) | | | | |
-| E33 | field_x_rating | scored | withheld (licensed source) | | | | |
-| E41 | reff_by_bucket | scored | withheld (licensed source) | | | | |
+| E33 | field_all | withheld (licensed source) | | | | | |
+| E33 | field_max | withheld (licensed source) | | | | | |
+| E33 | field_mean | withheld (licensed source) | | | | | |
+| E33 | field_x_rating | withheld (licensed source) | | | | | |
+| E41 | reff_by_bucket | withheld (licensed source) | | | | | |

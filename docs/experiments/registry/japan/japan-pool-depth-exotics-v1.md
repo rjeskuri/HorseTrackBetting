@@ -8,4 +8,4 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| P490 | depth | scored | withheld (licensed source) | | | | |
+| P490 | depth | withheld (licensed source) | | | | | |

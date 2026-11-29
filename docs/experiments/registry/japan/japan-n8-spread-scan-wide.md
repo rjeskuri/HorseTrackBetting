@@ -8,7 +8,7 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| P503 | t2 | scored | withheld (licensed source) | | | | |
-| P503 | lookahead | scored | withheld (licensed source) | | | | |
-| P503 | t2 | scored | withheld (licensed source) | | | | |
-| P503 | lookahead | scored | withheld (licensed source) | | | | |
+| P503 | lookahead | withheld (licensed source) | | | | | |
+| P503 | lookahead | withheld (licensed source) | | | | | |
+| P503 | t2 | withheld (licensed source) | | | | | |
+| P503 | t2 | withheld (licensed source) | | | | | |
