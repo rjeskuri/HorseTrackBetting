@@ -12,6 +12,13 @@ Expectations are ported from HKTrack's test_odds.py, test_official_nav.py and th
 test_live_cli_jra.py (copied off the pages by hand there). Nothing real is saved in the repository
 beyond the figures asserted below.
 
+`test_logged_2026_11_28_bracket_and_tierce_pages_parse_to_prices` (ticket #800) reads the 枠連 and
+3連単 pages the VM logger kept on Sat 28 Nov 2026, a development day (from 29 Nov on is the holdout:
+never read), pulled to $HORSETRACK_DATA_DIR/vm/<alias>/raw/jra/official_odds/2026-11-28/<VENUE>/
+(`capture.raw_odds_path`); it skips when that folder is absent. What each page prints is read here
+with lxml, independently of the parser, and the parser's rows must match it; no figure of those
+pages is written in this file, nor printed by a failing assertion.
+
 `test_synthetic_pages_share_the_real_selectors` takes the selectors from the parser itself
 (`official_pages.SELECTORS`, by page kind); the guards that the parser reads nothing outside it
 are in test_official_pages.py, unmarked, so CI runs them.
@@ -19,18 +26,23 @@ are in test_official_pages.py, unmarked, so CI runs them.
 
 from __future__ import annotations
 
+import gzip
 import re
+from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
-from itertools import combinations
+from itertools import combinations, permutations
 from pathlib import Path
 
+import lxml.html
 import pytest
 
 # isort: split
 import jradb_double as dbl
 import jradb_pages as pages
 
+from horsetrack.core import paths
+from horsetrack.countries.japan.jra import exotic_pages as ep
 from horsetrack.countries.japan.jra import official_pages as op
 from horsetrack.countries.japan.jra.capture import (
     NotListed,
@@ -466,3 +478,181 @@ def test_synthetic_pages_share_the_real_selectors(real_pages):
                 if not any(links):
                     missing.append((kind, label, "h3 parent > a with a JRADB link"))
     assert not missing, missing
+
+
+# ---------------------------------------------------------------- logged 枠連 / 3連単 (#800)
+
+LOGGED_DAY = date(2026, 11, 28)  # a development day: 2026-11-29 and later are the holdout
+BRACKET_CODE, TIERCE_CODE = "pw153", "pw158"  # their odds-page codes (as jradb_double.TIER2)
+_LOGGED_NAME = re.compile(r"[0-9]{6}Z-(?P<race>[0-9]{2})-(?P<code>pw15[0-9])[0-9A-Za-z]*\.html\.gz")
+LOGGED_SNAP = datetime(2026, 11, 28, 5, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def logged_odds() -> dict[str, Path]:
+    """Venue code -> the folder of 2026-11-28 raw odds pages the VM logger kept, pulled under
+    $HORSETRACK_DATA_DIR/vm/<alias>/; skipped when there is none. Only that date is opened."""
+    try:
+        vm = paths.data_dir() / "vm"
+    except (paths.DataDirNotSet, paths.DataDirInsideRepo) as exc:
+        pytest.skip(f"no data directory: {exc}")
+    found: dict[str, Path] = {}
+    for day in sorted(vm.glob(f"*/raw/jra/official_odds/{LOGGED_DAY.isoformat()}")):
+        for venue in sorted(p for p in day.iterdir() if p.is_dir()):
+            found.setdefault(venue.name, venue)
+    if not found:
+        pytest.skip(f"no logged odds pages of {LOGGED_DAY} under {vm}")
+    return found
+
+
+def _printed(td) -> tuple[float | None, str | None] | None:
+    """What a price cell prints: None when it is blank (not sold) or a scratch (取消 / 除外);
+    (price, None) for a figure; (None, text) for anything else (票数なし)."""
+    text = " ".join(td.text_content().split())
+    if not text or text in op.SCRATCH_WORDS:
+        return None
+    try:
+        return float(text.replace(",", "")), None
+    except ValueError:
+        return None, text
+
+
+def _heading(doc) -> str:
+    return " ".join(
+        doc.xpath('string(//*[@id="odds_list"]//div[contains(@class, "contents_header")])').split()
+    )
+
+
+def printed_tierce(doc) -> tuple[dict[str, tuple], set[int]]:
+    """(combination "a,b,c" -> what its cell prints, the starters) of a 3連単 page, read off its
+    tan3 units: a starter is a runner some cell naming it does not print as scratched."""
+    cells: dict[str, tuple] = {}
+    named: dict[int, int] = defaultdict(int)
+    scratched: dict[int, int] = defaultdict(int)
+    units = doc.xpath(
+        '//*[@id="odds_list"]//div[contains(concat(" ", @class, " "), " tan3_unit ")]'
+    )
+    for unit in units:
+        first = int(unit.xpath('string(.//h4//span[@class="num"])'))
+        for li in unit.xpath('.//ul[contains(@class, "tan3_list")]/li'):
+            legs = [
+                int(n.text_content())
+                for n in li.xpath('./div[contains(@class, "p_line")]//div[@class="num"]')
+            ]
+            assert len(legs) == 2 and legs[0] == first
+            for tr in li.xpath(".//tr"):
+                third, td = int(tr.find("th").text_content()), tr.find("td")
+                if third == legs[1]:
+                    assert _printed(td) is None, "the repeated leg's cell is blank"
+                    continue
+                triple = (first, legs[1], third)
+                for n in triple:
+                    named[n] += 1
+                    scratched[n] += " ".join(td.text_content().split()) in op.SCRATCH_WORDS
+                got = _printed(td)
+                if got is not None:
+                    cells[",".join(map(str, triple))] = got
+    return cells, {n for n in named if scratched[n] < named[n]}
+
+
+def printed_brackets(doc) -> tuple[dict[str, tuple], int | None]:
+    """(combination "a,b" -> what its cell prints, tickets sold or None) of a 枠連 page: eight
+    tables, the first bracket in the caption's class wakuN (and its image's alt), a row per
+    second bracket from the first to 8; the tickets from the page's 発売票数 line of 枠連."""
+    tables = doc.xpath('//*[@id="odds_list"]//ul[contains(@class, "waku_list")]//table')
+    assert len(tables) == 8
+    cells: dict[str, tuple] = {}
+    for table in tables:
+        caption = table.find("caption")
+        a = int(re.fullmatch(r"waku([1-8])", caption.get("class") or "")[1])
+        assert re.fullmatch(f"枠{a}.", caption.find("img").get("alt") or "")
+        for tr in table.xpath(".//tr"):
+            b = int(tr.find("th").text_content())
+            assert a <= b
+            got = _printed(tr.find("td"))
+            if got is not None:
+                cells[f"{a},{b}"] = got
+    tickets = [
+        int(tr.find("td").text_content().replace(",", "").strip())
+        for tr in doc.xpath('//*[@id="votes"]//tr')
+        if tr.find("th") is not None and tr.find("th").text_content().strip() == "枠連"
+    ]
+    return cells, tickets[0] if tickets else None
+
+
+def _parsed(body: bytes, pool: str, venue: str, race: int) -> tuple[dict[str, tuple], list[dict]]:
+    board = ep.read_board(body, pool)
+    assert (board.meeting, board.race_no) == ((LOGGED_DAY, venue), race)
+    race_id = f"jra:{LOGGED_DAY.isoformat()}:{venue}:{race:02d}"
+    rows = list(
+        ep.board_rows(board, race_id, pool, snapshot_utc=LOGGED_SNAP, fetched_utc=LOGGED_SNAP)
+    )
+    prices = [r for r in rows if r["combination"] != op.POOL_TOTAL]
+    got = {r["combination"]: (r["odds"], r["status_raw"]) for r in prices}
+    assert len(got) == len(prices), "one row per combination"
+    assert {r["pool"] for r in rows} <= {pool}
+    return got, rows
+
+
+def _bracket_sample(folder: Path) -> list[Path]:
+    """Per race, the first and the last 枠連 page by name, and the first that prints the pool
+    total, a scratch, or an unsold pair: every kind of 枠連 page the day has, without all 7,000."""
+    by_race: dict[str, list[Path]] = defaultdict(list)
+    for path in sorted(folder.glob(f"*-{BRACKET_CODE}*.html.gz")):
+        by_race[_LOGGED_NAME.fullmatch(path.name)["race"]].append(path)
+    marks = (b'id="votes"', "取消".encode("cp932"), "票数なし".encode("cp932"))
+    picked: list[Path] = []
+    for paths_of_race in by_race.values():
+        chosen = {paths_of_race[0], paths_of_race[-1]}
+        wanted = list(marks)
+        for path in paths_of_race:
+            if not wanted:
+                break
+            body = gzip.decompress(path.read_bytes())
+            hits = [mark for mark in wanted if mark in body]
+            if hits:
+                chosen.add(path)
+                wanted = [mark for mark in wanted if mark not in hits]
+        picked += sorted(chosen)
+    return picked
+
+
+def test_logged_2026_11_28_bracket_and_tierce_pages_parse_to_prices(logged_odds):
+    for venue, folder in logged_odds.items():
+        tierce = sorted(folder.glob(f"*-{TIERCE_CODE}*.html.gz"))
+        assert tierce, f"{venue}: no 3連単 page logged"
+        priced = 0
+        for path in tierce:
+            body = gzip.decompress(path.read_bytes())
+            doc = lxml.html.fromstring(body.decode("cp932", errors="replace"))
+            assert "3連単" in _heading(doc), f"{path.name}: not a 3連単 page"
+            want, starters = printed_tierce(doc)
+            n = len(starters)
+            every = {",".join(map(str, t)) for t in permutations(sorted(starters), 3)}
+            same = set(want) == every
+            assert same, f"{path.name}: the page prints a cell outside the starters' triples"
+            got, _ = _parsed(body, "TIERCE", venue, int(_LOGGED_NAME.fullmatch(path.name)["race"]))
+            same = got == want
+            assert same, f"{venue} {path.name}: {len(got)} rows for {len(want)} printed triples"
+            assert len(got) == n * (n - 1) * (n - 2), "every ordered triple of the starters"
+            priced += sum(odds is not None for odds, _ in got.values())
+        assert priced, f"{venue}: no 3連単 price read"
+
+        totals = priced = 0
+        for path in _bracket_sample(folder):
+            body = gzip.decompress(path.read_bytes())
+            doc = lxml.html.fromstring(body.decode("cp932", errors="replace"))
+            assert "枠連" in _heading(doc), f"{path.name}: not a 枠連 page"
+            want, tickets = printed_brackets(doc)
+            race = int(_LOGGED_NAME.fullmatch(path.name)["race"])
+            got, rows = _parsed(body, "BRACKET_QUINELLA", venue, race)
+            same = got == want
+            assert same, f"{venue} {path.name}: {len(got)} rows for {len(want)} printed pairs"
+            priced += sum(odds is not None for odds, _ in got.values())
+            pool = [r["investment"] for r in rows if r["combination"] == op.POOL_TOTAL]
+            if tickets is not None:
+                same = pool == [float(tickets * UNIT_STAKE)]
+                assert same, f"{venue} {path.name}: the pool total beside the prices"
+                totals += 1
+        assert priced, f"{venue}: no 枠連 price read"
+        assert totals, f"{venue}: no 枠連 page with its pool total read"
