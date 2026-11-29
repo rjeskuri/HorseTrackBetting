@@ -27,6 +27,38 @@ Code: `src/horsetrack/countries/japan/board/snapshot.py`. Input: rows of the odd
 - `starters` is the number of runners with a WIN price; `context()` gives venue and race number
   from the race id `jra:<date>:<VENUE>:<NN>`.
 
+## JRA-VAN history: stamp plus lag
+
+The owner's decision 3a (2026-11-29, #792): a JRA-VAN history row (`processed/jravan/
+odds_timeseries/`, no `fetched_utc`) is in a bettor's hand only after its stamp plus the
+availability lag, and the captures stamped just before the post (the T-1/T-0 captures) are
+post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
+
+- `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None)` reads `lag_s` and
+  `post_close_min` from the private lag file, `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`
+  by default (resolved at the call), which #791's `horsetrack japan board-lag run` writes. A
+  missing file is `BoardLagUnknown`, naming that command; a value that is not a whole number of at
+  least 0 is a ValueError. The values are JRA-VAN-derived and never appear in the repository
+  (D21).
+- `board_at(rows, race_id, t, post_utc=post, jravan_lag=lag)`: a row without a fetch time
+  (`fetched_utc` null or absent) is available at `snapshot_utc + lag_s`, and a row stamped fewer
+  than `post_close_min` minutes before `post_utc` (the keyword, not the row's own post) is on no
+  board at any t; one stamped exactly `post_close_min` before is kept. Rows with a `fetched_utc`
+  keep it and are never post-close. A lag without `post_utc` is a ValueError. Without
+  `jravan_lag`, every read is the rule above, unchanged; frozen studies keep the reads their specs
+  name and only new readers pass it.
+- The named checkpoints are T-11 and T-6, to match the history (leaderboard selections
+  `predicted_final@T-11` and `@T-6`; `@T-10`, `@T-5` and `@T-2` stay accepted for the rows on the
+  record).
+  - `history_checkpoint(rows, race_id, post_utc=, k=, lag=)`, k 11 or 6 (any other k is a
+    ValueError): the latest non-post-close rows stamped at or before post - k min, which is
+    `board_at` at post - k min + `lag_s`, so `at_utc` and `capture_utc` carry the lag. None when
+    there is no such row.
+  - `live_checkpoint(rows, race_id, post_utc=, k=, now=)`, a logged day's board: among the rows
+    with a `fetched_utc` at or before `now` whose page clock (`source_update_utc`, else
+    `snapshot_utc`) is at or before post - k min, the latest of each price by fetch time
+    (`board_at` at `now` on those rows). Rows without a fetch time are left out.
+
 ## Final-state rule
 
 - A row is final when `source_update_utc` is null and `最終オッズ` appears in `page_state` (rows

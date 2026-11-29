@@ -56,10 +56,12 @@ from horsetrack.core.eval.leaderboard import (
     public_view,
     rank,
     render_markdown,
+    rows_from_registry,
     shrink,
     to_json,
     write_leaderboard,
 )
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import LicensedOutputInRepo
 
 TOL = 1e-9
@@ -947,6 +949,68 @@ def test_every_listed_kind_selection_and_unit_is_accepted():
         assert LeaderboardRow(**(GOOD | {"selection": selection})).selection == selection
     for unit in (*N_UNITS, None):
         assert LeaderboardRow(**(GOOD | {"n_unit": unit})).n_unit == unit
+
+
+def test_t11_and_t6_predicted_final_selections_are_accepted(tmp_path, monkeypatch):
+    """#792: the checkpoints T-11 and T-6 (the owner's decision 3a, 2026-11-29) are selections
+    beside #713's T-10, T-5 and T-2, which stay accepted because their rows are on the record;
+    still exactly these labels, not a pattern."""
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path / "data"))
+    new = ("predicted_final@T-11", "predicted_final@T-6")
+    old = ("predicted_final@T-10", "predicted_final@T-5", "predicted_final@T-2")
+    assert set(leaderboard.PREDICTED_FINAL_SELECTIONS) == {*new, *old}
+    for selection in (*new, *old):
+        made = LeaderboardRow(**(GOOD | {"selection": selection}))
+        assert made.selection == selection
+        assert from_json(to_json([made])) == [made]
+    for near_miss in (
+        "predicted_final@T-7",
+        "predicted_final@T-1",
+        "predicted_final@T-12",
+        "predicted_final@T-06",
+        "predicted_final@T-6 ",
+        "predicted_final@T-11.0",
+    ):
+        with pytest.raises(RowRefused):
+            LeaderboardRow(**(GOOD | {"selection": near_miss}))
+
+    # a registry run whose leaderboard block names a new label gives a measured row with it
+    path = tmp_path / "reg" / "registry" / "japan.jsonl"
+    path.parent.mkdir(parents=True)
+    reg = Registry(path, holdout_log=tmp_path / "reg" / "holdout_log.jsonl")
+    values = {"predicted_final@T-11": 93.5, "predicted_final@T-6": 101.25}
+    for selection, value in values.items():
+        block = {
+            "kind": "rule",
+            "pool": "WIN",
+            "rule": "synthetic rule",
+            "selection": selection,
+            "payout_rate": 0.8,
+            "ci_level": 0.95,
+            "n_unit": "races",
+        }
+        reg.append(
+            RunRecord(
+                hypothesis_id="P792",
+                family_id="japan-792-synthetic",
+                variant=f"r1@{selection.split('@')[1]}",
+                ticket=792,
+                git_sha="0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+                data_builds={"odds": "f" * 64},
+                sources=("netkeiba",),
+                fold_scheme="in-sample:development-days",
+                components={},
+                params={"leaderboard": block},
+                metrics=(
+                    FoldMetric("development", "return_per_100", value, value - 8, value + 8, 30),
+                ),
+                status="scored",
+            )
+        )
+    got = {r.selection: r for r in rows_from_registry(reg)}
+    assert set(got) == set(new)
+    for selection, value in values.items():
+        assert got[selection].measured and got[selection].return_per_100 == value
 
 
 # --------------------------------------------------------------------------- JSON
