@@ -254,12 +254,20 @@ def capture_meeting(
     each race. The BRACKET_QUINELLA page is read by `exotic_pages`, its rows in tier 2's shape
     (#358). `raw_pages` "all" keeps each odds page body (see raw_odds_path), "none" nothing; None
     reads logger.yaml. A page that cannot be written never fails the capture: one warning is
-    logged. Raises NotListed, WrongMeeting, or ValueError (an unknown pool or raw_pages, before
-    any request)."""
+    logged. Neither does a BRACKET_QUINELLA page that cannot be read (#800: an error page, an
+    empty body, any parser error but WrongMeeting): it gives no row and a warning naming it, and
+    the capture goes on. Raises NotListed, WrongMeeting, or ValueError (an unknown pool or
+    raw_pages, before any request; an odds page of another pool that is an error page)."""
 
     def read(page: RawPage, what: str, number: int, page_pools: list[str], snapshot_utc) -> list:
         boards = [p for p in page_pools if p in _BOARD_POOLS]
-        rows = _board_rows(page, what, race_date, venue, number, boards, snapshot_utc)
+        try:
+            rows = _board_rows(page, what, race_date, venue, number, boards, snapshot_utc)
+        except WrongMeeting:
+            raise
+        except Exception as exc:  # parser errors included, as tier 2's: 枠連 never stops tier 1
+            log.warning("%s %s not read: %r", race_id(race_date, venue, number), what, exc)
+            rows = []
         classic = [p for p in page_pools if p not in boards]
         if not classic:
             return rows
