@@ -11,7 +11,9 @@ Odds rows: Place and Wide print a min-max range per ticket, `odds` = min, `odds_
 and Quinella print one figure. A scratched horse (取消 / 除外) keeps its Win and Place line with
 `status_raw` "SCR" and no price; pair tickets naming it are left out. 発売票数 (tickets sold, one
 per unit stake) becomes a pool-total row: `combination` "__pool__", `investment` = tickets x unit
-stake (yen). Changes from HKTrack:
+stake (yen); a cell that is no whole number of tickets gives its pool no row and costs the page
+none of its prices (`votes_investment`, which exotic_pages reads 発売票数 with too; ticket #802).
+The pages print 発売票数 only once a race's sales have closed. Changes from HKTrack:
 (a) `source_update_utc` is the page's clock (HH時MM分) on the Tokyo date of `fetched_utc`, or the
     day before when that would be later than `fetched_utc`; null when the page prints no clock
     (最終オッズ). HKTrack dated it by the race day, a day off for captures made the day before.
@@ -21,6 +23,7 @@ stake (yen). Changes from HKTrack:
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -30,6 +33,8 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup, Tag
 
 from horsetrack.core.config import SourceConfig, load_source
+
+log = logging.getLogger(__name__)
 
 POOL_TOTAL = "__pool__"  # `combination` of a pool-total row (as in odds_log)
 ODDS_PATH = "/JRADB/accessO.html"  # the odds pages (and the オッズ menu)
@@ -336,8 +341,10 @@ def _pool_totals(doc: BeautifulSoup, base: dict[str, Any], pools: list[str]) -> 
     out = []
     for tr in doc.select(_VOTES_ROW):
         pool = config.pool_by_label(clean(tr.th.get_text())) if tr.th is not None else None
-        tickets = _int(tr.td.get_text().replace(",", "")) if tr.td is not None else None
-        if pool is not None and pool.code in pools and tickets is not None:
+        if pool is None or pool.code not in pools or tr.td is None:
+            continue
+        investment = votes_investment(tr.td.get_text(), pool.code)
+        if investment is not None:
             out.append(
                 {
                     **base,
@@ -345,7 +352,19 @@ def _pool_totals(doc: BeautifulSoup, base: dict[str, Any], pools: list[str]) -> 
                     "combination": POOL_TOTAL,
                     "odds": None,
                     "status_raw": None,
-                    "investment": float(tickets * config.unit_stake),
+                    "investment": investment,
                 }
             )
     return out
+
+
+def votes_investment(text: str, pool: str) -> float | None:
+    """A 発売票数 cell of `pool` as the money in the pool: tickets (thousands commas allowed) x the
+    unit stake, in yen. None when the cell is no whole number of tickets, or a digit run too long
+    to hold (a warning): a bad cell costs its pool's total, never the page's prices."""
+    try:
+        tickets = _int(text.replace(",", ""))
+        return None if tickets is None else float(tickets * _config().unit_stake)
+    except (ValueError, OverflowError) as exc:  # past int()'s digit limit, or float's range
+        log.warning("発売票数 of %s not read, no pool total: %s", pool, type(exc).__name__)
+        return None
