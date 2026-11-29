@@ -63,6 +63,8 @@ per family, each holding that family's runs.
 - [japan-form-bands-t2-win-v3](japan-form-bands-t2-win-v3.md)
 - [japan-handicap-speed-96-final-win](japan-handicap-speed-96-final-win.md)
 - [japan-handicap-speed-96-final-win-v2](japan-handicap-speed-96-final-win-v2.md)
+- [japan-jrdb-10am-e14-heavy-favourite-place-v2](japan-jrdb-10am-e14-heavy-favourite-place-v2.md)
+- [japan-jrdb-10am-e15-coplacer-place-v2](japan-jrdb-10am-e15-coplacer-place-v2.md)
 - [japan-late-path-jravan](japan-late-path-jravan.md)
 - [japan-late-path-jravan-trial](japan-late-path-jravan-trial.md)
 - [japan-n8-spread-scan-bracket](japan-n8-spread-scan-bracket.md)
