@@ -1,0 +1,42 @@
+# One AMeDAS station per JRA venue (#906), chosen among the station ids in
+# `$HORSETRACK_DATA_DIR/processed/jra/weather.parquet` (names read from the cached JMA pages
+# under raw/jma/amedas_hourly). `station` is the id (quoted: leading zeros), `name` the station,
+# `alternates` the other stations of the file that could stand in. JMA station names are public.
+SAP:
+  station: "47412"
+  name: Sapporo (札幌)
+HAK:
+  station: "47430"
+  name: Hakodate (函館)
+FKS:
+  station: "47595"
+  name: Fukushima (福島)
+NII:
+  # Niigata Racecourse is in Kita-ku; Matsuhama (Kita-ku) is the nearer of the two.
+  station: "1469"
+  name: Matsuhama (松浜), Niigata
+  alternates: ["47604"]  # Niigata (新潟), city centre
+TOK:
+  station: "1133"
+  name: Fuchu (府中)
+NAK:
+  station: "1236"
+  name: Funabashi (船橋)
+CKY:
+  station: "1638"
+  name: Obu (大府), next to Toyoake
+KYO:
+  # Fushimi, Kyoto; Yawata borders it, Kyotanabe is further south.
+  station: "0780"
+  name: Yawata (八幡)
+  alternates: ["0598"]  # Kyotanabe (京田辺)
+HSN:
+  # Takarazuka; Toyonaka is about 10 km east, Kobe about 20 km south-west.
+  station: "0602"
+  name: Toyonaka (豊中)
+  alternates: ["47770"]  # Kobe (神戸)
+KOK:
+  # No station near Kitakyushu is in the weather file: Kobe is the nearest one it holds, about
+  # 400 km away. Treat KOK's weather as a placeholder until a Kitakyushu station is backfilled.
+  station: "47770"
+  name: Kobe (神戸), the nearest held, not near Kokura

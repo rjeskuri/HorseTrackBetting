@@ -127,6 +127,27 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## The weather blocks
+
+`blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the
+frame.
+
+- Each JRA venue maps to one AMeDAS station (`jma/stations.yaml`, `jma.stations.station_for_venue`),
+  chosen among the stations of `$HORSETRACK_DATA_DIR/processed/jra/weather.parquet`, with the other
+  candidates as `alternates`. The file holds no station near Kokura: KOK takes Kobe (47770), the
+  nearest it holds, as a placeholder until a Kitakyushu station is backfilled.
+- Block `wx_t<k>` takes the station's latest observation with `obs_utc <= post_utc - k minutes` (the
+  boundary counts, no age limit, so a January race reads December). Its columns are
+  `wx_t<k>_obs_utc`, `_temp_c`, `_precip_mm`, `_wind_ms`, `_wind_dir_deg`, `_sunshine_h`,
+  `wx_t<k>_avail_utc` (that row's `available_utc`) and `has_wx_t<k>`.
+- `has_wx_t<k>` is 1 when a row was found, even with null values, and 0 when the station has no row
+  at or before the anchor, the venue has no station or the race has no post time; every other
+  column is then null.
+- availability.yaml has no weather entry, so the blocks declare `rule='avail'` and take the time
+  from the row. The weather file is read through `spec.read_file`: column-scoped, filtered to the
+  year's stations and to `obs_utc` up to the year's last anchor, and listed among the build
+  record's inputs.
+
 ## Adding a block
 
 1. Add one module under `src/horsetrack/countries/japan/frame/blocks/` with a `BLOCKS` tuple. No
@@ -160,7 +181,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb | avail; tyb per the owner's answer; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
 | `horse_static`, `pedigree` | open | jravan (produce, breeding_horses, lineages), horses, horse_pedigree | static | #905 Add the horse static and pedigree block to the frame |
-| `wx_t180`, `wx_t60`, `wx_t0` | open | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
+| `wx_t180`, `wx_t60`, `wx_t0` | runners | jma | avail | #906 Add the weather block with one AMeDAS station per venue |
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |

@@ -8,6 +8,8 @@ how a block reads its sources.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread), and `count`
   records a count; both reach the build record of the block being built (`frame.build`).
+  `read_file` reads a Parquet file that is not a store table (column-scoped, with filters) and
+  records it as an input the same way.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Literal
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.countries.japan.models.v0.store import read_store_table
@@ -135,6 +138,18 @@ def read_year(
         source=source,
         full_era=full_era,
     )
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
 
 
 def count(name: str, value: int) -> None:
