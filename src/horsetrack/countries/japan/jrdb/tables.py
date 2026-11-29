@@ -1,13 +1,14 @@
 """The JRDB store tables ``jrdb_pre_race`` and ``jrdb_post_race``: one row per runner matched to our
-JRA store, and ``horsetrack japan jrdb build`` (ticket #57).
+JRA store, ``jrdb_races`` and ``jrdb_meetings`` (#910), and ``horsetrack japan jrdb build`` (ticket
+#57).
 
 Ported from HKTrack's ``sources/jra/jrdb/tables.py`` without its backfill checks.
 
-``jrdb_pre_race`` merges KYI, CYB, JOA and TYB; ``jrdb_post_race`` merges SED and SKB. A table's
-families are merged on (race_key, horse_no) (outer: a runner in any one family is a row), joined to
-the store's races and runners (``join.join_store``), and only rows whose race AND horse matched are
-kept. The store here is the history races and runners plus every upcoming meeting folder
-``processed/jra/upcoming/<meeting>/`` holding both ``races.parquet`` and
+``jrdb_pre_race`` merges KYI, CYB, JOA, TYB and KKA (#910); ``jrdb_post_race`` merges SED and
+SKB. A table's families are merged on (race_key, horse_no) (outer: a runner in any one family is a
+row), joined to the store's races and runners (``join.join_store``), and only rows whose race AND
+horse matched are kept. The store here is the history races and runners plus every upcoming
+meeting folder ``processed/jra/upcoming/<meeting>/`` holding both ``races.parquet`` and
 ``racecard_runners.parquet``; a card race's missing ``venue`` and ``race_date`` come from its
 ``meeting_id`` (``with_meeting_keys``), and history wins a race_id over a card. Beside them, the
 jravan store's races and runners (``processed/jravan``, #909) for every race those lack (by the
@@ -47,6 +48,18 @@ in ``processed/jra`` (the netkeiba one; absent or unreadable counts as none) wit
 ``pedigree.merge_pedigree`` and written back with ``PEDIGREE_SCHEMA``; the report gets a
 ``horse_pedigree`` entry (``pedigree.coverage`` plus ``ukc_rows``, ``netkeiba_rows``, ``path``).
 No UKC delivery (or only .lzh ones): horse_pedigree is left alone and has no report entry.
+
+BAC and KAB (#910) are read the same way from ``raw/jrdb/BAC/`` and ``raw/jrdb/KAB/`` into two
+more tables of ``processed/jra``, declared in ``schemas.TABLES`` and written one row group per race
+day; a family not delivered gives an empty table with its columns. A race (meeting) printed in two
+deliveries keeps the later delivery's record, as a runner does. Both match the store above.
+- ``jrdb_races``: one row per BAC race the store holds (``join.match_races`` on race_key):
+  ``jurisdiction``, ``race_id``, ``race_date`` (the store's), ``race_key``, then every parsed BAC
+  column as ``bac_<column>``; sorted by race_id.
+- ``jrdb_meetings``: one row per KAB meeting day the store holds a race of (``join.match_meetings``,
+  the meeting key against the store races' source race keys): ``jurisdiction``, ``meeting_id``
+  (``jra:<race_date>:<venue>``), ``race_date`` and ``venue`` (the store race's), ``meeting_key`` (as
+  printed), then every parsed KAB column as ``kab_<column>``; sorted by (race_date, venue).
 """
 
 from __future__ import annotations
@@ -74,9 +87,12 @@ from horsetrack.countries.japan.jrdb import join, parse, pedigree
 PRE_RACE, POST_RACE = "jrdb_pre_race", "jrdb_post_race"
 # family order is merge order: the first family that prints a jrdb_horse_id supplies it
 TABLES: dict[str, tuple[str, ...]] = {
-    PRE_RACE: ("KYI", "CYB", "JOA", "TYB"),
+    PRE_RACE: ("KYI", "CYB", "JOA", "TYB", "KKA"),
     POST_RACE: ("SED", "SKB"),
 }
+RACES, MEETINGS = "jrdb_races", "jrdb_meetings"
+# one record per race (BAC) and one per meeting day (KAB), #910: table -> (family, its key column)
+KEYED: dict[str, tuple[str, str]] = {RACES: ("BAC", "race_key"), MEETINGS: ("KAB", "meeting_key")}
 REPORT = "jrdb-build.json"
 MANIFEST = "manifest.json"  # the downloader's log under raw/jrdb
 FETCHED = "tyb_fetched_utc"
@@ -96,12 +112,14 @@ PEDIGREE_SCHEMA = pa.schema(
 )
 
 
-def _family_columns(family: str) -> dict[str, pa.DataType]:
-    """``<f>_<column>`` -> Arrow type, for every parsed column of ``family`` but the merge keys."""
+def _family_columns(
+    family: str, unprefixed: tuple[str, ...] = _UNPREFIXED
+) -> dict[str, pa.DataType]:
+    """``<f>_<column>`` -> Arrow type, for every parsed column of ``family`` but ``unprefixed``."""
     return {
         f"{family.lower()}_{f.name}": _KIND_TYPES[f.kind]
         for f in parse.spec(family)
-        if f.kind != "skip" and f.name not in _UNPREFIXED
+        if f.kind != "skip" and f.name not in unprefixed
     }
 
 
@@ -109,6 +127,8 @@ def table_schema(table: str) -> pa.Schema:
     """The written file's schema: the store's key columns, then each family's columns."""
     keys = schemas.TABLES[table].columns
     fields = [(c, store_tables.ARROW_TYPES[kind]) for c, kind in keys.items()]
+    if table in KEYED:  # every parsed field of BAC or KAB is prefixed (its key is not a field)
+        return pa.schema(fields + list(_family_columns(KEYED[table][0], ()).items()))
     for family in TABLES[table]:
         fields += list(_family_columns(family).items())
     if table == PRE_RACE:
@@ -158,6 +178,34 @@ def build_table(
     if FETCHED in frame.columns:  # all null when TYB was not delivered or has no recorded time
         frame[FETCHED] = pd.to_datetime(frame[FETCHED], utc=True)
     return pa.Table.from_pandas(frame, schema=schema, preserve_index=False), report
+
+
+def build_keyed(table: str, rows: pd.DataFrame | None, races: pd.DataFrame) -> tuple[pa.Table, int]:
+    """``jrdb_races`` or ``jrdb_meetings`` (``KEYED``) from the family's parsed records (None: not
+    delivered) and the store's races; and the records read, a repeated key counted once."""
+    family, key = KEYED[table]
+    rows = parse.parse_bytes(family, b"") if rows is None else rows
+    rows = rows.drop_duplicates(key, keep="last").reset_index(drop=True)  # the later delivery
+    prefix = family.lower()
+    frame = rows.rename(columns={c: f"{prefix}_{c}" for c in rows.columns if c != key})
+    if table == RACES:
+        found = join.match_races(rows[key], races)
+        frame["race_id"], frame["race_date"] = found["race_id"], found["race_date"]
+        order = ["race_id"]
+    else:
+        found = join.match_meetings(rows[key], races)
+        frame["race_date"], frame["venue"] = found["race_date"], found["venue"]
+        frame["meeting_id"] = [
+            None if day is None else f"{join.SOURCE}:{day.isoformat()}:{venue}"
+            for day, venue in zip(found["race_date"], found["venue"], strict=True)
+        ]
+        order = ["race_date", "venue"]
+    kept = frame[frame["race_date"].notna()].copy()
+    kept["jurisdiction"] = join.SOURCE
+    kept = kept.sort_values(order, kind="stable").reset_index(drop=True)
+    schema = table_schema(table)
+    data = kept.reindex(columns=schema.names)
+    return pa.Table.from_pandas(data, schema=schema, preserve_index=False), len(rows)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -416,7 +464,8 @@ def run() -> BuildOutcome:
     except FileNotFoundError as exc:
         outcome.error = f"no jra store: {exc}"
         return outcome
-    archives = collect([f for families in TABLES.values() for f in families])
+    runner_families = [f for families in TABLES.values() for f in families]
+    archives = collect(runner_families + [family for family, _ in KEYED.values()])
     if archives.lzh_only:
         outcome.error = (
             f"{', '.join(archives.lzh_only)}: only .lzh archives, which cannot be read; "
@@ -441,6 +490,7 @@ def run() -> BuildOutcome:
         )
 
     built = {table: build_table(table, parsed, races, runners) for table in TABLES}
+    keyed = {table: build_keyed(table, parsed.get(fam), races) for table, (fam, _) in KEYED.items()}
     ped = _build_pedigree()  # built before anything is written: a failure writes nothing
     summary: dict[str, Any] = {}
     for table, (data, report) in built.items():
@@ -458,6 +508,13 @@ def run() -> BuildOutcome:
             f"{_rate(report.horse_unmatched_rate)} ({report.matched_by_horse_no} by number, "
             f"{len(report.mismatches)} id mismatches)"
         )
+    for table, (data, records) in keyed.items():
+        path = store_tables.table_path(join.SOURCE, table)
+        _write_atomic(path, lambda tmp, data=data: _write_days(data, tmp))
+        summary[table] = {"rows": records, "table_rows": data.num_rows, "path": str(path)}
+        if table == RACES:
+            summary[table]["matched_by_store"] = matched_by_store(data, jravan_ids)
+        outcome.lines.append(f"  {table}: {data.num_rows} rows kept of {records}")
     if ped is not None:
         _write_atomic(ped.path, lambda tmp: pq.write_table(ped.table, tmp))
         cov = pedigree.coverage(ped.table.to_pandas())
@@ -487,9 +544,9 @@ def _die(message: str) -> NoReturn:
 
 
 def build_command() -> None:
-    """Parse the archives under raw/jrdb into processed/jra/jrdb_{pre,post}_race.parquet, joined to
-    the jra store, and the UKC horse master into horse_pedigree.parquet; row counts and join rates
-    in reports/jrdb-build.json."""
+    """Parse the archives under raw/jrdb into processed/jra/jrdb_{pre,post}_race.parquet and
+    jrdb_{races,meetings}.parquet, joined to the jra store, and the UKC horse master into
+    horse_pedigree.parquet; row counts and join rates in reports/jrdb-build.json."""
     try:
         outcome = run()
     except (ValueError, LookupError, OSError, zipfile.BadZipFile) as exc:

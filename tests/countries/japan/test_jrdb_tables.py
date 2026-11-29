@@ -64,6 +64,28 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
   the row's race_date as a string. Both store keys are always present (an empty mapping when the
   store matched no row); a year with no row is absent; a row matched to an upcoming card counts
   under "jra". The counts over both stores sum to `table_rows`.
+- KKA, BAC and KAB (#910). KKA, the per-runner extension of KYI, is a fifth pre-race family:
+  `tables.TABLES["jrdb_pre_race"]` ends with "KKA" (after TYB), so its rows merge on (race_key,
+  horse_no) like the others and its columns are `kka_<column>`; KKA prints no jrdb_horse_id, so
+  a runner only KKA prints is matched by number. BAC (race-keyed: its first five fields are the
+  race key's parts) and KAB (meeting-keyed: its first four are, `parse`'s `meeting_key`) are read
+  from `raw/jrdb/BAC/` and `raw/jrdb/KAB/` the same way as the other families (a day file before
+  a year pack) and become two more tables under `paths.processed_dir("jra")`, both declared in
+  `schemas.TABLES` (so `core.store.tables.read_table("jra", ...)` reads them):
+  - `jrdb_races`: one row per BAC race the store holds (the jra store, its cards and, for the
+    races those lack, the jravan store, as for the runner tables; holdout days dropped), joined to
+    the store's races by race_key (`join.match_races`). Columns exactly `jurisdiction` ("jra"),
+    `race_id`, `race_date` (the store's), `race_key`, then every parsed BAC column as
+    `bac_<column>` (BAC's own printed date is `bac_race_date`). Sorted by race_id.
+  - `jrdb_meetings`: one row per KAB meeting day the store holds a race of (the meeting key's
+    venue number, year, kai and hex nichi against the store races' source race keys, the same
+    stores and holdout rule). Columns exactly `jurisdiction` ("jra"), `meeting_id`
+    (`jra:<race_date>:<venue>`, the store's meetings format), `race_date`, `venue` (the store
+    race's), `meeting_key` (as printed), then every parsed KAB column as `kab_<column>`. Sorted
+    by (race_date, venue).
+  A family not delivered still has its columns, all null (an empty table when it is BAC or KAB).
+  Both are written by `jrdb build` one row group per race day (D14, as the runner tables), and
+  the same deliveries rebuilt give the same bytes.
 
 The families' fields, offsets and lengths below are invented (only the family names and the
 race-key part names come from the ported code); every race, horse and id is invented. Expected rows
@@ -103,8 +125,10 @@ from horsetrack.countries.japan.jrdb import tables
 import test_jravan_day_groups as dg
 
 PRE, POST = "jrdb_pre_race", "jrdb_post_race"
-TABLE_FAMILIES = {PRE: ("KYI", "CYB", "JOA", "TYB"), POST: ("SED", "SKB")}
+RACES_T, MEETINGS_T = "jrdb_races", "jrdb_meetings"  # #910: BAC's and KAB's tables
+TABLE_FAMILIES = {PRE: ("KYI", "CYB", "JOA", "TYB", "KKA"), POST: ("SED", "SKB")}
 ALL_FAMILIES = (*TABLE_FAMILIES[PRE], *TABLE_FAMILIES[POST])
+RACE_FAMILIES = ("BAC", "KAB")  # one record per race, one per meeting day
 VENUE_NO = {"KYO": "08", "TOK": "05", "HSN": "09"}
 UNPREFIXED = ("race_key", "horse_no", "jrdb_horse_id")
 FETCHED = "tyb_fetched_utc"  # ticket #603: a pre-race column beside the parsed families' columns
@@ -121,17 +145,26 @@ LAYOUTS: dict[str, list[tuple[str, int, str]]] = {
     "SED": [("horse_no", 2, "num"), ("jrdb_horse_id", 8, "code"), ("finish", 2, "num")]
     + [("note", 8, "text"), ("run_date", 8, "date")],
     "SKB": [("horse_no", 2, "num"), ("jrdb_horse_id", 8, "code"), ("comment_code", 3, "code")],
+    # #910: KKA per runner (no id); BAC per race and KAB per meeting day, each with its own
+    # printed race_date (a column of the family, not the table's key)
+    "KKA": [("horse_no", 2, "num"), ("jra_wins", 3, "num"), ("sire_code", 4, "code")],
+    "BAC": [("race_date", 8, "date"), ("post_time", 4, "code"), ("distance_m", 4, "num")]
+    + [("race_name", 20, "text")],
+    "KAB": [("race_date", 8, "date"), ("weather_code", 1, "num"), ("turf_variant", 3, "num")]
+    + [("venue_name", 4, "text")],
 }
 DATE_COLUMNS = {PRE: "kyi_card_date", POST: "sed_run_date"}  # the date-kind fields, prefixed
 DATA_COLUMNS = {
     fam: [name for name, _, kind in layout if kind != "skip" and name not in UNPREFIXED]
     for fam, layout in LAYOUTS.items()
 }
+_MEETING_KEY = _KEY[:4]  # KAB: venue, year, kai, nichi; no race number
 
 
 def full_layout(family: str) -> list[tuple[str, int, int, str]]:
     out, pos = [], 1
-    for name, length, kind in [*_KEY, *LAYOUTS[family], ("eol", 2, "skip")]:
+    key = _MEETING_KEY if family == "KAB" else _KEY
+    for name, length, kind in [*key, *LAYOUTS[family], ("eol", 2, "skip")]:
         out.append((name, pos, length, kind))
         pos += length
     return out
@@ -225,6 +258,8 @@ def selection(family: str, race: Race) -> list[int]:
         return [h for h in every if (race, h) != (R2, 5)]
     if family == "SKB":
         return [1, 2]
+    if family == "KKA":  # #910: R2's 4 and O09's 3 have no KKA record
+        return [h for h in every if (race, h) not in ((R2, 4), (O09, 3))]
     return every  # SED
 
 
@@ -260,6 +295,12 @@ def value(family: str, column: str, race: Race, h: int, stale: bool = False) -> 
         return text, text
     if column == "comment_code":
         text = f"{(race.no * 7 + h) % 1000:03d}"
+        return text, text
+    if column == "jra_wins":  # KKA
+        v = race.no + 2 * h + race.day.year % 7
+        return f"{v:3d}", float(v)
+    if column == "sire_code":  # KKA: a code keeps its leading zeros
+        text = f"{(race.no * 13 + h + race.day.year % 100) % 10000:04d}"
         return text, text
     if column in ("card_date", "run_date"):  # a blank date is None
         if (column == "card_date" and h == 2) or (column == "run_date" and h % 4 == 0):
@@ -317,7 +358,7 @@ def delivery(family: str, day: date) -> str:
 def write_specs(data: Path) -> None:
     specs = data / "jrdb" / "specs"
     specs.mkdir(parents=True, exist_ok=True)
-    for family in ALL_FAMILIES:
+    for family in (*ALL_FAMILIES, *RACE_FAMILIES):
         rows = ["# synthetic: an invented layout for tests, not a JRDB spec"]
         rows.append("name,start,length,kind,added,label")
         rows += [
@@ -1636,3 +1677,297 @@ def test_the_rebuild_check_matches_the_copied_horse_pedigree(tmp_path: Path, mon
     assert diff.failed_checks() == [], (diff.missing_columns, diff.extra_columns, diff.dtype_diffs)
     lines, ok = script.compare_stores(copied, paths.processed_dir("jra"), {HORSE_PEDIGREE: key})
     assert ok, lines
+
+
+# ------------------------------------------------------------------------------------------------
+# Ticket #910: KKA joins jrdb_pre_race; BAC and KAB become jrdb_races and jrdb_meetings
+# ------------------------------------------------------------------------------------------------
+# The BAC and KAB layouts above are invented, like every other here. The expected tables are
+# worked out from the contract in the module docstring over the records the tests write.
+
+VENUE_NAME = {"KYO": "京都", "TOK": "東京", "HSN": "阪神"}
+RACE_KEYS = {"jurisdiction", "race_id", "race_date", "race_key"}
+MEETING_KEYS = {"jurisdiction", "meeting_id", "race_date", "venue", "meeting_key"}
+
+
+@dataclass(frozen=True)
+class Meeting:
+    venue: str
+    day: date
+    kai: int
+    nichi: int
+
+    @property
+    def key(self) -> str:
+        return f"{VENUE_NO[self.venue]}{self.day.year % 100:02d}{self.kai}{self.nichi:x}"
+
+    @property
+    def meeting_id(self) -> str:
+        return f"jra:{self.day.isoformat()}:{self.venue}"
+
+
+def meeting_of(race: Race) -> Meeting:
+    return Meeting(race.venue, race.day, race.kai, race.nichi)
+
+
+# A second meeting on DAY1 (in the jra store), and a meeting KAB prints that no store holds.
+B1 = Race("HSN", DAY1, 3, 4, 7, _ids(2022, 950, 3), True)
+NOWHERE = Meeting("TOK", DAY1, 4, 9)
+NEW_JRA = (*RACES, B1)  # R3 is printed by BAC but in no store
+BAC_RACES = (*NEW_JRA, *OLD)  # OLD: 1999, 2005, 2009, only in the jravan store
+
+
+def bac_value(column: str, race: Race) -> tuple[str, Any]:
+    if column == "race_date":
+        return f"{race.day:%Y%m%d}", race.day
+    if column == "post_time":  # a code: "0905" keeps its zero
+        text = f"{8 + race.no % 7:02d}{(race.no * 5) % 60:02d}"
+        return text, text
+    if column == "distance_m":
+        v = 1000 + 200 * (race.no % 6) + 10 * int(VENUE_NO[race.venue]) + race.day.year - 1990
+        return f"{v:4d}", float(v)
+    if column == "race_name":
+        text = f"特別{race.no}{race.venue}"
+        return text, text
+    raise AssertionError(column)
+
+
+def kab_value(column: str, meeting: Meeting) -> tuple[str, Any]:
+    if column == "race_date":
+        return f"{meeting.day:%Y%m%d}", meeting.day
+    if column == "weather_code":
+        v = (meeting.kai + meeting.nichi) % 6 + 1
+        return f"{v:1d}", float(v)
+    if column == "turf_variant":  # signed: ' -3' is -3
+        v = meeting.nichi - 6 + meeting.day.year % 3
+        return f"{v:3d}", float(v)
+    if column == "venue_name":
+        text = VENUE_NAME[meeting.venue]
+        return text, text
+    raise AssertionError(column)
+
+
+def keyed_record(family: str, key: str, value_of) -> bytes:
+    out = bytearray()
+    for name, start, length, kind in full_layout(family)[:-1]:
+        assert len(out) == start - 1
+        if kind == "skip":
+            raw = key[start - 1 : start - 1 + length].encode("ascii")
+        else:
+            raw = value_of(name)[0].encode("cp932")
+        assert len(raw) <= length, (family, name, raw)
+        out += raw.ljust(length, b" ")
+    return bytes(out)
+
+
+def bac_record(race: Race) -> bytes:
+    return keyed_record("BAC", race.jrdb_key, lambda c: bac_value(c, race))
+
+
+def kab_record(meeting: Meeting) -> bytes:
+    return keyed_record("KAB", meeting.key, lambda c: kab_value(c, meeting))
+
+
+def meetings_of(races: tuple[Race, ...]) -> tuple[Meeting, ...]:
+    return tuple(dict.fromkeys(meeting_of(r) for r in races))
+
+
+def write_race_files(
+    races: tuple[Race, ...] = BAC_RACES, extra: tuple[Meeting, ...] = (NOWHERE,)
+) -> None:
+    """BAC and KAB day files: each day's races, and each day's meetings (plus `extra`)."""
+    root = paths.raw_dir("jrdb")
+    meetings = (*meetings_of(races), *extra)
+    for day in days_of(races):
+        bac = b"".join(bac_record(r) + b"\r\n" for r in races if r.day == day)
+        kab = b"".join(kab_record(m) + b"\r\n" for m in meetings if m.day == day)
+        for family, data in (("BAC", bac), ("KAB", kab)):
+            name = delivery(family, day)
+            zip_of(root / family / f"{name}.zip", {f"{name}.txt": data})
+
+
+def new_world(base: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The jra store with NEW_JRA, the jravan store with OLD, BAC and KAB for BAC_RACES."""
+    data = world(base, monkeypatch)
+    write_store(NEW_JRA)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    write_race_files()
+    return data
+
+
+def found(race: Race, held: frozenset[date]) -> bool:
+    return (race.in_store or race in OLD) and race.day not in held
+
+
+def expected_races(
+    races: tuple[Race, ...] = BAC_RACES, held: frozenset[date] = frozenset()
+) -> list[dict[str, Any]]:
+    rows = []
+    for race in races:
+        if not found(race, held):
+            continue
+        row = {"jurisdiction": "jra", "race_id": race.race_id, "race_date": race.day}
+        row["race_key"] = race.jrdb_key
+        row |= {f"bac_{c}": bac_value(c, race)[1] for c in DATA_COLUMNS["BAC"]}
+        rows.append(row)
+    return sorted(rows, key=lambda r: r["race_id"])
+
+
+def expected_meetings(
+    races: tuple[Race, ...] = BAC_RACES,
+    extra: tuple[Meeting, ...] = (NOWHERE,),
+    held: frozenset[date] = frozenset(),
+) -> list[dict[str, Any]]:
+    """A meeting is kept when the store holds one of its races (`found`)."""
+    held_meetings = {meeting_of(r) for r in races if found(r, held)}
+    rows = []
+    for meeting in (*meetings_of(races), *extra):
+        if meeting not in held_meetings:
+            continue
+        row = {"jurisdiction": "jra", "meeting_id": meeting.meeting_id, "race_date": meeting.day}
+        row |= {"venue": meeting.venue, "meeting_key": meeting.key}
+        row |= {f"kab_{c}": kab_value(c, meeting)[1] for c in DATA_COLUMNS["KAB"]}
+        rows.append(row)
+    return sorted(rows, key=lambda r: (r["race_date"], r["venue"]))
+
+
+def assert_rows(table: str, want: list[dict[str, Any]], keys: set[str], family: str) -> None:
+    """The written table has exactly the keys and the family's prefixed columns, the rows in
+    order with their values, and the store reader reads it."""
+    frame = built(table)
+    prefixed = {f"{family.lower()}_{c}" for c in DATA_COLUMNS[family]}
+    assert set(frame.columns) == keys | prefixed, sorted(frame.columns)
+    got = [{c: _plain(v) for c, v in row.items()} for row in frame.to_dict("records")]
+    assert got == want, table
+    stored = store_tables.read_table("jra", table)
+    assert len(stored) == len(want), table
+    assert [_plain(d) for d in stored["race_date"]] == [w["race_date"] for w in want], table
+
+
+def test_kka_columns_join_jrdb_pre_race(tmp_path: Path, monkeypatch) -> None:
+    """KKA is a pre-race family: its records merge with KYI, CYB, JOA and TYB on (race_key,
+    horse_no) as `kka_<column>` columns (a code keeps its leading zeros; a runner KKA does not
+    print has them null), from 2005 on through the jravan store as well; jrdb_post_race has no
+    kka column. Delivered alone, KKA's runners are matched by number (KKA prints no id)."""
+    races = (*RACES, *OLD)
+    world(tmp_path, monkeypatch)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    build_ok()
+    assert_table(PRE, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+    assert_table(POST, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+    assert set(tables.table_schema(PRE).names) == table_columns(PRE)
+    assert not [c for c in built(POST).columns if c.startswith("kka_")]
+
+    pre = built(PRE).set_index(["race_id", "horse_no"])
+    kka = ["kka_jra_wins", "kka_sire_code"]
+    # by hand: R1 no. 1 (2026): wins 1 + 2 + 2026 % 7 = 6, sire code 13 + 1 + 26 = "0040"
+    assert [_plain(v) for v in pre.loc[(R1.race_id, 1), kka]] == [6.0, "0040"]
+    assert pre.loc[(R2.race_id, 4), kka].isna().all()  # KKA did not print it
+    assert pre.loc[(R2.race_id, 4), "kyi_idm"] == value("KYI", "idm", R2, 4)[1]
+    years = {
+        _plain(d).year for d, v in zip(pre["race_date"], pre["kka_jra_wins"], strict=True) if v == v
+    }
+    assert {2005, 2009, 2026} <= years, years
+    assert pre.loc[(O09.race_id, 3), kka].isna().all()
+
+    world(tmp_path / "kka-only", monkeypatch)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    write_day_files(["KKA"], days=days_of(races), races=races)
+    build_ok()
+    assert_table(PRE, {"KKA"}, races, jravan=frozenset(OLD))
+    alone = built(PRE)
+    assert len(alone) and set(alone["matched_by"]) == {"horse_no"}
+    for family in ("KYI", "CYB", "JOA", "TYB"):
+        for column in DATA_COLUMNS[family]:
+            assert alone[f"{family.lower()}_{column}"].isna().all(), (family, column)
+
+
+def test_bac_rows_join_races_by_race_key(tmp_path: Path, monkeypatch) -> None:
+    """BAC -> jrdb_races: one row per race the store holds, its race_id and race_date found by
+    the race key (the jra store's 2026 races; the jravan store's 1999, 2005 and 2009 races, nichi
+    11 printed 'b'), each with its own BAC values as `bac_<column>` (BAC's printed date as
+    bac_race_date, a date32); R3, printed but in no store, has no row. Without a BAC delivery the
+    table is written with its columns and no row."""
+    new_world(tmp_path, monkeypatch)
+    build_ok()
+    want = expected_races()
+    assert {w["race_date"].year for w in want} == {1999, 2005, 2009, 2026}  # guards the fixture
+    assert R3.race_id not in {w["race_id"] for w in want} and len(want) == len(BAC_RACES) - 1
+    assert_rows(RACES_T, want, RACE_KEYS, "BAC")
+    schema = pq.read_schema(paths.processed_dir("jra") / f"{RACES_T}.parquet")
+    assert schema.field("bac_race_date").type == pa.date32()
+    assert schema.field("race_date").type == pa.date32()
+    assert pa.types.is_floating(schema.field("bac_distance_m").type)
+    by_id = {r["race_id"]: r for r in built(RACES_T).to_dict("records")}
+    # by hand: R1, KYO 2026 race 1: 1000 + 200 + 80 + 36 = 1316, post "0905"
+    assert _plain(by_id[R1.race_id]["bac_distance_m"]) == 1316.0
+    assert by_id[R1.race_id]["bac_post_time"] == "0905"
+    assert by_id[O09.race_id]["race_key"] == "05094b09"
+
+    world(tmp_path / "no-bac", monkeypatch)
+    write_day_files(ALL_FAMILIES)
+    build_ok()
+    empty = built(RACES_T)
+    assert len(empty) == 0
+    assert set(empty.columns) == RACE_KEYS | {f"bac_{c}" for c in DATA_COLUMNS["BAC"]}
+
+
+def test_kab_rows_join_meetings_by_venue_and_race_day(tmp_path: Path, monkeypatch) -> None:
+    """KAB -> jrdb_meetings: one row per meeting day the store holds a race of, its venue and
+    race_date from the store and its meeting_id `jra:<date>:<venue>`: two meetings on DAY1 (KYO,
+    HSN), DAY2's TOK (nichi 10 printed 'a'), and the 1999-2009 meetings of jravan's races; the TOK
+    meeting KAB prints on DAY1, of which no store holds a race, has no row. Each row carries its
+    own KAB values as `kab_<column>` (a signed ' -3' as -3)."""
+    new_world(tmp_path, monkeypatch)
+    build_ok()
+    want = expected_meetings()
+    assert len(want) == 7 and {w["race_date"].year for w in want} == {1999, 2005, 2009, 2026}
+    assert [w["venue"] for w in want if w["race_date"] == DAY1] == ["HSN", "KYO"]
+    assert any(w["kab_turf_variant"] < 0 for w in want)  # guards the fixture
+    assert_rows(MEETINGS_T, want, MEETING_KEYS, "KAB")
+    by_id = {r["meeting_id"]: r for r in built(MEETINGS_T).to_dict("records")}
+    assert NOWHERE.meeting_id not in by_id
+    # by hand: TOK on 2026-11-29, 4th kai, 10th day: key "05264a", turf 10 - 6 + 1 = 5
+    tok = by_id["jra:2026-11-29:TOK"]
+    assert tok["meeting_key"] == "05264a" and _plain(tok["kab_turf_variant"]) == 5.0
+    assert tok["kab_venue_name"] == "東京"
+    # O99A, KYO 1999-04-25, 3rd kai, 2nd day: turf 2 - 6 + 1 = -3
+    assert _plain(by_id["jra:1999-04-25:KYO"]["kab_turf_variant"]) == -3.0
+
+
+def test_new_tables_are_written_a_row_group_per_race_day(tmp_path: Path, monkeypatch) -> None:
+    """D14: jrdb_races and jrdb_meetings are written one row group per race day (six days, two
+    or three rows on DAY1), each group's race_date statistics one day, the days ascending; the
+    same deliveries rebuilt give the same bytes and leave no tmp file. Under a holdout rule
+    holding DAY2, neither table has a row of DAY2 and the others are unchanged."""
+    new_world(tmp_path, monkeypatch)
+    build_ok()
+    wants = {RACES_T: expected_races(), MEETINGS_T: expected_meetings()}
+    first = {}
+    for table, want in wants.items():
+        per_day = Counter(w["race_date"] for w in want)
+        assert len(per_day) == 6 and per_day[DAY1] == (3 if table == RACES_T else 2), per_day
+        path = paths.processed_dir("jra") / f"{table}.parquet"
+        meta = pq.read_metadata(path)
+        days = dg.statistics_days(meta)
+        assert days == sorted(per_day), (table, days)
+        assert [meta.row_group(g).num_rows for g in range(meta.num_row_groups)] == [
+            per_day[d] for d in days
+        ], table
+        first[table] = path.read_bytes()
+
+    write_race_files()  # the same deliveries again, new mtimes
+    build_ok()
+    for table in wants:
+        assert (paths.processed_dir("jra") / f"{table}.parquet").read_bytes() == first[table]
+    stray = [p.name for p in paths.processed_dir("jra").iterdir() if p.name.endswith(".tmp")]
+    assert not stray, stray
+
+    held = frozenset({DAY2})
+    dg.stand_in(monkeypatch, held)
+    build_ok()
+    assert_rows(RACES_T, expected_races(held=held), RACE_KEYS, "BAC")
+    assert_rows(MEETINGS_T, expected_meetings(held=held), MEETING_KEYS, "KAB")
+    for table in wants:
+        assert DAY2 not in {_plain(d) for d in built(table)["race_date"]}, table

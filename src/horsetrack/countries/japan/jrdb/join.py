@@ -15,6 +15,9 @@ A race without one (an upcoming card race) is found through its own venue number
 when the races frame carries those columns. JRDB's synthetic keys for non-JRA runs (回 and
 日 as letters) match nothing.
 
+Meeting (#910): the JRDB meeting key 場2 年2 回1 日1 (KAB) is the first 10 digits of its races'
+source race keys, YYYY 場 回(2) 日(2); its race_date and venue are the first such store race's.
+
 A row that prints a JRDB id is matched when that id, converted, is the store runner's horse
 at the same race and horse number; when it names another horse it is a mismatch and is
 never rescued by its number. A row without an id (TYB, CYB) takes the store runner at
@@ -37,6 +40,7 @@ SECOND_SOURCE = "jravan"  # the jravan store, for the races the jra store lacks 
 CENTURY_PIVOT = 70  # two-digit years >= 70 are 19xx
 _HORSE_ID = re.compile(r"[0-9]{8}")
 _RACE_KEY = re.compile(r"[0-9]{4}[0-9][0-9a-f][0-9]{2}")
+_MEETING_KEY = re.compile(r"[0-9]{4}[0-9][0-9a-f]")
 _RACE_CARD_COLUMNS = ("venue", "race_date", "kai", "nichi", "race_no")
 
 
@@ -65,6 +69,15 @@ def source_race_key(race_key: Any) -> str | None:
         race_key[6:],
     )
     return f"{full_year(year)}{venue}{int(kai):02d}{int(nichi, 16):02d}{race_no}"
+
+
+def meeting_source_key(meeting_key: Any) -> str | None:
+    """A JRDB meeting key (場2 年2 回1 日1, hex) -> the first 10 digits of its races' source race
+    keys: '05264a' -> '2026050410' (Tokyo 2026, 4回, 10日); None for a malformed or non-JRA key
+    (#910)."""
+    if not isinstance(meeting_key, str) or not _MEETING_KEY.fullmatch(meeting_key):
+        return None
+    return source_race_key(f"{meeting_key}00")[:-2]  # type: ignore[index]
 
 
 @dataclass
@@ -186,6 +199,29 @@ def match_races(race_keys: pd.Series, races: pd.DataFrame) -> pd.DataFrame:
             "race_id": race_id.where(race_id.notna(), None),
             "race_date": _as_dates(found["race_date"]),
         }
+    )
+
+
+def match_meetings(meeting_keys: pd.Series, races: pd.DataFrame) -> pd.DataFrame:
+    """``race_date`` (a date) and ``venue`` of the store meeting each JRDB meeting key names: the
+    first store race whose source race key starts with ``meeting_source_key``; None where no
+    store race does (#910)."""
+    lookup = pd.DataFrame(
+        {
+            "_mkey": _mapped(race_source_keys(races), lambda k: k[:10] if k else None),
+            "race_date": races["race_date"],
+            "venue": races["venue"],
+        }
+    )
+    lookup = lookup.dropna().drop_duplicates("_mkey", keep="first")
+    wanted = pd.DataFrame(
+        {"_mkey": _mapped(meeting_keys.astype("object"), meeting_source_key).to_numpy()}
+    )
+    found = wanted.merge(lookup, on="_mkey", how="left", validate="many_to_one")
+    found.index = meeting_keys.index
+    venue = found["venue"].astype("object")
+    return pd.DataFrame(
+        {"race_date": _as_dates(found["race_date"]), "venue": venue.where(venue.notna(), None)}
     )
 
 
