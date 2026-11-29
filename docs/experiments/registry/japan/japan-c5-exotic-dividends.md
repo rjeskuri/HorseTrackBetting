@@ -2322,164 +2322,164 @@ built on a licensed source shows no values here.
 | E43 | trifecta:cal:hen:loglin | failed | - | - | - | - | - |
 | E43 | trifecta:cal:qc:loglin | failed | - | - | - | - | - |
 | E43 | trifecta:cal:dh:loglin | failed | - | - | - | - | - |
-| E44 | e44:dh:form | scored | withheld (licensed source) | | | | |
-| E44 | e44:harv:form | scored | withheld (licensed source) | | | | |
-| E44 | e44:hen:form | scored | withheld (licensed source) | | | | |
-| E44 | e44:qc:form | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | exacta:form:dh:none | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | exacta:form:harv:none | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | exacta:form:hen:none | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E43 | exacta:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | exacta:form:qc:none | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:dh:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:dh:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:harv:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:harv:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:hen:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:hen:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | place:form:qc:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | place:form:qc:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | quinella:form:dh:none | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | quinella:form:harv:none | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | quinella:form:hen:none | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E43 | quinella:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | quinella:form:qc:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:dh:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:harv:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:hen:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:exacta:form:qc:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:dh:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:harv:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:hen:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:place:form:qc:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:dh:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:harv:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:hen:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:quinella:form:qc:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:dh:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:harv:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:hen:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trifecta:form:qc:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:dh:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:harv:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:hen:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:trio:form:qc:none | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:dh:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:harv:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:hen:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E16 | sp:wide:form:qc:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E16 | sp:win:form:-:lin | scored | withheld (licensed source) | | | | |
-| E16 | sp:win:form:-:none | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trifecta:form:dh:none | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trifecta:form:harv:none | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trifecta:form:hen:none | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E43 | trifecta:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trifecta:form:qc:none | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:dh:lin | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trio:form:dh:none | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:harv:lin | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trio:form:harv:none | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:hen:lin | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trio:form:hen:none | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:qc:lin | scored | withheld (licensed source) | | | | |
-| E43 | trio:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | trio:form:qc:none | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:dh:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:harv:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:hen:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:lin:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:lin:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:loglin | failed | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:none:stat:bound | scored | withheld (licensed source) | | | | |
-| E43 | wide:form:qc:none:stat:drop | scored | withheld (licensed source) | | | | |
-| E43 | win:form:-:lin | scored | withheld (licensed source) | | | | |
-| E43 | win:form:-:loglin | failed | withheld (licensed source) | | | | |
-| E43 | win:form:-:none | scored | withheld (licensed source) | | | | |
+| E44 | e44:dh:form | withheld (licensed source) | | | | | |
+| E44 | e44:harv:form | withheld (licensed source) | | | | | |
+| E44 | e44:hen:form | withheld (licensed source) | | | | | |
+| E44 | e44:qc:form | withheld (licensed source) | | | | | |
+| E43 | exacta:form:dh:lin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:dh:none | withheld (licensed source) | | | | | |
+| E43 | exacta:form:harv:lin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:harv:none | withheld (licensed source) | | | | | |
+| E43 | exacta:form:hen:lin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:hen:none | withheld (licensed source) | | | | | |
+| E43 | exacta:form:qc:lin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | exacta:form:qc:none | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:dh:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:harv:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:hen:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | place:form:qc:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | quinella:form:dh:lin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:dh:none | withheld (licensed source) | | | | | |
+| E43 | quinella:form:harv:lin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:harv:none | withheld (licensed source) | | | | | |
+| E43 | quinella:form:hen:lin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:hen:none | withheld (licensed source) | | | | | |
+| E43 | quinella:form:qc:lin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | quinella:form:qc:none | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:dh:lin | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:dh:none | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:harv:lin | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:harv:none | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:hen:lin | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:hen:none | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:qc:lin | withheld (licensed source) | | | | | |
+| E16 | sp:exacta:form:qc:none | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:dh:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:harv:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:hen:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:place:form:qc:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:dh:lin | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:dh:none | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:harv:lin | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:harv:none | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:hen:lin | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:hen:none | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:qc:lin | withheld (licensed source) | | | | | |
+| E16 | sp:quinella:form:qc:none | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:dh:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:dh:none | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:harv:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:harv:none | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:hen:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:hen:none | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:qc:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trifecta:form:qc:none | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:dh:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:dh:none | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:harv:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:harv:none | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:hen:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:hen:none | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:qc:lin | withheld (licensed source) | | | | | |
+| E16 | sp:trio:form:qc:none | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:dh:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:harv:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:hen:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:lin:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:lin:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:none:stat:bound | withheld (licensed source) | | | | | |
+| E16 | sp:wide:form:qc:none:stat:drop | withheld (licensed source) | | | | | |
+| E16 | sp:win:form:-:lin | withheld (licensed source) | | | | | |
+| E16 | sp:win:form:-:none | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:dh:lin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:dh:none | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:harv:lin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:harv:none | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:hen:lin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:hen:none | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:qc:lin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | trifecta:form:qc:none | withheld (licensed source) | | | | | |
+| E43 | trio:form:dh:lin | withheld (licensed source) | | | | | |
+| E43 | trio:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | trio:form:dh:none | withheld (licensed source) | | | | | |
+| E43 | trio:form:harv:lin | withheld (licensed source) | | | | | |
+| E43 | trio:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | trio:form:harv:none | withheld (licensed source) | | | | | |
+| E43 | trio:form:hen:lin | withheld (licensed source) | | | | | |
+| E43 | trio:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | trio:form:hen:none | withheld (licensed source) | | | | | |
+| E43 | trio:form:qc:lin | withheld (licensed source) | | | | | |
+| E43 | trio:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | trio:form:qc:none | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:dh:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:harv:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:hen:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:lin:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:lin:stat:drop | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:loglin | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:none:stat:bound | withheld (licensed source) | | | | | |
+| E43 | wide:form:qc:none:stat:drop | withheld (licensed source) | | | | | |
+| E43 | win:form:-:lin | withheld (licensed source) | | | | | |
+| E43 | win:form:-:loglin | withheld (licensed source) | | | | | |
+| E43 | win:form:-:none | withheld (licensed source) | | | | | |

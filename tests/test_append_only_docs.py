@@ -576,3 +576,54 @@ def test_claude_md_states_the_append_only_rule():
     section = text[start : end if end != -1 else len(text)].lower()
     assert "append-only" in section
     assert "union" in section
+
+
+# ------------------------------------------------- #626: no status on a withheld row (D21)
+
+WITHHELD = "withheld (licensed source)"
+_BORDER = re.compile(r"(?<!\\)\|")  # a cell border; a pipe inside a variant is written `\|`
+
+
+def status_on_withheld_row(line: str) -> bool:
+    """True for a table row that shows a withheld run's status or values: the licensed label
+    anywhere but the third cell, or any text after it. The masked row is exactly
+    ``| E id | variant | withheld (licensed source) | | | | | |``."""
+    if WITHHELD not in line:
+        return False
+    cells = [c.strip() for c in _BORDER.split(line)]
+    if len(cells) != 10 or cells[0] or cells[-1]:
+        return True
+    return cells[3] != WITHHELD or any(cells[4:9]) or any(c == WITHHELD for c in cells[1:3])
+
+
+@pytest.mark.parametrize(
+    ("line", "flagged"),
+    [
+        ("| P503 | t2 | scored | withheld (licensed source) | | | | |", True),
+        ("| E1 | v | failed | withheld (licensed source) | | | | |", True),
+        ("| E43 | d\\|lambda2=1.0 | scored | withheld (licensed source) | | | | |", True),
+        ("| E43 | a\\|b\\|c | failed | withheld (licensed source) | | | | |", True),
+        ("| E1 | v | withheld (licensed source) | | | | | |", False),
+        ("| E43 | d\\|lambda2=1.0 | withheld (licensed source) | | | | | |", False),
+        ("| E43 | a\\|b\\|c | withheld (licensed source) | | | | | |", False),
+        ("| E1 | v | scored | fold1 | roi | 0.5 | [0.1, 0.9] | 100 |", False),
+        ("| E1 | v | failed | - | - | - | - | - |", False),
+        ("| --- | --- | --- | --- | --- | --- | --- | --- |", False),
+        ("Rows show withheld (licensed source) for a licensed run.", True),
+    ],
+)
+def test_the_withheld_row_detector_flags_a_status_and_passes_the_masked_form(line, flagged):
+    assert status_on_withheld_row(line) is flagged
+
+
+def test_no_committed_registry_summary_shows_a_status_on_a_withheld_row():
+    files = sorted((REPO_ROOT / "docs" / "experiments" / "registry").glob("*/*.md"))
+    families = [f for f in files if f.name != "README.md"]
+    assert families, "no committed family file found"
+    offending = [
+        f"{path.relative_to(REPO_ROOT)}:{n}: {line}"
+        for path in families
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if status_on_withheld_row(line)
+    ]
+    assert offending == [], f"{len(offending)} rows, first: {offending[:3]}"
