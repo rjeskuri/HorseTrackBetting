@@ -414,12 +414,46 @@ def nowcast_fit_command(
             "current.json at it.",
         ),
     ] = False,
+    folds: Annotated[
+        bool,
+        typer.Option(
+            "--folds",
+            help=f"Refit per walk-forward fold on the {SOURCE} history at the boards' real ages "
+            "(#794), under models/japan/v0/folds/; current.json is left alone.",
+        ),
+    ] = False,
+    variant: Annotated[
+        str | None,
+        typer.Option(
+            "--variant",
+            help="With --folds: reform (training from 2014-06-07) or full-era (every day file, "
+            "with the era term).",
+        ),
+    ] = None,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live",
+            help=f"Fit the live nowcast (#796): T-11 and T-6 from the {SOURCE} history, the ages "
+            "under T-6 from our logged development days, and point current.json at it.",
+        ),
+    ] = False,
 ) -> None:
     """Refit #116's drift nowcast on the JRA-VAN odds history and point the shadow at it."""
-    if not from_store:
+    if live and not (from_store or folds or variant is not None):
+        from horsetrack.countries.japan.models.v0 import nowcast_folds
+
+        nowcast_folds.run_live_command()
+        return
+    if folds and not from_store and not live:
+        from horsetrack.countries.japan.models.v0 import nowcast_folds
+
+        nowcast_folds.run_command(variant)
+        return
+    if not from_store or folds or live or variant is not None:
         typer.echo(
-            "only --from-store is supported here; the logged-days fit is "
-            "`python -m horsetrack.countries.japan.models.v0.nowcast --fit`",
+            "give --from-store, --live, or --folds --variant reform|full-era; the logged-days "
+            "fit is `python -m horsetrack.countries.japan.models.v0.nowcast --fit`",
             err=True,
         )
         raise typer.Exit(2)
