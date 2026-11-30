@@ -19,29 +19,44 @@ Boards (WIN odds of horses 1-8; SyntheticDay derives Place and Wide from them):
 is each rule's shrunk return per ¥100 at checkpoint T-k (distinct within a checkpoint).
 `expected(board, k)` is the reference: every ticket once, its best row first and the others
 under it by shrunk descending, the tickets by shrunk descending.
+
+Checkpoints (#818, owner decision 3a): the rows read are the history checkpoints' T-11 and T-6
+(`CHECKPOINTS`), whose leaderboard rows are #798's v2 families (`japan-713-predicted-final-v2-<x>`,
+the same rule ids as v1: `v2_family`). The final checkpoint (decision.yaml's primary_min, 2 here)
+reads the T-6 rows (`measured`). v1's rows (T-10, T-5, T-2, v1 families) stay on the leaderboard
+with returns above every v2 row (`v1_rows`), so a page that matched them would rank them first.
+`write_live_manifest` writes the live nowcast fit's manifest beside current.json as
+`nowcast_folds.fit_live` does (`manifest-nowcast-live-<fit_id>.json`, its `cell_sources` naming
+the logged cells "logged: <n> days").
 """
 
 from __future__ import annotations
 
+import json
 import math
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
+from horsetrack.core import paths
 from horsetrack.core.eval.leaderboard import LeaderboardRow
+from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board.snapshot import DecisionGrid
 from horsetrack.countries.japan.models.v0.nowcast import DriftCell, NowcastV0
 from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
 from horsetrack.countries.japan.research import predicted_final as pf
 
 # isort: split
-from shadow_fakes import FakeOrdering, FakeWin, Race, SyntheticDay
+from shadow_fakes import FakeOrdering, FakeWin, Race, SyntheticDay, capture_rows, log_path
 
 UTC = timezone.utc
 JST = timezone(timedelta(hours=9))
 DAY = date(2025, 11, 29)
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
-CHECKPOINTS = (10, 5, 2)
+CHECKPOINTS = (11, 6)  # the checkpoints whose rows are read (owner decision 3a)
+FINAL_MIN = 2  # the shipped decision.yaml's primary_min: the final checkpoint
+V1_CHECKPOINTS = (10, 5, 2)  # #713's in-sample checkpoints: their rows are never matched
 FIT_ID = "synthetic-nowcast-714"
 
 # --------------------------------------------------------------------------- the nowcast
@@ -125,7 +140,7 @@ TICKETS: dict[str, dict[str, list[tuple[str, str]]]] = {
 }
 
 SHRUNK: dict[int, dict[str, float]] = {
-    10: {
+    11: {
         TOP1: 131.0,
         BAND35: 95.0,
         WIDE12: 100.0,  # exactly 100: the strong colour
@@ -136,7 +151,7 @@ SHRUNK: dict[int, dict[str, float]] = {
         QUIN12: 60.0,  # raw 180: ranked by the shrunk value, not the raw one
         E15: 150.0,
     },
-    5: {
+    6: {
         TOP1: 88.0,
         BAND35: 99.5,
         WIDE12: 79.0,
@@ -145,17 +160,6 @@ SHRUNK: dict[int, dict[str, float]] = {
         TIERCE_MKT: 120.0,
         EXACTA12: 99.99,  # just under 100: the muted colour
         QUIN12: 99.0,
-        E15: 150.0,
-    },
-    2: {
-        TOP1: 99.0,
-        BAND35: 76.0,
-        WIDE12: 133.0,
-        TRIO_MKT: 91.0,
-        TRIO_BOX: 108.0,
-        TIERCE_MKT: 66.0,
-        EXACTA12: 140.0,
-        QUIN12: 100.5,
         E15: 150.0,
     },
 }
@@ -171,15 +175,34 @@ def _check_tables() -> None:
     for k, table in SHRUNK.items():
         assert len(set(table.values())) == len(table), k
         assert set(table) == set(TICKETS["A"]) == set(TICKETS["B"])
-    for rule in SHRUNK[10]:
+    for rule in SHRUNK[11]:
         assert rule in pf.RULES and pf.RULES[rule].unmeasured is None, rule
 
 
 # --------------------------------------------------------------------------- leaderboard rows
 
 
+def v2_family(v1_family: str) -> str:
+    """#798's re-run family of a v1 #713 family: `japan-713-predicted-final-v2-<x>`."""
+    assert v1_family.startswith(pf.FAMILY_PREFIX + "-"), v1_family
+    return pf.V2_FAMILY_PREFIX + v1_family[len(pf.FAMILY_PREFIX) :]
+
+
+def family_at(rule: str, k: int | None) -> str:
+    """The family of `rule`'s row at T-k: v2's at T-11 and T-6, v1's otherwise."""
+    known = pf.RULES.get(rule)
+    v1 = known.family_id if known else pf.FAMILY_N8
+    return v2_family(v1) if k in CHECKPOINTS else v1
+
+
+def measured(checkpoint: int) -> int:
+    """The checkpoint whose rows are read at `checkpoint`: itself at T-11 and T-6, T-6 at the
+    final checkpoint."""
+    return checkpoint if checkpoint in CHECKPOINTS else 6
+
+
 def option_id(rule: str, k: int, family: str | None = None) -> str:
-    family = family or pf.RULES[rule].family_id
+    family = family or family_at(rule, k)
     return f"{family}/{rule}@T-{k}"
 
 
@@ -187,7 +210,7 @@ def row(
     rule: str,
     shrunk: float | None,
     *,
-    k: int | None = 10,
+    k: int | None = 11,
     family: str | None = None,
     pool: str | None = None,
     selection: str | None = None,
@@ -198,7 +221,7 @@ def row(
     oid: str | None = None,
 ) -> LeaderboardRow:
     known = pf.RULES.get(rule)
-    family = family or (known.family_id if known else pf.FAMILY_N8)
+    family = family or family_at(rule, k)
     pool = pool or (known.pool if known else WIN)
     selection = selection or f"predicted_final@T-{k}"
     if raw is None and shrunk is not None:
@@ -293,7 +316,25 @@ def all_rows() -> list[LeaderboardRow]:
     out: list[LeaderboardRow] = []
     for k in CHECKPOINTS:
         out += scored_rows(k) + unmatched_rows(k) + leak_rows(k)
-    return out + [DECISION_ROW] + OTHER_SELECTIONS
+    return out + v1_rows() + [DECISION_ROW] + OTHER_SELECTIONS
+
+
+def v1_rows() -> list[LeaderboardRow]:
+    """#713's v1 rows at T-10, T-5 and T-2 (v1 families, in-sample): every rule of TICKETS with a
+    shrunk return above any v2 row's and over the thresholds, and v1's unmatched rows. None is
+    ever eligible, matched or listed (owner decision 3a)."""
+    out = []
+    for k in V1_CHECKPOINTS:
+        for i, rule in enumerate(SHRUNK[11]):
+            v1 = pf.RULES[rule].family_id
+            out.append(row(rule, 300.0 + 10 * i + k, k=k, family=v1, n=900, meetings=90))
+        out.append(row(UNKNOWN_RULE, 280.0 + k, k=k, family=pf.FAMILY_N8))
+        out.append(row(UNMEASURED_RULE, 270.0 + k, k=k, family=pf.RULES[UNMEASURED_RULE].family_id))
+    return out
+
+
+def v1_ids() -> set[str]:
+    return {r.option_id for r in v1_rows()}
 
 
 def eligible_ids(k: int) -> set[str]:
@@ -302,6 +343,18 @@ def eligible_ids(k: int) -> set[str]:
 
 def unmatched_ids(k: int) -> set[str]:
     return {r.option_id for r in unmatched_rows(k)} | {DECISION_OID}
+
+
+def check_unmatched(got: list[dict], checkpoint: int, where: str = "") -> None:
+    """The unmatched rows at `checkpoint`: those of the rows read there (T-6's at the final
+    checkpoint). Whether a decision_time row stays eligible at the final checkpoint is not pinned
+    (#818's outline names only the T-6 rows there)."""
+    ids = {u["option_id"] for u in got}
+    want = unmatched_ids(measured(checkpoint))
+    if checkpoint in CHECKPOINTS:
+        assert ids == want, (where, ids, want)
+    else:
+        assert ids - {DECISION_OID} == want - {DECISION_OID}, (where, ids, want)
 
 
 # --------------------------------------------------------------------------- the reference
@@ -399,40 +452,135 @@ def races() -> dict[tuple[str, int], Race]:
     }
 
 
-def write_day() -> SyntheticDay:
-    """The odds logs and post-time sidecars of the two-venue day under the data dir."""
+def write_day(logged_days: int = 5) -> SyntheticDay:
+    """The odds logs and post-time sidecars of the two-venue day under the data dir, and the live
+    nowcast's manifest (`write_live_manifest(logged_days)`). Every capture's page clock
+    (source_update_utc) is 10 s before its fetch."""
     known = races()
     day = SyntheticDay(DAY, list(known.values()))
     for venue, no, board, at in sorted(CAPTURES, key=lambda c: c[3]):
         race = known[(venue, no)]
         day.capture(Race(DAY, venue, no, race.post, BASES[board]), at.astimezone(UTC), 1.0)
+    write_live_manifest(logged_days)
     return day
 
 
-# (venue, now JST, race no or None, checkpoint, frozen, board)
+# (venue, now JST, race no or None, checkpoint, frozen, board). The board at T-k is the latest
+# capture whose page clock is at or before post - k among those fetched by now (#818).
 TIMELINE = [
-    ("TOK", jst(9, 54), 1, 10, False, "A"),
-    ("TOK", jst(9, 59), 1, 10, False, "A"),  # post - 6
-    ("TOK", jst(10, 0), 1, 5, False, "A"),  # post - 5 exactly: T-5
-    ("TOK", jst(10, 2), 1, 5, False, "B"),  # provisional: the newer board
-    ("TOK", jst(10, 3), 1, 2, True, "B"),  # post - 2 exactly: frozen
-    ("TOK", jst(10, 4), 1, 2, True, "B"),  # C captured at post - 1.5 does not count
+    ("TOK", jst(9, 54), 1, 11, False, "A"),  # post - 11 exactly: still T-11
+    ("TOK", jst(9, 58, 59), 1, 11, False, "A"),  # post - 6:01
+    ("TOK", jst(9, 59), 1, 6, False, "A"),  # post - 6 exactly: T-6
+    ("TOK", jst(10, 0), 1, 6, False, "A"),
+    ("TOK", jst(10, 2), 1, 6, False, "A"),  # B (page clock post - 3:40) is after post - 6
+    ("TOK", jst(10, 3), 1, 2, True, "B"),  # post - 2 exactly: the final checkpoint, frozen
+    ("TOK", jst(10, 4), 1, 2, True, "B"),  # C (page clock post - 1:40) does not count
     ("TOK", jst(10, 4, 59), 1, 2, True, "B"),
-    ("TOK", jst(10, 5), 2, 10, False, "A"),  # TOK 1's post: the tab moves on
-    ("KYO", jst(9, 54), 3, 10, False, "A"),
-    ("KYO", jst(10, 13), 3, 10, False, "B"),
-    ("KYO", jst(10, 16), 3, 5, False, "B"),
+    ("TOK", jst(10, 5), 2, 11, False, "A"),  # TOK 1's post: the tab moves on
+    ("KYO", jst(9, 54), 3, 11, False, "A"),
+    ("KYO", jst(10, 13), 3, 11, False, "A"),  # B (page clock post - 8:10) is after post - 11
+    ("KYO", jst(10, 16), 3, 6, False, "B"),
     ("KYO", jst(10, 19, 59), 3, 2, True, "B"),
-    ("KYO", jst(10, 20), 4, 10, False, "A"),  # KYO 3's post
+    ("KYO", jst(10, 20), 4, 11, False, "A"),  # KYO 3's post
 ]
 DELAYED_KYO3 = jst(10, 30)  # KYO 3 delayed by ten minutes
 DELAYED_TIMELINE = [
-    ("KYO", jst(10, 20), 3, 10, False, "B"),  # the old post: still KYO 3
-    ("KYO", jst(10, 27), 3, 5, False, "B"),
+    ("KYO", jst(10, 20), 3, 11, False, "B"),  # the old post: still KYO 3; B before post - 11
+    ("KYO", jst(10, 27), 3, 6, False, "B"),
     ("KYO", jst(10, 28), 3, 2, True, "B"),  # the delayed post - 2: frozen
-    ("KYO", jst(10, 30), 4, 10, False, "A"),  # the delayed post
-    ("TOK", jst(10, 20), 2, 10, False, "A"),  # the other venue is not moved
+    ("KYO", jst(10, 30), 4, 11, False, "A"),  # the delayed post
+    ("TOK", jst(10, 20), 2, 11, False, "A"),  # the other venue is not moved
 ]
+
+
+# --------------------------------------------------------------------------- the live manifest
+
+LIVE_FAMILY = "japan-v0-nowcast-live-v1"
+LOGGED_POOLS = (WIN, PLACE, "QUINELLA", WIDE, "BRACKET_QUINELLA")
+HISTORY_DAYS = 4321  # JRA-VAN history days: never the logged count
+
+
+def manifest_path(fit_id: str = FIT_ID) -> Path:
+    """Where `nowcast_folds.fit_live` writes the live fit's manifest: beside current.json."""
+    return paths.data_dir() / "models" / "japan" / "v0" / f"manifest-nowcast-live-{fit_id}.json"
+
+
+def write_live_manifest(logged_days: int, fit_id: str = FIT_ID) -> Path:
+    """The live fit's manifest as `fit_live` writes it: WIN and PLACE at 11 and 6 from the JRA-VAN
+    history, every logged pool at the logged ages (3, 2) and the pools the history lacks at 11 and
+    6 from `logged_days` logged meetings, one per day."""
+    days = [(DAY - timedelta(days=7 * (i + 1))).isoformat() for i in range(logged_days)]
+    meetings = [f"{d}:TOK" for d in sorted(days)]
+    logged = f"logged: {logged_days} day{'' if logged_days == 1 else 's'}"
+    sources = {}
+    for pool in LOGGED_POOLS:
+        for age in (11, 6):
+            history = pool in (WIN, PLACE)
+            sources[f"{pool}:{age}"] = f"jravan: {HISTORY_DAYS} days" if history else logged
+        for age in (3, 2):
+            sources[f"{pool}:{age}"] = logged
+    history_days = [(date(2010, 1, 2) + timedelta(days=i)).isoformat() for i in range(40)]
+    manifest = {
+        "fit_id": fit_id,
+        "family_id": LIVE_FAMILY,
+        "ticket": 796,
+        "fit_path": str(manifest_path(fit_id).with_name(f"nowcast-{fit_id}.json")),
+        "cell_sources": sources,
+        "days": sorted(history_days + days),
+        "logged_meetings": meetings,
+        "jravan_day_files": HISTORY_DAYS,
+        "holdout_days_skipped": {"jravan": 0, "logged": 0},
+        "grid": [11, 6, 3, 2],
+        "config": {"bands": list(BANDS), "prior_n": 50.0},
+        "lag": {"lag_s": 60, "post_close_min": 1},
+        "max_board_age_s_applied": False,
+    }
+    path = manifest_path(fit_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+# --------------------------------------------------------------------------- the page clock (#818)
+#
+# HAN 1 (post 11:00 JST): captures whose page clock (source_update_utc) lags their fetch by up to
+# 50 s, so the latest capture by page clock at or before post - k differs from the latest fetched
+# by post - k and from the board as of now. (board, fetched, page clock), in fetch order:
+PAGE_POST = jst(11, 0)
+PAGE_CAPTURES = [
+    ("A", jst(10, 47, 0), jst(10, 46, 50)),  # 1
+    ("B", jst(10, 49, 30), jst(10, 48, 45)),  # 2: page clock before post - 11, fetched after
+    ("A", jst(10, 52, 0), jst(10, 51, 50)),  # 3
+    ("B", jst(10, 54, 30), jst(10, 53, 40)),  # 4: page clock before post - 6, fetched after
+    ("A", jst(10, 55, 0), jst(10, 54, 20)),  # 5: page clock after post - 6
+    ("B", jst(10, 58, 40), jst(10, 57, 50)),  # 6: page clock before post - 2, fetched after
+    ("A", jst(10, 58, 50), jst(10, 58, 30)),  # 7: page clock after post - 2
+]
+# (now, checkpoint, frozen, board by page clock); the comments name what the latest capture
+# fetched by post - k and the board as of now would show instead
+PAGE_TIMELINE = [
+    (jst(10, 49, 15), 11, False, "A"),  # 2 not fetched yet: 1
+    (jst(10, 53, 0), 11, False, "B"),  # by fetch time: 1 (A); as of now: 3 (A)
+    (jst(10, 54, 10), 6, False, "A"),  # 4 not fetched yet: 3
+    (jst(10, 56, 0), 6, False, "B"),  # by fetch time: 3 (A); as of now: 5 (A)
+    (jst(10, 58, 30), 2, True, "A"),  # 6 not fetched yet: 5
+    (jst(10, 59, 0), 2, True, "B"),  # by fetch time: 5 (A); as of now: 7 (A)
+]
+PAGE_VENUE, PAGE_RACE = "HAN", 1
+
+
+def write_page_clock_day(logged_days: int = 5) -> None:
+    """HAN 1's odds log (PAGE_CAPTURES, in fetch order) and post-time sidecar under the data dir,
+    and the live fit's manifest."""
+    post = PAGE_POST.astimezone(UTC)
+    SyntheticDay(DAY, [Race(DAY, PAGE_VENUE, PAGE_RACE, post, BASES["A"])])
+    for board, fetched, clock in PAGE_CAPTURES:
+        race = Race(DAY, PAGE_VENUE, PAGE_RACE, post, BASES[board])
+        rows = capture_rows(race, fetched.astimezone(UTC), 1.0)
+        for r in rows:
+            r["source_update_utc"] = clock.astimezone(UTC).isoformat()
+        odds_log.append_capture(log_path(DAY, PAGE_VENUE), rows)
+    write_live_manifest(logged_days)
 
 
 _check_tables()

@@ -31,7 +31,9 @@
  * muted below, and the page states the rule beside them (BEST_RULE). renderBestBets draws the selected venue's best-bets tab: its
  * next race's best bets with their figures, the ticket's odds from /feed and its Model % from
  * /shadow-feed (shown, never selecting), the rule in plain English, the duplicate rows and the
- * rows no matcher reads. The race follows the URL hash as on the board page.
+ * rows no matcher reads, its checkpoint (`data-best-checkpoint`, T-11, T-6 or the final minute)
+ * and, at the final checkpoint, which rows it reads (`data-best-measured`: T-6's, with the logged
+ * cells, #818). The race follows the URL hash as on the board page.
  * Values are gross return per 1 yen at the final price: information only, nothing here is a bet.
  * On a WIN5 day (#135) a line above the board, the element with data-win5, shows the shadow feed's
  * `win5`: the whole WIN5 pool's gross return per 1 yen with the carryover (two decimals), the
@@ -335,10 +337,12 @@
 
   var BADGES = 3;  // the race's top three best bets carry a badge
   var BEST_SHOWN = 15;  // owner 2026-11-29: the best-bets page lists each venue's top 15
+  /* #818: no fixed checkpoint here; the tab names the payload's (data-best-checkpoint) */
   var BEST_RULE = "Badges 1–3 mark this race's top three best bets, the owner's selection rule " +
-    "(D19): the leaderboard's rows at the current checkpoint (T-10, T-5, T-2) read on the " +
-    "nowcast's predicted final board, with at least 100 bets and 20 meetings, ranked by shrunk " +
-    "return per ¥100. Provisional before T-2, frozen at T-2. Bright: a shrunk return of ¥100 or " +
+    "(D19): the leaderboard's rows measured at the current checkpoint (11 or 6 minutes before " +
+    "the post; at the final checkpoint the 6-minute rows) read on the nowcast's predicted final " +
+    "board, with at least 100 bets and 20 meetings, ranked by shrunk return per ¥100. " +
+    "Provisional until the final checkpoint, frozen from it. Bright: a shrunk return of ¥100 or " +
     "more; muted: below ¥100. Model p plays no part.";
   var BADGE_CLASS = { strong: "best-rank best-strong", muted: "best-rank best-muted" };
 
@@ -557,14 +561,21 @@
     var race = own(shadowRaces(shadowFeed), raceId);
     var postMs = board.instantMs(own(own(best, "race"), "post_utc"));
     var k = num(own(best, "checkpoint_min"));
-    var state = own(best, "frozen") === true ? "frozen at T-2"
-      : "provisional" + (k === null ? "" : " at T-" + k);
+    var state = (own(best, "frozen") === true ? "frozen" : "provisional") +
+      (k === null ? "" : " at T-" + k);
+    /* #818: the final checkpoint reads the T-6 rows on the board projected with logged cells */
+    var measured = own(best, "measured_at");
+    var cells = own(best, "cells");
+    var measuredNote = typeof measured === "string" && measured && k !== null &&
+      measured !== "T-" + k ? '<p class="legend" data-best-measured>Picks: the ' + esc(measured) +
+      " rows' rules, read on the board projected with the live nowcast's cells (" +
+      esc(typeof cells === "string" && cells ? cells : "cells unknown") + ").</p>" : "";
     var no = num(own(own(best, "race"), "race_no"));
     out += '<div data-best-race="' + esc(raceId) + '"><p class="meta mono">' +
       "<span>" + esc(no === null ? raceId : no + "R") + "</span>" +
       (postMs === null ? "" : "<span>Post " + esc(new Date(postMs + 9 * 3600 * 1000)
         .toISOString().slice(11, 16)) + " JST</span>") +
-      "<span>" + esc(state) + "</span></p>" +
+      "<span data-best-checkpoint>" + esc(state) + "</span></p>" + measuredNote +
       '<p class="legend" data-best-rule>' + esc(BEST_RULE) + "</p>";
     var bets = bestBetsOf(best);
     var note = own(best, "note");
