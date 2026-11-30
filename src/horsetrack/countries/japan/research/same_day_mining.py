@@ -802,8 +802,9 @@ def experiment_report(
         f"{int((real['status'] == 'failed').sum())} failed fits, {len(discovery.survivors)} "
         f"survivors; the placebo kept {discovery.placebo_survivors}. The race-level features "
         "(fav_wins_today, fav_win_rate_today, fav_ae_today) are constant within a race, so the "
-        "conditional logit cannot fit them alone; their failures or null coefficients are "
-        "expected and recorded.",
+        "conditional logit cannot identify them: the harness records them as failed fits. The "
+        "first discovery run (before that check) recorded degenerate scored fits for them, "
+        "superseded by the second run's failed records.",
         "",
     ]
     lines += [
