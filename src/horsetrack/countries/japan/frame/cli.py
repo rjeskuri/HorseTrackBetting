@@ -10,9 +10,10 @@
   committed `docs/specs/frame-dictionary.md`, the declarations alone.
 - `check [--year YYYY ...]` (#895): `frame.check.check_frame` to the private
   `reports/frame-check.md`; exit 1 on any failure.
-- `ck-backfill-check [--first-year YYYY] [--last-year YYYY] [--buckets N]` (#918): the overlap
-  check of the CK horse backfill (`frame.ck_backfill.run_overlap_check`) on the CK snapshots of
-  those years, to the private `reports/frame-ck-backfill.md`.
+- `ck-backfill-check [--first-year YYYY] [--last-year YYYY] [--buckets N]` (#918, #919): the
+  overlap checks of the CK horse, jockey and trainer backfills
+  (`frame.ck_backfill.run_overlap_check`) on the CK snapshots of those years, to the private
+  `reports/frame-ck-backfill.md`.
 """
 
 from __future__ import annotations
@@ -159,9 +160,10 @@ def ck_backfill_check_command(
         int, typer.Option("--buckets", help="Horse groups read one at a time (1-10).")
     ] = 10,
 ) -> None:
-    """#918: compare the CK horse snapshots of the years named with the backfill's derivations
-    (the next snapshot minus the results in between; the forward count of the runs) and write the
-    mismatches per condition and year to the private report."""
+    """#918, #919: compare the CK horse, jockey and trainer snapshots of the years named with the
+    backfill's derivations (the next snapshot minus the results in between; for a horse also the
+    forward count of the runs) and write the mismatches per condition and year to the private
+    report."""
     try:
         found, report = run_overlap_check(
             first_year=first_year, last_year=last_year, buckets=buckets
@@ -169,7 +171,8 @@ def ck_backfill_check_command(
     except _ERRORS as exc:
         typer.echo(f"ERROR {exc}", err=True)
         raise typer.Exit(2) from exc
-    typer.echo(f"{len(found)} mismatching cells; wrote {report}")
+    people = ", ".join(f"{s} {n}" for s, n in found.attrs.get("people", {}).items())
+    typer.echo(f"{len(found)} mismatching horse cells ({people}); wrote {report}")
 
 
 def _check_text(result: CheckResult, years: list[int] | None) -> str:
