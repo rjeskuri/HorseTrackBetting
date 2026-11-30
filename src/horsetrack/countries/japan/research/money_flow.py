@@ -417,6 +417,7 @@ def confirm(
 NOWCAST_VARIANT = "full-era"  # models.v0.nowcast_folds.FULL_ERA: D10 as amended (#804), as #798
 SOURCES = mining.SOURCES
 _LABEL_FRAME_COLUMNS = ("y_final_win_odds", "y_win_dividend", "y_finish_pos")
+FRAME_LABEL_COLUMNS = (*_LABEL_FRAME_COLUMNS, *(f"board_t{k}_win_odds" for k in CHECKPOINTS))
 
 
 def _out_dir() -> Path:
@@ -436,7 +437,6 @@ def real_frame(
     from horsetrack.countries.japan.frame.blocks.captures import load_captures
     from horsetrack.countries.japan.frame.load import load_frame
 
-    board_columns = [f"board_t{k}_win_odds" for k in CHECKPOINTS]
     parts = []
     for year in years:
         panel = load_captures([year], columns=list(PANEL_COLUMNS))
@@ -446,33 +446,8 @@ def real_frame(
         del panel
         names = list(FEATURE_COLUMNS) if keep is None else list(dict.fromkeys(keep))
         feats = feats.loc[:, [*KEYS, *names]].astype(dict.fromkeys(names, "float32"))
-        rows = load_frame([year], columns=[*_LABEL_FRAME_COLUMNS, *board_columns])
-        venue = rows["venue"].astype(str)
-        labels = pd.DataFrame(
-            {
-                "race_id": rows["race_id"].astype(str),
-                "horse_id": rows["horse_id"].astype(str),
-                "race_date": pd.to_datetime(rows["race_date"]).dt.date,
-                "meeting_id": rows["race_date"].astype(str) + ":" + venue,
-                "won": pd.to_numeric(rows["y_finish_pos"], errors="coerce").eq(1).to_numpy(bool),
-                "y_final_win_odds": pd.to_numeric(rows["y_final_win_odds"]).astype("float64"),
-                "y_win_dividend": pd.to_numeric(rows["y_win_dividend"]).astype("float64"),
-            }
-        )
-        boards = pd.concat(
-            [
-                pd.DataFrame(
-                    {
-                        "race_id": labels["race_id"],
-                        "horse_id": labels["horse_id"],
-                        "checkpoint": np.int64(k),
-                        "win_odds": pd.to_numeric(rows[f"board_t{k}_win_odds"]).astype("float64"),
-                    }
-                )
-                for k in CHECKPOINTS
-            ],
-            ignore_index=True,
-        )
+        rows = load_frame([year], columns=list(FRAME_LABEL_COLUMNS))
+        labels, boards = labels_and_boards(rows)
         del rows
         feats = feats.assign(race_id=feats["race_id"].astype(str))
         feats = feats.loc[feats["horse_id"].notna()].assign(
@@ -484,6 +459,38 @@ def real_frame(
     if not parts:
         raise ValueError("no year to build")
     return pd.concat(parts, ignore_index=True)
+
+
+def labels_and_boards(rows: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """`harness_frame`'s labels (row for row) and T-k Win boards from master-frame rows read with
+    FRAME_LABEL_COLUMNS (#828 reads them too)."""
+    venue = rows["venue"].astype(str)
+    labels = pd.DataFrame(
+        {
+            "race_id": rows["race_id"].astype(str),
+            "horse_id": rows["horse_id"].astype(str),
+            "race_date": pd.to_datetime(rows["race_date"]).dt.date,
+            "meeting_id": rows["race_date"].astype(str) + ":" + venue,
+            "won": pd.to_numeric(rows["y_finish_pos"], errors="coerce").eq(1).to_numpy(bool),
+            "y_final_win_odds": pd.to_numeric(rows["y_final_win_odds"]).astype("float64"),
+            "y_win_dividend": pd.to_numeric(rows["y_win_dividend"]).astype("float64"),
+        }
+    )
+    boards = pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "race_id": labels["race_id"],
+                    "horse_id": labels["horse_id"],
+                    "checkpoint": np.int64(k),
+                    "win_odds": pd.to_numeric(rows[f"board_t{k}_win_odds"]).astype("float64"),
+                }
+            )
+            for k in CHECKPOINTS
+        ],
+        ignore_index=True,
+    )
+    return labels, boards
 
 
 def _years(first: int, last: int) -> list[int]:

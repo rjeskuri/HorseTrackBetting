@@ -36,6 +36,7 @@ TABLE_NAMES = (
     "track_condition",  # #90: JRA rail, cushion and moisture as published
     "win_sales",  # #278: JRA per-race Win sales, one row per publication
     "jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds",  # #924: JRDB OZ, OW, OU
+    "weather",  # #831: JMA AMeDAS hourly observations (built by jma/weather.py, #925)
 )  # fmt: skip
 
 # kind -> the Arrow type the store writes it as (independent of the code under test)
@@ -297,3 +298,33 @@ def test_duckdb_views_read_the_parquet(tmp_path, monkeypatch):
     other.close()
 
     assert _views(tables.connect("hkjc")) == set()
+
+
+def test_weather_is_a_store_table():
+    # #831: the JMA weather table #925 builds at processed/jra/weather.parquet is a store table
+    # with the build's columns, in its order, sorted as written; the store build never writes it
+    from horsetrack.core.store.asof import load_availability
+    from horsetrack.countries.japan.jma import weather
+
+    spec = schemas.TABLES["weather"]
+    assert isinstance(spec, schemas.TableSpec) and spec.name == "weather"
+    assert spec.columns == {
+        "jurisdiction": schemas.STR, "station_id": schemas.STR, "obs_utc": schemas.UTC,
+        "temp_c": schemas.FLOAT, "precip_mm": schemas.FLOAT, "wind_ms": schemas.FLOAT,
+        "wind_dir_deg": schemas.FLOAT, "sunshine_h": schemas.FLOAT,
+        "available_utc": schemas.UTC, "ingested_utc": schemas.UTC,
+    }  # fmt: skip
+    assert list(spec.columns) == weather.SCHEMA.names  # the order the build writes
+    declared = pa.schema([(c, ARROW[k]) for c, k in spec.columns.items()])
+    assert declared.equals(weather.SCHEMA.remove_metadata())  # the build's file reads as is
+    assert spec.sort_by == ("station_id", "obs_utc")
+    assert "weather" not in schemas.FED_BY and "weather" not in schemas.SOURCE_TABLES
+
+    # the owner's rule (#89, 2026-11-25): a column rule on available_utc with no fallback
+    rule = load_availability("japan")["weather"]
+    assert rule.kind == "column"
+    assert rule.column == "available_utc"
+    assert rule.fallback is None
+    assert rule.anchor is None and rule.offset is None and rule.via is None
+    assert tuple(rule.label_columns) == () and tuple(rule.label_prefixes) == ()
+    assert not rule.gates and not rule.derived and rule.in_view is False
