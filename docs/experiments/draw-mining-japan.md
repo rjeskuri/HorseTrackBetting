@@ -41,12 +41,28 @@ value, interval, survivor, sign or count of bets from them.
 - **Frame** (`draw_mining.real_frame`): one row per runner x checkpoint (T-11, T-6) of the master frame's spine
   from 2003-10-04, a year at a time: the card, the capture panel, the labels and the board_t11 / board_t6 Win
   prices through `money_flow.labels_and_boards` and `money_flow.harness_frame` (ln_q_proj from the full-era fold
-  nowcasts). Each null feature is filled with its race's mean over the runners that have one (0 when none has), as
-  the layoff family.
+  nowcasts). Each null feature is filled with its race's mean over the runners that have one **at the same
+  checkpoint** (0 when none has), as the layoff family: the fill runs inside the checkpoint loop, so a T-11 value
+  never reads a T-6 row.
 - **Pre-registration.** The frame's construction (`draw_mining.frame_spec`) is frozen on
-  `japan-mining-draw-v1-frame` before any row is read; discovery freezes its own spec on
-  `japan-mining-draw-v1-discovery` and `-placebo-discovery`; `confirmation_spec` is frozen on
-  `japan-mining-draw-v1-confirmation` before the confirmation reads a row.
+  `japan-mining-draw-v2-frame` before any row is read; discovery freezes its own spec on
+  `japan-mining-draw-v2-discovery` and `-placebo-discovery`; `confirmation_spec` is frozen on
+  `japan-mining-draw-v2-confirmation` before the confirmation reads a row.
+
+## The first run, superseded (`japan-mining-draw-v1`)
+
+The first run concatenated the T-11 and T-6 features and then filled the nulls by race, so a T-11 null took a mean
+that included the T-6 rows, whose late moves and crosses come from captures stamped after T-11: a look-ahead in the
+T-11 features, found in review. The frame spec frozen on `japan-mining-draw-v1-frame` said "its race's mean over the
+runners with a value", i.e. within one checkpoint, so the code did not do what the spec said. That run is **kept on
+the record as a failed variant, not deleted**: its discovery, placebo-discovery and confirmation records stay in the
+registry and its summaries stay under `docs/experiments/registry/japan/japan-mining-draw-v1-*.md`, and
+`draw_mining.mark_superseded` appended one failed record (`run:superseded`) on `japan-mining-draw-v1-frame`. Its
+results are not to be read as the draw family's. A frozen spec cannot be re-frozen, so the fixed run is a new family,
+**`japan-mining-draw-v2`**, whose frame spec states the per-checkpoint fill (`draw_mining.RUN_FAMILY`; the module's
+`FAMILY` constant stays `japan-mining-draw-v1`, which the tests pin). The member `draw_v1` and its files reflect the v2
+run only; the v1 member files are archived under `$HORSETRACK_DATA_DIR/features/japan/members_superseded/`, outside
+the folder the ensemble reads.
 - **Discovery** (`mining.discover`, rows to 2019-12-31) and **confirmation** (`mining.confirm`, from 2020-Q1) as
   #810, #811 and #828: BH at q 0.10 with the within-race shuffle placebo (seed 830); per walk-forward quarter the
   survivors' fit predicting the test rows at ln_q_proj, Win ¥100 at p / q_proj >= k for k in 1.1, 1.25, 1.5 and 2,
@@ -64,29 +80,35 @@ whether a draw or weight effect shows only in the horses the late money has not 
 
 Every variant is a registry record; the values are in the private records and reports.
 
-- Discovery: 9 features x 2 checkpoints, real and placebo (`japan-mining-draw-v1-discovery`,
+- Discovery: 9 features x 2 checkpoints, real and placebo (`japan-mining-draw-v2-discovery`,
   `-placebo-discovery`), a failed fit included as a failed record.
-- Confirmation: real and placebo x T-11 and T-6 x 4 values of k (`japan-mining-draw-v1-confirmation`), a member that
+- Confirmation: real and placebo x T-11 and T-6 x 4 values of k (`japan-mining-draw-v2-confirmation`), a member that
   cannot predict being failed records at every k.
+- The superseded first run (`japan-mining-draw-v1-*`, the mixed-checkpoint fill) with the same variants, kept.
 
 ## Run
 
 - Step 0: `uv run horsetrack japan frame build --year <y> --block pedigree` for 2003 to 2026 (the `pedigree` block
   was not yet built under the data directory; about 25 seconds a year).
-- Commands, at git `d86b351` (2026-11-30), on the development days only (holdout days dropped from the history and
-  the frame, none read or opened), on the 16 GB Mac: `uv run horsetrack japan mining draw discover` (2003 to 2019,
-  about 25 minutes), `uv run horsetrack japan mining draw freeze` (1000 bootstrap replicates) and `uv run
-  horsetrack japan mining draw confirm --last-year 2026` (about 19 minutes).
-- Records, sources jravan, ticket 830: 18 in `japan-mining-draw-v1-discovery` and 18 in `-placebo-discovery`
-  (9 features x T-11, T-6), 16 in `-confirmation` (real and placebo x T-11, T-6 x 4 k), all scored;
-  `japan-mining-draw-v1-frame` holds the frozen frame spec and no record (it would hold one failed record per run
-  that fails outside the harness).
+- Commands of the first run (superseded), at git `d86b351` (2026-11-30): `discover`, `freeze`, `confirm
+  --last-year 2026` as below, on the mixed-checkpoint fill.
+- Commands of the fixed run (`japan-mining-draw-v2`), at git `79b6871` (2026-11-30), on the development days only
+  (holdout days dropped from the history and the frame, none read or opened), on the 16 GB Mac, one heavy job at a
+  time: the v1 member files first moved to `members_superseded/`, then `uv run horsetrack japan mining draw
+  discover` (2003 to 2019, about 25 minutes; it also appends the `run:superseded` record on the v1 frame family),
+  `uv run horsetrack japan mining draw freeze` (1000 bootstrap replicates) and `uv run horsetrack japan mining draw
+  confirm --last-year 2026`. All three exited 0.
+- Records, sources jravan, ticket 830, in each of v1 and v2: `-discovery` and `-placebo-discovery` (9 features x T-11,
+  T-6 each), `-confirmation` (real and placebo x T-11, T-6 x 4 k); a fit that failed is a failed record (the two
+  runs' failed records are in their summaries). `japan-mining-draw-v1-frame` holds the one `run:superseded` failed
+  record; `japan-mining-draw-v2-frame` holds the frozen frame spec.
 - Private outputs (through `write_report` with the source jravan, or under the data directory):
-  `$HORSETRACK_DATA_DIR/reports/mining/japan-mining-draw-v1-{discovery.json,discovery-<stamp>.md,
-  confirmation-<stamp>.md}`; the members `features/japan/members/draw_v1-t{11,6}.parquet` (the real run's
-  out-of-fold rows) and `draw_v1-placebo-t{11,6}.parquet`.
-- The committed summaries `docs/experiments/registry/japan/japan-mining-draw-v1-*.md` list the records with every
-  value withheld.
+  `$HORSETRACK_DATA_DIR/reports/mining/japan-mining-draw-v2-{discovery.json,discovery-<stamp>.md,
+  confirmation-<stamp>.md}`; the members `features/japan/members/draw_v1-t{11,6}.parquet` (the v2 run's
+  out-of-fold rows) and `draw_v1-placebo-t{11,6}.parquet`; the v1 run's members archived in
+  `features/japan/members_superseded/draw-v1-<stamp>/`.
+- The committed summaries `docs/experiments/registry/japan/japan-mining-draw-v{1,2}-*.md` list the records with
+  every value withheld.
 
 ## Alternatives rejected and why
 
@@ -122,10 +144,11 @@ Limits, stated so the member is not over-read:
 
 ## Leaderboard rows
 
-`leaderboard_backfill` reads `japan-mining-draw-v1-confirmation`: one Win row per run x checkpoint x k, kind
-`member` for the real run and `comparator` for the placebo, by option id only here (D21):
-`japan-mining-draw-v1-confirmation/<run>@T-<k>|k<k>` for run in real, placebo, k in 1.1, 1.25, 1.5, 2.0 and
-checkpoint 11, 6: 16 rows. The public `docs/leaderboard/japan.md` is not regenerated by this PR.
+`leaderboard_backfill` reads every `japan-mining-*-confirmation` family, so both draw families give rows: one Win row
+per run x checkpoint x k, kind `member` for the real run and `comparator` for the placebo, by option id only here
+(D21): `japan-mining-draw-v2-confirmation/<run>@T-<k>|k<k>` for run in real, placebo, k in 1.1, 1.25, 1.5, 2.0 and
+checkpoint 11, 6: 16 rows for the run the member reflects, and the same 16 under `japan-mining-draw-v1-confirmation`
+for the superseded first run (kept, D16; read the v2 rows). The public `docs/leaderboard/japan.md` is not regenerated by this PR.
 
 ## Follow-ups filed
 
