@@ -659,6 +659,12 @@ and `jrdb_exacta_odds`, joined on `race_id`. One block per family:
   (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
 - Every year is built; before JRDB's rows begin the flags are 0 throughout (the deliveries
   from 1999 match through the jravan store before the jra store's 2010 start, #909).
+- The #924 blocks (`jrdb_oz`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`) are
+  built for every frame year, 2003-2026, like the spine. Their sources begin with JRDB's
+  deliveries: OZ and OW from 2001, OU from 2002; a runner of a race day before its source's
+  first delivery, or of a day its source lacks (OU has none for the frame's first race days, to
+  2003-10-25), has `has_` 0. The three odds blocks stay pending, every avail null, until the
+  owner's availability rule for their tables (#988).
 - A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
 
 ## Loading and masking
