@@ -891,10 +891,13 @@ def test_load_captures_reads_only_the_named_columns_and_filters_by_before(data: 
         assert set(only_2025["race_id"]) <= {b.race_id for b in DAY_BOARDS}
 
 
-def test_mask_at_with_the_default_registry_ignores_the_long_captures_block() -> None:
+def test_mask_at_with_the_default_registry_ignores_the_long_captures_block(data: Path) -> None:
     """#894's `mask_at` with the default registry (no `blocks=`) on a runners frame: the long
     `captures` block shares `horse_id` with the spine, but its rows are not the frame's, so it is
-    never a present block there; the call returns and the spine's columns are left as they were."""
+    never a present block there; the call returns and the spine's columns are left as they were.
+    The registry is the default discovery, read against the synthetic, empty data dir of `data`
+    (a block whose columns come from a source file's schema declares only its keys and flags)."""
+    assert not data.exists() or not any(data.iterdir())
     assert frame_blocks.registry()["captures"].panel == "long"
     races, runners = store_of(DAY_BOARDS)
     rows = fs.expected_spine(races, runners, DAY.year)
