@@ -51,6 +51,10 @@ The coder's rulings (#918):
   on them has a null direction (and surface, unless its race names one).
 - In the overlap check a cell whose derived value or CK value is null is not compared: it is no
   mismatch, and the report gives its count as uncompared.
+- A jump run's going is its race's ダート馬場状態コード (race_extras' `ra_dirt_going_code`) where
+  that is set, else the races' `going` (a jump race's turf code): the overlap check on the export
+  showed CK's 障<going> follows the dirt code, and the turf code where the race has no dirt code.
+  `read_runs` sets it; `classify_conditions` reads `going` as given.
 - A subtracted count below zero is kept as computed, not clipped: the overlap check and the
   build's `negative_cells` count show it.
 """
@@ -89,6 +93,7 @@ SOURCE_COLUMN = "ck_horse_source"
 REPORT = "frame-ck-backfill.md"
 REPORT_SOURCES = ("jravan",)
 TRACK_TABLE, TRACK_COLUMN = "race_extras", "ra_track_code"
+JUMP_GOING_COLUMN = "ra_dirt_going_code"  # ダート馬場状態コード: CK's going of a jump run
 # the venue part of a <venue>_<surface> slug, by the runs' JRA venue code (config/jra.yaml)
 VENUES = {
     "SAP": "sapporo", "HAK": "hakodate", "FKS": "fukushima", "NII": "niigata", "TOK": "tokyo",
@@ -610,45 +615,59 @@ def read_anchors(horses: Iterable[str]) -> pd.DataFrame:
 
 def read_runs(horses: Iterable[str] | None) -> pd.DataFrame:
     """The built runs of `horses` (every built year), RUN_COLUMNS with race_extras' track code
-    (null where the file or the race's row is missing)."""
+    (null where the file or the race's row is missing), and a jump run's `going` its race's
+    ダート馬場状態コード (JUMP_GOING_COLUMN) where set, the going CK's 障<going> follows."""
     folder = frame_dir() / block_file(runs_block.BLOCKS[0], 0).parent
     for path in sorted(folder.glob("[0-9][0-9][0-9][0-9].parquet")) if folder.is_dir() else ():
         add_input(path)
     runs = runs_block.load_runs(columns=list(RUN_COLUMNS), horse_ids=horses)
-    runs[TRACK_COLUMN] = _track_codes(runs)
+    codes = _race_extras(runs)
+    runs[TRACK_COLUMN] = codes[TRACK_COLUMN]
+    pairs = zip(_text(runs["surface"]), _text(runs[TRACK_COLUMN]), strict=True)
+    jump = np.array([(s or SURFACES.get(t or "")) == "jump" for s, t in pairs], dtype=bool)
+    dirt = _text(codes[JUMP_GOING_COLUMN])
+    use = jump & ~pd.isna(dirt)
+    if use.any():
+        going = runs["going"].astype(object)
+        going.loc[use] = [GOINGS.get(c) for c in dirt[use]]
+        runs["going"] = going
+    count("jump_runs_on_turf_going", int((jump & ~use).sum()))
     return runs
 
 
-def _track_codes(runs: pd.DataFrame) -> pd.Series:
-    """Each run's race_extras トラックコード, null where it has none."""
-    empty = pd.Series([None] * len(runs), index=runs.index, dtype=object)
+def _race_extras(runs: pd.DataFrame) -> pd.DataFrame:
+    """Each run's race_extras トラックコード and ダート馬場状態コード, null where it has none."""
+    columns = [TRACK_COLUMN, JUMP_GOING_COLUMN]
+    out = pd.DataFrame({c: pd.Series([None] * len(runs), dtype=object) for c in columns})
+    out.index = runs.index
     path = paths.processed_dir("jravan") / f"{TRACK_TABLE}.parquet"
     jra = _text(runs["jurisdiction"]) == "jra"
     if not jra.any() or not path.is_file():
         count("runs_without_track_file", int(jra.sum()))
-        return empty
+        return out
     ids = _text(runs["race_id"])[jra]
     by_year: dict[int, set[str]] = {}
     for race_id in ids:
         by_year.setdefault(int(race_id.split(":")[1][:4]), set()).add(race_id)
     first = date(runs_block.RUNS_FIRST_YEAR, 1, 1)
-    codes: dict[str, str | None] = {}
+    codes: dict[str, tuple] = {}
     for year, races in sorted(by_year.items()):
         wanted = pa.array(sorted(races), pa.string())
         table = read_year(
             TRACK_TABLE,
-            columns=["race_id", TRACK_COLUMN],
+            columns=["race_id", *columns],
             year=year,
             source="jravan",
             start=first,
             where=ds.field("race_id").isin(wanted),
         )
-        codes.update(
-            zip(table["race_id"].to_pylist(), table[TRACK_COLUMN].to_pylist(), strict=True)
-        )
-    out = empty.copy()
-    out.loc[jra] = [codes.get(r) for r in ids]
-    count("runs_without_track_code", int(jra.sum()) - sum(codes.get(r) is not None for r in ids))
+        rows = zip(*(table[c].to_pylist() for c in ["race_id", *columns]), strict=True)
+        codes.update((race_id, tuple(rest)) for race_id, *rest in rows)
+    blank = (None,) * len(columns)
+    found = [codes.get(r, blank) for r in ids]
+    for k, column in enumerate(columns):
+        out.loc[jra, column] = [f[k] for f in found]
+    count("runs_without_track_code", sum(f[0] is None for f in found))
     return out
 
 

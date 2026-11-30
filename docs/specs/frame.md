@@ -89,12 +89,15 @@ runs or null track codes, never an error.
   overseas); every other condition JRA runs only; a jump run counts in 障害, 障<going> and
   <venue>障; a flat run in <surface><direction> (トラックコード 10 and 29 straight, 11-16, 23, 25
   left, 17-22, 24, 26 right), <surface><going> (going codes 1-4), the distance band and
-  <venue><surface>. A run it cannot classify still counts; the conditions it might be in are null,
+  <venue><surface>. A jump run's going is its race's ダート馬場状態コード where set, else the turf
+  code (the races' `going`): the overlap check showed CK's 障<going> follows it. A run it cannot
+  classify still counts; the conditions it might be in are null,
   and so is every total that needs one. Finish 1-5 are first to fifth, 6 on unplaced, a run with
   no place that started (競走中止, 失格) unplaced; a scratched run or one of an abandoned race counts
   nowhere.
 - The build record counts `window_runners`, `window_subtracted`, `window_own_runs`,
-  `window_without_source`, `negative_cells` (a subtracted count below zero, kept as computed) and
+  `window_without_source`, `negative_cells` (a subtracted count below zero, kept as computed),
+  `jump_runs_on_turf_going` and
   the runs without a track code.
 - The overlap check, `horsetrack japan frame ck-backfill-check [--first-year] [--last-year]
   [--buckets]` (`run_overlap_check`, a bucket of horses at a time): for every CK horse snapshot of
