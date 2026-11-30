@@ -17,7 +17,7 @@ spine days, and its reader `load_captures` (docs/specs/frame.md, "The capture pa
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -82,13 +82,39 @@ def day_file(day: date) -> Path:
 
 def build_captures(year: int, spine: pd.DataFrame) -> pd.DataFrame:
     """The panel rows of the kept captures of `spine`'s development days of `year`."""
+    lag = board_lag()  # BoardLagUnknown stops the build before any day is read
+    runners = spine_runners(spine)
+    parts = [_panel_rows(frame, lag, runners) for frame in read_days(year, spine, runners)]
+    rows = [p for p in parts if not p.empty]
+    if not rows:
+        return _typed(pd.DataFrame({name: [] for name in _DTYPES}))
+    panel = pd.concat(rows, ignore_index=True).sort_values(list(KEY), ignore_index=True)
+    count("no_spine_runner", int(panel["horse_id"].isna().sum()))
+    return panel
+
+
+def board_lag() -> BoardLag:
+    """The lag file's `BoardLag` (BoardLagUnknown without it), made an input of the build."""
     lag_path = paths.reports_dir() / LAG_FILE
-    lag = load_board_lag(lag_path)  # BoardLagUnknown stops the build before any day is read
+    lag = load_board_lag(lag_path)
     add_input(lag_path)
+    return lag
+
+
+def spine_runners(spine: pd.DataFrame) -> pd.DataFrame:
+    """The spine's `race_id, horse_no, horse_id` where horse_no is known, horse_no as int64."""
     runners = spine.loc[spine["horse_no"].notna(), ["race_id", "horse_no", "horse_id"]]
-    runners = runners.astype({"horse_no": "int64"})
+    return runners.astype({"horse_no": "int64"})
+
+
+def read_days(
+    year: int, spine: pd.DataFrame, runners: pd.DataFrame, *, filters: list | None = None
+) -> Iterator[pd.DataFrame]:
+    """Each of `year`'s spine days' history rows (`_DAY_COLUMNS`, read with `filters`) of the
+    races of `runners`, one day at a time. A holdout day's file is never opened (counted
+    `holdout_day`), a missing one is counted (`missing_day_file`), each file read is an input."""
+    races = set(runners["race_id"])
     days = sorted({d for d in pd.to_datetime(spine["race_date"]).dt.date if d.year == year})
-    parts = []
     for day in days:
         if is_holdout_day(COUNTRY, day):
             count("holdout_day", 1)
@@ -98,15 +124,8 @@ def build_captures(year: int, spine: pd.DataFrame) -> pd.DataFrame:
             count("missing_day_file", 1)
             continue
         add_input(path)
-        frame = pq.read_table(path, columns=_DAY_COLUMNS).to_pandas()
-        frame = frame.loc[frame["race_id"].isin(set(runners["race_id"]))]
-        parts.append(_panel_rows(frame, lag, runners))
-    rows = [p for p in parts if not p.empty]
-    if not rows:
-        return _typed(pd.DataFrame({name: [] for name in _DTYPES}))
-    panel = pd.concat(rows, ignore_index=True).sort_values(list(KEY), ignore_index=True)
-    count("no_spine_runner", int(panel["horse_id"].isna().sum()))
-    return panel
+        frame = pq.read_table(path, columns=_DAY_COLUMNS, filters=filters).to_pandas()
+        yield frame.loc[frame["race_id"].isin(races)]
 
 
 def _panel_rows(day: pd.DataFrame, lag: BoardLag, runners: pd.DataFrame) -> pd.DataFrame:
