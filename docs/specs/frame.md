@@ -503,7 +503,9 @@ and the checkpoint blocks (#900).
   - `stamp_utc`, `avail_utc` (stamp + lag_s), both timestamp[us, UTC], and `min_to_post`
     ((post - stamp) in minutes, float64);
   - `win_odds`, `place_lo`, `place_hi` (float32, null where unpriced or scratched) and
-    `scratched` (true where the WIN or PLACE row's status_raw is `SCR`, else false);
+    `scratched` (true where the WIN or PLACE row's status_raw, stripped of padding, is `SCR`,
+    `****` or `----`, `checkpoints.SCRATCH_TEXTS`, else false; `0000`, no votes, is no scratch;
+    #1020);
   - `win_pool_yen`, `place_pool_yen`, `bracket_pool_yen`, `quinella_pool_yen`: the capture's
     `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA and QUINELLA, null where it has none.
 - `load_captures(years=None, *, columns=None, before=None)` reads `long/captures/<YYYY>.parquet`:

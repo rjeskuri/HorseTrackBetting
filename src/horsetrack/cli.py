@@ -70,7 +70,10 @@ from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
+from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
+from horsetrack.countries.japan.research.draw_mining import draw_app
 from horsetrack.countries.japan.research.ensemble import ensemble_app
+from horsetrack.countries.japan.research.ensemble_gbm import ensemble_gbm_app
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
@@ -85,7 +88,9 @@ from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
+from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
+from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
 from horsetrack.countries.japan.research.win5_backfill import win5_history_command
 from horsetrack.countries.japan.research.win5_study import win5_study_app
 from horsetrack.countries.japan.shadow.day import shadow_day_command
@@ -139,10 +144,12 @@ japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
 japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(market_form_app, name="market-form")
+japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(board_lag_app, name="board-lag")
+japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
@@ -150,8 +157,11 @@ japan.add_typer(weather_app, name="weather")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
+mining.add_typer(same_day_app, name="same-day")
 mining.add_typer(layoff_app, name="layoff")
 mining.add_typer(absorption_app, name="absorption")
+mining.add_typer(cross_pool_app, name="cross-pool")
+mining.add_typer(draw_app, name="draw")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
