@@ -122,6 +122,7 @@ class MiningSpec:
     fdr_q: float = 0.10
     k_grid: tuple[float, ...] = (1.1, 1.25, 1.5, 2.0)
     seed: int
+    member: str | None = None  # the confirmation members' stem; None: `<family_id>-<run>`
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,7 @@ def _spec_dict(spec: MiningSpec, stage: str) -> dict:
         "seed": int(spec.seed),
         "method": METHOD,
         **({"placebo": PLACEBO} if stage == "placebo-discovery" else {}),
+        **({"member": spec.member} if spec.member is not None else {}),
     }
 
 
@@ -604,7 +606,10 @@ def _log_softmax(u: np.ndarray, race: np.ndarray) -> np.ndarray:
 
 
 def _member_name(spec: MiningSpec, run: str, checkpoint: int) -> str:
-    return f"{spec.family_id}-{run}-t{int(checkpoint)}"
+    """`<family_id>-<run>-t<k>`; with `spec.member`, `<member>-t<k>` and `<member>-placebo-t<k>`."""
+    if spec.member is None:
+        return f"{spec.family_id}-{run}-t{int(checkpoint)}"
+    return f"{spec.member}{'' if run == 'real' else f'-{run}'}-t{int(checkpoint)}"
 
 
 def _fit_fold(x, race, won, ln_q, era, train) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
