@@ -79,6 +79,7 @@ from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_ap
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
+from horsetrack.countries.japan.research.jrdb_mining import jrdb_app as jrdb_mining_app
 from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.layoff_mining import layoff_app
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
@@ -164,6 +165,7 @@ mining.add_typer(absorption_app, name="absorption")
 mining.add_typer(cross_pool_app, name="cross-pool")
 mining.add_typer(draw_app, name="draw")
 mining.add_typer(debut_app, name="debut")
+mining.add_typer(jrdb_mining_app, name="jrdb")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)

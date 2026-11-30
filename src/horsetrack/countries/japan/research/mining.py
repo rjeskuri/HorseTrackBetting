@@ -292,7 +292,14 @@ def _commit() -> str:
         return "unknown"
 
 
-def _records(table: pd.DataFrame, spec: MiningSpec, family: str, spec_hash: str, sha: str):
+def _records(
+    table: pd.DataFrame,
+    spec: MiningSpec,
+    family: str,
+    spec_hash: str,
+    sha: str,
+    sources: tuple[str, ...] = SOURCES,
+):
     placebo = family.endswith("-placebo-discovery")
     for row in table.itertuples(index=False):
         params = {
@@ -321,7 +328,7 @@ def _records(table: pd.DataFrame, spec: MiningSpec, family: str, spec_hash: str,
             ticket=spec.ticket,
             git_sha=sha,
             data_builds={},
-            sources=SOURCES,
+            sources=sources,
             fold_scheme=f"discovery:to-{spec.discovery_end.isoformat()}",
             components={"harness": "research/mining.py"},
             params=params,
@@ -413,10 +420,17 @@ def _report(spec: MiningSpec, real: pd.DataFrame, placebo: pd.DataFrame, ids: li
 
 
 def discover(
-    frame: pd.DataFrame, spec: MiningSpec, *, registry: Registry, out_dir: Path | str
+    frame: pd.DataFrame,
+    spec: MiningSpec,
+    *,
+    registry: Registry,
+    out_dir: Path | str,
+    sources: Sequence[str] = SOURCES,
 ) -> Discovery:
-    """The discovery stage of `spec` on `frame` (see the module docstring)."""
+    """The discovery stage of `spec` on `frame` (see the module docstring); `sources` names the
+    frame's sources on every record and the report (a family reading JRDB adds it, #823)."""
     out_dir = Path(out_dir)
+    sources = tuple(sources)
     _refuse(frame, spec, out_dir)
     families = {stage: f"{spec.family_id}-{stage}" for stage in ("discovery", "placebo-discovery")}
     hashes = {}
@@ -431,12 +445,12 @@ def discover(
     sha = _commit()
     ids = []
     for stage, table in (("discovery", real), ("placebo-discovery", placebo)):
-        records = list(_records(table, spec, families[stage], hashes[stage], sha))
+        records = list(_records(table, spec, families[stage], hashes[stage], sha, sources))
         ids += _append_all(registry, records)
 
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     path = out_dir / f"{spec.family_id}-discovery-{stamp}.md"
-    write_report(path, _report(spec, real, placebo, ids), sources=SOURCES)
+    write_report(path, _report(spec, real, placebo, ids), sources=sources)
 
     kept = real[real["bh_survivor"]]
     survivors = [
@@ -822,6 +836,7 @@ def _confirmation_records(
     spec_hash: str,
     sha: str,
     level: float,
+    sources: tuple[str, ...] = SOURCES,
 ):
     for row in table.itertuples(index=False):
         cp = int(row.checkpoint)
@@ -873,7 +888,7 @@ def _confirmation_records(
             ticket=spec.ticket,
             git_sha=sha,
             data_builds={},
-            sources=SOURCES,
+            sources=sources,
             fold_scheme=f"walk_forward:after-{spec.discovery_end.isoformat()}",
             components={"harness": "research/mining.py", "stage": CONFIRMATION},
             params=params,
@@ -926,9 +941,12 @@ def confirm(
     registry: Registry,
     out_dir: Path | str,
     n_boot: int = 1000,
+    sources: Sequence[str] = SOURCES,
 ) -> Confirmation:
-    """The confirmation stage of `spec` and `discovery` on `frame` (see the module docstring)."""
+    """The confirmation stage of `spec` and `discovery` on `frame` (see the module docstring);
+    `sources` as `discover`'s."""
     out_dir = Path(out_dir)
+    sources = tuple(sources)
     _refuse_confirmation(frame, spec, discovery, out_dir)
     family = f"{spec.family_id}-{CONFIRMATION}"
     body = confirmation_spec(spec, discovery, n_boot=n_boot)
@@ -974,7 +992,14 @@ def confirm(
 
     records = list(
         _confirmation_records(
-            table, spec, discovery, family=family, spec_hash=spec_hash, sha=_commit(), level=level
+            table,
+            spec,
+            discovery,
+            family=family,
+            spec_hash=spec_hash,
+            sha=_commit(),
+            level=level,
+            sources=sources,
         )
     )
     ids = _append_all(registry, records)
@@ -982,6 +1007,6 @@ def confirm(
     report = write_report(
         out_dir / f"{spec.family_id}-{CONFIRMATION}-{stamp}.md",
         _confirmation_report(spec, discovery, table, folds, ids),
-        sources=SOURCES,
+        sources=sources,
     )
     return Confirmation(table=table, members=members, report=report)
