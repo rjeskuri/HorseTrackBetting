@@ -70,6 +70,7 @@ from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
+from horsetrack.countries.japan.research.debut_mining import debut_app
 from horsetrack.countries.japan.research.draw_mining import draw_app
 from horsetrack.countries.japan.research.ensemble import ensemble_app
 from horsetrack.countries.japan.research.ensemble_gbm import ensemble_gbm_app
@@ -158,6 +159,7 @@ mining.add_typer(same_day_app, name="same-day")
 mining.add_typer(layoff_app, name="layoff")
 mining.add_typer(cross_pool_app, name="cross-pool")
 mining.add_typer(draw_app, name="draw")
+mining.add_typer(debut_app, name="debut")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
