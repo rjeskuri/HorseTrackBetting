@@ -32,18 +32,18 @@ command run by hand. The same inputs give the same bytes.
 |---|---|---|---|---|
 | `check` | `check.py` | nothing | the workbook against the export | n/a |
 | `races` | `races.py` | `races`, `meetings` | store tables | those of `races`, `meetings` |
-| `race-extras` | `race_extras.py` | `race_extras` | jravan-only | none yet: the frame's `race_extra` and `race_extra_going` blocks are `pending` (#911) |
+| `race-extras` | `race_extras.py` | `race_extras` | jravan-only | `offset` on `race_date`, 00:00 JST (#916); `ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code` and `weather` gated to `post_utc - 60 min` of their race (read from `races` by `race_id`); the result items `label_columns`. The frame's `race_extra` and `race_extra_going` blocks are `avail` (#911) |
 | `runners` | `runners.py` | `runners`; fills `races.finish_time_s` | store table | that of `runners` |
-| `runner-extras` | `runner_extras.py` | `runner_extras` | jravan-only | none yet (the frame's `runner_extra` block is `pending`, #912) |
+| `runner-extras` | `runner_extras.py` | `runner_extras` | jravan-only | `offset` on `race_date`, 00:00 JST, the card's rule (#916); the result items `label_columns`. The frame's `runner_extra` block is `avail` (#912) |
 | `dividends` | `dividends.py` | `dividends` | store table | that of `dividends` |
 | `final-odds` | `odds.py` | `final_odds` | jravan-only | `label_only` |
 | `votes` | `votes.py` | `pool_votes` | jravan-only | `label_only` |
 | `career-counts` | `career_counts.py` | `career_counts` | jravan-only | `offset` on `race_date`, `offset_min: 0` (#407); versions made after the race date dropped |
 | `timeseries` | `timeseries.py` | `odds_timeseries/<YYYY-MM-DD>.parquet` | the odds log's schema | that of `odds_timeseries` |
 | `masters` | `masters.py` | `horses`, `horse_pedigree`; `jockeys`, `trainers` | store tables; jravan-only | `horses` refused, `horse_pedigree` `static`; `current_value` with `in_view` |
-| `people` | `people.py` | `horse_extras`, `owners`, `breeders` | jravan-only | none yet (the frame's `horse_extra`, `owner_master` and `breeder_master` blocks are `pending`, #913) |
+| `people` | `people.py` | `horse_extras`, `owners`, `breeders` | jravan-only | `horse_extras` `static`; `owners` and `breeders` `current_value` with `in_view`, the jockey and trainer masters' rule, their look-ahead accepted (#916). The frame's `horse_extra`, `owner_master` and `breeder_master` blocks are `static` (#913) |
 | `bloodlines` | `bloodlines.py` | `breeding_horses`, `produce`, `lineages` | jravan-only | `static` |
-| `sales` | `sales.py` | `sales` | jravan-only | none yet (the frame's `sale` block is `pending`, #914) |
+| `sales` | `sales.py` | `sales` | jravan-only | `column` on `available_utc` (00:00 JST of the day after `sale_end`), each row from then (#916). The frame's `sale` block is `avail` (#914) |
 | `exclusions` | `exclusions.py` | `exclusions` | jravan-only | `offset` on `race_date`, 00:00 JST (#405) |
 | `mining` | `mining.py` | `mining_predictions` | jravan-only | `column` on `created_utc` (the owner's rule C, #406) |
 | `workouts` | `handicap/workouts_jravan.py` | `workouts` | jravan-only | none: its readers apply the module's own publication rule (#229), and the as-of views refuse it |
@@ -306,8 +306,9 @@ among them, and the runners of abandoned races without a draw.
 `horsetrack.countries.japan.jravan.runner_extras`; `horsetrack japan jravan runner-extras
 [--year YYYY ...]` writes the jravan-only table `processed/jravan/runner_extras.parquet`: the SE
 items the runners builder does not map, so that every SE item is a column of `runners` or of
-`runner_extras`. It is not in `schemas.TABLES` and has no availability rule yet (#916;
-`config/availability.yaml` is not changed here). Its frame blocks are `runner_extra` and
+`runner_extras`. It is not in `schemas.TABLES`; its availability rule is #916's in
+`config/availability.yaml` (the card's rule, 00:00 JST of the race date, the result items label
+columns; the table "What is built" above). Its frame blocks are `runner_extra` and
 `y_runner_extra` (docs/specs/frame.md).
 
 - The mapping is the committed `jravan/runner_extras.yaml`: each SE item, by its `records.decode`
@@ -683,7 +684,8 @@ and the joins of the jravan runners to `horses`, `jockeys` and `trainers`.
 
 `horsetrack.countries.japan.jravan.people`; `horsetrack japan jravan people`.
 
-Three jravan-only tables (not in `schemas.TABLES`, no availability rule until #916) beside the
+Three jravan-only tables (not in `schemas.TABLES`; their availability rules are #916's: `horse_extras`
+`static`, `owners` and `breeders` `current_value` with `in_view`) beside the
 masters of #370, from the same snapshot export. UM's current items are never read: 馬主コード and
 馬主名, 競走馬抹消区分 and 競走馬抹消年月日, 東西所属コード, 調教師コード and 調教師名略称,
 招待地域名, the prize totals and the placing counts (a runner's owner and trainer at the race are
@@ -806,8 +808,8 @@ ids and lineages with their resolution.
 
 `horsetrack.countries.japan.jravan.sales` writes `processed/jravan/sales.parquet`, one row per
 sale of a horse at a market (HOSN HS records): a horse sold more than once has a row per sale.
-The table is not in `schemas.TABLES` and has no availability rule yet; the frame's `sale` block
-(docs/specs/frame.md) is `pending` until it has one.
+The table is not in `schemas.TABLES`; its availability rule is #916's (`column` on
+`available_utc`), so the frame's `sale` block (docs/specs/frame.md) is `avail`.
 
 - `build_sales(*, raw=None, out=None) -> BuildReport` reads `<raw>/stored/HOSN/HS/all.jvd` (`raw`
   the export root, default `raw/jravan`; a missing file is a `FileNotFoundError`) with the layout
