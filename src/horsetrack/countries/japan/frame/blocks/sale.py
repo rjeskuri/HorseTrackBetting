@@ -8,9 +8,9 @@ horse, the latest by `available_utc` (a tie going to the later of `sales`' conte
 `sale_avail_utc`; `sale_count_before` is the number of counting sales (0 for none) and `has_sale`
 is 1 when there is one, else 0 with the other sale_ columns null.
 
-`sales` has no availability rule yet, so the block's rule is `pending` (`block_rule('sales')`)
-until the rules task (#916) gives it one. Unlike the convention for a `pending` block,
-`sale_avail_utc` is filled (the ticket's meaning: the time the chosen sale is known). The price is
+`sales` has the owner's `column` rule on `available_utc` (epic #892, 2026-11-30; #916), so the
+block's rule is `avail` (`block_rule('sales')`). `sale_avail_utc` is the chosen sale's own
+`available_utc` (the time that sale is known), not the runner's row time. The price is
 the nominal yen as sold: normalising it across years or markets is a modeling-time derivation, not
 a frame column. `sales` is read by the spine's horses only, column-scoped, and the match is done in
 numpy over the sorted sales (a binary search per runner), so the spine's order holds.
@@ -52,7 +52,7 @@ _READ = ["horse_id", "available_utc", "sale_start", *(source for source, _, _ in
 _ORDER = ["horse_id", "available_utc", "sale_start", "sale_code", "sale_name", "sale_end"]
 _ORDER += ["age_at_sale", "price_yen"]
 _RULE = (
-    "pending: sales has no availability rule yet (availability.yaml); a sale counts from its "
+    "sales: column on available_utc (availability.yaml); a sale counts from its "
     "available_utc (00:00 JST of the day after sale_end) at or before 00:00 JST of race_date"
 )
 _NOTES = {
@@ -94,7 +94,7 @@ def _columns() -> list[Column]:
             "timestamp[us, UTC]",
             "jravan/sales.available_utc (the latest counting sale)",
             _RULE,
-            note="filled although the block is pending: when the chosen sale is known",
+            note="when the chosen sale is known (its available_utc)",
         ),
         Column(
             FLAG,

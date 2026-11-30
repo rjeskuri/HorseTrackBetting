@@ -5,9 +5,13 @@ race (the RA items `races.py` does not map) on each of its runners.
 - `race_extra_going`: the `going` columns (the weather and the two going codes) and `weather`.
 - `y_race_extra`: each `result` column as `y_<column>`, with `y_has_race_extra`.
 
-The two feature blocks take `rule=block_rule('race_extras')`, `pending` while availability.yaml
-has no race_extras entry: their `<block>_avail_utc` is all null. `has_<block>` (`y_has_` on the
-label block) is 1 on a runner whose race has a race_extras row, else 0 with every value null.
+The two feature blocks take `rule=block_rule('race_extras')`: `avail` since #916 gave the table the
+owner's rule (epic #892, 2026-11-30), so `<block>_avail_utc` is `rules.avail_utc` of the runner's
+row, null where its race has no race_extras row. `race_extra`'s time is 00:00 JST of the race date;
+`race_extra_going`'s is the later of that and the race's `post_utc` - 60 min, the gate on the
+weather and going codes. Were the rule removed the block would be `pending` and the time all null.
+`has_<block>` (`y_has_` on the label block) is 1 on a runner whose race has a race_extras row,
+else 0 with every value null.
 Values are the file's raw values, of its own arrow types. The file is
 `processed/jravan/race_extras.parquet` (`horsetrack japan jravan race-extras`), read through
 `spec.read_year`, column-scoped; a missing file is an error.
@@ -19,7 +23,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horsetrack.countries.japan.frame.rules import block_rule
+from horsetrack.countries.japan.frame.rules import avail_utc, block_rule
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, count, read_year
 from horsetrack.countries.japan.jravan import race_extras
 
@@ -45,12 +49,23 @@ def _has(name: str) -> str:
     return "y_has_race_extra" if name == LABEL else f"has_{name}"
 
 
+def _going_columns() -> list[str]:
+    """The race_extras columns the going block carries, the ones the rule gates at post - 60 min."""
+    return [source for _, source, _ in _values(GOING)]
+
+
+def _rule_text(name: str) -> str:
+    rule = block_rule(TABLE)
+    if rule != "avail":
+        return f"{rule}: availability.yaml has no {TABLE} rule, so no time"
+    gate = "; the weather and going codes from post_utc - 60 min" if name == GOING else ""
+    return f"{TABLE}: avail, 00:00 JST of race_date{gate} (availability.yaml)"
+
+
 def _columns(name: str) -> list[Column]:
     label = name == LABEL
     rule = (
-        "label: a post-race result of the race, never a feature at t"
-        if label
-        else f"{block_rule(TABLE)}: availability.yaml has no {TABLE} rule yet, so no time"
+        "label: a post-race result of the race, never a feature at t" if label else _rule_text(name)
     )
     keys = "the spine's keys (runners: from 00:00 JST of race_date)"
     columns = [Column(k, "key", "string", f"{SOURCE}/runners.{k}", keys) for k in KEYS]
@@ -63,9 +78,10 @@ def _columns(name: str) -> list[Column]:
                 f"{name}_avail_utc",
                 "avail",
                 _UTC,
-                f"{SOURCE}/{TABLE} (no availability rule)",
+                f"{SOURCE}/{TABLE}",
                 rule,
-                note="null until availability.yaml has a race_extras rule",
+                note="null where the runner's race has no race_extras row"
+                + ("" if block_rule(TABLE) == "avail" else ", and while the table has no rule"),
             )
         )
     columns.append(
@@ -81,6 +97,17 @@ def _columns(name: str) -> list[Column]:
     return columns
 
 
+def _avail(name: str, spine: pd.DataFrame, has: pa.Array) -> pa.Array:
+    """When each runner's race_extras values are known: the rule's time (the going block's with its
+    gated columns), null where the race has no row, or while the table has no rule."""
+    if block_rule(TABLE) != "avail":
+        return pa.nulls(len(spine), _ARROW[_UTC])
+    columns = _going_columns() if name == GOING else None
+    when = avail_utc(TABLE, spine, columns=columns).astype("datetime64[us, UTC]")
+    when = when.where(has.to_numpy(zero_copy_only=False) == 1)
+    return pa.Array.from_pandas(when, type=_ARROW[_UTC])
+
+
 def _build(name: str, year: int, spine: pd.DataFrame) -> pd.DataFrame:
     values = _values(name)
     sources = list(dict.fromkeys(source for _, source, _ in values))
@@ -90,9 +117,9 @@ def _build(name: str, year: int, spine: pd.DataFrame) -> pd.DataFrame:
     arrays = {k: pa.array(spine[k].to_numpy(dtype=object), type=pa.string()) for k in KEYS}
     for column, source, _ in values:
         arrays[column] = pc.take(table[source].combine_chunks(), position)
-    if name != LABEL:
-        arrays[f"{name}_avail_utc"] = pa.nulls(len(spine), _ARROW[_UTC])
     arrays[_has(name)] = pc.cast(pc.is_valid(position), pa.int8())
+    if name != LABEL:
+        arrays[f"{name}_avail_utc"] = _avail(name, spine, arrays[_has(name)])
     count(f"rows_without_{name}", pc.sum(pc.equal(arrays[_has(name)], 0)).as_py() or 0)
     columns = _columns(name)
     out = pa.Table.from_arrays(

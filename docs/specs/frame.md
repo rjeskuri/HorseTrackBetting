@@ -124,8 +124,8 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
 
 ## The sale block
 
-`blocks/sale.py` (#914), the `runners` block `sale`, rule `block_rule('sales')` (`pending` until
-the rules task gives `sales` a rule; availability.yaml is unchanged). Its source is
+`blocks/sale.py` (#914), the `runners` block `sale`, rule `block_rule('sales')` (`avail` since #916: `sales`
+is a `column` rule on `available_utc`). Its source is
 `processed/jravan/sales.parquet` (`jravan/sales.py`, one row per HOSN HS sale), read through
 `spec.read_static` by the spine's horses, column-scoped.
 
@@ -170,8 +170,8 @@ items `races.py` does not map, docs/specs/jravan.md) on each of its runners, rea
 
 | Block | Columns | Rule |
 |---|---|---|
-| `race_extra` | the mapping's `card` columns under their race_extras names (`ra_*`) | `pending` (`block_rule('race_extras')`: availability.yaml has no entry); `race_extra_avail_utc` all null |
-| `race_extra_going` | the `going` columns (`ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code`) and `weather` | `pending`, as above |
+| `race_extra` | the mapping's `card` columns under their race_extras names (`ra_*`) | `avail` (`block_rule('race_extras')`, #916): `race_extra_avail_utc` is 00:00 JST of race_date, null where the race has no row |
+| `race_extra_going` | the `going` columns (`ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code`) and `weather` | `avail`: the later of 00:00 JST of race_date and the race's `post_utc` - 60 min (the weather and going codes' gate), null where the race has no row |
 | `y_race_extra` | each `result` column as `y_ra_*`, with `y_has_race_extra` | `label` |
 
 `has_<block>` (`y_has_race_extra`) is 1 on a runner whose race has a race_extras row, else 0 with
@@ -205,10 +205,10 @@ every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_go
   |---|---|
   | `avail` | `<block>_avail_utc` (timestamp[us, UTC]) and `has_<block>` (int8: 1 when the source supplied the runner, else 0) |
   | `static` | `has_<block>` only |
-  | `pending` (no owner rule yet) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
+  | `pending` (no rule: `jrdb_tyb`) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
   | `label` | `y_has_<block>` |
 
-  Another exception: the `pending` block `sale` (#914) fills `sale_avail_utc` with the chosen sale's
+  Another exception: the `avail` block `sale` (#914) fills `sale_avail_utc` with the chosen sale's
   `available_utc` (non-null exactly when `has_sale` is 1), the ticket's meaning of the column.
 
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
@@ -454,7 +454,7 @@ spine's `(race_date, venue)`. One block per family:
 | Block | Columns | Rule and avail |
 |---|---|---|
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` | the table's `kyi_*`, `cyb_*`, `joa_*`, `kka_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
-| `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `pending` (no rule in availability.yaml yet), the avail all null; once a rule is added, its `rules.avail_utc` |
+| `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `avail` since #916 (race_date 00:00 JST, the other JRDB files' rule, KAB included), so `rules.avail_utc`; a table without a rule would be `pending`, the avail all null |
 | `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
 | `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
 | `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
@@ -538,8 +538,8 @@ every `avail` block of that row.
 ## The notice blocks (#915)
 
 `blocks/notices.py` holds three `runners` blocks on the jravan tables of docs/specs/jravan.md
-(TK, YS and CS). Each has `rule=block_rule(<table>)`, `pending` until #916, so it writes
-`<block>_avail_utc` all null and `has_<block>`; under an `avail` rule the avail is
+(TK, YS and CS). Each has `rule=block_rule(<table>)`: `avail` since #916, so it writes
+`<block>_avail_utc` and `has_<block>`; the avail is
 `rules.avail_utc` of the row, and a `static` block writes no avail column. Each carries every
 column of its table but those the spine holds, as `<block>_<column>` with the table's type, in
 the table's order; a runner without a row has every feature null and `has_<block>` 0.
@@ -568,7 +568,7 @@ included, and counts the runners it matched (`counts.rows_matched`).
 
 | Block | Rule | Columns | Flags |
 |---|---|---|---|
-| `runner_extra` | `block_rule('runner_extras')`: `pending` until #916 | the `card` items, as `runner_extra_<column>` | `runner_extra_avail_utc` (all null while pending), `has_runner_extra` |
+| `runner_extra` | `block_rule('runner_extras')`: `avail` since #916 | the `card` items, as `runner_extra_<column>` | `runner_extra_avail_utc` (`rules.avail_utc` of the row), `has_runner_extra` |
 | `y_runner_extra` | label | the `result` items, as `y_runner_extra_<column>` | `y_has_runner_extra` |
 
 ## The people blocks (#913)
@@ -581,12 +581,12 @@ and `has_<block>` 0; each block counts the runners it matched (`counts.rows_matc
 
 | Block | Table, joined by | Rule | Columns |
 |---|---|---|---|
-| `horse_extra` | `horse_extras` by horse_id | `pending` until #916 (the outline: `static`, untagged) | `horse_extra_breeder_code`, `horse_extra_breeder_name` (UM's name), `horse_extra_origin` |
-| `owner_master` | `owners` by the runner's `runner_extras.owner_code` | `pending` until #916 (the outline: `current_value` with `in_view`, tagged `accepted-look-ahead`) | `owner_master_code`, `owner_master_name_full`, `owner_master_name` |
+| `horse_extra` | `horse_extras` by horse_id | `static` (#916; untagged) | `horse_extra_breeder_code`, `horse_extra_breeder_name` (UM's name), `horse_extra_origin` |
+| `owner_master` | `owners` by the runner's `runner_extras.owner_code` | `static`: `current_value` with `in_view` (#916), tagged `accepted-look-ahead` | `owner_master_code`, `owner_master_name_full`, `owner_master_name` |
 | `breeder_master` | `breeders` by the horse's `horse_extras.breeder_code` | as `owner_master` | `breeder_master_code`, `breeder_master_name_full`, `breeder_master_name` |
 | `jockey_master`, `trainer_master` | `jockeys`, `trainers` by the runner's `runner_extras.jockey_code`, `trainer_code` | `static`: `current_value` with `in_view` (#376), tagged `accepted-look-ahead` | `<block>_name`, `_name_short`, `_birth_date`, `_licence_issued` |
 
-A `pending` block writes `<block>_avail_utc`, all null; a `static` one none. `horse_extra` keeps
+A `pending` block would write `<block>_avail_utc`, all null; a `static` one none. `horse_extra` keeps
 to the epic's static horse fields: the table's breed code, registration date and name meaning stay
 out of the frame. Never joined, by the DoD (no current-value master field but the names under the
 accepted look-ahead): a master's `affiliation`, `licence_revoked`, `is_retired`,
@@ -599,7 +599,7 @@ Every task of epic #892, one row each. `open` means the task sets it; `-` means 
 block. The epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00
 JST of race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our
 fetch got it live, its year packs masked until #715 measures the lag. #916 gives the new tables
-their owner rules, and the `pending` blocks of #910 to #915 follow those rules once it lands.
+their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #915 follow them.
 
 | Block | Panel | Source | Rule | Task |
 |---|---|---|---|---|
@@ -620,13 +620,13 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
-| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners | jrdb (jrdb_pre_race, jrdb_races, jrdb_meetings) | avail (kka); bac, kab pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
-| `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
-| `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
-| `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master` | runners | jravan (UM, HY, BN, BR, KS, CH; via runner_extras) | pending until #916 (`horse_extra` static); `jockey_master`, `trainer_master` static, accepted look-ahead | #913 Map the UM, BN and BR master fields with breeder and owner names |
-| `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
-| `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
-| - | - | - | - | #916 Add the owner's availability rules for the frame's new tables |
+| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners | jrdb (jrdb_pre_race, jrdb_races, jrdb_meetings) | avail | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
+| `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | avail; label | #911 Map the RA fields the jravan races builder skips, with a block |
+| `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | avail; label | #912 Map the SE fields the jravan runners builder skips, with a block |
+| `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master` | runners | jravan (UM, HY, BN, BR, KS, CH; via runner_extras) | static (`owner_master`, `breeder_master`, `jockey_master`, `trainer_master`: accepted look-ahead) | #913 Map the UM, BN and BR master fields with breeder and owner names |
+| `sale` | runners | jravan (HOSN HS) | avail | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
+| `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | avail | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
+| - | - | - | the rules of docs/specs/as-of.md | #916 Add the owner's availability rules for the frame's new tables |
 | `mining_dm`, `mining_tm`, `exclusions` | runners (`exclusions` as race lists repeated per runner) | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |

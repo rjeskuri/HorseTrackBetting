@@ -16,10 +16,11 @@ order (the module they live in is the coder's choice):
   and race day) renamed `jrdb_kab_*`, `jrdb_kab_avail_utc`, `has_jrdb_kab`: the meeting's row on
   every runner of its venue that day, joined on the spine's (race_date, venue). Rule
   `block_rule("jrdb_meetings")`.
-- availability.yaml is unchanged here: jrdb_races and jrdb_meetings have no rule, so both blocks
-  are "pending" and their avail column is all null (a UTC timestamp column). The block's rule is
-  `block_rule(<its table>)` evaluated when the module loads, so a rule added to availability.yaml
-  later changes it with no code change.
+- #916 gives jrdb_races and jrdb_meetings the owner's rule (race_date 00:00 JST, the other JRDB
+  files' rule, KAB included: epic #892, 2026-11-30), so both blocks are "avail" and their avail
+  column is the midnight of the spine's race_date in UTC (a UTC timestamp column), null where the
+  source has no row. The block's rule is `block_rule(<its table>)` evaluated when the module
+  loads, so a table without a rule is "pending" with an all-null avail with no code change.
 - `has_` is 1 where the source has the row (and, for KKA, its kka columns are not all null),
   else 0 with null values. The declared columns follow the source file's schema at run time (a
   column added to the table appears, one dropped goes); each declares a dtype of the written
@@ -288,10 +289,9 @@ def expected(block: str, fields: tuple) -> list[dict]:
         row = {k: s[k] for k in KEYS}
         for name, column, kind in renamed(block, fields):
             row[name] = None if key is None else value(column, kind, key)
-        if block == KKA:
-            row[f"{KKA}_avail_utc"] = None if key is None else midnight_jst(s["race_date"])
-        else:
-            row[f"{block}_avail_utc"] = None  # pending: no availability time yet
+        # KKA follows jrdb_pre_race, BAC and KAB (#916) jrdb_races and jrdb_meetings: all of them
+        # 00:00 JST of the race date, where the source has the row
+        row[f"{block}_avail_utc"] = None if key is None else midnight_jst(s["race_date"])
         row[f"has_{block}"] = int(key is not None)
         out.append(row)
     return out
@@ -368,7 +368,7 @@ def family_of_dtype(dtype: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
-# DoD: the blocks are in the frame with their rules, pending until the owner's
+# DoD: the blocks are in the frame with their rules (the owner's, since #916)
 # ---------------------------------------------------------------------------------------------
 
 
@@ -383,17 +383,20 @@ def _reload_blocks() -> None:
             importlib.reload(sys.modules[name])
 
 
-def test_a_table_without_a_rule_gives_a_pending_block(data: Path) -> None:
+def test_a_table_with_the_owners_rule_gives_an_avail_block(data: Path) -> None:
     rules = load_availability("japan")
-    # availability.yaml is unchanged: the new tables have no rule, jrdb_pre_race keeps its own
-    assert RACES_T not in rules and MEETINGS_T not in rules
-    assert block_rule(RACES_T) == block_rule(MEETINGS_T) == "pending"
-    assert block_rule(PRE) == "avail"
-    assert block_of(BAC).rule == block_of(KAB).rule == "pending"
-    assert block_of(KKA).rule == "avail"
+    # #916: jrdb_races and jrdb_meetings (KAB too, not pending) have the other JRDB files' rule
+    for table in (RACES_T, MEETINGS_T):
+        assert table in rules, table
+        assert (rules[table].kind, rules[table].anchor, rules[table].tz) == (
+            "offset", "race_date", "Asia/Tokyo"
+        ), table  # fmt: skip
+        assert rules[table].offset == timedelta(0), table
+    assert block_rule(RACES_T) == block_rule(MEETINGS_T) == block_rule(PRE) == "avail"
+    assert block_of(BAC).rule == block_of(KAB).rule == block_of(KKA).rule == "avail"
 
-    # a pending block writes its avail column, a UTC timestamp, all null, where the source has
-    # the row too
+    # an avail block writes its avail column, a UTC timestamp, 00:00 JST of the spine's race
+    # date where the source has the row (the rows themselves are pinned by `expected`)
     write_jrdb(data)
     tables = built(BAC, KAB)
     for name in (BAC, KAB):
@@ -403,21 +406,26 @@ def test_a_table_without_a_rule_gives_a_pending_block(data: Path) -> None:
         assert pa.types.is_timestamp(kind) and kind.tz in ("UTC", "+00:00"), (name, kind)
         rows = fs.plain_rows(tables[name])
         assert any(r[f"has_{name}"] == 1 for r in rows), name
-        assert all(r[avail] is None for r in rows), name
+        assert any(r[f"has_{name}"] == 0 for r in rows), name
+        spine = {tuple(s[k] for k in KEYS): s for s in fs.expected_spine(RACES, RUNNERS, YEAR)}
+        for r in rows:
+            day = spine[tuple(r[k] for k in KEYS)]["race_date"]
+            want = midnight_jst(day) if r[f"has_{name}"] == 1 else None
+            assert r[avail] == want, (name, r["race_id"], r[avail], want)
 
-    # the rule is the table's: once availability.yaml gives jrdb_races and jrdb_meetings the
-    # card's rule, the blocks follow it with no code change
-    patched = {**rules, RACES_T: rules[PRE], MEETINGS_T: rules[PRE]}
+    # the rule is the table's: were availability.yaml without these two tables again, the blocks
+    # would follow with no code change and be pending
+    patched = {k: v for k, v in rules.items() if k not in (RACES_T, MEETINGS_T)}
     try:
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(rules_module, "load_availability", lambda country, path=None: patched)
             _reload_blocks()
             registry = frame_blocks.registry()
-            assert registry[BAC].rule == registry[KAB].rule == "avail"
+            assert registry[BAC].rule == registry[KAB].rule == "pending"
             assert registry[KKA].rule == "avail"
     finally:
         _reload_blocks()
-    assert block_of(BAC).rule == block_of(KAB).rule == "pending"
+    assert block_of(BAC).rule == block_of(KAB).rule == "avail"
 
 
 def test_kka_bac_kab_blocks_carry_their_flags_and_join(data: Path) -> None:
