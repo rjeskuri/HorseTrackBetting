@@ -153,6 +153,16 @@ _SPECS = (
         },
         ("race_date", "venue"),
     ),
+    # JRDB's quinella (OZ), wide (OW) and exacta (OU) odds, one row per race (#924); their
+    # <fam>_<stem>_<NN>_<MM> pair columns follow the JRDB specs
+    *(
+        TableSpec(
+            name,
+            {"jurisdiction": STR, "race_id": STR, "race_date": DATE, "race_key": STR},
+            ("race_id",),
+        )
+        for name in ("jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds")
+    ),
     # JRA's going pages and yearly records (#90): one row per (venue, race_date, surface) and
     # publication; built by `countries/japan/jra/track_condition.py`, not by the store build
     TableSpec(

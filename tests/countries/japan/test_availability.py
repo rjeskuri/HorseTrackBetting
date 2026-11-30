@@ -281,6 +281,9 @@ OWNER: dict[str, dict] = {
     "jrdb_races": _offset(0),
     "jrdb_meetings": _offset(0),
 }
+# Store tables whose availability rule is still the owner's to give: #924's JRDB OZ, OW and OU odds
+# tables, asked in #988. Each must have NO rule until #988 moves it from here into OWNER.
+PENDING_OWNER = frozenset({"jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds"})
 VIEW_TABLES = [t for t, o in OWNER.items() if o["kind"] == "offset"]
 LABEL_ONLY = [t for t, o in OWNER.items() if o["kind"] == "label_only"]
 
@@ -303,17 +306,23 @@ def rules():
 
 
 def test_the_shipped_config_has_one_rule_per_table_and_nothing_else(rules):
-    # 12, + track_condition (#90), + win_sales (#278), + jrdb_races and jrdb_meetings (#910)
-    assert len(schemas.TABLES) == 16
+    # 12, + track_condition (#90), + win_sales (#278), + jrdb_races and jrdb_meetings (#910),
+    # + jrdb_quinella_odds, jrdb_wide_odds and jrdb_exacta_odds (#924; rules pending on #988)
+    assert len(schemas.TABLES) == 19
+    assert PENDING_OWNER <= set(schemas.TABLES)
+    assert not PENDING_OWNER & set(OWNER)  # a table is the owner's rule or pending, never both
     # 7 (#376), + mining_predictions (#406), + career_counts (#407), + exclusions (#405), + the
     # nine jravan tables of the frame's new blocks (#916): race_extras, runner_extras,
     # horse_extras, owners, breeders, sales, special_registrations, schedule, course_notes
     assert len(JRAVAN_SCHEMAS) == 19
     assert not set(JRAVAN_SCHEMAS) & set(schemas.TABLES)  # #376 leaves them out of the store
-    assert set(OWNER) == set(schemas.TABLES) | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
+    store_owned = set(schemas.TABLES) - PENDING_OWNER
+    assert set(OWNER) == store_owned | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
     assert set(NEW_TABLES) <= set(OWNER) and len(NEW_TABLES) == 11
-    # no table is left without a rule: every store table, the odds log and the jravan tables
+    # every store table but the pending ones, the odds log and the jravan tables has exactly its
+    # rule, and no pending table has one (#988 must move it into OWNER first)
     assert set(rules) == set(OWNER)
+    assert not PENDING_OWNER & set(rules)
     for table, rule in rules.items():
         assert rule.table == table
 

@@ -140,7 +140,7 @@ Code: `src/horsetrack/countries/japan/board/shadow_feed.py` (ticket #121), serve
 above is unchanged and stays free of probabilities and values; the shadow values travel only here.
 
 `build_shadow(race_date, *, venues=None, now=utc_now, models, flag_rules, n_draws=400, seed=0,
-cache=None, day_dir=None, member_inputs=None) -> dict`
+cache=None, day_dir=None, member_inputs=None, ensemble_inputs=None) -> dict`
 
 ```
 {race_date, generated_utc,
@@ -151,7 +151,9 @@ cache=None, day_dir=None, member_inputs=None) -> dict`
                   QUINELLA_PLACE: {"3,7": {value_at_low, value_at_high, flags, ladder}}},
           p_model: {POOL: {combination: probability}} | null,
           p_member: {"7": probability} | null,                     (only with a member, #717)
-          member: {segment, k, status, marked: ["7"]} | null}],    (only with a member, #717)
+          member: {segment, k, status, marked: ["7"]} | null,      (only with a member, #717)
+          p_ensemble: {"7": probability} | null,                   (only with an ensemble, #814)
+          ensemble: {fit, provisional, members, status}}],         (only with an ensemble, #814)
  win5: {race_date, capture_utc, investment, carryover, pool_ev} | null}
 ```
 
@@ -183,6 +185,7 @@ cache=None, day_dir=None, member_inputs=None) -> dict`
   board; the plain feed and board page stay free of it.
 - `p_model` (ticket #506): see "Model probabilities" below.
 - `p_member` and `member` (ticket #717): see "The horse member" below.
+- `p_ensemble` and `ensemble` (ticket #814): see "The ensemble" below.
 - No key names a stake, a bet, Kelly, an amount or a wager.
 
 ### Model probabilities
@@ -270,6 +273,56 @@ models/v0/loader.py); k is the p/q threshold the leaderboard ranks best.
 - Display only: no value, flag, `p_model`, the feed's `models` or the shadow log reads it.
 - Recompute: cached per race (`cache`), recomputed when the board (capture time, WIN figures), the
   fit, k or the race's inputs changed.
+
+### The ensemble
+
+`p_ensemble` and `ensemble` (ticket #814, epic #790): the provisional C4 stack of the mined
+members (`research/ensemble.py`, #812: the board member `board_flow_v1`, #810, and the form member
+`form_ae_v1`, #811) on race day. The live fit is the v0 pointer's "ensemble" entry
+(`{"members", "fit", "provisional"}`, written by `ensemble fit-live`, loaded as
+`ShadowModels.ensemble`); its file holds the stack's coefficients per checkpoint (T-11, T-6) and
+each member's live fit, `member_fits[stem]["11" | "6"]` = `{"features", "mean", "std", "beta",
+"era"}` as the mining harness fits a fold (`mining._fit_fold`). Code:
+`board/ensemble_live.py`.
+
+- Keys: present on every race when the models carry an ensemble, absent otherwise (the race keeps
+  its other keys exactly).
+- Inputs: `ensemble_inputs(race_id)` gives the race's member inputs, the frame of
+  `ensemble_live.member_inputs_live(race_date, venue, race_no, now=, checkpoint=)`, or None; left
+  out, no race has inputs. That frame has one row per runner not scratched on the race's board at
+  T-k, `horse_no`, `checkpoint` and every board and form feature, from what was fetched by now
+  only, through the history's own functions:
+  - the board member's features: `money_flow.flow_features` on the race's capture panel built from
+    the day's odds log (`<VENUE>.jsonl.gz`, the post from `post_times_for`, pool totals from the
+    `__pool__` rows) under the frame's kept-capture rule (`frame.checkpoints.kept_captures` on
+    each capture's `snapshot_utc`: the eve's latest capture, the first at or after 07:00 JST, the
+    window from post - 60 min, none within post_close_min of the post), the prices in float64 as
+    logged;
+  - the form member's features: `market_form.features_at` (prior `market_form_run.PRIOR`) of the
+    runners on that board, from the day's card log (`<VENUE>.cards.jsonl.gz`, the latest
+    `racecard_runners` row per horse: horse_id, jockey_code, trainer_code, actual_wt_kg) over the
+    jravan store's runs from `market_form_run.RUNS_START` to the day before (holdout days dropped
+    by the reader). A runner without a card row has NaN form features.
+  Before post - k, or without a post time, it raises: there is no T-k board.
+- Figure: `p_ensemble` is `{horse: P(win)}` over the runners on the board as of now (a scratched
+  runner has no key), summing to 1. q is the board's own WIN chance, `(1/O_WIN) / sum(1/O_WIN)`,
+  the q p_model and p_member use (the history predicts at the T-k board projected to the final by
+  the nowcast; the board as of now is at or after T-k and nearer the final). Each member predicts
+  log p_m = log softmax of ln q + sum beta (x - mean) / std, and the stack (`models.meta`, offset
+  form) u = ln q + sum coef[m] log p_m (+ coef["ln_q_final^2"] (ln q)^2 when quadratic), p the
+  softmax of u. Every `era_pre_reform` term is 0: live days are post-reform (D10 as amended).
+- `ensemble`: `{"fit": the live fit's fit_id, "provisional": the entry's flag (true while the
+  members cover fewer than epic #790's four input groups), "members": the entry's stems,
+  "status"}`. `status` is null with a figure; otherwise `p_ensemble` is null and `status` says
+  why: `no member inputs` (no provider, the provider gave None or raised), `no stack fit at T-k`,
+  `no live fit for <stem> at T-k` (what every race shows while `fit_live` writes the member fits
+  null), `no <stem> input <column>` (the frame lacks a column the member reads), `missing <stem>
+  inputs` (a runner on the board without a finite value of a feature the member reads, such as a
+  race without a card log), or `ensemble failed` (logged).
+- Provisional: the stack is #812's provisional one, and `ensemble.provisional` travels with every
+  figure so a reader never takes it for the finished C4. The shadow page does not draw it yet.
+- Display only: no value, flag, `p_model`, `p_member`, the feed's `models` or the shadow log reads
+  it. Recomputed on every build (the provider's reads are its own to cache).
 
 ### The shadow page
 

@@ -38,6 +38,11 @@ Rules (docs/specs/board-feed.md, "The shadow feed"):
   (`workouts_jrdb__*`) for any runner in `member_inputs(race_id)` it has `p_member` None and
   status "no JRDB data", no figure; any other race has both None. Display only: no value, flag,
   p_model or shadow-log record reads it.
+- `p_ensemble` and `ensemble` (ticket #814), per race when `models.ensemble` is set (else the keys
+  are absent): `p_ensemble`, {horse: P(win)} of the C4 stack's live fit (`board.ensemble_live`
+  `ensemble_p`) on `ensemble_inputs(race_id)` at the board's q over the runners on the board, and
+  `ensemble`, {"fit", "provisional", "members", "status": None}; without inputs, a member's live
+  fit or a member input it has `p_ensemble` None and a status text. Display only, like p_member.
 - `cache`: a mapping the caller keeps between builds. A race's values are recomputed only when its
   board (capture time and figures) or its bucket changed, its p_model only when its board did, its
   p_member when its board or its member inputs did;
@@ -61,6 +66,7 @@ import pandas as pd
 from horsetrack.core.config import load_country_yaml
 from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board import snapshot
+from horsetrack.countries.japan.board.ensemble_live import MissingInput, ensemble_p
 from horsetrack.countries.japan.board.feed import (
     _JST,
     _LOG_SUFFIX,
@@ -103,6 +109,8 @@ LADDER_MINUTES = (20, 11, 6)
 JRDB_PREFIX = "workouts_jrdb__"  # #438's JRDB member columns: without one the member shows nothing
 NO_JRDB = "no JRDB data"
 MEMBER_FAILED = "member failed"
+NO_INPUTS = "no member inputs"  # the ensemble's statuses (#814); MissingInput's text otherwise
+ENSEMBLE_FAILED = "ensemble failed"
 T20_PREVIOUS = 30  # the board whose projection T-20 shows (#627)
 
 
@@ -495,6 +503,33 @@ def _member(
     return found
 
 
+# ---------------------------------------------------------------- the ensemble (#814)
+
+
+def _ensemble(
+    board: RaceBoard, entry: Any, inputs: pd.DataFrame | None
+) -> tuple[dict[str, float] | None, dict[str, Any]]:
+    """(p_ensemble, ensemble) of one race (docs/specs/board-feed.md, "The ensemble"): the live
+    stack's P(win) at the board's q over the runners on the board, or a status and no figure."""
+    head = {
+        "fit": entry.fit.get("fit_id"),
+        "provisional": bool(entry.provisional),
+        "members": list(entry.members),
+        "status": None,
+    }
+    runners = sorted(board.win)
+    if inputs is None or not runners:
+        return None, {**head, "status": NO_INPUTS}
+    try:
+        p = ensemble_p(inputs, entry.fit, q_proj={h: 1.0 / board.win[h] for h in runners})
+    except MissingInput as exc:
+        return None, {**head, "status": str(exc)}
+    except Exception:  # the race shows without the ensemble; tried again on the next build
+        log.exception("%s: ensemble failed; shown without", board.race_id)
+        return None, {**head, "status": ENSEMBLE_FAILED}
+    return {str(h): p[h] for h in runners}, head
+
+
 # ---------------------------------------------------------------- the odds ladder (#499)
 
 
@@ -674,10 +709,12 @@ def build_shadow(
     cache: MutableMapping | None = None,
     day_dir: Path | None = None,
     member_inputs: Callable[[str], Mapping | None] | None = None,
+    ensemble_inputs: Callable[[str], pd.DataFrame | None] | None = None,
 ) -> dict[str, Any]:
     """The shadow values and avoid flags of every race of `race_date` with a board as of now().
     `member_inputs(race_id)`: the race's race-day member inputs, {horse: {column: value}} or None
-    (#717); left out, no race has any."""
+    (#717); left out, no race has any. `ensemble_inputs(race_id)`: the race's ensemble member
+    inputs (`ensemble_live.member_inputs_live`'s frame) or None (#814); left out, none."""
     now_utc = now().astimezone(timezone.utc)
     grid = load_decision_grid()
     logged = _venues_logged(race_date, day_dir)
@@ -698,6 +735,7 @@ def build_shadow(
     probe_until = _probe_until(race_date)
     members = models.member if models is not None else {}
     classes = {v: snapshot.card_race_classes(race_date, v) for v in logged} if members else {}
+    ensemble = models.ensemble if models is not None else None
 
     races = []
     for venue in logged:
@@ -750,6 +788,14 @@ def build_shadow(
                         except Exception:  # shown as no JRDB data; asked again on the next build
                             log.exception("%s: member inputs failed", race_id)
                     race["p_member"], race["member"] = _member(board, segment, entry, inputs, cache)
+            if ensemble is not None:
+                frame = None
+                if ensemble_inputs is not None:
+                    try:
+                        frame = ensemble_inputs(race_id)
+                    except Exception:  # shown as no inputs; asked again on the next build
+                        log.exception("%s: ensemble inputs failed", race_id)
+                race["p_ensemble"], race["ensemble"] = _ensemble(board, ensemble, frame)
             races.append(race)
     return {
         "race_date": race_date.isoformat(),
