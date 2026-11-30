@@ -47,6 +47,34 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The CK career-count blocks
+
+`blocks/career.py` (#904) declares `ck_horse`, `ck_jockey` and `ck_trainer`: runners blocks with
+the `career_counts` rule (`avail`, 00:00 JST of race_date), built every year. Each reads its
+subject's rows of jravan `career_counts` (JV-Data CK, docs/specs/jravan.md "CK: career counts
+(#407)") through `spec.read_year`, with a `where` on subject and race_date and only the columns it
+needs, and pivots them onto the spine by (race_id, horse_id).
+
+- The owner's answer of 2026-11-30: CK is point in time per entry from `career.CK_START`,
+  2007-10-06, and is used as is from that date. Rows of earlier races are not read.
+- `ck_<subject>_<period>_<slug>_<placing>` (int64) is one count: the horse's period is `career`,
+  the jockey's and trainer's `this_year` and `career`; placing is first, second, third, fourth,
+  fifth or unplaced. A count that is not a number stays null.
+- `ck_jockey_id`, `ck_trainer_id` (string) are the rows' subject_id; `ck_<subject>_source`
+  (string) is `ck`.
+- `ck_<subject>_avail_utc` is 00:00 Asia/Tokyo of race_date, and `has_ck_<subject>` is 1 where
+  the table holds the runner's rows for that subject on a race from 2007-10-06. Where it is 0 (no
+  rows, or a race before 2007-10-06) every other column but the keys is null. #918 and #919 fill
+  the earlier races by subtraction.
+- The slugs come from `frame/ck_conditions.yaml` (`career.CONDITIONS_PATH`), one mapping per
+  subject from the CK condition (the layout item's name without 着回数, such as 芝直) to an ASCII
+  slug (`turf_straight`). Its keys are exactly the layout's conditions of each subject, and it is
+  read on every `columns()` and build call. A block declares a count column for every mapped
+  condition, held in the year or not. A row whose condition its subject's mapping lacks stops the
+  build with a ValueError naming the condition, and no file of that block is written.
+- Counts in the build record: `rows_read`, `rows_outside_spine` (CK rows of runners the spine lacks)
+  and `runners_with_rows`.
+
 ## The card and result blocks
 
 `blocks/card.py` (#896) puts the jravan `races` and `runners` on the spine's rows, read through
@@ -196,7 +224,8 @@ every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_go
   race_date, by key; `spec.read_dividends` for the dividends), so the files reach its build
   record, and records any count with `spec.count(name, n)`. A table without a race day read whole
   (jravan `course_notes`) goes through `spec.read_undated`, which records it the same way and
-  refuses a table that has a `race_date`.
+  refuses a table that has a `race_date`. A `where` on `spec.read_year` narrows the rows inside
+  the scan.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
