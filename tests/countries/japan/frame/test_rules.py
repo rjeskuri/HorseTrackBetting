@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 import yaml
 
+from horsetrack.core import paths
 from horsetrack.core.store.asof import Availability, Gate
 
 # isort: split
@@ -314,7 +315,12 @@ NEW_RULES = {
 }
 
 
-def test_a_table_with_a_new_rule_gives_an_avail_block() -> None:
+def test_a_table_with_a_new_rule_gives_an_avail_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the registry reads the JRDB tables' schemas under the data dir: point it at an empty tmp
+    # dir (the process environment wins over the repo's .env), so the test needs no real store
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str((tmp_path / "data").resolve()))
     entries = shipped()
     registry = frame_blocks.registry()
     for table, (want, names) in NEW_RULES.items():
