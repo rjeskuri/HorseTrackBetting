@@ -315,6 +315,36 @@ and the checkpoint blocks (#900).
   and with `before` (an aware datetime) only the rows with `avail_utc <= before`, whether or not
   `avail_utc` is among the columns.
 
+## The board checkpoint blocks
+
+`blocks/board.py`, the runners blocks `board_<cp>` for each cp in `checkpoints.CHECKPOINTS`
+(`eve, morning, t60, t30, t20, t11, t6`; #900; rule `avail`, `block_rule('odds_timeseries')`,
+every year from 2003): each runner's WIN and PLACE board at that checkpoint.
+
+- The board of a race at cp is `checkpoint_rows(day, checkpoint=cp, lag=)` on each of the year's
+  day files, read as the capture panel reads them (`captures.read_days` under
+  `captures.board_lag()`: one day at a time, column-scoped, no holdout day opened, the same
+  counts and inputs). It does not read the panel, so a block builds on its own and in any order.
+  Eve and morning are the kept capture of that kind; `t<k>` the latest non-post-close row of each
+  (pool, combination) stamped at or before post - max(k, post_close_min) min, whether or not the
+  panel keeps that capture, so t11 and t6 are `board.snapshot.history_checkpoint`. For the t
+  checkpoints only the WIN and PLACE rows and the four pool totals are read.
+- Its columns, per runner (the spine's horse_no):
+  - `board_<cp>_stamp_utc` (timestamp[us, UTC]), the stamp of the runner's WIN row used (its
+    PLACE row's without one), and `board_<cp>_age_s` (float64), the row's post_utc - that stamp
+    in seconds;
+  - `board_<cp>_win_odds`, `_place_lo`, `_place_hi` (float32, null where unpriced or scratched)
+    and `board_<cp>_scratched` (bool, true where the WIN or PLACE row used is `SCR`);
+  - `board_<cp>_win_pool_yen`, `_place_pool_yen`, `_bracket_pool_yen`, `_quinella_pool_yen`
+    (float64): the race's `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA and QUINELLA on
+    that board, each the pool's own latest total, null where there is none;
+  - `board_<cp>_avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and pool-total
+    rows used: the race's board is in hand only once its latest row is, even for a runner whose
+    own WIN row is older;
+  - `has_board_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
+    every other column null (a runner on no capture, a race without rows, a day without a file).
+    Counted `rows_without_board_<cp>`.
+
 ## The weather blocks
 
 `blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the
@@ -506,7 +536,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `y_price` | runners | jravan (final_odds, pool_votes, dividends) | label | #897 Add the final odds, votes and dividends label block to the frame |
 | - | - | - | - | #898 Refuse y_ labels and unruled frame columns at the model boundary |
 | `captures` | long | jravan (odds_timeseries day files) | avail | #899 Build the board capture panel from the JRA-VAN history |
-| `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (via `captures`) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
+| `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (odds_timeseries day files, read as `captures` reads them) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
 | `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
 | `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
