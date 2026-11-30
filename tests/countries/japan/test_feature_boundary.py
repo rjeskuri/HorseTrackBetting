@@ -811,3 +811,282 @@ def test_availability_fallback_is_read_from_the_availability_rules(
     edited = _availability(tmp_path, edit)
     assert availability_fallback("odds_timeseries", rules=edited) == board
     assert availability_fallback("track_condition", rules=edited) == going
+
+
+# ---------------------------------------------------------------------------------------------
+# The master frame at the model boundary (#898, epic #892)
+#
+# `frame_features(columns, *, dictionary=None) -> list[str]` approves frame columns by the data
+# dictionary (`frame.dictionary.dictionary()`): the list is returned unchanged (a new list, the
+# order kept) when every column is of kind `feature` or `has` in a block whose rule is `avail` or
+# `static`. Otherwise nothing is approved and the message names every refused column as
+# `frame.<column>`: `FeatureNotApproved` for a label (every y_ column, whatever the dictionary
+# says, y_has_ flags too), a `key` or `avail` column, a column of a `pending` or `label` block;
+# `UnclassifiedColumn` for a column the dictionary lacks.
+#
+# Ruling: the dictionary table has no block rule (`dictionary()` returns exactly `FIELDS`, and its
+# `rule` column is the column's availability text). The block's rule is read from an optional
+# `block_rule` column of the table passed in; a table without one (the default, or
+# `dictionary()` passed explicitly) has each column's block looked up by its `block` name in
+# `frame.blocks.registry()` and that block's `Block.rule` used. The tests below inject a table
+# built through the real `dictionary(blocks=...)` from synthetic Blocks plus a `block_rule` column.
+# ---------------------------------------------------------------------------------------------
+
+from horsetrack.countries.japan.frame import dictionary as frame_dictionary  # noqa: E402, I001
+from horsetrack.countries.japan.frame.blocks import registry as frame_registry  # noqa: E402, I001
+from horsetrack.countries.japan.frame.spec import Block, Column  # noqa: E402, I001
+
+
+def _frame_features(columns, **kwargs):
+    from horsetrack.countries.japan.feature_boundary import frame_features
+
+    return frame_features(columns, **kwargs)
+
+
+def _refused_names(message: str) -> set[str]:
+    return set(re.findall(r"frame\.(\w+)", message))
+
+
+def _synthetic_block(name: str, rule: str, columns: list[Column]) -> Block:
+    return Block(
+        name=name,
+        panel="runners",
+        rule=rule,
+        sources=("synthetic",),
+        build=lambda year, spine: pd.DataFrame(),
+        columns=lambda: list(columns),
+    )
+
+
+def _col(name: str, kind: str) -> Column:
+    return Column(name, kind, "float64", "synthetic/t.c", "synthetic rule")
+
+
+def _custom_dictionary() -> pd.DataFrame:
+    """A small dictionary of synthetic blocks, with the `block_rule` column the blocks' rules."""
+    blocks = {
+        "s_avail": _synthetic_block(
+            "s_avail",
+            "avail",
+            [
+                _col("race_id", "key"),
+                _col("horse_id", "key"),
+                _col("s_a_feat", "feature"),
+                _col("s_a_has", "has"),
+                _col("s_a_avail", "avail"),
+                _col("y_s_a", "label"),
+                _col("y_has_s_a", "has"),
+            ],
+        ),
+        "s_static": _synthetic_block(
+            "s_static", "static", [_col("s_st_feat", "feature"), _col("s_st_has", "has")]
+        ),
+        "s_pending": _synthetic_block(
+            "s_pending", "pending", [_col("s_p_feat", "feature"), _col("s_p_has", "has")]
+        ),
+        "s_label": _synthetic_block(
+            "s_label", "label", [_col("s_l_feat", "feature"), _col("y_s_l", "label")]
+        ),
+    }
+    table = frame_dictionary.dictionary(blocks)
+    table["block_rule"] = table["block"].map({n: b.rule for n, b in blocks.items()})
+    return table
+
+
+def _real() -> tuple[pd.DataFrame, dict]:
+    return frame_dictionary.dictionary(), frame_registry()
+
+
+def _ambiguous(table: pd.DataFrame) -> set[str]:
+    """Columns the real dictionary declares in more than one kind (horse_id, horse_no: a key of
+    one block, a feature of another); left to the implementation, so no test names them."""
+    kinds = table.groupby("column")["kind"].nunique()
+    return set(kinds[kinds > 1].index)
+
+
+def _real_columns(kind: tuple[str, ...], rules: tuple[str, ...]) -> list[str]:
+    table, blocks = _real()
+    skip = _ambiguous(table)
+    return [
+        c
+        for c, k, b in zip(table["column"], table["kind"], table["block"], strict=True)
+        if k in kind and blocks[b].rule in rules and not c.startswith("y_") and c not in skip
+    ]
+
+
+def _real_of_kind(kind: str) -> list[str]:
+    table, _ = _real()
+    skip = _ambiguous(table)
+    return sorted(
+        {c for c, k in zip(table["column"], table["kind"], strict=True) if k == kind} - skip
+    )
+
+
+def test_frame_features_refuse_every_y_column():
+    table, blocks = _real()
+    y_columns = [c for c in table["column"] if c.startswith("y_")]
+    assert len(y_columns) > 100  # the real dictionary: labels and y_has_ flags
+    assert any(c.startswith("y_has_") for c in y_columns)
+
+    # all at once, and each alone, under the default dictionary and the explicit one
+    for kwargs in ({}, {"dictionary": table}):
+        with pytest.raises(FeatureNotApproved) as caught:
+            _frame_features(y_columns, **kwargs)
+        assert _refused_names(str(caught.value)) == set(y_columns)
+    for column in y_columns[:: max(1, len(y_columns) // 25)]:
+        with pytest.raises(FeatureNotApproved, match=re.escape(f"frame.{column}")):
+            _frame_features([column])
+
+    # whatever the dictionary says: a custom table claiming y_ columns are features of an avail
+    # block (and has flags of a static one) still refuses them
+    custom = _custom_dictionary()
+    custom.loc[custom["column"] == "y_s_a", "kind"] = "feature"
+    custom.loc[custom["column"] == "y_has_s_a", "kind"] = "feature"
+    extra = custom.iloc[[2]].copy()  # s_a_feat's row, renamed into a y_ column of the avail block
+    extra["column"] = "y_claimed"
+    extra["kind"] = "feature"
+    custom = pd.concat([custom, extra], ignore_index=True)
+    for column in ("y_s_a", "y_has_s_a", "y_claimed"):
+        with pytest.raises(FeatureNotApproved, match=re.escape(f"frame.{column}")):
+            _frame_features([column], dictionary=custom)
+    # the same table approves its honest feature, so the refusal is the y_ prefix, not the table
+    assert _frame_features(["s_a_feat", "s_st_feat"], dictionary=custom) == [
+        "s_a_feat",
+        "s_st_feat",
+    ]
+
+
+def test_frame_features_refuse_avail_and_key_columns():
+    table, blocks = _real()
+    for kind in ("avail", "key"):
+        columns = _real_of_kind(kind)
+        assert columns
+        with pytest.raises(FeatureNotApproved) as caught:
+            _frame_features(columns)
+        assert _refused_names(str(caught.value)) == set(columns)
+        assert not isinstance(caught.value, UnclassifiedColumn)
+        for column in columns[:: max(1, len(columns) // 10)]:
+            with pytest.raises(FeatureNotApproved, match=re.escape(f"frame.{column}")):
+                _frame_features([column])
+
+    custom = _custom_dictionary()
+    for column in ("race_id", "horse_id", "s_a_avail"):
+        with pytest.raises(FeatureNotApproved, match=re.escape(f"frame.{column}")):
+            _frame_features([column], dictionary=custom)
+    # a feature-kind column next to a key is still approved alone
+    assert _frame_features(["s_a_feat"], dictionary=custom) == ["s_a_feat"]
+
+
+def test_frame_features_refuse_a_pending_block():
+    table, blocks = _real()
+    pending = _real_columns(("feature", "has"), ("pending",))
+    assert pending, "the real dictionary has pending blocks with feature columns"
+    with pytest.raises(FeatureNotApproved) as caught:
+        _frame_features(pending)
+    assert _refused_names(str(caught.value)) == set(pending)
+    assert not isinstance(caught.value, UnclassifiedColumn)
+    # while the feature columns of the avail and static blocks of the same dictionary pass
+    approved = _real_columns(("feature", "has"), ("avail", "static"))
+    assert approved
+    assert not set(approved) & set(pending)
+    assert _frame_features(approved) == approved
+
+    custom = _custom_dictionary()
+    for column in ("s_p_feat", "s_p_has"):
+        with pytest.raises(FeatureNotApproved, match=re.escape(f"frame.{column}")):
+            _frame_features([column], dictionary=custom)
+    # a non-y_ column of a label block is refused too: only avail and static blocks approve
+    with pytest.raises(FeatureNotApproved, match=re.escape("frame.s_l_feat")):
+        _frame_features(["s_l_feat"], dictionary=custom)
+    # the block's rule decides, not the column: flip the block to avail and the column passes
+    flipped = custom.copy()
+    flipped.loc[flipped["block"] == "s_pending", "block_rule"] = "avail"
+    assert _frame_features(["s_p_feat", "s_p_has"], dictionary=flipped) == ["s_p_feat", "s_p_has"]
+    flipped.loc[flipped["block"] == "s_pending", "block_rule"] = "pending"
+    with pytest.raises(FeatureNotApproved):
+        _frame_features(["s_p_feat"], dictionary=flipped)
+
+
+def test_frame_features_refuse_an_unclassified_column():
+    assert issubclass(UnclassifiedColumn, FeatureNotApproved)
+    table, _ = _real()
+    known = set(table["column"])
+    unknown = ["not_in_the_frame", "another_unknown_column"]
+    assert not known & set(unknown)
+    with pytest.raises(UnclassifiedColumn) as caught:
+        _frame_features(unknown)
+    assert _refused_names(str(caught.value)) == set(unknown)
+    with pytest.raises(UnclassifiedColumn, match=re.escape("frame.not_in_the_frame")):
+        _frame_features(["not_in_the_frame"], dictionary=table)
+
+    # a column that exists only in the injected dictionary is classified there, not elsewhere
+    custom = _custom_dictionary()
+    assert _frame_features(["s_a_feat"], dictionary=custom) == ["s_a_feat"]
+    with pytest.raises(UnclassifiedColumn, match=re.escape("frame.s_a_feat")):
+        _frame_features(["s_a_feat"])
+    # an approved column does not rescue an unclassified one
+    with pytest.raises(UnclassifiedColumn) as caught:
+        _frame_features(["s_a_feat", "s_nowhere"], dictionary=custom)
+    assert _refused_names(str(caught.value)) == {"s_nowhere"}
+    # a y_ column the dictionary lacks is still refused
+    with pytest.raises(FeatureNotApproved, match=re.escape("frame.y_made_up")):
+        _frame_features(["y_made_up"], dictionary=custom)
+
+
+def test_frame_features_approve_features_and_has_flags():
+    approved = _real_columns(("feature", "has"), ("avail", "static"))
+    table, _ = _real()
+    kinds = {c: set(g) for c, g in table.groupby("column")["kind"]}
+    assert {k for c in approved for k in kinds[c]} == {"feature", "has"}
+    assert len(approved) > 100
+
+    # the whole list, the default and the explicit dictionary, unchanged and in the given order
+    assert _frame_features(approved) == approved
+    assert _frame_features(approved, dictionary=table) == approved
+    shuffled = approved[1::2] + approved[::2]
+    assert _frame_features(shuffled) == shuffled
+    assert _frame_features(shuffled[::-1]) == shuffled[::-1]
+    result = _frame_features(tuple(approved[:5]))
+    assert isinstance(result, list) and result == approved[:5]
+    assert _frame_features([]) == []
+    # one at a time too: a table of varied columns, not a constant
+    for column in approved[:: max(1, len(approved) // 40)]:
+        assert _frame_features([column]) == [column]
+
+    custom = _custom_dictionary()
+    assert _frame_features(["s_st_has", "s_a_has", "s_st_feat", "s_a_feat"], dictionary=custom) == [
+        "s_st_has",
+        "s_a_has",
+        "s_st_feat",
+        "s_a_feat",
+    ]
+
+
+def test_a_refusal_names_every_refused_column():
+    table, blocks = _real()
+    good = _real_columns(("feature", "has"), ("avail", "static"))[:3]
+    y_col = next(c for c in table["column"] if c.startswith("y_") and not c.startswith("y_has_"))
+    y_flag = next(c for c in table["column"] if c.startswith("y_has_"))
+    key = "race_id"
+    assert key in _real_of_kind("key")
+    avail_col = _real_of_kind("avail")[0]
+    pending = _real_columns(("feature",), ("pending",))[0]
+    mixed = [good[0], y_col, good[1], key, avail_col, pending, y_flag, good[2], "no_such_column"]
+    refused = {y_col, y_flag, key, avail_col, pending, "no_such_column"}
+    with pytest.raises(FeatureNotApproved) as caught:
+        _frame_features(mixed)
+    names = _refused_names(str(caught.value))
+    assert names == refused
+    assert not names & set(good)
+
+    custom = _custom_dictionary()
+    mixed = ["s_a_feat", "y_s_a", "s_p_feat", "s_a_avail", "s_st_feat", "race_id", "s_l_feat"]
+    with pytest.raises(FeatureNotApproved) as caught:
+        _frame_features(mixed, dictionary=custom)
+    assert _refused_names(str(caught.value)) == {
+        "y_s_a",
+        "s_p_feat",
+        "s_a_avail",
+        "race_id",
+        "s_l_feat",
+    }

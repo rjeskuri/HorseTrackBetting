@@ -28,6 +28,18 @@
 # and the first year each table is complete (the private report holds them, D21).
 inputs:
   # ---------------------------------------------------------------------------------------------
+  # The master frame (#892): one table of every layer's inputs, not a store table
+  master_frame:
+    layers: [C0, C1, C2, C3, C4, C5, C6]
+    role: feature_at_t
+    supplies: []
+    tickets: [892]
+    note: >-
+      The master frame is not a store table, so it supplies no `{source, table, column}`. Its
+      columns are approved by `feature_boundary.frame_features` from the frame's data dictionary
+      (a feature or has column of an avail or static block); its y_ labels never are.
+
+  # ---------------------------------------------------------------------------------------------
   # C0: what is known at t
   card_races:
     layers: [C0, C2, C3, C4]
