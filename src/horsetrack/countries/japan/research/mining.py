@@ -17,7 +17,9 @@ null when the horse lost), era_pre_reform and the feature columns (float32 keeps
   the standardised feature beside the offset ln_q_final, adding era_pre_reform x ln_q_final when
   any fitted row is pre-reform (D10 as amended), and takes the two-sided p of the feature's
   coefficient from its meeting-clustered sandwich standard error. A race where any runner lacks
-  the feature is left out of that fit, so every fitted race keeps its whole field;
+  the feature is left out of that fit, so every fitted race keeps its whole field; a feature that
+  never varies within a fitted race (a race-level flag) is a failed fit, since the conditional
+  likelihood cannot identify it (#829);
 - screens every tested (feature, checkpoint) with Benjamini-Hochberg at `spec.fdr_q`
   (`core.eval.fdr`; a reported screen under D17, it adopts nothing);
 - runs the same pipeline on the features shuffled within race (`shuffle_within_race`, seed
@@ -192,6 +194,17 @@ def _refuse(frame: pd.DataFrame, spec: MiningSpec, out_dir: Path) -> None:
 # --------------------------------------------------------------------------- one fit
 
 
+def _varies_within_race(x: np.ndarray, codes: np.ndarray) -> bool:
+    """Whether `x` takes two values in some race: a race-level value cancels in the conditional
+    likelihood, and its fit's information is rounding noise (a finite coefficient and standard
+    error that mean nothing) rather than the singular matrix condlogit refuses."""
+    n = int(codes.max()) + 1
+    lo, hi = np.full(n, np.inf), np.full(n, -np.inf)
+    np.minimum.at(lo, codes, x)
+    np.maximum.at(hi, codes, x)
+    return bool((hi > lo).any())
+
+
 def _fit_one(sub: pd.DataFrame, feature: str) -> dict:
     """The fit of one feature on one checkpoint's rows; raises when no fit is possible."""
     x = sub[feature].to_numpy(dtype=float)
@@ -207,6 +220,8 @@ def _fit_one(sub: pd.DataFrame, feature: str) -> dict:
     std = x.std()
     if not (np.isfinite(std) and std > 0):
         raise ValueError(f"{feature!r} is constant on the fitted rows")
+    if not _varies_within_race(x, codes[keep]):
+        raise ValueError(f"{feature!r} is constant within every race: the races cannot identify it")
     columns = [(x - x.mean()) / std]
     ln_q = sub["ln_q_final"].to_numpy(dtype=float)[keep]
     pre = sub[ERA].to_numpy(dtype=bool)[keep]

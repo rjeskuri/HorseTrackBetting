@@ -393,6 +393,14 @@ the card does not show an abandonment reliably. No view reads the card log yet (
 wires it), so until then all four columns stay under the race-date rule, and a feature or model
 that reads them carries this leak.
 
+A measured alternative for history (#829), which no view reads (the rule above is unchanged):
+`research/absorption_mining.scratch_times` dates each race-day scratch on the board capture panel
+(`frame.blocks.captures`, #899) at the first capture on which the runner's Win price is null with
+scratch status text, after a capture on which it was priced, and writes a year of them privately
+to `features/japan/scratch_times/<year>.parquet` (`scratch_utc`, `scratch_min_to_post`). A scratch
+so dated is known from `scratch_utc` (it happened between the capture before and that one); a
+runner already scratched on its race's first capture stays undated.
+
 Since #417 each table's rule lists these columns under `results_derived` (`meetings: [status]`,
 `races: [field_size, status]`, `runners: [is_scratched]`), so the model boundary can tag them
 (`approximations`, below) from the rules rather than from a list in code.

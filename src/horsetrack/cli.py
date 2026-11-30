@@ -67,6 +67,7 @@ from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
+from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.ensemble import ensemble_app
@@ -150,6 +151,7 @@ mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
 mining.add_typer(layoff_app, name="layoff")
+mining.add_typer(absorption_app, name="absorption")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
