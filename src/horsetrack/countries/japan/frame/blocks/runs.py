@@ -224,5 +224,6 @@ BLOCKS = (
         columns=_columns,
         key=KEY,
         first_year=RUNS_FIRST_YEAR,
+        from_spine=False,
     ),
 )

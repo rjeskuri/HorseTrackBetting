@@ -32,14 +32,18 @@ command run by hand. The same inputs give the same bytes.
 |---|---|---|---|---|
 | `check` | `check.py` | nothing | the workbook against the export | n/a |
 | `races` | `races.py` | `races`, `meetings` | store tables | those of `races`, `meetings` |
+| `race-extras` | `race_extras.py` | `race_extras` | jravan-only | none yet: the frame's `race_extra` and `race_extra_going` blocks are `pending` (#911) |
 | `runners` | `runners.py` | `runners`; fills `races.finish_time_s` | store table | that of `runners` |
+| `runner-extras` | `runner_extras.py` | `runner_extras` | jravan-only | none yet (the frame's `runner_extra` block is `pending`, #912) |
 | `dividends` | `dividends.py` | `dividends` | store table | that of `dividends` |
 | `final-odds` | `odds.py` | `final_odds` | jravan-only | `label_only` |
 | `votes` | `votes.py` | `pool_votes` | jravan-only | `label_only` |
 | `career-counts` | `career_counts.py` | `career_counts` | jravan-only | `offset` on `race_date`, `offset_min: 0` (#407); versions made after the race date dropped |
 | `timeseries` | `timeseries.py` | `odds_timeseries/<YYYY-MM-DD>.parquet` | the odds log's schema | that of `odds_timeseries` |
 | `masters` | `masters.py` | `horses`, `horse_pedigree`; `jockeys`, `trainers` | store tables; jravan-only | `horses` refused, `horse_pedigree` `static`; `current_value` with `in_view` |
+| `people` | `people.py` | `horse_extras`, `owners`, `breeders` | jravan-only | none yet (the frame's `horse_extra`, `owner_master` and `breeder_master` blocks are `pending`, #913) |
 | `bloodlines` | `bloodlines.py` | `breeding_horses`, `produce`, `lineages` | jravan-only | `static` |
+| `sales` | `sales.py` | `sales` | jravan-only | none yet (the frame's `sale` block is `pending`, #914) |
 | `exclusions` | `exclusions.py` | `exclusions` | jravan-only | `offset` on `race_date`, 00:00 JST (#405) |
 | `mining` | `mining.py` | `mining_predictions` | jravan-only | `column` on `created_utc` (the owner's rule C, #406) |
 | `workouts` | `handicap/workouts_jravan.py` | `workouts` | jravan-only | none: its readers apply the module's own publication rule (#229), and the as-of views refuse it |
@@ -123,12 +127,14 @@ so each family maps fields instead of slicing bytes:
   `race_date`, days ascending, the rows without a day last, each day's rows in table order (a
   table whose days do not already ascend is first stably sorted by `race_date`);
   `write_days(writer, table)` writes each slice as its own row group, so its race_date statistics
-  record that one day. `final_odds`, `pool_votes`, `races` and `runners` are written so, and
-  `read_store_table` skips a holdout day's group from the footer (docs/specs/store.md).
-- Output helpers every family uses: `write_parquet(table, path, *, by_day=False)` writes through
-  a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so the same table
-  gives the same bytes; with `by_day`, as `races` and `runners` ask, through `write_days`, else
-  the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
+  record that one day. `final_odds`, `pool_votes`, `races`, `runners` and `career_counts` (#908)
+  are written so, and `read_store_table` skips a holdout day's group from the footer
+  (docs/specs/store.md). Both take `days=`, a date32 per row standing in for `race_date` in a
+  table without one (`dividends`, its race ids' days, #908).
+- Output helpers every family uses: `write_parquet(table, path, *, by_day=False, days=None)`
+  writes through a tmp file in the same folder and `os.replace` (zstd, no wall-clock metadata, so
+  the same table gives the same bytes; with `by_day`, as `races` and `runners` ask, or `days`, as
+  `dividends` does, through `write_days`, else the writer's default row groups); `BuildReport(name, counts, by_year, unmapped, failures)` with `to_json()` (sorted keys,
   counts and codes only, no record content); `write_build_report(report)` writes
   `<reports dir>/jravan-<name>.json` through `core.eval.reports.write_report` with
   `sources=('jravan',)`, which refuses a path inside the repository.
@@ -199,6 +205,41 @@ races without a post time. Not counted (`rail_setting` is not a counted column):
 letter other than A-D, such as `A1` or `A2`, gives a null `rail_setting`, and a race without a
 post time a null `post_time_local`.
 
+## Race extras: the RA items races does not map (#911)
+
+`horsetrack.countries.japan.jravan.race_extras`; `horsetrack japan jravan race-extras [--year
+YYYY ...]`. Every RA item but the record type ID is a column of `races` or of `race_extras`.
+
+- `race_extras.yaml` (committed) maps each RA item, keyed as `records.decode` keys it (the item
+  name, `group/sub`, `name#k`), to an ASCII `column` (`ra_` + a name), a `kind` and a `dtype`.
+  The kinds: `card` (names, codes, conditions by age, prizes, the registered horses, the values
+  before a change), `going` (天候コード, 芝馬場状態コード, ダート馬場状態コード) and `result` (入線頭数,
+  障害マイルタイム, the front and back 3F and 4F, the コーナー通過順位 sub-items, レコード更新区分).
+  The items `races.py` maps with a loss are listed too, so their raw values sit beside the mapped
+  ones: グレードコード, 重量種別コード (an unknown code gives a null `weight_type`), 競走条件コード最若年条件
+  (`000` gives a null `race_class_raw`), トラックコード, コース区分 (`ra_course_code`: `rail_setting`
+  keeps only a turf race's A-D, so a jump race's letter is here alone), 本賞金 (`prize` keeps the
+  winner's), 発走時刻 (`ra_post_time`: an invalid time gives a null `post_time_local`) and the two
+  going codes. The rest of `races.ITEMS` maps without a loss: 競走名本題 trimmed, 距離 and 出走頭数
+  as integers, ラップタイム as cumulative splits (only the unused zero laps dropped).
+  `extras_from_records` and `build_race_extras` refuse,
+  naming it, an item that neither `races.ITEMS` nor the mapping holds.
+- Values are raw: a `string` item is its text as printed (trimmed, blank null), an `int64` item
+  its digits in the layout's own unit (prizes in 100 yen, furlong splits in tenths of a second),
+  a `list<...>` item its occurrences in layout order (a blank occurrence null). A going code that
+  is blank or all zeros is JV-Data's unset: null.
+- `weather` translates 天候コード: `1` FINE, `2` CLOUDY, `3` RAIN, `4` LIGHT RAIN, `5` SNOW, `6`
+  LIGHT SNOW (#402). An unset code gives null in both columns; a code outside the table keeps its
+  raw value with `weather` null and is counted in the report's `unmapped`.
+- `build_race_extras(*, years=None, raw=None, out=None)` reads `stored/RACE/RA/<YYYY>.jvd` one
+  year at a time (the key items and the mapped items only), keeps the races `build_races` keeps
+  (latest version, JRA venues, a race id) and writes `processed/jravan/race_extras.parquet`:
+  `race_id`, `race_date`, the mapping's columns in file order, then `weather`, sorted by
+  `race_id`, one row group per race day, the same bytes for the same inputs. It never writes
+  `races.parquet`. The report, `<reports dir>/jravan-race_extras.json`, holds per year `records`,
+  `versions_dropped`, `deletions`, `non_jra` and `races_written`, and the weather codes outside
+  the table with their counts.
+
 ## SE: runners (#365)
 
 `horsetrack.countries.japan.jravan.runners`; `horsetrack japan jravan runners [--year YYYY ...]`.
@@ -260,6 +301,50 @@ per placing code, the run races with and without the winner's time, the races wh
 differs from their field size, the placed runners without beaten lengths and the demoted ones
 among them, and the runners of abandoned races without a draw.
 
+## Runner extras: the SE items runners skips (#912)
+
+`horsetrack.countries.japan.jravan.runner_extras`; `horsetrack japan jravan runner-extras
+[--year YYYY ...]` writes the jravan-only table `processed/jravan/runner_extras.parquet`: the SE
+items the runners builder does not map, so that every SE item is a column of `runners` or of
+`runner_extras`. It is not in `schemas.TABLES` and has no availability rule yet (#916;
+`config/availability.yaml` is not changed here). Its frame blocks are `runner_extra` and
+`y_runner_extra` (docs/specs/frame.md).
+
+- The mapping is the committed `jravan/runner_extras.yaml`: each SE item, by its `records.decode`
+  key (`1着馬(相手馬)情報/血統登録番号` for a group's sub-item), to an ASCII `column`, a `kind`
+  (`card`, known before the race, or `result`), a `type` and its `unset` values. Besides every
+  item `runners.py` skips (レコード種別ID, the constant record type, aside) it carries, as
+  printed, the items runners turns into its own vocabulary that the ticket names (異常区分コード,
+  the four corner positions, 後3ハロンタイム) and the jockey's and trainer's codes and short
+  names, so that each name sits beside its code. An item filled only in result versions is a
+  result; the SE mining items are results too (the pre-race forecast, with its publication time,
+  is the DM table of `mining`, #406).
+- `build_runner_extras(*, years=None, raw=None, out=None)` reads `stored/RACE/SE/<YYYY>.jvd` one
+  year at a time and keeps, as `build_runners` does, one version per runner
+  (`records.latest_versions` on the layout's key items; a deletion writes nothing) and the JRA
+  venues (01-10). It never touches `runners.parquet`. Holdout days are kept in the file, as in
+  `runners`, and dropped by every reader (`spec.read_year`). A mapped item the layout lacks, or
+  whose `list` disagrees with the layout's repeat, is a `ValueError` before any SE file is read.
+- Columns: `race_id` (`keys.race_id`), `race_date`, `horse_no` (null for 馬番 99, as in
+  `runners`), `horse_id` (the top-level 血統登録番号), then one column per mapping entry in the
+  file's order. Sorted by (`race_id`, `horse_no`, `horse_id`), one row group per race day; the
+  same inputs give the same bytes.
+- Values are the run's own record, never a master's: owner, jockey and trainer codes keep their
+  leading zeros, and the names are the race's own. `text` is cp932 trimmed of half- and full-width
+  spaces, blank null; `int` the number; `tenths` and `hundredths` the integer over 10 or 100
+  (kg, seconds); `hundred_yen` the prize in yen (the item is in units of 100 yen); `mssff` the
+  mining forecast time M SS ff in seconds. The `unset` values are null: zero for 変更前負担重量,
+  入線順位, the corner positions, the mining time and rank; 0 and 999 for 後3F and 後4F; 9999 for
+  タイム差; an all-zero 血統登録番号 in 1着馬(相手馬)情報. 1着馬(相手馬)情報 is two list columns,
+  `rival_horse_ids` and `rival_horse_names`, one entry per occurrence in order, an unset one null.
+- The report, `<reports dir>/jravan-runner-extras.json`, holds per year and in total `records`,
+  `versions_dropped`, `deletions`, `non_jra` and `rows`.
+
+The run on the export: `horsetrack japan jravan runner-extras`, run 2026-11-30. Its counts, wall
+time and peak memory are withheld (D21), in the build report `jravan-runner-extras.json` and in
+`jravan-spec-figures.md` under `$HORSETRACK_DATA_DIR/reports/`, which also holds the comparison
+of the table's keys with `runners.parquet` and a year's frame block build.
+
 ## HR: payouts (#366)
 
 `horsetrack.countries.japan.jravan.dividends` writes the store's `dividends` table for `jravan`
@@ -271,7 +356,14 @@ row for row:
   reads every year file, a named year without a file is a `FileNotFoundError`), keeps JRA venues
   (競馬場コード 01-10) and one version per race (`latest_versions` on 開催年, 開催月日,
   競馬場コード, 開催回, 開催日目, レース番号), and writes `<out>/dividends.parquet` (default
-  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`.
+  `processed/jravan`) through `write_parquet`, stable-sorted by `race_id`, one row group per race
+  day of the race ids (`days`, #908: each group's race_id statistics within one day).
+- `read_dividends(race_dates, *, columns) -> pa.Table` (#908, D14): the rows whose race id's day
+  is one of `race_dates` and a development day (`is_holdout_day`, looked up at call time),
+  exactly `columns`, in file order; no development day asked gives an empty table. Only the row
+  groups whose race_id statistics span one of those days are read, through one
+  `pyarrow.memory_map` handle without pre-buffering, so a holdout day's group has no byte read;
+  the rows read are then kept to those days (a file with groups mixing days reads the same rows).
 - `dividends_from_records(cols)` maps decoded HR arrays to rows. Each paid combination is one row:
   `jurisdiction` `jra`, `race_id` (`keys.race_id`), `pool` (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
   `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`, from the groups 単勝払戻,
@@ -587,6 +679,53 @@ horses by sex, colour, retirement, mark and 産地名, the pedigree names and br
 per ancestor, the retired jockeys and trainers, the jockeys with a stable and their trainer codes,
 and the joins of the jravan runners to `horses`, `jockeys` and `trainers`.
 
+## UM static items, HY, BN and BR: horse extras, owners and breeders (#913)
+
+`horsetrack.countries.japan.jravan.people`; `horsetrack japan jravan people`.
+
+Three jravan-only tables (not in `schemas.TABLES`, no availability rule until #916) beside the
+masters of #370, from the same snapshot export. UM's current items are never read: 馬主コード and
+馬主名, 競走馬抹消区分 and 競走馬抹消年月日, 東西所属コード, 調教師コード and 調教師名略称,
+招待地域名, the prize totals and the placing counts (a runner's owner and trainer at the race are
+in `runner_extras`, #912).
+
+- `build_people(*, raw=None, out=None) -> BuildReport` reads `<raw>/stored/DIFN/{UM,BN,BR}/all.jvd`
+  and `<raw>/stored/HOYU/HY/all.jvd` (`raw` the export root, default `raw/jravan`; a missing file
+  is a `FileNotFoundError`) chunk by chunk, only the items it maps, with the layouts
+  `spec.record_spec('UM'|'HY'|'BN'|'BR')`; keeps one version per key (`records.latest_versions` on
+  血統登録番号, 馬主コード, 生産者コード; a key whose latest record is a deletion, データ区分 0, has no
+  row; UM データ区分 9, a deregistration, is an ordinary version) and writes the three tables in
+  `out` (default `processed/jravan`) through `records.write_parquet`, each sorted by its key, the
+  same records giving the same bytes in any order; no other table there is touched.
+- Text is `records.text` (cp932, trimmed of half- and full-width spaces, blank null), so codes keep
+  their leading zeros. BN's and BR's 本年･累計成績情報 (the year and career totals) are not kept.
+
+| table | column | type | from |
+|---|---|---|---|
+| `horse_extras` | `horse_id` | string | UM 血統登録番号; one row per UM horse |
+| | `horse_mark_code` | string | 馬記号コード, as printed |
+| | `breed_code` | string | 品種コード |
+| | `registered_date` | date32 | 競走馬登録年月日 (null when blank or all zeros; an impossible date null and counted) |
+| | `breeder_code`, `breeder_name` | string | 生産者コード, 生産者名(法人格無) |
+| | `origin` | string | 産地名 |
+| | `name_meaning` | string | HY 馬名の意味由来 of the same 血統登録番号 (null without a kept HY record; an HY horse with no UM row adds no row) |
+| `owners` | `owner_code` | string | BN 馬主コード |
+| | `owner_name_full`, `owner_name` | string | 馬主名(法人格有), 馬主名(法人格無) |
+| | `silks` | string | 服色標示 (the registered silks, current) |
+| `breeders` | `breeder_code` | string | BR 生産者コード (the code UM's 生産者コード carries) |
+| | `breeder_name_full`, `breeder_name` | string | 生産者名(法人格有), 生産者名(法人格無) |
+| | `prefecture` | string | 生産者住所自治省名 (current) |
+
+The owner and breeder masters, like KS and CH, are the export's current values: a name is the name
+at export time. The frame's `owner_master` and `breeder_master` blocks carry the codes and names
+only, tagged `accepted-look-ahead` once #916 gives the tables `current_value` with `in_view`;
+`silks` and `prefecture` stay out of the frame (docs/specs/frame.md, "The people blocks").
+
+The report, `<reports dir>/jravan-people.json`, holds counts only: per record type (UM, HY, BN, BR)
+`records`, `versions_dropped` and `deletions`, the rows written per table,
+`name_meanings_matched` and `invalid_dates`. No figure of the build on the export is in the
+repository (D21).
+
 ## HN, SK, BT: bloodlines (#371)
 
 `horsetrack.countries.japan.jravan.bloodlines` writes `processed/jravan/breeding_horses.parquet`,
@@ -663,6 +802,39 @@ listed above; `jravan-spec-figures.md` holds the removed text: the wall time and
 per-type table (records, versions dropped, deletions, rows written), and the sire ids, pedigree
 ids and lineages with their resolution.
 
+## HS: market sale prices (#914)
+
+`horsetrack.countries.japan.jravan.sales` writes `processed/jravan/sales.parquet`, one row per
+sale of a horse at a market (HOSN HS records): a horse sold more than once has a row per sale.
+The table is not in `schemas.TABLES` and has no availability rule yet; the frame's `sale` block
+(docs/specs/frame.md) is `pending` until it has one.
+
+- `build_sales(*, raw=None, out=None) -> BuildReport` reads `<raw>/stored/HOSN/HS/all.jvd` (`raw`
+  the export root, default `raw/jravan`; a missing file is a `FileNotFoundError`) with the layout
+  `spec.record_spec('HS')` from the workbook at run time, keeps one version per sale
+  (`latest_versions` on the layout's key items 血統登録番号, 主催者・市場コード and
+  市場の開催期間(開始日); a sale whose latest record is a deletion has no row) and writes the table
+  sorted by its content (every column, in schema order) through `records.write_parquet`: the same
+  records give the same bytes whatever their order in the file. Exported schema `SALES_SCHEMA`.
+- Values: text is `records.text` (trimmed of half- and full-width spaces, blank null). The price
+  is the integer as printed: the layout gives 取引価格 in yen (単位 円), so it is not scaled, and it
+  is the nominal price; normalising it across years or markets is a modeling-time derivation.
+
+| column | type | from |
+|---|---|---|
+| `horse_id` | string | 血統登録番号 (null when blank or all zeros) |
+| `sale_code` | string | 主催者・市場コード, as printed |
+| `sale_name` | string | 主催者名称 and 市場の名称, trimmed, joined by one space (either alone when the other is blank) |
+| `sale_start`, `sale_end` | date32 | 市場の開催期間(開始日), (終了日), `YYYYMMDD` (null when blank, zeros or not a date) |
+| `age_at_sale` | int64 | 取引時の競走馬の年齢 (0, a foal's sale, stays 0) |
+| `price_yen` | int64 | 取引価格, yen (null when not a number) |
+| `available_utc` | timestamp[us, UTC] | midnight Asia/Tokyo of the day after `sale_end`, as UTC (null without `sale_end`) |
+
+`horsetrack japan jravan sales` runs the build and writes `reports/jravan-sales.json` through
+`write_build_report`, counts only: `records`, `versions_dropped`, `deletions`, `sales` (rows
+written), `horses` (distinct horse ids) and `null_horse_id`, `null_sale_end`, `null_price_yen`,
+`null_age_at_sale`. No figure of the build on the export is in the repository (D21).
+
 ## DM and TM: data-mining predictions (#406)
 
 `horsetrack.countries.japan.jravan.mining`; `horsetrack japan jravan mining [--year YYYY ...]`
@@ -702,6 +874,62 @@ is withheld (D21).
 - The report, `reports/jravan-mining.json` through `records.write_build_report`, holds counts
   only (`records`, `holdout_skipped`, `versions_dropped`, `deletions`, `non_jra`, `kept`, `rows`,
   in total and per year); its figures are withheld (D21).
+
+## TK, YS and CS: special registrations, the schedule and course notes (#915)
+
+`horsetrack.countries.japan.jravan.notices`; `horsetrack japan jravan notices` writes three
+jravan-only tables to `processed/jravan/`: `special_registrations.parquet` (TK, 特別登録馬),
+`schedule.parquet` (YS, 開催スケジュール) and `course_notes.parquet` (CS, コース情報). None is in
+`schemas.TABLES`, and none has an availability rule yet: #916 gives them the owner's rules, and
+`config/availability.yaml` is not changed here. The frame blocks that follow them are
+`special_reg`, `schedule` and `course_note` (docs/specs/frame.md).
+
+- `build_special_registrations`, `build_schedule`, `build_course_notes`, each
+  `(*, raw=None, out=None) -> BuildReport`, read every `*.jvd` directly in
+  `<raw>/stored/TOKU/TK`, `YSCH/YS` and `COMM/CS` (files in name order) with
+  `spec.record_spec`. No file there is a `FileNotFoundError`, and an `out` inside the repository a
+  `paths.DataDirInsideRepo`, both before anything is written. Each table is written through
+  `records.write_parquet`, sorted, so the same inputs give the same bytes.
+- A TK or YS record's type is checked and its race date read from its 開催年 and 開催月日 bytes
+  alone: a record on a holdout day is read no further and counted only in `holdout_skipped`
+  (D14, as for `mining`).
+- Versions (`records.latest_versions`, the latest データ作成年月日, a tie to the later record; a
+  key whose latest record is a deletion, データ区分 `0`, writes nothing):
+  - TK: one version per race (開催年, 開催月日, 競馬場コード, 開催回, 開催日目, レース番号).
+  - YS: one version per meeting day (the same without レース番号); データ区分 `9`, a cancelled
+    day, is an ordinary version and is kept.
+  - CS: one version per course version (競馬場コード, 距離, トラックコード, コース改修年月日):
+    every renovation date of a course is its own row, and a reissue of a version replaces it.
+- Only JRA venues (01-10) are kept: `jurisdiction` `jra`, `venue` the short code.
+- `created_utc` is データ作成年月日 at 00:00 JST, as UTC; these layouts carry no
+  データ作成時分. It is null when blank or not a valid date. It is the kept record's creation
+  stamp, not a known publication time.
+- Text is cp932, trimmed of half- and full-width spaces, blank as null.
+
+Columns:
+
+- `special_registrations`, one row per slot of 登録馬毎情報 with a 血統登録番号, sorted by
+  `race_id, horse_id`: `jurisdiction`, `race_id` (`keys.race_id`), `race_date`, `venue`, `race_no`,
+  `horse_id` (血統登録番号); the slot's `seq_no` (連番), `horse_name` (馬名), `horse_mark_code`,
+  `sex_code`, `trainer_region_code` (調教師東西所属コード), `trainer_code`, `trainer_name`
+  (調教師名略称), `weight_carried_kg` (負担重量, tenths of a kg), `exchange_code` (交流区分); the
+  race's `special_race_no` (特別競走番号, as printed), `race_name` (競走名本題), `grade_code`,
+  `distance_m`, `track_code`, `handicap_date` (ハンデ発表日, null when `00000000`),
+  `registered_count` (登録頭数); `data_kubun`, `created_utc`.
+- `schedule`, one row per meeting day, sorted by `meeting_id`: `jurisdiction`, `meeting_id`
+  (`keys.meeting_id`), `race_date`, `venue`; for each slot k = 1..3 of 重賞案内,
+  `graded_<k>_special_race_no`, `graded_<k>_race_name`, `graded_<k>_grade_code`,
+  `graded_<k>_distance_m`, `graded_<k>_track_code`, all null for a slot whose 特別競走番号 is blank
+  or all zeros; `data_kubun`, `created_utc`. A layout whose 重賞案内 does not repeat 3 times is a
+  `ValueError`.
+- `course_notes`, one row per course version, sorted by `venue, track_code, distance_m,
+  renovated_on`: `jurisdiction`, `venue`, `distance_m` (距離), `track_code` (トラックコード),
+  `renovated_on` (コース改修年月日), `text` (コース説明), `data_kubun`, `created_utc`.
+
+The reports, `reports/jravan-special-registrations.json`, `jravan-schedule.json` and
+`jravan-course-notes.json` through `records.write_build_report`, hold counts only (`records`,
+`holdout_skipped` for TK and YS, `versions_dropped`, `deletions`, `non_jra`, `kept`, `rows`); their
+figures are withheld (D21).
 
 ## The dump of unmapped families (#363)
 
@@ -904,8 +1132,9 @@ on (`race_id`, `horse_id`).
   開催月日) has no rows either and counts in `created_after_race`; a version made on the race date
   is kept, and an earlier version never stands in for a later one. A blank or invalid
   データ作成年月日 on a kept version cannot be shown to be on or before the race date, so it is
-  dropped and counted in `created_after_race` too. The kept records are sorted, and written as one
-  row group through a `ParquetWriter` (zstd) into a tmp file, then `os.replace`. Rows are sorted
+  dropped and counted in `created_after_race` too. The kept records are sorted, and written one
+  row group per race day (`write_days`, #908; a group per month before) through a `ParquetWriter`
+  (zstd) into a tmp file, then `os.replace`. Rows are sorted
   by `race_id, horse_id, subject, period, condition` (plain string order); the same records, in any
   order and at any chunk size, give the same bytes.
 - What bounds the build's memory: the streaming pass holds one chunk of `chunk_records` raw

@@ -22,7 +22,8 @@ runs in bounded memory in two steps:
    is after its race date, or blank or invalid, has no rows either and counts in
    `created_after_race` (the owner's answer B on #407: such a version could hold the race's own
    result; an earlier version does not stand in for it); its records sorted by race id and horse id,
-   and its rows written as one row group. Race ids start with the date, so the file is sorted by
+   and its rows written one row group per race day (`records.write_days`, #908), so a holdout
+   day's group is skipped from the footer. Race ids start with the date, so the file is sorted by
    `race_id, horse_id, subject, period, condition` (plain string order) throughout, and the same
    records, in any order and at any chunk size, give the same bytes.
 
@@ -361,7 +362,7 @@ def build_career_counts(
     """Read `<raw>/stored/SNPN/CK/all.jvd` (`raw` the export root, default
     `paths.raw_dir('jravan')`), `chunk_records` records at a time, and write
     `<out>/career_counts.parquet` (default `paths.processed_dir('jravan')`), one row group per race
-    month. Returns the counts, no record content (D21)."""
+    day. Returns the counts, no record content (D21)."""
     root = Path(raw) if raw is not None else paths.raw_dir(SOURCE)
     source = root / "stored" / "SNPN" / RECORD_TYPE / "all.jvd"
     if not source.is_file():
@@ -387,7 +388,7 @@ def build_career_counts(
                 counts["rows"] += table.num_rows
                 year = by_year.setdefault(int(month.name[:4]), {"rows": 0})
                 year["rows"] += table.num_rows
-                writer.write_table(table, row_group_size=table.num_rows)
+                records.write_days(writer, table)
                 del table
         os.replace(tmp, target)
     finally:

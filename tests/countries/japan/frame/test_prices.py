@@ -724,6 +724,96 @@ def test_refunds_are_flagged(data: Path) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
+# #908: the block reads the dividends through `jravan.dividends.read_dividends`, so a store
+# written a row group per race day gives up no holdout day's dividends bytes (D14)
+# ---------------------------------------------------------------------------------------------
+
+PAD_DIVIDEND_DAY = date(2016, 6, 5)  # after every other day: its group sits under the footer read
+
+
+def write_dividend_days(path: Path, rows: list[dict]) -> None:
+    """`rows` (race_id order) one row group per race day of their race_ids, uncompressed and
+    without dictionaries, as #908's builder writes them, with a padding day's long rows last."""
+    pad = [
+        {"jurisdiction": "jra", "race_id": f"jra:{PAD_DIVIDEND_DAY.isoformat()}:SAP:{k:02d}",
+         "pool": "WIN", "combination": f"{k}" + "9" * fs.PAD_CHARS, "dividend": 100.0,
+         "is_refund": False}
+        for k in range(1, fs.PAD_ROWS + 1)
+    ]  # fmt: skip
+    rows = [*rows, *pad]
+    schema = arrow_schema("dividends")
+    table = pa.Table.from_pylist(rows, schema=schema)
+    of_day = [fs.day_of(r["race_id"]) for r in rows]
+    with pq.ParquetWriter(path, schema, compression="none", use_dictionary=False) as writer:
+        for day in sorted(set(of_day)):
+            part = table.filter(pa.array([d == day for d in of_day]))
+            writer.write_table(part, row_group_size=part.num_rows)
+
+
+def dividend_layout(data: bytes) -> fs.Layout:
+    """`fs.layout_of` with each row group's days taken from its race_ids (no race_date)."""
+    file = pq.ParquetFile(pa.BufferReader(data))
+    meta = file.metadata
+    extents, days = [], []
+    for g in range(meta.num_row_groups):
+        group = meta.row_group(g)
+        spans = []
+        for c in range(group.num_columns):
+            chunk = group.column(c)
+            first = chunk.data_page_offset
+            if chunk.has_dictionary_page and chunk.dictionary_page_offset is not None:
+                first = min(first, chunk.dictionary_page_offset)
+            spans.append((first, first + chunk.total_compressed_size))
+        extents.append((min(lo for lo, _ in spans), max(hi for _, hi in spans)))
+        ids = file.read_row_group(g, columns=["race_id"]).column("race_id").to_pylist()
+        days.append(frozenset(fs.day_of(r) for r in ids))
+    return fs.Layout(tuple(extents), tuple(days), fs.footer_reads(data))
+
+
+def test_a_holdout_day_s_dividends_row_group_is_not_read(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RACE_E's day a holdout day: the block is built for the other day's runners, with the same
+    values, and the dividends file (a row group per race day) is read through the store reader's
+    handle without a byte of the held day's group."""
+    held = frozenset({fs.day_of(RACE_E)})
+    rows = write_all(data, PRICED_2015, extra_dividends=OTHER_YEAR)
+    path = data / "processed" / "jravan" / "dividends.parquet"
+    write_dividend_days(path, rows.dividends)
+    layout = dividend_layout(path.read_bytes())
+    held_groups = {g for g, days in enumerate(layout.days) if days & held}
+    dev_groups = {g for g, days in enumerate(layout.days) if days == {DAY}}
+    assert len(held_groups) == 1 and len(dev_groups) == 1, layout.days
+    assert not layout.touched(layout.footer) & (held_groups | dev_groups), (
+        "the fixture is too small: its footer read covers the 2015 days"
+    )
+
+    with monkeypatch.context() as mp:
+        asked = fs.stand_in(mp, held)
+        spy = fs.ByteSpy(mp, path.parent)
+        build_year(2015, blocks=[BLOCK])
+        assert held <= set(asked), "the holdout rule was not asked about the held day"
+    copies = spy.opened.get("dividends.parquet")
+    assert copies, (
+        "dividends.parquet was not opened through pyarrow.memory_map or pyarrow.OSFile (the "
+        "store reader's route): its reads cannot be seen"
+    )
+    read = layout.touched(
+        r for f in copies for r in f.reads if r[1] > r[0] and r not in layout.footer
+    )
+    assert not read & held_groups, "the held day's dividends row group was read"
+    assert dev_groups <= read, "the development day's dividends were not read through the handle"
+
+    block = read_block(data, 2015)
+    nos = horse_nos(PRICED_2015)
+    assert {r["race_id"] for r in block} == {RACE_A, RACE_B, RACE_C, RACE_D}
+    for row in block:
+        race_id = row["race_id"]
+        assert_runner(row, expected_runner(rows, race_id, nos[(race_id, row["horse_id"])]))
+        assert_race(row, expected_race(rows, race_id))
+
+
+# ---------------------------------------------------------------------------------------------
 # DoD: every column starts with y_ (answer 8)
 # ---------------------------------------------------------------------------------------------
 

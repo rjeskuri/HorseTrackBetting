@@ -15,6 +15,9 @@ A race without one (an upcoming card race) is found through its own venue number
 when the races frame carries those columns. JRDB's synthetic keys for non-JRA runs (回 and
 日 as letters) match nothing.
 
+Meeting (#910): the JRDB meeting key 場2 年2 回1 日1 (KAB) is the first 10 digits of its races'
+source race keys, YYYY 場 回(2) 日(2); its race_date and venue are the first such store race's.
+
 A row that prints a JRDB id is matched when that id, converted, is the store runner's horse
 at the same race and horse number; when it names another horse it is a mismatch and is
 never rescued by its number. A row without an id (TYB, CYB) takes the store runner at
@@ -33,9 +36,11 @@ import pandas as pd
 from horsetrack.core.config import load_source
 
 COUNTRY, SOURCE = "japan", "jra"
+SECOND_SOURCE = "jravan"  # the jravan store, for the races the jra store lacks (#909)
 CENTURY_PIVOT = 70  # two-digit years >= 70 are 19xx
 _HORSE_ID = re.compile(r"[0-9]{8}")
 _RACE_KEY = re.compile(r"[0-9]{4}[0-9][0-9a-f][0-9]{2}")
+_MEETING_KEY = re.compile(r"[0-9]{4}[0-9][0-9a-f]")
 _RACE_CARD_COLUMNS = ("venue", "race_date", "kai", "nichi", "race_no")
 
 
@@ -64,6 +69,15 @@ def source_race_key(race_key: Any) -> str | None:
         race_key[6:],
     )
     return f"{full_year(year)}{venue}{int(kai):02d}{int(nichi, 16):02d}{race_no}"
+
+
+def meeting_source_key(meeting_key: Any) -> str | None:
+    """A JRDB meeting key (場2 年2 回1 日1, hex) -> the first 10 digits of its races' source race
+    keys: '05264a' -> '2026050410' (Tokyo 2026, 4回, 10日); None for a malformed or non-JRA key
+    (#910)."""
+    if not isinstance(meeting_key, str) or not _MEETING_KEY.fullmatch(meeting_key):
+        return None
+    return source_race_key(f"{meeting_key}00")[:-2]  # type: ignore[index]
 
 
 @dataclass
@@ -135,6 +149,27 @@ def race_source_keys(races: pd.DataFrame) -> pd.Series:
     return key
 
 
+def extend_store(
+    races: pd.DataFrame,
+    runners: pd.DataFrame,
+    more_races: pd.DataFrame,
+    more_runners: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """``races`` and ``runners`` plus another store's races that ``races`` does not hold (by the
+    join's source race key, or by race_id) and those races' runners: a race in both keeps the
+    first store's race and runners alone (#909)."""
+    held_keys = set(race_source_keys(races).dropna())
+    held_ids = set(races["race_id"].dropna())
+    race_id = more_races["race_id"]
+    new = race_id.notna() & ~race_source_keys(more_races).isin(held_keys) & ~race_id.isin(held_ids)
+    added = more_races[new.to_numpy()]
+    added_runners = more_runners[more_runners["race_id"].isin(set(added["race_id"]))]
+    return (
+        pd.concat([races, added], ignore_index=True),
+        pd.concat([runners, added_runners], ignore_index=True),
+    )
+
+
 def _as_dates(values: pd.Series) -> pd.Series:
     stamps = pd.to_datetime(values, errors="coerce")
     return pd.Series(
@@ -165,6 +200,40 @@ def match_races(race_keys: pd.Series, races: pd.DataFrame) -> pd.DataFrame:
             "race_date": _as_dates(found["race_date"]),
         }
     )
+
+
+def match_meetings(
+    meeting_keys: pd.Series, races: pd.DataFrame, printed: pd.Series | None = None
+) -> pd.DataFrame:
+    """``race_date`` (a date) and ``venue`` of the store meeting each JRDB meeting key names; None
+    where no store race carries the key (#910). A meeting postponed partway through keeps its key
+    on two race days, so a record's ``printed`` date picks the store race day of its key on that
+    date; a blank printed date, or one that is no store race day of the key, falls back to the
+    first store race whose source race key starts with ``meeting_source_key``."""
+    lookup = pd.DataFrame(
+        {
+            "_mkey": _mapped(race_source_keys(races), lambda k: k[:10] if k else None),
+            "race_date": _as_dates(races["race_date"]),
+            "venue": races["venue"],
+        }
+    ).dropna()
+    first = lookup.drop_duplicates("_mkey", keep="first")
+    days = lookup.drop_duplicates(["_mkey", "race_date"], keep="first")
+    days = days.rename(columns={"race_date": "_day", "venue": "_day_venue"})
+    wanted = pd.DataFrame(
+        {"_mkey": _mapped(meeting_keys.astype("object"), meeting_source_key).to_numpy()}
+    )
+    on_day = pd.Series(None, index=meeting_keys.index, dtype="object")
+    if printed is not None:
+        on_day = _as_dates(printed.astype("object"))
+    wanted["_day"] = on_day.to_numpy()
+    found = wanted.merge(first, on="_mkey", how="left", validate="many_to_one")
+    found = found.merge(days, on=["_mkey", "_day"], how="left", validate="many_to_one")
+    found.index = meeting_keys.index
+    dated = found["_day_venue"].notna()
+    day = found["_day"].where(dated, found["race_date"])
+    venue = found["_day_venue"].where(dated, found["venue"]).astype("object")
+    return pd.DataFrame({"race_date": _as_dates(day), "venue": venue.where(venue.notna(), None)})
 
 
 def join_store(

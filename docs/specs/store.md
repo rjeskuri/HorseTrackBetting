@@ -53,6 +53,8 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
 | `horse_pedigree` | one horse's pedigree | `horse_id` |
 | `jrdb_pre_race` | one JRDB pre-race row matched to a runner | `race_id, horse_no` |
 | `jrdb_post_race` | one JRDB post-race row matched to a runner | `race_id, horse_no` |
+| `jrdb_races` | one JRDB BAC race programme row matched to a race (#910) | `race_id` |
+| `jrdb_meetings` | one JRDB KAB meeting row matched to a venue's race day (#910) | `race_date, venue` |
 | `track_condition` | one JRA publication of a venue's going for a race date and surface | `race_date, venue, surface, published_utc` |
 | `win_sales` | one publication of a race's Win pool sales | `race_id, published_utc` |
 
@@ -101,7 +103,10 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   `horsetrack japan jrdb build` rewrites it when JRDB UKC is delivered: UKC's rows, plus the
   netkeiba rows for horses UKC lacks, in `jrdb.pedigree.OUTPUT_COLUMNS` (the netkeiba-only
   columns dropped; see `countries/japan/jrdb/tables.py`).
-- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners. Declared
+- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners: the
+  jra store's, and the jravan store's (`processed_dir("jravan")`, #909) for every race the jra
+  store lacks, so the 1999-2009 deliveries match; both read with holdout days dropped, and
+  `reports/jrdb-build.json` counts each table's rows per store and year (`matched_by_store`). Declared
   here: the key columns `race_id, race_date, horse_no, horse_id, race_key, jrdb_horse_id,
   matched_by`. The per-family data columns (`<family>_<column>`, from each family's spec under
   `<data dir>/jrdb/specs`) are written by `horsetrack japan jrdb build`
@@ -111,7 +116,24 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   `raw/jrdb/manifest.json` (`fetched_utc` of the entry whose `file` is the archive; a year pack's
   members share the pack's time; a `.txt` with no entry of its own takes that of the `.zip` of the
   same stem beside it, which `jrdb fetch` unpacked it from). Null when the manifest, the entry or its time is missing or
-  unparseable; never the file's mtime.
+  unparseable; never the file's mtime. `jrdb_pre_race`'s families are KYI, CYB, JOA, TYB and
+  KKA (#910; KKA prints no JRDB id, so its runners are matched by number).
+- **jrdb_races**, **jrdb_meetings** (#910): JRDB BAC (the race programme, from 1999) and KAB (the
+  meeting, from 1999) records matched to the same stores, holdout days dropped; a record the
+  stores do not hold is dropped, and a race printed in two deliveries keeps the later delivery's
+  (a meeting, the later per printed date). `jrdb_races`: `jurisdiction, race_id, race_date` (the store's), `race_key` (as
+  printed), then every BAC column as `bac_<column>` (BAC's own date is `bac_race_date`); found by
+  race key as the runner tables are. `jrdb_meetings`: `jurisdiction, meeting_id`
+  (`jra:<race_date>:<venue>`), `race_date, venue` (the store race's), `meeting_key` (as printed:
+  venue, year, kai, hex nichi), then every KAB column as `kab_<column>`; found by the meeting key
+  against the store races' source race keys (`jrdb.join.match_meetings`): the store race day of
+  the key on KAB's printed date (`kab_race_date`), since a meeting postponed partway through keeps
+  its key on two race days, else (blank, or no store race day of the key) the key's first store
+  race day; two records landing on one (race_date, venue) keep the one printing that day, else
+  the later delivery's. Written by `horsetrack
+  japan jrdb build` beside the runner tables, a row group per race day; a family not delivered
+  gives an empty table with its columns. Both have no availability rule yet (their frame blocks
+  are `pending`).
 - **track_condition** (#90): JRA's going measurements as published, `venue, race_date, surface`
   (`turf`, `dirt`), `going` (the code, as on races), `rail` (the turf course in use, `A` to `D`;
   null on dirt and when not printed), `cushion` (turf only), `moisture_goal, moisture_4c` (%),
@@ -197,8 +219,18 @@ in each table's sorted order (#510), so once rebuilt the same three readers skip
 day's group there byte-for-byte; every model study reads that store (`read_store_table`'s
 default source). A `jra` store built before #510 holds each table in one row group, so its
 holdout rows are still decoded and dropped by the scan's filter until it is rebuilt.
-`horse_runs` (horse_id first) and the undated tables, `dividends` among them, keep groups
-mixing days in either store (follow-up #678). One group per day costs footer size and read
+#908 writes the frame's other sources the same way, a row group per race day: the JRDB tables
+`jrdb_pre_race`, `jrdb_post_race`, `jrdb_races` and `jrdb_meetings` (`jrdb.tables`, the last two
+#910) and `jrdb_workouts`
+(`handicap.workouts`) in the `jra` store, and the jravan `career_counts` (a group per day, not
+per month as before); so `read_store_table` there skips every holdout day's group too. The
+jravan `dividends`, which has no race_date, is written a row group per race day of its race_id
+order (each group's race_id statistics within one day), and its development read
+`jravan.dividends.read_dividends(race_dates, columns=...)` reads only the groups whose race_id
+statistics span a development day asked, so a holdout day's group is skipped from the footer as
+well.
+`horse_runs` (horse_id first), the jra store's `dividends` and the other undated tables keep
+groups mixing days (follow-up #678). One group per day costs footer size and read
 time (measured once for #510, pyarrow 25, on a synthetic jra store of 1,762 days: 741,183
 runners, 57,036 races, 4,738 meetings): the runners footer grows from 20 KB to 7.0 MB, races
 from 15 KB to 5.0 MB and meetings from 4 KB to 1.2 MB, and a price-era `read_store_table` of

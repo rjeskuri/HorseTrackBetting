@@ -1,20 +1,21 @@
 """The frame's year-by-year block build (#893, docs/specs/frame.md).
 
-`build_year(year, blocks=...)` builds the spine, writes it, then builds each named `runners` or
-`pairs` block whose `first_year <= year` from it; the spine is built when such a block (or the
-spine) is named and `year` is on or after its own first year. Each named `long` block whose
-`first_year <= year` is built from its sources alone (#907), with or without the spine. A block
-must return exactly the columns it declares, in order, and a `runners` block the spine's keys in
-the spine's order, else a ValueError naming it and no file of it is written. A block may return a
-pyarrow Table, written as it is (its own types, no pandas metadata). Each file is
-`<frame_dir>/<panel>/<block>/<YYYY>.parquet` (zstd, no pandas index), written through a tmp file
-and `os.replace`, so the same inputs give the same bytes, with its build record
-`<frame_dir>/_build/<block>-<YYYY>.json`: the rows written, the file's sha256, the code version
-(`git rev-parse HEAD`, else 'unknown'), each input's sha256 (the files `read_year` read, and for a
-runners or pairs block the spine file) and the block's counts; no wall time. A year without a
-development race day writes no spine and no runners or pairs block, and a long block with no row
-in the year writes nothing. The frame dir is checked to lie outside the repository before
-anything is read or written.
+`build_year(year, blocks=...)` builds the spine, writes it, then builds each named block built
+from the spine (`from_spine`: every `runners` and `pairs` block, and a `long` block such as
+`captures`) whose `first_year <= year` from it; the spine is built when such a block (or the
+spine) is named and `year` is on or after its own first year. Each named `long` block with
+`from_spine` False (such as `runs`) whose `first_year <= year` is built from its sources alone
+(#907), with or without the spine. A block must return exactly the columns it declares, in
+order, and a `runners` block the spine's keys in the spine's order, else a ValueError naming it
+and no file of it is written. A block may return a pyarrow Table, written as it is (its own
+types, no pandas metadata). Each file is `<frame_dir>/<panel>/<block>/<YYYY>.parquet` (zstd, no
+pandas index), written through a tmp file and `os.replace`, so the same inputs give the same
+bytes, with its build record `<frame_dir>/_build/<block>-<YYYY>.json`: the rows written, the
+file's sha256, the code version (`git rev-parse HEAD`, else 'unknown'), each input's sha256 (the
+files `read_year` read, and for a block built from the spine the spine file) and the block's
+counts; no wall time. A year without a development race day writes no spine and no block built
+from it, and a long block built from its sources with no row in the year writes nothing. The
+frame dir is checked to lie outside the repository before anything is read or written.
 """
 
 from __future__ import annotations
@@ -70,12 +71,12 @@ def build_year(year: int, *, blocks: Sequence[str] | None = None) -> YearReport:
         raise ValueError(f"no frame block {unknown}: the blocks are {list(found)}")
     version = code_version()
     rows: dict[str, int] = {}
-    wide = [n for n in names if found[n].panel != "long"]
+    wide = [n for n in names if found[n].from_spine]
     if wide and found[SPINE].first_year <= year:
         rows.update(_build_wide(root, found, wide, year, version))
     for name in names:
         block = found[name]
-        if block.panel != "long" or block.first_year > year:
+        if block.from_spine or block.first_year > year:
             continue
         with collecting() as collected:
             frame = block.build(year, None)
@@ -87,7 +88,7 @@ def build_year(year: int, *, blocks: Sequence[str] | None = None) -> YearReport:
 def _build_wide(
     root: Path, found: dict[str, Block], names: list[str], year: int, version: str
 ) -> dict[str, int]:
-    """The spine of `year`, written, and the named runners and pairs blocks built from it."""
+    """The spine of `year`, written, and the named blocks built from it (`from_spine`)."""
     with collecting() as collected:
         spine = found[SPINE].build(year, None)
     _check(found[SPINE], spine, spine)
