@@ -951,6 +951,27 @@ def _real_of_kind(kind: str) -> list[str]:
     )
 
 
+def _real_pending() -> list[str]:
+    """The real registry's pending-block feature and has columns. Which blocks are pending moves
+    with main (#916 gave the JRA-VAN tables rules; jrdb_tyb is pending in code), and a JRDB block
+    declares its features only from the data dir's schemas (none under `frame_env`), so this may
+    hold only has flags, or nothing once no block is pending: the tests pair it with
+    `_real_with_pending()`, which always has a pending block."""
+    return _real_columns(("feature", "has"), ("pending",))
+
+
+def _real_with_pending() -> pd.DataFrame:
+    """The real dictionary plus the synthetic `s_pending` block, every row's `block_rule` its
+    block's rule in the real registry (or the synthetic one): a real-sized table that declares a
+    pending block whatever the registry has pending."""
+    table, blocks = _real()
+    real = table.copy()
+    real["block_rule"] = real["block"].map({n: b.rule for n, b in blocks.items()})
+    assert real["block_rule"].notna().all()
+    custom = _custom_dictionary()
+    return pd.concat([real, custom[custom["block"] == "s_pending"]], ignore_index=True)
+
+
 @pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_every_y_column():
     table, blocks = _real()
@@ -1019,17 +1040,30 @@ def test_frame_features_refuse_avail_and_key_columns():
 @pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_a_pending_block():
     table, blocks = _real()
-    pending = _real_columns(("feature", "has"), ("pending",))
-    assert pending, "the real dictionary has pending blocks with feature columns"
+    pending = _real_pending()
+    # every pending block of the real registry is in that list by its has flag at least (a flag
+    # needs no data), so the default-dictionary refusal below covers each one there is
+    pending_blocks = {name for name, block in blocks.items() if block.rule == "pending"}
+    assert set(table.loc[table["column"].isin(pending), "block"]) == pending_blocks
+    if pending:
+        with pytest.raises(FeatureNotApproved) as caught:
+            _frame_features(pending)
+        assert _refused_names(str(caught.value)) == set(pending)
+        assert not isinstance(caught.value, UnclassifiedColumn)
+    # the real table with a synthetic pending block in it: refused and named whatever main has
+    # pending, beside the real pending columns
+    with_pending = _real_with_pending()
+    synthetic = ["s_p_feat", "s_p_has"]
     with pytest.raises(FeatureNotApproved) as caught:
-        _frame_features(pending)
-    assert _refused_names(str(caught.value)) == set(pending)
+        _frame_features([*synthetic, *pending], dictionary=with_pending)
+    assert _refused_names(str(caught.value)) == {*synthetic, *pending}
     assert not isinstance(caught.value, UnclassifiedColumn)
     # while the feature columns of the avail and static blocks of the same dictionary pass
     approved = _real_columns(("feature", "has"), ("avail", "static"))
     assert approved
     assert not set(approved) & set(pending)
     assert _frame_features(approved) == approved
+    assert _frame_features(approved, dictionary=with_pending) == approved
 
     custom = _custom_dictionary()
     for column in ("s_p_feat", "s_p_has"):
@@ -1113,13 +1147,31 @@ def test_a_refusal_names_every_refused_column():
     key = "race_id"
     assert key in _real_of_kind("key")
     avail_col = _real_of_kind("avail")[0]
-    pending = _real_columns(("feature",), ("pending",))[0]
-    mixed = [good[0], y_col, good[1], key, avail_col, pending, y_flag, good[2], "no_such_column"]
-    refused = {y_col, y_flag, key, avail_col, pending, "no_such_column"}
+    # a real pending-block column when the registry has one (has_jrdb_tyb today); the synthetic
+    # pending block below names one whatever main has pending
+    real_pending = _real_pending()[:1]
+    mixed = [
+        good[0],
+        y_col,
+        good[1],
+        key,
+        avail_col,
+        *real_pending,
+        y_flag,
+        good[2],
+        "no_such_column",
+    ]
+    refused = {y_col, y_flag, key, avail_col, *real_pending, "no_such_column"}
     with pytest.raises(FeatureNotApproved) as caught:
         _frame_features(mixed)
     names = _refused_names(str(caught.value))
     assert names == refused
+    assert not names & set(good)
+    mixed.insert(5, "s_p_feat")
+    with pytest.raises(FeatureNotApproved) as caught:
+        _frame_features(mixed, dictionary=_real_with_pending())
+    names = _refused_names(str(caught.value))
+    assert names == refused | {"s_p_feat"}
     assert not names & set(good)
 
     custom = _custom_dictionary()
