@@ -245,8 +245,10 @@ every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_go
 - Missing values are null (NaN in floats), never a sentinel. Blocks hold raw values only.
 - A block name is declared once over all the block modules, and so is a column name, unless it is
   a key of one of the blocks declaring it (a long block keyed by a spine feature, such as
-  `captures` on `horse_no`, or carrying a spine key, such as its `horse_id`). `registry()` raises
-  a ValueError naming both modules otherwise.
+  `captures` on `horse_no`, or carrying a spine key, such as its `horse_id`), or both blocks are
+  `pairs` or `long` blocks, which are never joined to the runners frame or to each other (the
+  `avail_utc` of `captures` and `pairs_board`). `registry()` raises a ValueError naming both
+  modules otherwise.
 
 ## Availability rules as block rules
 
@@ -407,6 +409,44 @@ every year from 2003): each runner's WIN and PLACE board at that checkpoint.
   - `has_board_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
     every other column null (a runner on no capture, a race without rows, a day without a file).
     Counted `rows_without_board_<cp>`.
+
+## The pair panel
+
+`blocks/pairs.py` (#901) holds the Quinella and bracket boards at the history checkpoints
+(docs/specs/board-at-t.md, "Quinella and bracket (#795)"), read as `captures` reads its days: the
+lag file first, each spine day's `odds_timeseries` file one day at a time (only its WIN, PLACE,
+QUINELLA and BRACKET_QUINELLA rows), never a holdout day's file (`holdout_day`), a missing one
+counted (`missing_day_file`). Each checkpoint's rows are `checkpoints.checkpoint_rows`. Every year
+is built.
+
+- `pairs_board`, panel `pairs`, rule `avail`, key `race_id, pool, pair, checkpoint`: one row per
+  QUINELLA and BRACKET_QUINELLA pair of a race at each checkpoint whose board has it.
+  - `pair` is `a,b` with a < b (QUINELLA) or `x,y` with x <= y (BRACKET_QUINELLA, `1,1` a
+    same-bracket pair). A combination that is not two positive numbers, or a QUINELLA naming one
+    horse twice, is dropped (`unreadable_pair`).
+  - `stamp_utc` (the row's stamp), `avail_utc` (stamp + lag_s), `age_s` (((post - k min) - stamp)
+    in seconds at `t<k>`, null at eve and morning), `odds` (null where unpriced, and for a
+    QUINELLA pair naming a runner scratched on that board, its WIN or PLACE `status_raw`, stripped
+    of padding, `SCR` (our logs) or JRA-VAN's `****` or `----` (cancelled after or before sale;
+    `0000`, no votes, is no scratch); bracket pairs keep theirs) and `pool_yen` (the pool's
+    `__pool__` investment on that board).
+  - Labels by (race_id, pool, pair), the same on each checkpoint row: `y_final_odds`
+    (final_odds), `y_final_votes` (pool_votes), `y_dividend` (dividends; null on a refund row or
+    without a paid row) and `y_refund` (true on a refund row, false on a paid row, null without a
+    row). final_odds and pool_votes are read through `read_year(..., touches_price=True,
+    full_era=True)`, the dividends through `read_dividends` over the spine's days.
+- `pairs_<cp>`, one `runners` block per checkpoint (rule `avail`), raw transforms of the race's
+  board at cp:
+  - `qn_<cp>_share`: the sum of 1/odds over the priced QUINELLA pairs holding the horse, over that
+    sum over all the race's priced pairs (the shares sum to 2); `qn_<cp>_rank`: 1 for the largest
+    share, ties taking the lowest rank (shares equal to 12 decimals tie), over the race's
+    unscratched runners; `qn_<cp>_min_odds`: the shortest priced pair holding the horse.
+  - `bq_<cp>_share` and `bq_<cp>_rank`: the same over the bracket pairs holding the horse's
+    bracket (`runners.bracket`), a same-bracket pair counted once, so a bracket's horses tie.
+  - A runner scratched on that board has null values. `has_pairs_<cp>` is 1 where the race has the
+    board and the runner a horse_no (a scratched runner included), else 0 with null values, and
+    `pairs_<cp>_avail_utc` is then the board's latest stamp (its pair, WIN and PLACE rows) +
+    lag_s.
 
 ## The weather blocks
 
