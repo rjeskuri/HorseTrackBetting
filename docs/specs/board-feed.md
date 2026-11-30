@@ -383,24 +383,37 @@ adopted, and nothing here places or sizes a bet.
 `build_best_bets` of the day for that venue as of the server's clock (`feed.utc_now`), rebuilt at
 most every `min_rebuild_s` per venue, gzip when asked, no ETag:
 `{race_date, venue, generated_utc, race: {race_id, race_no, post_utc} | null, checkpoint_min,
-frozen, board_capture_utc, note, best_bets: [...], unmatched: [...], by_pool: [...]}`.
+frozen, measured_at, cells, board_capture_utc, note, best_bets: [...], unmatched: [...],
+by_pool: [...]}`.
 
 - Rows: the private leaderboard JSON (`leaderboard_build.PRIVATE_JSON` under the reports dir,
   read at the first request and again when its size or mtime changes; [] without it). Eligible:
-  selection `predicted_final@T-k` at the current checkpoint k, or `decision_time`; a shrunk
-  return; n >= 100 (whatever its unit) and n_meetings >= 20; licensed rows included (the page is
-  token-gated and never in the repository). look_ahead, card_only and unknown rows never.
+  selection `predicted_final@T-k` at the checkpoint whose rows are read (T-11 or T-6; T-6 at the
+  final checkpoint, #818), or `decision_time`; a shrunk return; n >= 100 (whatever its unit) and
+  n_meetings >= 20; licensed rows included (the page is token-gated and never in the repository).
+  look_ahead, card_only and unknown rows never, nor #713's v1 rows at T-10, T-5 and T-2 (in-sample;
+  they stay on the leaderboard).
 - The race: the venue's first race whose post time (the post-time sidecar, so a delayed post
-  counts) is after now; null once the venue's last race has gone. The checkpoint is T-10 while
-  more than 5 min to the post, T-5 while more than 2, T-2 from post - 2 on.
-- The board: before post - 2 the board as of now (`frozen: false`, provisional); from post - 2
-  the latest row of each price captured (`snapshot_utc`) at or before post - 2 among the rows
-  available by now (the capture rule the ladder used before #819 moved it to the page clock;
-  `frozen: true`, so a later capture changes nothing). It is
-  projected to the final with `models.nowcast` by `predicted_final.project_board`, tau the
-  minutes from the board's capture to the post. No capture yet or no nowcast: no best bets, with
-  `note` saying why.
-- Matching: a row whose rule is a `predicted_final.RULES` rule of its family (#713) is read with
+  counts) is after now; null once the venue's last race has gone. The checkpoint (#818, owner
+  decision 3a) is T-11 while more than 6 min to the post, T-6 while more than `final_min`,
+  T-`final_min` from post - `final_min` on; `final_min` is decision.yaml's `primary_min` (2 today),
+  read at every build, so another final checkpoint is a config change.
+- The board: at checkpoint k, `snapshot.live_checkpoint` (#818): among the rows fetched by now,
+  the latest of each price whose page clock (`source_update_utc`) is at or before post - k, like
+  for like with the JRA-VAN history boards T-11 and T-6. At T-11 and T-6 it is provisional
+  (`frozen: false`; a later capture whose page clock is still before post - k can change it); at
+  the final checkpoint `frozen: true`, so a capture whose page clock is after post - `final_min`
+  changes nothing. It is projected to the final with `models.nowcast` by
+  `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
+  to the post. No capture yet or no nowcast: no best bets, with `note` saying why.
+- What was read (#818): `measured_at` is "T-11" at T-11 and "T-6" at T-6 and at the final
+  checkpoint, where the T-6 rows' rules are read on the board projected with the live fit's
+  logged cells. `cells` is then "logged: <n> days", n the distinct days of the live nowcast fit's
+  `logged_meetings` in its manifest (`models/japan/v0/manifest-nowcast-live-<fit_id>.json` under
+  the data dir, written by `nowcast_folds.fit_live`; fit_id is `models.ids["nowcast"]`); null
+  without that manifest, and at T-11 and T-6.
+- Matching: a row whose rule is a `predicted_final.RULES` rule of its family (#713), or of #798's
+  re-run of that family (`japan-713-predicted-final-v2-<x>`, the T-11 and T-6 rows), is read with
   that rule's picker on the projected board; every other row (another family, an unknown or an
   unmeasured rule) is listed in `unmatched`, never dropped. A rule that buys nothing on the board
   is in neither list. Each ticket (pool, combination as the feed writes it) appears once, under its
@@ -427,7 +440,10 @@ and the page polls `best-bets?venue=<that venue>` with the other feeds) lists th
 bets from `by_pool`, one section per pool (`data-best-pool`, in the payload's order, no section
 for a pool without an entry), each entry (`data-best-group`) with its figures, its tickets' current
 odds from /feed and Model p from /shadow-feed (`-` without one), the rule and the rows collapsed
-under it, then the unmatched rows. A payload without `by_pool` draws the flat list as before. Nothing is coloured by value
+under it, then the unmatched rows. The tab names the checkpoint (`data-best-checkpoint`,
+"provisional at T-11", "provisional at T-6" or "frozen at T-<final_min>") and, when `measured_at`
+is not that checkpoint, which rows it reads and the `cells` text (`data-best-measured`). A payload
+without `by_pool` draws the flat list as before. Nothing is coloured by value
 beyond the strong and muted highlight classes. On the race page the race's
 top three best bets each carry a rank badge in their row (`data-best-rank`, `data-highlight`
 `strong` or `muted`, by class, never an inline style), only for the payload of the race drawn,
