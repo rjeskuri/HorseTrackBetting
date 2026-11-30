@@ -266,6 +266,40 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## The data dictionary and the check
+
+`dictionary.py` (#895) holds the data dictionary.
+
+- `dictionary(blocks=None)` returns one row per declared column of every block, with the fields
+  `column, block, panel, kind, dtype, source, rule, approximations, note`. Blocks come in registry
+  order and columns in declared order, so a key column has a row in each block.
+- `resolve(columns, blocks=None)` maps each column to its block. A key maps to `spine`, and an
+  undeclared column is a KeyError.
+
+`horsetrack japan frame dictionary [--write-doc]` writes the private
+`$HORSETRACK_DATA_DIR/reports/frame-dictionary.md` through `write_report` (sources jravan and
+jrdb). The report holds the dictionary and each column's non-null share per year of the built files,
+counted from the Parquet footers' null counts. With `--write-doc` it also writes
+`docs/specs/frame-dictionary.md`, which holds only the declarations (names, kinds, dtypes, sources,
+rules and notes) and no figure from the data. A JRDB block's column names may be committed, its
+values never (D21).
+
+`horsetrack japan frame check [--year YYYY ...]` runs `check.check_frame` and writes
+`reports/frame-check.md` through `write_report`. It exits 1 on any failure, else 0, and 2 on an
+error. It reads one file and a few columns at a time. A file fails when:
+
+- it lacks a declared column of its block or holds an undeclared one, or its columns are out of
+  declared order;
+- it is a runners file whose keys are not the spine's of that year in the spine's order, or whose
+  keys are null or repeated;
+- a `race_date` is a holdout day (`is_holdout_day`);
+- a `has` column holds anything but 0 and 1, or a `has_<block>` 0 row holds a value in a feature
+  column of the block (`y_has_<block>`: a label column).
+
+A built file of an undeclared block also fails, and so does a `--year` without a spine file. Each
+block's sources (its build records' inputs) whose row groups may mix a holdout day with development
+days, by the footers' race_date min and max, give a warning, never a failure.
+
 ## The capture panel
 
 `blocks/captures.py`, the long block `captures` (#899; rule `avail`, key `race_id, horse_no,
