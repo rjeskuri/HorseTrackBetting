@@ -240,12 +240,22 @@ def _set_missing(manifest: dict[str, Any], url_path: str, status: int | None, wh
     manifest["missing"] = kept
 
 
-def _held(item: Item, manifest: dict[str, Any], raw: Path) -> bool:
-    entries = [e for e in manifest["files"] if isinstance(e, dict)]
-    return (
-        any(e.get("url_path") == item.url_path or e.get("file") == item.file for e in entries)
-        or (raw / item.file).exists()
-    )
+def _holdings(manifest: dict[str, Any]) -> set[str]:
+    """Every url_path and file the manifest's "files" entries name."""
+    names = set()
+    for entry in manifest["files"]:
+        if isinstance(entry, dict):
+            names.update(
+                v for v in (entry.get("url_path"), entry.get("file")) if isinstance(v, str)
+            )
+    return names
+
+
+def _held(item: Item, manifest: dict[str, Any], raw: Path, held: set[str] | None = None) -> bool:
+    """A "files" entry names its url_path or file (`held`: `_holdings(manifest)`, worked out once
+    by a caller asking about many items), or its archive is on disk."""
+    names = _holdings(manifest) if held is None else held
+    return item.url_path in names or item.file in names or (raw / item.file).exists()
 
 
 def _recheck_after(item: Item, manifest: dict[str, Any], now: datetime) -> datetime | None:
@@ -367,11 +377,32 @@ def _store(
     return entry, len(members)
 
 
+def _take(
+    fetcher: Fetcher,
+    item: Item,
+    manifest: dict[str, Any],
+    manifest_path: Path,
+    auth: OriginAuth,
+    when: datetime,
+) -> tuple[dict[str, Any], int] | int:
+    """Request `item` (at `when`) and record the answer in the saved manifest: (its new entry, the
+    members unpacked) once stored, or its missing status (404/410). Stop for anything else."""
+    got = _get(fetcher, item, auth)
+    if isinstance(got, int):
+        _set_missing(manifest, item.url_path, got, _iso(when))
+        _save(manifest_path, manifest)
+        return got
+    entry, members = _store(item, got, manifest_path.parent, when)
+    manifest["files"].append(entry)
+    _set_missing(manifest, item.url_path, None, "")
+    _save(manifest_path, manifest)
+    return entry, members
+
+
 def _fetch(
     todo: list[Item], manifest: dict[str, Any], manifest_path: Path, auth: OriginAuth
 ) -> tuple[int, int]:
     """Request each item in turn, saving the manifest after each answer; (fetched, missing)."""
-    raw = manifest_path.parent
     fetched = missing = 0
     with Fetcher(SOURCE, http=_http(len(todo))) as fetcher:
         for item in todo:
@@ -381,20 +412,15 @@ def _fetch(
                            "after 19:00 JST")  # fmt: skip
                 break
             try:
-                got = _get(fetcher, item, auth)
-                if isinstance(got, int):
-                    _set_missing(manifest, item.url_path, got, _iso(when))
-                    _save(manifest_path, manifest)
-                    missing += 1
-                    typer.echo(f"  missing {item.name}: HTTP {got} (asked again after "
-                               f"{_jst(when + MIN_RECHECK)} or with --retry-missing)")  # fmt: skip
-                    continue
-                entry, members = _store(item, got, raw, when)
+                got = _take(fetcher, item, manifest, manifest_path, auth, when)
             except Stop as stop:
                 raise Stop(f"{stop} ({fetched} fetched and {missing} missing before)") from None
-            manifest["files"].append(entry)
-            _set_missing(manifest, item.url_path, None, "")
-            _save(manifest_path, manifest)
+            if isinstance(got, int):
+                missing += 1
+                typer.echo(f"  missing {item.name}: HTTP {got} (asked again after "
+                           f"{_jst(when + MIN_RECHECK)} or with --retry-missing)")  # fmt: skip
+                continue
+            entry, members = got
             fetched += 1
             typer.echo(f"  fetched {item.file} ({entry['size']} bytes, {members} members "
                        f"unpacked, published {entry['published_utc'] or 'unknown'})")  # fmt: skip
@@ -464,11 +490,12 @@ def launch_agent() -> dict[str, Any]:
 # ------------------------------------------------------------------ the command
 
 
-def _families(text: str | None) -> list[str]:
+def _families(
+    text: str | None, known: tuple[str, ...] = (*ZIP_FAMILIES, *LZH_FAMILIES)
+) -> list[str]:
     if text is None:
         return list(DEFAULT_FAMILIES)
     wanted = list(dict.fromkeys(f.strip().upper() for f in text.split(",") if f.strip()))
-    known = (*ZIP_FAMILIES, *LZH_FAMILIES)
     if not wanted or any(f not in known for f in wanted):
         raise typer.BadParameter(f"known families: {', '.join(known)}", param_hint="--families")
     return wanted
