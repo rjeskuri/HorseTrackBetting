@@ -27,7 +27,8 @@ now and P the pool total:
 `mining.confirm` read: race_date, meeting_id, won and win_dividend from the labels (the y_price
 block's names), ln_q_final (the final Win prices normalised), ln_q_proj (the T-k Win board
 projected by its fold's nowcast, `FoldNowcasts.nowcast_for`; NaN where it refuses the day) and
-era_pre_reform (D10). `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; the command
+era_pre_reform (D10); a features row without a label or a final Win price (a runner scratched
+after T-k) is left out. `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; the command
 `horsetrack japan mining money-flow discover|freeze|confirm` runs it on the real frame a year at a
 time (the T-6-to-close move is a target, never a feature; nothing here places or sizes a bet).
 """
@@ -352,6 +353,9 @@ def harness_frame(
         how="inner",
         validate="many_to_one",
     )
+    # a runner on the T-k board without a final Win price (scratched after T-k) is not in the
+    # race the final prices and the result describe: the harness's offset needs ln_q_final
+    out = out.loc[np.isfinite(out["ln_q_final"].to_numpy(dtype=float))]
     out = out.merge(
         board[["race_id", "horse_id", "checkpoint", "ln_q_proj"]],
         on=["race_id", "horse_id", "checkpoint"],
@@ -416,10 +420,12 @@ def _discovery_path() -> Path:
     return _out_dir() / f"{FAMILY}-discovery.json"
 
 
-def real_frame(years: Iterable[int], *, nowcasts, echo=print) -> pd.DataFrame:
+def real_frame(
+    years: Iterable[int], *, nowcasts, echo=print, keep: Sequence[str] | None = None
+) -> pd.DataFrame:
     """The harness frame of the real panel, built a year at a time: the capture panel
     (`load_captures`, column-scoped), the y_price and y_result labels and the board_t11 / board_t6
-    Win prices (`load_frame`), the T-k features cast to float32."""
+    Win prices (`load_frame`), the T-k features cast to float32 (only `keep` of them, if given)."""
     from horsetrack.countries.japan.frame.blocks.captures import load_captures
     from horsetrack.countries.japan.frame.load import load_frame
 
@@ -431,7 +437,8 @@ def real_frame(years: Iterable[int], *, nowcasts, echo=print) -> pd.DataFrame:
             [flow_features(panel, checkpoint=k) for k in CHECKPOINTS], ignore_index=True
         )
         del panel
-        feats = feats.astype(dict.fromkeys(FEATURE_COLUMNS, "float32"))
+        names = list(FEATURE_COLUMNS) if keep is None else list(dict.fromkeys(keep))
+        feats = feats.loc[:, [*KEYS, *names]].astype(dict.fromkeys(names, "float32"))
         rows = load_frame([year], columns=[*_LABEL_FRAME_COLUMNS, *board_columns])
         venue = rows["venue"].astype(str)
         labels = pd.DataFrame(
@@ -549,16 +556,113 @@ def confirm_command(
     last_year: int = typer.Option(..., "--last-year", help="The last race year read."),
     n_boot: int = typer.Option(1000, "--n-boot", help="Bootstrap replicates (as frozen)."),
 ) -> None:
-    """Confirmation walk-forward from 2020-Q1 on the frozen spec; writes the member files."""
-    frame = real_frame(_years(first_year, last_year), nowcasts=_nowcasts(), echo=typer.echo)
+    """Confirmation walk-forward from 2020-Q1 on the frozen spec; writes the member files and the
+    private experiment report."""
+    spec, discovery = mining_spec(), load_discovery()
+    keep = [s.feature for s in discovery.survivors]
+    frame = real_frame(
+        _years(first_year, last_year), nowcasts=_nowcasts(), echo=typer.echo, keep=keep
+    )
     result = confirm(
         frame,
-        mining_spec(),
-        load_discovery(),
+        spec,
+        discovery,
         registry=default_registry("japan"),
         out_dir=_out_dir(),
         n_boot=n_boot,
     )
     for name, path in result.members.items():
         typer.echo(f"member {name}: {path}")
-    typer.echo(f"{len(result.table)} rows; report {result.report}")
+    report = write_report(
+        _out_dir() / f"{FAMILY}-experiment.md",
+        experiment_report(spec, discovery, result),
+        sources=SOURCES,
+    )
+    typer.echo(f"{len(result.table)} rows; report {result.report}; experiment report {report}")
+
+
+# --------------------------------------------------------------------------- the report
+
+
+def _num(value, digits: int = 4) -> str:
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        return "-"
+    return f"{value:.{digits}g}" if isinstance(value, float) else str(value)
+
+
+def experiment_report(
+    spec: mining.MiningSpec, discovery: mining.Discovery, result: mining.Confirmation
+) -> str:
+    """The private experiment report (docs/experiment-report.md's headings) of a confirmation; it
+    holds JRA-VAN figures, so it goes through `write_report` only (D21)."""
+    table = result.table
+    real = discovery.table[discovery.table["run"] == "real"]
+    lines = [
+        f"# Experiment report: {FAMILY}, member {MEMBER} (#{TICKET})",
+        "",
+        "Private (D21): built on JRA-VAN boards; never committed.",
+        "",
+        "## Hypothesis",
+        "",
+        "Money arriving on a horse faster than its share of the pool so far (flow against the "
+        "stock, in Win and Place, over 5, 15 and 60 minutes and overnight), the trend of its ln "
+        "odds, its run of shortenings, favourite changes and its largest move carry information "
+        "on the winner beyond the final price. Null: no feature survives BH at q "
+        f"{spec.fdr_q} on discovery (to {spec.discovery_end}) more often than the within-race "
+        "placebo, and the confirmed member's Win bets at p / q_proj >= k return no more than the "
+        "crowd's price pays walk-forward from 2020-Q1.",
+        "",
+        "## Variants tried",
+        "",
+        f"Discovery: {discovery.tested} (feature, checkpoint) tested, "
+        f"{int((real['status'] == 'failed').sum())} failed fits, {len(discovery.survivors)} "
+        f"survivors; the placebo kept {discovery.placebo_survivors}.",
+        "",
+    ]
+    lines += [
+        f"- survivor {s.feature} at T-{s.checkpoint}, sign {'+' if s.sign > 0 else '-'}"
+        for s in discovery.survivors
+    ] or ["- no survivor"]
+    lines += [
+        "",
+        "Confirmation (walk-forward folds after discovery_end, meeting bootstrap, one-sided):",
+        "",
+        "| run | T-k | k | member | status | bets | meetings | return per ¥100 | lo | hi | "
+        "LL gain |",
+        "|" + "---|" * 11,
+    ]
+    for r in table.itertuples(index=False):
+        lines.append(
+            f"| {r.run} | {int(r.checkpoint)} | {float(r.k):g} | {r.member} | {r.status} | "
+            f"{_num(r.n_bets)} | {_num(r.n_meetings)} | {_num(r.return_per_100)} | "
+            f"{_num(r.ci_lo)} | {_num(r.ci_hi)} | {_num(r.log_loss_gain)} |"
+        )
+    scored = table[table["status"] == "scored"]
+    above = scored[scored["ci_lo"] > 100.0]
+    below = scored[scored["ci_hi"] < 100.0]
+    lines += [
+        "",
+        "## Alternatives rejected and why",
+        "",
+        "- #809's board panel: superseded by the master frame (epic #892, owner 2026-11-30); the "
+        "boards are read through `load_captures`, board_t11 and board_t6.",
+        "- The T-6-to-close move as a feature: it is a target, never known at T-6.",
+        "- Pair-pool (Quinella, Bracket) flow: left for a later family; this one is Win and Place.",
+        "- A penalised fit or a feature selection inside the folds: the harness's unpenalised fit "
+        "on the discovery survivors is the pre-registered method (mining.confirmation_spec).",
+        "",
+        "## What this rules out",
+        "",
+        f"- {len(above)} of {len(scored)} scored (run, T-k, k) rows have the lower bound above "
+        f"¥100 per ¥100; {len(below)} have the upper bound below it.",
+        "- A measurement, not a verdict: every row ranks on the private leaderboard (D19).",
+        "",
+        "## Leaderboard rows",
+        "",
+    ]
+    lines += [
+        f"- {spec.family_id}-{mining.CONFIRMATION}/{mining._variant(r)} ({r.run}, {r.status})"
+        for r in table.itertuples(index=False)
+    ]
+    lines += ["", "## Follow-ups filed", "", "- None filed by this run."]
+    return "\n".join(lines) + "\n"
