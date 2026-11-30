@@ -59,6 +59,7 @@ per family, each holding that family's runs.
 - [japan-family-l-floor-tail-favourite-v4](japan-family-l-floor-tail-favourite-v4.md)
 - [japan-family-l-floor-tail-favourite-v5](japan-family-l-floor-tail-favourite-v5.md)
 - [japan-family-p-selection-v1](japan-family-p-selection-v1.md)
+- [japan-form-bands-net-t2-win](japan-form-bands-net-t2-win.md)
 - [japan-form-bands-t2-win](japan-form-bands-t2-win.md)
 - [japan-form-bands-t2-win-v2](japan-form-bands-t2-win-v2.md)
 - [japan-form-bands-t2-win-v3](japan-form-bands-t2-win-v3.md)
