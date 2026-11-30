@@ -22,9 +22,10 @@ Contract pinned here (the coder follows it):
   horse_no, stamp_utc) of the kept captures of the year's spine days, read from
   `<data dir>/processed/jravan/odds_timeseries/<YYYY-MM-DD>.parquet`, with horse_id (the spine's),
   kind, stamp_utc, avail_utc (stamp + lag_s), min_to_post ((post - stamp) in minutes), win_odds,
-  place_lo, place_hi (float32), scratched (the WIN/PLACE row's status_raw is 'SCR'; false
-  otherwise) and win_pool_yen, place_pool_yen, bracket_pool_yen, quinella_pool_yen (the capture's
-  `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA, QUINELLA; null where it has none).
+  place_lo, place_hi (float32), scratched (the WIN/PLACE row's status_raw, stripped, is 'SCR',
+  '****' or '----', #1020; false otherwise) and win_pool_yen, place_pool_yen, bracket_pool_yen,
+  quinella_pool_yen (the capture's `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA,
+  QUINELLA; null where it has none).
   The lag is `board.snapshot.load_board_lag()` (`<data dir>/reports/jravan-board-lag.json`); a
   missing file is `BoardLagUnknown` and no captures file is written; the lag file's sha256 is in
   the block's build record. A holdout day's file (`is_holdout_day` on the file name's date) is
@@ -44,7 +45,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -922,3 +923,117 @@ def test_mask_at_with_the_default_registry_ignores_the_long_captures_block(data:
         out = mask_at(frame, t, keep_labels=False, fill=-1.0)
         pd.testing.assert_frame_equal(out, before, obj=str(label))
     pd.testing.assert_frame_equal(frame, before)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1020: JRA-VAN's scratch texts mark a scratch on the panel. The history day files carry a
+# scratched runner's WIN and PLACE price as '****' (cancelled after sale) or '----' (cancelled
+# before sale), untrimmed, never our logs' 'SCR'; '0000' (no votes) and a blank are no scratch
+# (docs/specs/jravan.md; `pairs.SCRATCH_TEXTS`, docs/specs/frame.md "The pair panel").
+# ---------------------------------------------------------------------------------------------
+
+# TOK:01 with its horse 1 scratched from 00:44Z, beside TOK:11's horse 3 from 06:12Z
+R01_SCR = replace(R01, scratched_from=((1, "2025-03-01T00:44Z"),))
+SCR_BOARDS = (R11, R01_SCR, R05)
+SCRATCHED_RUNNERS = {(R11.race_id, 3), (R01_SCR.race_id, 1)}
+# R05's horse 2 has no votes ('0000', no price) on every capture: never a scratch
+NO_VOTES = (R05.race_id, 2)
+# status_raw text on a scratched runner's row -> whether the panel calls it scratched
+SCRATCH_TEXT_CASES = (
+    ("SCR", True),
+    ("****", True),
+    ("----", True),
+    (" ****", True),
+    ("**** ", True),
+    ("----  ", True),
+    ("  --", False),
+    ("0000", False),
+    (" 0000", False),
+    ("    ", False),
+    ("", False),
+)
+POOL_CASES = (("WIN", "PLACE"), ("WIN",), ("PLACE",))
+
+
+def marked_rows(boards: tuple[Board, ...], text: str, pools: tuple[str, ...]) -> list[dict]:
+    """`boards`' day-file rows with each scratched runner's status_raw `text` on its `pools` rows
+    and blank (null, no price) on its other WIN or PLACE row; NO_VOTES' WIN and PLACE rows have
+    no price and status_raw '0000'."""
+    out = []
+    for board in boards:
+        for row in board_rows(board):
+            row = dict(row)
+            if row["status_raw"] == "SCR":
+                row["status_raw"] = text if row["pool"] in pools else None
+            if (row["race_id"], row["pool"]) in {(NO_VOTES[0], "WIN"), (NO_VOTES[0], "PLACE")}:
+                if row["combination"] == str(NO_VOTES[1]):
+                    row |= {"odds": None, "odds_hi": None, "status_raw": "0000"}
+            out.append(row)
+    out.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
+    return out
+
+
+def runners_of(boards: tuple[Board, ...]) -> pd.DataFrame:
+    rows = [
+        {"race_id": b.race_id, "horse_no": n, "horse_id": h}
+        for b in boards
+        for n, h in enumerate(b.horses, start=1)
+    ]
+    return pd.DataFrame(rows).astype({"horse_no": "int64"})
+
+
+def check_scratched(rows: list[dict], boards: tuple[Board, ...], marks: bool, label) -> None:
+    """Every panel row's `scratched` is the board's scratch state when the text `marks` one, and
+    false otherwise; with `marks`, both scratched runners show it."""
+    by_id = {b.race_id: b for b in boards}
+    stamp_text = {(b.race_id, fs.utc(s)): s for b in boards for s, _ in b.stamps}
+    assert rows, label
+    seen = set()
+    for r in rows:
+        board = by_id[r["race_id"]]
+        stamp = ts(r["stamp_utc"]).to_pydatetime()
+        n = int(r["horse_no"])
+        want = marks and board.scratched(n, stamp_text[(r["race_id"], stamp)])
+        assert bool(r["scratched"]) is want, (label, r["race_id"], n, stamp)
+        if want:
+            seen.add((r["race_id"], n))
+    assert seen == (SCRATCHED_RUNNERS if marks else set()), label
+
+
+def test_jravan_scratch_texts_mark_the_runner_scratched_in_panel_values() -> None:
+    runners = runners_of(SCR_BOARDS)
+    for text, marks in SCRATCH_TEXT_CASES:
+        for pools in POOL_CASES:
+            table = pa.Table.from_pylist(marked_rows(SCR_BOARDS, text, pools), schema=SCHEMA)
+            out = captures_block.panel_values(table.to_pandas(), LAG_3, runners)
+            check_scratched(records(out), SCR_BOARDS, marks, (text, pools))
+            no_votes = out.loc[
+                (out["race_id"] == NO_VOTES[0]) & (out["horse_no"] == NO_VOTES[1]), "scratched"
+            ]
+            assert len(no_votes) > 0 and not no_votes.astype(bool).any(), (text, pools)
+
+
+def test_the_built_panel_dates_jravan_scratches(data: Path) -> None:
+    """A day file whose scratches are '****' and '----': the built panel marks them from the
+    first capture that shows them, and the no-votes runner never."""
+    world(data, LAG_3, SCR_BOARDS)
+    rows = []
+    for board in SCR_BOARDS:
+        text, pools = (
+            (" ****", ("WIN", "PLACE")) if board.race_id == R11.race_id else ("----", ("WIN",))
+        )
+        rows += marked_rows((board,), text, pools)
+    rows.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
+    pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), day_file(data, DAY))
+    build_year(2025, blocks=["captures"])
+    panel = panel_rows(data, 2025)
+    check_scratched(panel, SCR_BOARDS, True, "built")
+    first = {}
+    for r in panel:
+        if r["scratched"]:
+            key = (r["race_id"], r["horse_no"])
+            first[key] = min(first.get(key, r["stamp_utc"]), r["stamp_utc"])
+    assert first == {
+        (R11.race_id, 3): fs.utc("2025-03-01T06:12Z"),
+        (R01_SCR.race_id, 1): fs.utc("2025-03-01T00:44Z"),
+    }

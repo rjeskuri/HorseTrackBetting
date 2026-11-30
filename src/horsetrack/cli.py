@@ -67,9 +67,11 @@ from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
+from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
+from horsetrack.countries.japan.research.debut_mining import debut_app
 from horsetrack.countries.japan.research.draw_mining import draw_app
 from horsetrack.countries.japan.research.ensemble import ensemble_app
 from horsetrack.countries.japan.research.ensemble_gbm import ensemble_gbm_app
@@ -90,6 +92,7 @@ from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
 from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
+from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
 from horsetrack.countries.japan.research.win5_backfill import win5_history_command
 from horsetrack.countries.japan.research.win5_study import win5_study_app
 from horsetrack.countries.japan.shadow.day import shadow_day_command
@@ -148,6 +151,7 @@ japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(board_lag_app, name="board-lag")
+japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
@@ -157,8 +161,10 @@ japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
 mining.add_typer(same_day_app, name="same-day")
 mining.add_typer(layoff_app, name="layoff")
+mining.add_typer(absorption_app, name="absorption")
 mining.add_typer(cross_pool_app, name="cross-pool")
 mining.add_typer(draw_app, name="draw")
+mining.add_typer(debut_app, name="debut")
 mining.add_typer(jrdb_mining_app, name="jrdb")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")

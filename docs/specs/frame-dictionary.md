@@ -1792,7 +1792,7 @@ Panel runners, rule avail, sources jma, first year 2003.
 - **k**: eve, morning or window (frame.checkpoints.kept_captures)
 - **l**: stamp_utc + lag_s
 - **m**: minutes from the stamp to the scheduled post
-- **n**: true where the WIN or PLACE row is 'SCR', else false
+- **n**: true where the WIN or PLACE row's status_raw, stripped, is 'SCR', '****' or '----', else false
 - **o**: the capture's pool total; null where the capture has none
 - **p**: null without its anchor
 - **q**: 1 where the source supplied any of the block's values for the runner, else 0

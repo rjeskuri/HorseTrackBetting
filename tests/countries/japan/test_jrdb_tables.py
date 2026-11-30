@@ -1050,6 +1050,31 @@ def test_without_a_tyb_delivery_the_fetch_time_is_null(
     assert len(built(PRE)) and built(PRE)[FETCHED].isna().all()
 
 
+def test_tyb_fetched_utc_is_built(tmp_path: Path, monkeypatch) -> None:
+    """Ticket #832: `horsetrack japan jrdb build` writes `tyb_fetched_utc` into the built
+    `jrdb_pre_race.parquet`, a UTC timestamp column carrying each TYB runner's delivery's manifest
+    time: DAY1's from a nightly fetch (23:41 JST of its race day), DAY2's from a day-of fetch
+    (09:52 JST), so a constant or a per-table value cannot pass. A column-scoped read of the file
+    finds it, and a runner TYB does not print has none."""
+    world(tmp_path, monkeypatch)
+    write_day_files([f for f in ALL_FAMILIES if f != "TYB"])
+    source = write_tyb("day-zips")
+    times = {
+        DAY1: datetime(2026, 11, 28, 14, 41, 7, tzinfo=UTC),  # 23:41:07 JST, the nightly fetch
+        DAY2: datetime(2026, 11, 29, 0, 52, 33, tzinfo=UTC),  # 09:52:33 JST, a day-of fetch
+    }
+    write_manifest({source[d]: {"fetched_utc": times[d].isoformat()} for d in TYB_DAYS})
+    build_ok()
+
+    path = paths.processed_dir("jra") / f"{PRE}.parquet"
+    assert FETCHED in pq.read_schema(path).names
+    column = pq.read_table(path, columns=["race_id", "horse_no", FETCHED])
+    kind = column.schema.field(FETCHED).type
+    assert pa.types.is_timestamp(kind) and kind.tz == "UTC", kind
+    assert column[FETCHED].null_count < column.num_rows
+    assert_fetched(want_fetched(times))
+
+
 # ------------------------------------------------------------------------------------------------
 # Ticket #186: date columns, upcoming cards, UKC
 # ------------------------------------------------------------------------------------------------

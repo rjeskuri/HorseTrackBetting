@@ -17,7 +17,9 @@ null when the horse lost), era_pre_reform and the feature columns (float32 keeps
   the standardised feature beside the offset ln_q_final, adding era_pre_reform x ln_q_final when
   any fitted row is pre-reform (D10 as amended), and takes the two-sided p of the feature's
   coefficient from its meeting-clustered sandwich standard error. A race where any runner lacks
-  the feature is left out of that fit, so every fitted race keeps its whole field;
+  the feature is left out of that fit, so every fitted race keeps its whole field; a feature that
+  never varies within a fitted race (a race-level flag) is a failed fit, since the conditional
+  likelihood cannot identify it (#824, #829);
 - screens every tested (feature, checkpoint) with Benjamini-Hochberg at `spec.fdr_q`
   (`core.eval.fdr`; a reported screen under D17, it adopts nothing);
 - runs the same pipeline on the features shuffled within race (`shuffle_within_race`, seed
