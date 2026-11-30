@@ -188,6 +188,20 @@ gives a member weight only when it improves on the final price, so a member that
 up with no weight. Members built on the licensed JRDB data, such as the workout features, run only
 in private models on the owner's machine and never publish a figure (D21).
 
+The members' inputs are read from the master frame (epic #892, `japan/frame/`, the system view in
+[the architecture](architecture.md), 3a): one row per runner, built a block and a year at a time,
+each block with the availability rule that says when its values are known, so `mask_at` returns the
+frame as known at a decision time and `frame_features` approves a column as a feature only from
+the dictionary. The columns each block carries are in
+[the frame dictionary](specs/frame-dictionary.md), the rules in [the frame spec](specs/frame.md).
+Today the money-flow member (`board_flow_v1`, #810 `japan/research/money_flow.py`) reads the
+capture panel and the board prices through the frame's loaders, and the race-day ensemble reads
+the capture panel's values (#814 `japan/board/ensemble_live.py`); the form member, the
+meta-model's stack and the handicap features still read the store tables the blocks are built
+from, and no member calls `mask_at` or `frame_features` yet. The frame also holds inputs no member
+reads yet, such as the weather, sale, mining and notice blocks, and the JRDB odds blocks stay
+pending until the owner's availability rule (#988).
+
 ## 4. From Win to Place, Wide and exotics
 
 ```mermaid
