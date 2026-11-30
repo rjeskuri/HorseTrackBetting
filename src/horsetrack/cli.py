@@ -69,6 +69,7 @@ from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_comma
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
+from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
 from horsetrack.countries.japan.research.ensemble import ensemble_app
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
@@ -146,6 +147,7 @@ japan.add_typer(weather_app, name="weather")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
+mining.add_typer(cross_pool_app, name="cross-pool")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
