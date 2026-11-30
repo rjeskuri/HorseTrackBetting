@@ -7,7 +7,7 @@ date d in [FRAME_START, CK_START):
 - with an anchor, the horse's first CK snapshot on or after CK_START (at date A), each count is
   CK(A) minus the horse's results with race_date in [d, A); source 'subtracted';
 - without one, the count of its own results with race_date < d (the `runs` block, `load_runs`:
-  jravan `runners` and `form_runners`); source 'own_runs';
+  jravan `runners` and the form-history runs); source 'own_runs';
 - with neither an anchor nor a run, every count is null and the source null.
 
 CK is as of the card (race-day 00:00 JST), so neither total holds the race day's own result, and
