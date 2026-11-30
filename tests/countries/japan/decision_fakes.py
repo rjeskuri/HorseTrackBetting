@@ -25,12 +25,18 @@ def _clear() -> None:
     core_config.load_source.cache_clear()
 
 
-def use_primary_min(request: pytest.FixtureRequest, tmp_path: Path, minutes: int) -> Path:
-    """A countries folder whose Japan decision.yaml names `minutes` as primary_min; returns it."""
+def use_primary_min(
+    request: pytest.FixtureRequest, tmp_path: Path, minutes: int, *, add_to_grid: bool = False
+) -> Path:
+    """A countries folder whose Japan decision.yaml names `minutes` as primary_min; returns it.
+    `add_to_grid` (#818: the owner's T-3 choice) first puts `minutes` on grid_min when it is not
+    there, as the owner's config change would."""
     countries = tmp_path / "countries-with-primary"
     shutil.copytree(SHIPPED / "japan" / "config", countries / "japan" / "config")
     path = countries / "japan" / "config" / "decision.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if add_to_grid and int(minutes) not in [int(m) for m in raw["grid_min"]]:
+        raw["grid_min"] = sorted({*(int(m) for m in raw["grid_min"]), int(minutes)}, reverse=True)
     assert int(minutes) in [int(m) for m in raw["grid_min"]], (minutes, raw["grid_min"])
     raw["primary_min"] = int(minutes)
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")

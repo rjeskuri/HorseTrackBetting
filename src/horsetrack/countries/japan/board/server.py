@@ -8,7 +8,11 @@ docs/specs/board-feed.md) with an ETag, so the page's poll costs a 304 when noth
 `/shadow-feed` (`build_shadow` of the day, with the same ETag, gzip and throttle as /feed) and
 `/best-bets?venue=<VENUE>` (ticket #714: `best_bets.build_best_bets` of that venue's next race as
 of `feed.utc_now`, from the private leaderboard JSON `leaderboard-japan.json` under the reports
-dir, read at start and again when it changes; rebuilt at most every `min_rebuild_s` per venue).
+dir, read at start and again when it changes; rebuilt at most every `min_rebuild_s` per venue; its
+plans, #820, read each race's ensemble member inputs with `ensemble_live.member_inputs_live` from
+the live day folder, none when a `day_dir` is given; kept per race and checkpoint until a file of
+the venue's in that folder changes, a miss read by one background thread outside the build's lock,
+the last inputs or "being read" shown meanwhile).
 Anything else is 404: no listings, no other files. Every response carries
 Cache-Control no-store, X-Robots-Tag noindex nofollow, Referrer-Policy no-referrer,
 X-Content-Type-Options nosniff and X-Frame-Options DENY.
@@ -66,6 +70,7 @@ import typer
 from horsetrack.core import paths
 from horsetrack.countries.japan.board import feed as board_feed
 from horsetrack.countries.japan.board.best_bets import LeaderboardFile, build_best_bets
+from horsetrack.countries.japan.board.ensemble_live import member_inputs_live
 from horsetrack.countries.japan.board.feed import build_board
 from horsetrack.countries.japan.board.flags import FlagRules, load_flag_rules
 from horsetrack.countries.japan.board.shadow_feed import build_shadow
@@ -237,6 +242,75 @@ class BestBets:
         self._lock = threading.Lock()
         self._cache: dict = {}
         self._bodies: dict[str, tuple[float, bytes]] = {}
+        # the member inputs (#820): (race_id, k) -> (the venue's files, the frame or the error)
+        self._inputs_lock = threading.Lock()
+        self._inputs_done: dict[tuple[str, int], tuple[Fingerprint, Any]] = {}
+        self._inputs_wanted: dict[tuple[str, int], Fingerprint] = {}  # read in order, once each
+        self._inputs_reading: tuple[tuple[str, int], Fingerprint] | None = None
+        self._inputs_worker: threading.Thread | None = None
+
+    def _venue_files(self, venue: str) -> Fingerprint:
+        """Name, size and mtime of the venue's files in the live day folder (its odds and card
+        logs and post-time sidecar): a new capture or post time changes it."""
+        folder = jra_day_dir(self.race_date)
+        out = []
+        for p in folder.glob(f"{venue}.*") if folder.is_dir() else ():
+            try:
+                st = p.stat()
+            except OSError:  # gone between the listing and the stat
+                continue
+            out.append((p.name, st.st_size, st.st_mtime_ns))
+        return tuple(sorted(out))
+
+    def _inputs(self, race_id: str, checkpoint: int):
+        """The race's ensemble member inputs at T-`checkpoint` (#820), from the live day folder
+        (`member_inputs_live` as of the server's clock; a replay's `day_dir` passes none).
+
+        Never read here, under the build's lock: a (race, k) whose venue files changed since its
+        last read is queued for one background thread, and until that read lands the last one is
+        given (its frame, or its error raised again), or before any a ValueError, "being read".
+        One thread at a time bounds the memory (the form history, the day's logs); the entries are
+        this day's races only."""
+        _, _, venue, _ = race_id.rsplit(":", 3)
+        key, files = (race_id, int(checkpoint)), self._venue_files(venue)
+        with self._inputs_lock:
+            last = self._inputs_done.get(key)
+            fresh = last is not None and last[0] == files
+            if not fresh and self._inputs_reading != (key, files):
+                self._inputs_wanted[key] = files
+                if self._inputs_worker is None:
+                    self._inputs_worker = threading.Thread(
+                        target=self._read_inputs, name="best-bets inputs", daemon=True
+                    )
+                    self._inputs_worker.start()
+        if last is None:
+            raise ValueError("being read")
+        if isinstance(last[1], BaseException):
+            raise last[1].with_traceback(None)
+        return last[1]
+
+    def _read_inputs(self) -> None:
+        """The background thread: read each queued (race, k) in turn, then stop."""
+        while True:
+            with self._inputs_lock:
+                if not self._inputs_wanted:
+                    self._inputs_reading = self._inputs_worker = None
+                    return
+                key = next(iter(self._inputs_wanted))
+                self._inputs_reading = (key, self._inputs_wanted.pop(key))
+            (race_id, k), files = self._inputs_reading
+            _, _, venue, race_no = race_id.rsplit(":", 3)
+            try:
+                got: Any = member_inputs_live(
+                    self.race_date, venue, int(race_no), now=board_feed.utc_now(), checkpoint=k
+                )
+            except ValueError as exc:  # before T-k, no post time: the build shows its text
+                got = exc
+            except Exception as exc:  # the build reports its type; its traceback is logged here
+                log.exception("%s: member inputs failed", race_id)
+                got = exc
+            with self._inputs_lock:
+                self._inputs_done[key] = (files, got)
 
     def current(self, venue: str) -> bytes | None:
         """The venue's body; None before any build of it succeeded."""
@@ -256,6 +330,7 @@ class BestBets:
                     now=board_feed.utc_now,
                     day_dir=self.day_dir,
                     cache=self._cache,
+                    ensemble_inputs=None if self.day_dir is not None else self._inputs,
                 )
             except Exception:  # keep the last good body; try again on the next request
                 log.exception("best bets for %s %s: build failed", self.race_date, venue)

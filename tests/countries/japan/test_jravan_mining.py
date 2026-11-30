@@ -26,6 +26,24 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
   cwd) raises `paths.DataDirInsideRepo`, as `paths.outside_repo` does.
 - `horsetrack japan jravan mining`: the same build, then `records.write_build_report`
   (`<reports dir>/jravan-mining.json`).
+- Every version (#826): the same build also writes `<out>/mining_prediction_versions.parquet`,
+  schema `MINING_PREDICTIONS_SCHEMA`, every version of every race and kind (JRA venues only, no
+  holdout day), one version per (race_id, kind, created_utc) (a tie to the later record), each
+  version's rows as `mining_rows` gives them (its own ranks, `data_kubun`, `created_utc`); a version
+  with a null `created_utc` is kept too; a deletion version (`データ区分` 0) is kept as at least one
+  row with `data_kubun` '0' and a null `value` and `rank`. Rows sorted by `race_id`, `kind`,
+  `created_utc`, `horse_no`; byte-stable, the same bytes whatever `chunk_records`; written through
+  a tmp file like the table, refused (and left as it was) with it. `mining_predictions.parquet`
+  is unchanged: the latest version only, the same bytes as a build given the latest records alone.
+  `counts['versions']` is the number of versions written.
+- `mining_at(race_id: str, kind: str, t: datetime, *, folder: Path | None = None)
+  -> pandas.DataFrame`: from `<folder>/mining_prediction_versions.parquet` (`folder` default
+  `paths.processed_dir('jravan')`), the rows of the latest version of (race_id, kind) whose
+  `created_utc <= t` (rule C, #406; a null `created_utc` never qualifies), columns
+  `MINING_PREDICTIONS_SCHEMA.names`, sorted by `horse_no`; an empty frame with those columns when
+  no version qualifies or the latest one that does is a deletion. `t` must be timezone-aware (a
+  naive `t` raises ValueError) and is compared as an instant; a `kind` other than DM or TM raises
+  ValueError; no versions file in `folder` raises FileNotFoundError.
 - `dump.MAPPED` gains `("MING", "DM")` and `("MING", "TM")` (test_jravan_dump.py), and
   `model_inputs.yaml`'s `mining_predictions` names this table (test_data_coverage.py accepts it
   as a jravan-only table).
@@ -75,6 +93,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -103,6 +122,7 @@ from horsetrack.countries.japan.jravan import mining, records, spec
 SOURCE = "jravan"
 NAME = "mining_predictions"
 FILENAME = "mining_predictions.parquet"
+VERSIONS = "mining_prediction_versions.parquet"  # every version (#826)
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UTC = timezone.utc
 EXPECTED_SCHEMA = [
@@ -688,11 +708,13 @@ def test_two_builds_write_identical_bytes(data: Path) -> None:
     assert pq.read_metadata(path).num_rows == len(ROWS_2009) + len(ROWS_2024)
 
     # The same inputs rewritten (new mtimes): the same bytes and the same report.
+    versions = (path.parent / VERSIONS).read_bytes()
     write_build_races(data)
     second_report = mining.build_mining_predictions()
     assert path.read_bytes() == first
+    assert (path.parent / VERSIONS).read_bytes() == versions
     assert second_report.to_json() == first_report.to_json()
-    assert sorted(q.name for q in path.parent.iterdir()) == [FILENAME]
+    assert sorted(q.name for q in path.parent.iterdir()) == sorted([FILENAME, VERSIONS])
 
 
 def test_the_chunk_size_does_not_change_the_output(data: Path, tmp_path: Path) -> None:
@@ -760,12 +782,14 @@ def test_no_year_file_at_all_is_refused_and_the_table_is_kept(
     mining.build_mining_predictions()
     path = store_path(data)
     before = path.read_bytes()
+    versions_before = (path.parent / VERSIONS).read_bytes()
     ming_without_year_files(data, case)
 
     with pytest.raises(FileNotFoundError):
         mining.build_mining_predictions()
     assert path.read_bytes() == before
-    assert sorted(q.name for q in path.parent.iterdir()) == [FILENAME]
+    assert (path.parent / VERSIONS).read_bytes() == versions_before
+    assert sorted(q.name for q in path.parent.iterdir()) == sorted([FILENAME, VERSIONS])
 
     # Another empty export into a fresh folder writes nothing there either.
     fresh = tmp_path / "fresh"
@@ -778,7 +802,8 @@ def test_no_year_file_at_all_is_refused_and_the_table_is_kept(
     result = CliRunner().invoke(app, ["japan", "jravan", "mining"])
     assert result.exit_code != 0, result.output
     assert path.read_bytes() == before
-    assert sorted(q.name for q in path.parent.iterdir()) == [FILENAME]
+    assert (path.parent / VERSIONS).read_bytes() == versions_before
+    assert sorted(q.name for q in path.parent.iterdir()) == sorted([FILENAME, VERSIONS])
 
 
 def test_an_out_folder_inside_the_repository_is_refused(
@@ -1011,6 +1036,371 @@ def test_the_committed_coverage_doc_lists_the_table() -> None:
     assert lines, "docs/data-coverage.md lists no supply of mining_predictions"
     assert all(f"`{NAME}." in ln and "withheld (D21)" in ln for ln in lines), lines
     assert "records/MING" not in body
+
+
+# ------------------------------------------------------------------------------------------------
+# Every version (#826): the versions file beside the table, and mining_at
+
+
+V10, V11, V12 = (f"jra:2024-06-08:KYO:{n}" for n in ("10", "11", "12"))
+
+
+def j(day: int, hh: int, mm: int) -> datetime:
+    """A JST minute of June 2024 as UTC."""
+    return jst(2024, 6, day, hh, mm)
+
+
+# (horse_no, value, error_plus_s, error_minus_s, rank)
+Slot5 = tuple[int, "float | None", "float | None", "float | None", "int | None"]
+# (created_utc, data_kubun, rows) per version, written out by hand from the records below
+Version = tuple["datetime | None", str, list[Slot5]]
+VERSIONS_WANT: dict[tuple[str, str], list[Version]] = {
+    (V10, "DM"): [
+        (j(6, 12, 0), "1", [(1, 60.0, None, None, 1), (2, 61.0, None, None, 2)]),
+        (j(7, 18, 0), "2", [(1, 63.0, None, None, 3), (2, 62.0, None, None, 1),
+                            (3, 62.5, None, None, 2)]),
+        (j(8, 9, 30), "7", [(2, 64.0, 0.1, 0.2, 2), (3, 63.5, None, None, 1)]),
+    ],
+    (V10, "TM"): [
+        (j(7, 9, 0), "1", [(1, 50.0, None, None, 2), (2, 70.0, None, None, 1)]),
+        (j(8, 10, 0), "7", [(1, 90.0, None, None, 1), (2, 10.0, None, None, 2)]),
+    ],
+    (V11, "DM"): [  # published, deleted, published again
+        (j(6, 10, 0), "1", [(5, 70.0, None, None, 1)]),
+        (j(7, 10, 0), "0", []),
+        (j(8, 8, 0), "2", [(5, 71.0, None, None, 2), (6, 70.5, None, None, 1)]),
+    ],
+    (V11, "TM"): [  # published, then deleted
+        (j(7, 12, 0), "1", [(5, 30.0, None, None, 1)]),
+        (j(7, 20, 0), "0", []),
+    ],
+    (V12, "DM"): [  # a version with no valid stamp, and two records on one stamp (the later)
+        (None, "2", [(9, 60.0, None, None, 1)]),
+        (j(7, 17, 0), "1", [(8, 60.0, None, None, 1)]),
+    ],
+}  # fmt: skip
+N_VERSIONS = sum(len(v) for v in VERSIONS_WANT.values())  # 12
+# The table as before #826: the latest version per race and kind, none after a deletion.
+LATEST_ROWS = [
+    (V10, "DM", 2, 64.0, 0.1, 0.2, 2),
+    (V10, "DM", 3, 63.5, None, None, 1),
+    (V10, "TM", 1, 90.0, None, None, 1),
+    (V10, "TM", 2, 10.0, None, None, 2),
+    (V11, "DM", 5, 71.0, None, None, 2),
+    (V11, "DM", 6, 70.5, None, None, 1),
+    (V12, "DM", 8, 60.0, None, None, 1),
+]
+
+
+def kyo(rt: str, race: str, kubun: str, created: str, hhmm: str, slots: list[Slot]) -> Rec:
+    return Rec(rt=rt, mmdd="0608", venue="08", race=race, kubun=kubun, created=created,
+               hhmm=hhmm, slots=slots)  # fmt: skip
+
+
+def version_records(latest_only: bool = False) -> dict[str, list[Rec]]:
+    """The records of VERSIONS_WANT in a shuffled file order; `latest_only` keeps the records
+    the table keeps (the latest of each race and kind, deletions' races left out)."""
+    d10 = [
+        kyo("DM", "10", "2", "20240607", "1800", [("01", "010300", "", ""),
+                                                  ("02", "010200", "", ""),
+                                                  ("03", "010250", "", "")]),
+        kyo("DM", "10", "7", "20240608", "0930", [("02", "010400", "00010", "00020"),
+                                                  ("03", "010350", "", "")]),
+        kyo("DM", "10", "1", "20240606", "1200", [("01", "010000", "", ""),
+                                                  ("02", "010100", "", "")]),
+    ]  # fmt: skip
+    d11 = [
+        kyo("DM", "11", "0", "20240607", "1000", []),
+        kyo("DM", "11", "2", "20240608", "0800", [("05", "011100", "", ""),
+                                                  ("06", "011050", "", "")]),
+        kyo("DM", "11", "1", "20240606", "1000", [("05", "011000", "", "")]),
+    ]  # fmt: skip
+    d12 = [
+        kyo("DM", "12", "2", "", "0800", [("09", "010000", "", "")]),  # no valid stamp
+        kyo("DM", "12", "1", "20240607", "1700", [("07", "010000", "", "")]),
+        kyo("DM", "12", "1", "20240607", "1700", [("08", "010000", "", "")]),  # the later: kept
+    ]
+    t10 = [
+        kyo("TM", "10", "7", "20240608", "1000", [("01", "00900"), ("02", "00100")]),
+        kyo("TM", "10", "1", "20240607", "0900", [("01", "00500"), ("02", "00700")]),
+    ]
+    t11 = [
+        kyo("TM", "11", "1", "20240607", "1200", [("05", "00300")]),
+        kyo("TM", "11", "0", "20240607", "2000", []),
+    ]
+    nar = Rec(rt="TM", mmdd="0608", venue="30", race="10", kubun="1", created="20240607",
+              hhmm="0900", slots=[("01", "00500")])  # fmt: skip
+    if latest_only:
+        return {"DM": [d10[1], d11[1], d12[2]], "TM": [t10[0]]}
+    return {
+        "DM": [d10[0], d11[0], d10[1], d12[0], d10[2], d11[1], d12[1], d11[2], d12[2]],
+        "TM": [t10[0], t11[0], nar, t10[1], t11[1]],
+    }
+
+
+def write_versions(data: Path, latest_only: bool = False) -> None:
+    for rt, recs in version_records(latest_only).items():
+        write_year(data, rt, 2024, recs)
+
+
+def versions_path(folder: Path) -> Path:
+    return folder / VERSIONS
+
+
+# (race_id, kind, created_utc, horse_no, value, error_plus_s, error_minus_s, rank, data_kubun)
+def version_rows(table: pa.Table) -> tuple[list[tuple], set[tuple]]:
+    """The versions file's rows, after its schema: the non-deletion rows in file order, and the
+    (race_id, kind, created_utc) of the deletion rows."""
+    check_schema(table.schema)
+    assert table.schema == mining.MINING_PREDICTIONS_SCHEMA
+    rows, deletions = [], set()
+    for r in table.to_pylist():
+        if r["data_kubun"] == "0":
+            assert r["value"] is None and r["rank"] is None, r
+            deletions.add((r["race_id"], r["kind"], r["created_utc"]))
+            continue
+        jurisdiction, day, venue, race_no = r["race_id"].split(":")
+        assert r["jurisdiction"] == "jra" == jurisdiction, r
+        assert r["race_date"] == date.fromisoformat(day), r
+        assert (r["venue"], r["race_no"]) == (venue, int(race_no)), r
+        rows.append(
+            (r["race_id"], r["kind"], r["created_utc"], r["horse_no"], r2(r["value"]),
+             r2(r["error_plus_s"]), r2(r["error_minus_s"]), r["rank"], r["data_kubun"])
+        )  # fmt: skip
+    return rows, deletions
+
+
+def want_version_rows() -> tuple[list[tuple], set[tuple]]:
+    rows, deletions = [], set()
+    for (race, kind), versions in VERSIONS_WANT.items():
+        for stamp, kubun, slots in versions:
+            if kubun == "0":
+                deletions.add((race, kind, stamp))
+            rows += [(race, kind, stamp, *slot, kubun) for slot in slots]
+    return rows, deletions
+
+
+def expected_at(race: str, kind: str, t: datetime) -> list[tuple]:
+    """Rule C by hand: the latest version created by t, its rows; none after a deletion."""
+    stamped = [v for v in VERSIONS_WANT.get((race, kind), []) if v[0] is not None and v[0] <= t]
+    if not stamped:
+        return []
+    stamp, kubun, slots = max(stamped, key=lambda v: v[0])
+    return [] if kubun == "0" else [(*slot, kubun, stamp) for slot in slots]
+
+
+def at_rows(frame: pd.DataFrame, race: str, kind: str) -> list[tuple]:
+    """mining_at's rows as (horse_no, value, plus, minus, rank, data_kubun, created_utc), in
+    frame order, after checking its columns and that every row is of (race, kind)."""
+    assert isinstance(frame, pd.DataFrame)
+    assert list(frame.columns) == COLUMNS
+    out = []
+    for r in frame.to_dict("records"):
+        assert (str(r["race_id"]), str(r["kind"])) == (race, kind), r
+        value, plus, minus, rank, kubun, created = shown_of(r)
+        out.append((int(r["horse_no"]), value, plus, minus, rank, kubun, created))
+    return out
+
+
+def test_every_version_is_kept(data: Path, tmp_path: Path) -> None:
+    write_versions(data)
+    report = mining.build_mining_predictions()
+    folder = store_path(data).parent
+    rows, deletions = version_rows(pq.read_table(versions_path(folder)))
+    want_rows, want_deletions = want_version_rows()
+
+    # Every version with its own values, ranks, kubun and stamp; no NAR version.
+    def order(r: tuple) -> tuple:
+        return (r[0], r[1], r[2] is not None, r[2] or datetime.min.replace(tzinfo=UTC), r[3])
+
+    assert sorted(rows, key=order) == sorted(want_rows, key=order)
+    assert deletions == want_deletions
+    # Sorted by race_id, kind, created_utc, horse_no (over the stamped rows).
+    stamped = [r for r in rows if r[2] is not None]
+    assert stamped == sorted(stamped, key=lambda r: (r[0], r[1], r[2], r[3]))
+    assert report.counts["versions"] == N_VERSIONS
+    assert isinstance(report.counts["versions"], int)
+
+    # The table is as before: the latest version only, the same bytes as a build given only the
+    # latest records.
+    assert store_rows(data) == LATEST_ROWS
+    assert report.counts["rows"] == len(LATEST_ROWS)
+    latest = tmp_path / "latest"
+    shutil.copytree(data, latest)
+    for p in (latest / "raw" / SOURCE / "stored" / "MING").glob("*/*.jvd"):
+        p.unlink()
+    write_versions(latest, latest_only=True)
+    mining.build_mining_predictions(raw=latest / "raw" / SOURCE, out=tmp_path / "latest-out")
+    assert store_path(data).read_bytes() == (tmp_path / "latest-out" / FILENAME).read_bytes()
+
+    # The command writes the versions too, and their count in the report.
+    versions_path(folder).unlink()
+    result = CliRunner().invoke(app, ["japan", "jravan", "mining"])
+    assert result.exit_code == 0, result.output
+    assert version_rows(pq.read_table(versions_path(folder)))[0] == rows
+    parsed = json.loads((paths.reports_dir() / "jravan-mining.json").read_text(encoding="utf-8"))
+    assert parsed["counts"]["versions"] == N_VERSIONS
+
+
+def test_with_one_version_per_race_the_versions_are_the_table(data: Path) -> None:
+    write_build_races(data)
+    report = mining.build_mining_predictions()
+    folder = store_path(data).parent
+    assert pq.read_table(versions_path(folder)).equals(pq.read_table(store_path(data)))
+    # one version per JRA race and kind: 2009 DM 1, 2024 DM 3 and TM 3
+    assert report.counts["versions"] == 7
+
+
+# (race, kind, t) probes; the expected rows come from expected_at, written by hand above
+AT_PROBES = [
+    (V10, "DM", j(6, 11, 59)),  # before the first version: nothing
+    (V10, "DM", j(6, 12, 0) - TICK),
+    (V10, "DM", j(6, 12, 0)),  # exactly at a stamp: that version
+    (V10, "DM", j(7, 17, 59)),
+    (V10, "DM", j(7, 18, 0)),
+    (V10, "DM", j(8, 9, 30) - TICK),
+    (V10, "DM", j(8, 9, 30)),
+    (V10, "DM", datetime(2030, 1, 1, tzinfo=UTC)),
+    (V10, "TM", j(7, 9, 0) - TICK),
+    (V10, "TM", j(7, 9, 0)),
+    (V10, "TM", j(8, 9, 30)),  # DM's newer version does not move TM's
+    (V10, "TM", j(8, 10, 0)),
+    (V11, "DM", j(6, 10, 0)),
+    (V11, "DM", j(7, 10, 0) - TICK),
+    (V11, "DM", j(7, 10, 0)),  # deleted: nothing
+    (V11, "DM", j(8, 8, 0) - TICK),
+    (V11, "DM", j(8, 8, 0)),  # published again
+    (V11, "TM", j(7, 12, 0)),
+    (V11, "TM", j(7, 20, 0) - TICK),
+    (V11, "TM", j(7, 20, 0)),
+    (V11, "TM", datetime(2030, 1, 1, tzinfo=UTC)),
+    (V12, "DM", j(7, 17, 0) - TICK),  # the unstamped version is never shown
+    (V12, "DM", j(7, 17, 0)),
+    (V12, "DM", datetime(2030, 1, 1, tzinfo=UTC)),
+    (V12, "TM", datetime(2030, 1, 1, tzinfo=UTC)),  # no TM version at all
+    ("jra:2024-06-08:KYO:01", "DM", datetime(2030, 1, 1, tzinfo=UTC)),  # an unknown race
+]
+
+
+def test_mining_at_returns_the_latest_version_created_by_t(data: Path, tmp_path: Path) -> None:
+    write_versions(data)
+    mining.build_mining_predictions()
+    seen = set()
+    for race, kind, t in AT_PROBES:
+        want = expected_at(race, kind, t)
+        got = at_rows(mining.mining_at(race, kind, t), race, kind)
+        assert got == want, (race, kind, t)
+        seen.add(tuple(want))
+    assert len(seen) >= 9  # the probes see empty and many distinct versions
+
+    # A t on another clock is the same instant.
+    tokyo = ZoneInfo("Asia/Tokyo")
+    at_jst = mining.mining_at(V10, "DM", datetime(2024, 6, 7, 18, 0, tzinfo=tokyo))
+    assert at_rows(at_jst, V10, "DM") == expected_at(V10, "DM", j(7, 18, 0))
+    before = mining.mining_at(V10, "DM", datetime(2024, 6, 7, 17, 59, tzinfo=tokyo))
+    assert at_rows(before, V10, "DM") == expected_at(V10, "DM", j(6, 12, 0))
+
+    # After the last version, mining_at gives the table's rows.
+    late = datetime(2030, 1, 1, tzinfo=UTC)
+    for race, kind in VERSIONS_WANT:
+        table = [r[2:] for r in LATEST_ROWS if r[:2] == (race, kind)]
+        got = [g[:5] for g in at_rows(mining.mining_at(race, kind, late), race, kind)]
+        assert got == table, (race, kind)
+
+    # Another folder: another build's versions, the default's untouched.
+    out = tmp_path / "out"
+    mining.build_mining_predictions(years=[2024], out=out)
+    got = at_rows(mining.mining_at(V10, "TM", j(7, 9, 0), folder=out), V10, "TM")
+    assert got == expected_at(V10, "TM", j(7, 9, 0))
+    with pytest.raises(FileNotFoundError):
+        mining.mining_at(V10, "TM", late, folder=tmp_path / "nothing-built")
+
+
+def test_a_version_created_after_t_is_never_returned(data: Path) -> None:
+    write_versions(data)
+    mining.build_mining_predictions()
+    stamps = {v[0] for vs in VERSIONS_WANT.values() for v in vs if v[0] is not None}
+    grid = [j(5, 15, 0) + timedelta(hours=h) for h in range(0, 4 * 24, 3)]
+    probes = sorted({*grid, *stamps, *(s - TICK for s in stamps), *(s + TICK for s in stamps)})
+    nonempty = 0
+    for race, kind in [*VERSIONS_WANT, (V12, "TM")]:
+        for t in probes:
+            got = at_rows(mining.mining_at(race, kind, t), race, kind)
+            assert all(g[6] is not None and g[6] <= t for g in got), (race, kind, t)
+            assert len({g[6] for g in got}) <= 1, (race, kind, t)  # one version
+            assert got == expected_at(race, kind, t), (race, kind, t)
+            nonempty += bool(got)
+    assert nonempty > 0
+
+    # The owner's rule C on the table itself is unchanged, and the table still holds no
+    # version but the latest: at a t between V10's DM versions the view has none of its rows.
+    rule = load_availability("japan")[NAME]
+    assert (rule.kind, rule.column, rule.fallback) == ("column", "created_utc", None)
+    con = tables.connect(SOURCE)
+    con.execute(f"CREATE VIEW {NAME} AS SELECT * FROM read_parquet('{store_path(data)}')")
+    rules = load_availability("japan")
+    between = view_rows(read_asof(con, NAME, j(7, 18, 0), rules=rules))
+    assert not {k for k in between if k[:2] == (V10, "DM")}
+    final = view_rows(read_asof(con, NAME, datetime(2030, 1, 1, tzinfo=UTC), rules=rules))
+    assert sorted((k[0], k[1], k[2], *v[:4]) for k, v in final.items()) == LATEST_ROWS
+
+
+def test_mining_at_refuses_a_naive_time_or_another_kind(data: Path) -> None:
+    write_versions(data)
+    mining.build_mining_predictions()
+    with pytest.raises(ValueError):
+        mining.mining_at(V10, "DM", datetime(2024, 6, 8, 12, 0))
+    for kind in ("H1", "dm", ""):
+        with pytest.raises(ValueError):
+            mining.mining_at(V10, kind, datetime(2030, 1, 1, tzinfo=UTC))
+
+
+def test_holdout_days_are_never_kept_as_versions(data: Path) -> None:
+    held, dev = first_day(True), first_day(False)
+
+    def on(rt: str, day: date, created: str, slots: list[Slot]) -> Rec:
+        return Rec(rt=rt, year="2026", mmdd=day.strftime("%m%d"), race="01", created=created,
+                   slots=slots)  # fmt: skip
+
+    write_year(data, "DM", 2026, [
+        on("DM", held, "20261120", [("01", "010000", "", "")]),
+        on("DM", dev, "20261120", [("01", "010000", "", "")]),
+        on("DM", held, "20261121", [("01", "010100", "", "")]),
+        on("DM", dev, "20261122", [("01", "010300", "", "")]),
+    ])  # fmt: skip
+    write_year(data, "TM", 2026, [on("TM", held, "20261120", [("01", "00500")])])
+    report = mining.build_mining_predictions()
+    d = f"jra:{dev.isoformat()}:TOK:01"
+    rows, deletions = version_rows(pq.read_table(versions_path(store_path(data).parent)))
+    assert rows == [
+        (d, "DM", jst(2026, 11, 20, 13, 50), 1, 60.0, None, None, 1, "7"),
+        (d, "DM", jst(2026, 11, 22, 13, 50), 1, 63.0, None, None, 1, "7"),
+    ]
+    assert not deletions
+    assert report.counts["versions"] == 2
+    assert report.counts["holdout_skipped"] == 3
+    days = pq.read_table(versions_path(store_path(data).parent), columns=["race_date"])
+    assert held not in set(days.column(0).to_pylist())
+
+
+def test_the_versions_file_is_byte_stable_whatever_the_chunk_size(
+    data: Path, tmp_path: Path
+) -> None:
+    write_versions(data)
+    write_year(data, "DM", 2009, build_races()[("DM", 2009)])  # a second year: one JRA race
+    first = mining.build_mining_predictions(out=tmp_path / "default")
+    want = versions_path(tmp_path / "default").read_bytes()
+    assert first.counts["versions"] == N_VERSIONS + 1
+    for chunk in (1, 2, 4):
+        out = tmp_path / f"chunk{chunk}"
+        report = mining.build_mining_predictions(out=out, chunk_records=chunk)
+        assert versions_path(out).read_bytes() == want, chunk
+        assert report.to_json() == first.to_json(), chunk
+    write_versions(data)
+    mining.build_mining_predictions(out=tmp_path / "default")
+    assert versions_path(tmp_path / "default").read_bytes() == want
+    names = sorted(q.name for q in (tmp_path / "default").iterdir())
+    assert names == sorted([FILENAME, VERSIONS])
 
 
 # ------------------------------------------------------------------------------------------------

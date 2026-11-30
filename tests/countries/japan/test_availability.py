@@ -67,6 +67,10 @@ owner accepted the proposed defaults, each conservative relative to JRA's public
       renovation date, tz Asia/Tokyo), whatever its created_utc.
     - jrdb_races and jrdb_meetings (#910, JRDB's BAC and KAB): offset on race_date, 0, like the
       other JRDB files.
+17. weather (#831, JMA AMeDAS hourly, the store table of #925's processed/jra/weather.parquet):
+    column on available_utc, no fallback, no label columns (the owner's answer on #89,
+    2026-11-25: available_utc = obs_utc + publication_lag_min of config/jma.yaml, kept for
+    2003-2014 by epic #892). tests/core/store/test_weather_asof.py pins the view.
 
 The expected rules below are written from that answer, never read back from the config. The
 leakage tests run the shipped rules over small synthetic tables built from the store's column
@@ -97,6 +101,7 @@ from horsetrack.core.store.asof import (
     read_label,
 )
 from horsetrack.core.store.tables import ARROW_TYPES
+from horsetrack.countries.japan.jma.weather import SCHEMA as WEATHER_SCHEMA
 from horsetrack.countries.japan.jravan import (
     bloodlines,
     career_counts,
@@ -280,6 +285,9 @@ OWNER: dict[str, dict] = {
     # JRDB's BAC and KAB: the other JRDB files' rule, KAB included (not pending)
     "jrdb_races": _offset(0),
     "jrdb_meetings": _offset(0),
+    # JMA weather (#831): each hourly observation from its available_utc, no fallback (the
+    # owner's answer on #89, 2026-11-25)
+    "weather": {"kind": "column", "column": "available_utc"},
 }
 # Store tables whose availability rule is still the owner's to give: #924's JRDB OZ, OW and OU odds
 # tables, asked in #988. Each must have NO rule until #988 moves it from here into OWNER.
@@ -293,6 +301,8 @@ def _schema(table: str) -> pa.Schema:
         return ODDS_SCHEMA
     if table in JRAVAN_SCHEMAS:
         return JRAVAN_SCHEMAS[table]
+    if table == "weather":  # the file #925's build writes (its store spec: test_store_tables.py)
+        return WEATHER_SCHEMA
     spec = schemas.TABLES[table]
     return pa.schema([(c, ARROW_TYPES[k]) for c, k in spec.columns.items()])
 
@@ -307,8 +317,9 @@ def rules():
 
 def test_the_shipped_config_has_one_rule_per_table_and_nothing_else(rules):
     # 12, + track_condition (#90), + win_sales (#278), + jrdb_races and jrdb_meetings (#910),
-    # + jrdb_quinella_odds, jrdb_wide_odds and jrdb_exacta_odds (#924; rules pending on #988)
-    assert len(schemas.TABLES) == 19
+    # + jrdb_quinella_odds, jrdb_wide_odds and jrdb_exacta_odds (#924; rules pending on #988),
+    # + weather (#831)
+    assert len(schemas.TABLES) == 20
     assert PENDING_OWNER <= set(schemas.TABLES)
     assert not PENDING_OWNER & set(OWNER)  # a table is the owner's rule or pending, never both
     # 7 (#376), + mining_predictions (#406), + career_counts (#407), + exclusions (#405), + the

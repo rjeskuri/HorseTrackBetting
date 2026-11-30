@@ -49,6 +49,13 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   selection ``predicted_final@T-k``, variants_searched the discovery family's count; measured
   from its walk-forward 'return_per_100', unmeasured when failed or without a bet. The discovery
   families are the core's unmeasured rows.
+- every #813 gradient-boosting family ('japan-ensemble-gbm-*', one run per variant x run x
+  checkpoint x k, with the confirmation records' params): read as a mining confirmation record.
+- every #816 plan family ('japan-plans-*', one run per plan variant x checkpoint, placebo twins
+  included): one row '<family>/<variant>', kind, rule and note from its params, selection
+  ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
+  'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
+  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -65,6 +72,7 @@ from functools import cache, partial
 
 from horsetrack.core import config
 from horsetrack.core.eval.leaderboard import (
+    KINDS,
     PREDICTED_FINAL_SELECTIONS,
     Adapter,
     LeaderboardRow,
@@ -554,12 +562,98 @@ def _mining_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     ]
 
 
+_ENSEMBLE_GBM_PREFIX = "japan-ensemble-gbm-"  # research/ensemble_gbm.py's families (#813)
+
+
 def _is_mining(family_id: object) -> bool:
-    return (
-        isinstance(family_id, str)
-        and family_id.startswith(_MINING_PREFIX)
-        and family_id.endswith(_MINING_SUFFIX)
+    return isinstance(family_id, str) and (
+        (family_id.startswith(_MINING_PREFIX) and family_id.endswith(_MINING_SUFFIX))
+        or family_id.startswith(_ENSEMBLE_GBM_PREFIX)
     )
+
+
+# --------------------------------------------------------------------------- plans (#816)
+
+# research/plans_run.py's families, one record per plan variant x checkpoint.
+_PLANS_PREFIX = "japan-plans-"
+_PAIRING_OPTION = "vs-upside-only"
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _measured(metric: FoldMetric | None, level: object) -> dict:
+    """A metric's value, bounds (both or none) and n in races, for a row's fields."""
+    if metric is None:
+        return {}
+    ci = metric.lo is not None and metric.hi is not None
+    return dict(
+        return_per_100=metric.value,
+        ci_lo=metric.lo if ci else None,
+        ci_hi=metric.hi if ci else None,
+        ci_level=level if ci else None,
+        n=metric.n,
+        n_unit="races",
+    )
+
+
+def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A plan record as its row, '<family>/<variant>', kind, rule and note from its params,
+    measured from its development 'return_per_100' and 'n_meetings', unmeasured (no bet) without
+    one; with params['pairing'], the cover + upside gain over upside only as one descriptive row,
+    '<family>/<variant>/vs-upside-only', from 'gain_per_100'. None for a malformed record."""
+    params = record.params
+    selection, kind, rule = params.get("selection"), params.get("kind"), params.get("rule")
+    if selection not in PREDICTED_FINAL_SELECTIONS or kind not in KINDS or not _text(rule):
+        return []
+    pool = params.get("pool") if _text(params.get("pool")) else None
+    note = params.get("note") if _text(params.get("note")) else None
+
+    def unmeasured(why: str) -> str:
+        return why if note is None else f"{note}; {why}"
+
+    level = params.get("ci_level")
+    found = _development(record)
+    option = f"{record.family_id}/{record.variant}"
+    common = dict(
+        family_id=record.family_id,
+        ticket=record.ticket,
+        pool=pool,
+        segment="all",
+        selection=selection,
+        sources=tuple(record.sources),
+        variants_searched=size,
+        status=record.status,
+    )
+    metric = found.get("return_per_100")
+    rows = [
+        LeaderboardRow(
+            option_id=option,
+            kind=kind,
+            rule=rule,
+            n_meetings=_whole(found.get("n_meetings")),
+            payout_rate=_pool_rate(pool),
+            note=note if metric is not None else unmeasured("no bet"),
+            **_measured(metric, level),
+            **common,
+        )
+    ]
+    pairing = params.get("pairing")
+    if isinstance(pairing, Mapping) and isinstance(pairing.get("rule"), str):
+        gain = found.get("gain_per_100")
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{option}/{_PAIRING_OPTION}",
+                kind="other",
+                rule=pairing["rule"],
+                descriptive=True,  # a difference of two returns, not a return: never ranked
+                note=note if gain is not None else unmeasured("no paired race"),
+                **_measured(gain, level),
+                **common,
+            )
+        )
+    return rows
 
 
 # --------------------------------------------------------------------------- Family L, #82 (#466)
@@ -685,7 +779,9 @@ LEGACY_ADAPTERS: Mapping[str, Adapter] = {
 class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
-    #713 family and ``_mining_rows`` for every #808 confirmation family, each by its prefix."""
+    #713 family, ``_mining_rows`` for every #808 confirmation family and #813
+    gradient-boosting family and ``_plans_rows`` for every #816 plan family, each by its
+    prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -700,6 +796,8 @@ class _Adapters(Mapping):
             return _member_filter_rows
         if _is_mining(family_id):
             return _mining_rows
+        if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
+            return _plans_rows
         raise KeyError(family_id)
 
     def __iter__(self):

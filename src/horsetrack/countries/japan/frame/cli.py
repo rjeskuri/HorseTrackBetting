@@ -7,7 +7,8 @@
   sources alone (such as `runs`) are built for every year first, then the rest (#918).
 - `dictionary [--write-doc]` (#895): the data dictionary with each column's non-null share per year
   to the private `reports/frame-dictionary.md` (write_report, D21); `--write-doc` also writes the
-  committed `docs/specs/frame-dictionary.md`, the declarations alone.
+  committed `docs/specs/frame-dictionary.md`, the declarations alone (a block with many columns
+  has its own file under `docs/specs/frame-dictionary/`, so no file passes the public-tree cap).
 - `check [--year YYYY ...]` (#895): `frame.check.check_frame` to the private
   `reports/frame-check.md`; exit 1 on any failure.
 - `ck-backfill-check [--first-year YYYY] [--last-year YYYY] [--buckets N]` (#918, #919): the
@@ -30,7 +31,7 @@ from horsetrack.countries.japan.frame.blocks.career import CK_START
 from horsetrack.countries.japan.frame.build import build_year
 from horsetrack.countries.japan.frame.check import CheckResult, check_frame
 from horsetrack.countries.japan.frame.ck_backfill import run_overlap_check
-from horsetrack.countries.japan.frame.dictionary import doc_text, report_text
+from horsetrack.countries.japan.frame.dictionary import doc_files, doc_text, report_text
 
 REPORT_SOURCES = ("jravan", "jrdb")
 DICTIONARY_REPORT = "frame-dictionary.md"
@@ -120,6 +121,10 @@ def dictionary_command(
             doc = env.repo_root().joinpath(*DICTIONARY_DOC)
             write_report(doc, doc_text(found), sources=())
             typer.echo(f"wrote {doc}")
+            for relative, text in doc_files(found).items():  # the large blocks' own files
+                spilled = doc.parent / relative
+                write_report(spilled, text, sources=())
+                typer.echo(f"wrote {spilled}")
     except _ERRORS as exc:
         typer.echo(f"ERROR {exc}", err=True)
         raise typer.Exit(2) from exc
