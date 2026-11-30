@@ -37,7 +37,16 @@ null while a member supplies none) and sets the pointer `current.json`'s "ensemb
 cover fewer than the four input groups of epic #790. One record per checkpoint in
 `<family_id>-live`.
 
-`horsetrack japan ensemble stack|fit-live` runs both on the real frame (#811's cached mining
+#835's v2, `ensemble_spec(**V2)`: the family `japan-ensemble-c4-v2` exporting `stack_c4_v2`
+(`EnsembleSpec.stack`), its members every mining member stem and every #813 gradient-boosting
+variant `gbm_<variant>_v1`, each in an input group. A spec member with no rows in the member files
+at one of the checkpoints is missing: `stack` and `fit_live` run on the members present, each
+missing stem and its reason on `StackResult.missing`, a failed record of the family, the report
+and the fit file; the pointer's "ensemble" entry names the members fitted and is provisional
+unless they cover the four groups. The fit file keeps the pointer's earlier "ensemble" entry as
+`previous_ensemble` (the rollback entry, null when there was none).
+
+`horsetrack japan ensemble stack|fit-live [--v2]` runs both on the real frame (#811's cached mining
 frame) and the member files under the data directory. Nothing here places or sizes a bet.
 """
 
@@ -63,7 +72,7 @@ from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.models import meta, stacking
-from horsetrack.countries.japan.research import mining
+from horsetrack.countries.japan.research import ensemble_gbm, mining
 from horsetrack.countries.japan.studies.meta import D9_MIN_SEASONS
 
 COUNTRY = "japan"
@@ -89,6 +98,37 @@ FOLD_POLICY = (
     "a checkpoint with none is refused"
 )
 LOO = "the first grid point's log-loss gain minus that of the same stack without the member"
+MISSING = (
+    "a member with no rows <stem>-t<k> in the member files at some checkpoint is missing at every "
+    "checkpoint: the stack runs on the members present, and the missing one is a failed record of "
+    "the family with its reason, never silently dropped"
+)
+
+# #835: every member stem with its input group; the gradient-boosting variants (#813) are fitted
+# on the board-flow and market-form features with ln q from the board, and count in "board"
+V2_GROUPS = (
+    ("board_flow_v1", "board"),
+    ("board_crosspool_v1", "board"),
+    ("board_absorption_v1", "board"),
+    ("draw_v1", "board"),
+    ("form_ae_v1", "form"),
+    ("debut_v1", "form"),
+    ("layoff_v1", "form"),
+    ("jrdb_v1", "jrdb"),
+    ("same_day_v1", "same-day"),
+    *(
+        (f"gbm_{v.name}_v1", "board")
+        for v in ensemble_gbm.variants(ensemble_gbm.GbmSpec(features=()))
+    ),
+)
+V2 = {
+    "family_id": "japan-ensemble-c4-v2",
+    "ticket": 835,
+    "stack": "stack_c4_v2",
+    "members": tuple(stem for stem, _ in V2_GROUPS),
+    "groups": V2_GROUPS,
+    "seed": 835,
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -97,6 +137,7 @@ class EnsembleSpec:
 
     family_id: str = FAMILY
     ticket: int = TICKET
+    stack: str = STACK  # the exported member's stem
     members: tuple[str, ...] = ("board_flow_v1", "form_ae_v1")
     groups: tuple[tuple[str, str], ...] = GROUPS  # member stem -> input group
     checkpoints: tuple[int, ...] = (11, 6)
@@ -137,6 +178,12 @@ class EnsembleSpec:
         groups = dict(self.groups)
         return len({groups[m] for m in self.members}) < len(INPUT_GROUPS)
 
+    def with_members(self, members: Sequence[str]) -> EnsembleSpec:
+        """The same spec on `members` (the ones present); ValueError when there is none."""
+        if not members:
+            raise ValueError(f"{self.family_id}: no member of {list(self.members)} has an export")
+        return dataclasses.replace(self, members=tuple(members))
+
 
 def ensemble_spec(**overrides) -> EnsembleSpec:
     """The family's default spec; `overrides` replace its fields."""
@@ -157,7 +204,11 @@ def spec_body(spec: EnsembleSpec) -> dict:
         "checkpoints": [int(c) for c in spec.checkpoints],
         "k_grid": [float(k) for k in spec.k_grid],
         "grid": {"ridge": [float(r) for r in spec.ridge], "quadratic": list(spec.quadratic)},
-        "exported": {"member": STACK, "ridge": spec.grid()[0][0], "quadratic": spec.grid()[0][1]},
+        "exported": {
+            "member": spec.stack,
+            "ridge": spec.grid()[0][0],
+            "quadratic": spec.grid()[0][1],
+        },
         "model": {"form": "offset", "segment_cols": [ERA], "fit_price": "ln_q_final"},
         "predict_price": "ln_q_proj",
         "method": METHOD,
@@ -172,6 +223,7 @@ def spec_body(spec: EnsembleSpec) -> dict:
         },
         "bets": mining.BETS,
         "diagnostic": LOO,
+        "missing_members": MISSING,
         "comparators": {"crowd": mining.COMPARATORS["crowd"]},
     }
 
@@ -180,12 +232,14 @@ def spec_body(spec: EnsembleSpec) -> dict:
 class StackResult:
     """One row per (grid point, checkpoint, k): ridge, quadratic, checkpoint, k, member, n_bets,
     return_per_100, ci_lo, ci_hi, log_loss_gain, n_meetings, n_races; the LOO table (checkpoint,
-    left_out, gain, gain_without, gain_delta); the exported member files and the report."""
+    left_out, gain, gain_without, gain_delta); the exported member files, the report and the
+    missing members (stem -> reason)."""
 
     table: pd.DataFrame
     loo: pd.DataFrame
     members: dict[str, Path]
     report: Path
+    missing: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- inputs
@@ -230,6 +284,30 @@ def read_members(member_files: Sequence[Path | str], names: Sequence[str]) -> pd
     )
 
 
+def present_members(
+    member_files: Sequence[Path | str], spec: EnsembleSpec
+) -> tuple[EnsembleSpec, dict[str, str]]:
+    """`spec` on the members whose `<stem>-t<k>` rows the files hold at every checkpoint, and
+    the others (stem -> the reason it is missing); reads only the member column."""
+    held: set[str] = set()
+    for path in member_files:
+        if "member" not in pq.read_schema(path).names:
+            raise ValueError(f"{path} has no member column: not a member file")
+        column = pq.read_table(path, columns=["member"]).column("member")
+        held.update(str(v) for v in column.unique().to_pylist() if v is not None)
+    present, missing = [], {}
+    for stem in spec.members:
+        lacking = [f"{stem}-t{cp}" for cp in spec.checkpoints if f"{stem}-t{cp}" not in held]
+        if lacking:
+            missing[stem] = (
+                f"no out-of-fold export: the {len(member_files)} member files hold no rows of "
+                f"{', '.join(lacking)}"
+            )
+        else:
+            present.append(stem)
+    return spec.with_members(present), missing
+
+
 @dataclass(frozen=True, eq=False)
 class _Level:
     checkpoint: int
@@ -250,12 +328,12 @@ def _stems(level2: stacking.Level2, spec: EnsembleSpec, checkpoint: int) -> pd.D
 
 
 def _levels(member_files, frame: pd.DataFrame, spec: EnsembleSpec) -> list[_Level]:
-    """Per checkpoint, the joined level 2 on the D9-eligible folds, after every check."""
-    names = [f"{m}-t{cp}" for cp in spec.checkpoints for m in spec.members]
-    preds = read_members(member_files, names)
+    """Per checkpoint, the joined level 2 on the D9-eligible folds, after every check; the
+    members' rows are read a checkpoint at a time."""
     scheme = load_country_scheme(COUNTRY)
     out = []
     for cp in spec.checkpoints:
+        preds = read_members(member_files, [f"{m}-t{cp}" for m in spec.members])
         level1 = _level1(frame, cp)
         folds = walk_forward(level1["race_date"], scheme=scheme) if len(level1) else []
         level2 = stacking.join_members(
@@ -272,6 +350,7 @@ def _levels(member_files, frame: pd.DataFrame, spec: EnsembleSpec) -> list[_Leve
             )
         level2 = dataclasses.replace(level2, folds=kept)
         out.append(_Level(cp, level2, stacking.check_level2(level2)))
+        del preds
     return out
 
 
@@ -352,7 +431,7 @@ def _scored_rows(rows: pd.DataFrame, p: np.ndarray) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
-def _export(rows: pd.DataFrame, p: np.ndarray, level: _Level) -> pd.DataFrame:
+def _export(rows: pd.DataFrame, p: np.ndarray, level: _Level, stack_name: str) -> pd.DataFrame:
     """The out-of-fold p in the member format, member_fold and member_train_end its stack fold's."""
     fold_name = np.full(len(rows), None, dtype=object)
     train_end = np.full(len(rows), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
@@ -365,7 +444,7 @@ def _export(rows: pd.DataFrame, p: np.ndarray, level: _Level) -> pd.DataFrame:
         {
             "race_id": rows["race_id"].to_numpy()[keep],
             "horse_id": rows["horse_id"].to_numpy()[keep],
-            "member": f"{STACK}-t{level.checkpoint}",
+            "member": f"{stack_name}-t{level.checkpoint}",
             "logp": np.log(p[keep]),
             "p": p[keep],
             "member_fold": fold_name[keep],
@@ -411,7 +490,7 @@ def _row_records(table: pd.DataFrame, spec: EnsembleSpec, spec_hash: str, sha: s
             "run": "real",
             "checkpoint": cp,
             "k": float(r.k),
-            "member": f"{STACK}-t{cp}",
+            "member": f"{spec.stack}-t{cp}",
             "ridge": float(r.ridge),
             "quadratic": bool(r.quadratic),
             "exported": bool(r.exported),
@@ -445,7 +524,9 @@ def _row_records(table: pd.DataFrame, spec: EnsembleSpec, spec_hash: str, sha: s
                     FoldMetric(FOLD, "n_meetings", float(r.n_meetings), None, None, n_bets)
                 )
         notes = {"folds": str(r.folds)} | ({"error": str(r.error)} if r.status == "failed" else {})
-        variant = f"{STACK}@T-{cp}|ridge{float(r.ridge)!r}|quad{int(r.quadratic)}|k{float(r.k)!r}"
+        variant = (
+            f"{spec.stack}@T-{cp}|ridge{float(r.ridge)!r}|quad{int(r.quadratic)}|k{float(r.k)!r}"
+        )
         yield _record(spec, spec.family_id, variant, params, metrics, str(r.status), notes, sha)
 
 
@@ -456,7 +537,7 @@ def _loo_records(loo: pd.DataFrame, spec: EnsembleSpec, spec_hash: str, sha: str
         params = {
             "checkpoint": cp,
             "left_out": str(r.left_out),
-            "member": f"{STACK}-t{cp}",
+            "member": f"{spec.stack}-t{cp}",
             "ridge": ridge,
             "quadratic": quadratic,
             "spec_hash": spec_hash,
@@ -469,8 +550,25 @@ def _loo_records(loo: pd.DataFrame, spec: EnsembleSpec, spec_hash: str, sha: str
                 FoldMetric(FOLD, "gain_without", float(r.gain_without), None, None, n),
             ]
         status = "scored" if metrics else "failed"
-        variant = f"{STACK}@T-{cp}|without-{r.left_out}"
+        variant = f"{spec.stack}@T-{cp}|without-{r.left_out}"
         yield _record(spec, f"{spec.family_id}-loo", variant, params, metrics, status, None, sha)
+
+
+def _missing_records(spec: EnsembleSpec, missing: dict[str, str], spec_hash: str, sha: str):
+    """One failed record of the family per missing member, its reason on params and notes."""
+    groups = dict(spec.groups)
+    for stem, reason in missing.items():
+        params = {
+            "member": f"{spec.stack}-t<k>",
+            "missing_member": stem,
+            "input_group": groups[stem],
+            "checkpoints": [int(c) for c in spec.checkpoints],
+            "reason": reason,
+            "spec_hash": spec_hash,
+        }
+        notes = {"missing": stem, "reason": reason}
+        variant = f"{spec.stack}|missing-{stem}"
+        yield _record(spec, spec.family_id, variant, params, [], "failed", notes, sha)
 
 
 def _gain(rows: pd.DataFrame) -> float:
@@ -484,16 +582,17 @@ def _fmt(value) -> str:
     return mining._fmt(value)
 
 
-def _report(spec, table, loo, levels, ids) -> str:
+def _report(spec, table, loo, levels, ids, missing) -> str:
     lines = [
         f"# Ensemble stack: {spec.family_id} (#{spec.ticket})",
         "",
         f"- method: {METHOD}",
-        f"- members: {', '.join(spec.members)}; provisional: {spec.provisional()}",
+        f"- members stacked: {', '.join(spec.members)}; provisional: {spec.provisional()}",
         f"- bets: {mining.BETS}; k grid {', '.join(f'{float(k):g}' for k in spec.k_grid)}",
-        f"- grid: {spec.grid()} (the first is the exported member {STACK})",
+        f"- grid: {spec.grid()} (the first is the exported member {spec.stack})",
         f"- registry runs: {len(ids)}",
     ]
+    lines += [f"- missing member {stem}: {reason}" for stem, reason in missing.items()]
     for level in levels:
         folds = ", ".join(f"{w.test_start} ({w.years:.2f} seasons)" for w in level.windows)
         lines.append(f"- T-{level.checkpoint} scored folds: {folds}")
@@ -538,9 +637,10 @@ def stack(
     """The out-of-fold stack of `spec.members` (see the module docstring)."""
     out_dir = Path(out_dir)
     _refuse(frame, spec, out_dir)
+    declared = spec
+    spec, missing = present_members(member_files, declared)
     levels = _levels(member_files, frame, spec)
-    body = spec_body(spec)
-    spec_hash = registry.freeze_family(spec.family_id, body)
+    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared))
 
     rows_out: list[dict] = []
     loo_out: list[dict] = []
@@ -558,16 +658,16 @@ def stack(
             gain = _gain(scored)
             if i == 0:
                 full_gain = gain
-                name = f"{STACK}-t{cp}"
+                name = f"{spec.stack}-t{cp}"
                 written[name] = mining._write_member(
-                    _export(data, p, level), _members_dir() / f"{name}.parquet"
+                    _export(data, p, level, spec.stack), _members_dir() / f"{name}.parquet"
                 )
             base = {
                 "ridge": ridge,
                 "quadratic": quadratic,
                 "exported": i == 0,
                 "checkpoint": cp,
-                "member": f"{STACK}-t{cp}",
+                "member": f"{spec.stack}-t{cp}",
                 "n_races": int(scored["race_id"].nunique()),
                 "folds": notes + "".join(f"; failed fold: {e}" for e in failed),
             }
@@ -598,15 +698,16 @@ def stack(
     )
     sha = mining._commit()
     records = list(_row_records(table, spec, spec_hash, sha))
+    records += list(_missing_records(declared, missing, spec_hash, sha))
     ids = mining._append_all(registry, records)
     ids += mining._append_all(registry, list(_loo_records(loo, spec, spec_hash, sha)))
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{spec.family_id}-{stamp}.md",
-        _report(spec, table, loo, levels, ids),
+        _report(spec, table, loo, levels, ids, missing),
         sources=SOURCES,
     )
-    return StackResult(table=table, loo=loo, members=written, report=report)
+    return StackResult(table=table, loo=loo, members=written, report=report, missing=missing)
 
 
 # --------------------------------------------------------------------------- the live fit
@@ -652,20 +753,27 @@ def fit_live(
     spec: EnsembleSpec,
     registry: Registry,
 ) -> Path:
-    """The first grid point fitted on every development row per checkpoint, its file and the
-    pointer's "ensemble" entry (see the module docstring); returns the fit file."""
+    """The first grid point fitted on every development row per checkpoint on the members
+    present, its file and the pointer's "ensemble" entry (see the module docstring); returns the
+    fit file."""
     _refuse(frame, spec, None)
-    names = [f"{m}-t{cp}" for cp in spec.checkpoints for m in spec.members]
-    preds = read_members(member_files, names)
+    declared = spec
+    spec, missing = present_members(member_files, declared)
     joined = []
     for cp in spec.checkpoints:
+        preds = read_members(member_files, [f"{m}-t{cp}" for m in spec.members])
         level1 = _level1(frame, cp)
         level2 = stacking.join_members(
             level1, [], preds, members=[f"{m}-t{cp}" for m in spec.members]
         )
         level2 = _all_rows_fold(level2)
         joined.append((cp, level2, stacking.check_level2(level2)[0]))
-    spec_hash = registry.freeze_family(spec.family_id, spec_body(spec))
+        del preds
+    pointer = pointer_path()
+    current = json.loads(pointer.read_text(encoding="utf-8")) if pointer.exists() else {}
+    if not isinstance(current, dict):
+        raise ValueError(f"{pointer}: expected a JSON object naming the fit files")
+    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared))
 
     ridge, quadratic = spec.grid()[0]
     fits = {}
@@ -676,8 +784,9 @@ def fit_live(
         "model": "ensemble_c4",
         "family_id": spec.family_id,
         "spec_hash": spec_hash,
-        "member": STACK,
+        "member": spec.stack,
         "members": list(spec.members),
+        "missing_members": dict(missing),
         "input_groups": {m: dict(spec.groups)[m] for m in spec.members},
         "provisional": spec.provisional(),
         "ridge": ridge,
@@ -685,19 +794,16 @@ def fit_live(
         "predict_price": "ln_q_proj",
         "checkpoints": fits,
         "member_fits": dict.fromkeys(spec.members),  # no member supplies a live fit yet
+        "previous_ensemble": current.get("ensemble"),  # the rollback entry
     }
     text = json.dumps(body, indent=2, sort_keys=True) + "\n"
     fit_id = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     body["fit_id"] = fit_id
-    pointer = pointer_path()
     target = write_report(
         pointer.parent / f"ensemble-{fit_id}.json",
         json.dumps(body, indent=2, sort_keys=True) + "\n",
         sources=SOURCES,
     )
-    current = json.loads(pointer.read_text(encoding="utf-8")) if pointer.exists() else {}
-    if not isinstance(current, dict):
-        raise ValueError(f"{pointer}: expected a JSON object naming the fit files")
     current["ensemble"] = {
         "members": list(spec.members),
         "fit": target.name,
@@ -715,7 +821,7 @@ def fit_live(
         ]
         params = {
             "checkpoint": int(cp),
-            "member": f"{STACK}-t{cp}",
+            "member": f"{spec.stack}-t{cp}",
             "ridge": ridge,
             "quadratic": quadratic,
             "train_to": fit["train_to"],
@@ -725,11 +831,15 @@ def fit_live(
             _record(
                 spec,
                 f"{spec.family_id}-live",
-                f"{STACK}@T-{cp}|live|to-{fit['train_to']}",
+                f"{spec.stack}@T-{cp}|live|to-{fit['train_to']}",
                 params,
                 metrics,
                 "scored",
-                {"fit": target.name, "provisional": str(spec.provisional()).lower()},
+                {
+                    "fit": target.name,
+                    "provisional": str(spec.provisional()).lower(),
+                    "missing": ", ".join(missing),
+                },
                 sha,
                 folds="live:every-development-row",
             )
@@ -741,16 +851,28 @@ def fit_live(
 # --------------------------------------------------------------------------- the command
 
 
-def _real_inputs(end: date | None):
-    """#811's cached mining frame (the harness columns) and the members' files under the data
-    directory, `<stem>*.parquet` per member stem."""
+def _real_inputs(end: date | None, v2: bool = False):
+    """#811's cached mining frame (the harness columns), the members' files under the data
+    directory (`<stem>.parquet` and `<stem>-t<k>.parquet` per member stem, never a placebo's) and
+    the spec, v1's or #835's v2."""
     from horsetrack.countries.japan.research import market_form_run
 
     frame, _ = market_form_run.load_frame(end=end or date.today())
     frame = frame.loc[:, list(REQUIRED)]
-    spec = ensemble_spec()
-    files = sorted({p for m in spec.members for p in _members_dir().glob(f"{m}*.parquet")})
+    spec = ensemble_spec(**V2) if v2 else ensemble_spec()
+    folder = _members_dir()
+    files = sorted(
+        {
+            p
+            for m in spec.members
+            for glob in (f"{m}.parquet", f"{m}-t*.parquet")
+            for p in folder.glob(glob)
+        }
+    )
     return frame, files, spec
+
+
+V2_OPTION = typer.Option(False, "--v2", help="#835: japan-ensemble-c4-v2, every member.")
 
 
 ensemble_app = typer.Typer(
@@ -761,12 +883,13 @@ ensemble_app = typer.Typer(
 @ensemble_app.command("stack")
 def stack_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
+    v2: bool = V2_OPTION,
 ) -> None:
-    """Freeze the family, stack the members walk-forward, export stack_c4_v1, record the rows and
-    the leave-one-out diagnostic (private report)."""
+    """Freeze the family, stack the members walk-forward, export stack_c4_v1 (v2: stack_c4_v2),
+    record the rows, the missing members and the leave-one-out diagnostic (private report)."""
     from horsetrack.core.eval.registry import default_registry
 
-    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None)
+    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2)
     result = stack(
         files,
         frame=frame,
@@ -776,16 +899,24 @@ def stack_command(
     )
     for name, path in result.members.items():
         typer.echo(f"member {name}: {path}")
-    typer.echo(f"{len(result.table)} rows; report {result.report}")
+    for stem, reason in result.missing.items():
+        typer.echo(f"missing {stem}: {reason}")
+    typer.echo(f"{len(result.table)} rows; {len(result.loo)} leave-one-out; report {result.report}")
 
 
 @ensemble_app.command("fit-live")
 def fit_live_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
+    v2: bool = V2_OPTION,
 ) -> None:
     """Fit the stack on every development row and point current.json's "ensemble" entry at it."""
     from horsetrack.core.eval.registry import default_registry
 
-    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None)
+    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2)
     path = fit_live(files, frame=frame, spec=spec, registry=default_registry(COUNTRY))
-    typer.echo(f"ensemble fit {path} (provisional: {spec.provisional()})")
+    body = json.loads(path.read_text(encoding="utf-8"))
+    typer.echo(
+        f"ensemble fit {path} (members: {', '.join(body['members'])}; missing: "
+        f"{', '.join(body['missing_members']) or 'none'}; provisional: {body['provisional']}; "
+        f"previous: {body['previous_ensemble']})"
+    )
