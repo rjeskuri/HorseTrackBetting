@@ -13,8 +13,10 @@ Publication: JRDB documents CHA as delivered the evening before race day, later 
 eve-of-race files, so the CHA and CYB records for race day D count as published at (D - 1) 20:00
 Asia/Tokyo (`published_at`).
 
-`build_workout_table()` parses every CHA delivery, joins it to the store and writes
-`processed_dir("jra")/jrdb_workouts.parquet`; a delivery in an older layout than the spec's (the
+`build_workout_table()` parses every CHA delivery, joins it to the store (the jra store's races,
+then the jravan store's for the races the jra store lacks, #909) and writes
+`processed_dir("jra")/jrdb_workouts.parquet`, sorted by (race_id, horse_no), one row group per
+race day (`jravan.records.write_days`, #908); a delivery in an older layout than the spec's (the
 earliest files lack the workout date) is skipped with a warning, and records of holdout race days
 are not written (the store read drops them). `workout_table(race_id, as_of=...)` gives each
 declared runner's workouts that count at `as_of`: the horse's records whose race day is on or before
@@ -60,6 +62,7 @@ from horsetrack.core import env, paths
 from horsetrack.core.eval.folds import Fold, FoldScheme, load_country_scheme, walk_forward
 from horsetrack.core.store import schemas
 from horsetrack.countries.japan.handicap.pp import race_day_of
+from horsetrack.countries.japan.jravan.records import write_days
 from horsetrack.countries.japan.jrdb import join, parse
 from horsetrack.countries.japan.jrdb import tables as jrdb_tables
 from horsetrack.countries.japan.models.v0 import calibration as cal
@@ -199,17 +202,26 @@ def cha_workouts(parsed: pd.DataFrame) -> pd.DataFrame:
 
 
 def _store_keys() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The store's races and runners, the join's columns only, through the scoped reader."""
+    """The store's races and runners, the join's columns only, through the scoped reader: the jra
+    store's, then the jravan store's for the races the jra store lacks (#909; none without a
+    jravan store)."""
     race_columns = [
         c
         for c in ("race_id", "race_date", "venue", "race_no", "kai", "nichi", "source_race_key")
         if c in schemas.TABLES["races"].columns
     ]
     scope = {"start": HISTORY_START, "end": date.max, "touches_price": False}
-    races = read_store_table("races", columns=race_columns, **scope).to_pandas()
-    runners = read_store_table(
-        "runners", columns=["race_id", "horse_no", "horse_id"], **scope
-    ).to_pandas()
+
+    def read(source: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        races = read_store_table("races", columns=race_columns, source=source, **scope)
+        runners = read_store_table(
+            "runners", columns=["race_id", "horse_no", "horse_id"], source=source, **scope
+        )
+        return races.to_pandas(), runners.to_pandas()
+
+    races, runners = read(join.SOURCE)
+    if (paths.processed_dir(join.SECOND_SOURCE) / "races.parquet").is_file():
+        races, runners = join.extend_store(races, runners, *read(join.SECOND_SOURCE))
     return races, runners
 
 
@@ -244,7 +256,8 @@ def build_workout_table() -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        pq.write_table(table, tmp)
+        with pq.ParquetWriter(tmp, table.schema) as writer:
+            write_days(writer, table)  # one row group per race day (#908)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

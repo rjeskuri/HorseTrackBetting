@@ -140,6 +140,11 @@ from horsetrack.core.store import schemas
 from horsetrack.core.store import tables as store_tables
 from horsetrack.countries.japan.jrdb import tables
 
+# isort: split
+# (its own block: the sibling test module whose stand-in holdout rule is reused)
+import test_jravan_day_groups as dg
+import test_jrdb_tables as jt  # its synthetic JRDB specs for every family the build reads
+
 MODULE = "horsetrack.countries.japan.jrdb.fetch"
 HOST = "jrdb.com"
 FOREIGN_HOST = "mirror.example.net"
@@ -1024,6 +1029,9 @@ STORE_RACES = {
 
 
 def write_build_inputs(data: Path) -> None:
+    # every family the build reads gets a spec (#910 adds KKA, BAC and KAB), from the shared
+    # synthetic layouts; the families this test delivers are then rewritten with its own layout
+    jt.write_specs(data)
     specs = data / "jrdb" / "specs"
     specs.mkdir(parents=True, exist_ok=True)
     for family in _SPEC_FAMILIES:
@@ -1075,7 +1083,11 @@ def test_the_fetch_time_of_a_fetched_tyb_day_reaches_the_build(
 ) -> None:
     """#603: `jrdb build` on what the fetch stored (the TYB zip and its unpacked .txt member) gives
     each TYB runner of a fetched day the fetched_utc the manifest records for that day's file, not
-    null; with two days fetched in two runs, each day's rows carry their own run's time."""
+    null; with two days fetched in two runs, each day's rows carry their own run's time.
+
+    Run under a stand-in holdout rule with no holdout day: the build drops holdout days (#909),
+    and SUNDAY is one under the committed rule; this test is about the fetch time, not the split."""
+    dg.stand_in(world.monkeypatch, frozenset())
     write_build_inputs(world.data)
     for day in days:
         members = {f"{stem('TYB', day)}.txt": tyb_records(day)}
