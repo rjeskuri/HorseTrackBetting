@@ -1,9 +1,11 @@
 """#713's races (`predicted_final.RaceInput`) read from one day file at the honest checkpoints, and
 the #798 re-run over them (`run_v2`, `horsetrack japan predicted-final run --v2`).
 
-`race_inputs(day_file, *, lag, checkpoints=(11, 6))` reads one day file,
+`race_inputs(day_file, *, lag, checkpoints=(11, 6), pools=POOLS)` reads one day file,
 `processed/<source>/odds_timeseries/<YYYY-MM-DD>.parquet` (`logger.compact.SCHEMA` columns),
-column-scoped and limited to the WIN, PLACE and Wide rows, and yields one RaceInput per race:
+column-scoped and limited to the rows of `pools` (WIN, PLACE and Wide; #816 adds the QUINELLA and
+BRACKET_QUINELLA rows, which only fill the boards' `quinella` and `bracket`), and yields one
+RaceInput per race:
 
 - a holdout day's file (`is_holdout_day` on its name) yields nothing and is never opened (D14);
 - boards[k], the board named T-k, for each k of `checkpoints` that has one. A JRA-VAN file
@@ -190,7 +192,11 @@ def _final(rows: list[dict], race_id: str, post) -> RaceBoard | None:
 
 
 def race_inputs(
-    day_file: Path | str, *, lag: BoardLag, checkpoints: Sequence[int] = HISTORY_CHECKPOINTS
+    day_file: Path | str,
+    *,
+    lag: BoardLag,
+    checkpoints: Sequence[int] = HISTORY_CHECKPOINTS,
+    pools: Sequence[str] = POOLS,
 ) -> Iterator[pf.RaceInput]:
     """One RaceInput per race of the day file (module docstring); none for a holdout day."""
     day_file = Path(day_file)
@@ -199,7 +205,7 @@ def race_inputs(
         return  # D14: a holdout day's file is never opened
     store = day_file.parent.parent
     history = store.name == JRAVAN
-    table = pq.read_table(day_file, columns=COLUMNS, filters=[("pool", "in", list(POOLS))])
+    table = pq.read_table(day_file, columns=COLUMNS, filters=[("pool", "in", list(pools))])
     if table.num_rows == 0:
         return
     keys = table.select(_KEYS).to_pandas()
