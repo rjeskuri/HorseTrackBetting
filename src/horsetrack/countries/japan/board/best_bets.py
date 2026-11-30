@@ -37,6 +37,10 @@ Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
   `nowcast_folds.fit_live`); null without one, and at T-11 and T-6.
 - Horse numbers carry their names from the day's card log (`<VENUE>.cards.jsonl.gz`, the logger's
   card captures) when it has them; the card's class and surface feed the rules' race cells.
+- Plans (#820, `_plans`; docs/specs/board-feed.md, "Plans"): `plans` holds one entry per race of
+  the venue whose post is after now, each race's board at its own checkpoint projected as above
+  and read by `plans_live.race_plan` with `ensemble_inputs(race_id, k)` (k the rows' checkpoint);
+  the races with a plan ranked by its row's shrunk return, then the others by race number.
 
 Information only: nothing here places or sizes a bet.
 """
@@ -379,6 +383,7 @@ def _empty(race_date: date, venue: str, now_utc: datetime) -> dict[str, Any]:
         "best_bets": [],
         "unmatched": [],
         "by_pool": [],
+        "plans": [],
     }
 
 
@@ -391,8 +396,12 @@ def build_best_bets(
     now: Callable[[], datetime] = utc_now,
     day_dir: Path | None = None,
     cache: MutableMapping | None = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> dict[str, Any]:
-    """The best bets of `venue`'s next race as of now() (module docstring)."""
+    """The best bets of `venue`'s next race as of now() (module docstring), and one plan per
+    upcoming race (`plans`, #820): `ensemble_inputs(race_id, k)` gives a race's ensemble member
+    inputs at T-k (k 11 or 6) or None; without it no race has a plan."""
+    leaderboard = list(leaderboard)
     now_utc = now().astimezone(timezone.utc)
     out = _empty(race_date, venue, now_utc)
     posts = post_times_for(race_date, venue, day_dir=day_dir)
@@ -423,17 +432,6 @@ def build_best_bets(
         day_rows = cache[key] = _DayRows(race_date, day_dir)
     rungs = tuple(dict.fromkeys((*HISTORY_CHECKPOINTS, final_min)))
     day_rows.update([venue], now_utc, {venue: posts}, rungs=rungs)
-    found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
-    if found is None:
-        out["note"] = "no board captured yet"
-        return out
-    board, page_clock = found
-    out["board_capture_utc"] = _iso(board.capture_utc)
-    nowcast = None if models is None else models.nowcast
-    if nowcast is None:
-        out["note"] = "no nowcast: no predicted final board"
-        return out
-
     card_key = ("best-bets-card", race_date, day_dir, venue)
     card = cache.get(card_key)
     if card is None:
@@ -442,6 +440,55 @@ def build_best_bets(
         card.update()
     except Exception:  # the card adds names and cells only: go on without the new members
         log.exception("%s: card log unreadable; best bets without it", venue)
+    nowcast = None if models is None else models.nowcast
+    out["plans"] = _plans(
+        leaderboard,
+        race_date=race_date,
+        venue=venue,
+        posts=posts,
+        now_utc=now_utc,
+        final_min=final_min,
+        day_rows=day_rows,
+        card=card,
+        models=models,
+        ensemble_inputs=ensemble_inputs,
+    )
+
+    found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
+    if found is None:
+        out["note"] = "no board captured yet"
+        return out
+    board, page_clock = found
+    out["board_capture_utc"] = _iso(board.capture_utc)
+    if nowcast is None:
+        out["note"] = "no nowcast: no predicted final board"
+        return out
+    projected, race = _projected(
+        board, page_clock, race_date=race_date, venue=venue, race_no=race_no, post=post,
+        card=card, nowcast=nowcast,
+    )  # fmt: skip
+    out.update(match(rows, projected, race=race, names=card.names(race_id)))
+    return out
+
+
+def _race_id(race_date: date, venue: str, race_no: int) -> str:
+    return f"jra:{race_date.isoformat()}:{venue}:{race_no:02d}"
+
+
+def _projected(
+    board: RaceBoard,
+    page_clock: datetime,
+    *,
+    race_date: date,
+    venue: str,
+    race_no: int,
+    post: datetime,
+    card: _Card,
+    nowcast,
+) -> tuple[RaceBoard, pf.RaceInput]:
+    """The board projected to the final with `nowcast` (tau the minutes from its page clock to the
+    post) and the race's card as a `RaceInput` (class, surface, JRA's brackets for the field)."""
+    race_id = _race_id(race_date, venue, race_no)
     on_card = card.race(race_id)
     race_class = on_card.get("race_class") or card_race_classes(race_date, venue).get(race_no)
     tau = max(0.0, (post - page_clock) / timedelta(minutes=1))
@@ -459,8 +506,101 @@ def build_best_bets(
         paid=pd.DataFrame(columns=["race_id", "pool", "combination", "dividend", "is_refund"]),
         brackets=_brackets(drawn) or {},
     )
-    out.update(match(rows, projected, race=race, names=card.names(race_id)))
-    return out
+    return projected, race
+
+
+# ---------------------------------------------------------------- one plan per race (#820)
+
+
+def _plans(
+    leaderboard: list[LeaderboardRow],
+    *,
+    race_date: date,
+    venue: str,
+    posts: dict[int, datetime],
+    now_utc: datetime,
+    final_min: int,
+    day_rows: _DayRows,
+    card: _Card,
+    models: ShadowModels | None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None,
+) -> list[dict[str, Any]]:
+    """One entry per race of the venue whose post is after now (docs/specs/board-feed.md,
+    "Plans"): the races with a plan by its row's shrunk return descending (race number on a tie),
+    then the races without one, each with its reason, by race number."""
+    with_plan, without = [], []
+    for race_no, post in sorted(posts.items()):
+        if post <= now_utc:
+            continue
+        minutes = (post - now_utc) / timedelta(minutes=1)
+        k = checkpoint_for(minutes, final_min=final_min)
+        entry = {
+            "race_no": race_no,
+            "race_id": _race_id(race_date, venue, race_no),
+            "post_utc": _iso(post),
+            "checkpoint_min": k,
+        }
+        entry.update(
+            _race_plan(
+                leaderboard, race_date=race_date, venue=venue, race_no=race_no, post=post, k=k,
+                measured=T6 if minutes <= final_min else k, now_utc=now_utc, day_rows=day_rows,
+                card=card, models=models, ensemble_inputs=ensemble_inputs,
+            )
+        )  # fmt: skip
+        (with_plan if entry["plan"] is not None else without).append(entry)
+    with_plan.sort(key=lambda e: (-float(e["plan"]["shrunk_per_100"]), e["race_no"]))
+    return with_plan + without
+
+
+def _race_plan(
+    leaderboard: list[LeaderboardRow],
+    *,
+    race_date: date,
+    venue: str,
+    race_no: int,
+    post: datetime,
+    k: int,
+    measured: int,
+    now_utc: datetime,
+    day_rows: _DayRows,
+    card: _Card,
+    models: ShadowModels | None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None,
+) -> dict[str, Any]:
+    """{"plan", "reason"} of one upcoming race: its board at T-k projected with the nowcast, its
+    member inputs at T-`measured` (the rows' checkpoint), then `plans_live.race_plan`."""
+    from horsetrack.countries.japan.board import plans_live  # it imports this module
+
+    race_id = _race_id(race_date, venue, race_no)
+    found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
+    if found is None:
+        return {"plan": None, "reason": "no board captured yet"}
+    nowcast = None if models is None else models.nowcast
+    if nowcast is None:
+        return {"plan": None, "reason": "no nowcast: no predicted final board"}
+    projected, race = _projected(
+        found[0], found[1], race_date=race_date, venue=venue, race_no=race_no, post=post,
+        card=card, nowcast=nowcast,
+    )  # fmt: skip
+    inputs = None
+    wanted = models is not None and models.ensemble is not None
+    if ensemble_inputs is not None and wanted and plans_live.candidates(leaderboard, measured):
+        try:
+            inputs = ensemble_inputs(race_id, measured)
+        except ValueError as exc:  # before T-k, no post time, no card: no inputs yet
+            return {"plan": None, "reason": f"no member inputs: {exc}"}
+        except Exception as exc:  # the plan is display only: say so and go on
+            log.exception("%s: member inputs failed", race_id)
+            return {"plan": None, "reason": f"member inputs failed: {type(exc).__name__}"}
+    return plans_live.race_plan(
+        race,
+        rows=leaderboard,
+        board=projected,
+        models=models,
+        now=now_utc,
+        inputs=inputs,
+        names=card.names(race_id),
+    )
 
 
 # ---------------------------------------------------------------- the leaderboard file
