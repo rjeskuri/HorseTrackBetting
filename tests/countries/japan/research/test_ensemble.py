@@ -512,3 +512,282 @@ def test_live_fit_pointer_says_provisional_with_two_groups(tmp_path, world_board
     json.loads(fit.read_text(encoding="utf-8"))  # a JSON fit file
     assert {k: v for k, v in names.items() if k != "ensemble"} == (case or {})
     assert family_records(registry), "the live fit is a registry record"
+
+
+# =========================================================================== #835: the v2 restack
+#
+# Contract pinned below (ticket #835), in ``horsetrack.countries.japan.research.ensemble``:
+#
+# - ``V2``: a mapping of ``ensemble_spec`` keyword overrides for the full stack:
+#   ``ensemble_spec(**V2)`` is family ``japan-ensemble-c4-v2``, exporting the member
+#   ``stack_c4_v2`` (``stack_c4_v2-t11``, ``stack_c4_v2-t6``), its members every mining member
+#   stem (board_flow_v1, board_crosspool_v1, board_absorption_v1, draw_v1; form_ae_v1, debut_v1,
+#   layoff_v1; jrdb_v1; same_day_v1) and every #813 gradient-boosting variant
+#   ``gbm_<variant>_v1`` (no placebo twin), each with an input group. The tests override
+#   ``members``, ``ridge`` and ``quadratic`` on top of ``V2``. ``ensemble_spec()`` stays v1.
+# - ``stack`` with a spec member that has no rows in ``member_files``: the stack runs on the
+#   members present, and ``StackResult.missing`` maps each absent member stem to its reason (a
+#   non-empty text); the reason and the stem are in the private report and on a failed registry
+#   record of the family. Only the present members are stacked (rows, LOO).
+# - ``fit_live``: the pointer's "ensemble" entry lists the members actually fitted and is
+#   provisional unless they cover all four input groups (a group whose only member is missing
+#   keeps it provisional); the fit file ``ensemble-<id>.json`` carries ``previous_ensemble``, the
+#   pointer's "ensemble" entry before the move (null when there was none): the rollback entry.
+
+V2_FAMILY = "japan-ensemble-c4-v2"
+V2_STACK = "stack_c4_v2"
+JRDB, SAME_DAY = "jrdb_v1", "same_day_v1"
+GROUP_OF = {S.BOARD: "board", S.FORM: "form", JRDB: "jrdb", SAME_DAY: "same-day"}
+V2_MINING_GROUPS = {
+    "board_flow_v1": "board",
+    "board_crosspool_v1": "board",
+    "board_absorption_v1": "board",
+    "draw_v1": "board",
+    "form_ae_v1": "form",
+    "debut_v1": "form",
+    "layoff_v1": "form",
+    "jrdb_v1": "jrdb",
+    "same_day_v1": "same-day",
+}
+
+
+def v2_spec(members, **overrides):
+    module = ensemble()
+    return module.ensemble_spec(
+        **{**module.V2, "members": tuple(members), "ridge": (1.0,), "quadratic": (False,)}
+        | overrides
+    )
+
+
+def v2_records(registry: Registry) -> list[RunRecord]:
+    return [r for r in registry.records() if r.family_id.startswith(V2_FAMILY)]
+
+
+def record_text(record: RunRecord) -> str:
+    return json.dumps(
+        {"v": record.variant, "p": record.params, "n": record.notes}, default=str, sort_keys=True
+    )
+
+
+def extra_member(world: S.World, stem: str, seed: int) -> pd.DataFrame:
+    """A noise member `stem` on the same rows and provenance as the form member: per race and
+    checkpoint a softmax of fresh draws (the planted signals stay with board and form)."""
+    base = world.members.loc[world.members["member"].str.startswith(f"{S.FORM}-")]
+    out = base.loc[:, list(S.EXPORT)].copy()
+    out["member"] = out["member"].str.replace(S.FORM, stem, regex=False)
+    v = np.random.default_rng(seed).normal(0.0, 1.0, len(out))
+    weight = pd.Series(np.exp(v), index=out.index)
+    total = weight.groupby([out["race_id"], out["member"]]).transform("sum")
+    out["p"] = (weight / total).to_numpy()
+    out["logp"] = np.log(out["p"].to_numpy())
+    return out.reset_index(drop=True)
+
+
+def write_four_groups(world: S.World, folder: Path, *, with_jrdb: bool = True) -> list[Path]:
+    """Board and form as `write_members` files them, same_day_v1 one file per checkpoint and
+    (unless `with_jrdb` is false) jrdb_v1 one file for both."""
+    files = S.write_members(world.members, folder)
+    same_day = extra_member(world, SAME_DAY, 8350)
+    for cp in S.CHECKPOINTS:
+        path = folder / f"{SAME_DAY}-t{cp}.parquet"
+        same_day.loc[same_day["member"] == f"{SAME_DAY}-t{cp}"].to_parquet(path, index=False)
+        files.append(path)
+    if with_jrdb:
+        path = folder / f"{JRDB}.parquet"
+        extra_member(world, JRDB, 8351).to_parquet(path, index=False)
+        files.append(path)
+    return files
+
+
+def gbm_stems() -> set[str]:
+    from horsetrack.countries.japan.research import ensemble_gbm as G
+
+    stems = set()
+    for variant in G.variants(G.GbmSpec(features=("any",))):  # the grid, not the features
+        name = G.member_name(variant, "real", 11)
+        stems.add(name[: -len("-t11")])
+    return stems
+
+
+def test_the_v2_spec_stacks_every_member_and_gbm_variant():
+    """`ensemble_spec(**V2)`: family japan-ensemble-c4-v2 with every mining member stem in its
+    input group and every #813 gradient-boosting variant (no placebo twin); the v1 default is
+    unchanged."""
+    module = ensemble()
+    the_spec = module.ensemble_spec(**module.V2)
+    assert the_spec.family_id == V2_FAMILY
+    assert module.ensemble_spec().family_id == S.FAMILY, "the v1 default is unchanged"
+    groups = dict(the_spec.groups)
+    for stem, group in V2_MINING_GROUPS.items():
+        assert stem in the_spec.members, f"{stem} is not in the v2 stack"
+        assert groups[stem] == group, (stem, groups.get(stem))
+    gbm = gbm_stems()
+    assert len(gbm) == 8, "premise: #813's grid has eight variants"
+    assert gbm <= set(the_spec.members), sorted(gbm - set(the_spec.members))
+    for stem in the_spec.members:
+        assert "placebo" not in stem, f"{stem}: a placebo twin is a comparator, not a member"
+        assert groups[stem] in module.INPUT_GROUPS, stem
+    assert the_spec.provisional() is False, "every input group is among the v2 members"
+
+
+def test_a_missing_member_export_is_recorded_not_silently_dropped(tmp_path, world_board, run_board):
+    """Keep everything: a v2 spec naming jrdb_v1, whose export is not among the member files,
+    still stacks board and form (the same out-of-fold p as the board + form stack), exports
+    stack_c4_v2, and records jrdb_v1 as missing with its reason (on the result, a failed record
+    of the family and the report); the rows and the LOO diagnostic cover only the members
+    stacked."""
+    the_spec = v2_spec((S.BOARD, S.FORM, JRDB))
+    run = run_stack(tmp_path, world_board, the_spec)
+    result = run.result
+
+    missing = dict(result.missing)
+    assert set(missing) == {JRDB}, missing
+    reason = missing[JRDB]
+    assert isinstance(reason, str) and reason.strip(), "the missing member needs a reason"
+
+    # the stack itself: stack_c4_v2 at both checkpoints, equal to the board + form stack
+    folder = members_dir(run.data_dir)
+    for cp in S.CHECKPOINTS:
+        v2 = S.read_export(folder, f"{V2_STACK}-t{cp}")
+        assert len(v2), f"no {V2_STACK}-t{cp} export"
+        assert not len(S.read_export(folder, f"{S.STACK}-t{cp}")), "v2 wrote the v1 member"
+        v1 = exported(run_board, cp)
+        both = v1.merge(v2, on=["race_id", "horse_id"], suffixes=("_v1", "_v2"), validate="1:1")
+        assert len(both) == len(v1) == len(v2), f"T-{cp}: v2 covers other rows"
+        np.testing.assert_allclose(
+            both["p_v2"].to_numpy(float), both["p_v1"].to_numpy(float), rtol=1e-6, atol=1e-9
+        )
+
+    records = v2_records(run.registry)
+    assert records, "nothing recorded in the v2 family"
+    frozen = run.registry.frozen_spec(the_spec.family_id)
+    assert frozen is not None, f"{V2_FAMILY} is not frozen"
+    lines = [json.loads(x) for x in run.registry.path.read_text().splitlines() if x.strip()]
+    kinds = [
+        (e.get("kind"), e.get("family_id") or (e.get("record") or {}).get("family_id"))
+        for e in lines
+    ]
+    first_run = min(i for i, (kind, _) in enumerate(kinds) if kind == "run")
+    assert kinds.index(("freeze", V2_FAMILY)) < first_run, "frozen before the first record"
+
+    # recorded as missing: a failed record naming the member and the reason
+    named = [r for r in records if r.status == "failed" and JRDB in record_text(r)]
+    assert named, "no failed record names the missing member"
+    assert any(reason in record_text(r) for r in named), "the reason is not on the record"
+    report = Path(result.report).read_text(encoding="utf-8")
+    assert JRDB in report and reason in report, "the report does not record the missing member"
+
+    # rows: one per (checkpoint, k) of stack_c4_v2, settled as the harness scores a member
+    rows = [r for r in records if "k" in r.params and "left_out" not in r.params]
+    keys = sorted((int(r.params["checkpoint"]), float(r.params["k"])) for r in rows)
+    assert keys == sorted((cp, float(k)) for cp in S.CHECKPOINTS for k in the_spec.k_grid)
+    for r in rows:
+        cp, k = int(r.params["checkpoint"]), float(r.params["k"])
+        assert V2_STACK in record_text(r), r.variant
+        scored = S.at_checkpoint(run.world.frame, cp, S.read_export(folder, f"{V2_STACK}-t{cp}"))
+        n_bets, ret = S.settle(scored, k)
+        assert metric(r, "n_bets") == n_bets, r.variant
+        if n_bets:
+            assert metric(r, "return_per_100") == pytest.approx(ret, rel=1e-9), r.variant
+        assert is_licensed_record(r), r.variant
+
+    # D16 on the members stacked, never on the missing one
+    loo = [r for r in records if "left_out" in r.params]
+    scored_loo = sorted(
+        (int(r.params["checkpoint"]), str(r.params["left_out"]))
+        for r in loo
+        if r.status == "scored"
+    )
+    assert scored_loo == sorted((cp, m) for cp in S.CHECKPOINTS for m in (S.BOARD, S.FORM))
+    for r in loo:
+        if str(r.params["left_out"]) == S.BOARD:
+            assert metric(r, "gain_delta") > 0.2, f"{r.variant}: the planted board signal"
+
+
+PROVISIONAL_CASES = {
+    "board, form, jrdb, same-day": ((S.BOARD, S.FORM, JRDB, SAME_DAY), False),
+    "four groups and a second board member": (
+        (S.BOARD, "board_crosspool_v1", S.FORM, JRDB, SAME_DAY),
+        False,
+    ),
+    "no same-day": ((S.BOARD, S.FORM, JRDB), True),
+    "no jrdb": ((S.BOARD, S.FORM, SAME_DAY), True),
+    "no board": ((S.FORM, JRDB, SAME_DAY), True),
+    "no form": ((S.BOARD, JRDB, SAME_DAY), True),
+    "board and form": ((S.BOARD, S.FORM), True),
+    "jrdb alone": ((JRDB,), True),
+}
+
+
+def _live(root: Path, world: S.World, files: list[Path], the_spec) -> dict:
+    """fit_live into root/data; the pointer's "ensemble" entry and the fit file's JSON."""
+    data_dir = root / "data"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        ensemble().fit_live(
+            files, frame=world.frame, spec=the_spec, registry=new_registry(root / "reg")
+        )
+    pointer = data_dir / "models" / "japan" / "v0" / "current.json"
+    entry = json.loads(pointer.read_text(encoding="utf-8"))["ensemble"]
+    fit = Path(entry["fit"])
+    fit = fit if fit.is_absolute() else pointer.parent / fit
+    return {"entry": entry, "fit": json.loads(fit.read_text(encoding="utf-8")), "file": fit}
+
+
+def test_provisional_is_false_with_all_four_groups(tmp_path, world_board):
+    """The label: a spec whose members cover board, form, jrdb and same-day is not provisional,
+    any fewer groups is; the live pointer says the same of the members actually fitted, so a
+    four-group spec whose jrdb export is missing stays provisional."""
+    for name, (members, provisional) in PROVISIONAL_CASES.items():
+        assert v2_spec(members).provisional() is provisional, name
+
+    four = v2_spec((S.BOARD, S.FORM, JRDB, SAME_DAY))
+    full = _live(
+        tmp_path / "full", world_board, write_four_groups(world_board, tmp_path / "in4"), four
+    )
+    assert full["entry"]["provisional"] is False
+    assert sorted(full["entry"]["members"]) == sorted(GROUP_OF)
+
+    files = write_four_groups(world_board, tmp_path / "in3", with_jrdb=False)
+    short = _live(tmp_path / "short", world_board, files, four)
+    assert short["entry"]["provisional"] is True, "jrdb's only member is missing"
+    assert sorted(short["entry"]["members"]) == sorted((S.BOARD, S.FORM, SAME_DAY))
+
+
+ROLLBACK_CASES = {
+    "a v1 entry before": {
+        "win": "win_calibration-abc.json",
+        "ensemble": {
+            "members": [S.BOARD, S.FORM],
+            "fit": "ensemble-0123456789ab.json",
+            "provisional": True,
+        },
+    },
+    "no ensemble entry before": {"win": "win_calibration-abc.json"},
+}
+
+
+@pytest.mark.parametrize("before", list(ROLLBACK_CASES.values()), ids=list(ROLLBACK_CASES))
+def test_the_pointer_move_keeps_a_rollback_entry(tmp_path, world_board, before):
+    """The pointer moves with a rollback entry: the v2 live fit's file keeps the pointer's
+    previous "ensemble" entry as `previous_ensemble` (null when there was none), the previous
+    fit file stays, and the pointer's other entries are untouched."""
+    folder = tmp_path / "data" / "models" / "japan" / "v0"
+    folder.mkdir(parents=True)
+    (folder / "current.json").write_text(json.dumps(before), encoding="utf-8")
+    old_fit = folder / "ensemble-0123456789ab.json"
+    old_fit.write_text(json.dumps({"model": "ensemble_c4", "fit_id": "0123456789ab"}))
+
+    files = write_four_groups(world_board, tmp_path / "in")
+    live = _live(tmp_path, world_board, files, v2_spec((S.BOARD, S.FORM, JRDB, SAME_DAY)))
+
+    assert live["file"].name != old_fit.name, "the pointer did not move"
+    assert live["entry"]["fit"] != (before.get("ensemble") or {}).get("fit")
+    assert "previous_ensemble" in live["fit"], "the fit file has no rollback entry"
+    assert live["fit"]["previous_ensemble"] == before.get("ensemble")
+    assert old_fit.is_file(), "the previous fit file was removed"
+    names = json.loads((folder / "current.json").read_text(encoding="utf-8"))
+    assert {k: v for k, v in names.items() if k != "ensemble"} == {
+        k: v for k, v in before.items() if k != "ensemble"
+    }
