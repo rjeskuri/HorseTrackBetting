@@ -545,7 +545,10 @@ plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not en
   before T-k), `member inputs failed: <error>` (logged), `MissingInput`'s own text (e.g. `no live
   fit for <stem> at T-<k>`), or `no eligible plan buys on this board at T-<k>`.
 - The server passes `member_inputs_live` on the live day folder; with a `day_dir` (a replay) it
-  passes none, so every race says `no member inputs for this race`.
+  passes none, so every race says `no member inputs for this race`. The server keeps each race's
+  inputs per checkpoint until one of the venue's files in the day folder (odds log, card log, post
+  times) changes; a race to read again is read by one background thread, outside the build, and
+  until it lands the build gets the last inputs, or before any `no member inputs: being read`.
 - The page: one element `data-best-plans` above the next race's bet-type sections, one
   `data-best-plan="<race_id>"` per entry in the payload's order, each with its tickets
   (`data-plan-ticket`, `data-plan-pool`, `data-plan-combination`), its cost (`data-plan-cost`), the
