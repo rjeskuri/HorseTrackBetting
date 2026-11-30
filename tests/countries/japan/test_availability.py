@@ -193,6 +193,10 @@ OWNER: dict[str, dict] = {
     # owner's answer on #405, 2026-11-28).
     "exclusions": _offset(0),
 }
+# Store tables declared without an availability rule yet: #910's JRDB BAC (jrdb_races) and KAB
+# (jrdb_meetings). Their frame blocks are pending until the rules ticket ("Add the owner's
+# availability rules for the frame's new tables") ships their rules and moves them into OWNER.
+PENDING = frozenset({"jrdb_races", "jrdb_meetings"})
 VIEW_TABLES = [t for t, o in OWNER.items() if o["kind"] == "offset"]
 LABEL_ONLY = [t for t, o in OWNER.items() if o["kind"] == "label_only"]
 
@@ -215,12 +219,17 @@ def rules():
 
 
 def test_the_shipped_config_has_one_rule_per_table_and_nothing_else(rules):
-    assert len(schemas.TABLES) == 14  # 12, + track_condition (#90), + win_sales (#278)
+    # 12, + track_condition (#90), + win_sales (#278), + jrdb_races and jrdb_meetings (#910)
+    assert len(schemas.TABLES) == 16
     # 7 (#376), + mining_predictions (#406), + career_counts (#407), + exclusions (#405)
     assert len(JRAVAN_SCHEMAS) == 10
     assert not set(JRAVAN_SCHEMAS) & set(schemas.TABLES)  # #376 leaves them out of the store
-    assert set(OWNER) == set(schemas.TABLES) | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
+    assert PENDING <= set(schemas.TABLES)
+    assert not PENDING & set(OWNER)
+    assert set(OWNER) == (set(schemas.TABLES) - PENDING) | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
     assert set(rules) == set(OWNER)
+    # #910 ships no rule for its two tables; the rules ticket must change this test on purpose
+    assert not PENDING & set(rules)
     for table, rule in rules.items():
         assert rule.table == table
 

@@ -1,0 +1,59 @@
+# The SE (馬毎レース情報) items of the jravan table `runner_extras` (#912, runner_extras.py;
+# docs/specs/jravan.md). `items` maps each SE item, by its `records.decode` key (a group's
+# sub-item is `group/sub`), to its column and kind, in the table's column order:
+#
+# - Every SE item `runners.py` does not map is here (レコード種別ID, the constant record type,
+#   aside), and so are the ticket's items runners turns into its own vocabulary (異常区分コード,
+#   the corner positions, 後3ハロンタイム) and the codes and short names of the jockey and trainer,
+#   so each name sits beside its code as printed for the race.
+# - kind: `card` (known before the race) or `result` (a post-race value, a y_ label in the frame).
+#   An item filled only in result versions is a result. The SE mining items are results too: the
+#   pre-race forecast, with its own publication time, is the DM table (#406; the frame's mining
+#   blocks, #917).
+# - type (default `text`): `text`, cp932 as printed, trimmed, blank null; `int`; `tenths` and
+#   `hundredths`, the integer over 10 or 100; `hundred_yen`, the integer times 100 (yen);
+#   `mssff`, M SS ff (minutes, seconds, hundredths) in seconds.
+# - list: true for an item of a repeated group (1着馬(相手馬)情報), a list of its occurrences.
+# - unset: the printed values (`text`) or integers (numeric types, before scaling) that mean
+#   "unset" and are written as null.
+items:
+  馬記号コード: {column: horse_mark_code, kind: card}
+  品種コード: {column: breed_code, kind: card}
+  毛色コード: {column: coat_color_code, kind: card}
+  東西所属コード: {column: trainer_region_code, kind: card}
+  調教師コード: {column: trainer_code, kind: card}
+  調教師名略称: {column: trainer_name, kind: card}
+  馬主コード: {column: owner_code, kind: card}
+  馬主名(法人格無): {column: owner_name, kind: card}
+  服色標示: {column: silks, kind: card}
+  変更前負担重量: {column: prev_carried_kg, kind: card, type: tenths, unset: [0]}
+  ブリンカー使用区分: {column: blinkers_code, kind: card}
+  騎手コード: {column: jockey_code, kind: card}
+  騎手名略称: {column: jockey_name, kind: card}
+  変更前騎手コード: {column: prev_jockey_code, kind: card}
+  変更前騎手名略称: {column: prev_jockey_name, kind: card}
+  騎手見習コード: {column: apprentice_code, kind: card}
+  変更前騎手見習コード: {column: prev_apprentice_code, kind: card}
+  異常区分コード: {column: abnormal_code, kind: result}
+  入線順位: {column: arrival_pos, kind: result, type: int, unset: [0]}
+  同着頭数: {column: dead_heat_count, kind: result, type: int}
+  ＋着差コード: {column: margin_2_code, kind: result}
+  ＋＋着差コード: {column: margin_3_code, kind: result}
+  1コーナーでの順位: {column: corner_1_pos, kind: result, type: int, unset: [0]}
+  2コーナーでの順位: {column: corner_2_pos, kind: result, type: int, unset: [0]}
+  3コーナーでの順位: {column: corner_3_pos, kind: result, type: int, unset: [0]}
+  4コーナーでの順位: {column: corner_4_pos, kind: result, type: int, unset: [0]}
+  獲得本賞金: {column: prize_yen, kind: result, type: hundred_yen}
+  獲得付加賞金: {column: added_prize_yen, kind: result, type: hundred_yen}
+  後4ハロンタイム: {column: last_4f_s, kind: result, type: tenths, unset: [0, 999]}
+  後3ハロンタイム: {column: last_3f_s, kind: result, type: tenths, unset: [0, 999]}
+  1着馬(相手馬)情報/血統登録番号: {column: rival_horse_ids, kind: result, list: true, unset: ["0000000000"]}
+  1着馬(相手馬)情報/馬名: {column: rival_horse_names, kind: result, list: true}
+  タイム差: {column: time_diff_s, kind: result, type: tenths, unset: [9999]}
+  レコード更新区分: {column: record_code, kind: result}
+  マイニング区分: {column: mining_kubun, kind: result}
+  マイニング予想走破タイム: {column: mining_time_s, kind: result, type: mssff, unset: [0]}
+  マイニング予想誤差(信頼度)＋: {column: mining_error_plus_s, kind: result, type: hundredths}
+  マイニング予想誤差(信頼度)－: {column: mining_error_minus_s, kind: result, type: hundredths}
+  マイニング予想順位: {column: mining_rank, kind: result, type: int, unset: [0]}
+  今回レース脚質判定: {column: running_style_code, kind: result}
