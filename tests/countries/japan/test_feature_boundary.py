@@ -61,6 +61,7 @@ import pyarrow as pa
 import pytest
 import yaml
 
+from horsetrack.core import paths
 from horsetrack.core.store import schemas
 from horsetrack.core.store.asof import load_availability, read_label
 from horsetrack.core.store.tables import ARROW_TYPES
@@ -844,6 +845,31 @@ def _frame_features(columns, **kwargs):
     return frame_features(columns, **kwargs)
 
 
+def _clear_frame_caches() -> None:
+    from horsetrack.countries.japan import feature_boundary
+
+    _real.cache_clear()
+    feature_boundary._default_frame_declarations.cache_clear()
+    feature_boundary._frame_block_rules.cache_clear()
+
+
+@pytest.fixture(scope="module")
+def frame_env(tmp_path_factory: pytest.TempPathFactory):
+    """An empty synthetic data dir for the frame_features tests, so the JRDB blocks declare only
+    their keys and flags and nothing reads the owner's real data (CI has none). The process
+    environment wins over `.env`, so the setenv holds; the per-process caches of the real
+    dictionary and registry are cleared on entry and exit so no other module's env leaks in or out.
+    """
+    root = (tmp_path_factory.mktemp("frame_features") / "data").resolve()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(root))
+        _clear_frame_caches()
+        try:
+            yield root
+        finally:
+            _clear_frame_caches()
+
+
 def _refused_names(message: str) -> set[str]:
     return set(re.findall(r"frame\.(\w+)", message))
 
@@ -925,10 +951,19 @@ def _real_of_kind(kind: str) -> list[str]:
     )
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_every_y_column():
     table, blocks = _real()
     y_columns = [c for c in table["column"] if c.startswith("y_")]
-    assert len(y_columns) > 100  # the real dictionary: labels and y_has_ flags
+    # y_columns is every dictionary column starting y_ (the whole set is refused below); each
+    # label-rule block contributes at least one, and the has flags are among them
+    assert y_columns
+    assert set(y_columns) == {c for c in table["column"] if c.startswith("y_")}
+    label_blocks = {name for name, block in blocks.items() if block.rule == "label"}
+    assert label_blocks
+    in_dictionary = table.loc[table["column"].str.startswith("y_"), "block"]
+    for name in label_blocks:
+        assert name in set(in_dictionary), f"label block {name} contributes no y_ column"
     assert any(c.startswith("y_has_") for c in y_columns)
 
     # all at once, and each alone, under the default dictionary and the explicit one
@@ -959,6 +994,7 @@ def test_frame_features_refuse_every_y_column():
     ]
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_avail_and_key_columns():
     table, blocks = _real()
     for kind in ("avail", "key"):
@@ -980,6 +1016,7 @@ def test_frame_features_refuse_avail_and_key_columns():
     assert _frame_features(["s_a_feat"], dictionary=custom) == ["s_a_feat"]
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_a_pending_block():
     table, blocks = _real()
     pending = _real_columns(("feature", "has"), ("pending",))
@@ -1010,6 +1047,7 @@ def test_frame_features_refuse_a_pending_block():
         _frame_features(["s_p_feat"], dictionary=flipped)
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_frame_features_refuse_an_unclassified_column():
     assert issubclass(UnclassifiedColumn, FeatureNotApproved)
     table, _ = _real()
@@ -1036,6 +1074,7 @@ def test_frame_features_refuse_an_unclassified_column():
         _frame_features(["y_made_up"], dictionary=custom)
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_frame_features_approve_features_and_has_flags():
     approved = _real_columns(("feature", "has"), ("avail", "static"))
     table, _ = _real()
@@ -1065,6 +1104,7 @@ def test_frame_features_approve_features_and_has_flags():
     ]
 
 
+@pytest.mark.usefixtures("frame_env")
 def test_a_refusal_names_every_refused_column():
     table, blocks = _real()
     good = _real_columns(("feature", "has"), ("avail", "static"))[:3]
