@@ -1938,3 +1938,75 @@ def pf_pool(combination: str) -> str:
     from horsetrack.countries.japan.research import predicted_final as pf
 
     return pf.RULES[combination.rsplit("|", 2)[0]].pool
+
+
+# ---------------------------------------------------------------------- #808: mining members
+
+
+def _mining_figures(ret, lo, hi) -> tuple:
+    """A row's (or a table row's) figures: unmeasured, or its rounded return and bounds."""
+    if ret is None or (isinstance(ret, float) and ret != ret):
+        return ("unmeasured",)
+    return ("measured", round(float(ret), 6), round(float(lo), 6), round(float(hi), 6))
+
+
+def test_mining_families_become_member_rows_with_the_discovery_count(reg, tmp_path):
+    """#808: a mining family's discovery (`mining.discover` on the early years) and its
+    confirmation (`mining.confirm`, the spec frozen on '<family>-confirmation') in one registry.
+    Every (checkpoint, k) of the spec is one row of kind 'member' (the real member) and one of kind
+    'comparator' (its placebo), selection predicted_final@T-<checkpoint>, pool WIN, the spec's
+    ticket, withheld (the frame is built from JRA-VAN boards, D21), and variants_searched the
+    discovery family's size; a measured row carries the confirmation's return per 100 yen and
+    bounds at D7's level (scoring.yaml), and a (checkpoint, k) the member could not score is still
+    a row, unmeasured: here the T-6 members cannot predict (a survivor's feature is missing at T-6
+    on every later row). The discovery records give no member or comparator row. The races are
+    synthetic (mining_confirm_support.py)."""
+    from collections import Counter
+
+    import mining_confirm_support as C
+
+    from horsetrack.core.config import load_country_yaml
+    from horsetrack.countries.japan.research import mining
+
+    family = "japan-mining-808-rows"
+    spec = C.spec(family)
+    frame = C.blank_feature(C.make_frame(), "feat_up", checkpoint=6, after=C.DISCOVERY_END)
+    out_dir = tmp_path / "guard-data" / "reports"
+    discovery = mining.discover(C.early(frame), spec, registry=reg, out_dir=out_dir)
+    assert C.survivor_set(discovery) == C.SURVIVORS
+    reg.freeze_family(f"{family}-confirmation", mining.confirmation_spec(spec, discovery))
+    table = mining.confirm(frame, spec, discovery, registry=reg, out_dir=out_dir).table
+
+    searched = reg.family_size(f"{family}-discovery")
+    assert searched == discovery.tested == len(C.NAMES) * len(C.CHECKPOINTS)
+    assert reg.family_size(f"{family}-placebo-discovery") == searched
+    assert searched != len(C.CHECKPOINTS) * len(spec.k_grid)  # the counts are told apart
+    level = float(load_country_yaml("japan", "scoring")["bootstrap"]["level"])
+    real_t11 = table.loc[(table["run"] == "real") & (table["checkpoint"] == 11), "n_bets"]
+    assert len(real_t11) == len(spec.k_grid) and (real_t11 > 0).all()  # measured at every k
+
+    rows = [r for r in read(reg).values() if r.family_id.startswith(family)]
+    for kind, run in (("member", "real"), ("comparator", "placebo")):
+        mine = [r for r in rows if r.kind == kind]
+        selections = Counter(r.selection for r in mine)
+        assert selections == {f"predicted_final@T-{cp}": len(spec.k_grid) for cp in C.CHECKPOINTS}
+        for r in mine:
+            assert r.variants_searched == searched, r.option_id
+            assert r.pool == "WIN" and r.ticket == C.TICKET, r.option_id
+            assert r.withheld, "built on JRA-VAN: withheld from the public leaderboard (D21)"
+            if r.measured:
+                assert r.ci_level == pytest.approx(level), r.option_id
+        for cp in C.CHECKPOINTS:
+            at = table.loc[(table["run"] == run) & (table["checkpoint"] == cp)]
+            expected = sorted(
+                _mining_figures(t.return_per_100, t.ci_lo, t.ci_hi) for t in at.itertuples()
+            )
+            got = sorted(
+                _mining_figures(r.return_per_100, r.ci_lo, r.ci_hi)
+                for r in mine
+                if r.selection == f"predicted_final@T-{cp}"
+            )
+            assert got == expected, (kind, cp)
+        t6 = [r for r in mine if r.selection == "predicted_final@T-6"]
+        assert t6 and not any(r.measured for r in t6), "the unscored T-6 runs are still rows"
+    assert any(r.measured for r in rows if r.kind == "member")
