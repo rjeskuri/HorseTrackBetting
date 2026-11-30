@@ -5,19 +5,24 @@ Contract pinned here (`horsetrack.countries.japan.board.feed.build_board`):
   from `$HORSETRACK_DATA_DIR/odds_snapshots/jra/<date>/<VENUE>.jsonl.gz` (every venue logged that
   day, or only `venues`); nothing is requested over the network.
 - Shape: {race_date, generated_utc, venues: [{venue, races: [{race_no, race_id, post_utc,
-  last_capture_utc, pools: {POOL: {investment, rows: [{combination, odds, odds_hi, status,
-  morning_odds, move_morning_pct, t20_odds, move_t20_pct, t2_odds, move_t20_t2_pct}]}}}]}]}. The
-  feed is JSON-ready:
+  last_capture_utc, final_min, pools: {POOL: {investment, rows: [{combination, odds, odds_hi,
+  status, morning_odds, move_morning_pct, t20_odds, move_t20_pct, t11_odds, t6_odds, tfinal_odds,
+  move_t20_tfinal_pct}]}}}]}]}. The feed is JSON-ready:
   `race_date` is ISO date text, timestamps are ISO UTC text (compared here as instants).
 - Current odds: the latest row of the combination by snapshot_utc (log order does not matter).
 - Morning reference: the earliest price row of the combination captured on race day at or after
-  `morning_from` Japan time. T-20 reference: the latest row at or before post - 20 min; null while
-  now is before post - 20 min, and without a post time. move = current / reference - 1 in percent,
-  one decimal, on `odds` (the low figure of a ranged pool); null without a reference.
-- T-2 reference (ticket #498): `t2_odds` is picked exactly as `t20_odds` is, at post - 2 min (the
-  latest row at or before it, null when that row is unpriced, while now is before post - 2 min and
-  without a post time); `move_t20_t2_pct` = t2_odds / t20_odds - 1 in percent, one decimal, null
-  without both.
+  `morning_from` Japan time. move = current / reference - 1 in percent, one decimal, on `odds`
+  (the low figure of a ranged pool); null without a reference.
+- The references (ticket #819, the owner's decision 3a: T-11 and T-6 as in the history):
+  `t20_odds`, `t11_odds`, `t6_odds` and `tfinal_odds`, at post - 20, 11, 6 and `final_min` min,
+  `final_min` being decision.yaml's `primary_min` (2 as shipped), read from the config on each
+  build and carried on every race as `final_min`. Each is the latest row of the combination,
+  among the rows captured by now, whose page clock (`source_update_utc`, else its `snapshot_utc`
+  when the row has none) is at or before post - k; null when that row is unpriced, when there is
+  none, while now is before post - k, and without a post time. They replace `t10_odds`, `t5_odds`
+  and `t2_odds`, which are gone. `move_t20_pct` = current / t20_odds - 1 and
+  `move_t20_tfinal_pct` (replacing `move_t20_t2_pct`) = tfinal_odds / t20_odds - 1, in percent
+  with one decimal, null without both.
 - 'SCR' rows carry status 'SCR', no odds and no move. Pool `investment` is the latest `__pool__`
   figure; `__pool__` is never a row. Post times: the sidecar, else HKTrack's stored card, else null.
 - No key anywhere names a probability, EV or bet.
@@ -39,6 +44,9 @@ import pytest
 from horsetrack.core import paths
 from horsetrack.countries.japan import odds_log
 
+# isort: split
+from decision_fakes import shipped_primary_min, use_primary_min
+
 UTC = timezone.utc
 JST = timezone(timedelta(hours=9))
 DAY = date(2026, 11, 28)
@@ -53,10 +61,13 @@ ROW_KEYS = {
     "move_morning_pct",
     "t20_odds",
     "move_t20_pct",
-    "t2_odds",
-    "move_t20_t2_pct",
+    "t11_odds",
+    "t6_odds",
+    "tfinal_odds",
+    "move_t20_tfinal_pct",
 }
-RACE_KEYS = {"race_no", "race_id", "post_utc", "last_capture_utc", "pools"}
+RACE_KEYS = {"race_no", "race_id", "post_utc", "last_capture_utc", "final_min", "pools"}
+OLD_KEYS = {"t10_odds", "t5_odds", "t2_odds", "move_t20_t2_pct"}  # replaced by #819
 
 
 # ---------------------------------------------------------------- helpers
@@ -70,8 +81,15 @@ def rid(venue: str, no: int, day: date = DAY) -> str:
     return f"jra:{day.isoformat()}:{venue}:{no:02d}"
 
 
-def price(race_id, pool, combination, odds, at, *, odds_hi=None) -> dict:
-    """One price row in the HKTrack shape; odds None is a scratched runner ('SCR')."""
+ABSENT = object()  # a row with no `source_update_utc` key at all
+NO_CLOCK = object()  # a row whose `source_update_utc` is null
+
+
+def price(race_id, pool, combination, odds, at, *, odds_hi=None, clock: Any = None) -> dict:
+    """One price row in the HKTrack shape; odds None is a scratched runner ('SCR'). Its page clock
+    (`source_update_utc`) is `at` unless `clock` is given: an instant, `NO_CLOCK` (the key is
+    null) or `ABSENT` (no key)."""
+    page = at if clock is None else clock
     out = {
         "snapshot_utc": at.astimezone(UTC).isoformat(),
         "race_id": race_id,
@@ -79,8 +97,12 @@ def price(race_id, pool, combination, odds, at, *, odds_hi=None) -> dict:
         "combination": combination,
         "odds": odds,
         "status_raw": "SCR" if odds is None else f"{at.hour:02d}時{at.minute:02d}分現在",
-        "source_update_utc": at.astimezone(UTC).isoformat(),
+        "source_update_utc": None if page is NO_CLOCK else page,
     }
+    if isinstance(out["source_update_utc"], datetime):
+        out["source_update_utc"] = out["source_update_utc"].astimezone(UTC).isoformat()
+    if page is ABSENT:
+        del out["source_update_utc"]
     if odds_hi is not None:
         out["odds_hi"] = odds_hi
     return out
@@ -229,10 +251,12 @@ def test_board_lists_every_venue_and_race_of_the_day():
         assert [r["race_id"] for r in races] == [rid(venue, no) for no in nos], venue
         for race in races:
             assert RACE_KEYS <= set(race), (venue, race["race_no"])
+            assert race["final_min"] == shipped_primary_min() == 2, race["final_min"]
             for pool in race["pools"].values():
                 assert "investment" in pool and "rows" in pool
                 for row in pool["rows"]:
                     assert ROW_KEYS <= set(row), (venue, race["race_no"], row)
+                    assert not OLD_KEYS & set(row), (venue, race["race_no"], row)
     assert set(race_of(board, "CHU", 5)["pools"]) == {"PLACE"}
     assert set(race_of(board, "TOK", 9)["pools"]) == {"WIN"}
     json.dumps(board)  # the feed is JSON-ready
@@ -404,9 +428,10 @@ def test_t20_move_is_null_before_t20_and_without_a_post_time():
         assert no_post["move_morning_pct"] == -17.1
 
 
-def test_t2_reference_and_the_t20_to_t2_move():
-    """t2_odds: the latest row at or before post - 2 min (null when unpriced), as t20_odds at
-    post - 20 min; move_t20_t2_pct = t2_odds / t20_odds - 1, null without both (#498)."""
+def test_the_final_reference_and_the_t20_to_final_move():
+    """tfinal_odds (#819, was #498's t2_odds): the latest row at or before post - final_min (2 as
+    shipped; null when unpriced), as t20_odds at post - 20 min; move_t20_tfinal_pct =
+    tfinal_odds / t20_odds - 1, null without both. Page clock = capture time on these rows."""
     r11, r12, r13 = rid("TOK", 11), rid("TOK", 12), rid("TOK", 13)
     # race 11: post 15:01, T-20 14:41, T-2 14:59; race 12: post 14:31, T-20 14:11, T-2 14:29
     write_sidecar("TOK", {11: jst(15, 1).astimezone(UTC), 12: jst(14, 31).astimezone(UTC)})
@@ -442,7 +467,8 @@ def test_t2_reference_and_the_t20_to_t2_move():
 
     board = build(jst(15, 10))
     race11, race12, race13 = (race_of(board, "TOK", no) for no in (11, 12, 13))
-    # (pool, combination): (t20_odds, t2_odds, move_t20_t2_pct)
+    assert [r["final_min"] for r in (race11, race12, race13)] == [2, 2, 2]
+    # (pool, combination): (t20_odds, tfinal_odds, move_t20_tfinal_pct)
     expected = {
         ("WIN", "7"): (3.6, 3.0, -16.7),
         ("WIN", "3"): (6.0, 7.5, 25.0),
@@ -454,7 +480,7 @@ def test_t2_reference_and_the_t20_to_t2_move():
     }
     for (pool, combination), want in expected.items():
         got = line(race11, pool, combination)
-        assert (got["t20_odds"], got["t2_odds"], got["move_t20_t2_pct"]) == want, (
+        assert (got["t20_odds"], got["tfinal_odds"], got["move_t20_tfinal_pct"]) == want, (
             pool,
             combination,
         )
@@ -463,11 +489,11 @@ def test_t2_reference_and_the_t20_to_t2_move():
     assert (seven_now["odds"], seven_now["move_t20_pct"]) == (2.7, -25.0)
     # race 12's earlier post: T-20 is the 07:05 row, T-2 the 14:20 row
     got = line(race12, "WIN", "7")
-    assert (got["t20_odds"], got["t2_odds"], got["move_t20_t2_pct"]) == (4.1, 4.4, 7.3)
-    # no post time: no T-2 reference
+    assert (got["t20_odds"], got["tfinal_odds"], got["move_t20_tfinal_pct"]) == (4.1, 4.4, 7.3)
+    # no post time: no final reference
     assert race13["post_utc"] is None
     got = line(race13, "WIN", "7")
-    assert (got["t2_odds"], got["move_t20_t2_pct"]) == (None, None)
+    assert (got["tfinal_odds"], got["move_t20_tfinal_pct"]) == (None, None)
     json.dumps(board)
 
     # before post - 2 the reference is null though T-20 has one; at post - 2 it is there
@@ -475,56 +501,57 @@ def test_t2_reference_and_the_t20_to_t2_move():
     for combination in ("7", "3", "2", "4"):
         got = line(early, "WIN", combination)
         assert got["t20_odds"] is not None, combination
-        assert (got["t2_odds"], got["move_t20_t2_pct"]) == (None, None), combination
+        assert (got["tfinal_odds"], got["move_t20_tfinal_pct"]) == (None, None), combination
     at_t2 = race_of(build(jst(14, 59)), "TOK", 11)
     for combination, want in {"7": (3.0, -16.7), "4": (23.0, 15.0), "3": (7.5, 25.0)}.items():
         got = line(at_t2, "WIN", combination)
-        assert (got["t2_odds"], got["move_t20_t2_pct"]) == want, combination
+        assert (got["tfinal_odds"], got["move_t20_tfinal_pct"]) == want, combination
 
 
-def test_t10_and_t5_references():
-    """t10_odds / t5_odds (#499): picked exactly as t20_odds is, at post - 10 / post - 5 min: the
-    latest row at or before it (null when that row is unpriced, while now is before it, and
-    without a post time), on the low figure of a ranged pool, in every pool of the board."""
+def test_t11_and_t6_references():
+    """t11_odds / t6_odds (#819, replacing #499's t10_odds / t5_odds): picked exactly as t20_odds
+    is, at post - 11 / post - 6 min: the latest row at or before it (null when that row is
+    unpriced, while now is before it, and without a post time), on the low figure of a ranged
+    pool, in every pool of the board. Page clock = capture time on these rows."""
     r11, r12, r13 = rid("TOK", 11), rid("TOK", 12), rid("TOK", 13)
-    # race 11: post 15:01, T-10 14:51, T-5 14:56; race 12: post 14:31, T-10 14:21, T-5 14:26
+    # race 11: post 15:01, T-11 14:50, T-6 14:55; race 12: post 14:31, T-11 14:20, T-6 14:25
     write_sidecar("TOK", {11: jst(15, 1).astimezone(UTC), 12: jst(14, 31).astimezone(UTC)})
     seven = [
         (jst(7, 5), 4.1),
         (jst(14, 40), 3.6),
-        (jst(14, 50), 3.4),
-        (jst(14, 51), 3.3),  # exactly post - 10 in race 11: used
-        (jst(14, 53), 3.1),
-        (jst(14, 56), 2.9),  # exactly post - 5 in race 11: used
-        (jst(14, 56, 30), 2.8),  # after post - 5: not used
+        (jst(14, 49), 3.4),
+        (jst(14, 50), 3.3),  # exactly post - 11 in race 11: used
+        (jst(14, 52), 3.1),
+        (jst(14, 55), 2.9),  # exactly post - 6 in race 11: used
+        (jst(14, 55, 30), 2.8),  # after post - 6: not used
         (jst(15, 5), 2.7),  # after the post
     ]
     rows = []
     for race in (r11, r12, r13):  # the same prices, three post times (race 13 has none)
         rows += [price(race, "WIN", "7", odds, at) for at, odds in seven]
     rows += [
-        price(r12, "WIN", "7", 4.4, jst(14, 24)),  # race 12: between its T-10 and T-5
+        price(r12, "WIN", "7", 4.4, jst(14, 23)),  # race 12: between its T-11 and T-6
         price(r11, "WIN", "3", 6.0, jst(14, 45)),
-        price(r11, "WIN", "3", 6.5, jst(14, 51, 1)),  # one second after post - 10
-        price(r11, "WIN", "3", 7.0, jst(14, 55)),
+        price(r11, "WIN", "3", 6.5, jst(14, 50, 1)),  # one second after post - 11
+        price(r11, "WIN", "3", 7.0, jst(14, 54)),
         price(r11, "WIN", "3", 7.7, jst(14, 58)),
         price(r11, "WIN", "5", 10.0, jst(13, 0)),
-        price(r11, "WIN", "5", None, jst(14, 50)),  # scratched by T-10: an unpriced reference
-        price(r11, "WIN", "9", 11.0, jst(14, 52)),  # first seen after post - 10
+        price(r11, "WIN", "5", None, jst(14, 49)),  # scratched by T-11: an unpriced reference
+        price(r11, "WIN", "9", 11.0, jst(14, 51)),  # first seen after post - 11
         price(r11, "WIN", "9", 12.5, jst(14, 59)),
         price(r11, "PLACE", "7", 1.5, jst(14, 40), odds_hi=2.0),
-        price(r11, "PLACE", "7", 1.3, jst(14, 51), odds_hi=2.4),  # the low figure
-        price(r11, "PLACE", "7", 1.2, jst(14, 55, 59), odds_hi=2.6),
+        price(r11, "PLACE", "7", 1.3, jst(14, 50), odds_hi=2.4),  # the low figure
+        price(r11, "PLACE", "7", 1.2, jst(14, 54, 59), odds_hi=2.6),
         price(r11, "QUINELLA", "3,7", 12.0, jst(14, 30)),
-        price(r11, "QUINELLA", "3,7", 10.5, jst(14, 54)),
-        price(r11, "QUINELLA_PLACE", "3,7", 4.1, jst(14, 49), odds_hi=5.0),
-        price(r11, "QUINELLA_PLACE", "3,7", 3.8, jst(14, 57), odds_hi=4.6),
+        price(r11, "QUINELLA", "3,7", 10.5, jst(14, 53)),
+        price(r11, "QUINELLA_PLACE", "3,7", 4.1, jst(14, 48), odds_hi=5.0),
+        price(r11, "QUINELLA_PLACE", "3,7", 3.8, jst(14, 56), odds_hi=4.6),
     ]
     write_log("TOK", rows)
 
     board = build(jst(15, 10))
     race11, race12, race13 = (race_of(board, "TOK", no) for no in (11, 12, 13))
-    # (pool, combination): (t20_odds, t10_odds, t5_odds)
+    # (pool, combination): (t20_odds, t11_odds, t6_odds)
     expected = {
         ("WIN", "7"): (3.6, 3.3, 2.9),
         ("WIN", "3"): (None, 6.0, 7.0),
@@ -536,30 +563,204 @@ def test_t10_and_t5_references():
     }
     for (pool, combination), want in expected.items():
         got = line(race11, pool, combination)
-        assert (got["t20_odds"], got["t10_odds"], got["t5_odds"]) == want, (pool, combination)
-    # race 12's earlier post: T-10 is the 07:05 row, T-5 the 14:24 row
+        assert (got["t20_odds"], got["t11_odds"], got["t6_odds"]) == want, (pool, combination)
+        assert not OLD_KEYS & set(got), got
+    # race 12's earlier post: T-11 is the 07:05 row, T-6 the 14:23 row
     got = line(race12, "WIN", "7")
-    assert (got["t10_odds"], got["t5_odds"]) == (4.1, 4.4)
+    assert (got["t11_odds"], got["t6_odds"]) == (4.1, 4.4)
     # no post time: no references
     got = line(race13, "WIN", "7")
-    assert (got["t10_odds"], got["t5_odds"]) == (None, None)
-    # the T-2 reference and the current odds are as before
-    assert (line(race11, "WIN", "7")["t2_odds"], line(race11, "WIN", "7")["odds"]) == (2.8, 2.7)
+    assert (got["t11_odds"], got["t6_odds"]) == (None, None)
+    # the final reference and the current odds are as before
+    assert (line(race11, "WIN", "7")["tfinal_odds"], line(race11, "WIN", "7")["odds"]) == (2.8, 2.7)
     json.dumps(board)
 
-    # now before post - 10: neither; at post - 10 exactly: T-10 only; at post - 5: both
+    # now before post - 11: neither; at post - 11 exactly: T-11 only; at post - 6: both
     # (prices captured after now are not on the board)
     for now, want in (
-        (jst(14, 50, 30), {"7": (None, None), "3": (None, None)}),
-        (jst(14, 51), {"7": (3.3, None), "3": (6.0, None)}),
-        (jst(14, 55, 59), {"7": (3.3, None), "3": (6.0, None)}),
-        (jst(14, 56), {"7": (3.3, 2.9), "3": (6.0, 7.0)}),
+        (jst(14, 49, 30), {"7": (None, None), "3": (None, None)}),
+        (jst(14, 50), {"7": (3.3, None), "3": (6.0, None)}),
+        (jst(14, 54, 59), {"7": (3.3, None), "3": (6.0, None)}),
+        (jst(14, 55), {"7": (3.3, 2.9), "3": (6.0, 7.0)}),
     ):
         race_now = race_of(build(now), "TOK", 11)
         for combination, refs in want.items():
             got = line(race_now, "WIN", combination)
-            assert (got["t10_odds"], got["t5_odds"]) == refs, (now, combination)
+            assert (got["t11_odds"], got["t6_odds"]) == refs, (now, combination)
             assert got["t20_odds"] is not None or combination == "3", (now, combination)
+
+
+# ---------------------------------------------------------------- the page clock (#819)
+
+REFS = {20: "t20_odds", 11: "t11_odds", 6: "t6_odds"}  # and tfinal_odds at final_min
+
+
+def page_clock(row: dict) -> datetime:
+    """A row's page clock: its source_update_utc, else its snapshot_utc."""
+    clock = row.get("source_update_utc")
+    return instant(clock if clock is not None else row["snapshot_utc"])
+
+
+def ref_reference(rows: list[dict], key: tuple, cutoff: datetime | None, now: datetime):
+    """The reference of one line from first principles: null before the cutoff (or without one);
+    else the latest row (capture order) captured by now whose page clock is at or before it, its
+    odds when priced."""
+    if cutoff is None or now < cutoff:
+        return None
+    mine = sorted(
+        (r for r in rows if (r["race_id"], r["pool"], r["combination"]) == key),
+        key=lambda r: instant(r["snapshot_utc"]),
+    )
+    before = [r for r in mine if instant(r["snapshot_utc"]) <= now and page_clock(r) <= cutoff]
+    return before[-1]["odds"] if before else None
+
+
+def ref_move(current, reference) -> float | None:
+    if current is None or reference is None:
+        return None
+    return round((current / reference - 1) * 100, 1)
+
+
+def check_references(board: dict, rows: list[dict], posts: dict, now: datetime, final_min: int):
+    """Every line's four references and both moves against the first-principles reference."""
+    checked = 0
+    for (venue, no), post in posts.items():
+        race = race_of(board, venue, no)
+        assert race["final_min"] == final_min, race["final_min"]
+        for pool, body in race["pools"].items():
+            for got in body["rows"]:
+                key = (rid(venue, no), pool, got["combination"])
+                assert not OLD_KEYS & set(got), (key, sorted(got))
+                cutoffs = {**REFS, final_min: "tfinal_odds"}
+                want = {
+                    field: ref_reference(rows, key, post - timedelta(minutes=k), now)
+                    for k, field in cutoffs.items()
+                }
+                for field, value in want.items():
+                    assert got[field] == value, (now, key, field, got[field], value)
+                current = got["odds"]
+                assert current is not None, (now, key)  # every line here is priced
+                assert got["move_t20_pct"] == ref_move(current, want["t20_odds"]), (now, key)
+                assert got["move_t20_tfinal_pct"] == ref_move(
+                    want["tfinal_odds"], want["t20_odds"]
+                ), (now, key)
+                checked += 1
+    return checked
+
+
+# combination: rows (odds, capture, page clock) around a cutoff c, in seconds from c; the page
+# clock is ABSENT (no key) or NO_CLOCK (null) when the row has none. The reference wanted by the
+# page clock, and the one a capture-time rule would give.
+CLOCK_CASES = {
+    "1": ([(5.0, -300, -310), (4.0, -30, -40), (3.0, 60, 50)], 4.0, 4.0),
+    "2": ([(6.0, -200, -210), (7.0, -20, 20)], 6.0, 7.0),  # captured before c, page after it
+    "3": ([(8.0, -200, -210), (9.0, 40, -5)], 9.0, 8.0),  # captured after c, page before it
+    "4": ([(10.0, -100, ABSENT), (11.0, 0, ABSENT), (12.0, 1, ABSENT)], 11.0, 11.0),
+    "5": ([(13.0, -100, NO_CLOCK), (14.0, 1, NO_CLOCK)], 13.0, 13.0),
+    "6": ([(15.0, -100, -100), (16.0, 30, 0)], 16.0, 15.0),  # the page clock exactly at c
+    "7": ([(17.0, -10, 10)], None, 17.0),  # its only row's page is after c
+    "8": ([(18.0, -100, ABSENT), (19.0, -50, 30)], 18.0, 19.0),  # no clock, then a later page
+}
+
+
+def test_t11_and_t6_references_pick_the_latest_row_by_page_clock():
+    """Each reference, T-20, T-11, T-6 and the final (post - 2 as shipped), is the latest row
+    whose page clock is at or before post - k: a row captured before post - k whose page clock is
+    after it is not picked, a row captured after post - k whose page clock is before it is (once
+    captured by now), and a row without a page clock (no key, or null) falls back to its capture
+    time. Race no. 1-4 put the clock cases at post - 20, 11, 6 and 2; all four references of every
+    line, and both moves, are checked against the first-principles reference at several nows."""
+    post = jst(15, 1)
+    ks = {1: 20, 2: 11, 3: 6, 4: 2}  # race no -> the cutoff its cases sit at
+    write_sidecar("TOK", {no: post.astimezone(UTC) for no in ks})
+    rows = []
+    for no, k in ks.items():
+        cut = post - timedelta(minutes=k)
+        for combination, (cases, _, _) in CLOCK_CASES.items():
+            for odds, snap_s, clock_s in cases:
+                at = cut + timedelta(seconds=snap_s)
+                clock = (
+                    clock_s if clock_s in (ABSENT, NO_CLOCK) else cut + timedelta(seconds=clock_s)
+                )
+                rows.append(price(rid("TOK", no), "WIN", combination, odds, at, clock=clock))
+        # a ranged pool reads its low figure by the same rule
+        rows.append(price(rid("TOK", no), "PLACE", "1", 1.8, cut - timedelta(seconds=90),
+                          odds_hi=2.4, clock=cut - timedelta(seconds=95)))  # fmt: skip
+        rows.append(price(rid("TOK", no), "PLACE", "1", 1.5, cut - timedelta(seconds=20),
+                          odds_hi=2.0, clock=cut + timedelta(seconds=15)))  # fmt: skip
+        rows.append(price(rid("TOK", no), "WIN", "9", 50.0, jst(9, 0)))  # on the board all day
+    write_log("TOK", rows)
+    posts = {("TOK", no): post for no in ks}
+    field = {20: "t20_odds", 11: "t11_odds", 6: "t6_odds", 2: "tfinal_odds"}
+
+    board = build(jst(15, 10))
+    told = 0
+    for no, k in ks.items():
+        race = race_of(board, "TOK", no)
+        for combination, (_, by_clock, by_capture) in CLOCK_CASES.items():
+            got = line(race, "WIN", combination)[field[k]]
+            assert got == by_clock, (no, k, combination, got, by_clock)
+            told += by_clock != by_capture
+        assert line(race, "PLACE", "1")[field[k]] == 1.8, (no, k)  # not the 1.5 page after c
+    assert told == 4 * 5  # cases 2, 3, 6, 7 and 8 tell the page clock from the capture time
+    assert check_references(board, rows, posts, jst(15, 10), 2) == 4 * 10
+
+    # before each cutoff its reference is null; after it, a late-captured row whose page clock is
+    # before the cutoff fills it once captured (case 3 at c + 40 s)
+    for no, k in ks.items():
+        cut = post - timedelta(minutes=k)
+        for now in (cut - timedelta(seconds=1), cut, cut + timedelta(seconds=30),
+                    cut + timedelta(seconds=45)):  # fmt: skip
+            board_now = build(now)
+            # every race is on the board; this one with all ten of its lines
+            assert check_references(board_now, rows, posts, now, 2) >= 10 + 3, (no, now)
+            race = race_of(board_now, "TOK", no)
+            three = line(race, "WIN", "3")[field[k]]
+            assert three == (None if now < cut else 8.0 if now < cut + timedelta(seconds=40)
+                             else 9.0), (no, now, three)  # fmt: skip
+
+
+@pytest.mark.parametrize("final_min", [5, 1, 2])
+def test_the_final_reference_follows_decision_yaml(request, tmp_path, final_min):
+    """`final_min` is decision.yaml's primary_min (2 as shipped), read from the config: with
+    another value every race carries it, and `tfinal_odds` is the row at post - final_min (its
+    gating and its move follow); T-20, T-11 and T-6 do not move."""
+    use_primary_min(request, tmp_path, final_min)
+    post, r11 = jst(15, 1), rid("TOK", 11)
+    write_sidecar("TOK", {11: post.astimezone(UTC), 12: jst(16, 1).astimezone(UTC)})
+    # minutes before the post of each capture, every one with its own odds
+    offsets = (25, 20, 15, 11, 8, 6, 5.5, 5, 3, 2, 1.5, 1, 0.5)
+    rows = []
+    for i, m in enumerate(offsets):
+        at = post - timedelta(seconds=round(m * 60))
+        rows.append(price(r11, "WIN", "1", round(30.0 - 1.5 * i, 2), at))
+        rows.append(price(r11, "PLACE", "1", round(9.0 - 0.5 * i, 2), at, odds_hi=12.0))
+    rows.append(price(rid("TOK", 12), "WIN", "1", 4.0, jst(14, 0)))  # a race far from its post
+    write_log("TOK", rows)
+    posts = {("TOK", 11): post, ("TOK", 12): jst(16, 1)}
+
+    def at_or_before(minutes: float) -> float:
+        """The WIN odds of the last capture at or before post - minutes, from the offsets."""
+        i = max(j for j, m in enumerate(offsets) if m >= minutes)
+        return round(30.0 - 1.5 * i, 2)
+
+    board = build(jst(15, 10))
+    assert check_references(board, rows, posts, jst(15, 10), final_min) == 3
+    win = line(race_of(board, "TOK", 11), "WIN", "1")
+    assert win["tfinal_odds"] == at_or_before(final_min), (final_min, win)
+    want = (at_or_before(20), at_or_before(11), at_or_before(6))
+    assert (win["t20_odds"], win["t11_odds"], win["t6_odds"]) == want, win
+    if final_min != 2:  # not the shipped T-2 reference
+        assert win["tfinal_odds"] != at_or_before(2), win
+    want_move = round((at_or_before(final_min) / at_or_before(20) - 1) * 100, 1)
+    assert win["move_t20_tfinal_pct"] == want_move, win
+
+    cut = post - timedelta(minutes=final_min)
+    before = line(race_of(build(cut - timedelta(seconds=1)), "TOK", 11), "WIN", "1")
+    assert (before["tfinal_odds"], before["move_t20_tfinal_pct"]) == (None, None), before
+    assert before["t6_odds"] == at_or_before(6), before  # T-6 has passed for every final_min here
+    at_cut = line(race_of(build(cut), "TOK", 11), "WIN", "1")
+    assert at_cut["tfinal_odds"] == at_or_before(final_min), at_cut
 
 
 # ---------------------------------------------------------------- pools

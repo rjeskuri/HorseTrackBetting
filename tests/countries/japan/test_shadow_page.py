@@ -12,27 +12,30 @@ sets `module.exports` (when `module` exists) to at least:
 - `renderShadow(feed, shadowFeed, {now, venue, race}) -> string`: the HTML for one race of one
   venue (the plain feed's first venue by default; `now` in ms since the epoch; the race chosen as
   board.js's `renderBoard` chooses it: `race` when it is of the venue, else the next race to post,
-  else the venue's last race). `feed` is the plain feed (docs/specs/board-feed.md, each row with
-  `t10_odds`, `t5_odds`, `t2_odds` and `move_t20_t2_pct`, which may be absent); `shadowFeed` is
-  #121's shadow feed (each entry with #499's `ladder`, which may be absent) or
-  null. Rows join on (race_id, pool, combination). The HTML carries every hook of board.js's
-  `renderBoard` (venue tabs `data-venue`, the race strip's `#<hash>` links, the race block
-  `data-race` containing `data-pool` blocks, rows `data-combination`, cells `data-col="odds"`,
-  `"move-morning"`, `"move-t20"`), in the same order as `renderBoard` draws them for the same
-  plain feed: favourite first by the crowd's current odds (#498, the owner's display choice), never
-  sorted, highlighted or coloured by shadow value (D19). Rows come from the plain feed only:
-  a shadow entry without a plain row draws nothing. Each row adds these cells:
+  else the venue's last race). `feed` is the plain feed (docs/specs/board-feed.md, each race with
+  `final_min`, each row with `t11_odds`, `t6_odds`, `tfinal_odds` and `move_t20_tfinal_pct`,
+  which may be absent; #819); `shadowFeed` is #121's shadow feed (each entry with #499's
+  `ladder`, which may be absent) or null. Rows join on (race_id, pool, combination). The HTML
+  carries every hook of board.js's `renderBoard` (venue tabs `data-venue`, the race strip's
+  `#<hash>` links, the race block `data-race` containing `data-pool` blocks, rows
+  `data-combination`, cells `data-col="odds"`, `"move-morning"`, `"move-t20"`), in the same
+  order as `renderBoard` draws them for the same plain feed: favourite first by the crowd's
+  current odds (#498, the owner's display choice), never sorted, highlighted or coloured by
+  shadow value (D19). Rows come from the plain feed only: a shadow entry without a plain row
+  draws nothing. Each row adds these cells:
   - The odds ladder (#499, replacing #498's single T-20→T-2 cell `data-col="move-t20-t2"`, which
-    is gone, as is the 'Since T-2' cell `data-col="move-t2"`): five cells `data-col="ladder-t20"`,
-    `"ladder-t10"`, `"ladder-t5"`, `"ladder-t2"`, `"ladder-final"`, in that order, under header
-    cells reading `T-20`, `T-10`, `T-5`, `T-2`, `Final` in the same columns. Each shows the shadow
-    entry's `ladder` checkpoint ("20", "10", "5", "2", "0"): an observed one as its odds with one
+    is gone, as is the 'Since T-2' cell `data-col="move-t2"`), on #819's rungs (decision 3a):
+    five cells `data-col="ladder-t20"`, `"ladder-t11"`, `"ladder-t6"`, `"ladder-tfinal"`,
+    `"ladder-final"`, in that order, under header cells reading `T-20`, `T-11`, `T-6`,
+    `T-<final_min>` (the plain race's `final_min`, 2 as shipped: `T-2`) and `Final` in the same
+    columns. Each shows the shadow entry's `ladder` checkpoint ("20", "11", "6", str(final_min),
+    "0"): an observed one as its odds with one
     decimal (e.g. `4.8`), class `up` / `down` when it is above / below the T-20 odds (none for
     the T-20 cell itself, or without a T-20 figure); a projected one as `≈` and its odds with one
     decimal (e.g. `≈4.8`), with class `projected`; a null one as `-`. A row with no ladder (no
     shadow entry, a pool the shadow feed lacks such as Quinella, no shadow feed) shows the plain
-    row's `t20_odds`, `t10_odds`, `t5_odds`, `t2_odds` as observed and `-` for the rest (the final
-    always). The two feeds refresh apart, so per checkpoint an observed figure wins: where the
+    row's `t20_odds`, `t11_odds`, `t6_odds`, `tfinal_odds` as observed and `-` for the rest (the
+    final always). The two feeds refresh apart, so per checkpoint an observed figure wins: where the
     shadow ladder's point is projected or null and the plain row's reference for it is not null,
     the cell shows the plain reference as observed (no `≈`, no `projected`); an observed ladder
     point stays when the plain reference is null. A legend line in shadow.html explains the `≈`.
@@ -462,8 +465,8 @@ def rid(venue: str, no: int) -> str:
 
 
 def line(combo, odds, *, hi=None, mm=None, t20=None, t2=None, scr=False, no_t2=False) -> dict:
-    """One plain-feed row (board-feed.md), with the T-2 fields (#498) unless no_t2; `t2` is the
-    T-20 -> T-2 move, `move_t20_t2_pct`."""
+    """One plain-feed row (board-feed.md), with the final-rung fields (#498, as #819 names them:
+    `tfinal_odds`, `move_t20_tfinal_pct`) unless no_t2; `t2` is the T-20 -> T-final move."""
     out = {
         "combination": combo,
         "odds": None if scr else odds,
@@ -475,8 +478,8 @@ def line(combo, odds, *, hi=None, mm=None, t20=None, t2=None, scr=False, no_t2=F
         "move_t20_pct": None if scr else t20,
     }
     if not no_t2:
-        out["t2_odds"] = None if scr else odds
-        out["move_t20_t2_pct"] = None if scr else t2
+        out["tfinal_odds"] = None if scr else odds
+        out["move_t20_tfinal_pct"] = None if scr else t2
     return out
 
 
@@ -484,12 +487,13 @@ def pool(*rows, investment=1_234_000) -> dict:
     return {"investment": investment, "rows": list(rows)}
 
 
-def race(venue, no, post, last, pools) -> dict:
+def race(venue, no, post, last, pools, final_min=2) -> dict:
     return {
         "race_no": no,
         "race_id": rid(venue, no),
         "post_utc": None if post is None else utc_text(post),
         "last_capture_utc": utc_text(last),
+        "final_min": final_min,  # decision.yaml's primary_min as shipped (#819)
         "pools": dict(sorted(pools.items())),  # the feed sorts pools by name
     }
 
@@ -1068,10 +1072,11 @@ def test_the_bucket_label_is_shown(tmp_path):
 
 # ---------------------------------------------------------------- the odds ladder (#499)
 
-LADDER_COLS = ("ladder-t20", "ladder-t10", "ladder-t5", "ladder-t2", "ladder-final")
-LADDER_KEYS = ("20", "10", "5", "2", "0")
-LADDER_HEADS = ("T-20", "T-10", "T-5", "T-2", "Final")
-PLAIN_REFS = ("t20_odds", "t10_odds", "t5_odds", "t2_odds", None)  # the final has none
+# #819's rungs (decision 3a), the T-final one at the shipped final_min, 2
+LADDER_COLS = ("ladder-t20", "ladder-t11", "ladder-t6", "ladder-tfinal", "ladder-final")
+LADDER_KEYS = ("20", "11", "6", "2", "0")
+LADDER_HEADS = ("T-20", "T-11", "T-6", "T-2", "Final")
+PLAIN_REFS = ("t20_odds", "t11_odds", "t6_odds", "tfinal_odds", None)  # the final has none
 
 
 def seen(odds):
@@ -1082,10 +1087,10 @@ def ahead(odds):
     return {"odds": odds, "observed": False}
 
 
-def ladder_line(combo, odds, t20, t10, *, hi=None) -> dict:
-    """A plain row 9 minutes before the post: T-20 and T-10 passed, T-5 and T-2 not yet."""
+def ladder_line(combo, odds, t20, t11, *, hi=None) -> dict:
+    """A plain row 9 minutes before the post: T-20 and T-11 passed, T-6 and T-2 not yet."""
     out = line(combo, odds, hi=hi, mm=0.0, t20=None, t2=None)
-    out.update(t20_odds=t20, t10_odds=t10, t5_odds=None, t2_odds=None)
+    out.update(t20_odds=t20, t11_odds=t11, t6_odds=None, tfinal_odds=None)
     out["move_t20_pct"] = None if t20 is None else round((odds / t20 - 1) * 100, 1)
     return out
 
@@ -1094,8 +1099,8 @@ LADDER_POST = jst(10, 10)  # NOW is 10:01: nine minutes to post
 
 
 def ladder_feeds() -> tuple[dict, dict]:
-    """TOK 8 at NOW, with a ladder per shadow entry: observed at T-20 and T-10, projected ahead.
-    Shadow entries agree with the plain rows' t20_odds / t10_odds."""
+    """TOK 8 at NOW, with a ladder per shadow entry: observed at T-20 and T-11, projected ahead.
+    Shadow entries agree with the plain rows' t20_odds / t11_odds."""
     plain_race = race(
         "TOK",
         8,
@@ -1265,14 +1270,14 @@ def test_the_ladder_shows_observed_and_projected_odds(tmp_path):
 
     # Quinella (no projection) and a combination without a shadow entry: observed, then '-'
     block = race_block(with_shadow, race_id)
-    for pool_code, combo, t20, t10 in (
+    for pool_code, combo, t20, t11 in (
         ("QUINELLA", "1,3", "13.2", "14.1"),
         ("QUINELLA_PLACE", "1,3", "5.2", "5.9"),
         ("PLACE", "4", "6.6", "6.4"),
     ):
         row_el = row_of(pool_block(block, pool_code), combo)
         shown = [text(cell(row_el, col)) for col in LADDER_COLS]
-        assert shown == [t20, t10, "-", "-", "-"], (pool_code, combo, shown)
+        assert shown == [t20, t11, "-", "-", "-"], (pool_code, combo, shown)
 
     # the header names the five columns, each above its cells
     for pool_el in block.select("[data-pool]"):
@@ -1290,17 +1295,17 @@ def test_the_ladder_shows_observed_and_projected_odds(tmp_path):
     assert any("≈" in text(e) for e in legends), "no legend line explains the ≈ mark"
 
 
-def ref_line(combo, odds, t20, t10, t5, t2, *, hi=None) -> dict:
-    """A plain row with its four references as given."""
+def ref_line(combo, odds, t20, t11, t6, tfinal, *, hi=None) -> dict:
+    """A plain row with its four references (#819's T-20, T-11, T-6, T-final) as given."""
     out = line(combo, odds, hi=hi, mm=0.0, t20=None, t2=None)
-    out.update(t20_odds=t20, t10_odds=t10, t5_odds=t5, t2_odds=t2)
+    out.update(t20_odds=t20, t11_odds=t11, t6_odds=t6, tfinal_odds=tfinal)
     out["move_t20_pct"] = None if t20 is None else round((odds / t20 - 1) * 100, 1)
     return out
 
 
 @needs_node
 def test_an_observed_plain_reference_wins_over_a_cached_projection(tmp_path):
-    """The plain feed has crossed T-5 (and for some rows T-2, T-10) while the cached shadow feed
+    """The plain feed has crossed T-6 (and for some rows T-2, T-11) while the cached shadow feed
     still projects those checkpoints or has them null: the cell shows the plain feed's observed
     figure. Where the plain feed has null, the ladder's observed point stays."""
     post = jst(10, 2, 30)  # NOW 10:01, 1.5 minutes to post on the plain feed
@@ -1832,8 +1837,9 @@ def _drift_nowcast():
 @needs_node
 def test_a_logged_day_shows_the_ladder(tmp_path, monkeypatch):
     """Synthetic WIN captures through build_board, build_shadow (a known nowcast) and the page:
-    read at 10:45 (T-15) only T-20 is observed; read at 10:53 (T-7) T-20 and T-10 are, and T-5,
-    T-2 and the final are projected: O_now * exp(0.02 * (7 - k)), shown as '≈' with one decimal."""
+    read at 10:45 (T-15) only T-20 is observed; read at 10:52 (T-8) T-20 and T-11 are, and T-6,
+    T-2 and the final are projected: O_now * exp(0.02 * (8 - k)), shown as '≈' with one decimal
+    (#819's rungs; each row's page clock is its stamp here)."""
     from horsetrack.core import paths
     from horsetrack.countries.japan.board import feed as feed_mod
     from horsetrack.countries.japan.board.flags import FlagRules
@@ -1841,13 +1847,14 @@ def test_a_logged_day_shows_the_ladder(tmp_path, monkeypatch):
     from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
 
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
-    post = jst(11, 0)  # T-20 10:40, T-10 10:50, T-5 10:55
+    post = jst(11, 0)  # T-20 10:40, T-11 10:49, T-6 10:54
     captures = {
         jst(10, 30): {"1": 4.0, "2": 2.5, "3": 9.0},
         jst(10, 40): {"1": 5.0, "2": 2.2, "3": 9.0},  # exactly T-20
-        jst(10, 45): {"1": 4.8, "2": 2.3, "3": 10.4},
-        jst(10, 50): {"1": 4.6, "2": 2.4, "3": 11.0},  # exactly T-10
-        jst(10, 53): {"1": 4.2, "2": 2.6, "3": 12.0},
+        # (each projection ahead lies at least 0.008 from a one-decimal rounding boundary)
+        jst(10, 45): {"1": 5.1, "2": 2.4, "3": 10.5},
+        jst(10, 49): {"1": 4.6, "2": 2.4, "3": 11.0},  # exactly T-11
+        jst(10, 52): {"1": 4.2, "2": 2.5, "3": 12.0},
     }
     _write_logged_day(captures, post)
     models = ShadowModels(
@@ -1855,7 +1862,7 @@ def test_a_logged_day_shows_the_ladder(tmp_path, monkeypatch):
     )
     rules = FlagRules(floor_max_odds=1.3, tail_min_odds=50.0, tail_rank=6, stale_s=40.0)
     day = datetime.fromisoformat(DAY).date()
-    steps, reads = [], (jst(10, 45), jst(10, 53))
+    steps, reads = [], (jst(10, 45), jst(10, 52))
     for at in reads:
         plain = json.loads(json.dumps(feed_mod.build_board(day, now=lambda at=at: at)))
         shadow = json.loads(
@@ -1886,28 +1893,28 @@ def test_a_logged_day_shows_the_ladder(tmp_path, monkeypatch):
         )
 
     for combo in ("1", "2", "3"):
-        t20, t10 = captures[jst(10, 40)][combo], captures[jst(10, 50)][combo]
-        # #627: T-20 shows the projection made from the 10:30 board (post - 30, tau 30) and T-10
+        t20, t11 = captures[jst(10, 40)][combo], captures[jst(10, 49)][combo]
+        # #627: T-20 shows the projection made from the 10:30 board (post - 30, tau 30) and T-11
         # the one made from the T-20 capture at 10:40 (tau 20): O * exp(0.02 * (tau - k))
         from_30 = captures[jst(10, 30)][combo] * math.exp(0.02 * (30 - 20))
-        from_20 = t20 * math.exp(0.02 * (20 - 10))
-        # 10:53, tau 7: T-20 and T-10 observed, the T-10 cell coloured by its move since T-20
+        from_20 = t20 * math.exp(0.02 * (20 - 11))
+        # 10:52, tau 8: T-20 and T-11 observed, the T-11 cell coloured by its move since T-20
         cells = shown(late, combo)
         assert observed_with(cells[0][0], t20, from_30), (combo, cells)
         assert "projected" not in cells[0][1], (combo, cells)
-        assert observed_with(cells[1][0], t10, from_20), (combo, cells)
+        assert observed_with(cells[1][0], t11, from_20), (combo, cells)
         assert "projected" not in cells[1][1], (combo, cells)
-        assert ("up" if t10 > t20 else "down") in cells[1][1], (combo, cells)
-        now_odds = captures[jst(10, 53)][combo]
-        for (got, cls), k in zip(cells[2:], (5, 2, 0), strict=True):
-            want = now_odds * math.exp(0.02 * (7 - k))
+        assert ("up" if t11 > t20 else "down") in cells[1][1], (combo, cells)
+        now_odds = captures[jst(10, 52)][combo]
+        for (got, cls), k in zip(cells[2:], (6, 2, 0), strict=True):
+            want = now_odds * math.exp(0.02 * (8 - k))
             assert near(got, want) and "projected" in cls, (combo, k, got, want)
         # 10:45, tau 15: T-20 observed, the rest projected from the 10:45 odds
         cells = shown(early, combo)
         assert observed_with(cells[0][0], t20, from_30), (combo, cells)
         assert "projected" not in cells[0][1], (combo, cells)
         now_odds = captures[jst(10, 45)][combo]
-        for (got, cls), k in zip(cells[1:], (10, 5, 2, 0), strict=True):
+        for (got, cls), k in zip(cells[1:], (11, 6, 2, 0), strict=True):
             want = now_odds * math.exp(0.02 * (15 - k))
             assert near(got, want) and "projected" in cls, (combo, k, got, want)
 
@@ -2214,7 +2221,7 @@ def test_an_observed_checkpoint_shows_its_earlier_projection_beside_the_real_fig
             "3": (ref_line("3", 9.3, 9.3, None, None, None),
                   (seen_after(9.3, 9.0), seen_after(9.3, None, keyed=False), ahead(9.66),
                    None, None)),
-            "4": (ref_line("4", 31.0, None, 28.7, 33.1, 35.2),  # plain refs replace T-5, T-2
+            "4": (ref_line("4", 31.0, None, 28.7, 33.1, 35.2),  # plain refs replace T-6, T-2
                   (None, seen_after(28.7, 27.4), ahead(33.8), ahead(36.1), ahead(41.27))),
         },
         "PLACE": {
@@ -2283,12 +2290,12 @@ def test_an_observed_checkpoint_shows_its_earlier_projection_beside_the_real_fig
 
     # the worked cells, as the owner reads them
     win2 = row_of(pool_block(block, "WIN"), "2")
-    assert re.fullmatch(r"4\.9\s*\(≈\s*4\.4\)", text(cell(win2, "ladder-t10")))
+    assert re.fullmatch(r"4\.9\s*\(≈\s*4\.4\)", text(cell(win2, "ladder-t11")))
     assert re.fullmatch(r"6\.2\s*\(≈\s*6\.0\)", text(cell(win2, "ladder-final")))
     assert text(cell(win2, "ladder-t20")) == "4.6"
     win4 = row_of(pool_block(block, "WIN"), "4")
-    assert [text(cell(win4, c)) for c in ("ladder-t5", "ladder-t2")] == ["33.1", "35.2"]
-    assert re.fullmatch(r"28\.7\s*\(≈\s*27\.4\)", text(cell(win4, "ladder-t10")))
+    assert [text(cell(win4, c)) for c in ("ladder-t6", "ladder-tfinal")] == ["33.1", "35.2"]
+    assert re.fullmatch(r"28\.7\s*\(≈\s*27\.4\)", text(cell(win4, "ladder-t11")))
 
     # no shadow feed: the plain references alone, no projections anywhere in the ladder cells
     for code, rows in table.items():

@@ -35,7 +35,9 @@ also writes it. The `shadow-day` command always writes `ladder_log_path(date)`.
   the shadow log is already sealed and a final is still to come).
 - The shadow log's records are the same with or without the ladder log.
 
-The page reference is `board.shadow_feed.build_shadow`'s ladder read just after each checkpoint.
+The page reference is `board.shadow_feed.build_shadow`'s ladder read just after each checkpoint,
+on the rungs it shares with the ladder log since #819 (T-20, T-2 and the final); the ladder log's
+own checkpoints stay (20, 10, 5, 2), whatever `shadow_feed`'s rungs are.
 Every other expected figure is derived here from the synthetic rows and the known nowcast cells.
 Race two's logger stamps each capture 30 s before it fetches it, so the latest row captured by
 post - k is fetched 10 s after post - k, inside the grace period. All rows are synthetic and
@@ -545,8 +547,20 @@ def test_without_models_the_observed_odds_stay_and_every_projection_is_null():
 # ---------------------------------------------------------------- the page's projector
 
 
+# #819 moved the page's ladder to T-20, T-11, T-6, T-final_min (2 as shipped) and the final, its
+# observed points chosen by page clock and its projections measured from the page clock. The
+# ladder log keeps its own checkpoints (20, 10, 5, 2) and its fetch anchor (#628, unchanged here);
+# the rungs both have are T-20, T-2 and the final.
+PAGE_RUNGS = {"20", "11", "6", "2", "0"}
+SHARED = (20, 2)
+
+
 @pytest.mark.parametrize("case", list(DRIFTS.values()), ids=list(DRIFTS))
-def test_the_projections_equal_the_pages_ladder_read_at_each_checkpoint(case):
+def test_the_ladder_log_and_the_pages_ladder_agree_on_their_shared_rungs(case):
+    """Read just after each ladder-log checkpoint, the page's ladder has #819's rungs only; at
+    T-20 and T-2 its observed figure is the ladder log's record (the same row: no capture here is
+    stamped within the page clock's 10 s of a cutoff), and once the final board is in, its final
+    is the ladder log's final record. The ladder log's T-10 and T-5 are not on the page."""
     mu, pools = case
     world = World([race_one(), race_two()])
     models = models_of(nowcast_of(mu, pools))
@@ -554,43 +568,37 @@ def test_the_projections_equal_the_pages_ladder_read_at_each_checkpoint(case):
 
     run(Clock(world, late_of(DAY)), models=models, once=True)
 
+    def page_of(race: Race, now: datetime) -> dict:
+        feed = build_shadow(
+            DAY, now=lambda now=now: now, models=models, flag_rules=RULES, n_draws=N_DRAWS
+        )
+        (page,) = [r for r in json.loads(json.dumps(feed))["races"] if r["race_id"] == race.race_id]
+        return page  # as JSON: the ladder's keys are text
+
     got = points(open_ladder().read())
-    compared = compared_previous = 0
+    compared = finals = 0
     for race in world.races:
         for k in CHECKPOINTS:
             # just after the checkpoint's last row is fetched, before the next capture
-            now = race.post - timedelta(minutes=k) + timedelta(seconds=12)
-            feed = build_shadow(
-                DAY, now=lambda now=now: now, models=models, flag_rules=RULES, n_draws=N_DRAWS
-            )
-            (page,) = [r for r in feed["races"] if r["race_id"] == race.race_id]
+            page = page_of(race, race.post - timedelta(minutes=k) + timedelta(seconds=12))
             for record in got[(race.race_id, k)]:
                 ladder = page["pools"][record["pool"]][record["combination"]]["ladder"]
-                shown = {str(j): v for j, v in ladder.items()}
                 where = (race.race_id, record["pool"], record["combination"], k)
-                at_k = shown[str(k)]
+                assert set(ladder) == PAGE_RUNGS, (*where, sorted(ladder))
+                if k not in SHARED:
+                    continue
+                at_k = ladder[str(k)]
                 assert at_k["odds"] == record["odds"] and at_k["observed"] is True, where
                 assert "projected" in at_k, where  # #627: what the previous rung projected for k
-                if k == CHECKPOINTS[0]:
-                    # the previous rung (post - 30) has no record in the ladder log
-                    assert at_k["projected"] is None or isinstance(at_k["projected"], float), where
-                else:
-                    j = CHECKPOINTS[CHECKPOINTS.index(k) - 1]
-                    (before,) = [
-                        r
-                        for r in got[(race.race_id, j)]
-                        if (r["pool"], r["combination"]) == (record["pool"], record["combination"])
-                    ]
-                    assert at_k["projected"] == before["projected"][str(k)], (*where, j)
-                    compared_previous += before["projected"][str(k)] is not None
-                for j in later(k):
-                    entry = shown[str(j)]
-                    want = None if entry is None else entry["odds"]
-                    assert entry is None or entry["observed"] is False, (*where, j)
-                    assert record["projected"][str(j)] == want, (*where, j)
-                    compared += want is not None
-    assert compared > 100
-    assert compared_previous > 50
+                compared += 1
+        page = page_of(race, late_of(DAY))
+        for record in got[(race.race_id, FINAL)]:
+            final = page["pools"][record["pool"]][record["combination"]]["ladder"]["0"]
+            where = (race.race_id, record["pool"], record["combination"])
+            assert final["observed"] is True and final["odds"] == record["odds"], where
+            finals += 1
+    keys = sum(len(r.keys()) for r in world.races)
+    assert compared == len(SHARED) * keys and finals == keys, (compared, finals, keys)
 
 
 # ---------------------------------------------------------------- no board within the limit

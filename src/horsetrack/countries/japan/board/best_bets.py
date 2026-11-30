@@ -21,8 +21,8 @@ Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
   at 15 within their pool.
 - The board (`build_best_bets`): the venue's first race whose post time (the post-time sidecar, so
   a delayed post counts) is after now. Before post - 2 the board as of now (provisional); from post
-  - 2 on the latest row of each price captured at or before post - 2 (frozen: the ladder's T-2
-  rule, so a capture after post - 2 changes nothing). Either is projected to the final with
+  - 2 on the latest row of each price captured at or before post - 2 (frozen: a capture after
+  post - 2 changes nothing). Either is projected to the final with
   `models.nowcast` by `predicted_final.project_board`, tau the minutes from the board's capture to
   the post.
 - Horse numbers carry their names from the day's card log (`<VENUE>.cards.jsonl.gz`, the logger's
@@ -302,7 +302,7 @@ def _next_race(posts: dict[int, datetime], now_utc: datetime) -> tuple[int, date
 
 
 def _frozen_board(day_rows: _DayRows, race_id: str, post: datetime) -> RaceBoard | None:
-    """The latest row of each price captured at or before post - 2 (the ladder's T-2 rule)."""
+    """The latest row of each price captured at or before post - 2 (by capture time)."""
     refs = day_rows.refs.get(race_id, {}).get(FREEZE_MIN, {})
     rows = [row for _, _, row in sorted(refs.values(), key=lambda e: e[1])]
     if not rows:
@@ -361,7 +361,7 @@ def build_best_bets(
     key = ("best-bets-logs", race_date, day_dir, venue)
     day_rows = cache.get(key)
     if day_rows is None:
-        day_rows = cache[key] = _DayRows(race_date, day_dir)
+        day_rows = cache[key] = _DayRows(race_date, day_dir, capture_minutes=(FREEZE_MIN,))
     day_rows.update([venue], now_utc, {venue: posts})
     if frozen:
         board = _frozen_board(day_rows, race_id, post)
