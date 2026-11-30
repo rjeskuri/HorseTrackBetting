@@ -6,7 +6,8 @@ no shared list. A block name declared twice is a ValueError naming both modules,
 name declared in two modules unless it is a key of one of them (a long block keyed by a spine
 column, such as horse_no, or carrying a spine key, such as horse_id) or both blocks are `pairs` or
 `long` blocks, which are never joined to the runners frame or to each other (such as the
-`avail_utc` of `captures` and `pairs_board`).
+`avail_utc` of `captures` and `pairs_board`). Each `long` block is a table of its own, so its
+columns are checked within that table only, never against the frame's (#907).
 """
 
 from __future__ import annotations
@@ -21,8 +22,8 @@ def registry() -> dict[str, Block]:
     """Every block of every module of the package, by name, in module name order."""
     blocks: dict[str, Block] = {}
     homes: dict[str, str] = {}  # block name -> its module
-    # column name -> [(its module, its kind, whether its block is a pairs or long block)]
-    columns: dict[str, list[tuple[str, str, bool]]] = {}
+    # (table, column name) -> [(its module, its kind, whether its block is a pairs or long block)]
+    columns: dict[tuple[str, str], list[tuple[str, str, bool]]] = {}
     for found in sorted(pkgutil.iter_modules(__path__), key=lambda m: m.name):
         module = importlib.import_module(f"{__name__}.{found.name}")
         for block in getattr(module, "BLOCKS", ()):
@@ -34,8 +35,9 @@ def registry() -> dict[str, Block]:
                 )
             homes[block.name] = found.name
             apart = block.panel != "runners"
+            table = f"long/{block.name}" if block.panel == "long" else "frame"
             for column in block.columns():
-                seen = columns.setdefault(column.name, [])
+                seen = columns.setdefault((table, column.name), [])
                 clash = next(
                     (
                         m

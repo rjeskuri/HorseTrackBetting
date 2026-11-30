@@ -33,6 +33,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -46,6 +47,7 @@ from horsetrack.countries.japan.feature_boundary import PUBLICATION_PROXY, RESUL
 # isort: split
 # (its own block: the frame package, and the block module this ticket creates)
 from horsetrack.countries.japan.frame import blocks as frame_blocks
+from horsetrack.countries.japan.frame import rules as frame_rules
 from horsetrack.countries.japan.frame.blocks import card as card_module
 from horsetrack.countries.japan.frame.build import build_year
 
@@ -583,6 +585,58 @@ def result_store_columns() -> set[tuple[str, str]]:
     return out
 
 
+def source_parts(column) -> set[str]:
+    """Every `<source>/<table>.<column>` a column names: a long block's column may name several
+    (`jravan/runners.finish_pos; jravan/form_runners.finish_pos`)."""
+    return {part.strip() for part in column.source.split(";")}
+
+
+# The races a long block's rule is checked against: the card store's races (posts 8:50, 14:25 and
+# 15:40 JST, and one without a post) and, on the same day, the earliest and latest JRA posts and a
+# NAR night race, so the check holds over the whole racing day the sources carry.
+LATE_POSTS = {
+    "jra:2003-10-04:HAN:01": "9:50",
+    "jra:2003-10-04:HAN:12": "16:45",
+    "nar:2003-10-04:44:12": "21:10",
+}
+
+
+def results_probe() -> pd.DataFrame:
+    rows = [(r["race_id"], r["race_date"], r["post_time_local"]) for r in RACES]
+    rows += [(race_id, fs.day_of(race_id), post) for race_id, post in LATE_POSTS.items()]
+    probe = pd.DataFrame(rows, columns=["race_id", "race_date", "post_time_local"])
+    probe["post_utc"] = frame_rules.derived_utc("races", probe, "post_utc")
+    return probe
+
+
+def results_published_utc(probe: pd.DataFrame) -> pd.Series:
+    """When the rules first release each probe race's results: the later of the races and runners
+    gates after the post (the finish, post_utc + 30 min, the same-day dividends rule), evaluated by
+    the rules themselves; null for a race without a post (it never shows them)."""
+    rules = asof_module.load_availability("japan")
+    times = []
+    for table in ("races", "runners"):
+        gated = {c for g in rules[table].gates if g.offset > timedelta(0) for c in g.columns}
+        times.append(frame_rules.avail_utc(table, probe, columns=sorted(gated)))
+    return times[0].where(times[0] >= times[1], times[1])
+
+
+def assert_long_rule_after_results(block, column, probe: pd.DataFrame) -> None:
+    """A long block's results-sourced column is no frame column (no y_ label hides it), so the
+    table it follows (its declared rule, `<table>: ...`) must open each race's row no earlier
+    than the rules release that race's results."""
+    rules = asof_module.load_availability("japan")
+    table = column.rule.split(":", 1)[0].strip()
+    assert table in rules, (block.name, column.name, column.rule)
+    assert block.rule == frame_rules.block_rule(table) == "avail", (block.name, table)
+    opens = frame_rules.avail_utc(table, probe)
+    published = results_published_utc(probe)
+    known = published.notna()
+    assert int(known.sum()) == len(probe) - 1, published  # all but the race without a post
+    early = known & ~(opens >= published)
+    assert not early.any(), (block.name, column.name, table, probe.loc[early, "race_id"].tolist())
+
+
 def test_every_result_column_is_a_y_label(data: Path) -> None:
     tables = built(data)
     registry = frame_blocks.registry()
@@ -602,16 +656,25 @@ def test_every_result_column_is_a_y_label(data: Path) -> None:
     for name, (table, store_column) in VALUES["y_result"].items():
         assert columns[name].source == f"jravan/{table}.{store_column}", (name, columns[name])
 
-    # no result field of the races or runners sits unprefixed in any block of the frame
+    # no result field of the races or runners sits unprefixed in any block of the frame (its
+    # runners and pairs panels); a long block is its own table, never a frame column (frame.md,
+    # "The runs table"), so a result there is guarded by its rule instead: never known before the
+    # rules release its race's results
     results = result_store_columns()
     assert ("runners", "finish_pos") in results and ("races", "split_times_s") in results
     result_sources = {f"jravan/{t}.{c}" for t, c in results}
     result_names = {c for _, c in results}
+    probe = results_probe()
     for block in registry.values():
         for column in block.columns():
             if column.kind in ("label", "has"):
                 continue
-            assert column.source not in result_sources, (block.name, column.name, column.source)
+            carried = source_parts(column) & result_sources
+            if block.panel == "long":
+                if carried:
+                    assert_long_rule_after_results(block, column, probe)
+                continue
+            assert not carried, (block.name, column.name, column.source)
             if block.name in CARD_BLOCKS:
                 assert column.name not in result_names, (block.name, column.name)
     for block in AVAIL_BLOCKS:
