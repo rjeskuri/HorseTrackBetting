@@ -47,6 +47,29 @@ in the repository.
   holds every row of the frame, so it carries no `has_` flag and no availability column. Its time
   is `avail_utc('runners', spine)`.
 
+## The card and result blocks
+
+`blocks/card.py` (#896) puts the jravan `races` and `runners` on the spine's rows, read through
+`spec.read_year(..., full_era=True)`; the runners read that carries `win_odds` is
+`touches_price=True`. Values are the store rows' raw values, of the store's own arrow types, and
+each column keeps its store name except `races.status`, written as `race_status`.
+
+| Block | Rule | Columns | Time |
+|---|---|---|---|
+| `card` | avail | races: race_name, race_class, race_class_raw, weight_type, distance_m, surface, course_config, rail_setting, prize, post_time_local, season, field_size, race_status; runners: horse_name, brand_raw, bracket, draw, sex, age, jockey_key, jockey_code, jockey_name, trainer_key, trainer_code, trainer_name, actual_wt_kg, actual_wt_lb, rating, gear_raw, is_scratched | the later of the races and runners rules: 00:00 JST of race_date |
+| `card_weights` | avail | horse_wt_kg, horse_wt_change_kg, declared_horse_wt_lb | the runners gate: post_utc - 60 min |
+| `card_going` | avail | going, going_raw | the races gate: post_utc - 60 min |
+| `y_result` | label | runners: y_finish_pos, y_placing_raw, y_placing_code, y_dead_heat, y_lbw_raw, y_lbw_lengths, y_running_positions, y_finish_time_s, y_last_3f_s, y_win_odds, y_win_fav_rank; races: y_race_finish_time_s, y_split_times_s, y_result_published_utc; `y_has_result` | none |
+
+- The times are `rules.avail_utc` over the rules as loaded at build time; a gate's time is null
+  without a post time.
+- Names sit beside their codes as published for the race; none is filled from another race.
+- The approximation tags come from `feature_boundary.approximations`: field_size, race_status and
+  is_scratched carry `results-derived` (the accepted leak of docs/specs/as-of.md), the five gated
+  columns `publication-proxy`.
+- A block's `has_` flag (`y_has_result` for the labels) is 1 where the source supplied any of the
+  block's values for the runner, else 0. The pre-race card versions of #401 are not used.
+
 ## The final price block
 
 `blocks/prices.py`, the label block `y_price` (#897), rule `label` (`block_rule('final_odds')`).
@@ -54,7 +77,9 @@ in the repository.
 - It reads the jravan `final_odds` and `pool_votes` through `spec.read_year` with
   `touches_price=True, full_era=True` (D10 as amended, #805, so every year from 2003 builds), their
   WIN and PLACE slots and `__pool__` rows only. It reads the jravan `dividends`, which has no
-  race_date, through `spec.read_static` by the spine's race ids. Rows are taken as the tables keep
+  race_date, through `spec.read_dividends` (`jravan.dividends.read_dividends`, #908) over the
+  spine's race days, kept to the spine's race ids; the file is written a row group per race day,
+  so no byte of a holdout day's group is read. Rows are taken as the tables keep
   them, whatever their `data_kubun`.
 - Per runner, matched on its horse_no as the WIN or PLACE combination: `y_final_win_odds`,
   `y_final_win_fav_rank`, `y_final_place_odds_lo`, `y_final_place_odds_hi`,
@@ -97,6 +122,62 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   `horse_pedigree.source_race_id`, `horse_pedigree.scraped_utc`.
 - Counts: `rows_without_horse_static`, `rows_without_pedigree`.
 
+## The sale block
+
+`blocks/sale.py` (#914), the `runners` block `sale`, rule `block_rule('sales')` (`pending` until
+the rules task gives `sales` a rule; availability.yaml is unchanged). Its source is
+`processed/jravan/sales.parquet` (`jravan/sales.py`, one row per HOSN HS sale), read through
+`spec.read_static` by the spine's horses, column-scoped.
+
+- A sale counts for a runner when its `available_utc` (00:00 JST of the day after `sale_end`) is
+  at or before 00:00 JST of the race date. Of the horse's counting sales, the latest by
+  `available_utc` (a tie going to the later in `sales`' content order) gives `sale_price_yen`
+  (int64), `sale_date` (date32, its `sale_end`), `sale_name`, `sale_code`, `sale_age` (int64, its
+  `age_at_sale`) and `sale_avail_utc` (timestamp[us, UTC], its `available_utc`).
+- `sale_count_before` (int64) is the number of counting sales, 0 for none; `has_sale` (int8) is 1
+  when there is one, else 0 with every other `sale_` column null.
+- `sale_price_yen` is nominal yen as sold; normalising across years or markets is a modeling-time
+  derivation, not in the frame (the dictionary says so).
+- Counts: `rows_without_sale`, `sales_without_available_utc`.
+
+## The track-condition blocks
+
+`blocks/track.py` (#921), the `runners` blocks `track_first` and `track_last` with the `avail`
+rule of `track_condition` (`available_utc`). Each holds the chosen publication's `<block>_going`,
+`_rail` (strings), `_cushion`, `_moisture_goal`, `_moisture_4c` (double), `<block>_avail_utc` (its
+`available_utc`) and `has_<block>`; every other column is null where `has_` is 0.
+
+- Source: `processed/jra/track_condition.parquet` (#228's backfill, one row per publication of a
+  (venue, race_date, surface)), read through `spec.read_year`. The race's surface is the jravan
+  `races.surface`, its venue the spine's. A publication matches a race when venue, race_date and
+  surface are equal (a null or `jump` surface matches none). A missing file means no
+  publications: `has_` 0 on every row, not an error. A publication with no `available_utc` is
+  dropped and counted (`publications_without_available_utc`).
+- `track_first`: the race date's first publication (smallest `available_utc`) for the race's venue
+  and surface, whenever it came out; one after the race's post time is still carried, with its
+  time, for `mask_at` to null.
+- `track_last`: the latest publication with `available_utc <= post_utc` (a page at the post time
+  counts; a race with no `post_utc` has none).
+- A value the page does not print stays null, never 0: the dirt cushion and rail, a cushion or
+  moisture not yet published. A race before JRA's first publication has `has_` 0.
+- Counts: `rows_without_track_first`, `rows_without_track_last`.
+
+## The race-extras blocks
+
+`blocks/race_extra.py` (#911): the race's `processed/jravan/race_extras.parquet` row (the RA
+items `races.py` does not map, docs/specs/jravan.md) on each of its runners, read through
+`spec.read_year`, column-scoped, of the file's own types. A missing file is an error.
+
+| Block | Columns | Rule |
+|---|---|---|
+| `race_extra` | the mapping's `card` columns under their race_extras names (`ra_*`) | `pending` (`block_rule('race_extras')`: availability.yaml has no entry); `race_extra_avail_utc` all null |
+| `race_extra_going` | the `going` columns (`ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code`) and `weather` | `pending`, as above |
+| `y_race_extra` | each `result` column as `y_ra_*`, with `y_has_race_extra` | `label` |
+
+`has_<block>` (`y_has_race_extra`) is 1 on a runner whose race has a race_extras row, else 0 with
+every value null. Counts: `rows_without_race_extra`, `rows_without_race_extra_going`,
+`rows_without_y_race_extra`.
+
 ## Conventions every block follows
 
 - A block module in `frame/blocks/` declares `BLOCKS`, a tuple of
@@ -112,8 +193,10 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
     `rules.approximations(table)`, that is `(rules.ACCEPTED_LOOK_AHEAD,)` =
     `('accepted-look-ahead',)`, on its columns.
 - A block reads its sources through `spec.read_year` (or `spec.read_static` for a table without a
-  race_date), so the files reach its build record, and records any count with
-  `spec.count(name, n)`.
+  race_date, by key; `spec.read_dividends` for the dividends), so the files reach its build
+  record, and records any count with `spec.count(name, n)`. A table without a race day read whole
+  (jravan `course_notes`) goes through `spec.read_undated`, which records it the same way and
+  refuses a table that has a `race_date`.
 - A `runners` block holds exactly the spine's rows, as the spine's keys in the spine's order.
 - A `pairs` or `long` block declares its `key`, and may hold `y_` labels beside its features.
 - Each block writes its own flags, by rule:
@@ -124,6 +207,9 @@ enter the frame and the as-of views are unchanged; the dictionary cites it on th
   | `static` | `has_<block>` only |
   | `pending` (no owner rule yet) | both, the avail all null (except `jrdb_tyb`: its live fetch time, see "The JRDB blocks") |
   | `label` | `y_has_<block>` |
+
+  Another exception: the `pending` block `sale` (#914) fills `sale_avail_utc` with the chosen sale's
+  `available_utc` (non-null exactly when `has_sale` is 1), the ticket's meaning of the column.
 
 - Every label column starts with `y_` and has kind `label`. A `y_` column is a label or a label
   block's `y_has_` flag (`Column` refuses any other).
@@ -257,11 +343,14 @@ frame.
 
 `blocks/jrdb.py` (#903) reads `processed/jra/jrdb_pre_race`, `jrdb_workouts` and `jrdb_post_race`
 through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
-(a JRDB row's horse_id is not the spine's). One block per family:
+(a JRDB row's horse_id is not the spine's); since #910 also `jrdb_races`, joined on `race_id`
+(the race's row on each of its runners, an undrawn one too), and `jrdb_meetings`, joined on the
+spine's `(race_date, venue)`. One block per family:
 
 | Block | Columns | Rule and avail |
 |---|---|---|
-| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa` | the table's `kyi_*`, `cyb_*`, `joa_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` | the table's `kyi_*`, `cyb_*`, `joa_*`, `kka_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
+| `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `pending` (no rule in availability.yaml yet), the avail all null; once a rule is added, its `rules.avail_utc` |
 | `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
 | `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
 | `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
@@ -270,8 +359,66 @@ through `spec.read_year(..., source='jra')` and joins each to the spine on `(rac
   block declares its keys and flags only, so `registry()` loads, and building it raises.
 - `has_` is 1 where the family printed the runner: the row is there and the family's columns
   (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
-- Every year is built; before JRDB's rows begin (2010) the flags are 0 throughout.
+- Every year is built; before JRDB's rows begin the flags are 0 throughout (the deliveries
+  from 1999 match through the jravan store before the jra store's 2010 start, #909).
 - A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
+
+## Loading and masking
+
+`load.py` and `mask.py` (#894). Each takes `blocks=`, the whole block set (name -> `Block`, the
+spine included), in place of `registry()`.
+
+`load_frame(years=None, *, groups=None, columns=None, fill=None, blocks=None)` reads the `runners`
+panel.
+
+- Rows: the spine's rows of each year, years ascending, in the spine file's order, with a
+  RangeIndex. `years=None` is every year with a file under `runners/spine/`.
+- Columns: the spine's always, first and in order. Then each block read, in the mapping's order,
+  with its non-key columns in declared order. A block is read when `groups` names it (all its
+  columns) or `columns` names one of its columns (those, with its `has` and `avail` columns, found
+  by `Column.kind`, so a label block's `y_has_` flag comes along). With neither, every `runners`
+  block is read.
+- Reads: only the asked years' files of the spine and the asked blocks are opened, and of each only
+  the keys and the columns to return (pyarrow `columns=`). A block's keys must equal the spine's in
+  order, else a ValueError. Dtypes are the stored ones as pyarrow's `to_pandas` gives them (an
+  integer column holding a null becomes float64).
+- A year before a block's `first_year` has no file of it: its columns are null there and its `has`
+  flags 0.
+- `fill` replaces nulls in the read blocks' numeric `feature` columns only. Keys, the spine's
+  columns, `avail`, `has`, `y_` and string columns keep their nulls.
+- Errors: an unknown group or column is a KeyError naming it. A missing file is a
+  FileNotFoundError naming `horsetrack japan frame build --year Y --block B`; every file is checked
+  before any is read.
+
+`load_pairs(years=None, *, pools=None, checkpoints=None, columns=None, blocks=None)` reads every
+`pairs` block's files. They are filtered on `pool` (`QUINELLA`, `BRACKET_QUINELLA`) and
+`checkpoint` (`eve`, `morning`, `t60`, `t30`, `t20`, `t11`, `t6`, `t3`, `t2`), concatenated with
+their columns unioned, and sorted by key with a RangeIndex. `columns` keeps the blocks declaring one
+of them, each with its keys, those columns and its `has` and `avail` columns. An unknown pool or
+checkpoint is a ValueError, and so is a block set without a `pairs` block.
+
+`mask_at(frame, t, *, fill=None, keep_labels=True, blocks=None)` returns a copy of `frame` as known
+at `t`.
+
+- `t` is an aware datetime in any zone, or a Series of aware times on the frame's index, one per
+  row. A naive t is a TypeError.
+- A block is present when any of its non-key columns is in the frame. Per present block, by rule:
+
+  | Rule | At t |
+  |---|---|
+  | `avail` | where `<block>_avail_utc` is null or after the row's t, the `feature` columns become null (or `fill`, for a numeric one) and `has_<block>` 0; an avail equal to t is known |
+  | `pending` | masked in every row, whatever its avail holds |
+  | `static`, `label` | unchanged |
+
+- The spine's columns, every key and every `avail` column are kept. A block's `y_` labels are not
+  masked by its rule.
+- `keep_labels=False` nulls every `y_` column, a label block's `y_has_` flag included.
+- A column no block declares, other than the spine's, is `UnknownFrameColumn`, a KeyError naming
+  it. An `avail` block present without its `<block>_avail_utc` is a KeyError.
+
+`decision_times(frame, minutes_before_post)` is each row's `post_utc` minus that many minutes, a
+UTC Series on the frame's index. A row without a post time gets NaT, at which `mask_at` masks
+every `avail` block of that row.
 
 ## Adding a block
 
@@ -282,6 +429,64 @@ through `spec.read_year(..., source='jra')` and joins each to the spine on `(rac
    for `build(year, spine)` and write the flags of the block's rule.
 3. Declare every column with its kind, dtype, source and rule, and test the block on synthetic
    stores (`tests/countries/japan/frame/frame_synth.py`).
+
+## The notice blocks (#915)
+
+`blocks/notices.py` holds three `runners` blocks on the jravan tables of docs/specs/jravan.md
+(TK, YS and CS). Each has `rule=block_rule(<table>)`, `pending` until #916, so it writes
+`<block>_avail_utc` all null and `has_<block>`; under an `avail` rule the avail is
+`rules.avail_utc` of the row, and a `static` block writes no avail column. Each carries every
+column of its table but those the spine holds, as `<block>_<column>` with the table's type, in
+the table's order; a runner without a row has every feature null and `has_<block>` 0.
+
+| Block | Table | A runner's row | Not carried (the spine's) |
+|---|---|---|---|
+| `special_reg` | `special_registrations` | its (race_id, horse_id): a horse nominated for another race, or not at all, has none | `jurisdiction, race_id, race_date, venue, race_no, horse_id` |
+| `schedule` | `schedule` | its meeting day (race_id without the race number = meeting_id), the same for the day's runners | `jurisdiction, meeting_id, race_date, venue` |
+| `course_note` | `course_notes` | its course's version with the latest `renovated_on` on or before race_date | `jurisdiction, venue` |
+
+The course of a race is the jravan races' `(venue, distance_m, surface, course_config)`; a note
+matches when its venue and distance_m are the race's and its track_code gives the race's surface
+and course_config through the races builder's mapping (`jravan.races.SURFACES`, `INNER_TRACKS`,
+`OUTER_TRACKS`). A version applies from its renovation date on, never before. Two versions
+renovated on the same day that both match go to the later track_code, counted in
+`counts.course_note_ties`. Each block counts the runners it matched (`counts.rows_matched`).
+
+## The runner extra blocks (#912)
+
+`blocks/runner_extras.py` holds two `runners` blocks on the jravan `runner_extras` table (the SE
+items the runners builder skips, docs/specs/jravan.md). A runner's row is the table's row of its
+(race_id, horse_id); a runner without one has every value null and its flag 0. Each block carries
+the table's columns of one kind of the mapping `jravan/runner_extras.yaml`, in the table's order
+(so the owner's and jockeys' names sit beside their codes), with the table's types, lists
+included, and counts the runners it matched (`counts.rows_matched`).
+
+| Block | Rule | Columns | Flags |
+|---|---|---|---|
+| `runner_extra` | `block_rule('runner_extras')`: `pending` until #916 | the `card` items, as `runner_extra_<column>` | `runner_extra_avail_utc` (all null while pending), `has_runner_extra` |
+| `y_runner_extra` | label | the `result` items, as `y_runner_extra_<column>` | `y_has_runner_extra` |
+
+## The people blocks (#913)
+
+`blocks/people.py` holds five `runners` blocks on the jravan `horse_extras`, `owners` and
+`breeders` (`jravan/people.py`) and `jockeys` and `trainers` (`jravan/masters.py`) tables. Each
+block's rule is `block_rule(<its table>)` and each value column declares
+`approximations(<its table>)`. A runner whose key finds no row of the table has every value null
+and `has_<block>` 0; each block counts the runners it matched (`counts.rows_matched`).
+
+| Block | Table, joined by | Rule | Columns |
+|---|---|---|---|
+| `horse_extra` | `horse_extras` by horse_id | `pending` until #916 (the outline: `static`, untagged) | `horse_extra_breeder_code`, `horse_extra_breeder_name` (UM's name), `horse_extra_origin` |
+| `owner_master` | `owners` by the runner's `runner_extras.owner_code` | `pending` until #916 (the outline: `current_value` with `in_view`, tagged `accepted-look-ahead`) | `owner_master_code`, `owner_master_name_full`, `owner_master_name` |
+| `breeder_master` | `breeders` by the horse's `horse_extras.breeder_code` | as `owner_master` | `breeder_master_code`, `breeder_master_name_full`, `breeder_master_name` |
+| `jockey_master`, `trainer_master` | `jockeys`, `trainers` by the runner's `runner_extras.jockey_code`, `trainer_code` | `static`: `current_value` with `in_view` (#376), tagged `accepted-look-ahead` | `<block>_name`, `_name_short`, `_birth_date`, `_licence_issued` |
+
+A `pending` block writes `<block>_avail_utc`, all null; a `static` one none. `horse_extra` keeps
+to the epic's static horse fields: the table's breed code, registration date and name meaning stay
+out of the frame. Never joined, by the DoD (no current-value master field but the names under the
+accepted look-ahead): a master's `affiliation`, `licence_revoked`, `is_retired`,
+`apprentice_code`, a jockey's stable (`jockeys.trainer_code`), `owners.silks` and
+`breeders.prefecture`; their per-race values come from `runner_extra`.
 
 ## Planned blocks
 
@@ -310,18 +515,18 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `runs` | long | jravan (runners, races, form_runners, form_races) | avail | #907 Add the form-history runs table and load_runs |
 | - | - | - | - | #908 Write the frame's remaining sources a row group per race day |
 | - | - | - | - | #909 Match JRDB deliveries to the jravan store for 1999 to 2009 |
-| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners (kab open) | jrdb | avail (kka, kab); bac pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
-| `race_extra`, `race_extra_going`, `y_race_extra` | open | jravan (RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
-| `runner_extra`, `y_runner_extra` | open | jravan (SE) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
-| `horse_extra`, `owner_master`, `breeder_master` | open | jravan (UM, HY, BN, BR, KS, CH) | pending until #916 (`horse_extra` static) | #913 Map the UM, BN and BR master fields with breeder and owner names |
+| `jrdb_kka`, `jrdb_bac`, `jrdb_kab` | runners | jrdb (jrdb_pre_race, jrdb_races, jrdb_meetings) | avail (kka); bac, kab pending | #910 Parse JRDB KKA, BAC and KAB into tables and frame blocks |
+| `race_extra`, `race_extra_going`, `y_race_extra` | runners | jravan (race_extras, RA) | pending; label | #911 Map the RA fields the jravan races builder skips, with a block |
+| `runner_extra`, `y_runner_extra` | runners | jravan (SE: runner_extras) | pending; label | #912 Map the SE fields the jravan runners builder skips, with a block |
+| `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master` | runners | jravan (UM, HY, BN, BR, KS, CH; via runner_extras) | pending until #916 (`horse_extra` static); `jockey_master`, `trainer_master` static, accepted look-ahead | #913 Map the UM, BN and BR master fields with breeder and owner names |
 | `sale` | runners | jravan (HOSN HS) | pending | #914 Map HOSN sale prices with a latest-sale-before-the-race block |
 | `special_reg`, `schedule`, `course_note` | runners (`special_reg`); open | jravan (TOKU TK, YSCH YS, COMM CS) | pending | #915 Map TOKU, YSCH and COMM records into tables and frame blocks |
 | - | - | - | - | #916 Add the owner's availability rules for the frame's new tables |
-| `mining_dm`, `mining_tm`, `exclusions` | runners (mining); open | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
+| `mining_dm`, `mining_tm`, `exclusions` | runners (`exclusions` as race lists repeated per runner) | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
 | `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` | open | jra (track_condition, #228) | avail | #921 Add the track-condition block once #228's backfill lands |
+| `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
 | one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
