@@ -67,6 +67,7 @@ from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
+from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
@@ -159,6 +160,7 @@ japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
 mining.add_typer(same_day_app, name="same-day")
 mining.add_typer(layoff_app, name="layoff")
+mining.add_typer(absorption_app, name="absorption")
 mining.add_typer(cross_pool_app, name="cross-pool")
 mining.add_typer(draw_app, name="draw")
 mining.add_typer(debut_app, name="debut")
