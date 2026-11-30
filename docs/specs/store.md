@@ -58,6 +58,7 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
 | `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` | one JRDB OZ, OW, OU race's pair odds matched to a race (#924) | `race_id` |
 | `track_condition` | one JRA publication of a venue's going for a race date and surface | `race_date, venue, surface, published_utc` |
 | `win_sales` | one publication of a race's Win pool sales | `race_id, published_utc` |
+| `weather` | one JMA AMeDAS station's hourly observation (#831) | `station_id, obs_utc` |
 
 - **meetings**: `meeting_id, race_date, venue, season, day_night, surface_mix, status` (`run` or
   `abandoned`).
@@ -160,6 +161,15 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   30 min, or `fetched_utc` when it prints none; the owner's answer on #278), `fetched_utc` (the
   manifest's). A page without a whole-number Win figure adds no row. As-of rule: `column` on
   `published_utc` (`docs/specs/as-of.md`).
+- **weather** (#831): JMA's AMeDAS hourly observations of the stations of
+  `countries/japan/jma/stations.yaml`, `jurisdiction` (`jra`), `station_id` (leading zeros kept),
+  `obs_utc` (the observation time), `temp_c, precip_mm, wind_ms, wind_dir_deg, sunshine_h` (null when
+  missing, never NaN), `available_utc` (= `obs_utc` + `publication_lag_min` of `config/jma.yaml`),
+  `ingested_utc` (the page's download time). Built at `processed/jra/weather.parquet` by
+  `horsetrack japan weather build` (`countries/japan/jma/weather.py`, #925, spec
+  `docs/specs/weather.md`); the store build does not write it. As-of rule: `column` on
+  `available_utc`, no fallback (`docs/specs/as-of.md`); `jma.weather.read_weather_asof` reads one
+  venue's station at t.
 
 Withdrawals and placing codes differ by site: each source adapter maps its own codes before rows
 reach the store, and documents the mapping.
