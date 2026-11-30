@@ -61,11 +61,57 @@ needs, and pivots them onto the spine by (race_id, horse_id).
   the jockey's and trainer's `this_year` and `career`; placing is first, second, third, fourth,
   fifth or unplaced. A count that is not a number stays null.
 - `ck_jockey_id`, `ck_trainer_id` (string) are the rows' subject_id; `ck_<subject>_source`
-  (string) is `ck`.
+  (string) is `ck` (on `ck_horse` before 2007-10-06, `subtracted` or `own_runs`, below).
 - `ck_<subject>_avail_utc` is 00:00 Asia/Tokyo of race_date, and `has_ck_<subject>` is 1 where
-  the table holds the runner's rows for that subject on a race from 2007-10-06. Where it is 0 (no
-  rows, or a race before 2007-10-06) every other column but the keys is null. #918 and #919 fill
-  the earlier races by subtraction.
+  the table holds the runner's rows for that subject on a race from 2007-10-06, or (`ck_horse`)
+  where the backfill below gives the runner totals. Where it is 0 every other column but the keys
+  is null. #919 fills the jockey and trainer before 2007-10-06.
+
+### The CK horse backfill, 2003-10-04 to 2007-10-05 (#918)
+
+`frame/ck_backfill.py` fills `ck_horse` on the runners of race dates d from FRAME_START to
+2007-10-05 (the owner, 2026-11-30: no forward reconstruction from the 1950s; before 2007-10-06
+only today's current-value masters exist). The block reads, beyond the year it builds, each
+window horse's career_counts rows on or after 2007-10-06 (a year at a time, only the horses not
+yet anchored), the built `runs` of every year (`load_runs`, column-scoped, by horse) and the
+race_extras トラックコード of their JRA races. A missing race_extras file gives null track codes.
+The block refuses to build (a ValueError naming the years, no file of the block written) unless
+`runs` is built, its build record `_build/runs-<YYYY>.json` and its file, for every year from the
+earliest race date of a window runner with an anchor through the latest anchor year of those
+runners' horses: a year not built would leave its results on and after d inside a subtracted
+total. Without an anchored window runner nothing is required, and the own-runs counts read the
+runs years that are built: a `runs` year with no row writes no record, so a missing earlier year
+cannot be told from an empty one; it can only leave an own-runs count short, never put a later
+result in it.
+
+- With an anchor, the horse's first CK snapshot on or after 2007-10-06 at date A, each count is
+  CK(A) minus the horse's results with race_date in [d, A); source `subtracted`. CK rows before
+  2007-10-06 are never an anchor.
+- Without one, the count of the horse's own results with race_date < d (jravan `runners` and
+  `form_runners`, the `runs` block); source `own_runs`.
+- With neither an anchor nor a run, has 0 and every count null.
+- Neither total holds a result on or after d: CK is as of the card (00:00 JST), and the
+  subtraction takes off every result from d on.
+- `classify_conditions` maps each run to its CK conditions: 総合 counts every run (JRA, NAR,
+  overseas); every other condition JRA runs only; a jump run counts in 障害, 障<going> and
+  <venue>障; a flat run in <surface><direction> (トラックコード 10 and 29 straight, 11-16, 23, 25
+  left, 17-22, 24, 26 right), <surface><going> (going codes 1-4), the distance band and
+  <venue><surface>. A jump run's going is its race's ダート馬場状態コード where set, else the turf
+  code (the races' `going`): the overlap check showed CK's 障<going> follows it. A run it cannot
+  classify still counts; the conditions it might be in are null,
+  and so is every total that needs one. Finish 1-5 are first to fifth, 6 on unplaced, a run with
+  no place that started (競走中止, 失格) unplaced; a scratched run or one of an abandoned race counts
+  nowhere.
+- The build record counts `window_runners`, `window_subtracted`, `window_own_runs`,
+  `window_without_source`, `negative_cells` (a subtracted count below zero, kept as computed),
+  `jump_runs_on_turf_going` and
+  the runs without a track code.
+- The overlap check, `horsetrack japan frame ck-backfill-check [--first-year] [--last-year]
+  [--buckets]` (`run_overlap_check`, a bucket of horses at a time): for every CK horse snapshot of
+  the years named, `subtracted` compares it with the horse's next snapshot minus its results in
+  between, and `own_runs` with the forward count of its runs before it; a cell with a null on
+  either side is not compared. The mismatches per check, condition and year go to the private
+  `reports/frame-ck-backfill.md` (write_report, D21), written when there are none too.
 - The slugs come from `frame/ck_conditions.yaml` (`career.CONDITIONS_PATH`), one mapping per
   subject from the CK condition (the layout item's name without 着回数, such as 芝直) to an ASCII
   slug (`turf_straight`). Its keys are exactly the layout's conditions of each subject, and it is
@@ -324,12 +370,13 @@ known, as a UTC Series on the frame's index. It reckons the time as the as-of vi
 
 `build.build_year(year, blocks=None)` builds one year.
 
-1. It builds the spine and writes it when a block built from the spine (`Block.from_spine`, true
+1. It builds each named `long` block with `from_spine` false (`runs`, #907) whose
+   `first_year <= year` from its own sources, with or without the spine (`build(year, None)`),
+   before any block built from the spine, so `ck_horse` (#918) sees the year's runs built.
+2. It builds the spine and writes it when a block built from the spine (`Block.from_spine`, true
    by default: every `runners` and `pairs` block, and a `long` block such as `captures`) or the
-   spine itself is named and `year` is on or after the spine's first year, 2003.
-2. It builds each named block built from the spine whose `first_year <= year` from a copy of the
-   spine, and each named `long` block with `from_spine` false (`runs`, #907) whose
-   `first_year <= year` from its own sources, with or without the spine (`build(year, None)`).
+   spine itself is named and `year` is on or after the spine's first year, 2003, then each named
+   block built from the spine whose `first_year <= year` from a copy of the spine.
 3. It checks that a block returned exactly its declared columns in order, and that a runners block
    holds the spine's keys in the spine's order. Otherwise it raises a ValueError naming the block
    and writes no file of that block.
@@ -345,7 +392,9 @@ reports 0 rows.
 `<year> <block>: <rows> rows` per year and block. With no `--year` it builds every year from the
 named blocks' first `first_year` to the last race year of the jravan races, taken from the races
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
-every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
+every block. The named blocks built from their own sources (`runs`) are built for every year
+first, then the others year by year, since `ck_horse` reads later years' runs (#918). The build
+reads one year at a time with column-scoped reads (the 16 GB Mac).
 
 ## The data dictionary and the check
 

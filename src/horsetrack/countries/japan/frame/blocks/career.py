@@ -10,12 +10,15 @@ Each block reads its subject's rows of the year on or after CK_START (`spec.read
   the jockey's and trainer's `this_year` and `career`), condition and placing (first to fifth,
   unplaced); null where the count is not a number or the runner has no row.
 - `ck_jockey_id` / `ck_trainer_id` (string): the rows' subject_id.
-- `ck_<subject>_source` (string): 'ck' where the runner has rows.
+- `ck_<subject>_source` (string): 'ck' where the runner has rows; on `ck_horse` from FRAME_START
+  to the day before CK_START, 'subtracted' or 'own_runs' (#918, `frame/ck_backfill.py`).
 - `ck_<subject>_avail_utc` (timestamp[us, UTC]): the career_counts rule, 00:00 Asia/Tokyo of
   race_date (`rules.avail_utc`); null where the runner has no row.
 - `has_ck_<subject>` (int8): 1 where the table holds the runner's rows of that subject on a race on
-  or after CK_START, else 0 with every other column but the keys null. Races before CK_START have 0;
-  #918 and #919 fill them.
+  or after CK_START, else 0 with every other column but the keys null. Before CK_START, `ck_horse`
+  takes #918's totals (`ck_backfill.block_totals`: the horse's first snapshot on or after CK_START
+  minus its results from the race date on, else the count of its own runs before it), with has 1
+  where the runner has either; #919 fills the jockey and trainer.
 
 The slug of each condition comes from CONDITIONS_PATH (`frame/ck_conditions.yaml`, per subject),
 read on every `columns()` and `build` call. A block declares one count column per period x mapped
@@ -96,8 +99,13 @@ def _columns(subject: str) -> Callable[[], list[Column]]:
             out.append(
                 Column(f"{block}_id", "feature", "string", f"jravan/{TABLE}.subject_id", _RULE)
             )
+        tags = (
+            "'ck'; before 2007-10-06 'subtracted' or 'own_runs' (#918)"
+            if subject == HORSE
+            else "'ck'"
+        )
         out += [
-            Column(f"{block}_source", "feature", "string", f"jravan/{TABLE} ('ck')", _RULE),
+            Column(f"{block}_source", "feature", "string", f"jravan/{TABLE} ({tags})", _RULE),
             Column(
                 f"{block}_avail_utc",
                 "avail",
@@ -174,6 +182,10 @@ def _build(subject: str) -> Callable[[int, pd.DataFrame], pd.DataFrame]:
             grid[cell], missing[cell] = filled[row], ~valid[row]
             grids[place] = (grid, missing)
 
+        source = np.where(has, SOURCE_TAG, None).astype(object)
+        if subject == HORSE:
+            _backfill(spine, cells, grids, has, source)
+
         out: dict[str, object] = {k: spine[k].array for k in KEYS}
         for j, (period_name, _, slug) in enumerate(cells):
             part = slice(j * n, (j + 1) * n)
@@ -184,13 +196,41 @@ def _build(subject: str) -> Callable[[int, pd.DataFrame], pd.DataFrame]:
                 )
         if subject != HORSE:
             out[f"{block}_id"] = pd.array(_subject_ids(long, row, pos, n, block), dtype="string")
-        out[f"{block}_source"] = pd.array(np.where(has, SOURCE_TAG, None), dtype="string")
+        out[f"{block}_source"] = pd.array(source, dtype="string")
         avail = avail_utc(TABLE, spine).astype(_UTC)
         out[f"{block}_avail_utc"] = avail.where(has).array
         out[f"has_{block}"] = has.astype(np.int8)
         return pd.DataFrame(out)
 
     return build
+
+
+def _backfill(
+    spine: pd.DataFrame,
+    cells: list[tuple[str, str, str]],
+    grids: dict[str, tuple[np.ndarray, np.ndarray]],
+    has: np.ndarray,
+    source: np.ndarray,
+) -> None:
+    """Put #918's totals (`ck_backfill.block_totals`) on the runners from FRAME_START to the day
+    before CK_START, in place: their counts, has 1 and the source where they have one."""
+    from horsetrack.countries.japan.frame import ck_backfill  # it imports this module
+
+    filled = ck_backfill.block_totals(spine)
+    if filled is None:
+        return
+    at, totals = filled
+    n = len(spine)
+    for j, (period, _, slug) in enumerate(cells):
+        for place in PLACES:
+            values = totals[f"ck_{HORSE}_{period}_{slug}_{place}"].array
+            grid, missing = grids[place]
+            grid[j * n + at] = values.to_numpy(dtype=np.int64, na_value=0)
+            missing[j * n + at] = np.asarray(values.isna(), dtype=bool)
+    named = totals[ck_backfill.SOURCE_COLUMN]
+    got = named.notna().to_numpy(dtype=bool)
+    has[at[got]] = True
+    source[at[got]] = named.to_numpy(dtype=object)[got]
 
 
 def _subject_ids(
