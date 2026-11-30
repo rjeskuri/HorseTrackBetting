@@ -49,6 +49,7 @@ fetched_utc. Every table is synthetic and in memory; no date is a Japan holdout 
 # block is written in its final order and I001 is waived so lint passes before and after.
 from __future__ import annotations  # noqa: I001
 
+import functools
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -893,7 +894,9 @@ def _custom_dictionary() -> pd.DataFrame:
     return table
 
 
+@functools.lru_cache(maxsize=1)
 def _real() -> tuple[pd.DataFrame, dict]:
+    """The real dictionary and registry, built once per process (about 25 s); read-only."""
     return frame_dictionary.dictionary(), frame_registry()
 
 
