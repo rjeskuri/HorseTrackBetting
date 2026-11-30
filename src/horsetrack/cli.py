@@ -77,6 +77,7 @@ from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
+from horsetrack.countries.japan.research.money_flow import money_flow_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
@@ -140,6 +141,9 @@ japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
 japan.add_typer(weather_app, name="weather")
+mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
+japan.add_typer(mining, name="mining")
+mining.add_typer(money_flow_app, name="money-flow")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
