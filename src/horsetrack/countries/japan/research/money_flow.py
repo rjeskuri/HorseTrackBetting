@@ -11,7 +11,11 @@ now and P the pool total:
 - `p_yen`: P_now x s_now;
 - `p_flow_share_w`, `p_flow_stock_w` (w in 5, 15, 60): from the latest capture stamped at or before
   post - k - w min, the share of the new money that went on the horse, (P_now s_now - P_base
-  s_base) / (P_now - P_base), and that share over s_base; NaN without a base or new money;
+  s_base) / (P_now - P_base), and that share over s_base; NaN without a base or new money. On
+  the frame's capture panel (window captures from post - 60 min only, `frame.checkpoints`
+  WINDOW_MIN, plus one eve and one morning capture) the 60-minute base falls before the window
+  and resolves to the morning capture: the `_60` features are the flow from the morning board
+  to T-k, not over the last 60 minutes (the names stay: the v1 spec is frozen with them);
 - `p_overnight_flow_share`, `p_overnight_flow_stock`: the same from the latest 'eve' capture (the
   evening close) to the first 'morning' capture;
 - `p_slope_30`, `p_curvature_30`: the least-squares slope of ln O on minutes over the captures in
@@ -191,6 +195,8 @@ def _race(race: pd.DataFrame, k: int) -> dict[str, np.ndarray] | None:
             share = np.where(sums > 0, inv / sums, np.nan)
         feats = {"yen": pot[now] * share[now]}
         for w in WINDOWS:
+            # w = 60 on the frame's capture panel: no window capture before post - 60 min, so the
+            # base is the morning capture and `_60` is the morning-to-T-k flow (module docstring)
             older = np.flatnonzero(minutes >= k + w - _EPS)
             if len(older):
                 b = int(older[-1])
@@ -236,7 +242,8 @@ def _race(race: pd.DataFrame, k: int) -> dict[str, np.ndarray] | None:
 
 def flow_features(panel: pd.DataFrame, *, checkpoint: int) -> pd.DataFrame:
     """One row per (race_id, horse_no) not scratched on its race's board at T-`checkpoint` (see
-    the module docstring): KEYS and FEATURE_COLUMNS, from the captures readable then only."""
+    the module docstring): KEYS and FEATURE_COLUMNS, from the captures readable then only. On
+    the frame's capture panel the `_60` flow features are the morning-to-T-k flow."""
     k = int(checkpoint)
     readable = panel["min_to_post"].to_numpy(dtype=float) >= k - _EPS
     rows = panel.loc[readable, list(PANEL_COLUMNS)]
@@ -605,7 +612,9 @@ def experiment_report(
         "## Hypothesis",
         "",
         "Money arriving on a horse faster than its share of the pool so far (flow against the "
-        "stock, in Win and Place, over 5, 15 and 60 minutes and overnight), the trend of its ln "
+        "stock, in Win and Place, over the last 5 and 15 minutes, from the morning board to T-k "
+        "(the `_60` features: on the capture panel their 60-minute base resolves to the morning "
+        "capture) and overnight), the trend of its ln "
         "odds, its run of shortenings, favourite changes and its largest move carry information "
         "on the winner beyond the final price. Null: no feature survives BH at q "
         f"{spec.fdr_q} on discovery (to {spec.discovery_end}) more often than the within-race "
@@ -620,7 +629,9 @@ def experiment_report(
         "",
     ]
     lines += [
-        f"- survivor {s.feature} at T-{s.checkpoint}, sign {'+' if s.sign > 0 else '-'}"
+        f"- survivor {s.feature}"
+        + (" (the morning-to-T-k flow)" if s.feature.endswith("_60") else "")
+        + f" at T-{s.checkpoint}, sign {'+' if s.sign > 0 else '-'}"
         for s in discovery.survivors
     ] or ["- no survivor"]
     lines += [
@@ -664,5 +675,11 @@ def experiment_report(
         f"- {spec.family_id}-{mining.CONFIRMATION}/{mining._variant(r)} ({r.run}, {r.status})"
         for r in table.itertuples(index=False)
     ]
-    lines += ["", "## Follow-ups filed", "", "- None filed by this run."]
+    lines += [
+        "",
+        "## Follow-ups filed",
+        "",
+        "- A true 60-minute window needs the capture window widened past post - 71 (a v2 "
+        "family); in v1 the `_60` features are the morning-to-T-k flow.",
+    ]
     return "\n".join(lines) + "\n"
