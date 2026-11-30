@@ -245,6 +245,8 @@ def _source_warnings(
     for relative in sorted(inputs):
         if relative.startswith(frame_prefix):
             continue  # the spine file a block was aligned to: checked as a frame file
+        if not relative.endswith(".parquet"):
+            continue  # not a table, such as the board lag file (captures, board_<cp>, pairs)
         if relative not in footers:
             source = paths.data_dir() / relative
             footers[relative] = _mixed_groups(source) if source.is_file() else []
