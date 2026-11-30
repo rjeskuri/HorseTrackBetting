@@ -86,6 +86,28 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
   A family not delivered still has its columns, all null (an empty table when it is BAC or KAB).
   Both are written by `jrdb build` one row group per race day (D14, as the runner tables), and
   the same deliveries rebuilt give the same bytes.
+- OZ, OW and OU (#924), the odds families #923 backfilled, read from `raw/jrdb/<FAM>/` like the
+  others. Each record is race-keyed (its first five fields are the race key's parts). Their slots
+  are named by the spec, and the build derives them from the names, never from a count: a
+  per-horse slot is a field `<stem>_<NN>` (NN the horse number, the stem not ending in a number),
+  a pair slot `<stem>_<NN>_<MM>`; any other parsed field (the head count) is a plain field.
+  - OZ joins `jrdb_pre_race` (`tables.TABLES["jrdb_pre_race"]` holds "OZ"): each record is
+    exploded to one row per horse number i, slot i of each per-horse stem, for i up to the
+    record's head count (the `runners` field); a slot past the head count is no row, even when it
+    prints a value. Its rows merge on (race_key, horse_no) like the other families (OZ prints no
+    jrdb_horse_id, so a runner only OZ prints is matched by number; a slot with no store runner
+    is dropped). Columns: OZ's plain fields and its per-horse stems as `oz_<name>` (here
+    `oz_runners`, `oz_win_odds`, `oz_place_odds`); a blank slot is null; a runner OZ has no row
+    for has them null, and they are there, all null, when OZ is not delivered. OZ's pair slots
+    are not jrdb_pre_race columns; `jrdb_post_race` has no oz column.
+  - The pair slots become three race-level tables under `paths.processed_dir("jra")`, declared in
+    `schemas.TABLES`: `jrdb_quinella_odds` (OZ's pair slots), `jrdb_wide_odds` (OW's),
+    `jrdb_exacta_odds` (OU's). One row per race the store holds (`join.match_races` on race_key,
+    the same stores and holdout rule as jrdb_races). Columns exactly `jurisdiction` ("jra"),
+    `race_id`, `race_date` (the store's), `race_key`, then the family's pair slots as
+    `<fam>_<stem>_<NN>_<MM>` (as printed; a blank slot is null). Sorted by race_id, one row group
+    per race day, the same deliveries rebuilt giving the same bytes. A family not delivered gives
+    an empty table with its columns.
 
 The families' fields, offsets and lengths below are invented (only the family names and the
 race-key part names come from the ported code); every race, horse and id is invented. Expected rows
@@ -365,6 +387,7 @@ def write_specs(data: Path) -> None:
             f"{n},{s},{ln},{k},2020-01-01,synthetic {n}" for n, s, ln, k in full_layout(family)
         ]
         (specs / f"{family.lower()}.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    write_odds_specs(data)  # #924: OZ, OW and OU (defined with their tests below)
 
 
 def write_store_table(
@@ -596,6 +619,7 @@ def table_columns(table: str) -> set[str]:
         out |= {f"{family.lower()}_{c}" for c in DATA_COLUMNS[family]}
     if table == PRE:
         out.add(FETCHED)
+        out |= set(OZ_PRE_COLUMNS)  # #924: OZ's plain fields and per-horse stems
     return out
 
 
@@ -2046,3 +2070,371 @@ def test_a_split_meeting_keeps_a_kab_row_per_race_day(tmp_path: Path, monkeypatc
         if k == split.key
     )
     assert days == [DAY1, DAY_B], days
+
+
+# ------------------------------------------------------------------------------------------------
+# Ticket #924: OZ joins jrdb_pre_race; OZ's, OW's and OU's pair slots become race-level tables
+# ------------------------------------------------------------------------------------------------
+# Invented layouts with fewer slots than JRDB's (the build derives the slots from the field names,
+# so two slot counts are run), invented odds. Expected rows are worked out from the contract in
+# the module docstring over the records the tests write.
+
+ODDS_FAMILIES = ("OZ", "OW", "OU")
+QUINELLA_T, WIDE_T, EXACTA_T = "jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds"
+ODDS_TABLES = {QUINELLA_T: ("OZ", "quinella_odds"), WIDE_T: ("OW", "wide_odds")}
+ODDS_TABLES[EXACTA_T] = ("OU", "exacta_odds")
+OZ_PRE_COLUMNS = ("oz_runners", "oz_win_odds", "oz_place_odds")
+SLOTS = 6  # the default synthetic slot count
+WIDTH = {"win_odds": 5, "place_odds": 5, "quinella_odds": 5, "wide_odds": 5, "exacta_odds": 6}
+BASE = {"win_odds": 1.5, "place_odds": 1.1, "quinella_odds": 4.0, "wide_odds": 2.0}
+BASE["exacta_odds"] = 8.0
+# printed head counts other than the store's runners: R2's is one short (its slot 5 still prints
+# a value, which is past the head count), R11's one more (slot 5 has no store runner)
+HEAD = {R2: 4, R11: 5}
+PAST_HEAD = 99.9  # what R2's per-horse slot 5 prints
+
+
+def head_count(race: Race) -> int:
+    return HEAD.get(race, len(race.horses))
+
+
+def slot_pairs(stem: str, slots: int) -> list[tuple[int, int]]:
+    """A pair stem's slots: unordered pairs i < j, or, for the exacta, every ordered pair."""
+    every = [(i, j) for i in range(1, slots + 1) for j in range(1, slots + 1) if i != j]
+    return every if stem == "exacta_odds" else [(i, j) for i, j in every if i < j]
+
+
+def odds_fields(family: str, slots: int) -> list[tuple[str, int, str]]:
+    out = [("runners", 2, "num")]
+    if family == "OZ":
+        for stem in ("win_odds", "place_odds"):
+            out += [(f"{stem}_{i:02d}", WIDTH[stem], "num") for i in range(1, slots + 1)]
+    stem = {"OZ": "quinella_odds", "OW": "wide_odds", "OU": "exacta_odds"}[family]
+    out += [(f"{stem}_{i:02d}_{j:02d}", WIDTH[stem], "num") for i, j in slot_pairs(stem, slots)]
+    out += {"OZ": [], "OW": [("reserve", 3, "skip")], "OU": [("reserve", 2, "skip")]}[family]
+    return out
+
+
+def odds_layout(family: str, slots: int) -> list[tuple[str, int, int, str]]:
+    out, pos = [], 1
+    for name, length, kind in [*_KEY, *odds_fields(family, slots), ("eol", 2, "skip")]:
+        out.append((name, pos, length, kind))
+        pos += length
+    return out
+
+
+def write_odds_specs(data: Path, slots: int = SLOTS) -> None:
+    specs = data / "jrdb" / "specs"
+    specs.mkdir(parents=True, exist_ok=True)
+    for family in ODDS_FAMILIES:
+        rows = ["# synthetic: an invented layout for tests, not a JRDB spec"]
+        rows.append("name,start,length,kind,added,label")
+        rows += [
+            f"{n},{s},{ln},{k},2020-01-01,synthetic {n}"
+            for n, s, ln, k in odds_layout(family, slots)
+        ]
+        (specs / f"{family.lower()}.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _slot(name: str) -> tuple[str, int, int | None]:
+    """(stem, i, j) of a slot field's name; j None for a per-horse slot."""
+    parts = name.split("_")
+    if parts[-2].isdigit():
+        return "_".join(parts[:-2]), int(parts[-2]), int(parts[-1])
+    return "_".join(parts[:-1]), int(parts[-1]), None
+
+
+def odds_text(name: str, race: Race) -> str:
+    """The text a field prints for ``race`` ("" is blank)."""
+    head = head_count(race)
+    if name == "runners":
+        return f"{head:2d}"
+    stem, i, j = _slot(name)
+    if max(i, j or 0) > head:  # past the head count: blank, but R2's per-horse slot 5
+        past = race is R2 and j is None and i == 5
+        return f"{PAST_HEAD:{WIDTH[stem]}.1f}" if past else ""
+    if (stem, race, i) == ("win_odds", R1, 2):  # a blank win slot, its place slot printed
+        return ""
+    v = BASE[stem] + 1.7 * i + 0.3 * (j or 0) + 0.9 * race.no + 0.4 * (race.day.year % 9)
+    return f"{v:{WIDTH[stem]}.1f}"
+
+
+def odds_value(name: str, race: Race) -> float | None:
+    text = odds_text(name, race).strip()
+    return float(text) if text else None
+
+
+def odds_record(family: str, race: Race, slots: int) -> bytes:
+    out = bytearray()
+    for name, start, length, kind in odds_layout(family, slots)[:-1]:
+        assert len(out) == start - 1
+        if name in ("venue_code", "year", "kai", "nichi", "race_no"):
+            raw = race.jrdb_key[start - 1 : start - 1 + length].encode("ascii")
+        elif kind == "skip":
+            raw = b""
+        else:
+            raw = odds_text(name, race).encode("ascii")
+        assert len(raw) <= length, (family, name, raw)
+        out += raw.ljust(length, b" ")
+    return bytes(out)
+
+
+def write_odds_files(
+    families: tuple[str, ...], races: tuple[Race, ...], slots: int = SLOTS
+) -> None:
+    """Each family's day files: one record per race of the day."""
+    root = paths.raw_dir("jrdb")
+    for family in families:
+        for day in days_of(races):
+            body = b"".join(odds_record(family, r, slots) + b"\r\n" for r in races if r.day == day)
+            name = delivery(family, day)
+            zip_of(root / family / f"{name}.zip", {f"{name}.txt": body})
+
+
+def oz_values(race: Race, h: int, slots: int) -> dict[str, Any]:
+    """The oz_ columns of runner ``h``: null when OZ has no row for it (past the head count)."""
+    if h > min(head_count(race), slots):
+        return dict.fromkeys(OZ_PRE_COLUMNS)
+    return {
+        "oz_runners": float(head_count(race)),
+        "oz_win_odds": odds_value(f"win_odds_{h:02d}", race),
+        "oz_place_odds": odds_value(f"place_odds_{h:02d}", race),
+    }
+
+
+def expected_oz_only(races: tuple[Race, ...], slots: int) -> list[dict[str, Any]]:
+    """jrdb_pre_race from OZ alone: each found race's horse numbers up to its head count that the
+    store has, matched by number."""
+    rows = []
+    for race in races:
+        if not (race.in_store or race in OLD):
+            continue
+        for h in range(1, min(head_count(race), slots, len(race.horses)) + 1):
+            row: dict[str, Any] = {
+                "jurisdiction": "jra",
+                "race_id": race.race_id,
+                "race_date": race.day,
+                "horse_no": h,
+                "horse_id": race.horses[h - 1],
+                "race_key": race.jrdb_key,
+                "jrdb_horse_id": None,
+                "matched_by": "horse_no",
+            }
+            for family in TABLE_FAMILIES[PRE]:
+                row |= {f"{family.lower()}_{c}": None for c in DATA_COLUMNS[family]}
+            rows.append(row | oz_values(race, h, slots))
+    return sorted(rows, key=lambda r: (r["race_id"], r["horse_no"]))
+
+
+def assert_pre_rows(want: list[dict[str, Any]]) -> None:
+    """jrdb_pre_race has exactly table_columns(PRE), these rows in order, these values."""
+    frame = built(PRE)
+    assert set(frame.columns) == table_columns(PRE), sorted(set(frame.columns) ^ table_columns(PRE))
+    got = [{c: _plain(v) for c, v in row.items()} for row in frame.to_dict("records")]
+    for row in got:
+        row["horse_no"] = int(row["horse_no"])
+    assert [(r["race_id"], r["horse_no"]) for r in got] == [
+        (r["race_id"], r["horse_no"]) for r in want
+    ]
+    wrong = {
+        f"{w['race_id']}#{w['horse_no']}.{c}": (g.get(c), w[c])
+        for g, w in zip(got, want, strict=True)
+        for c in w
+        if g.get(c) != w[c]
+    }
+    assert wrong == {}, wrong
+
+
+def odds_world(base: Path, monkeypatch: pytest.MonkeyPatch, slots: int = SLOTS) -> Path:
+    """The specs (odds at ``slots``), the jra store with NEW_JRA and the jravan store with OLD."""
+    data = world(base, monkeypatch)
+    write_odds_specs(data, slots)
+    write_store(NEW_JRA)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    return data
+
+
+@pytest.mark.parametrize("slots", [SLOTS, 8])
+def test_a_new_pre_race_family_joins_jrdb_pre_race(tmp_path: Path, monkeypatch, slots: int) -> None:
+    """OZ beside the other families: every jrdb_pre_race row carries its horse number's OZ slots
+    as oz_win_odds and oz_place_odds and the race's head count as oz_runners, from 1999 on
+    through the jravan store too; the rows and the other columns are as without OZ. A runner past
+    the printed head count (R2's 5, whose slot 5 prints a value) has them null, and a blank win
+    slot (R1's 2) is null beside its printed place slot. OZ's pair slots are no jrdb_pre_race
+    column, and jrdb_post_race has no oz column. Delivered alone, OZ's rows are matched by number,
+    up to each race's head count (R11's slot 5 has no store runner: no row). Not delivered, the
+    oz columns are there, all null."""
+    races = (*RACES, *OLD)
+    data = world(tmp_path, monkeypatch)
+    write_odds_specs(data, slots)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    write_day_files(ALL_FAMILIES, days=days_of(races), races=races)
+    write_odds_files(("OZ",), races, slots)
+    build_ok()
+
+    want, _ = expected(PRE, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+    by_id = {r.race_id: r for r in races}
+    want = [w | oz_values(by_id[w["race_id"]], w["horse_no"], slots) for w in want]
+    assert_pre_rows(want)
+    assert_table(POST, set(ALL_FAMILIES), races, jravan=frozenset(OLD))
+    assert not [c for c in built(POST).columns if c.startswith("oz_")]
+    assert set(tables.table_schema(PRE).names) == table_columns(PRE)
+    assert "OZ" in tables.TABLES[PRE]
+
+    pre = built(PRE).set_index(["race_id", "horse_no"])
+    # by hand: R1 (2026, race 1) no. 1: win 1.5 + 1.7 + 0.9 + 0.4 = 4.5, place 1.1 + 1.7 + 0.9 +
+    # 0.4 = 4.1, six runners
+    assert [_plain(v) for v in pre.loc[(R1.race_id, 1), list(OZ_PRE_COLUMNS)]] == [6.0, 4.5, 4.1]
+    assert _plain(pre.loc[(R1.race_id, 2), "oz_win_odds"]) is None
+    assert _plain(pre.loc[(R1.race_id, 2), "oz_place_odds"]) is not None
+    assert pre.loc[(R2.race_id, 5), list(OZ_PRE_COLUMNS)].isna().all()  # past R2's head count
+    assert _plain(pre.loc[(R2.race_id, 5), "kyi_idm"]) is not None  # the row is KYI's
+    assert _plain(pre.loc[(R2.race_id, 4), "oz_runners"]) == 4.0
+    assert PAST_HEAD not in set(pre["oz_win_odds"].dropna())
+    years = {
+        _plain(d).year for d, v in zip(pre["race_date"], pre["oz_win_odds"], strict=True) if v == v
+    }
+    assert {1999, 2005, 2009, 2026} <= years, years
+    assert pa.types.is_floating(tables.table_schema(PRE).field("oz_win_odds").type)
+
+    data = world(tmp_path / "oz-only", monkeypatch)
+    write_odds_specs(data, slots)
+    write_jravan_store([(r, r.horses) for r in OLD])
+    write_odds_files(("OZ",), races, slots)
+    build_ok()
+    alone = expected_oz_only(races, slots)
+    assert (R2.race_id, 5) not in {(w["race_id"], w["horse_no"]) for w in alone}  # guards
+    assert_pre_rows(alone)
+
+    world(tmp_path / "no-oz", monkeypatch)
+    write_day_files(("KYI", "SED"))
+    build_ok()
+    frame = built(PRE)
+    assert len(frame) and frame[list(OZ_PRE_COLUMNS)].isna().all().all()
+
+
+def odds_columns(table: str, slots: int) -> set[str]:
+    family, stem = ODDS_TABLES[table]
+    pairs = {f"{family.lower()}_{stem}_{i:02d}_{j:02d}" for i, j in slot_pairs(stem, slots)}
+    return RACE_KEYS | pairs
+
+
+def expected_odds(
+    table: str,
+    slots: int = SLOTS,
+    races: tuple[Race, ...] = BAC_RACES,
+    held: frozenset[date] = frozenset(),
+) -> list[dict[str, Any]]:
+    family, stem = ODDS_TABLES[table]
+    rows = []
+    for race in races:
+        if not found(race, held):
+            continue
+        row = {"jurisdiction": "jra", "race_id": race.race_id, "race_date": race.day}
+        row["race_key"] = race.jrdb_key
+        for i, j in slot_pairs(stem, slots):
+            name = f"{stem}_{i:02d}_{j:02d}"
+            row[f"{family.lower()}_{name}"] = odds_value(name, race)
+        rows.append(row)
+    return sorted(rows, key=lambda r: r["race_id"])
+
+
+def assert_odds_rows(table: str, want: list[dict[str, Any]], slots: int = SLOTS) -> None:
+    """The written table has exactly its keys and pair columns, these rows in order with these
+    values, and the store reader reads it."""
+    frame = built(table)
+    assert set(frame.columns) == odds_columns(table, slots), sorted(frame.columns)
+    got = [{c: _plain(v) for c, v in row.items()} for row in frame.to_dict("records")]
+    assert [g["race_id"] for g in got] == [w["race_id"] for w in want], table
+    wrong = {
+        f"{w['race_id']}.{c}": (g.get(c), w[c])
+        for g, w in zip(got, want, strict=True)
+        for c in w
+        if g.get(c) != w[c]
+    }
+    assert wrong == {}, (table, wrong)
+    stored = store_tables.read_table("jra", table)
+    assert len(stored) == len(want), table
+    assert [_plain(d) for d in stored["race_date"]] == [w["race_date"] for w in want], table
+
+
+@pytest.mark.parametrize("slots", [SLOTS, 8])
+def test_a_race_level_family_gets_its_own_table(tmp_path: Path, monkeypatch, slots: int) -> None:
+    """OZ's quinella slots, OW's wide slots and OU's exacta slots -> jrdb_quinella_odds,
+    jrdb_wide_odds and jrdb_exacta_odds: one row per race the store holds, found by the race key
+    (the jra store's 2026 races, the jravan store's 1999-2009 ones), each pair slot as printed
+    (an exacta's i-j and j-i apart; a pair past the head count blank, null); R3, printed but in no
+    store, has no row. The pair slots are in no runner table. With only OW delivered, the other
+    two tables are written with their columns and no row."""
+    odds_world(tmp_path, monkeypatch, slots)
+    write_odds_files(ODDS_FAMILIES, BAC_RACES, slots)
+    build_ok()
+    for table in ODDS_TABLES:
+        want = expected_odds(table, slots)
+        assert len(want) == len(BAC_RACES) - 1 and R3.race_id not in {w["race_id"] for w in want}
+        assert {w["race_date"].year for w in want} == {1999, 2005, 2009, 2026}  # guards
+        assert_odds_rows(table, want, slots)
+        schema = pq.read_schema(paths.processed_dir("jra") / f"{table}.parquet")
+        assert schema.field("race_date").type == pa.date32(), table
+        pair = sorted(odds_columns(table, slots) - RACE_KEYS)[0]
+        assert pa.types.is_floating(schema.field(pair).type), (table, pair)
+    assert table_columns(PRE) == set(built(PRE).columns)  # no pair slot among them
+
+    by_id = {t: {r["race_id"]: r for r in built(t).to_dict("records")} for t in ODDS_TABLES}
+    # by hand, R1 (2026, race 1): quinella 1-2 = 4.0 + 1.7 + 0.6 + 0.9 + 0.4 = 7.6; wide 1-2 =
+    # 2.0 + 1.7 + 0.6 + 1.3 = 5.6; exacta 1-2 = 8.0 + 1.7 + 0.6 + 1.3 = 11.6, 2-1 = 8.0 + 3.4 +
+    # 0.3 + 1.3 = 13.0
+    r1 = {t: by_id[t][R1.race_id] for t in ODDS_TABLES}
+    assert _plain(r1[QUINELLA_T]["oz_quinella_odds_01_02"]) == 7.6
+    assert _plain(r1[WIDE_T]["ow_wide_odds_01_02"]) == 5.6
+    assert _plain(r1[EXACTA_T]["ou_exacta_odds_01_02"]) == 11.6
+    assert _plain(r1[EXACTA_T]["ou_exacta_odds_02_01"]) == 13.0
+    assert _plain(by_id[QUINELLA_T][R2.race_id]["oz_quinella_odds_04_05"]) is None  # R2 has 4
+    assert _plain(by_id[WIDE_T][O09.race_id]["ow_wide_odds_01_03"]) is not None
+    assert by_id[EXACTA_T][O09.race_id]["race_key"] == "05094b09"
+
+    odds_world(tmp_path / "ow-only", monkeypatch, slots)
+    write_odds_files(("OW",), BAC_RACES, slots)
+    build_ok()
+    assert_odds_rows(WIDE_T, expected_odds(WIDE_T, slots), slots)
+    for table in (QUINELLA_T, EXACTA_T):
+        empty = built(table)
+        assert len(empty) == 0, table
+        assert set(empty.columns) == odds_columns(table, slots), table
+
+
+def test_the_odds_tables_are_written_a_row_group_per_race_day(tmp_path: Path, monkeypatch) -> None:
+    """D14: the three odds tables are written one row group per race day (six days, three races
+    on DAY1), each group's race_date statistics one day, the days ascending; the same deliveries
+    rebuilt give the same bytes and leave no tmp file. Under a holdout rule holding DAY2, no
+    table has a row of DAY2 and the others are unchanged."""
+    odds_world(tmp_path, monkeypatch)
+    write_odds_files(ODDS_FAMILIES, BAC_RACES)
+    build_ok()
+    first = {}
+    for table in ODDS_TABLES:
+        want = expected_odds(table)
+        per_day = Counter(w["race_date"] for w in want)
+        assert len(per_day) == 6 and per_day[DAY1] == 3, per_day
+        path = paths.processed_dir("jra") / f"{table}.parquet"
+        meta = pq.read_metadata(path)
+        days = dg.statistics_days(meta)
+        assert days == sorted(per_day), (table, days)
+        assert [meta.row_group(g).num_rows for g in range(meta.num_row_groups)] == [
+            per_day[d] for d in days
+        ], table
+        first[table] = path.read_bytes()
+
+    write_odds_files(ODDS_FAMILIES, BAC_RACES)  # the same deliveries again, new mtimes
+    build_ok()
+    for table in ODDS_TABLES:
+        assert (paths.processed_dir("jra") / f"{table}.parquet").read_bytes() == first[table]
+    stray = [p.name for p in paths.processed_dir("jra").iterdir() if p.name.endswith(".tmp")]
+    assert not stray, stray
+
+    held = frozenset({DAY2})
+    dg.stand_in(monkeypatch, held)
+    build_ok()
+    for table in ODDS_TABLES:
+        assert_odds_rows(table, expected_odds(table, held=held))
+        assert DAY2 not in {_plain(d) for d in built(table)["race_date"]}, table
