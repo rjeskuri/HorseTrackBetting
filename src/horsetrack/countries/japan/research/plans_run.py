@@ -19,15 +19,25 @@ member_train_end, or a member_train_end on or after the race day, before anythin
 writes the private report through `write_report` and appends one record per (variant, checkpoint),
 the placebo's included; `leaderboard_backfill` reads each as one `predicted_final@T-k` row and each
 pairing as a descriptive row. D21: the boards are JRA-VAN, so every figure stays under the data
-directory. Reading the store, the fits and the members' export into the run's inputs is separate.
+directory.
+
+`run_history` (`horsetrack japan plans-run run`) is the run of record on the local store: it
+refuses before it reads anything unless `FAMILY` is frozen, then feeds `run_study` #798's day
+files from the first nowcast fold's test start (`predicted_final_inputs.v2_day_files`, holdout
+days left out by name) through `race_inputs` (#798's reader with the Quinella and bracket rows)
+under the lag file, the per-fold nowcasts (`nowcast_folds.load_folds`), #797's per-fold ordering
+fits (`load_ordering_folds`, never the in-sample fit behind current.json) and the stack's export
+numbered from the store's runners (`load_stack`). A run that breaks after the freeze, an input
+missing included, appends one failed record per checkpoint.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -35,9 +45,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 import typer
 
-from horsetrack.core import env
+from horsetrack.core import env, paths
 from horsetrack.core.eval.folds import load_country_scheme
 from horsetrack.core.eval.holdout import _git_sha, is_holdout_day
 from horsetrack.core.eval.registry import (
@@ -52,11 +65,15 @@ from horsetrack.core.eval.registry import (
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.betting import plans
 from horsetrack.countries.japan.betting.plans import PLAN_GRID, PlanSpec
+from horsetrack.countries.japan.board.snapshot import BRACKET, QUINELLA, BoardLag, load_board_lag
 from horsetrack.countries.japan.models.stacking import PROVENANCE, InvalidProvenance
 from horsetrack.countries.japan.models.v0.nowcast import NowcastV0
-from horsetrack.countries.japan.models.v0.ordering import OrderingFit
+from horsetrack.countries.japan.models.v0.nowcast_folds import load_folds
+from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingFolds
 from horsetrack.countries.japan.research import predicted_final as pf
+from horsetrack.countries.japan.research import predicted_final_inputs as pfi
 from horsetrack.countries.japan.research import spread_scan
+from horsetrack.countries.japan.research.ensemble import read_members
 from horsetrack.countries.japan.research.member_filter import paired_gain
 
 COUNTRY, TICKET, HYPOTHESIS_ID, STUDY = "japan", 816, "P816", "plans-run"
@@ -77,6 +94,8 @@ POOL_NAMES = {
     "BRACKET_QUINELLA": "Bracket quinella",
 }
 _MEMBERS = {f"{STACK}-t{k}": k for k in CHECKPOINTS}
+READ_POOLS = (*pfi.POOLS, QUINELLA, BRACKET)  # #798's pools and the plans' pair pools
+ORDERING_MANIFESTS = "manifest-ordering_folds-*.json"  # ordering.run_folds' (#797)
 # each cover + upside plan against upside only at its k
 PAIRINGS = tuple(
     (s, PlanSpec(s.pool, None, s.k)) for s in PLAN_GRID if s.cover_n is not None and s.k is not None
@@ -135,8 +154,11 @@ def family_spec() -> dict[str, Any]:
         "selection_labels": [pf.selection_label(k) for k in CHECKPOINTS],
         "model": {
             "member": STACK,
-            "rows": f"member {STACK}-t<k> of the members' export (research/ensemble.py) at T-k, "
-            "no other member and no other checkpoint, by race_id and horse_no",
+            "rows": f"member {STACK}-t<k> of the members' export (research/ensemble.py, "
+            f"features/japan/members/{STACK}-t<k>.parquet) at T-k, no other member and no other "
+            "checkpoint, by race_id and horse_no: each row's horse_no the store runner's "
+            "(processed/jravan/runners.parquet) of the same race_id and horse_id, a row without "
+            "one left out",
             "out_of_fold": "every stack row of a race read has member_fold and a member_train_end "
             "before the race day, else the run is refused (stacking.InvalidProvenance) before "
             "anything is written",
@@ -150,9 +172,14 @@ def family_spec() -> dict[str, Any]:
         "Bracket quinella the pool's 1/odds normalised to sum 1; Place the fold's ordering fit "
         "on the projected Win q, the places for the field at the start of sales",
         "ordering": "models/v0/ordering.py OrderingFolds.for_date: the fit of the fold whose test "
-        "window holds the race day, for both chances; a race without one is not scored",
+        "window holds the race day, for both chances; a race without one is not scored. The fits "
+        "are #797's per fold (ordering.run_folds' models/japan/v0/manifest-ordering_folds-<id>"
+        ".json, the one created last; a scored fold trained to or past its test start refuses "
+        "the run), never the in-sample fit behind current.json",
         "nowcast": {
             "variant": pf.V2_NOWCAST_VARIANT,
+            "fits": f"models/japan/v0/folds/{pf.V2_NOWCAST_VARIANT}/ as nowcast_folds.load_folds "
+            "reads them",
             "per_race": "FoldNowcasts.nowcast_for: the fit of the fold whose test window holds "
             "the race day; a race without one (before 2020-Q1, a fold without a fit) is not scored",
             "cells": "Win, Quinella and bracket cells (#795)",
@@ -183,11 +210,15 @@ def family_spec() -> dict[str, Any]:
         "placebo": "every grid variant again with the stack's p permuted among the T-k runners of "
         "each race, numpy default_rng([seed, first 8 bytes of sha256(race_id) as an int, k]); "
         "kind comparator, no pairing",
-        "data": "development races from the first fold's test start, each with its boards named "
-        "T-11 and T-6 as #798 defines them (board.snapshot.history_checkpoint under the lag "
-        "file, no post-close capture) carrying Win, Quinella and bracket prices, its dividends "
-        "and brackets; is_holdout_day days are dropped before their fold is asked and "
-        "LockedHoldout is never opened",
+        "data": "development races from the first nowcast fold's test start in the day files "
+        "#798's run reads (predicted_final_inputs.v2_day_files: the JRA-VAN file, else a logged "
+        "day's), each with its boards named T-11 and T-6 as #798 defines them "
+        "(board.snapshot.history_checkpoint under the lag file, no post-close capture) carrying "
+        "Win, Quinella and bracket prices (the QUINELLA and BRACKET_QUINELLA rows by the same "
+        "rule), its dividends and brackets; is_holdout_day days are dropped by name before "
+        "their file is opened or their fold asked, and LockedHoldout is never opened",
+        "failures": "a run that breaks after the freeze, an input missing included, appends one "
+        "failed record per checkpoint (variant predicted_final@T-k, the error in its params)",
         "leaderboard": "one row per variant x checkpoint, the placebo's included: option "
         f"'{FAMILY}/<variant>', selection predicted_final@T-k, note '{PROVISIONAL}', withheld "
         "(D21); one descriptive row per pairing, '<variant>/vs-upside-only', value the gain",
@@ -530,6 +561,145 @@ def _record(
     )
 
 
+# --------------------------------------------------------------------------- the history run
+
+
+def race_inputs(day_file: Path | str, *, lag: BoardLag) -> Iterator[pf.RaceInput]:
+    """#798's races of the day file (`predicted_final_inputs.race_inputs`) with each checkpoint
+    board's Quinella and bracket prices too; a holdout day's file is never opened."""
+    return pfi.race_inputs(day_file, lag=lag, checkpoints=CHECKPOINTS, pools=READ_POOLS)
+
+
+def load_ordering_folds() -> tuple[OrderingFolds, str]:
+    """#797's per-fold ordering fits and the id of their manifest: `ordering.run_folds`'
+    `models/japan/v0/manifest-ordering_folds-<id>.json`, the one created last. A failed fold has no
+    fit (it scores no race). FileNotFoundError without a manifest; ValueError for a scored fold
+    trained to or past its test start. The in-sample fit behind current.json is never read."""
+    folder = paths.data_dir() / "models" / COUNTRY / "v0"
+    found = []
+    for path in sorted(folder.glob(ORDERING_MANIFESTS)):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        found.append((str(manifest.get("created_utc") or ""), path.name, manifest))
+    if not found:
+        raise FileNotFoundError(
+            f"no per-fold ordering fits ({ORDERING_MANIFESTS}) under {folder}: run "
+            "`horsetrack japan ordering-fit --folds` first"
+        )
+    _, name, manifest = max(found, key=lambda item: item[:2])
+    windows, fits = [], {}
+    for entry in manifest["folds"]:
+        if entry.get("status") != "scored" or not entry.get("fit"):
+            continue
+        start, end = date.fromisoformat(entry["test_start"]), date.fromisoformat(entry["test_end"])
+        if date.fromisoformat(entry["train_end"]) >= start:
+            raise ValueError(
+                f"{name}: ordering fold {entry['fold']} was trained to {entry['train_end']}, "
+                f"not before its test start {start}"
+            )
+        fits[entry["fold"]] = OrderingFit.from_json(json.dumps(entry["fit"]))
+        windows.append((start, end, entry["fold"]))
+    return OrderingFolds(tuple(sorted(windows)), fits), str(manifest.get("id") or name)
+
+
+def _runners(race_ids: Iterable[str]) -> pd.DataFrame:
+    """race_id, horse_id and horse_no of the JRA-VAN store's runners of `race_ids`; holdout
+    days' rows are dropped as they are read."""
+    path = paths.processed_dir(pfi.JRAVAN) / "runners.parquet"
+    table = pfi._development(pq.read_table(path, columns=["race_id", "horse_id", "horse_no"]))
+    ids = pa.array(sorted(set(race_ids)), pa.string())
+    frame = table.filter(pc.is_in(table["race_id"], value_set=ids)).to_pandas()
+    frame = frame.dropna(subset=["horse_id", "horse_no"])
+    return frame.assign(
+        race_id=frame["race_id"].astype(str),
+        horse_id=frame["horse_id"].astype(str),
+        horse_no=frame["horse_no"].astype("int64"),
+    )
+
+
+def load_stack() -> tuple[pd.DataFrame, int]:
+    """The stack's out-of-fold rows at T-11 and T-6 (`features/japan/members/stack_c4_v1-t<k>
+    .parquet`, `ensemble.stack`'s export: horse_id, no horse_no), each given the horse_no of the
+    store runner of the same race and horse_id (a horse_id recurs across races under other
+    numbers); and how many rows had no such runner (left out). FileNotFoundError without a
+    checkpoint's file."""
+    folder = paths.data_dir() / "features" / COUNTRY / "members"
+    files = [folder / f"{name}.parquet" for name in _MEMBERS]
+    for path in files:
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"no {path.name} under {folder}: run `horsetrack japan ensemble stack` first"
+            )
+    rows = read_members(files, list(_MEMBERS))
+    runners = _runners(rows["race_id"])
+    numbered = rows.merge(runners, on=["race_id", "horse_id"], how="inner", validate="many_to_one")
+    return numbered, len(rows) - len(numbered)
+
+
+def _failed(registry: Registry, error: str) -> None:
+    """One failed record per checkpoint of a run that broke after the freeze (#798's form)."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    for k in CHECKPOINTS:
+        label = pf.selection_label(k)
+        registry.append(
+            RunRecord(
+                hypothesis_id=HYPOTHESIS_ID,
+                family_id=FAMILY,
+                variant=label,
+                ticket=TICKET,
+                git_sha=_git_sha() or "unknown",
+                data_builds={},
+                sources=tuple(SOURCES),
+                fold_scheme=FOLD_SCHEME,
+                components={},
+                params={"checkpoint_min": k, "selection": label, "error": error},
+                metrics=(),
+                status="failed",
+                notes={"run_utc": stamp},
+            )
+        )
+
+
+def run_history(
+    *,
+    registry: Registry | None = None,
+    out_dir: Path | str | None = None,
+    seed: int = DEFAULT_SEED,
+    n_boot: int = DEFAULT_N_BOOT,
+) -> tuple[StudyResult, dict[str, Any]]:
+    """The run of record over the local store (module docstring); returns the result and the
+    inputs' counts (day files, holdout days left out, the ordering manifest, unnumbered rows)."""
+    registry = default_registry(COUNTRY) if registry is None else registry
+    _check_frozen(registry)
+    try:
+        lag = load_board_lag()
+        nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
+        orderings, manifest_id = load_ordering_folds()
+        oof_p, unnumbered = load_stack()
+        files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
+        result = run_study(
+            races=(race for path in files for race in race_inputs(path, lag=lag)),
+            oof_p=oof_p,
+            nowcast_for=nowcasts.nowcast_for,
+            ordering_for=orderings.for_date,
+            registry=registry,
+            out_dir=paths.reports_dir() if out_dir is None else out_dir,
+            seed=seed,
+            n_boot=n_boot,
+        )
+    except (FamilyNotFrozen, LicensedOutputInRepo):
+        raise
+    except Exception as exc:
+        _failed(registry, f"{type(exc).__name__}: {exc}")
+        raise
+    inputs = {
+        "day files": len(files),
+        "holdout days left out": held,
+        "ordering folds manifest": manifest_id,
+        "stack rows without a store runner, left out": unnumbered,
+    }
+    return result, inputs
+
+
 # --------------------------------------------------------------------------- the report
 
 
@@ -615,3 +785,18 @@ def freeze_command() -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
     typer.echo(f"frozen {FAMILY} {registry.freeze_family(FAMILY, family_spec())}")
+
+
+@plans_run_app.command("run")
+def run_command() -> None:
+    """Score every plan at T-11 and T-6 on the local store per walk-forward fold, recording one
+    run per variant x checkpoint in the japan registry and writing the private report; `freeze`
+    first. The seed and replicates are the spec's run of record."""
+    try:
+        result, inputs = run_history()
+    except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:
+        typer.echo(f"stopped: {exc}", err=True)
+        raise typer.Exit(1) from None
+    for name, value in sorted({**inputs, **result.counts}.items()):
+        typer.echo(f"{name}: {value}")
+    typer.echo(f"records={len(result.run_ids)} report={result.report_path}")
