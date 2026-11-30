@@ -50,6 +50,23 @@ owner accepted the proposed defaults, each conservative relative to JRA's public
 15. exclusions (#405, the owner's answer of 2026-11-28): the JRA-VAN-only JG table (every entry,
     with `entry_kind` and `exclusion_kind`), offset on race_date, 0 (00:00 JST of the race date),
     the card's rule; no label columns.
+16. The tables of the frame's new blocks (#916, the owner's answers on epic #892 of 2026-11-30:
+    "accepted as proposed, except JRDB KAB at race_date 00:00 JST like the other JRDB files (not
+    pending)"), the jravan ones read from processed/jravan/ like #376's:
+    - race_extras (#911): offset on race_date, 0 (00:00 JST, the card items); the weather and the
+      two going codes (ra_weather_code, ra_turf_going_code, ra_dirt_going_code, weather) are
+      gated columns, null until the race's post_utc - 60 min (`via` races on race_id, as the
+      runners' weights); the result items (the `result` kind of race_extras.yaml) are label
+      columns.
+    - runner_extras (#912): offset on race_date, 0; the result items are label columns.
+    - horse_extras (#913): static. owners and breeders (#913): current_value with `in_view`, as
+      #376's jockey and trainer masters.
+    - sales (#914): column on available_utc.
+    - special_registrations and schedule (#915): column on created_utc (rule C, as #406's
+      mining_predictions). course_notes (#915): offset on renovated_on (a date; 00:00 JST of the
+      renovation date, tz Asia/Tokyo), whatever its created_utc.
+    - jrdb_races and jrdb_meetings (#910, JRDB's BAC and KAB): offset on race_date, 0, like the
+      other JRDB files.
 
 The expected rules below are written from that answer, never read back from the config. The
 leakage tests run the shipped rules over small synthetic tables built from the store's column
@@ -86,7 +103,12 @@ from horsetrack.countries.japan.jravan import (
     exclusions,
     masters,
     mining,
+    notices,
     odds,
+    people,
+    race_extras,
+    runner_extras,
+    sales,
     votes,
 )
 from horsetrack.countries.japan.logger.compact import SCHEMA as ODDS_SCHEMA
@@ -140,11 +162,54 @@ JRAVAN_SCHEMAS = {
     # #407: the JV-Data CK placing counts, as of the race's card
     "career_counts": career_counts.CAREER_COUNTS_SCHEMA,
     "exclusions": exclusions.EXCLUSIONS_SCHEMA,
+    # #916: the tables of the frame's new blocks
+    "race_extras": race_extras.schema(),
+    "runner_extras": runner_extras.schema(),
+    "horse_extras": people.schema("horse_extras"),
+    "owners": people.schema("owners"),
+    "breeders": people.schema("breeders"),
+    "sales": sales.SALES_SCHEMA,
+    "special_registrations": notices.SPECIAL_REGISTRATIONS_SCHEMA,
+    "schedule": notices.SCHEDULE_SCHEMA,
+    "course_notes": notices.COURSE_NOTES_SCHEMA,
 }
+# race_extras' weather and going codes: in the view, null until the race's post_utc - 60 min (the
+# owner's answer on #892; the same gate as the runners' weights). The other RA items of the card
+# are in the view from 00:00 JST; the result items (the mapping's `result` kind, the frame's
+# y_race_extra block) are label columns, listed here by hand and checked against the mapping.
+RACE_EXTRAS_GOING = ("ra_weather_code", "ra_turf_going_code", "ra_dirt_going_code", "weather")
+RACE_EXTRAS_RESULTS = frozenset(
+    {
+        "ra_finishers", "ra_jump_mile_time_raw", "ra_first_3f_tenths", "ra_first_4f_tenths",
+        "ra_last_3f_tenths", "ra_last_4f_tenths", "ra_corner_no", "ra_corner_lap",
+        "ra_corner_order", "ra_record_flag_code",
+    }
+)  # fmt: skip
+# runner_extras' result items (the SE items known after the race, the frame's y_runner_extra
+# block): label columns. The mapping is the source of the full list; these are the ones by hand.
+RUNNER_EXTRAS_RESULTS_SAMPLE = frozenset(
+    {
+        "abnormal_code", "arrival_pos", "dead_heat_count", "corner_1_pos", "prize_yen",
+        "last_3f_s", "time_diff_s", "mining_rank", "running_style_code",
+    }
+)  # fmt: skip
+RUNNER_EXTRAS_RESULTS = frozenset(runner_extras.columns("result"))
+# the tables #916 gives a rule (the frame's new blocks); #910's two are store tables
+NEW_TABLES = (
+    "race_extras", "runner_extras", "horse_extras", "owners", "breeders", "sales",
+    "special_registrations", "schedule", "course_notes", "jrdb_races", "jrdb_meetings",
+)  # fmt: skip
+# the tables whose view lists the owner's rule as in_view (current_value with a view)
+IN_VIEW_TABLES = frozenset({"jockeys", "trainers", "owners", "breeders"})
 
 
-def _offset(minutes: int, labels=frozenset(), prefixes: tuple[str, ...] = ()) -> dict:
-    return {"kind": "offset", "anchor": "race_date", "offset_min": minutes, "tz": JST,
+def _offset(
+    minutes: int,
+    labels=frozenset(),
+    prefixes: tuple[str, ...] = (),
+    anchor: str = "race_date",
+) -> dict:
+    return {"kind": "offset", "anchor": anchor, "offset_min": minutes, "tz": JST,
             "labels": labels, "prefixes": prefixes}  # fmt: skip
 
 
@@ -192,11 +257,30 @@ OWNER: dict[str, dict] = {
     # The JG exclusions (#405): known from 00:00 JST of the race date, the card's rule (the
     # owner's answer on #405, 2026-11-28).
     "exclusions": _offset(0),
+    # #916, the owner's answers on epic #892 (2026-11-30). The card items of race_extras are in
+    # the view from 00:00 JST, its weather and going codes from post_utc - 60 min of their race,
+    # its result items never.
+    "race_extras": {
+        **_offset(0, RACE_EXTRAS_RESULTS),
+        "gates": [(RACE_EXTRAS_GOING, "post_utc", -60, "races", ("race_id",))],
+    },
+    "runner_extras": _offset(0, RUNNER_EXTRAS_RESULTS),
+    # UM static items, HY's name meanings: static. The BN owners and BR breeders: current values
+    # as exported, in every view (#376's masters rule).
+    "horse_extras": {"kind": "static"},
+    "owners": {"kind": "current_value", "in_view": True},
+    "breeders": {"kind": "current_value", "in_view": True},
+    # the HOSN sales: each from its available_utc
+    "sales": {"kind": "column", "column": "available_utc"},
+    # TK and YS: rule C, as #406's mining predictions (known once created_utc <= t)
+    "special_registrations": {"kind": "column", "column": "created_utc"},
+    "schedule": {"kind": "column", "column": "created_utc"},
+    # CS: from its renovation date, 00:00 JST of renovated_on (a date, not a created_utc)
+    "course_notes": _offset(0, anchor="renovated_on"),
+    # JRDB's BAC and KAB: the other JRDB files' rule, KAB included (not pending)
+    "jrdb_races": _offset(0),
+    "jrdb_meetings": _offset(0),
 }
-# Store tables declared without an availability rule yet: #910's JRDB BAC (jrdb_races) and KAB
-# (jrdb_meetings). Their frame blocks are pending until the rules ticket ("Add the owner's
-# availability rules for the frame's new tables") ships their rules and moves them into OWNER.
-PENDING = frozenset({"jrdb_races", "jrdb_meetings"})
 VIEW_TABLES = [t for t, o in OWNER.items() if o["kind"] == "offset"]
 LABEL_ONLY = [t for t, o in OWNER.items() if o["kind"] == "label_only"]
 
@@ -221,23 +305,48 @@ def rules():
 def test_the_shipped_config_has_one_rule_per_table_and_nothing_else(rules):
     # 12, + track_condition (#90), + win_sales (#278), + jrdb_races and jrdb_meetings (#910)
     assert len(schemas.TABLES) == 16
-    # 7 (#376), + mining_predictions (#406), + career_counts (#407), + exclusions (#405)
-    assert len(JRAVAN_SCHEMAS) == 10
+    # 7 (#376), + mining_predictions (#406), + career_counts (#407), + exclusions (#405), + the
+    # nine jravan tables of the frame's new blocks (#916): race_extras, runner_extras,
+    # horse_extras, owners, breeders, sales, special_registrations, schedule, course_notes
+    assert len(JRAVAN_SCHEMAS) == 19
     assert not set(JRAVAN_SCHEMAS) & set(schemas.TABLES)  # #376 leaves them out of the store
-    assert PENDING <= set(schemas.TABLES)
-    assert not PENDING & set(OWNER)
-    assert set(OWNER) == (set(schemas.TABLES) - PENDING) | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
+    assert set(OWNER) == set(schemas.TABLES) | {"odds_timeseries"} | set(JRAVAN_SCHEMAS)
+    assert set(NEW_TABLES) <= set(OWNER) and len(NEW_TABLES) == 11
+    # no table is left without a rule: every store table, the odds log and the jravan tables
     assert set(rules) == set(OWNER)
-    # #910 ships no rule for its two tables; the rules ticket must change this test on purpose
-    assert not PENDING & set(rules)
     for table, rule in rules.items():
         assert rule.table == table
 
 
 @pytest.mark.parametrize("table", list(OWNER))
-def test_only_the_jockey_and_trainer_masters_are_current_values_in_the_views(rules, table):
-    # #376: jockeys and trainers in_view; horses (#80) and every other table without it
+def test_only_the_masters_and_the_people_tables_are_current_values_in_the_views(rules, table):
+    # #376: jockeys and trainers in_view; #916: owners and breeders too (the owner's answer on
+    # #892); horses (#80) and every other table without it
     assert rules[table].in_view is OWNER[table].get("in_view", False)
+    assert rules[table].in_view is (table in IN_VIEW_TABLES)
+    if table in IN_VIEW_TABLES:
+        assert rules[table].kind == "current_value"
+
+
+def test_in_view_is_the_masters_and_the_people_tables_and_no_other(rules):
+    assert {t for t, r in rules.items() if r.in_view} == IN_VIEW_TABLES
+    assert {t for t, r in rules.items() if r.kind == "current_value"} == IN_VIEW_TABLES | {"horses"}
+
+
+def test_the_result_items_of_the_new_extras_are_the_mappings(rules):
+    # the label columns are the mapping's `result` items, the frame's y_ blocks (#911, #912)
+    assert RACE_EXTRAS_RESULTS == {e.column for e in race_extras.mapping() if e.kind == "result"}
+    assert RUNNER_EXTRAS_RESULTS_SAMPLE <= RUNNER_EXTRAS_RESULTS
+    assert len(RUNNER_EXTRAS_RESULTS) == 23
+    # the weather and the going codes are the `going` kind and `weather`, never a label
+    assert set(RACE_EXTRAS_GOING) == {
+        e.column for e in race_extras.mapping() if e.kind == "going"
+    } | {race_extras.WEATHER}
+    assert not set(RACE_EXTRAS_GOING) & RACE_EXTRAS_RESULTS
+    # and no card item is a label
+    card = {e.column for e in race_extras.mapping() if e.kind == "card"}
+    assert card and not card & set(rules["race_extras"].label_columns)
+    assert not set(runner_extras.columns("card")) & set(rules["runner_extras"].label_columns)
 
 
 @pytest.mark.parametrize("table", list(OWNER))
@@ -257,6 +366,18 @@ def test_each_shipped_rule_is_the_owners(rules, table):
     assert set(rule.label_columns) == set(want.get("labels", ()))
     assert len(rule.label_columns) == len(set(rule.label_columns))  # no repeats
     assert tuple(rule.label_prefixes) == want.get("prefixes", ())
+    assert rule.in_view is want.get("in_view", False)
+    if table in NEW_TABLES:  # #916: the gates are the owner's too, and nothing else rides along
+        gates = [
+            (set(g.columns), g.anchor, g.offset, None if g.via is None else (g.via.table, g.via.on))
+            for g in rule.gates
+        ]
+        assert gates == [
+            (set(cols), anchor, timedelta(minutes=m), (via, tuple(on)))
+            for cols, anchor, m, via, on in want.get("gates", ())
+        ]
+        assert not rule.derived and rule.via is None and not rule.results_derived
+        assert rule.label_readable is False
 
 
 @pytest.mark.parametrize("table", list(OWNER))
@@ -268,6 +389,9 @@ def test_every_column_a_shipped_rule_names_is_in_its_table(rules, table):
     # a label prefix never drops a column of the store's contract (the keys, the anchor)
     dropped = [c for c in schema.names if any(c.startswith(p) for p in rule.label_prefixes)]
     assert not dropped, f"{table}: label prefixes drop contract columns {dropped}"
+    gated = {c for g in rule.gates for c in g.columns}
+    assert gated <= set(schema.names), f"{table}: gated columns not in the schema"
+    assert not gated & set(rule.label_columns), f"{table}: a column is gated and a label"
     if table in POST_RESULTS:
         return  # their time is the race's post_utc, not a column of their own table
     for name in (rule.column, rule.fallback):
@@ -282,7 +406,16 @@ def test_every_column_a_shipped_rule_names_is_in_its_table(rules, table):
 
 RACE_DATES = [date(2026, 11, 21), date(2026, 11, 22), date(2026, 11, 28), date(2026, 11, 29), None]
 SCRAPED = datetime(2026, 11, 30, 3, tzinfo=UTC)  # a scrape stamp after every race date
-ROW_ID = {"meetings": "meeting_id", "horse_pedigree": "horse_id", "horses": "horse_id"}
+ROW_ID = {
+    "meetings": "meeting_id",
+    "horse_pedigree": "horse_id",
+    "horses": "horse_id",
+    "jrdb_meetings": "meeting_id",  # KAB: one row per meeting day (#910)
+    "course_notes": "text",  # CS: no id column; its text is "text-<i>" in the synthetic rows
+    "horse_extras": "horse_id",
+    "owners": "owner_code",
+    "breeders": "breeder_code",
+}
 
 
 def _value(dtype: pa.DataType, column: str, i: int):
@@ -367,7 +500,12 @@ def test_race_day_rows_open_at_midnight_jst_and_past_runs_the_next_day(rules, co
     # race_date 2026-11-28 is row 2
     jst_midnight = datetime(2026, 11, 27, 15, tzinfo=UTC)
     next_midnight = datetime(2026, 11, 28, 15, tzinfo=UTC)
-    for table in ("meetings", "races", "runners", "jrdb_pre_race", "career_counts", "exclusions"):
+    for table in (
+        "meetings", "races", "runners", "jrdb_pre_race", "career_counts", "exclusions",
+        # #916: the card's rule for the tables of the frame's new blocks; course_notes' date is
+        # its renovation date, 2026-11-28 in row 2 too
+        "race_extras", "runner_extras", "jrdb_races", "jrdb_meetings", "course_notes",
+    ):  # fmt: skip
         key = ROW_ID.get(table, "race_id")
         assert f"{key}-2" not in set(read_asof(con, table, jst_midnight - US, rules=rules)[key])
         assert f"{key}-2" in set(read_asof(con, table, jst_midnight, rules=rules)[key])
@@ -874,6 +1012,208 @@ def test_track_condition_rows_open_at_their_publication(rules):
             read_label(one, "track_condition", rules=rules)
     finally:
         one.close()
+
+
+# --- the tables of the frame's new blocks (#916) ----------------------------------------------
+
+
+def _one_connection(tables: dict[str, list[dict]]) -> duckdb.DuckDBPyConnection:
+    """A DuckDB connection holding each table's rows (dicts over the table's full schema)."""
+    connection = duckdb.connect(":memory:")
+    for table, rows in tables.items():
+        connection.register("_arrow", pa.Table.from_pylist(rows, schema=_schema(table)))
+        connection.execute(f'CREATE TABLE "{table}" AS SELECT * FROM _arrow')
+        connection.unregister("_arrow")
+    return connection
+
+
+def _rows(table: str, overrides: list[dict]) -> list[dict]:
+    """One row per override, every other column a synthetic value of the row's index."""
+    rows = []
+    for i, override in enumerate(overrides):
+        row = {f.name: _value(f.type, f.name, i) for f in _schema(table)}
+        rows.append(row | override)
+    return rows
+
+
+# (table, its time column, its key column): the column rules of the new tables, each stamped on
+# the row itself and unrelated to any race date the row carries
+COLUMN_RULE_TABLES = [
+    ("sales", "available_utc", "horse_id"),
+    ("special_registrations", "created_utc", "race_id"),
+    ("schedule", "created_utc", "meeting_id"),
+]
+
+
+@pytest.mark.parametrize(("table", "stamp", "key"), COLUMN_RULE_TABLES)
+def test_a_column_rule_row_opens_at_its_own_stamp(rules, table, stamp, key):
+    # row i is stamped hour 10 * i, in an order unrelated to its race date or its position; one
+    # row has no stamp (never in a view). No fallback: a null stamp never opens.
+    stamps = [
+        datetime(2026, 11, 28, 6, 30, tzinfo=UTC),
+        datetime(2026, 11, 20, 23, 59, 59, tzinfo=UTC),
+        datetime(2026, 11, 29, 0, 0, tzinfo=UTC),
+        None,
+        datetime(2026, 11, 28, 6, 30, tzinfo=UTC) + US,
+    ]
+    one = _one_connection({table: _rows(table, [{stamp: s} for s in stamps])})
+    try:
+        schema = _schema(table)
+        times = sorted(s for s in stamps if s is not None)
+        for t in [
+            datetime(2020, 1, 1, tzinfo=UTC), *times, *[s - US for s in times],
+            datetime(2100, 1, 1, tzinfo=UTC),
+        ]:  # fmt: skip
+            view = read_asof(one, table, t, rules=rules)
+            assert set(view.columns) == set(schema.names), f"{table} at {t.isoformat()}"
+            assert sorted(view[key]) == sorted(
+                f"{key}-{i}" for i, s in enumerate(stamps) if s is not None and s <= t
+            ), f"{table} at {t.isoformat()}"
+        with pytest.raises(ValueError):
+            read_label(one, table, rules=rules)  # a view table, not a label table
+    finally:
+        one.close()
+
+
+def test_a_column_rule_row_joins_from_its_stamp(rules):
+    # asof_join on (sale_code): a second sale of the same code replaces the first from its own
+    # available_utc, not before
+    first, second = datetime(2026, 11, 20, 3, tzinfo=UTC), datetime(2026, 11, 27, 3, tzinfo=UTC)
+    overrides = [
+        {"horse_id": "H1", "sale_code": "S", "available_utc": first, "price_yen": 1_000_000},
+        {"horse_id": "H1", "sale_code": "S", "available_utc": second, "price_yen": 2_500_000},
+        {"horse_id": "H2", "sale_code": "S", "available_utc": None, "price_yen": 9_000_000},
+    ]
+    one = _one_connection({"sales": _rows("sales", overrides)})
+    try:
+        times = [first - US, first, second - US, second, second, second]
+        keys = pd.DataFrame(
+            {
+                "horse_id": ["H1"] * 4 + ["H2"] * 2,
+                "sale_code": ["S"] * 6,
+                "t_utc": pd.to_datetime(times, utc=True),
+            }
+        )
+        got = asof_join(keys, "sales", on=["horse_id", "sale_code"], rules=rules, con=one)
+        assert [_cell(v) for v in got["price_yen"]] == [
+            None, 1_000_000, 1_000_000, 2_500_000, None, None,
+        ]  # fmt: skip
+    finally:
+        one.close()
+
+
+def test_course_notes_apply_from_their_renovation_date_not_their_creation_stamp(rules):
+    # Three versions of one course's note: renovated 1999-07-17, 2024-06-08 and 2025-01-01 (a
+    # future renovation, announced early), created long after the first two. Each is known from
+    # 00:00 JST of its renovation date, whatever its created_utc; none has no date and is never
+    # known.
+    created = datetime(2026, 11, 30, 3, tzinfo=UTC)
+    dates = [date(1999, 7, 17), date(2024, 6, 8), date(2025, 1, 1), None]
+    overrides = [{"renovated_on": d, "created_utc": created, "text": f"note-{i}"}
+                 for i, d in enumerate(dates)]  # fmt: skip
+    one = _one_connection({"course_notes": _rows("course_notes", overrides)})
+    try:
+        opens = [_midnight(d) for d in dates[:3]]
+        # 00:00 JST of 2024-06-08 is 15:00 UTC the day before
+        assert opens[1] == datetime(2024, 6, 7, 15, tzinfo=UTC)
+        for t in [datetime(1990, 1, 1, tzinfo=UTC), *opens, *[o - US for o in opens], created]:
+            view = read_asof(one, "course_notes", t, rules=rules)
+            assert sorted(view["text"]) == sorted(
+                f"note-{i}" for i, o in enumerate(opens) if o <= t
+            ), t.isoformat()
+    finally:
+        one.close()
+
+
+def test_race_extras_going_codes_are_null_until_post_minus_60_and_results_never(rules):
+    # Three races on 2026-11-28 (their cards open 2026-11-27 15:00 UTC): TOK:11 posts 15:40 JST
+    # (06:40 UTC; going from 05:40 UTC), KYO:01 posts 9:50 JST (00:50 UTC; going from 2026-11-27
+    # 23:50 UTC, after its card opens), TOK:12 has no post time (never). NAK:03 has a race_extras
+    # row and no races row (never). Each race's values differ, so a wrong race's gate shows.
+    posts = {
+        "jra:2026-11-28:TOK:11": ("15:40", datetime(2026, 11, 28, 5, 40, tzinfo=UTC)),
+        "jra:2026-11-28:KYO:01": ("9:50", datetime(2026, 11, 27, 23, 50, tzinfo=UTC)),
+        "jra:2026-11-28:TOK:12": (None, None),
+    }
+    races = [
+        {"race_id": rid, "race_date": date(2026, 11, 28), "post_time_local": hhmm}
+        for rid, (hhmm, _) in posts.items()
+    ]
+    values = {  # race_id: (ra_entries, weather, turf, dirt, ra_finishers)
+        "jra:2026-11-28:TOK:11": (16, "w-tok11", "t-tok11", "d-tok11", 14),
+        "jra:2026-11-28:KYO:01": (12, "w-kyo01", "t-kyo01", "d-kyo01", 11),
+        "jra:2026-11-28:TOK:12": (10, "w-tok12", "t-tok12", "d-tok12", 9),
+        "jra:2026-11-28:NAK:03": (8, "w-nak03", "t-nak03", "d-nak03", 7),
+    }
+    extras = [
+        {
+            "race_id": rid, "race_date": date(2026, 11, 28), "ra_entries": entries,
+            "weather": w, "ra_weather_code": f"code-{w}", "ra_turf_going_code": turf,
+            "ra_dirt_going_code": dirt, "ra_finishers": finishers,
+        }
+        for rid, (entries, w, turf, dirt, finishers) in values.items()
+    ]  # fmt: skip
+    one = _one_connection(
+        {"races": _rows("races", races), "race_extras": _rows("race_extras", extras)}
+    )
+    try:
+        opens = datetime(2026, 11, 27, 15, tzinfo=UTC)
+        gates = [g for _, g in posts.values() if g is not None]
+        probes = [opens - US, opens, *gates, *[g - US for g in gates], gates[0] + timedelta(30)]
+        going = ("ra_weather_code", "ra_turf_going_code", "ra_dirt_going_code", "weather")
+        for t in probes:
+            view = read_asof(one, "race_extras", t, rules=rules).set_index("race_id")
+            where = f"race_extras at {t.isoformat()}"
+            if t < opens:
+                assert view.empty, where
+                continue
+            assert set(view.index) == set(values), where  # the card is in from 00:00 JST
+            assert not RACE_EXTRAS_RESULTS & set(view.columns), where
+            assert set(going) <= set(view.columns), where
+            for rid, (entries, w, turf, dirt, _) in values.items():
+                assert int(view.loc[rid, "ra_entries"]) == entries, (where, rid)
+                gate = posts.get(rid, (None, None))[1]
+                shown = gate is not None and t >= gate
+                got = [_cell(view.loc[rid, c]) for c in going]
+                assert got == ([f"code-{w}", turf, dirt, w] if shown else [None] * 4), (where, rid)
+        keys = pd.DataFrame(
+            {
+                "race_id": ["jra:2026-11-28:TOK:11"] * 2 + ["jra:2026-11-28:KYO:01"] * 2,
+                "t_utc": pd.to_datetime(
+                    [gates[0] - US, gates[0], gates[1] - US, gates[1]], utc=True
+                ),
+            }
+        )
+        got = asof_join(keys, "race_extras", on=["race_id"], rules=rules, con=one)
+        assert [int(v) for v in got["ra_entries"]] == [16, 16, 12, 12]
+        assert [_cell(v) for v in got["ra_turf_going_code"]] == [None, "t-tok11", None, "t-kyo01"]
+        assert not RACE_EXTRAS_RESULTS & set(got.columns)
+    finally:
+        one.close()
+
+
+@pytest.mark.parametrize(("table", "key"), [("horse_extras", "horse_id"),
+                                            ("owners", "owner_code"),
+                                            ("breeders", "breeder_code")])  # fmt: skip
+def test_the_people_tables_are_in_every_view_at_any_t_and_never_a_label(rules, con, table, key):
+    # horse_extras: static; owners and breeders: current_value with in_view (#376's masters rule),
+    # their look-ahead accepted. Whole rows at any t, no label columns, never read as a label.
+    kept = set(_schema(table).names)
+    want = sorted(f"{key}-{i}" for i in range(len(RACE_DATES)))
+    for t in (datetime(1990, 1, 1, tzinfo=UTC), SCRAPED - US, datetime(2100, 1, 1, tzinfo=UTC)):
+        view = read_asof(con, table, t, rules=rules)
+        assert set(view.columns) == kept, f"{table} at {t.isoformat()}"
+        assert sorted(view[key]) == want, f"{table} at {t.isoformat()}"
+    keys = pd.DataFrame(
+        {
+            key: [f"{key}-3", f"{key}-0"],
+            "t_utc": pd.to_datetime([datetime(1999, 1, 1, tzinfo=UTC)] * 2, utc=True),
+        }
+    )
+    got = asof_join(keys, table, on=[key], rules=rules, con=con)
+    assert list(got[key]) == [f"{key}-3", f"{key}-0"]
+    with pytest.raises(ValueError):
+        read_label(con, table, rules=rules)
 
 
 # --- every view documents its availability rule ------------------------------------------------

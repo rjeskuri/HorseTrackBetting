@@ -28,11 +28,18 @@ import pandas as pd
 import pytest
 import yaml
 
+from horsetrack.core import paths
 from horsetrack.core.store.asof import Availability, Gate
 
 # isort: split
 # (its own block: the package this ticket creates sorts the same before and after it exists)
-from horsetrack.countries.japan.frame.rules import avail_utc, block_rule
+from horsetrack.countries.japan.frame import blocks as frame_blocks
+from horsetrack.countries.japan.frame.rules import (
+    ACCEPTED_LOOK_AHEAD,
+    approximations,
+    avail_utc,
+    block_rule,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SHIPPED = REPO_ROOT / "src" / "horsetrack" / "countries" / "japan" / "config" / "availability.yaml"
@@ -285,3 +292,96 @@ def test_avail_utc_follows_offset_column_and_gate_rules(representation: str) -> 
         frame,
         ["2003-10-03T17:00:00Z", "2014-06-06T17:00:00Z", "2025-12-31T17:00:00Z"],
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# #916: the owner's rules for the frame's new tables (epic #892, the owner's answers of
+# 2026-11-30): the blocks follow them, so none is pending any more
+# ---------------------------------------------------------------------------------------------
+
+# table -> (its block rule, the frame blocks that follow it); the y_ blocks stay labels
+NEW_RULES = {
+    "race_extras": ("avail", ("race_extra", "race_extra_going")),
+    "runner_extras": ("avail", ("runner_extra",)),
+    "horse_extras": ("static", ("horse_extra",)),
+    "owners": ("static", ("owner_master",)),
+    "breeders": ("static", ("breeder_master",)),
+    "sales": ("avail", ("sale",)),
+    "special_registrations": ("avail", ("special_reg",)),
+    "schedule": ("avail", ("schedule",)),
+    "course_notes": ("avail", ("course_note",)),
+    "jrdb_races": ("avail", ("jrdb_bac",)),
+    "jrdb_meetings": ("avail", ("jrdb_kab",)),  # KAB at race_date 00:00 JST, not pending
+}
+
+
+def test_a_table_with_a_new_rule_gives_an_avail_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the registry reads the JRDB tables' schemas under the data dir: point it at an empty tmp
+    # dir (the process environment wins over the repo's .env), so the test needs no real store
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str((tmp_path / "data").resolve()))
+    entries = shipped()
+    registry = frame_blocks.registry()
+    for table, (want, names) in NEW_RULES.items():
+        assert table in entries, f"availability.yaml has no rule for {table}"
+        entry = entries[table]
+        # the yaml's own kind, by the table of kinds above, is the block rule worked out here
+        assert BY_KIND[(entry["kind"], bool(entry.get("in_view", False)))] == want, table
+        assert block_rule(table) == want, table
+        for name in names:
+            assert name in registry, f"no frame block {name!r}"
+            assert registry[name].rule == want, (table, name, registry[name].rule)
+    for label in ("y_race_extra", "y_runner_extra"):
+        assert registry[label].rule == "label", label
+    # the new tables leave no pending block behind
+    named = {name for _, names in NEW_RULES.values() for name in names}
+    assert sorted(n for n in named if registry[n].rule == "pending") == []
+
+
+def test_the_new_rules_give_the_blocks_their_times() -> None:
+    frame = with_dates({"post_utc": utc_column(POSTS).array}, DAYS, "date-objects")
+    midnights = [local_midnight(day, "Asia/Tokyo") for day in DAYS]
+    # a card at 00:00 JST of the race date: race_extras and runner_extras (columns of the card),
+    # and JRDB's BAC and KAB
+    for table in ("race_extras", "runner_extras", "jrdb_races", "jrdb_meetings"):
+        assert_utc(avail_utc(table, frame), frame, midnights)
+    assert_utc(avail_utc("race_extras", frame, columns=["ra_entries"]), frame, midnights)
+    assert_utc(avail_utc("runner_extras", frame, columns=["owner_code"]), frame, midnights)
+    # race_extras' weather and going codes: from post_utc - 60 min of their race, null without a
+    # post time; the card columns are not held back by it
+    gate = ["2003-10-04T05:40:00Z", "2014-06-07T00:05:00Z", None]
+    going = ["ra_weather_code", "ra_turf_going_code", "ra_dirt_going_code", "weather"]
+    for columns in (going, *([c] for c in going), [*going, "ra_entries"]):
+        assert_utc(avail_utc("race_extras", frame, columns=columns), frame, gate)
+    # a result item is a label: never known at t, so it has no time
+    with pytest.raises(ValueError):
+        avail_utc("race_extras", frame, columns=["ra_finishers"])
+    with pytest.raises(ValueError):
+        avail_utc("runner_extras", frame, columns=["arrival_pos"])
+
+    # a column rule: the stamp itself, no fallback (null stays null)
+    stamps = ("2026-11-28T01:02:03Z", None, "2026-11-29T23:59:00Z")
+    for table, column in (
+        ("sales", "available_utc"),
+        ("special_registrations", "created_utc"),
+        ("schedule", "created_utc"),
+    ):
+        rows = pd.DataFrame({column: utc_column(stamps).array}, index=INDEX)
+        assert_utc(avail_utc(table, rows), rows, list(stamps))
+
+    # a course note: 00:00 JST of its renovation date, a date not a stamp; no date, no time
+    renovated = (date(1999, 7, 17), None, date(2024, 6, 8))
+    notes = pd.DataFrame({"renovated_on": list(renovated)}, index=INDEX)
+    assert_utc(
+        avail_utc("course_notes", notes),
+        notes,
+        ["1999-07-16T15:00:00Z", None, "2024-06-07T15:00:00Z"],
+    )
+
+    # the static tables have no time; owners and breeders carry the accepted look-ahead
+    for table in ("horse_extras", "owners", "breeders"):
+        with pytest.raises(ValueError):
+            avail_utc(table, frame)
+    assert approximations("owners") == approximations("breeders") == (ACCEPTED_LOOK_AHEAD,)
+    assert approximations("horse_extras") == ()
