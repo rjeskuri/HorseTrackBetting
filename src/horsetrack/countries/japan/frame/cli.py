@@ -3,7 +3,8 @@
 - `build [--year YYYY ...] [--block NAME ...]` (#893): build the master frame's blocks a year at a
   time (`frame.build.build_year`) and print the rows written per year and block. By default every
   block, for every year from each block's `first_year` to the last race year of the jravan races
-  (from the races file's footer statistics: no row is read).
+  (from the races file's footer statistics: no row is read). The named blocks built from their
+  sources alone (such as `runs`) are built for every year first, then the rest (#918).
 - `dictionary [--write-doc]` (#895): the data dictionary with each column's non-null share per year
   to the private `reports/frame-dictionary.md` (write_report, D21); `--write-doc` also writes the
   committed `docs/specs/frame-dictionary.md`, the declarations alone.
@@ -84,10 +85,15 @@ def build_command(
         if years is None:
             first = min(found[n].first_year for n in names)
             years = list(range(first, last_race_year() + 1))
-        for y in years:
-            report = build_year(y, blocks=names)
-            for name, rows in report.rows.items():
-                typer.echo(f"{y} {name}: {rows} rows")
+        # the blocks built from their sources alone (such as runs) for every year first: a block
+        # built from the spine may read their later years (ck_horse, #918)
+        sources = [n for n in names if not found[n].from_spine]
+        passes = [sources, [n for n in names if found[n].from_spine]]
+        for part in [p for p in passes if p]:
+            for y in years:
+                report = build_year(y, blocks=part)
+                for name, rows in report.rows.items():
+                    typer.echo(f"{y} {name}: {rows} rows")
     except (ValueError, paths.DataDirInsideRepo, paths.DataDirNotSet) as exc:
         typer.echo(f"ERROR {exc}", err=True)
         raise typer.Exit(2) from exc

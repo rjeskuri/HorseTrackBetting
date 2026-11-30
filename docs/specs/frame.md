@@ -74,8 +74,15 @@ needs, and pivots them onto the spine by (race_id, horse_id).
 only today's current-value masters exist). The block reads, beyond the year it builds, each
 window horse's career_counts rows on or after 2007-10-06 (a year at a time, only the horses not
 yet anchored), the built `runs` of every year (`load_runs`, column-scoped, by horse) and the
-race_extras トラックコード of their JRA races; a missing `runs` build or race_extras file gives no
-runs or null track codes, never an error.
+race_extras トラックコード of their JRA races. A missing race_extras file gives null track codes.
+The block refuses to build (a ValueError naming the years, no file of the block written) unless
+`runs` is built, its build record `_build/runs-<YYYY>.json` and its file, for every year from the
+earliest race date of a window runner with an anchor through the latest anchor year of those
+runners' horses: a year not built would leave its results on and after d inside a subtracted
+total. Without an anchored window runner nothing is required, and the own-runs counts read the
+runs years that are built: a `runs` year with no row writes no record, so a missing earlier year
+cannot be told from an empty one; it can only leave an own-runs count short, never put a later
+result in it.
 
 - With an anchor, the horse's first CK snapshot on or after 2007-10-06 at date A, each count is
   CK(A) minus the horse's results with race_date in [d, A); source `subtracted`. CK rows before
@@ -363,12 +370,13 @@ known, as a UTC Series on the frame's index. It reckons the time as the as-of vi
 
 `build.build_year(year, blocks=None)` builds one year.
 
-1. It builds the spine and writes it when a block built from the spine (`Block.from_spine`, true
+1. It builds each named `long` block with `from_spine` false (`runs`, #907) whose
+   `first_year <= year` from its own sources, with or without the spine (`build(year, None)`),
+   before any block built from the spine, so `ck_horse` (#918) sees the year's runs built.
+2. It builds the spine and writes it when a block built from the spine (`Block.from_spine`, true
    by default: every `runners` and `pairs` block, and a `long` block such as `captures`) or the
-   spine itself is named and `year` is on or after the spine's first year, 2003.
-2. It builds each named block built from the spine whose `first_year <= year` from a copy of the
-   spine, and each named `long` block with `from_spine` false (`runs`, #907) whose
-   `first_year <= year` from its own sources, with or without the spine (`build(year, None)`).
+   spine itself is named and `year` is on or after the spine's first year, 2003, then each named
+   block built from the spine whose `first_year <= year` from a copy of the spine.
 3. It checks that a block returned exactly its declared columns in order, and that a runners block
    holds the spine's keys in the spine's order. Otherwise it raises a ValueError naming the block
    and writes no file of that block.
@@ -384,7 +392,9 @@ reports 0 rows.
 `<year> <block>: <rows> rows` per year and block. With no `--year` it builds every year from the
 named blocks' first `first_year` to the last race year of the jravan races, taken from the races
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
-every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
+every block. The named blocks built from their own sources (`runs`) are built for every year
+first, then the others year by year, since `ck_horse` reads later years' runs (#918). The build
+reads one year at a time with column-scoped reads (the 16 GB Mac).
 
 ## The data dictionary and the check
 

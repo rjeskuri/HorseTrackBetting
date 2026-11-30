@@ -24,7 +24,9 @@ Functions:
   horse's runs before it). Its `attrs` hold the cells compared and the cells left uncompared.
 - `write_overlap_report(mismatches)`: the private `reports/frame-ck-backfill.md` (write_report).
 - `block_totals(spine)`: the reads the `ck_horse` block makes for its window runners (CK anchors
-  from every year on or after CK_START, the built runs with race_extras' トラックコード).
+  from every year on or after CK_START, the built runs with race_extras' トラックコード), after
+  `require_runs`: a ValueError unless the runs block is built (record and file) for every year
+  from the earliest anchored window runner's race date through the latest anchor year.
 - `run_overlap_check(...)`: the overlap check on the data dir, a bucket of horses at a time; the
   `horsetrack japan frame ck-backfill-check` command.
 
@@ -57,6 +59,10 @@ The coder's rulings (#918):
   `read_runs` sets it; `classify_conditions` reads `going` as given.
 - A subtracted count below zero is kept as computed, not clipped: the overlap check and the
   build's `negative_cells` count show it.
+- The block refuses an incomplete runs table only where it could leak: the years [d, A) of the
+  anchored window runners. An own-runs count reads the runs years that are built, since a runs
+  year with no row writes no build record and so a missing year cannot be told from an empty one;
+  a missing year there can only leave the count short.
 """
 
 from __future__ import annotations
@@ -76,6 +82,7 @@ from horsetrack.core import paths
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.frame.blocks import career
 from horsetrack.countries.japan.frame.blocks import runs as runs_block
+from horsetrack.countries.japan.frame.build import BUILD_DIR
 from horsetrack.countries.japan.frame.spec import (
     FRAME_START,
     add_input,
@@ -671,6 +678,35 @@ def _race_extras(runs: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def require_runs(window: pd.DataFrame, anchors: pd.DataFrame) -> None:
+    """Refuse (a ValueError naming the years) unless the `runs` block is built, its build record
+    and its file, for every year from the earliest race date of an anchored window runner through
+    the latest anchor year of those runners' horses: the subtraction takes off every result in
+    [d, A), and a year not built would leave its results inside the total. Nothing is required
+    without an anchored window runner."""
+    first = anchors.groupby(anchors["horse_id"].astype(str))["race_date"].min()
+    horse = pd.Series(_text(window["horse_id"]), dtype=object)
+    anchored = horse.isin(first.index).to_numpy(dtype=bool)
+    if not anchored.any():
+        return
+    low = pd.Timestamp(window["race_date"].iloc[np.flatnonzero(anchored)].min()).year
+    high = pd.Timestamp(first.loc[sorted(set(horse[anchored]))].max()).year
+    block, root = runs_block.BLOCKS[0], frame_dir()
+    missing = [
+        y
+        for y in range(low, high + 1)
+        if not (root / BUILD_DIR / f"{block.name}-{y}.json").is_file()
+        or not (root / block_file(block, y)).is_file()
+    ]
+    if missing:
+        raise ValueError(
+            f"ck_horse: the {block.name!r} block is not built for the years {missing}; the "
+            f"backfill subtracts each anchored horse's results from its race date to its first CK "
+            f"snapshot, so {block.name!r} must be built for {low} to {high} first "
+            f"(horsetrack japan frame build --block {block.name} --year ...)"
+        )
+
+
 def block_totals(spine: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame] | None:
     """The `ck_horse` block's backfill: the spine positions of its runners on race dates in
     [FRAME_START, CK_START) and their `horse_totals` (in that order); None without such runners."""
@@ -683,7 +719,9 @@ def block_totals(spine: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame] | None:
         return None
     window = spine.iloc[at][["race_id", "horse_id", "race_date"]].reset_index(drop=True)
     horses = sorted({h for h in _text(window["horse_id"]) if h is not None})
-    totals = horse_totals(window, read_runs(horses), read_anchors(horses))
+    anchors = read_anchors(horses)
+    require_runs(window, anchors)
+    totals = horse_totals(window, read_runs(horses), anchors)
     source = totals[SOURCE_COLUMN]
     count("window_runners", len(totals))
     count("window_subtracted", int((source == SUBTRACTED).sum()))
