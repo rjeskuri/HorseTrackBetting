@@ -402,7 +402,8 @@ at `t`.
 
 - `t` is an aware datetime in any zone, or a Series of aware times on the frame's index, one per
   row. A naive t is a TypeError.
-- A block is present when any of its non-key columns is in the frame. Per present block, by rule:
+- A `runners` block is present when any of its non-key columns is in the frame; a `pairs` or `long`
+  block never is. Per present block, by rule:
 
   | Rule | At t |
   |---|---|

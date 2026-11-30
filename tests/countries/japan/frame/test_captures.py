@@ -65,6 +65,7 @@ from horsetrack.countries.japan.frame import blocks as frame_blocks
 from horsetrack.countries.japan.frame.blocks import captures as captures_block
 from horsetrack.countries.japan.frame.blocks import spine as spine_block
 from horsetrack.countries.japan.frame.build import build_year
+from horsetrack.countries.japan.frame.mask import decision_times, mask_at
 from horsetrack.countries.japan.logger.compact import SCHEMA
 
 # isort: split
@@ -888,3 +889,33 @@ def test_load_captures_reads_only_the_named_columns_and_filters_by_before(data: 
         only_2025 = load_captures([2025], columns=["race_id", "avail_utc"], before=before)
         assert all(ts(a) <= ts(before) for a in only_2025["avail_utc"]), before
         assert set(only_2025["race_id"]) <= {b.race_id for b in DAY_BOARDS}
+
+
+def test_mask_at_with_the_default_registry_ignores_the_long_captures_block() -> None:
+    """#894's `mask_at` with the default registry (no `blocks=`) on a runners frame: the long
+    `captures` block shares `horse_id` with the spine, but its rows are not the frame's, so it is
+    never a present block there; the call returns and the spine's columns are left as they were."""
+    assert frame_blocks.registry()["captures"].panel == "long"
+    races, runners = store_of(DAY_BOARDS)
+    rows = fs.expected_spine(races, runners, DAY.year)
+    assert rows and all(r["horse_id"] for r in rows)
+    frame = pd.DataFrame(rows, columns=list(fs.SPINE_COLUMNS))
+    frame["post_utc"] = pd.to_datetime(frame["post_utc"], utc=True)
+    frame["horse_no"] = frame["horse_no"].astype("Int64")
+    before = frame.copy(deep=True)
+
+    times = [
+        datetime(2025, 3, 1, 3, 0, tzinfo=timezone.utc),
+        FAR,
+        datetime(2000, 1, 1, tzinfo=timezone.utc),
+        decision_times(frame, 6),
+        decision_times(frame, 60),
+    ]
+    for t in times:
+        label = t if isinstance(t, datetime) else "decision_times"
+        out = mask_at(frame, t)
+        assert list(out.columns) == list(frame.columns), label
+        pd.testing.assert_frame_equal(out, before, obj=str(label))
+        out = mask_at(frame, t, keep_labels=False, fill=-1.0)
+        pd.testing.assert_frame_equal(out, before, obj=str(label))
+    pd.testing.assert_frame_equal(frame, before)

@@ -1,6 +1,7 @@
 """The frame as known at a decision time (#894, docs/specs/frame.md, "Loading and masking").
 
-`mask_at(frame, t)` returns a copy of a loaded frame with each present block masked by its rule:
+`mask_at(frame, t)` returns a copy of a loaded frame with each present `runners` block masked by
+its rule (a `pairs` or `long` block is never present):
 an `avail` block's features are null (or `fill`) and its `has_` flag 0 in every row whose
 `<block>_avail_utc` is null or after that row's t; a `pending` block is masked in every row; a
 `static` or `label` block, the spine, the keys and every `avail` column are kept.
@@ -40,7 +41,8 @@ def mask_at(
 ) -> pd.DataFrame:
     """A copy of `frame` as known at `t`: an aware datetime, or a Series of aware times on the
     frame's index, one per row. `fill` replaces the masked numeric features' nulls."""
-    found = registry() if blocks is None else dict(blocks)
+    every = registry() if blocks is None else blocks
+    found = {n: b for n, b in every.items() if b.panel == "runners"}  # a pairs/long row is not ours
     t = _utc(t, frame)
     kept = {c.name for c in found[SPINE].columns()} if SPINE in found else set()
     owners: dict[str, list[Column]] = {}
