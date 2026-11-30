@@ -537,6 +537,39 @@ is built.
     `pairs_<cp>_avail_utc` is then the board's latest stamp (its pair, WIN and PLACE rows) +
     lag_s.
 
+## The logged board blocks
+
+`blocks/logs.py` (#902), the T-3 and T-2 boards from our own odds logs: each spine day's
+`processed/jra/odds_timeseries/<YYYY-MM-DD>.parquet` (`logger.compact.DAY_SCHEMA`), read one day
+at a time, column-scoped, kept to the rows a board reads (WIN, PLACE, QUINELLA_PLACE, QUINELLA and
+BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a holdout day
+(`holdout_day`), a missing one counted (`missing_day_file`). Rule `avail`
+(`block_rule('odds_timeseries')`: fetched_utc), first year 2026 (the logs start 2026-11).
+
+- The board of a race at `t<k>` (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
+  post_utc=post, k=k, now=post)`, post the spine's post_utc: among the rows fetched by the post
+  whose page clock (in a compacted file, snapshot_utc) is at or before post - k min, the latest of
+  each price by fetch time (docs/specs/board-at-t.md).
+- `log_t3`, `log_t2`, runners blocks, per runner (the spine's horse_no):
+  - `log_<cp>_stamp_utc` (timestamp[us, UTC]), the page clock of the runner's WIN row on the board
+    (its PLACE row's without one; an SCR row counts), and `log_<cp>_age_s` (float64), post - that
+    page clock in seconds;
+  - `log_<cp>_win_odds`, `_place_lo`, `_place_hi` (float32, null where unpriced or scratched) and
+    `log_<cp>_scratched` (bool, the runner is in the board's `scratched`);
+  - `log_<cp>_<pool>_pool_yen` (float64) for WIN, PLACE, BRACKET_QUINELLA, QUINELLA,
+    QUINELLA_PLACE, FORECAST, TRIO and TIERCE, the pool name lower-cased: the board's total of
+    that pool (its own latest `__pool__` row), null where it has none (#802);
+  - `log_<cp>_avail_utc`, the latest fetched_utc among the race's rows the board read;
+  - `has_log_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
+    every other column null (a race or day without a log, a log starting after the checkpoint, a
+    runner the log never names). Counted `rows_without_log_<cp>`.
+- `log_pairs`, panel `pairs`, key `race_id, pool, pair, checkpoint` (checkpoint `t3` or `t2`):
+  the board's `quinella` (`a,b`, a < b) and `bracket` (`x,y`, x <= y) pairs, so a QUINELLA pair
+  naming a runner scratched on the board has no row (#795). `stamp_utc` (the pair row's page
+  clock), `avail_utc` (the race's board's, as `log_<cp>_avail_utc`), `age_s` (post - stamp_utc),
+  `odds` and `pool_yen` (the board's total of the pair's pool); no labels, which live on
+  `pairs_board`. `load_pairs` reads it beside `pairs_board`.
+
 ## The weather blocks
 
 `blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the
@@ -730,7 +763,7 @@ their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910
 | `captures` | long | jravan (odds_timeseries day files) | avail | #899 Build the board capture panel from the JRA-VAN history |
 | `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (odds_timeseries day files, read as `captures` reads them) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
 | `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
-| `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
+| `log_t3`, `log_t2`; `log_pairs` | runners; pairs | jra (our odds logs, processed/jra/odds_timeseries day files) | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
 | `ck_horse`, `ck_jockey`, `ck_trainer` | runners | jravan (career_counts) | avail | #904 Add the CK career-count blocks from 2007-10-06 |
 | `horse_static`, `pedigree` | runners | jravan (produce, breeding_horses, lineages, horses, horse_pedigree) | static (`has_` flags only) | #905 Add the horse static and pedigree block to the frame |

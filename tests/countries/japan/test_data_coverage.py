@@ -1090,3 +1090,17 @@ def test_the_committed_doc_withholds_every_licensed_supply() -> None:
     ]
     assert licensed, "no input of the committed yaml reads a licensed source"
     assert text.count(WITHHELD) >= len(licensed), "a licensed supply shows figures in the doc"
+
+
+def test_master_frame_is_an_input_of_every_layer_that_supplies_no_table() -> None:
+    """#898: the master frame's columns are approved by `feature_boundary.frame_features` (never
+    its labels), so the inventory lists it as a feature_at_t input of C0 to C6 with no supply
+    (the frame is not a store table) and the epic's ticket."""
+    found = [inp for inp in cv.load_inputs() if inp.name == "master_frame"]
+    assert len(found) == 1, "no input named master_frame"
+    frame = found[0]
+    assert set(frame.layers) == {"C0", "C1", "C2", "C3", "C4", "C5", "C6"}
+    assert frame.role == "feature_at_t"
+    assert frame.supplies == ()
+    assert 892 in frame.tickets
+    assert (frame.note or "").strip()

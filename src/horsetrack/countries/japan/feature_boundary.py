@@ -16,12 +16,15 @@ names is `UnclassifiedColumn`, a classified one that is not a feature at t `Feat
 `approximations` names the documented approximations a column's availability carries, from the
 availability rules only; `availability_fallback` names a column rule's stand-in timestamp (a
 board capture without `fetched_utc` is in the views at its `snapshot_utc`), an approximation of
-some rows rather than of a column. docs/specs/as-of.md, "The model boundary", says how a study
+some rows rather than of a column. `frame_features` approves columns of the master frame by its
+data dictionary (#898): a column of kind `feature` or `has` in a block whose rule is `avail` or
+`static`, never a `y_` column. docs/specs/as-of.md, "The model boundary", says how a study
 adopts it.
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 
@@ -57,6 +60,7 @@ __all__ = [
     "approximations",
     "availability_fallback",
     "feature_view",
+    "frame_features",
 ]
 
 
@@ -196,3 +200,73 @@ def availability_fallback(
     if rule.kind != "column" or rule.fallback is None:
         return None
     return rule.column, rule.fallback
+
+
+FRAME_KINDS = frozenset({"feature", "has"})
+FRAME_RULES = frozenset({"avail", "static"})
+FRAME_LABEL_PREFIX = "y_"
+
+
+@functools.lru_cache(maxsize=1)
+def _frame_block_rules() -> dict[str, str]:
+    """Each block's rule, by name (the registry builds every block's columns: once per process)."""
+    from horsetrack.countries.japan.frame.blocks import registry
+
+    return {name: block.rule for name, block in registry().items()}
+
+
+@functools.lru_cache(maxsize=1)
+def _default_frame_declarations() -> dict[str, tuple[bool, ...]]:
+    from horsetrack.countries.japan.frame.dictionary import dictionary
+
+    return _frame_declarations(dictionary())
+
+
+def _frame_declarations(table: pd.DataFrame) -> dict[str, tuple[bool, ...]]:
+    """Per column, whether each of its declarations is approvable: a kind of FRAME_KINDS in a
+    block of FRAME_RULES. The block's rule is the table's `block_rule` column when it has one,
+    else the registry's rule of the row's `block` (an unknown block approves nothing)."""
+    if "block_rule" in table.columns:
+        rules = table["block_rule"].tolist()
+    else:
+        known = _frame_block_rules()
+        rules = [known.get(b) for b in table["block"]]
+    found: dict[str, list[bool]] = {}
+    for column, kind, rule in zip(table["column"], table["kind"], rules, strict=True):
+        found.setdefault(column, []).append(kind in FRAME_KINDS and rule in FRAME_RULES)
+    return {c: tuple(v) for c, v in found.items()}
+
+
+def frame_features(columns: Sequence[str], *, dictionary: pd.DataFrame | None = None) -> list[str]:
+    """The master frame's `columns` unchanged (a new list, in the given order) when each is of
+    kind `feature` or `has` in a block whose rule is `avail` or `static`; otherwise none are
+    approved and the error names every refused column as `frame.<column>`.
+
+    `dictionary` is `frame.dictionary.dictionary()` by default. A block's rule is read from the
+    table's optional `block_rule` column, else looked up by the row's `block` in
+    `frame.blocks.registry()`. A column starting with `y_` is never approved (a label, whatever
+    the dictionary says), and a name declared in several blocks needs every declaration
+    approvable (a key of one block that is a feature of another is refused). A column the
+    dictionary lacks is `UnclassifiedColumn`; any other refusal is `FeatureNotApproved`."""
+    if dictionary is None:
+        declared = _default_frame_declarations()
+    else:
+        declared = _frame_declarations(dictionary)
+    refused: list[str] = []
+    unclassified = False
+    for column in columns:
+        if column.startswith(FRAME_LABEL_PREFIX):
+            refused.append(column)
+        elif column not in declared:
+            refused.append(column)
+            unclassified = True
+        elif not all(declared[column]):
+            refused.append(column)
+    if refused:
+        names = ", ".join(f"frame.{c}" for c in dict.fromkeys(refused))
+        error = UnclassifiedColumn if unclassified else FeatureNotApproved
+        raise error(
+            f"not approved as a frame feature at t: {names} (only a feature or has column of an "
+            "avail or static block; never a y_ label, a key, an avail column or a pending block)"
+        )
+    return list(columns)

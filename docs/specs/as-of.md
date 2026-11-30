@@ -428,6 +428,20 @@ schema adds to a known table would reach a model by default. Japan's model bound
 A new column becomes a feature only through a config change: a `feature_at_t` supply in the
 inventory, under the availability rules.
 
+### The master frame (#898)
+
+The master frame ([frame.md](frame.md)) is not a store table, so the inventory lists it as the
+input `master_frame` with no supply, and its columns are approved by
+`frame_features(columns, *, dictionary=None)` from the frame's data dictionary instead. The
+columns come back unchanged (a new list, in the given order) when each is of kind `feature` or
+`has` in a block whose rule is `avail` or `static`. Otherwise none is approved and the error
+names every refused column as `frame.<column>`: `FeatureNotApproved` for a label (every `y_`
+column, whatever the dictionary says), a `key` or `avail` column, or a column of a `pending`
+block; `UnclassifiedColumn` for a column the dictionary lacks. A name that several blocks declare
+with different kinds (`horse_id` is a key in most blocks and a feature in the capture panel) is
+refused unless every declaration is approvable. An earlier race's post-race values reach a later
+row only through a derivation (a feature built from races before t), never through a `y_` column.
+
 ### Adopting the boundary
 
 The avoidance study (`studies/avoidance.py`, #81) is the migrated caller: `view_at` reads the
