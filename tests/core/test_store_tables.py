@@ -35,6 +35,7 @@ TABLE_NAMES = (
     "jrdb_races", "jrdb_meetings",  # #910: JRDB BAC per race, KAB per meeting day
     "track_condition",  # #90: JRA rail, cushion and moisture as published
     "win_sales",  # #278: JRA per-race Win sales, one row per publication
+    "jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds",  # #924: JRDB OZ, OW, OU
 )  # fmt: skip
 
 # kind -> the Arrow type the store writes it as (independent of the code under test)
