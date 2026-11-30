@@ -26,7 +26,7 @@ How to read the diagrams:
   (diagram 5); the top-ranked options are shadowed and played by hand with small flat stakes, and no
   code places a bet.
 
-Status as of 2026-11-28. When a ticket in a diagram lands, move its box from planned to built and
+Status as of 2026-12-01. When a ticket in a diagram lands, move its box from planned to built and
 name its module.
 
 ## 1. The decision in one picture
@@ -77,10 +77,13 @@ flowchart TB
     subgraph L1["C1: final-price nowcast"]
         NC0["Drift by pool, odds band and horizon<br/>#116 japan/models/v0/nowcast.py<br/>v0"]
         NC1["Structural nowcast φ_t × s_late, scored for Win and Place (Place by JRA's rule, measured against final votes in #410's v5; which reads stand is withheld, D21)<br/>#85 japan/models/nowcast.py; board quality by horizon #86<br/>built, not adopted"]
+        NCF["Drift nowcast per walk-forward fold at the boards' real ages, T-11 and T-6<br/>(JRA-VAN history boards read at stamp + lag), Win, Place, Quinella and bracket cells,<br/>pre-2014 moves through an era term (D10 as amended)<br/>#794, #795 japan/models/v0/nowcast_folds.py<br/>built"]
+        NCL["Live nowcast: T-11 and T-6 from the history,<br/>the ages under T-6 and the pools the history lacks from our logged days<br/>#796 japan/models/v0/nowcast_folds.py (fit_live)<br/>built"]
+        EXN["Exotic price nowcast: the final Wide, Exacta, Trio and Trifecta<br/>prices from the T-11 and T-6 Win and Quinella boards<br/>#833, checked on our logged exotic boards #834<br/>planned"]
     end
     subgraph L2["C2: per-horse ability and interactions"]
         ABIL["Dynamic rating #91 japan/models/rating.py;<br/>top-3 Plackett-Luce ability, pooled jockey, trainer, sire<br/>#92 japan/models/ability.py<br/>built, not adopted"]
-        INTR["Interactions: horse × jockey, trainer × track, horse aptitude,<br/>trainer debut prior, transfer step #93 japan/models/interactions.py<br/>built, ranked; competition #94: planned"]
+        INTR["Interactions: horse × jockey, trainer × track, horse aptitude,<br/>trainer debut prior, transfer step #93 japan/models/interactions.py;<br/>competition terms #94 japan/models/competition.py<br/>built, ranked"]
         LIN["Lineage prior: sire × surface × band, damsire at 0 or ¼<br/>#95 japan/models/lineage.py;<br/>E37 run #538 japan/studies/lineage.py<br/>scored, not adopted"]
     end
     subgraph L3["C3: speed and par"]
@@ -90,16 +93,20 @@ flowchart TB
         CAL["Calibrated market (D4)<br/>#114 japan/models/v0/calibration.py<br/>v0"]
         RES["Shrunk segment residual<br/>#125 japan/models/v0/residual.py<br/>v0"]
         META["Meta-model #87 japan/models/meta.py;<br/>meld of members #98 japan/models/meld.py,<br/>run japan/studies/meld.py<br/>ranked, not adopted"]
+        STK1["C4 stack v1: the mining members in the offset form,<br/>out of fold at the projected price ln q_proj, and a live fit<br/>behind current.json's ensemble entry<br/>#812 japan/research/ensemble.py (stack_c4_v1)<br/>built, provisional"]
+        STK2["C4 stack v2: every mining member and gradient-boosting variant,<br/>a missing member recorded, the previous ensemble kept for rollback<br/>#835 japan/research/ensemble.py --v2 (stack_c4_v2)<br/>built, provisional"]
     end
     subgraph L5["C5: Place, Wide and exotics"]
         ORD["Discounted Harville ordering<br/>#115 japan/models/v0/ordering.py<br/>v0"]
         EXO["Exotic layer: four orderings, dividend baseline #99<br/>japan/models/exotic.py;<br/>scored against the pools' dividends #459<br/>japan/studies/exotic_c5.py<br/>built, not adopted"]
+        ORDF["Discounted Harville refitted per walk-forward fold,<br/>with its out-of-fold file<br/>#797 japan/models/v0/ordering.py<br/>built"]
     end
     subgraph L6["C6: decision layer, shadow only"]
         SV["Shadow value over nowcast draws<br/>#118 japan/models/v0/shadow_values.py<br/>v0"]
         SLOG["Shadow log at each grid point<br/>#119 japan/shadow/log.py<br/>#120 japan/shadow/day.py<br/>built"]
         STAKE["Shadow EV with our own stake #100<br/>japan/models/decision.py<br/>built"]
         SDEC["Shadow decisions logged and scored #101<br/>japan/models/shadow.py<br/>built"]
+        PLAN["Cover + upside plans per race at T-11 and T-6<br/>#815 japan/betting/plans.py, run #816 japan/research/plans_run.py;<br/>one plan per race on /best #820 japan/board/plans_live.py<br/>built"]
     end
     BOARD --> NC0
     NC0 -.->|"replaced by"| NC1
@@ -120,13 +127,25 @@ flowchart TB
     NC1 -.-> STAKE
     EXO -.-> STAKE
     STAKE -.-> SDEC
+    BOARD --> NCF
+    BOARD --> NCL
+    NCF -.-> EXN
+    META -->|"offset form"| STK1
+    NCF -->|"ln q_proj"| STK1
+    STK1 -->|"widened by"| STK2
+    ORD -->|"per fold"| ORDF
+    NCF --> PLAN
+    ORDF --> PLAN
+    STK1 --> PLAN
+    STK2 --> PLAN
+    NCL -->|"on race day"| PLAN
 
     classDef v0 fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
     classDef built fill:#dcfce7,stroke:#15803d,color:#052e16
     classDef planned fill:#f3f4f6,stroke:#6b7280,stroke-dasharray: 5 5,color:#111827
     class NC0,CAL,RES,ORD,SV v0
-    class ASOF,BOARD,SLOG,NC1,ABIL,STAKE,SPEED built
-    class INTR,META,EXO,SDEC planned
+    class ASOF,BOARD,SLOG,NC1,ABIL,STAKE,SPEED,INTR,META,EXO,SDEC,NCF,NCL,STK1,STK2,ORDF,PLAN built
+    class EXN planned
 ```
 
 The work is split into seven layers, and each is tested both on its own and for what it adds
@@ -136,6 +155,15 @@ market, starting from the market alone so that every member has to earn its weig
 chances into Place, Wide and exotic chances; C6 turns chances and price forecasts into values,
 which are logged in shadow and never bet. The v0 boxes are deliberately simple versions that let
 the whole chain run end to end on race days while the planned layers are built (epic #73).
+
+Epic #790 reads every board at the time a bettor could have seen it. The nowcast and the ordering
+are refitted per walk-forward fold, so each test race is projected by a fit that never saw it, from
+the JRA-VAN history boards named T-11 and T-6 (each available at its stamp plus the measured lag;
+diagram 6). The mining members are stacked in C4's offset form at the projected price, out of fold,
+and a live fit of the stack sits behind the pointer file. The plans turn the stack's Win chances
+and the ordering into cover + upside ticket sets; on race day the same plans read the live nowcast
+and the live stack. The stacks are provisional while their members do not cover the epic's four
+input groups, and each stack is a leaderboard row like any member.
 
 ## 3. Members feeding the meta-model
 
@@ -147,13 +175,28 @@ flowchart LR
     GOING["Going: cushion, moisture, rail setting<br/>#136 japan/jra/going.py<br/>store ingest #90, features #230: planned"]
     BIAS["Within-day track bias<br/>#138, #224 japan/handicap/track_bias.py"]
     RAT["Dynamic rating #91<br/>japan/models/rating.py"]
-    INT["Interactions: jockey, trainer, track #93<br/>japan/models/interactions.py;<br/>competition #94: planned"]
+    INT["Interactions: jockey, trainer, track #93<br/>japan/models/interactions.py;<br/>competition #94 japan/models/competition.py"]
     LIN["Lineage prior: sire × surface × band,<br/>damsire at ¼ #95 japan/models/lineage.py"]
     PL["Plackett-Luce ability on the top 3, pooled jockey,<br/>trainer and sire #92 japan/models/ability.py"]
     PAR["Par and expected top-3 time #96<br/>japan/models/speed.py"]
     PSPD["Horse relative speed, p_speed #97<br/>japan/models/speed_horse.py,<br/>E39 #347 japan/studies/p_speed.py"]
     MKT["Calibrated-market baseline (D4)<br/>#114 japan/models/v0/calibration.py"]
     META["Meta-model at the final price,<br/>shrunk toward the market (α = 0)<br/>#87 japan/models/meta.py;<br/>meld #98 japan/models/meld.py"]
+    FRAME["Master frame through its loaders: the card, the boards<br/>at T-11 and T-6, the capture and pair panels, the runs<br/>#892 japan/frame/"]
+    subgraph MEMB["Mining members, each at T-11 and T-6 (epic #790)"]
+        MFLOW["Money flow against the stock, Win and Place:<br/>board_flow_v1 #810 japan/research/money_flow.py"]
+        MFORM["Market-relative jockey, trainer and pair form (A/E):<br/>form_ae_v1 #811 japan/research/market_form.py,<br/>japan/research/market_form_run.py"]
+        XPOOL["Cross-pool disagreement with the Win board:<br/>board_crosspool_v1 #821 japan/research/cross_pool_mining.py"]
+        SDAY["Same-day crowd state from results readable at t:<br/>same_day_v1 #824 japan/research/same_day_mining.py"]
+        JRDBM["JRDB indices at t against the crowd, private only:<br/>jrdb_v1 #823 japan/research/jrdb_mining.py"]
+        DEBUT["Debut and maiden pack: foals' debut A/E, sale price,<br/>DM/TM at t: debut_v1 #827 japan/research/debut_mining.py"]
+        LAYOFF["Layoff and fitness from the full form:<br/>layoff_v1 #828 japan/research/layoff_mining.py"]
+        ABSB["Day-of announcement absorption, dated scratches:<br/>board_absorption_v1 #829 japan/research/absorption_mining.py"]
+        DRAW["Draw and weight biases crossed with the late move:<br/>draw_v1 #830 japan/research/draw_mining.py"]
+    end
+    MINE["Mining harness: discover on the early years (conditional logit<br/>beside ln q_final, BH FDR, within-race shuffle placebo),<br/>confirm walk-forward at ln q_proj, members out of fold<br/>#807, #808 japan/research/mining.py; #806 core/eval/fdr.py"]
+    GBM["Gradient boosting on every member family's frozen features,<br/>ln q an input or an offset, per walk-forward fold,<br/>each variant a member with its placebo<br/>#813 japan/research/ensemble_gbm.py"]
+    STACK["C4 stack of the out-of-fold members at ln q_proj, provisional:<br/>v1 stack_c4_v1 #812, v2 stack_c4_v2 #835<br/>japan/research/ensemble.py"]
     PP --> HCP
     BIAS -.-> HCP
     PAR -.->|"par swap #219"| HCP
@@ -171,6 +214,13 @@ flowchart LR
     PL -->|"meld #98"| META
     INT -->|"meld #98"| META
     PSPD -.->|"meld export #753"| META
+    FRAME -->|"labels, boards, runs, card"| MEMB
+    MEMB --> MINE
+    MFLOW -->|"frozen features"| GBM
+    MFORM -->|"frozen features"| GBM
+    MINE --> STACK
+    GBM --> STACK
+    META -->|"offset form"| STACK
 ```
 
 The meta-model is where everything known about the horses meets the market's own view, the final
@@ -194,30 +244,43 @@ each block with the availability rule that says when its values are known, so `m
 frame as known at a decision time and `frame_features` approves a column as a feature only from
 the dictionary. The columns each block carries are in
 [the frame dictionary](specs/frame-dictionary.md), the rules in [the frame spec](specs/frame.md).
-Today the money-flow member (`board_flow_v1`, #810 `japan/research/money_flow.py`) reads the
-capture panel and the board prices through the frame's loaders, and the race-day ensemble reads
-the capture panel's values (#814 `japan/board/ensemble_live.py`); the form member, the
-meta-model's stack and the handicap features still read the store tables the blocks are built
-from, and no member calls `mask_at` or `frame_features` yet. The frame also holds inputs no member
-reads yet, such as the weather, sale, mining and notice blocks, and the JRDB odds blocks stay
-pending until the owner's availability rule (#988).
+Today the mining members read their labels, boards, panels and form through the frame's loaders
+(`load_frame`, `load_captures`, `load_pairs`, `load_runs`), and the race-day ensemble reads the capture panel's
+values (#814 `japan/board/ensemble_live.py`); the form member (`form_ae_v1`) reads the jravan
+runs from the store, the JRDB member reads the store's `jrdb_pre_race` beside the frame's labels,
+and the debut member reads the DM/TM versions table beside the frame's sale block; the handicap
+features still read the store tables the blocks are built from, and no member calls `mask_at` or
+`frame_features` yet. The frame also holds inputs no member reads yet, such as the weather and
+notice blocks, and the JRDB odds blocks stay pending until the owner's availability rule (#988).
+
+Each mining family is pre-registered and run by the mining harness: discovery on the early years
+tests each feature beside the final price under a Benjamini-Hochberg screen and a within-race
+shuffle placebo, and confirmation fits the survivors walk-forward on the later years and predicts
+each test race at its projected price, so every member is a set of out-of-fold rows with a placebo
+twin. The gradient-boosting variants fit one model on every member family's frozen features, and
+the C4 stack combines the members and the variants in the meta-model's offset form (diagram 2).
+Nothing is screened out of the record: a member the stack lacks is recorded as missing, and every
+member, its placebo and each stack are leaderboard rows.
 
 ## 4. From Win to Place, Wide and exotics
 
 ```mermaid
 flowchart TD
-    WIN["Win chance p for every runner<br/>C4: #114 v0; #87 meta and #98 meld built, not adopted"]
+    WIN["Win chance p for every runner<br/>C4: #114 v0; #87 meta and #98 meld built, not adopted;<br/>stacks #812, #835 japan/research/ensemble.py, provisional"]
     ORD["Discounted Harville ordering: second and third<br/>place from p, with fitted discount powers<br/>#115 japan/models/v0/ordering.py"]
     TOP3["Chance of every top-3 finishing order"]
     PLACE["Place: chance of finishing in the paid places,<br/>top 3, or top 2 in small fields"]
     WIDE["Wide: chance that both runners of a pair<br/>finish in the top 3"]
     EXO["Quinella, Exacta, Trio and Trifecta chances:<br/>Harville, Henery, quadratic context, discounted Harville<br/>#99 japan/models/exotic.py"]
     BRK["Place and Wide values at the low and the<br/>high end of the bracket the pool shows<br/>#118 japan/models/v0/shadow_values.py"]
-    POOL["Primary baseline: the pool's own final prices (D5)<br/>exotic.dividend_shares, statute de-vig #99;<br/>Place and Wide: P x the statute share, or in a<br/>second family each ticket's own share R x 100/(D + 5),<br/>floor-bound race-pools dropped or kept #459"]
+    POOL["Primary baseline: the pool's own final prices (D5)<br/>exotic.dividend_shares, statute de-vig #99,<br/>Place and Wide: P x the statute share, or in a<br/>second family each ticket's own share R x 100/(D + 5),<br/>floor-bound race-pools dropped or kept #459"]
     DERIV["Secondary baseline: the same ordering fed<br/>the calibrated market alone (D5)<br/>#115 ordering, #114 calibrated market"]
     SCORE["Log loss per pool at 1/k per paid combination<br/>against the pool's dividends (D6): E43 per pool,<br/>E16 on super_premium race-pools, E44 joint vs Win gain<br/>#459 japan/studies/exotic_c5.py;<br/>the D6 top-3 order and placed-set scores no ticket yet"]
-    BLEND["Blend with the pool: alpha q + (1 - alpha) P_C5<br/>on the paid combination, alpha per pool and fold #459;<br/>the log-linear pool_blend #99 waits for full final boards"]
+    BLEND["Blend with the pool: alpha q + (1 - alpha) P_C5<br/>on the paid combination, alpha per pool and fold #459,<br/>the log-linear pool_blend #99 waits for full final boards"]
     FORM["Box, wheel and formation search<br/>#139 japan/betting/formations.py"]
+    QBRD["Quinella and bracket boards at t,<br/>projected by their own nowcast cells<br/>#795 japan/board/snapshot.py, japan/models/v0/nowcast.py"]
+    PLANS["Cover + upside plans in Win, Place, Quinella and Bracket quinella:<br/>the model's top runners boxed, plus every combination whose<br/>model chance is at least k × its crowd chance<br/>#815 japan/betting/plans.py; per fold #816 japan/research/plans_run.py;<br/>one per race on /best #820 japan/board/plans_live.py"]
+    EXNC["Exotic price nowcast: the final Wide, Exacta, Trio and Trifecta<br/>prices from the T-11 and T-6 Win and Quinella boards<br/>#833 planned; checked on our logged exotic boards #834 planned"]
     WIN --> ORD
     ORD --> TOP3
     TOP3 --> PLACE
@@ -234,6 +297,11 @@ flowchart TD
     POOL --> BLEND
     BLEND --> SCORE
     BLEND -.-> FORM
+    WIN --> PLANS
+    ORD -->|"per-fold fit #797"| PLANS
+    QBRD -->|"crowd chances"| PLANS
+    QBRD -.-> EXNC
+    EXNC -.->|"predicted final prices"| FORM
 ```
 
 Place and Wide pay when a horse finishes near the front, so their chances come from the chance of
@@ -244,6 +312,13 @@ which other horses also place, so v0 gives a value at both ends of that range. E
 pools is judged first against the pool's own final prices and only second against the Win-derived
 ordering (D5, D6).
 
+The plans (epic #790) work in the four pools whose prices the nowcast projects: Win, Place,
+Quinella and Bracket quinella. A plan's cover is the box of the model's top runners and its upside
+is every combination the model rates at least k times the crowd, the crowd's chance read from the
+projected board; each pool x cover x k is a variant, and a cover + upside plan is paired with
+upside only on the same races. Wide, Exacta, Trio and Trifecta have no projected price yet: that
+is the exotic nowcast, still planned.
+
 ## 5. How an option is ranked
 
 ```mermaid
@@ -251,7 +326,7 @@ flowchart TD
     PRE["Pre-register the study: Claude freezes its spec<br/>by hash before any scored read, no sign-off wait<br/>#74 core/eval/registry.py"]
     REG["Registry: every run is a record,<br/>failures too, hash-chained<br/>#74 core/eval/registry.py"]
     OOF["Walk-forward out-of-fold fits<br/>on development days (D9, D14)<br/>#70 core/eval/folds.py"]
-    RET["Return per ¥100 at the final dividend,<br/>takeout and breakage included,<br/>with its meeting-bootstrap CI (D7)<br/>#69 core/eval/bootstrap.py;<br/>read from every record: #450 core/eval/leaderboard.py (rows_from_registry),<br/>#451 japan/research/leaderboard_backfill.py"]
+    RET["Return per ¥100 at the final dividend,<br/>takeout and breakage included,<br/>with its meeting-bootstrap CI (D7)<br/>#69 core/eval/bootstrap.py;<br/>read from every record: #450 core/eval/leaderboard.py (rows_from_registry),<br/>#451 japan/research/leaderboard_backfill.py;<br/>pre-2014 payout rates #805 japan/research/pre_reform_takeout.py"]
     SHRINK["Shrinkage of the ranking (D17):<br/>hierarchical within a study #78 core/eval/segment_roi.py,<br/>per pool across studies #449 core/eval/leaderboard.py (shrink)"]
     LB["Leaderboard: every option, model and member a row,<br/>failed variants too, with its CI and the<br/>number of variants searched (D16)<br/>#449 core/eval/leaderboard.py;<br/>horsetrack japan leaderboard #452 japan/research/leaderboard_build.py,<br/>docs/leaderboard/japan.md (public rows only, D21)"]
     SEL{"Top-ranked row: is every selection input<br/>available at the decision time t it is played at<br/>(D2 grid, T-2 primary; as-of views, board at t)?<br/>the row's selection field, #449 core/eval/leaderboard.py;<br/>the owner reads it on the shortlist #455 japan/bets/shortlist.py"}
@@ -262,7 +337,7 @@ flowchart TD
     SETTLE["Development day: settled against<br/>the final dividends<br/>#454 japan/bets/settle.py; the settled file<br/>feeds the shortlist's played-per-option line"]
     DEFER["Holdout day: labelled holdout, not settled at routine<br/>settlement #454 japan/bets/settle.py; to be settled only<br/>at the owner's opening (D15, LockedHoldout.open,<br/>core/eval/holdout.py; settling at the opening not built),<br/>its results kept out of the development ranking (D14)"]
     HOLD["Holdout opening by the owner (D15), once per family<br/>at its power target: checks whether the ranking<br/>holds up, adopts or rejects nothing<br/>#71, #126 core/eval/holdout.py"]
-    DIAG["Reported diagnostics, gating nothing:<br/>log-loss gain over the final price #69 core/eval/scoring.py,<br/>encompassing weight #87 planned,<br/>SPA and StepM #75 core/eval/snooping.py,<br/>tail-return curve #433 core/eval/tail.py"]
+    DIAG["Reported diagnostics, gating nothing:<br/>log-loss gain over the final price #69 core/eval/scoring.py,<br/>encompassing weight #87 planned,<br/>SPA and StepM #75 core/eval/snooping.py,<br/>tail-return curve #433 core/eval/tail.py,<br/>BH FDR and within-race shuffle placebo #806 core/eval/fdr.py"]
     PRE --> REG
     REG --> OOF
     OOF --> RET
@@ -311,9 +386,18 @@ the rows, as diagnostics that gate nothing.
 flowchart TD
     EVE["Before the first race: the card from 00:00 JST,<br/>earlier days' results from the next day on<br/>#80 japan/config/availability.yaml"]
     GO["Going page, used as published by t<br/>#136 japan/jra/going.py"]
-    WT["Race-day body weight and same-day going:<br/>labels for now, post − 60 min once<br/>post_utc exists #227 planned"]
+    WT["Race-day body weight and same-day going,<br/>known from post − 60 min<br/>#227 japan/config/availability.yaml"]
+    WX["JMA weather at the venue's station,<br/>rows readable at t after the station lag<br/>#831 japan/jma/weather.py (read_weather_asof)"]
+    TYB["JRDB TYB odds: release lag measured,<br/>no release rule yet, so a label<br/>#832 japan/research/tyb_lag.py"]
+    LOGG["From T-20: every pool every minute, the card<br/>at every grid point, each pool's total on every capture<br/>#801 japan/logger/schedule.py, #802 japan/jra/official_pages.py,<br/>#800 japan/jra/capture.py, japan/jra/exotic_pages.py"]
     GRID["T-60, T-30, T-16, T-5: grid points,<br/>board at t from the odds log<br/>#24 japan/logger/schedule.py<br/>#113 japan/board/snapshot.py"]
-    T2["T-2: the primary decision time (D2),<br/>shadow values logged at every grid point<br/>#120 japan/shadow/day.py"]
+    LAG["JRA-VAN history board available at its stamp + lag_s;<br/>a board stamped within post_close_min of the post is on no board<br/>lag measured #791 japan/research/board_lag.py;<br/>read #792 japan/board/snapshot.py, rule in japan/config/availability.yaml"]
+    T11["T-11: first checkpoint. History: the board stamped at or<br/>before post − 11, at its lag (history_checkpoint);<br/>race day: the latest prices whose page clock is at or<br/>before post − 11 (live_checkpoint) #792 japan/board/snapshot.py"]
+    T6["T-6: second checkpoint, by the same two rules<br/>#792 japan/board/snapshot.py"]
+    PFR["Rules, member filters and plans measured on the board<br/>projected from T-11 and T-6 by each fold's nowcast<br/>#798 japan/research/predicted_final_inputs.py,<br/>#799 japan/research/member_filter.py, #816 japan/research/plans_run.py"]
+    LATE["How much the pool and the prices move<br/>between T-6, T-3, T-2 and the final<br/>#793 japan/research/late_window.py"]
+    T2["T-2: the primary decision time (D2),<br/>shadow values logged at every grid point<br/>#120 japan/shadow/day.py;<br/>the final checkpoint on /best: T-6's rows on the T-2 board<br/>projected with the live nowcast #796, #818"]
+    BEST["/best: best bets by pool and one plan per race,<br/>at T-11, T-6 and the final checkpoint<br/>#817, #818 japan/board/best_bets.py, #820 japan/board/plans_live.py;<br/>feed and ladder at T-20, T-11, T-6 #819<br/>japan/board/feed.py, japan/board/shadow_feed.py"]
     T1["T-1: last grid point, about when<br/>online sales close"]
     POST["Post time: the off, betting closed"]
     FIN["Final odds posted: the price that pays,<br/>a label or conditioner, never an input at t<br/>#113, #234 japan/board/snapshot.py"]
@@ -321,7 +405,22 @@ flowchart TD
     NEXT["Later races that day may use it once published:<br/>within-day bias #138 japan/handicap/track_bias.py"]
     EVE --> GRID
     GO -.->|"if published by t"| GRID
-    WT -.->|"not yet"| GRID
+    WT -->|"from post − 60 min"| GRID
+    WX --> GRID
+    TYB -.->|"no rule yet"| GRID
+    LOGG --> GRID
+    LOGG --> T11
+    EVE --> T11
+    LAG -->|"history boards"| T11
+    LAG -->|"history boards"| T6
+    T11 --> T6
+    T11 --> PFR
+    T6 --> PFR
+    T6 --> LATE
+    T6 --> T2
+    T11 --> BEST
+    T6 --> BEST
+    T2 -->|"final checkpoint"| BEST
     GRID --> T2
     T2 --> T1
     T1 --> POST
@@ -336,3 +435,12 @@ grid point the models may use only what had been published by then (the rule for
 bet could be placed; the price that actually pays appears only after the off, so before then it can
 only be forecast. A race's result can feed later races the same day, for example through the
 within-day track bias, but only once JRA has published it.
+
+Epic #790 names two checkpoints before the final one, T-11 and T-6, and reads each board at the
+time a bettor could have seen it. A JRA-VAN history board carries only the minute it was stamped,
+so it counts from its stamp plus the lag measured against our own logs, and a board stamped too
+close to the post is never a checkpoint board; a logged board counts by the page's own clock. The
+same rule names the T-11 and T-6 boards in the history (where the nowcast, the members and the
+plans are fitted and measured) and on race day (where /best reads them), so a row measured at T-k
+is played on the board of T-k. From T-20 the logger takes every pool every minute, so the logged
+days hold every pool's board at both checkpoints.

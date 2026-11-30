@@ -29,7 +29,7 @@ flowchart LR
     nk["netkeiba<br>race history"]
     jrdb["JRDB files<br>(licensed)"]
     hkjc["HKJC<br>(paused)"]
-    jma["JMA weather<br>(#89)"]
+    jma["JMA weather<br>AMeDAS station data"]
     jv["JRA-VAN DataLab<br>(licensed)"]
   end
   subgraph mach["Machines"]
@@ -45,13 +45,13 @@ flowchart LR
   nk --> mac
   jrdb --> mac
   hkjc --> mac
-  jma -.-> mac
+  jma --> mac
   jv --> win
   win -->|"export copied"| mac
   vm -->|"pull-vm"| mac
   mac -.->|"heavy fits"| run
   classDef planned stroke-dasharray: 5 5,fill:#f4f4f4,color:#666
-  class jma,run planned
+  class run planned
 ```
 
 | Box | Code |
@@ -61,7 +61,7 @@ flowchart LR
 | netkeiba | `countries/japan/jra/netkeiba/` (parsers and `countries/japan/jra/netkeiba/urls.py`), driven by `countries/japan/jra/adapter.py` |
 | JRDB files | `countries/japan/jrdb/parse.py`, `countries/japan/jrdb/join.py`, `countries/japan/jrdb/pedigree.py`, `countries/japan/jrdb/tables.py`; field specs and data stay under the data dir |
 | HKJC | `countries/hongkong/hkjc/adapter.py` and the parsers beside it; config `countries/hongkong/config/hkjc.yaml` |
-| JMA weather | planned, #89 |
+| JMA weather | `countries/japan/jma/fetch.py` (`horsetrack japan weather fetch`, the station-month pages through `core/ingest/`, #926), `countries/japan/jma/parse.py` and `countries/japan/jma/weather.py` (`horsetrack japan weather build`, #925; `read_weather_asof`, #831), the stations in `countries/japan/jma/stations.yaml`; config `countries/japan/config/jma.yaml`; spec `docs/specs/weather.md` |
 | JRA-VAN DataLab, Windows VM | the export is made by JV-Link on the Windows VM (#196; no repository code runs there; research `docs/research/jravan-cloud-windows.md`) and copied to `raw/jravan/` on the Mac; the parsers are `countries/japan/jravan/` (view 3); spec `docs/specs/jravan.md` |
 | The Mac | the CLI `cli.py` (`horsetrack ...`); every request goes through `core/ingest/fetcher.py`; the LaunchAgent `countries/japan/logger/launchd.py` |
 | Ubuntu A1 VM | set up by `scripts/vm_setup.sh`; units from `countries/japan/logger/systemd.py`; its trial run is #223 |
@@ -129,7 +129,7 @@ flowchart LR
 | `odds_snapshots/{source}/{date}/` | `countries/japan/odds_log.py` from log-day | `countries/japan/board/`, `countries/japan/shadow/day.py`; `countries/japan/logger/compact.py` (into `processed/jra/odds_timeseries/`); `countries/japan/jra/adapter.py` (`_logged_results`: the #225 results sidecars, so the store build fills `races.result_published_utc`); `countries/japan/models/v0/nowcast.py` (`training_examples` fits from it); `countries/japan/logger/compare.py` (the HKTrack cutover comparison) |
 | `vm/{alias}/` | `countries/japan/logger/pull_vm.py` | `board-serve` and `shadow-day` with `--from-vm` |
 | `logs/japan/` | log-day's health lines and block markers (`countries/japan/logger/health.py`, `countries/japan/logger/log_day.py`) | the owner |
-| `models/japan/v0/` | `countries/japan/models/v0/calibration.py`, `countries/japan/models/v0/nowcast.py`, `countries/japan/models/v0/ordering.py`, `countries/japan/models/v0/residual.py` | `countries/japan/models/v0/loader.py` |
+| `models/japan/v0/` | `countries/japan/models/v0/calibration.py`, `countries/japan/models/v0/nowcast.py`, `countries/japan/models/v0/ordering.py`, `countries/japan/models/v0/residual.py`; the per-fold nowcasts `folds/<variant>/` and the live nowcast with its manifest, `countries/japan/models/v0/nowcast_folds.py` (#794, #796); the per-fold ordering (`ordering-fit --folds`, #797); the stack's live fit `ensemble-<id>.json` and current.json's "ensemble" entry, `countries/japan/research/ensemble.py` (#812, #835) | `countries/japan/models/v0/loader.py`; the fold fits by the studies (`nowcast_folds.load_folds`); the ensemble by `countries/japan/board/ensemble_live.py` |
 | `shadow/japan/{date}.jsonl` | `countries/japan/shadow/log.py` (also through `log_decisions` in `countries/japan/models/shadow.py`) | `countries/japan/models/shadow.py` (`read_shadow`, development days only, then `settle_shadow` against the final dividends, #101); the shadow page never reads it |
 | `registry/{country}.jsonl` | `core/eval/registry.py`, from the studies and fits | its committed summary `docs/experiments/registry/japan/`; `countries/japan/research/leaderboard_build.py` (the leaderboard rows) |
 | `reports/` | `core/eval/reports.py` (`write_report`), `core/store/checks.py` | the owner |
@@ -138,7 +138,7 @@ flowchart LR
 | `docs/leaderboard/japan.md` (in git) | `horsetrack japan leaderboard --public`: the public rows, withheld rows listed by id only (D21) | the owner |
 | `bets/japan/{date}.jsonl` | `countries/japan/bets/log.py` (`horsetrack japan bets record`), hash-chained, one file per race day; spec `docs/specs/bet-log.md` | `countries/japan/bets/cli.py` (`check`, `settle`, `shortlist`) |
 | `bets/japan/{date}.settled.json` | `countries/japan/bets/cli.py` (`bets settle`), from `countries/japan/bets/settle.py` | `countries/japan/bets/shortlist.py` (what was played on each option) |
-| `features/`, `jrdb/`, `fixtures/` | `countries/japan/handicap/` feature sets; JRDB specs; real pages for `local` tests | the fits; `countries/japan/jrdb/parse.py`; the `local` tests |
+| `features/`, `jrdb/`, `fixtures/` | `countries/japan/handicap/` feature sets; the mining members' and stacks' out-of-fold rows `features/japan/members/` (`countries/japan/research/mining.py`, `ensemble_gbm.py`, `ensemble.py`, #808, #813, #812) and the mining frames' caches; JRDB specs; real pages for `local` tests | the fits; `countries/japan/research/ensemble.py` and `plans_run.py` (the members); `countries/japan/jrdb/parse.py`; the `local` tests |
 | board page, shadow page | `countries/japan/board/server.py` (`board-serve`, bound to localhost), `countries/japan/board/web/` | the owner's browser |
 | phone via tunnel | `countries/japan/board/tunnel.py` (`board-serve --tunnel`: a cloudflared quick tunnel, every path behind a per-run access token in `board/access-token`; docs/specs/board-feed.md) | the owner's phone |
 
@@ -153,10 +153,11 @@ flowchart TD
   logday["log-day<br>every venue, one process"]
   sched["scheduler<br>one request budget per source"]
   fet["fetcher<br>per-host rate, circuit breaker,<br>block policy"]
-  capj["JRA capture"]
+  capj["JRA capture<br>every pool every minute from T-20,<br>each pool's total (#800-#802)"]
+  capc["JRA card capture<br>at every card grid point (#801)"]
   capn["NAR capture"]
   resp["results polling (#225)"]
-  olog[("odds snapshot log<br>and results sidecar")]
+  olog[("odds snapshot log,<br>card log and results sidecar")]
   health["health lines,<br>block markers, alerts"]
   pull["pull-vm --every<br>live pull (#236)"]
   vmdir[("vm/{alias}/ on the Mac")]
@@ -164,9 +165,11 @@ flowchart TD
   sd --> logday
   logday --> sched
   sched --> capj
+  sched --> capc
   sched --> capn
   sched --> resp
   capj --> fet
+  capc --> fet
   capn --> fet
   resp --> fet
   fet --> olog
@@ -180,9 +183,10 @@ flowchart TD
 | log-day | `countries/japan/logger/log_day.py` (lock, per-source sites, block handling, alerts) |
 | scheduler | `countries/japan/logger/schedule.py`; config `countries/japan/config/logger.yaml` |
 | fetcher | `core/ingest/fetcher.py` (cache-first, per-host rate and breaker, block pages quarantined) |
-| JRA capture, NAR capture | `countries/japan/jra/capture.py`, `countries/japan/nar/capture.py` |
+| JRA capture, NAR capture | `countries/japan/jra/capture.py`, `countries/japan/nar/capture.py`. Tier 1 (Win, Place, Quinella, Wide, bracket quinella) and tier 2 (Exacta, Trio, Trifecta) run at one grain: from post − `hot_races.within_min` (T-20) every pool of a race is due every `hot_races.every_s`, the 5-minute floor before that (#801, owner decision 3c; logger.yaml `tier2.grain`, planned in `countries/japan/logger/schedule.py`); the trifecta rows and the bracket quinella prices are parsed in full (#800, `countries/japan/jra/exotic_pages.py`, `countries/japan/jra/capture.py`), and every capture that prints a pool's total logs it (#802, `countries/japan/jra/official_pages.py`); the health line measures the T-20 gaps (`countries/japan/logger/health.py`) |
+| JRA card capture | `countries/japan/logger/schedule.py` with logger.yaml's `cards` block (`within_s`, `reserve_share`, #801): each card grid point captured within its window, ahead of tier 2's refreshes, into `<VENUE>.cards.jsonl.gz` beside the odds log |
 | results polling | `countries/japan/logger/schedule.py` with logger.yaml's `results` block, `countries/japan/jra/capture.py` |
-| odds snapshot log | `countries/japan/odds_log.py`; spec `docs/specs/odds-log.md` |
+| odds snapshot log | `countries/japan/odds_log.py`; spec `docs/specs/odds-log.md`. Each row keeps its page clock (`source_update_utc`), which names the T-11 and T-6 boards on race day (view 2c) |
 | health lines | `countries/japan/logger/health.py` |
 | pull-vm | `countries/japan/logger/pull_vm.py` |
 
@@ -260,6 +264,90 @@ leaderboard rows is not built.
 Two processes compute shadow values from the same odds log and fits: `shadow-day` seals them into the
 shadow log, and `board-serve` recomputes them for the shadow feed, which never reads the log. Both read
 the VM's pulled copy with `--from-vm`.
+
+### 2c. Checkpoints, the ensemble and the plans on /best (epic #790)
+
+Every board is read at the time a bettor could have seen it, and at the same named checkpoints,
+T-11 and T-6, in the history (where the nowcast, the members, the stack and the plans are fitted and
+measured) and on race day (where /best reads them). A JRA-VAN history row carries only its stamp,
+so it is on a board from its stamp plus the measured lag, and a row stamped within
+`post_close_min` of the post is on no board (owner decision 3a, `boards.jravan_boards` in
+`countries/japan/config/availability.yaml`); a logged row counts by its page clock. The final
+checkpoint is decision.yaml's `primary_min` (T-2), where /best reads T-6's rows on the T-2 board.
+
+```mermaid
+flowchart TD
+  jvt[("jravan odds_timeseries/")]
+  olog[("odds log and card log<br>(every pool every minute from T-20)")]
+  lagr["board lag study"]
+  lagf[("lag file<br>lag_s, post_close_min")]
+  hcp["history checkpoints T-11, T-6<br>stamp + lag, no post-close board"]
+  lcp["race-day checkpoints T-11, T-6, final<br>page clock at or before post − k"]
+  folds[("per-fold nowcast and ordering")]
+  livenc[("live nowcast<br>current.json nowcast")]
+  mine["mining members and<br>gradient-boosting variants"]
+  stack["C4 stack, out of fold,<br>and its live fit"]
+  ens[("ensemble fit<br>current.json ensemble")]
+  plansrun["plan family:<br>cover + upside per fold"]
+  lb[("private leaderboard<br>(reports/)")]
+  proj["board projected<br>to the final"]
+  inputs["member inputs live"]
+  pens["p_ensemble"]
+  best["/best: best bets by pool,<br>one plan per race"]
+  sfeed["shadow feed and ladder<br>(display only)"]
+  exn["exotic price nowcast (#833)"]
+  jvt --> lagr
+  olog --> lagr
+  lagr --> lagf
+  jvt --> hcp
+  lagf --> hcp
+  olog --> lcp
+  hcp --> folds
+  hcp --> livenc
+  olog -->|"logged days"| livenc
+  hcp --> mine
+  folds -->|"ln q_proj"| mine
+  mine --> stack --> ens
+  folds --> plansrun
+  stack --> plansrun --> lb
+  mine --> lb
+  lcp --> proj
+  livenc --> proj
+  lcp --> inputs --> pens
+  ens --> pens
+  proj --> best
+  lb --> best
+  pens --> best
+  pens --> sfeed
+  lcp --> sfeed
+  hcp -.-> exn
+  classDef planned stroke-dasharray: 5 5,fill:#f4f4f4,color:#666
+  class exn planned
+```
+
+| Box | Code |
+| --- | --- |
+| jravan odds_timeseries/ | `countries/japan/jravan/timeseries.py` (view 3); read a day file at a time by `countries/japan/research/predicted_final_inputs.py` (`race_inputs`, #798) |
+| odds log and card log | view 2a: the logger's every-pool grain from T-20 and the card captures (#800-#802) |
+| board lag study, lag file | `countries/japan/research/board_lag.py` (`horsetrack japan board-lag freeze\|run`, #791): each JRA-VAN WIN board matched to its first sighting in our logs; the lag file `reports/jravan-board-lag.json` under the data dir (D21), read by `load_board_lag` in `countries/japan/board/snapshot.py` |
+| history checkpoints | `countries/japan/board/snapshot.py` (`board_at` with `jravan_lag`, `history_checkpoint`, `HISTORY_CHECKPOINTS`, #792); the frame's board blocks `board_t11` and `board_t6` keep the same captures (`countries/japan/frame/checkpoints.py`, #899) |
+| race-day checkpoints | `countries/japan/board/snapshot.py` (`live_checkpoint`, #792): the latest of each price fetched by now whose page clock is at or before post − k; the final checkpoint is `checkpoint_for` in `countries/japan/board/best_bets.py` (#818) |
+| per-fold nowcast and ordering | `countries/japan/models/v0/nowcast_folds.py` (`horsetrack japan nowcast-fit --folds --variant {reform,full-era}`, #794; Quinella and bracket cells, #795), `countries/japan/models/v0/ordering.py` (`horsetrack japan ordering-fit --folds`, #797); under `models/japan/v0/` (view 1b) |
+| live nowcast | `countries/japan/models/v0/nowcast_folds.py` (`fit_live`, `nowcast-fit --live`, #796): Win and Place at T-11 and T-6 from the history, every other cell from our logged development days; current.json's "nowcast" names it, the replaced fit kept as "previous_nowcast" |
+| mining members and gradient-boosting variants | the mining harness `countries/japan/research/mining.py` (#807, #808; `core/eval/fdr.py`, #806) and its families (`money_flow.py`, `market_form_run.py`, `cross_pool_mining.py`, `same_day_mining.py`, `jrdb_mining.py`, `debut_mining.py`, `layoff_mining.py`, `absorption_mining.py`, `draw_mining.py` under `countries/japan/research/`), `countries/japan/research/ensemble_gbm.py` (#813); their out-of-fold rows under `features/japan/members/` |
+| C4 stack, ensemble fit | `countries/japan/research/ensemble.py` (`horsetrack japan ensemble stack\|fit-live [--v2]`, #812, #835) over `countries/japan/models/meta.py` and `countries/japan/models/stacking.py`; `models/japan/v0/ensemble-<id>.json` and current.json's "ensemble" entry, the earlier entry kept as `previous_ensemble` |
+| plan family | `countries/japan/betting/plans.py` (`PLAN_GRID`, `build_plan`, #815), run by `countries/japan/research/plans_run.py` (`horsetrack japan plans-run freeze\|run [--v2]`, #816, #835); its records become leaderboard rows through `countries/japan/research/leaderboard_backfill.py` |
+| private leaderboard | view 2b and view 4 |
+| board projected to the final | `countries/japan/research/predicted_final.py` (`project_board`) with the nowcast current.json names, called from `countries/japan/board/best_bets.py` |
+| member inputs live, p_ensemble | `countries/japan/board/ensemble_live.py` (`member_inputs_live`: the day's odds log through the frame's `panel_values` and the card log through `market_form`; `ensemble_p`, #814), called by `countries/japan/board/server.py` |
+| /best | `countries/japan/board/best_bets.py` (`build_best_bets`; by pool, #817; at T-11, T-6 and the final checkpoint, #818) and `countries/japan/board/plans_live.py` (`race_plan`, #820), served by `countries/japan/board/server.py` (`/best`, `/best-bets`) with `countries/japan/board/web/`; spec `docs/specs/board-feed.md` |
+| shadow feed and ladder | `countries/japan/board/shadow_feed.py` (`p_ensemble`, display only, #814; the ladder at T-20, T-11, T-6 and the final checkpoint, #819), `countries/japan/board/feed.py` (the references `t20_odds`, `t11_odds`, `t6_odds`, `tfinal_odds`, #819) |
+| exotic price nowcast | planned, #833 (checked on our logged exotic boards, #834) |
+
+/best is information only: it prices a plan at the flat stake and places nothing. The stack is
+provisional while its members do not cover the epic's four input groups. Wide, Exacta, Trio and
+Trifecta have no projected price until the exotic nowcast, so the plans cover Win, Place, Quinella
+and Bracket quinella only.
 
 ## 3. History and store flow
 
@@ -380,14 +468,15 @@ flowchart TD
 | loaders | `countries/japan/frame/load.py` (`load_frame`, `load_pairs`, #894), `countries/japan/frame/blocks/captures.py` (`load_captures`, #899), `countries/japan/frame/blocks/runs.py` (`load_runs`, #907): column-scoped reads a year at a time |
 | mask_at | `countries/japan/frame/mask.py` (`mask_at`, `decision_times`, #894): nulls each block's features where its availability is after t, by the block's rule |
 | frame_features | `countries/japan/feature_boundary.py` (`frame_features`, #898): approves a column only as a feature or has column of an `avail` or `static` block of the dictionary, never a `y_` label; the inventory entry is `master_frame` in `countries/japan/config/model_inputs.yaml` |
-| derivation scripts, members | `countries/japan/research/money_flow.py` (`load_captures` and `load_frame`: the capture panel, and the `y_price`, `y_result`, `board_t11` and `board_t6` columns; member `board_flow_v1`, #810) and `countries/japan/board/ensemble_live.py` (`panel_values` of `captures.py` on race day, #814); `research/market_form.py` and `research/ensemble.py` read the store tables the blocks are built from |
+| derivation scripts, members | the mining families under `countries/japan/research/` (view 2c), through `load_frame`, `load_captures`, `load_pairs` and `load_runs`: `money_flow.py` (the capture panel, and the `y_price`, `y_result`, `board_t11` and `board_t6` columns; member `board_flow_v1`, #810), `cross_pool_mining.py` (the pair panel, #821), `same_day_mining.py` (#824), `debut_mining.py` (the sale block, #827), `layoff_mining.py` (the runs, #828), `absorption_mining.py` (#829), `draw_mining.py` (#830) and `jrdb_mining.py` (the labels, #823), and `ensemble_gbm.py` on their frames (#813); `countries/japan/board/ensemble_live.py` (`panel_values` of `captures.py` on race day, #814). `research/market_form.py` reads the jravan runs, `research/jrdb_mining.py` the store's `jrdb_pre_race`, and `research/ensemble.py` the members' out-of-fold files and #811's cached mining frame |
 | JRDB comment block | not built: #920 waits on #715's table |
 
 The frame is one row per JRA runner on every development race day from 2003-10-04, a block and a
 year at a time, and every block declares its availability rule, so what is known at a decision time
 is a property of the file and not of each study. The solid arrows run in code on main. The dashed
 arrows are the wiring still to do: no derivation script calls `mask_at` or `frame_features` yet,
-and most members read the store tables the blocks are built from rather than the frame. The
+so each mining family applies its own as-of rule to the columns it loads, and the form member
+still reads the store tables the blocks are built from rather than the frame. The
 track-condition blocks (`track_first`, `track_last`, #921) are built in code, but they hold no
 file until #228's backfill writes `processed/jra/track_condition.parquet`.
 
