@@ -437,7 +437,7 @@ adopted, and nothing here places or sizes a bet.
 most every `min_rebuild_s` per venue, gzip when asked, no ETag:
 `{race_date, venue, generated_utc, race: {race_id, race_no, post_utc} | null, checkpoint_min,
 frozen, measured_at, cells, board_capture_utc, note, best_bets: [...], unmatched: [...],
-by_pool: [...]}`.
+by_pool: [...], plans: [...]}` (`plans`: see "Plans" below, #820).
 
 - Rows: the private leaderboard JSON (`leaderboard_build.PRIVATE_JSON` under the reports dir,
   read at the first request and again when its size or mtime changes; [] without it). Eligible:
@@ -501,6 +501,62 @@ beyond the strong and muted highlight classes. On the race page the race's
 top three best bets each carry a rank badge in their row (`data-best-rank`, `data-highlight`
 `strong` or `muted`, by class, never an inline style), only for the payload of the race drawn,
 and the page states the selection rule beside them (`data-best-rule`).
+
+### Plans
+
+Code: `board/plans_live.py` (`race_plan`), `best_bets.build_best_bets` (`plans`), the section in
+`board/web/shadow.js`, ticket #820 (owner, 2026-11-29: one plan per race, ranked, on /best; cover
+only when it raises the plan's return). Information only: the flat amount per ticket prices the
+plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not enforced here.
+
+- Payload: `plans` is one entry per race of the venue whose post time (the sidecar's) is after
+  now, `{race_no, race_id, post_utc, checkpoint_min, plan, reason}`, exactly one of `plan` and
+  `reason` not null. The races with a plan come first, by the plan row's shrunk return per 100 yen
+  descending (race number on a tie), then the races without one by race number. `[]` once the
+  venue's last race has gone. `checkpoint_min` is the race's own checkpoint (`checkpoint_for`:
+  11, 6 or `final_min`), as for best bets.
+- `plan`: `pool`, `cover_n` (int or null), `k` (float), `option_id`, `family_id`, `selection`,
+  `shrunk_per_100`, `return_per_100`, `ci_lo`, `ci_hi`, `ci_level`, `n`, `n_unit`, `n_meetings`,
+  `variants_searched` (the row's), `provisional` (the pointer's ensemble entry's flag),
+  `tickets` (`[{pool, combination, horses}]` as in `best_bets`: combination the feed's text, horses
+  `[{no, name}]` from the card log, null for Bracket quinella) and `cost_yen`.
+- The board: the race's board at its checkpoint (`snapshot.live_checkpoint`, as for the next
+  race's best bets) projected to the final with `models.nowcast`; the card's class and surface and
+  JRA's brackets of the field drawn (none with 8 or fewer runners: no Bracket quinella plan).
+- Candidates: the private leaderboard's rows of a `japan-plans-*` family (#816) at the
+  checkpoint's selection `predicted_final@T-k` (T-11 at T-11; T-6 at T-6 and at the final
+  checkpoint), kind `rule` (the placebo twins are comparators), not descriptive (the
+  `/vs-upside-only` pairing rows), with a shrunk return, n >= 100 and n_meetings >= 20. The option
+  id's variant `<pool>|cover<n>|k<k>@T-<k>` gives the plan's (pool, cover_n, k).
+- The cover rule: a cover + upside variant is a candidate only when its shrunk return is strictly
+  above that of the eligible upside-only row of the same pool, k and checkpoint, whether or not
+  that row buys on the board.
+- The plan: p is `ensemble_live.ensemble_p` on the race's member inputs (`member_inputs_live` at
+  the rows' checkpoint, 11 or 6), at q the projected board's 1/Win odds over its Win runners. The
+  candidates are read by shrunk return descending (option id on a tie) and the first whose
+  `betting.plans.build_plan` buys something is the plan: model chances `plans.model_chances` on p
+  with `models.ordering`, crowd chances `plans.crowd_chances` on the projected board, the board's
+  Win runners the starters.
+- The cost: the plan's tickets x `flat_stake_yen` of `countries/japan/config/betting.yaml`, read at
+  every build (`bets.log.load_limits`).
+- Reasons (no plan): `no board captured yet`, `no nowcast: no predicted final board`, `no plan row
+  eligible at T-<k>`, `no ensemble in the model pointer`, `no member inputs for this race` (no
+  provider, or it gave None), `no member inputs: <text>` (the provider raised a ValueError, e.g.
+  before T-k), `member inputs failed: <error>` (logged), `MissingInput`'s own text (e.g. `no live
+  fit for <stem> at T-<k>`), or `no eligible plan buys on this board at T-<k>`.
+- The server passes `member_inputs_live` on the live day folder; with a `day_dir` (a replay) it
+  passes none, so every race says `no member inputs for this race`.
+- The page: one element `data-best-plans` above the next race's bet-type sections, one
+  `data-best-plan="<race_id>"` per entry in the payload's order, each with its tickets
+  (`data-plan-ticket`, `data-plan-pool`, `data-plan-combination`), its cost (`data-plan-cost`), the
+  row's figures (`data-col` shrunk, raw, ci, bets, meetings, variants) and, when the plan is
+  provisional, a `data-plan-provisional` label; a race without a plan shows its reason. The rank
+  badge uses the strong and muted classes only; no inline style. A payload without `plans` draws
+  no plan.
+- Rulings: a pure-cover variant (no upside, k none) is never a plan: a plan is upside only or
+  cover + upside, and the cover rule compares against upside only. A cover + upside variant whose
+  same (pool, k, checkpoint) upside-only row is absent or ineligible is not used: the cover must
+  be shown to beat upside only.
 
 ## Access
 

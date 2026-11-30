@@ -33,7 +33,10 @@
  * /shadow-feed (shown, never selecting), the rule in plain English, the duplicate rows and the
  * rows no matcher reads, its checkpoint (`data-best-checkpoint`, T-11, T-6 or the final minute)
  * and, at the final checkpoint, which rows it reads (`data-best-measured`: T-6's, with the logged
- * cells, #818). The race follows the URL hash as on the board page.
+ * cells, #818). Above the next race, the payload's `plans` (#820): one plan per upcoming race in
+ * the payload's order (data-best-plans, data-best-plan), its tickets, cost, figures and a
+ * "provisional" label while the ensemble is; a race without a plan shows its reason.
+ * The race follows the URL hash as on the board page.
  * Values are gross return per 1 yen at the final price: information only, nothing here is a bet.
  * On a WIN5 day (#135) a line above the board, the element with data-win5, shows the shadow feed's
  * `win5`: the whole WIN5 pool's gross return per 1 yen with the carryover (two decimals), the
@@ -548,13 +551,100 @@
     return out + "</li>";
   }
 
+  /* ------------------------------------------------------------ plans (#820) */
+
+  var PLAN_RULE = "One plan per race still to run, ranked by shrunk return per ¥100: the plan " +
+    "row of the private leaderboard (upside only, or cover plus upside) with the highest shrunk " +
+    "return at the race's checkpoint, with at least 100 races and 20 meetings, that buys " +
+    "something on the predicted final board with the ensemble's Model p. Cover is kept only when " +
+    "its row ranks above the same bet type's upside-only row. The cost is the tickets at the " +
+    "flat amount per ticket of betting.yaml.";
+
+  /* The payload's `plans` (one entry per upcoming race, in the server's order), or null when the
+   * payload has none (an older server). */
+  function plansOf(best) {
+    var plans = own(best, "plans");
+    return Array.isArray(plans) ? plans.filter(function (e) { return e && typeof e === "object"; })
+      : null;
+  }
+
+  function planHead(entry) {
+    var no = num(own(entry, "race_no"));
+    var postMs = board.instantMs(own(entry, "post_utc"));
+    var k = num(own(entry, "checkpoint_min"));
+    return '<p class="meta mono"><span>' + esc(no === null ? own(entry, "race_id") : no + "R") +
+      "</span>" + (postMs === null ? "" : "<span>Post " + esc(new Date(postMs + 9 * 3600 * 1000)
+        .toISOString().slice(11, 16)) + " JST</span>") +
+      (k === null ? "" : "<span>" + esc(k) + " min checkpoint</span>") + "</p>";
+  }
+
+  function planHtml(entry, rank) {
+    var raceId = String(own(entry, "race_id"));
+    var plan = own(entry, "plan");
+    var out = '<li class="best-bet" data-best-plan="' + esc(raceId) + '">';
+    if (!plan || typeof plan !== "object") {
+      var reason = own(entry, "reason");
+      return out + planHead(entry) + '<p class="muted small">No plan: ' +
+        esc(typeof reason === "string" && reason ? reason : "no reason given") + "</p></li>";
+    }
+    var code = String(own(plan, "pool"));
+    var tickets = own(plan, "tickets");
+    tickets = Array.isArray(tickets) ? tickets.filter(function (t) {
+      return t && typeof t === "object";
+    }) : [];
+    var cover = num(own(plan, "cover_n")), k = num(own(plan, "k"));
+    var shape = (cover === null ? "upside only" : "cover the top " + cover + " + upside") +
+      (k === null ? "" : " at " + k + " × the crowd's chance");
+    var t = tone(plan), n = tickets.length;
+    var cost = num(own(plan, "cost_yen"));
+    var each = cost !== null && n ? cost / n : null;
+    out += '<div class="best-head"><span class="' + BADGE_CLASS[t] + '" data-highlight="' + t +
+      '">' + esc(rank) + '</span><b data-col="plan">' +
+      esc(has.call(POOL_NAMES, code) ? POOL_NAMES[code] : code) + " · " + esc(shape) + "</b>" +
+      (own(plan, "provisional") === true
+        ? ' <span class="chip" data-plan-provisional>provisional</span>' : "") + "</div>" +
+      planHead(entry) +
+      '<ul class="plan-tickets small mono">' + tickets.map(function (tk) {
+        return '<li data-plan-ticket data-plan-pool="' + esc(own(tk, "pool")) +
+          '" data-plan-combination="' + esc(own(tk, "combination")) + '">' +
+          esc(ticketText(tk)) + "</li>";
+      }).join("") + "</ul>" +
+      '<p class="small" data-plan-cost>Cost ' + (cost === null ? DASH : "¥" +
+        cost.toLocaleString("en")) + ": " + n + " ticket" + (n === 1 ? "" : "s") +
+      (each === null ? "" : " at ¥" + each.toLocaleString("en") + " each") + "</p>" +
+      '<dl class="best-figures">' +
+      item("Shrunk / ¥100", "shrunk", one(own(plan, "shrunk_per_100"))) +
+      item("Raw / ¥100", "raw", one(own(plan, "return_per_100"))) +
+      item("CI", "ci", one(own(plan, "ci_lo")) + " to " + one(own(plan, "ci_hi"))) +
+      item("Races", "bets", own(plan, "n") === null ? DASH : String(own(plan, "n"))) +
+      item("Meetings", "meetings",
+        own(plan, "n_meetings") === null ? DASH : String(own(plan, "n_meetings"))) +
+      item("Variants", "variants", String(own(plan, "variants_searched"))) + "</dl>";
+    return out + "</li>";
+  }
+
+  /* The plans section (#820): every entry once, in the payload's order, before the pool sections;
+   * "" when the payload has no plans. */
+  function plansHtml(best) {
+    var entries = plansOf(best);
+    if (entries === null || !entries.length) return "";
+    var rank = 0;
+    return '<section class="best-plans" data-best-plans><h3>Plans · one per race</h3>' +
+      '<p class="legend">' + esc(PLAN_RULE) + "</p>" +
+      '<ol class="best-list">' + entries.map(function (e) {
+        var plan = own(e, "plan");
+        if (plan && typeof plan === "object") rank += 1;
+        return planHtml(e, rank);
+      }).join("") + "</ol></section>";
+  }
+
   /* The best-bets tab of one venue: `best` is one /best-bets?venue= payload. */
   function renderBestBets(best, feed, shadowFeed, opts) {
     opts = opts || {};
     var venue = String(own(best, "venue") || "");
     var raceId = bestRaceId(best);
     var out = '<section class="best" data-best-venue="' + esc(venue) + '"><div class="pool-head">' +
-      "<h2>Best bets · " + esc(venue) + "</h2></div>";
+      "<h2>Best bets · " + esc(venue) + "</h2></div>" + plansHtml(best);
     if (raceId === null) {
       return out + '<p class="muted small">No race left at this venue today.</p></section>';
     }

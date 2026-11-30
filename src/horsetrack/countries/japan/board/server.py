@@ -8,7 +8,9 @@ docs/specs/board-feed.md) with an ETag, so the page's poll costs a 304 when noth
 `/shadow-feed` (`build_shadow` of the day, with the same ETag, gzip and throttle as /feed) and
 `/best-bets?venue=<VENUE>` (ticket #714: `best_bets.build_best_bets` of that venue's next race as
 of `feed.utc_now`, from the private leaderboard JSON `leaderboard-japan.json` under the reports
-dir, read at start and again when it changes; rebuilt at most every `min_rebuild_s` per venue).
+dir, read at start and again when it changes; rebuilt at most every `min_rebuild_s` per venue; its
+plans, #820, read each race's ensemble member inputs with `ensemble_live.member_inputs_live` from
+the live day folder, none when a `day_dir` is given).
 Anything else is 404: no listings, no other files. Every response carries
 Cache-Control no-store, X-Robots-Tag noindex nofollow, Referrer-Policy no-referrer,
 X-Content-Type-Options nosniff and X-Frame-Options DENY.
@@ -66,6 +68,7 @@ import typer
 from horsetrack.core import paths
 from horsetrack.countries.japan.board import feed as board_feed
 from horsetrack.countries.japan.board.best_bets import LeaderboardFile, build_best_bets
+from horsetrack.countries.japan.board.ensemble_live import member_inputs_live
 from horsetrack.countries.japan.board.feed import build_board
 from horsetrack.countries.japan.board.flags import FlagRules, load_flag_rules
 from horsetrack.countries.japan.board.shadow_feed import build_shadow
@@ -238,6 +241,18 @@ class BestBets:
         self._cache: dict = {}
         self._bodies: dict[str, tuple[float, bytes]] = {}
 
+    def _inputs(self, race_id: str, checkpoint: int):
+        """The race's ensemble member inputs at T-`checkpoint` as of the server's clock (#820),
+        from the live day folder (`member_inputs_live`; a replay's `day_dir` passes none)."""
+        _, _, venue, race_no = race_id.rsplit(":", 3)
+        return member_inputs_live(
+            self.race_date,
+            venue,
+            int(race_no),
+            now=board_feed.utc_now(),
+            checkpoint=checkpoint,
+        )
+
     def current(self, venue: str) -> bytes | None:
         """The venue's body; None before any build of it succeeded."""
         with self._lock:
@@ -256,6 +271,7 @@ class BestBets:
                     now=board_feed.utc_now,
                     day_dir=self.day_dir,
                     cache=self._cache,
+                    ensemble_inputs=None if self.day_dir is not None else self._inputs,
                 )
             except Exception:  # keep the last good body; try again on the next request
                 log.exception("best bets for %s %s: build failed", self.race_date, venue)
