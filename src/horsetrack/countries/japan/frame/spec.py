@@ -12,7 +12,8 @@ how a block reads its sources.
   a table with no race_date (a master, a pedigree) by key, column-scoped; `read_dividends` reads
   the jravan dividends (no race_date either) over the development days asked, by the race ids'
   days (#908); `read_file` reads a Parquet file that is not a store table (column-scoped, with
-  filters) and records it as an input the same way.
+  filters) and records it as an input the same way; `add_input` records another file a block
+  reads as an input (#899).
 """
 
 from __future__ import annotations
@@ -161,9 +162,7 @@ def read_file(
     """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
     (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
     path = paths.data_dir() / relative
-    collected = _COLLECTED.get()
-    if collected is not None:
-        collected.inputs[Path(relative).as_posix()] = path
+    add_input(path)
     return pq.read_table(path, columns=list(columns), filters=filters)
 
 
@@ -194,6 +193,14 @@ def _input(source: str, table: str) -> Path:
     if collected is not None:
         collected.inputs[relative.as_posix()] = paths.data_dir() / relative
     return paths.data_dir() / relative
+
+
+def add_input(path: Path) -> None:
+    """Make `path`, a file under the data dir, an input of the block being built (for a file a
+    block reads other than through `read_year`, `read_static` or `read_file`)."""
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[path.relative_to(paths.data_dir()).as_posix()] = path
 
 
 def count(name: str, value: int) -> None:
