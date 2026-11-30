@@ -63,9 +63,8 @@ from horsetrack.core.store.build import arrow_schema
 
 # isort: split
 # (its own block: the module this ticket creates)
-from horsetrack.countries.japan.research.market_form import ae_table, form_features, load_runs
-
 from horsetrack.countries.japan.research import market_form
+from horsetrack.countries.japan.research.market_form import ae_table, form_features, load_runs
 
 COUNTRY = "japan"
 DATA_VAR = "HORSETRACK_DATA_DIR"
