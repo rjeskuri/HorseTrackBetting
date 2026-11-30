@@ -9,7 +9,8 @@ spine days, and its reader `load_captures` (docs/specs/frame.md, "The capture pa
   file name's date, looked up at the call, whatever the spine handed in names). A missing day file
   is counted (`missing_day_file`), and so are the holdout days skipped (`holdout_day`).
 - Rows come from the WIN and PLACE rows of the races on the spine: `win_odds`, `place_lo`,
-  `place_hi` (float32), `scratched` (the WIN or PLACE row's status_raw is 'SCR'), the capture's
+  `place_hi` (float32), `scratched` (the WIN or PLACE row's status_raw, stripped, is 'SCR',
+  '****' or '----', `checkpoints.is_scratch`; '0000', no votes, is none; #1020), the capture's
   `__pool__` investments, `avail_utc` (stamp + lag_s), `min_to_post` ((post - stamp) in minutes)
   and `horse_id`, the spine's runner of that horse_no (null where the spine has none, counted as
   `no_spine_runner`). A capture without WIN or PLACE rows adds no row.
@@ -28,8 +29,8 @@ import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import is_holdout_day
-from horsetrack.countries.japan.board.snapshot import LAG_FILE, SCRATCHED, BoardLag, load_board_lag
-from horsetrack.countries.japan.frame.checkpoints import kept_captures
+from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
+from horsetrack.countries.japan.frame.checkpoints import is_scratch, kept_captures
 from horsetrack.countries.japan.frame.rules import block_rule
 from horsetrack.countries.japan.frame.spec import Block, Column, add_input, count, frame_dir
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
@@ -143,7 +144,7 @@ def panel_values(day: pd.DataFrame, lag: BoardLag, runners: pd.DataFrame) -> pd.
     horses = horses.loc[horses["horse_no"].notna()].astype({"horse_no": "int64"})
     if horses.empty:
         return _typed(pd.DataFrame({name: [] for name in _DTYPES}))
-    horses = horses.assign(scr=horses["status_raw"].eq(SCRATCHED).fillna(False).astype(bool))
+    horses = horses.assign(scr=is_scratch(horses["status_raw"]))
     each = [*_CAPTURE, "horse_no"]
     win = _last(horses.loc[horses["pool"] == "WIN"], each)
     place = _last(horses.loc[horses["pool"] == "PLACE"], each)
@@ -276,7 +277,8 @@ def _columns() -> list[Column]:
             "feature",
             "bool",
             "jravan/odds_timeseries.status_raw (WIN, PLACE)",
-            "true where the WIN or PLACE row is 'SCR', else false",
+            "true where the WIN or PLACE row's status_raw, stripped, is 'SCR', '****' or '----', "
+            "else false",
         ),
         *pools,
     ]
