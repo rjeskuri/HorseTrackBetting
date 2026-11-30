@@ -7,15 +7,18 @@ how a block reads its sources.
 - `Block` is one entry of a block module's `BLOCKS` tuple, `Column` one column it writes.
 - `read_year` reads a store table over one year's development days on or after FRAME_START
   (`models.v0.store.read_store_table`: holdout days dropped, their row groups unread, narrowed by
-  `where` in the scan), and `count` records a count; both reach the build record of the block
-  being built (`frame.build`). `read_static` reads a table with no race_date (a master, a
-  pedigree, the dividends) by key, column-scoped.
+  `where` in the scan), `read_undated` a whole table without a race day, and `count` records a
+  count; all reach the build record of the block being built (`frame.build`). `read_static` reads
+  a table with no race_date (a master, a pedigree) by key, column-scoped; `read_dividends` reads
+  the jravan dividends (no race_date either) over the development days asked, by the race ids'
+  days (#908); `read_file` reads a Parquet file that is not a store table (column-scoped, with
+  filters) and records it as an input the same way.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
@@ -28,6 +31,7 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 from horsetrack.core import paths
+from horsetrack.countries.japan.jravan import dividends
 from horsetrack.countries.japan.models.v0.store import read_store_table
 
 FRAME_START = date(2003, 10, 4)  # the first day of the JRA-VAN live-odds series
@@ -140,15 +144,46 @@ def read_year(
     )
 
 
+def read_undated(table: str, *, columns: Sequence[str], source: str = "jravan") -> pa.Table:
+    """The `columns` of a whole table without a race day (such as jravan `course_notes`, #915),
+    which holds no holdout row to drop; the file becomes an input of the block being built."""
+    if not columns:
+        raise ValueError("columns are required: name the columns to read (no whole-table read)")
+    schema = pq.read_schema(paths.data_dir() / "processed" / source / f"{table}.parquet")
+    if "race_date" in schema.names:
+        raise ValueError(f"{table} has race days: read it through read_year")
+    return pq.read_table(_input(source, table), columns=list(columns))
+
+
+def read_file(
+    relative: str | Path, *, columns: Sequence[str], filters: list[tuple] | None = None
+) -> pa.Table:
+    """The Parquet file `relative` (to the data dir) read for `columns` and `filters`
+    (`pyarrow.parquet.read_table`); the file becomes an input of the block being built."""
+    path = paths.data_dir() / relative
+    collected = _COLLECTED.get()
+    if collected is not None:
+        collected.inputs[Path(relative).as_posix()] = path
+    return pq.read_table(path, columns=list(columns), filters=filters)
+
+
 def read_static(
     table: str, *, columns: Sequence[str], key: str, values: Sequence[str], source: str = "jravan"
 ) -> pa.Table:
-    """The rows of a table with no race_date (a master, a pedigree, the dividends) whose `key` is in
+    """The rows of a table with no race_date (a master, a pedigree) whose `key` is in
     `values`, holding exactly `columns` (the key among them); the file becomes an input of the
     block being built. Only the named columns and the matching rows are read."""
     return pq.read_table(
         _input(source, table), columns=list(columns), filters=[(key, "in", list(values))]
     )
+
+
+def read_dividends(race_dates: Iterable[date], *, columns: Sequence[str]) -> pa.Table:
+    """`jravan.dividends.read_dividends`: the jravan dividends of the development days among
+    `race_dates`, holding exactly `columns`, no byte of a holdout day's row group read (#908); the
+    file becomes an input of the block being built."""
+    _input(dividends.SOURCE, dividends.NAME)
+    return dividends.read_dividends(race_dates, columns=columns)
 
 
 def _input(source: str, table: str) -> Path:

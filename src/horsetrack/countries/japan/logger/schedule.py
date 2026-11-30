@@ -47,6 +47,29 @@ call is the same with the cards as without. A grid point is tried once; a failed
 logged and is no venue's failure (a CircuitOpen is a block, per `on_block`). A site without
 `capture_cards` or a store without `write_cards` (one from before #426): no cards.
 
+Every pool every minute from T-20 and the cards on time (ticket #801, decision 3c; logger.yaml
+`tier2.grain`, `cards.within_s` and `cards.reserve_share`, JRA only). With `grain` tier 2 keeps
+tier 1's grain on deadlines of its own (a VenueState of its own, `_Venue.t2`; hot until the post),
+planned as tier 1's at the round's start, hot races first, in what tier 1's plan, the results polls
+and the post-time reads leave of the round's budget. Tier 1 keeps the round first: tier 2 is sent
+after it, in its waits for min_poll_interval_s, and before one of its jobs only when a hot tier-2
+race would otherwise start past its deadline and every tier-1 job still starts by its own and ends
+by the next round; a tier-2 job that does not fit is cut to the races that do. Tier 1's plan gives
+way only to what cannot wait (tier 2's hot races, a card point the next round could not keep), and
+only with races whose deadline is half the floor away: those planned at 09:30, from which the floor
+counts. A failed tier-2 capture counts as an attempt: its hot races are due again from the next
+round, after those tried before them, the others at their floor. With within_s each card grid
+point is captured within within_s after the point: between rounds at the point, and in a round
+from tier 2's share, up to reserve_share of the round's budget: a point the next round could not
+keep takes any race not hot, one past its window (its one late try) any race but a hot one the next
+round would be late for (a point inside the hot window, T-10 and T-3, that one too), the others only
+tier 2's refreshes its deadlines do not need. A point is tried twice at most in its window, and late
+once when it never was. A long round (every_s at least floor_s: the 07:00 window, the night) starts
+each capture at its races' latest capture + every_s, so every round keeps the first's times (no
+pool's gap over every_s) and the time the first round's discovery and reads took stays free for the
+cards at each round's start; there the reads come last. VenueSummary.cards_captured / cards_due
+count the points captured on time and those due.
+
 Results (ticket #225, logger.yaml `results`, JRA only): each venue with post times polls the
 site's `published_results` from its first post to its last post + until_min, at most every
 every_s, and writes each race the first time a poll shows its official result, at the instant that
@@ -128,6 +151,7 @@ _EPS = 1e-9
 # the capture's verdict on an error page.
 _CALL_ERRORS = (WrongMeeting, NotListed, FetchError, ValueError)
 _RESULTS_REQUESTS = 2  # a results poll: the レース結果 menu and the meeting's race list
+_FIT_S = 1e-3  # #801: a capture ending this little past its window still fits (clock rounding)
 
 
 class Site(Protocol):
@@ -203,6 +227,11 @@ class VenueSummary:
     stopped: str | None = None  # 'ended', 'wrong_meeting', 'circuit_open' or 'error'
     longest_cycle_s: float = 0.0  # longest full cycle: first capture start to last capture end
     tier2_skipped: int | None = None  # grid points (race x grid value) not captured; None: off
+    # #801: card grid points (race x card grid value) captured on time (within cards.within_s of
+    # the point; without within_s, in their stretch) and due (races with a post time x grid
+    # values); None: no cards
+    cards_captured: int | None = None
+    cards_due: int | None = None
 
 
 @dataclass
@@ -331,7 +360,11 @@ class _Deadlines:
 
 
 def _deadlines(
-    now: datetime, eligible: list[VenueState], config: Mapping[str, Any], every: float
+    now: datetime,
+    eligible: list[VenueState],
+    config: Mapping[str, Any],
+    every: float,
+    hot_first: bool = False,
 ) -> _Deadlines:
     """A race's deadline: a hot race's latest capture + every_s (counted from the hot window's
     start when it was captured before it), at most its latest + floor_s; a race not hot whose post
@@ -341,7 +374,7 @@ def _deadlines(
     race whose deadline falls before the end of the next round (which may start it anywhere in
     its every_s). Each group goes by deadline, then by post. A hot race never captured, or every
     hot race without every_s, is a must at once; a race not hot never captured is the full
-    cycle's."""
+    cycle's. `hot_first` (#801, tier 2's): the hot races of both groups before the others."""
     hot = config["hot_races"]
     grain, floor = hot.get("every_s"), hot.get("floor_s")
     e = timedelta(seconds=every)
@@ -389,7 +422,10 @@ def _deadlines(
                 along.append(item)
             if (i, n) not in hot_set and not must and _not_fresh(now, at, floor):
                 ahead.append(item)
-    order = [(i, n) for *_, i, n in sorted(musts) + sorted(soon)]
+    ranked = sorted(musts) + sorted(soon)
+    if hot_first:  # a stable split: hot first, each part in the order above
+        ranked = sorted(ranked, key=lambda x: x[2:] not in hot_set)
+    order = [(i, n) for *_, i, n in ranked]
     return _Deadlines(order, [(i, n) for *_, i, n in sorted(along)],
                       [(i, n) for *_, i, n in sorted(ahead)], hot_set, kept, dues)  # fmt: skip
 
@@ -473,11 +509,12 @@ def _plan(
     rps: float,
     every: float | None = None,
     budget: float | None = None,
+    hot_first: bool = False,
 ) -> tuple[list[Job], int, list[Refresh]]:
     """plan_round's jobs, how many race captures were due at the venues it could capture, and the
     full-cycle races picked that are not hot, in the order picked. `every`: the round's every_s
     (None: the window in force at `now`); `budget`: the requests the round may spend (None: every
-    x rps)."""
+    x rps); `hot_first`: _deadlines'."""
     every = _every_s(now, config) if every is None else every
     if every is None:
         return [], 0, []
@@ -492,7 +529,7 @@ def _plan(
     due = {v.code: _cycle_due(v, now, config) for v in eligible}
     plan = None
     if _grain(config):
-        plan = _deadlines(now, eligible, config, every)
+        plan = _deadlines(now, eligible, config, every, hot_first)
         first, hot = plan.first, plan.hot
     else:  # #24: every hot race, nearest post first
         ranked = sorted(
@@ -644,6 +681,12 @@ class _Venue:
     tier2_tried: set[tuple[int, int]] = field(default_factory=set)  # (race, grid value)
     tier2_got: set[tuple[int, int]] = field(default_factory=set)  # tried and written
     cards_tried: set[tuple[int, int]] = field(default_factory=set)  # (race, card grid value)
+    # #801: tier 2's own deadlines with `tier2.grain` (its post times and stop are the venue's)
+    t2: VenueState | None = None
+    cards_got: set[tuple[int, int]] = field(default_factory=set)  # (race, g) written (#801)
+    # (race, g) -> (tries, the round of the latest); tried twice at most on time, late only once
+    # and only when never tried (#801)
+    cards_tries: dict[tuple[int, int], tuple[int, datetime]] = field(default_factory=dict)
     published: set[int] = field(default_factory=set)  # races whose result this run has logged
     results_polled: datetime | None = None  # when the latest results poll started
     results_ok: datetime | None = None  # when the latest successful results poll returned
@@ -776,6 +819,15 @@ class _Day:
             log.warning("race cards off: the site or store has no card methods")
             self.cards = None
         self.card_grid = sorted(set(self.cards["grid_min"]), reverse=True) if self.cards else []
+        # #801: tier 2 at tier 1's grain (a schedule with #387's deadlines only), and the cards
+        # within within_s of each point from a reserved share of the round
+        self.t2_grain = bool(self.tier2 and self.tier2.get("grain")) and _grain(config)
+        within = (self.cards or {}).get("within_s")
+        self.card_within = None if within is None else timedelta(seconds=float(within))
+        self.card_share = float((self.cards or {}).get("reserve_share") or 0.0)
+        self.spent = 0.0  # the round's planned requests so far (#801: what tier 2 and cards see)
+        self.round: tuple[datetime, Mapping[str, Any], bool] | None = None  # (start, schedule, jit)
+        self.t2_pending: list[Job] = []  # the round's tier-2 jobs not sent yet (#801)
         self.first = _windows(race_date, config)[0][0]  # W, the race date's first window
         self.day_before = config.get("day_before")
         if self.day_before and not callable(getattr(site, "sales_open", None)):
@@ -886,6 +938,11 @@ class _Day:
                 self.summary.venues[code] = self.venues[code].summary
                 if self.tier2:
                     self.venues[code].summary.tier2_skipped = 0
+                if self.t2_grain:
+                    self.venues[code].t2 = VenueState(code=code)
+                if self.cards:
+                    self.venues[code].summary.cards_captured = 0
+                    self.venues[code].summary.cards_due = 0
 
     def _stop(self, v: _Venue, reason: str) -> None:
         v.state.stopped = v.summary.stopped = reason
@@ -966,7 +1023,8 @@ class _Day:
             return
         self.switched = True
         for v in self.venues.values():
-            v.state.cycle_start, v.state.cycle_left = None, None
+            for state in (v.state, v.t2) if v.t2 is not None else (v.state,):
+                state.cycle_start, state.cycle_left = None, None
 
     # ------------------------------------------------ rounds
 
@@ -1015,42 +1073,86 @@ class _Day:
             jobs: list[Job] = []
             sends: dict[str, list[int]] = {}
             given = 0.0  # the planned cost of the refreshes left out for the cards
+            ahead = 0.0  # #801: the results polls and reads due, before they are sent
+            jit = self._jit_round(start, schedule)  # #801: a long round keeps its captures' times
+            self.spent, self.round, self.t2_pending = 0.0, None, []
             if active:
                 rps, every = self.site.requests_per_second, self._every(start)
                 budget = self._budget(start, every, rps, schedule)
                 states = [v.state for v in active]
                 jobs, wanted, refreshes = _plan(start, states, schedule, rps, every, budget)
+                # #801: what tier 2 and the cards see: tier 1's plan, and the results polls and
+                # the post-time reads due in the round until they are sent
+                nav = self.config["requests"]["navigation"]
+                ahead = float(nav * len(later))
+                if every is not None:
+                    ahead += self._polls_by(start, start + timedelta(seconds=every))
                 if self.cards and not grain:  # #387's grain: the cards take what is left
                     sends, given = self._give_way(start, jobs, refreshes, schedule)
+                elif (
+                    budget is not None
+                    and not jit
+                    and (self.t2_grain or self.card_within is not None)
+                ):
+                    room = every * rps - ahead
+                    jobs = self._t1_give_way(start, jobs, states, schedule, every, room)
                 self.summary.deferred += max(0, wanted - sum(
                     1 if j.races is None else len(sends.get(j.venue, j.races)) for j in jobs
                 ))  # fmt: skip
-                self._run_jobs(jobs, start, schedule, grain, sends)
+                self.spent = float(sum(job.requests for job in jobs)) + ahead
+                if self.t2_grain or self.card_within is not None:
+                    self.round = (start, schedule, jit)
+                if self.t2_grain:
+                    self.t2_pending = self._plan_t2(start, schedule, jit)
+                self._run_jobs(jobs, start, schedule, grain, sends, jit)
             polled = self._results_round()
-            read = self._late_reads(later, start, all_every)
+            # #801: in a long round the reads come last, so tier 2 keeps its times too
+            read = 0 if jit else self._late_reads(later, start, all_every)
+            self.spent += polled + read - ahead
             # tier 2 sees tier 1's whole plan: its share is the same with the cards as without
             spent = sum(job.requests for job in jobs) + polled + read
             if self.tier2 and active:
-                spent += self._tier2_round(start, spent)
+                if self.t2_grain:
+                    self._tier2_chance(self._next_round(start))
+                else:
+                    spent += self._tier2_round(start, spent)
+            if jit:
+                self.spent += self._late_reads(later, start, all_every)
             if self.cards and active:
-                self._cards_round(start, spent, given)
+                if self.card_within is not None:
+                    self._cards_now(start, self._next_round(start))
+                else:
+                    self._cards_round(start, spent, given)
             # while odds are logged, results polls ride on the rounds; after, they set the pace
             wake = self._next_round(start) if self._active(self.now()) else self._results_wake()
             if wake is None:
                 return
+            if self.card_within is not None:
+                self._cards_until(start, wake)
             self._sleep_until(wake)
 
     def _run_jobs(
-        self, jobs: list[Job], start: datetime, schedule, grain: bool, sends: dict[str, list[int]]
+        self,
+        jobs: list[Job],
+        start: datetime,
+        schedule,
+        grain: bool,
+        sends: dict[str, list[int]],
+        jit: bool = False,
     ) -> None:
         """The round's captures in plan order; with #387's grain, see _next_job. `sends`: the
-        races left of each job whose refreshes gave way to the cards (#426, without the grain)."""
+        races left of each job whose refreshes gave way to the cards (#426, without the grain).
+        `jit`: a long round (#801), each capture at its period (see _jit)."""
         pending = list(jobs)
         while pending:
             job = self._next_job(pending) if grain else pending[0]
             pending.remove(job)
             v = self.venues[job.venue]
             if self._running(v, self.now()):
+                if jit:
+                    self._jit(job.races, v.state, start)
+                elif self.t2_pending:
+                    self._t2_ahead(start, [job, *pending])
                 self._capture(v, job, start, schedule, sends.get(job.venue))
 
     def _next_job(self, pending: list[Job]) -> Job:
@@ -1096,12 +1198,15 @@ class _Day:
         if every is None or not _grain(schedule):
             return None
         end = start + timedelta(seconds=every)
-        polls = sum(
+        return max(0.0, _secs(end - self.now())) * rps - self._polls_by(start, end)
+
+    def _polls_by(self, start: datetime, end: datetime) -> int:
+        """What the results polls due by `end` cost, at `start`."""
+        return sum(
             _RESULTS_REQUESTS
             for v in self.venues.values()
             if (due := self._results_due(v, start)) is not None and due[0] <= end
         )
-        return max(0.0, _secs(end - self.now())) * rps - polls
 
     def _read(self, v: _Venue, start: datetime) -> None:
         v.read_at = start
@@ -1117,6 +1222,8 @@ class _Day:
             v.state.post_times = merged
             self.store.write_post_times(v.state.code, merged)
             self._count_tier2(v)
+            if self.cards:
+                v.summary.cards_due = len(merged) * len(self.card_grid)
 
     def _capture(
         self,
@@ -1131,7 +1238,11 @@ class _Day:
         races = job.races if send is None else send
         if races != [] and v.started_at is not None:  # the floor between real capture starts
             wait = self.config["min_poll_interval_s"] - _secs(self.now() - v.started_at)
-            if wait > 0:
+            if wait > 0 and self.round is not None:  # #801: tier 2 and the cards fill the wait
+                ready = v.started_at + timedelta(seconds=self.config["min_poll_interval_s"])
+                self._fill(ready)
+                self._sleep_until(ready)
+            elif wait > 0:
                 self.sleep(wait)
         due = _cycle_due(v.state, start, schedule)
         v.state.last_capture = start
@@ -1316,6 +1427,418 @@ class _Day:
         self.summary.requests += capture.requests
         self._count_tier2(v)
 
+    # ------------------------------------------------ every pool, cards on time (ticket #801)
+
+    def _jit_round(self, start: datetime, schedule: Mapping[str, Any]) -> bool:
+        """Whether a round is long (its every_s at least the floor: the 07:00 window, the night)
+        with the cards on time: each of its captures then keeps its time in the round (_jit)."""
+        every, floor = self._every(start), schedule["hot_races"].get("floor_s")
+        return (
+            self.card_within is not None
+            and every is not None
+            and floor is not None
+            and every >= float(floor) - _EPS
+        )
+
+    def _jit(self, races: list[int] | None, state: VenueState, start: datetime) -> None:
+        """In a long round a capture starts no earlier than its races' latest capture + the
+        round's every_s: every round then sends its captures at the times of the first, with no
+        gap over every_s, and the time the first round's discovery and post-time reads took
+        stays free at each round's start. The card points due that end by then go first."""
+        every = self._every(start)
+        anchors = [state.captured[n] for n in races or () if n in state.captured]
+        if every is None or not anchors:
+            return
+        at = min(anchors) + timedelta(seconds=every)
+        self._cards_now(start, at)
+        self._sleep_until(at)
+
+    def _room(self, start: datetime) -> float:
+        """The requests the round may still send: what is left of its time and of its budget
+        (every_s x the rate, less what it planned: `spent`)."""
+        every = self._every(start)
+        if every is None:
+            return 0.0
+        rps = self.site.requests_per_second
+        left = _secs(self._next_round(start) - self.now()) * rps
+        return max(0.0, min(left, every * rps - self.spent))
+
+    def _t2_schedule(self, schedule: Mapping[str, Any]) -> dict[str, Any]:
+        """Tier 2's schedule with `grain`: tier 1's, at tier 2's costs, hot until the post."""
+        hot = {**schedule["hot_races"], "after_post_min": 0}
+        return {**schedule, "requests": self.tier2["requests"], "hot_races": hot}
+
+    def _plan_t2(self, start: datetime, schedule: Mapping[str, Any], jit: bool) -> list[Job]:
+        """Tier 2's jobs of a round with `grain` (#801), planned at its start as tier 1's are
+        (plan_round on tier 2's own deadlines and costs) in what tier 1's plan, the results polls
+        and the post-time reads leave of its budget. Outside a long round the card points due
+        take their reserve from tier 2's races that are not hot."""
+        every = self._every(start)
+        if every is None:
+            return []
+        t2s = self._t2_schedule(schedule)
+        states = []
+        for v in self.venues.values():
+            if v.t2 is not None and v.state.stopped is None and v.state.post_times:
+                v.t2.post_times, v.t2.races_seen = v.state.post_times, v.state.races_seen
+                states.append(v.t2)
+        if not states:
+            return []
+        rps = self.site.requests_per_second
+        room = max(0.0, every * rps - self.spent)
+        jobs = [job for job in _plan(start, states, t2s, rps, every, room, True)[0] if job.races]
+        if self.card_within is not None and not jit:
+            gap = timedelta(seconds=t2s["min_poll_interval_s"])
+            eligible = [s for s in states
+                        if s.last_capture is None or start - s.last_capture >= gap]  # fmt: skip
+            plan = _deadlines(start, eligible, t2s, every)
+            needed = {(eligible[i].code, n) for i, n in plan.first}  # its floor's and hot grain's
+            jobs = self._t2_give_way(start, jobs, room, every, t2s, needed)
+        return jobs
+
+    def _tier2_chance(self, until: datetime) -> None:
+        """The round's tier-2 jobs (and before them the card points due) that end by `until`: a
+        wait of tier 1 (min_poll_interval_s) or, `until` the next round's start, what tier 1
+        left. A job that does not fit is cut to the races that do (hot first), the rest waiting
+        for the round's next chance; in a long round each job waits for its period (_jit)."""
+        if self.round is None:
+            return
+        start, schedule, jit = self.round
+        rps, t2s = self.site.requests_per_second, self._t2_schedule(schedule)
+        nav, per = t2s["requests"]["navigation"], t2s["requests"]["per_race"]
+        budget = (self._every(start) or 0.0) * rps
+        if self.card_within is not None:  # in what tier 2's jobs (given way, #801) leave
+            planned = sum(job.requests for job in self.t2_pending)
+            self._cards_now(start, until, budget - self.spent - planned)
+        for job in list(self.t2_pending):
+            v = self.venues[job.venue]
+            if v.state.stopped is not None:
+                self.t2_pending.remove(job)
+                continue
+            if jit:
+                self._jit(job.races, v.t2, start)
+            # what fits of the job (a millisecond's overrun is none): hot races first, then the
+            # oldest captures
+            left = (_secs(until - self.now()) + _FIT_S) * rps
+            fits = min(left, budget - self.spent) + _EPS
+            races = sorted(job.races or [], key=lambda n: self._t2_rank(v.t2, n, start, t2s))
+            take = races[: int((fits - nav) // per)] if fits >= nav + per else []
+            if not take:
+                continue
+            i = self.t2_pending.index(job)
+            self.t2_pending.remove(job)
+            rest = [n for n in job.races or [] if n not in take]
+            if rest:  # sent in a later chance of the round, if one has room
+                self.t2_pending.insert(i, Job(job.venue, rest, nav + per * len(rest), due=job.due))
+            part = Job(job.venue, sorted(take), nav + per * len(take), due=job.due)
+            self.spent += part.requests
+            self._capture_t2(v, part, start, t2s)
+
+    def _t2_rank(self, state: VenueState, n: int, start: datetime, t2s: Mapping) -> tuple:
+        """A tier-2 race's place in a job cut to what fits: hot first, then the oldest."""
+        at = state.captured.get(n)
+        return (not _is_hot(state.post_times[n], start, t2s), at is not None, at or start)
+
+    def _t2_ahead(self, start: datetime, tier1: list[Job]) -> None:
+        """Before tier 1's next job (`tier1`: it, then the rest of the round's): the hot races of
+        a tier-2 job that would start past its deadline behind them, when every one of them still
+        starts by its own deadline and they all end by the next round's start."""
+        rps, (_, schedule, _) = self.site.requests_per_second, self.round
+        t2s = self._t2_schedule(schedule)
+        nav, per = t2s["requests"]["navigation"], t2s["requests"]["per_race"]
+        deadline = self._next_round(start)
+        for job in list(self.t2_pending):
+            t = self.now()
+            after = sum(j.requests for j in tier1) / rps
+            hot = [n for n in job.races or [] if _is_hot(self.venues[job.venue].t2.post_times[n],
+                                                          start, t2s)]  # fmt: skip
+            if job.due is None or not hot or t + timedelta(seconds=after) <= job.due:
+                continue
+            d = (nav + per * len(hot)) / rps
+            ok, at = t + timedelta(seconds=d + after) <= deadline, t + timedelta(seconds=d)
+            for j in tier1:
+                ok = ok and (j.due is None or at <= j.due)
+                at += timedelta(seconds=j.requests / rps)
+            if not ok or self.spent + nav + per * len(hot) > (self._every(start) or 0) * rps:
+                continue
+            i = self.t2_pending.index(job)
+            self.t2_pending.remove(job)
+            rest = [n for n in job.races if n not in hot]
+            if rest:
+                self.t2_pending.insert(i, Job(job.venue, rest, nav + per * len(rest), due=job.due))
+            part = Job(job.venue, hot, nav + per * len(hot), due=job.due)
+            self.spent += part.requests
+            self._capture_t2(self.venues[job.venue], part, start, t2s)
+
+    def _fill(self, until: datetime) -> None:
+        """A wait of tier 1's for min_poll_interval_s (#801): the card points due and tier 2's
+        jobs that end by its end (never in a long round, whose captures keep their times)."""
+        if self.round is None or self.round[2]:
+            return
+        if self.t2_grain:
+            self._tier2_chance(until)
+        elif self.card_within is not None:
+            self._cards_now(self.round[0], until)
+
+    def _t1_give_way(
+        self,
+        start: datetime,
+        jobs: list[Job],
+        states: list[VenueState],
+        schedule: Mapping[str, Any],
+        every: float,
+        room: float,
+    ) -> list[Job]:
+        """What may not wait for a later round (tier 2's hot races due now, the card points whose
+        within_s the next round could not keep) and does not fit what tier 1's plan leaves of
+        `room`: tier 1's races whose deadline is at least half the floor away give way, the latest
+        first. Those are fresh by #387's rule (only a window's start, from which the floor counts,
+        plans them: 09:30's every race); each is due in a later round, minutes before its
+        deadline, so tier 1's grain does not move."""
+        hot = schedule["hot_races"]
+        floor = hot.get("floor_s")
+        if floor is None:
+            return jobs
+        need = 0.0
+        if self.card_within is not None:
+            e = timedelta(seconds=every)
+            need += self._card_cost(
+                [
+                    x
+                    for x in self._card_due(start, start)
+                    if not x[0] and x[1] + self.card_within < start + 2 * e
+                ]
+            )
+        if self.t2_grain:
+            t2s = self._t2_schedule(schedule)
+            t2 = [v.t2 for v in self.venues.values() if v.t2 is not None
+                  and v.state.stopped is None and v.state.post_times]  # fmt: skip
+            for s in t2:
+                s.post_times = self.venues[s.code].state.post_times
+            plan = _deadlines(start, t2, t2s, every)
+            hot_now = [(t2[i].code, n) for i, n in plan.first if (i, n) in plan.hot]
+            req = t2s["requests"]
+            need += req["navigation"] * len({c for c, _ in hot_now})
+            need += req["per_race"] * len(hot_now)
+        free = room - sum(job.requests for job in jobs)
+        if free >= need - _EPS:
+            return jobs
+        gap = timedelta(seconds=schedule["min_poll_interval_s"])
+        eligible = [s for s in states if s.stopped is None
+                    and (s.last_capture is None or start - s.last_capture >= gap)]  # fmt: skip
+        plan = _deadlines(start, eligible, schedule, every)
+        index = {s.code: i for i, s in enumerate(eligible)}
+        late = start + timedelta(seconds=float(floor) / 2)
+        slack = sorted(
+            ((plan.dues[(index[job.venue], n)], job.venue, n)
+             for job in jobs if job.venue in index for n in job.races or []
+             if (index[job.venue], n) not in plan.hot
+             and plan.dues.get((index[job.venue], n), start) >= late),
+            reverse=True,
+        )  # fmt: skip
+        nav, per = schedule["requests"]["navigation"], schedule["requests"]["per_race"]
+        keep = {job.venue: list(job.races) for job in jobs if job.races is not None}
+        for _, code, n in slack:
+            if free >= need - _EPS:
+                break
+            keep[code].remove(n)
+            free += per + (nav if not keep[code] else 0)
+        return [
+            job
+            if job.races is None
+            else Job(job.venue, keep[job.venue], nav + per * len(keep[job.venue]), due=job.due)
+            for job in jobs
+            if job.races is None or keep[job.venue]
+        ]
+
+    def _t2_give_way(
+        self,
+        start: datetime,
+        jobs: list[Job],
+        room: float,
+        every: float,
+        t2s: Mapping,
+        needed: set[tuple[str, int]],
+    ) -> list[Job]:
+        """Tier 2's jobs less races, the latest captured first, so that the card points due fit,
+        up to cards.reserve_share of the round's budget: for a point past its within_s (its one
+        late try) any race gives way, but a hot one the next round would be late for only to a
+        point inside the hot window (T-10, T-3: the late scratches); for one whose within_s the
+        next round could
+        not keep (its window ends before that round does), any race not hot; for the others only
+        the refreshes of races not hot that tier 2's deadlines do not need this round (not in
+        `needed`: its floor's and hot grain's must and soon)."""
+        rps, end = self.site.requests_per_second, start + timedelta(seconds=2 * every)
+        due = self._card_due(start, start)
+        late = [x for x in due if x[0]]
+        close = [x for x in late if x[4] <= t2s["hot_races"]["within_min"]]
+        last = [x for x in due if not x[0] and x[1] + self.card_within < end]
+        reserve = self.card_share * every * rps
+        nav, per = t2s["requests"]["navigation"], t2s["requests"]["per_race"]
+        keep = {job.venue: list(job.races or []) for job in jobs}
+        states = {job.venue: self.venues[job.venue].t2 for job in jobs}
+        free = room - sum(job.requests for job in jobs)
+        grain = float(t2s["hot_races"].get("every_s") or 0)
+
+        def gives(code: str, n: int, which: str) -> bool:
+            at = states[code].captured.get(n)
+            if not _is_hot(states[code].post_times[n], start, t2s):
+                return which != "spare" or (code, n) not in needed
+            urgent = at is None or _secs(start - at) >= grain - every
+            return which == "all" or which == "any" and not urgent
+
+        passes = ((close, "all"), (late, "any"), ([*late, *last], "cold"), (due, "spare"))
+        for points, which in passes:
+            need = min(self._card_cost(sorted(set(points))), reserve)
+            cold = sorted(
+                ((states[code].captured.get(n, start - timedelta(days=1)), code, n)
+                 for code, races in keep.items() for n in races if gives(code, n, which)),
+                reverse=True,
+            )  # fmt: skip
+            for _, code, n in cold:
+                if free >= need - _EPS:
+                    break
+                keep[code].remove(n)
+                free += per + (nav if not keep[code] else 0)
+        out = []
+        for job in jobs:
+            if keep[job.venue]:
+                out.append(Job(job.venue, keep[job.venue], nav + per * len(keep[job.venue]),
+                               due=job.due))  # fmt: skip
+        return out
+
+    def _capture_t2(self, v: _Venue, job: Job, start: datetime, t2s: Mapping[str, Any]) -> None:
+        """One tier-2 capture with `grain`: its races' deadlines move as tier 1's do. A failed one
+        is logged and never touches tier 1 (a CircuitOpen is still a block, per `on_block`). It
+        counts as an attempt: its hot races are due again from the next round, after those tried
+        before them, the others at their floor, so a page that keeps failing costs one capture a
+        floor_s, and one hot race's failures never keep another's out."""
+        state, races = v.t2, list(job.races or [])
+        due = _cycle_due(state, start, t2s)
+        state.last_capture = start
+        t0 = self.now()
+        try:
+            capture = self.site.capture_tier2(state.code, races)
+            self.store.write(state.code, capture)
+        except CircuitOpen:
+            raise
+        except Exception as exc:  # parser errors included: tier 2 never stops tier 1
+            log.warning("%s tier-2 capture of races %s failed: %r", state.code, races, exc)
+            retry = timedelta(seconds=float(t2s["hot_races"].get("every_s") or 0))
+            retry -= timedelta(seconds=self._every(start) or 0.0)
+            for n in races:
+                hot = _is_hot(state.post_times[n], start, t2s)
+                state.captured[n] = t0 - retry if hot and retry > timedelta(0) else t0
+            return
+        self.summary.requests += capture.requests
+        for n in races:
+            state.captured[n] = t0
+            g = self._grid_point(state.post_times[n], t0, self.grid)
+            if g is not None:
+                v.tier2_got.add((n, g))
+        self._count_tier2(v)
+        if due == []:
+            return
+        if not _cycle_left(state):
+            state.cycle_start = start
+        state.cycle_left = (frozenset(due) - frozenset(races) if due is not None else None) or None
+
+    def _card_due(self, t: datetime, start: datetime) -> list[tuple[bool, datetime, str, int, int]]:
+        """(late, point, venue, race, grid value) of the card points due at `t` with within_s:
+        on time (t within within_s of the point; tried at most twice, not twice in a round), then
+        late (in the point's stretch, when never tried), each by its point."""
+        out = []
+        for v in self.venues.values():
+            if v.state.stopped is not None:
+                continue
+            for race, post in v.state.post_times.items():
+                g = self._grid_point(post, t, self.card_grid)
+                if g is None or (race, g) in v.cards_got:
+                    continue
+                point = post - timedelta(minutes=g)
+                tries, last = v.cards_tries.get((race, g), (0, None))
+                if t <= point + self.card_within:
+                    if tries < 2 and last != start:
+                        out.append((False, point, v.state.code, race, g))
+                elif tries == 0:
+                    out.append((True, point, v.state.code, race, g))
+        return sorted(out)
+
+    def _stretch_end(self, code: str, race: int, g: int) -> datetime:
+        """When a card grid point's stretch ends: the next smaller grid value's, or the post."""
+        post = self.venues[code].state.post_times[race]
+        later = [x for x in self.card_grid if x < g]
+        return post - timedelta(minutes=max(later)) if later else post
+
+    def _card_cost(self, points: list[tuple[bool, datetime, str, int, int]]) -> float:
+        """What capturing `points` (_card_due's) costs, each venue's in one capture."""
+        req = self.cards["requests"]
+        venues = {code for *_, code, _, _ in points}
+        return float(req["navigation"] * len(venues) + req["per_race"] * len(points))
+
+    def _cards_now(self, start: datetime, until: datetime, budget: float | None = None) -> None:
+        """The card points due now (_card_due's order), a venue's in one capture, within what is
+        left of the round (and `budget`), each capture ending by `until`."""
+        if self.card_within is None:
+            return
+        rps = self.site.requests_per_second
+        room = self._room(start) if budget is None else min(budget, self._room(start))
+        room = min(room, _secs(until - self.now()) * rps)
+        nav, per = self.cards["requests"]["navigation"], self.cards["requests"]["per_race"]
+        picked: dict[str, list[tuple[int, int]]] = {}
+        cost = 0.0
+        for *_, code, race, g in self._card_due(self.now(), start):
+            extra = per if code in picked else nav + per
+            if cost + extra <= room + _EPS:
+                picked.setdefault(code, []).append((race, g))
+                cost += extra
+        for code, points in picked.items():
+            if self.venues[code].state.stopped is None:
+                self.spent += nav + per * len(points)
+                self._capture_on_time(self.venues[code], points, start)
+
+    def _cards_until(self, start: datetime, wake: datetime) -> None:
+        """Until `wake` (the next round): each card point as it falls due, when its capture ends
+        by then (a long round's points would otherwise wait up to its every_s)."""
+        while True:
+            self._cards_now(start, wake)
+            t, nxt = self.now(), None
+            for v in self.venues.values():
+                if v.state.stopped is not None:
+                    continue
+                for race, post in v.state.post_times.items():
+                    for g in self.card_grid:
+                        point = post - timedelta(minutes=g)
+                        if t < point < wake and (race, g) not in v.cards_got:
+                            nxt = point if nxt is None else min(nxt, point)
+            if nxt is None:
+                return
+            self._sleep_until(nxt)
+
+    def _capture_on_time(self, v: _Venue, points: list[tuple[int, int]], start: datetime) -> None:
+        """One card capture with within_s; a point it captures within within_s counts in
+        VenueSummary.cards_captured. A failed one is logged and is no venue's failure (a
+        CircuitOpen is a block, per `on_block`); one on time is tried once more in a later round
+        of its window."""
+        t0 = self.now()
+        points_at = {pt: v.state.post_times[pt[0]] - timedelta(minutes=pt[1]) for pt in points}
+        for pt in points:
+            v.cards_tries[pt] = (v.cards_tries.get(pt, (0, None))[0] + 1, start)
+        races = sorted(race for race, _ in points)
+        try:
+            capture = self.site.capture_cards(v.state.code, races)
+            self.store.write_cards(v.state.code, capture)
+        except CircuitOpen:
+            raise
+        except Exception as exc:  # parser errors included: cards never touch the odds
+            log.warning("%s card capture of races %s failed: %r", v.state.code, races, exc)
+            return
+        v.cards_got.update(points)
+        v.summary.cards_captured += sum(
+            1 for point in points_at.values() if point <= t0 <= point + self.card_within
+        )
+        self.summary.requests += capture.requests
+
     # ------------------------------------------------ race cards (ticket #426)
 
     def _cards_round(self, start: datetime, spent: float, given: float) -> None:
@@ -1391,6 +1914,7 @@ class _Day:
             log.warning("%s card capture of races %s failed: %r", v.state.code, races, exc)
             return
         self.summary.requests += capture.requests
+        v.summary.cards_captured = (v.summary.cards_captured or 0) + len(points)
 
     def _count_tier2(self, v: _Venue) -> None:
         if self.tier2:

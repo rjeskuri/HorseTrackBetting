@@ -107,6 +107,7 @@ GLOSS = {
 
 # Where our own code reads a family: the build's tables, the horse master, the workouts (#137).
 PARSED = {fam: table for table, fams in tables.TABLES.items() for fam in fams}
+PARSED |= {fam: table for table, (fam, _) in tables.KEYED.items()}  # BAC, KAB (#910)
 PARSED[pedigree.UKC_FAMILY] = "horse_pedigree"
 PARSED["CHA"] = "jrdb_workouts"
 
@@ -138,9 +139,6 @@ PLAN = {
         "earlier availability stamp for who was entered; the spec history opens late 2003",
     ),  # fmt: skip
     "OV": ("skip", "reference trifecta odds: the largest record by far; exotics after OU and OT"),
-    "BAC": ("parse", "held in full, spec on disk, no reader: race conditions and post time"),
-    "KAB": ("parse", "held in full, spec on disk, no reader: going and weather forecast"),
-    "KKA": ("parse", "held from 2002, spec on disk, no reader: runner extension to KYI"),
     "SRB": ("parse", "held inside the SED packs, no spec on disk: race-level lap and pace labels"),
     "RCA": ("skip", "csv inside SED packs, no public spec page"),
     "ZED": ("skip", "the last five starts per runner, the SED layout: rebuilt from SED itself"),

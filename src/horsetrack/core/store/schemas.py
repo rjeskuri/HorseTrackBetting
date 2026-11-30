@@ -2,7 +2,7 @@
 
 Pure data, no pandas or pyarrow imports, so every store module and test can share it cheaply. The
 tables and columns are HKTrack's (its SPEC section 5), plus `jurisdiction` and the key columns on
-the two JRDB tables, whose per-family columns are declared by the ticket that builds them, and
+the JRDB tables, whose per-family columns are declared by the ticket that builds them, and
 JRA's `track_condition` (#90) and `win_sales` (#278).
 """
 
@@ -138,6 +138,21 @@ _SPECS = (
     ),
     TableSpec("jrdb_pre_race", dict(_JRDB_KEYS), ("race_id", "horse_no")),
     TableSpec("jrdb_post_race", dict(_JRDB_KEYS), ("race_id", "horse_no")),
+    # JRDB BAC, one row per race, and KAB, one per meeting day (#910); their bac_* and kab_*
+    # columns follow the JRDB specs, as the runner tables' families do
+    TableSpec(
+        "jrdb_races",
+        {"jurisdiction": STR, "race_id": STR, "race_date": DATE, "race_key": STR},
+        ("race_id",),
+    ),
+    TableSpec(
+        "jrdb_meetings",
+        {
+            "jurisdiction": STR, "meeting_id": STR, "race_date": DATE, "venue": STR,
+            "meeting_key": STR,
+        },
+        ("race_date", "venue"),
+    ),
     # JRA's going pages and yearly records (#90): one row per (venue, race_date, surface) and
     # publication; built by `countries/japan/jra/track_condition.py`, not by the store build
     TableSpec(

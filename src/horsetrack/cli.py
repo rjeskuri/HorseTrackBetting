@@ -11,6 +11,7 @@ from horsetrack.countries.japan.frame.cli import frame_app
 from horsetrack.countries.japan.handicap.workouts_jravan import (
     workouts_command as jravan_workouts_command,
 )
+from horsetrack.countries.japan.jma.weather import weather_app
 from horsetrack.countries.japan.jra.going_fetch import fetch_going_command
 from horsetrack.countries.japan.jra.win_sales_fetch import fetch_win_sales_command
 from horsetrack.countries.japan.jravan.bloodlines import (
@@ -35,12 +36,21 @@ from horsetrack.countries.japan.jravan.horse_runs import (
 )
 from horsetrack.countries.japan.jravan.masters import masters_command as jravan_masters_command
 from horsetrack.countries.japan.jravan.mining import mining_command as jravan_mining_command
+from horsetrack.countries.japan.jravan.notices import notices_command as jravan_notices_command
 from horsetrack.countries.japan.jravan.odds import final_odds_command as jravan_final_odds_command
+from horsetrack.countries.japan.jravan.people import people_command as jravan_people_command
+from horsetrack.countries.japan.jravan.race_extras import (
+    race_extras_command as jravan_race_extras_command,
+)
 from horsetrack.countries.japan.jravan.races import races_command as jravan_races_command
 from horsetrack.countries.japan.jravan.reconcile import (
     reconcile_command as jravan_reconcile_command,
 )
+from horsetrack.countries.japan.jravan.runner_extras import (
+    runner_extras_command as jravan_runner_extras_command,
+)
 from horsetrack.countries.japan.jravan.runners import runners_command as jravan_runners_command
+from horsetrack.countries.japan.jravan.sales import sales_command as jravan_sales_command
 from horsetrack.countries.japan.jravan.timeseries import (
     timeseries_command as jravan_timeseries_command,
 )
@@ -126,6 +136,7 @@ japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
+japan.add_typer(weather_app, name="weather")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)
@@ -144,9 +155,14 @@ jravan.command("final-odds")(jravan_final_odds_command)
 jravan.command("horse-runs")(jravan_horse_runs_command)
 jravan.command("masters")(jravan_masters_command)
 jravan.command("mining")(jravan_mining_command)
+jravan.command("notices")(jravan_notices_command)
+jravan.command("people")(jravan_people_command)
+jravan.command("race-extras")(jravan_race_extras_command)
 jravan.command("races")(jravan_races_command)
 jravan.command("reconcile")(jravan_reconcile_command)
+jravan.command("runner-extras")(jravan_runner_extras_command)
 jravan.command("runners")(jravan_runners_command)
+jravan.command("sales")(jravan_sales_command)
 jravan.command("timeseries")(jravan_timeseries_command)
 jravan.command("votes")(jravan_votes_command)
 jravan.command("workouts")(jravan_workouts_command)

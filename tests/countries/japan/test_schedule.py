@@ -516,6 +516,40 @@ def test_logger_yaml_ships_the_outline_values():
             continue
         assert shipped.get(key) == value, f"logger.yaml {key}: {shipped.get(key)!r}, not {value!r}"
 
+    # Decision 3c (the owner, 2026-11-29, ticket #801): "The VM logger captures every pool every
+    # minute from T-20 to post (5-minute grain elsewhere)", and the card log runs. Tier 2 keeps tier
+    # 1's grain (hot_races.every_s from T-20 to post, floor_s before: `tier2.grain`), its pools,
+    # costs and D2 grid (the grid counts tier2_skipped) as before; each card grid point (T-120,
+    # T-60, T-30, T-10, T-3) is captured within 60 s of the point (`cards.within_s`) from a
+    # reserved share of the round (`cards.reserve_share`), ahead of tier-2 refreshes outside the
+    # hot window. The key names are #801's Rulings; test_five_minute_floor.py pins the rule.
+    tier2 = shipped.get("tier2") or {}
+    assert tier2.get("grain") is True, f"logger.yaml tier2: {tier2!r}: no grain (decision 3c)"
+    assert tier2.get("pools") == ["FORECAST", "TRIO", "TIERCE"], tier2
+    assert tier2.get("grid_min") == [60, 30, 16, 5, 2, 1], tier2
+    assert tier2.get("requests") == {"navigation": 2, "per_race": 3}, tier2
+    cards = shipped.get("cards") or {}
+    assert cards.get("grid_min") == [120, 60, 30, 10, 3], f"logger.yaml cards: {cards!r}"
+    assert cards.get("requests") == {"navigation": 2, "per_race": 1}, cards
+    assert cards.get("within_s") == 60, f"logger.yaml cards: {cards!r}: no 60 s (decision 3c)"
+    share = cards.get("reserve_share")
+    assert isinstance(share, (int, float)) and not isinstance(share, bool), cards
+    assert 0 < share < 1, f"cards.reserve_share {share!r}: a share of the round"
+
+    # The rate decision 3c runs at (the owner's answer on #801, 2026-11-30: "go with 2.5 req/s for
+    # the logger", after a live test from the logger VM: 1,498 JRA requests at 2.49-2.51/s, no
+    # 403/429, the breaker never opened): venue_rates gives 2.5 at one, two and three venues (the
+    # entry with the greatest min_venues not over the day's venues). The back-off after a block
+    # stays 1 req/s (#387), and the breaker, the jitter and the ladder stay as they are.
+    rates = shipped.get("venue_rates") or []
+    for venues in (1, 2, 3):
+        applies = [e for e in rates if int(e["min_venues"]) <= venues]
+        assert applies, f"logger.yaml venue_rates {rates!r}: none for {venues} venues (#801)"
+        rate = float(max(applies, key=lambda e: int(e["min_venues"]))["requests_per_second"])
+        assert rate == 2.5, f"logger.yaml: {venues} venues at {rate} req/s, not the owner's 2.5"
+    assert shipped["on_block"].get("resume_requests_per_second") == 1.0, shipped["on_block"]
+    assert shipped["on_block"].get("ladder") is True, shipped["on_block"]
+
 
 # ---------------------------------------------------------------- plan_round
 
