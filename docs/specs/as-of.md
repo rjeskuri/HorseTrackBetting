@@ -270,6 +270,7 @@ checks the file against those answers.
 | `jrdb_post_race` | `label_only` | never; `read_label` only | n/a |
 | `track_condition` | `column` | `available_utc` (= `published_utc`, the 発表 time printed on the going page or the yearly record; #90) | none |
 | `win_sales` | `column` | `published_utc`: a live page's clock, a final (最終オッズ) page's printed post + 30 min, its fetch when it prints none (the owner's answer on #278, 2026-11-25) | none |
+| `weather` | `column` | `available_utc` (= `obs_utc` + `publication_lag_min` of `config/jma.yaml`, 120 min), no fallback: a row with a null `available_utc` is in no view (the owner's answer on #89, 2026-11-25, kept for 2003-2014 by epic #892; #831). A venue's station at t: `countries.japan.jma.weather.read_weather_asof` | none |
 | `final_odds` (jravan) | `label_only` | never: a label or a conditioner, never a feature at t; `read_label` only (#376) | n/a |
 | `pool_votes` (jravan) | `label_only` | never: a label or a conditioner, never a feature at t; `read_label` only (#376) | n/a |
 | `jockeys` (jravan) | `current_value` with `in_view` | always: the master row as exported (JV-Data KS), no history; look-ahead accepted (#376, see below) | none |

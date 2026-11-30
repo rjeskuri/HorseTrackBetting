@@ -1,30 +1,40 @@
-"""The best bets of a venue's next race, read on the nowcast's predicted final board (ticket #714).
+"""The best bets of a venue's next race, read on the nowcast's predicted final board (tickets #714,
+#818).
 
 Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
+- The checkpoint (`checkpoint_for`, #818, owner decision 3a): T-11 while more than 6 min to the
+  post, T-6 while more than `final_min`, T-`final_min` from then on; `final_min` is decision.yaml's
+  `primary_min` (2 today), read at every build, so another final checkpoint is a config change.
 - Eligible rows (`eligible`): the private leaderboard's rows of selection `predicted_final@T-k` at
-  the current checkpoint k, or `decision_time`, with a shrunk return, n >= 100 (whatever its
-  n_unit) and n_meetings >= 20. Licensed rows count: the page is token-gated and not in the
-  repository. look_ahead, card_only and unknown rows never.
-- The checkpoint (`checkpoint_for`): T-10 while more than 5 min to the post, T-5 while more than 2,
-  T-2 from post - 2 on.
-- Matching (`match`): a row whose rule is a `predicted_final.RULES` rule of its family is read
-  with that rule's own picker on the projected board; any other row (no matcher for its family, an
-  unknown or an unmeasured rule) is listed as unmatched, never dropped. A matched rule that buys
-  nothing on the board is neither. Each ticket (pool, combination) appears once, under its row of
-  the highest shrunk return per 100 yen, the other rows buying it as its duplicates; tickets are
-  ranked by that shrunk return. The highlight is "strong" at 100 or more, "muted" below. The
-  page's Model % plays no part.
+  the history checkpoint k (11 or 6; the final checkpoint reads T-6's), or `decision_time`, with a
+  shrunk return, n >= 100 (whatever its n_unit) and n_meetings >= 20. Licensed rows count: the
+  page is token-gated and not in the repository. look_ahead, card_only and unknown rows never, nor
+  #713's v1 rows at T-10, T-5 and T-2 (in-sample; they stay on the leaderboard).
+- Matching (`match`): a row whose rule is a `predicted_final.RULES` rule of its family, or of
+  #798's re-run of that family (`japan-713-predicted-final-v2-<x>`, the rows at T-11 and T-6), is
+  read with that rule's own picker on the projected board; any other row (no matcher for its
+  family, an unknown or an unmeasured rule) is listed as unmatched, never dropped. A matched rule
+  that buys nothing on the board is neither. Each ticket (pool, combination) appears once, under
+  its row of the highest shrunk return per 100 yen, the other rows buying it as its duplicates;
+  tickets are ranked by that shrunk return. The highlight is "strong" at 100 or more, "muted"
+  below. The page's Model % plays no part.
 - By pool (`_by_pool`, #817): the payload's `by_pool` is [{pool, entries}], an entry one rule (row)
   with every ticket it buys, in its row's pool (a row without one: "Other", last), the pools in
   the shadow page's order, a pool with no entry absent. Rows buying the same tickets are one
   entry under the best, naming the others as `also`; entries are ranked by shrunk return and cut
   at 15 within their pool.
 - The board (`build_best_bets`): the venue's first race whose post time (the post-time sidecar, so
-  a delayed post counts) is after now. Before post - 2 the board as of now (provisional); from post
-  - 2 on the latest row of each price captured at or before post - 2 (frozen: a capture after
-  post - 2 changes nothing). Either is projected to the final with
-  `models.nowcast` by `predicted_final.project_board`, tau the minutes from the board's capture to
-  the post.
+  a delayed post counts) is after now. At checkpoint k the board is `snapshot.live_checkpoint`: the
+  latest of each price whose page clock is at or before post - k among the rows fetched by now,
+  like for like with the history boards; provisional at T-11 and T-6, frozen at the final
+  checkpoint. It is projected to the final with `models.nowcast` by
+  `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
+  to the post.
+- What was read (#818): `measured_at` names the rows' checkpoint ("T-11", "T-6", and "T-6" at the
+  final checkpoint, where the T-6 rows' rules are read on the board projected with the live fit's
+  logged cells); `cells` is then "logged: <n> days", n the distinct days of the live fit's
+  `logged_meetings` in its manifest (`manifest-nowcast-live-<fit_id>.json` beside current.json,
+  `nowcast_folds.fit_live`); null without one, and at T-11 and T-6.
 - Horse numbers carry their names from the day's card log (`<VENUE>.cards.jsonl.gz`, the logger's
   card captures) when it has them; the card's class and surface feed the rules' race cells.
 
@@ -33,6 +43,7 @@ Information only: nothing here places or sizes a bet.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import threading
@@ -49,12 +60,14 @@ from horsetrack.countries.japan.board import snapshot
 from horsetrack.countries.japan.board.feed import utc_now
 from horsetrack.countries.japan.board.shadow_feed import _brackets, _DayRows, _iso
 from horsetrack.countries.japan.board.snapshot import (
+    HISTORY_CHECKPOINTS,
     RaceBoard,
-    board_at,
     card_race_classes,
     jra_day_dir,
+    live_checkpoint,
     post_times_for,
 )
+from horsetrack.countries.japan.models.v0.loader import current_pointer
 from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
 from horsetrack.countries.japan.research import predicted_final as pf
 
@@ -63,7 +76,8 @@ log = logging.getLogger(__name__)
 DECISION_TIME = "decision_time"
 MIN_N, MIN_MEETINGS = 100, 20
 STRONG_AT = 100.0  # shrunk return per 100 yen from which the highlight is strong
-FREEZE_MIN = 2  # the checkpoint at which the list freezes
+T11, T6 = HISTORY_CHECKPOINTS  # the checkpoints whose leaderboard rows are read (#818)
+LOGGED = "logged"  # nowcast_folds.LOGGED_SOURCE: the live fit's cells from our own logs
 CARD_SUFFIX = ".cards.jsonl.gz"
 BRACKET_POOLS = frozenset({"BRACKET_QUINELLA"})  # combinations of brackets, not horses
 POOL_ORDER = (  # the shadow page's section order (shadow.js SECTIONS)
@@ -80,13 +94,14 @@ OTHER_POOL = "Other"  # the group of a row without a pool, always last
 POOL_SHOWN = 15  # entries listed per pool
 
 
-def checkpoint_for(minutes_to_post: float) -> int:
-    """10 while more than 5 min to the post, 5 while more than 2, 2 from post - 2 on."""
-    if minutes_to_post > 5:
-        return 10
-    if minutes_to_post > FREEZE_MIN:
-        return 5
-    return FREEZE_MIN
+def checkpoint_for(minutes_to_post: float, *, final_min: int) -> int:
+    """11 while more than 6 min to the post, 6 while more than `final_min`, `final_min` from then
+    on (decision.yaml's primary_min)."""
+    if minutes_to_post > T6:
+        return T11
+    if minutes_to_post > final_min:
+        return T6
+    return final_min
 
 
 def _number(value: float | None) -> bool:
@@ -94,7 +109,9 @@ def _number(value: float | None) -> bool:
 
 
 def eligible(rows: Iterable[LeaderboardRow], checkpoint_min: int) -> list[LeaderboardRow]:
-    """The rows that may be best bets at T-k (module docstring), each option once."""
+    """The rows that may be best bets at T-k, k 11 or 6 (module docstring), each option once."""
+    if checkpoint_min not in HISTORY_CHECKPOINTS:
+        raise ValueError(f"best bets read T-11 or T-6 rows, not T-{checkpoint_min}")
     wanted = {pf.selection_label(checkpoint_min), DECISION_TIME}
     out, seen = [], set()
     for row in rows:
@@ -115,11 +132,14 @@ def eligible(rows: Iterable[LeaderboardRow], checkpoint_min: int) -> list[Leader
 
 
 def _matcher(row: LeaderboardRow) -> pf.Rule | None:
-    """The #713 rule that reads `row` on a projected board, or None (no matcher)."""
+    """The #713 rule that reads `row` on a projected board, or None (no matcher): the rule of the
+    row's family or, for #798's re-run family `japan-713-predicted-final-v2-<x>`, of
+    `japan-713-predicted-final-<x>`."""
     rule = pf.RULES.get(row.rule)
-    if rule is None or rule.family_id != row.family_id or rule.pick is None:
+    if rule is None or rule.pick is None:
         return None
-    return rule
+    families = (rule.family_id, pf._version_family(rule.family_id, pf.V2_FAMILY_PREFIX))
+    return rule if row.family_id in families else None
 
 
 def _figures(row: LeaderboardRow) -> dict[str, Any]:
@@ -301,14 +321,47 @@ def _next_race(posts: dict[int, datetime], now_utc: datetime) -> tuple[int, date
     return no, post
 
 
-def _frozen_board(day_rows: _DayRows, race_id: str, post: datetime) -> RaceBoard | None:
-    """The latest row of each price captured at or before post - 2 (by capture time)."""
-    refs = day_rows.refs.get(race_id, {}).get(FREEZE_MIN, {})
+def _checkpoint_board(
+    day_rows: _DayRows, race_id: str, post: datetime, k: int, now_utc: datetime
+) -> tuple[RaceBoard, datetime] | None:
+    """`snapshot.live_checkpoint` at T-k on the rows `day_rows` keeps for it (`clock_refs`: of the
+    rows fetched by now, per price the latest whose page clock is at or before post - k), and the
+    board's page clock, its oldest row's; None without a board."""
+    refs = day_rows.clock_refs.get(race_id, {}).get(k, {})
     rows = [row for _, _, row in sorted(refs.values(), key=lambda e: e[1])]
-    if not rows:
+    board = live_checkpoint(rows, race_id, post_utc=post, k=k, now=now_utc)
+    clocks = [c for row in rows if (c := snapshot._page_clock(row)) is not None]
+    if board is None or not clocks:
         return None
-    available = [a for row in rows if (a := snapshot._available(row)) is not None]
-    return board_at(rows, race_id, max(available), post_utc=post) if available else None
+    return board, min(clocks)
+
+
+def _logged_cells(models: ShadowModels | None, cache: MutableMapping) -> str | None:
+    """The cells note, "logged: <n> days": n the distinct days of the live nowcast fit's
+    `logged_meetings` in its manifest beside current.json; None without a nowcast id or a
+    readable manifest. Read again when the file changes."""
+    fit_id = None if models is None else models.ids.get("nowcast")
+    if not fit_id:
+        return None
+    path = current_pointer().parent / f"manifest-nowcast-live-{fit_id}.json"
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    stamp = (st.st_size, st.st_mtime_ns)
+    key = ("best-bets-manifest", path)
+    hit = cache.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    try:
+        meetings = json.loads(path.read_text(encoding="utf-8"))["logged_meetings"]
+        n = len({str(m).rsplit(":", 1)[0] for m in meetings})
+    except (OSError, ValueError, KeyError, TypeError):
+        log.exception("live nowcast manifest %s unreadable; no logged-cells note", path)
+        return None
+    cells = f"{LOGGED}: {n} day{'' if n == 1 else 's'}"
+    cache[key] = (stamp, cells)
+    return cells
 
 
 def _empty(race_date: date, venue: str, now_utc: datetime) -> dict[str, Any]:
@@ -319,6 +372,8 @@ def _empty(race_date: date, venue: str, now_utc: datetime) -> dict[str, Any]:
         "race": None,
         "checkpoint_min": None,
         "frozen": False,
+        "measured_at": None,
+        "cells": None,
         "board_capture_utc": None,
         "note": None,
         "best_bets": [],
@@ -347,29 +402,32 @@ def build_best_bets(
     race_no, post = found
     race_id = f"jra:{race_date.isoformat()}:{venue}:{race_no:02d}"
     minutes = (post - now_utc) / timedelta(minutes=1)
-    k = checkpoint_for(minutes)
-    frozen = minutes <= FREEZE_MIN
-    rows = eligible(leaderboard, k)
+    final_min = snapshot.load_decision_grid().primary
+    k = checkpoint_for(minutes, final_min=final_min)
+    frozen = minutes <= final_min
+    measured = T6 if frozen else k  # the final checkpoint reads the T-6 rows (#818)
+    rows = eligible(leaderboard, measured)
+    cache = {} if cache is None else cache
     out.update(
         race={"race_id": race_id, "race_no": race_no, "post_utc": _iso(post)},
         checkpoint_min=k,
         frozen=frozen,
+        measured_at=f"T-{measured}",
+        cells=_logged_cells(models, cache) if frozen else None,
         unmatched=_unmatched(rows),
     )
 
-    cache = {} if cache is None else cache
     key = ("best-bets-logs", race_date, day_dir, venue)
     day_rows = cache.get(key)
     if day_rows is None:
-        day_rows = cache[key] = _DayRows(race_date, day_dir, capture_minutes=(FREEZE_MIN,))
-    day_rows.update([venue], now_utc, {venue: posts})
-    if frozen:
-        board = _frozen_board(day_rows, race_id, post)
-    else:
-        board = board_at(day_rows.rows(race_id), race_id, now_utc, post_utc=post)
-    if board is None:
+        day_rows = cache[key] = _DayRows(race_date, day_dir)
+    rungs = tuple(dict.fromkeys((*HISTORY_CHECKPOINTS, final_min)))
+    day_rows.update([venue], now_utc, {venue: posts}, rungs=rungs)
+    found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
+    if found is None:
         out["note"] = "no board captured yet"
         return out
+    board, page_clock = found
     out["board_capture_utc"] = _iso(board.capture_utc)
     nowcast = None if models is None else models.nowcast
     if nowcast is None:
@@ -386,7 +444,7 @@ def build_best_bets(
         log.exception("%s: card log unreadable; best bets without it", venue)
     on_card = card.race(race_id)
     race_class = on_card.get("race_class") or card_race_classes(race_date, venue).get(race_no)
-    tau = max(0.0, (post - board.capture_utc) / timedelta(minutes=1))
+    tau = max(0.0, (post - page_clock) / timedelta(minutes=1))
     projected = pf.project_board(board, nowcast=nowcast, checkpoint_min=tau)
     fielded = set(board.win) | set(board.place) | set(board.scratched)
     drawn = max(fielded | {h for pair in board.wide for h in pair}, default=0)

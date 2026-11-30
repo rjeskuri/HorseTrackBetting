@@ -871,9 +871,25 @@ is withheld (D21).
   the rows with a value (DM ascending, TM descending, ties sharing the lowest rank, null without a
   value); `data_kubun`; `created_utc` (データ作成年月日 + データ作成時分, JST, as UTC; null when
   either is invalid).
+- Every version (#826, owner decision 4): the same build also writes
+  `processed/jravan/mining_prediction_versions.parquet` (`MINING_PREDICTIONS_SCHEMA`, one row
+  group per year, through its own tmp file and refused with the table). It keeps every version of
+  every JRA race and kind outside the holdout: one per (race_id, kind, created_utc), a null
+  `created_utc` a version of its own, two records on one stamp the later; each version's rows as
+  `mining_rows` gives them (its own ranks, `data_kubun`, `created_utc`). A version without a
+  runner row (a deletion, データ区分 `0`, or no slot with a valid 馬番) is one row with a null
+  `horse_no`, `value`, errors and `rank`. Rows are sorted by `race_id, kind, created_utc,
+  horse_no` (nulls last); the same inputs give the same bytes whatever `chunk_records`.
+  `mining_predictions.parquet` is unchanged: the latest version only, as above.
+- `mining_at(race_id, kind, t, *, folder=None) -> DataFrame` reads that file (`folder` default
+  `processed/jravan`) filtered to the race and kind, and returns the rows of the latest version
+  whose `created_utc <= t` (rule C; a null stamp never qualifies), columns
+  `MINING_PREDICTIONS_SCHEMA.names` by `horse_no`; empty when no version qualifies or the latest
+  that does has no runner row (a deletion). A naive `t` or a kind other than DM or TM is a
+  `ValueError`, a missing file a `FileNotFoundError`. The table's availability rule is unchanged.
 - The report, `reports/jravan-mining.json` through `records.write_build_report`, holds counts
   only (`records`, `holdout_skipped`, `versions_dropped`, `deletions`, `non_jra`, `kept`, `rows`,
-  in total and per year); its figures are withheld (D21).
+  `versions`, the versions written, in total and per year); its figures are withheld (D21).
 
 ## TK, YS and CS: special registrations, the schedule and course notes (#915)
 

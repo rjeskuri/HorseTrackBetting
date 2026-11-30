@@ -1,6 +1,6 @@
 # Architecture
 
-How the moving pieces fit, in five views. Each diagram is followed by a legend that names the code
+How the moving pieces fit, in five views (view 3 has a sub-view of the master frame, 3a). Each diagram is followed by a legend that names the code
 behind each box. Paths are relative to `src/horsetrack/` unless they start with `scripts/`, `docs/`
 or `.github/`.
 
@@ -328,6 +328,68 @@ no parse cache. Its tables are read through the same readers, the same availabil
 same holdout and D10 guards as the netkeiba (`jra`) store; no model reads them yet. Its JRA races
 are reconciled with the netkeiba store (the reconciliation box), and `docs/data-coverage.md` states
 per model input which source and table supplies it.
+
+### 3a. The master frame (epic #892)
+
+```mermaid
+flowchart TD
+  jvt[("jravan tables:<br>races, runners, odds_timeseries,<br>final_odds, pool_votes, dividends,<br>career_counts, race_extras, runner_extras,<br>sales, mining_predictions, ...")]
+  jdt[("JRDB tables:<br>jrdb_pre_race, jrdb_workouts,<br>jrdb_post_race, jrdb_races,<br>jrdb_meetings, OZ/OW/OU odds")]
+  jrt[("jra tables:<br>our odds logs, track_condition")]
+  wxt[("JMA weather table")]
+  rules["availability rules<br>(avail, static, pending, label)"]
+  build["frame build:<br>spine, then each block, a year at a time"]
+  files[("frame files:<br>panel / block / year.parquet,<br>build records")]
+  runs[("runs: the form history,<br>long, from 1954")]
+  dict["data dictionary,<br>frame check"]
+  loaders["loaders: load_frame, load_pairs,<br>load_captures, load_runs"]
+  mask["mask_at: the frame as known at t"]
+  ff["frame_features: the approved columns"]
+  der["derivation scripts"]
+  mem["members"]
+  pend["JRDB comment block<br>(waits on #715's table)"]
+  jvt --> build
+  jdt --> build
+  jrt --> build
+  wxt --> build
+  rules --> build
+  build --> files
+  jvt --> runs
+  runs --> files
+  files --> dict
+  files --> loaders
+  loaders --> mask
+  dict --> ff
+  loaders --> der
+  der --> mem
+  mask -.-> der
+  ff -.-> der
+  pend -.-> build
+  classDef planned stroke-dasharray: 5 5,fill:#f4f4f4,color:#666
+  class pend planned
+```
+
+| Box | Code |
+| --- | --- |
+| jravan tables, JRDB tables, jra tables, JMA weather table | the store tables of view 3 (`processed/<source>/`): `countries/japan/jravan/`, `countries/japan/jrdb/tables.py`, `countries/japan/logger/compact.py` and `countries/japan/jra/`, and `countries/japan/jma/weather.py` (`processed/jra/weather.parquet`, #925) |
+| availability rules | `countries/japan/frame/rules.py`: each block's rule and availability time from `countries/japan/config/availability.yaml` (#916); spec `docs/specs/as-of.md` |
+| frame build | `countries/japan/frame/build.py` (`build_year`), `countries/japan/frame/cli.py` (`horsetrack japan frame build`), the spine `countries/japan/frame/blocks/spine.py` (#893); the blocks are the other modules of `countries/japan/frame/blocks/`, found by `blocks.registry()`, and `countries/japan/frame/checkpoints.py` keeps the captures behind the board blocks (#899) |
+| frame files | `$HORSETRACK_DATA_DIR/processed/japan/frame/<panel>/<block>/<year>.parquet` and `_build/`, outside the repository (D21); panels `runners`, `pairs` and `long`; spec `docs/specs/frame.md` |
+| runs | `countries/japan/frame/blocks/runs.py` (#907): every JRA, NAR and overseas run of the form history, built from its sources alone and before the blocks built from the spine; `countries/japan/frame/ck_backfill.py` reads it to fill the CK counts before 2007-10-06 (#918, #919) |
+| data dictionary, frame check | `countries/japan/frame/dictionary.py` and `countries/japan/frame/check.py` (`horsetrack japan frame dictionary` and `frame check`, #895); the committed declarations are `docs/specs/frame-dictionary.md`, the figures stay in the private reports |
+| loaders | `countries/japan/frame/load.py` (`load_frame`, `load_pairs`, #894), `countries/japan/frame/blocks/captures.py` (`load_captures`, #899), `countries/japan/frame/blocks/runs.py` (`load_runs`, #907): column-scoped reads a year at a time |
+| mask_at | `countries/japan/frame/mask.py` (`mask_at`, `decision_times`, #894): nulls each block's features where its availability is after t, by the block's rule |
+| frame_features | `countries/japan/feature_boundary.py` (`frame_features`, #898): approves a column only as a feature or has column of an `avail` or `static` block of the dictionary, never a `y_` label; the inventory entry is `master_frame` in `countries/japan/config/model_inputs.yaml` |
+| derivation scripts, members | `countries/japan/research/money_flow.py` (`load_captures` and `load_frame`: the capture panel, and the `y_price`, `y_result`, `board_t11` and `board_t6` columns; member `board_flow_v1`, #810) and `countries/japan/board/ensemble_live.py` (`panel_values` of `captures.py` on race day, #814); `research/market_form.py` and `research/ensemble.py` read the store tables the blocks are built from |
+| JRDB comment block | not built: #920 waits on #715's table |
+
+The frame is one row per JRA runner on every development race day from 2003-10-04, a block and a
+year at a time, and every block declares its availability rule, so what is known at a decision time
+is a property of the file and not of each study. The solid arrows run in code on main. The dashed
+arrows are the wiring still to do: no derivation script calls `mask_at` or `frame_features` yet,
+and most members read the store tables the blocks are built from rather than the frame. The
+track-condition blocks (`track_first`, `track_last`, #921) are built in code, but they hold no
+file until #228's backfill writes `processed/jra/track_condition.parquet`.
 
 ## 4. Governance and evaluation
 

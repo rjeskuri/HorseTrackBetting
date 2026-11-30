@@ -1,7 +1,7 @@
 """The JRDB blocks of the frame (#903, docs/specs/frame.md): JRDB's pre-race, workout and
 post-race tables under `processed/jra`, one block per family, joined to the spine on
-(race_id, horse_no) (a JRDB row's horse_id is not the spine's); and its race and meeting tables
-(#910), joined on race_id and on (race_date, venue).
+(race_id, horse_no) (a JRDB row's horse_id is not the spine's); and its race, odds and meeting
+tables (#910, #924), joined on race_id and on (race_date, venue).
 
 - `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` (#910): the `kyi_*`, `cyb_*`, `joa_*`, `kka_*`
   columns of `jrdb_pre_race` renamed `jrdb_kyi_*` etc., with `jrdb_<fam>_avail_utc` from the
@@ -10,6 +10,12 @@ post-race tables under `processed/jra`, one block per family, joined to the spin
   its runners) and the `kab_*` columns of `jrdb_meetings` (the venue's row of the race day),
   renamed `jrdb_bac_*`, `jrdb_kab_*`; rule `block_rule(<table>)` at module load: `pending` while
   availability.yaml has no rule for the table, with a null avail, else the rule's `avail_utc`.
+- `jrdb_oz` (#924): the `oz_*` columns of `jrdb_pre_race` (OZ's head count and its per-horse win
+  and place odds) renamed `jrdb_oz_*`, on `block_rule("jrdb_pre_race")`.
+- `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (#924): every non-key column of the
+  table of the same name (OZ's, OW's, OU's pair slots) renamed `jrdb_<column>`, the race's row on
+  each of its runners, joined on race_id; rule `block_rule(<table>)` at module load, `pending`
+  with a null avail while availability.yaml has no rule for the table (#988).
 - `jrdb_tyb`: the `tyb_*` columns, `tyb_fetched_utc` included, renamed `jrdb_tyb_*`; rule
   `pending` (availability.yaml keeps tyb_ a label prefix). Its avail is the fetch time where the
   fetch was live, strictly before the spine's post_utc, else null (the owner's answer on #892).
@@ -45,6 +51,8 @@ from horsetrack.countries.japan.handicap.workouts import published_at
 SOURCE = "jra"
 PRE, WORKOUTS, POST = "jrdb_pre_race", "jrdb_workouts", "jrdb_post_race"
 RACES, MEETINGS = "jrdb_races", "jrdb_meetings"  # BAC and KAB (#910)
+ODDS = ("jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds")  # OZ's, OW's, OU's (#924)
+ODDS_KEYS = ("jurisdiction", "race_id", "race_date", "race_key")
 JOIN = ("race_id", "horse_no")
 WORKOUT_KEYS = ("jurisdiction", "race_id", "race_date", "horse_no", "horse_id")
 TYB_FETCHED = "tyb_fetched_utc"  # the delivery's fetch time, not a value TYB printed
@@ -216,7 +224,8 @@ def _build_label(family: _Family) -> Callable[[int, pd.DataFrame], pd.DataFrame]
 
 
 def _build_keyed(rule: str) -> Callable[[_Family], Callable[[int, pd.DataFrame], pd.DataFrame]]:
-    """A race or meeting block (#910): avail from its table's rule when it has one, else null."""
+    """A block on its table's rule (#910, #924): avail from the rule when the table has one, else
+    null."""
 
     def factory(family: _Family) -> Callable[[int, pd.DataFrame], pd.DataFrame]:
         def build(year: int, spine: pd.DataFrame) -> pd.DataFrame:
@@ -303,6 +312,28 @@ def _keyed_block(family: str, table: str, join: tuple[str, ...], printed: str, r
     return _block(_keyed(family, table, join, printed, rule), rule, _build_keyed(rule))
 
 
+def _odds_block(table: str) -> Block:
+    """An odds table's block (#924), named after it: every non-key column renamed `jrdb_<column>`,
+    the race's row on each of its runners, on the table's own rule."""
+    rule = block_rule(table)
+    text = f"{table}: {rule} (availability.yaml)"
+    if rule == "pending":
+        text = f"{table}: pending, no rule in availability.yaml yet (#988)"
+    family = _Family(
+        table,
+        table,
+        lambda name: name not in ODDS_KEYS,
+        "jrdb_",
+        "feature",
+        f"has_{table}",
+        f"{table}_avail_utc",
+        text,
+        ("race_id",),
+        "the race",
+    )
+    return _block(family, rule, _build_keyed(rule))
+
+
 def _block(family: _Family, rule: str, build: Callable) -> Block:
     return Block(
         name=family.block,
@@ -322,4 +353,6 @@ BLOCKS = (
     *(_block(_post(f), block_rule(POST), _build_label) for f in ("sed", "skb")),
     _keyed_block("bac", RACES, ("race_id",), "the race", block_rule(RACES)),
     _keyed_block("kab", MEETINGS, ("race_date", "venue"), "the meeting day", block_rule(MEETINGS)),
+    _block(_pre("oz"), block_rule(PRE), _build_keyed(block_rule(PRE))),
+    *(_odds_block(table) for table in ODDS),
 )

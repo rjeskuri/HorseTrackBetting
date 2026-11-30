@@ -166,6 +166,15 @@ tables:
     kind: column
     column: published_utc
 
+  # JMA AMeDAS hourly weather (#831; the table #925 builds at processed/jra/weather.parquet): each
+  # observation from its available_utc (= obs_utc + publication_lag_min of config/jma.yaml, 120),
+  # no fallback, so a row with a null available_utc is in no view. The owner's answer on #89
+  # (2026-11-25: the as-of rule available_utc with no fallback, publication_lag_min 120), kept for
+  # 2003-2014 by epic #892. No label columns.
+  weather:
+    kind: column
+    column: available_utc
+
   # The JRA-VAN-only tables (processed/jravan/, not in schemas.TABLES), each rule the owner's
   # request on #376 (2026-11-26), and mining_predictions his answer on #406 (2026-11-28). None
   # has label columns.

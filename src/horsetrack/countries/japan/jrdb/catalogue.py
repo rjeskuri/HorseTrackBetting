@@ -108,6 +108,7 @@ GLOSS = {
 # Where our own code reads a family: the build's tables, the horse master, the workouts (#137).
 PARSED = {fam: table for table, fams in tables.TABLES.items() for fam in fams}
 PARSED |= {fam: table for table, (fam, _) in tables.KEYED.items()}  # BAC, KAB (#910)
+PARSED |= {fam: table for table, fam in tables.PAIRS.items() if fam not in PARSED}  # OW, OU (#924)
 PARSED[pedigree.UKC_FAMILY] = "horse_pedigree"
 PARSED["CHA"] = "jrdb_workouts"
 
