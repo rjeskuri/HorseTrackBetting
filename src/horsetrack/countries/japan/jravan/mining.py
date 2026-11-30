@@ -22,6 +22,15 @@ kind over the rows with a value (DM ascending, TM descending, ties sharing the l
 invalid) of the record kept. The table is not a
 store table; its availability rule (config/availability.yaml, the owner's rule C on #406) shows a
 row at t once its `created_utc <= t`. See docs/specs/jravan.md.
+
+Every version (#826): the same build writes `<out>/mining_prediction_versions.parquet` (the same
+schema, one row group per year, through its own tmp file): every version of every JRA race and
+kind outside the holdout, one per (race_id, kind, created_utc) (a null stamp one too, a tie to the
+later record), each with its own rows and ranks; a version without a runner row (a deletion, or
+no slot with a valid 馬番) is one row with a null horse_no, value, errors and rank. Rows sorted by
+`race_id, kind, created_utc, horse_no`; `counts['versions']` the versions written.
+`mining_at(race_id, kind, t)` reads that file for one race and kind and returns the latest
+version with `created_utc <= t` (rule C), empty when none or a deletion.
 """
 
 from __future__ import annotations
@@ -36,6 +45,7 @@ from typing import Annotated, NoReturn
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import typer
 
@@ -48,6 +58,7 @@ SOURCE = records.SOURCE
 COUNTRY = "japan"
 NAME = "mining"
 FILENAME = "mining_predictions.parquet"
+VERSIONS_FILENAME = "mining_prediction_versions.parquet"  # every version (#826)
 DATASPEC = "MING"
 JURISDICTION = "jra"
 RECORD_TYPES = ("DM", "TM")
@@ -65,6 +76,7 @@ DM_MINUS = f"{GROUP}/予想誤差(信頼度)－"
 TM_SCORE = f"{GROUP}/予測スコア"
 REPORT_KEYS = (
     "records", "holdout_skipped", "versions_dropped", "deletions", "non_jra", "kept", "rows",
+    "versions",
 )  # fmt: skip
 
 MINING_PREDICTIONS_SCHEMA = pa.schema(
@@ -85,6 +97,10 @@ MINING_PREDICTIONS_SCHEMA = pa.schema(
     ]
 )
 _SORT = [("race_id", "ascending"), ("kind", "ascending"), ("horse_no", "ascending")]
+_VERSION_SORT = [
+    ("race_id", "ascending"), ("kind", "ascending"), ("created_utc", "ascending"),
+    ("horse_no", "ascending"),
+]  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------------
@@ -153,12 +169,10 @@ def _table(record_type: str, cols: Mapping[str, np.ndarray], use: np.ndarray | N
     rec, slot = np.nonzero(slot_ok)
 
     kept = np.unique(rec)
-    ids = [str(race_ids[i]) for i in kept]
-    split = [r.split(":") for r in ids]  # jra:YYYY-MM-DD:VENUE:NN
     local = np.zeros(n, dtype=np.int64)
     local[kept] = np.arange(len(kept))
     take = pa.array(local[rec])
-    kept_cols = {k: v[kept] for k, v in cols.items() if k in (KUBUN, CREATED, HHMM)}
+    race, kubun, created = _record_columns(cols, kept, [str(race_ids[i]) for i in kept])
 
     def measure(a: np.ndarray) -> pa.Array:
         picked = a[rec, slot]
@@ -167,20 +181,65 @@ def _table(record_type: str, cols: Mapping[str, np.ndarray], use: np.ndarray | N
     picked_rank = rank[rec, slot]
     columns = [
         pa.repeat(pa.scalar(JURISDICTION, pa.string()), len(rec)),
-        pa.array(ids, pa.string()).take(take),
-        pa.array([date.fromisoformat(s[1]) for s in split], pa.date32()).take(take),
-        pa.array([s[2] for s in split], pa.string()).take(take),
-        pa.array([int(s[3]) for s in split], pa.int64()).take(take),
+        *(a.take(take) for a in race),
         pa.array(horse[rec, slot].astype(np.int64), pa.int64()),
         pa.repeat(pa.scalar(record_type, pa.string()), len(rec)),
         measure(value),
         measure(plus),
         measure(minus),
         pa.array(picked_rank.astype(np.int64), pa.int64(), mask=~has_value[rec, slot]),
-        pa.array(list(records.text(kept_cols[KUBUN])), pa.string()).take(take),
-        pa.array(_stamps(kept_cols), MINING_PREDICTIONS_SCHEMA.field("created_utc").type).take(
-            take
-        ),
+        kubun.take(take),
+        created.take(take),
+    ]
+    return pa.Table.from_arrays(columns, schema=MINING_PREDICTIONS_SCHEMA)
+
+
+def _record_columns(
+    cols: Mapping[str, np.ndarray], kept: np.ndarray, ids: list[str]
+) -> tuple[list[pa.Array], pa.Array, pa.Array]:
+    """Per record of `kept` (race ids `ids`, JRA races): race_id, race_date, venue and race_no;
+    data_kubun; created_utc."""
+    split = [r.split(":") for r in ids]  # jra:YYYY-MM-DD:VENUE:NN
+    race = [
+        pa.array(ids, pa.string()),
+        pa.array([date.fromisoformat(s[1]) for s in split], pa.date32()),
+        pa.array([s[2] for s in split], pa.string()),
+        pa.array([int(s[3]) for s in split], pa.int64()),
+    ]
+    kept_cols = {k: cols[k][kept] for k in (KUBUN, CREATED, HHMM)}
+    kubun = pa.array(list(records.text(kept_cols[KUBUN])), pa.string())
+    created = pa.array(_stamps(kept_cols), MINING_PREDICTIONS_SCHEMA.field("created_utc").type)
+    return race, kubun, created
+
+
+def _has_slot(cols: Mapping[str, np.ndarray]) -> np.ndarray:
+    """Per record: whether any slot's 馬番 is a positive integer (`_table` gives it a row)."""
+    n = len(cols[KUBUN])
+    horse = records.integer(cols[HORSE].reshape(n, -1))
+    return ((horse > 0) & (horse == np.floor(horse))).any(axis=1)
+
+
+def _bare(record_type: str, cols: Mapping[str, np.ndarray], use: np.ndarray) -> pa.Table:
+    """One row per record of `use` (each a JRA race) with a null horse_no, value, errors and rank:
+    a version kept without a runner row (a deletion, or no slot with a valid 馬番)."""
+    kept = np.flatnonzero(use)
+    n = len(kept)
+    if n == 0:
+        return MINING_PREDICTIONS_SCHEMA.empty_table()
+    parts = [records.text(cols[k][kept]) for k in RACE_KEY]
+    ids = [str(keys.race_id(*p)) for p in zip(*parts, strict=True)]
+    race, kubun, created = _record_columns(cols, kept, ids)
+    columns = [
+        pa.repeat(pa.scalar(JURISDICTION, pa.string()), n),
+        *race,
+        pa.nulls(n, pa.int64()),
+        pa.repeat(pa.scalar(record_type, pa.string()), n),
+        pa.nulls(n, pa.float64()),
+        pa.nulls(n, pa.float64()),
+        pa.nulls(n, pa.float64()),
+        pa.nulls(n, pa.int64()),
+        kubun,
+        created,
     ]
     return pa.Table.from_arrays(columns, schema=MINING_PREDICTIONS_SCHEMA)
 
@@ -220,9 +279,11 @@ def _chunks(
 
 def _versions(
     path: Path, layout: spec.RecordSpec, chunk_records: int, holdout
-) -> tuple[np.ndarray, dict[str, int]]:
-    """A first pass over one file: which of its records outside the holdout to keep (one version
-    per race, deletions dropped, JRA venues only) and the counts of those choices."""
+) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """A first pass over one file: which of its records outside the holdout to keep in the table
+    (one version per race, deletions dropped, JRA venues only), which to keep as versions (one per
+    race and creation stamp, a null stamp one too, the later record of a tie; deletions kept; JRA
+    venues only), and the counts of those choices."""
     parts: dict[str, list[np.ndarray]] = {k: [] for k in (*VERSION_KEY, KUBUN, "stamp")}
     skipped = 0
     for chunk, held in _chunks(path, layout, chunk_records, holdout):
@@ -237,16 +298,25 @@ def _versions(
         {k: np.concatenate(v) if v else np.array([], dtype=object) for k, v in parts.items()}
     )
     # the creation stamp's byte order (YYYYMMDDHHMM) as an integer rank
-    frame["stamp"] = (
-        np.unique(np.concatenate(stamps), return_inverse=True)[1].reshape(-1)
-        if stamps
-        else np.array([], dtype=np.int64)
-    )
+    if stamps:
+        values, inverse = np.unique(np.concatenate(stamps), return_inverse=True)
+        frame["stamp"] = inverse.reshape(-1)
+        valid = np.array([_stamp(bytes(v)) is not None for v in values], dtype=bool)
+        # a version's stamp: its rank when valid, -1 (null created_utc) otherwise
+        version_stamp = np.where(valid[frame["stamp"].to_numpy()], frame["stamp"].to_numpy(), -1)
+    else:
+        frame["stamp"] = version_stamp = np.array([], dtype=np.int64)
     races = len(frame.drop_duplicates(VERSION_KEY))
     latest = records.latest_versions(frame, VERSION_KEY, created="stamp", kubun=KUBUN)
     jra = np.array([keys.jurisdiction(v) == JURISDICTION for v in latest[VENUE]], dtype=bool)
     use = np.zeros(len(frame), dtype=bool)
     use[latest.index.to_numpy()[jra]] = True
+
+    race_ids = [keys.race_id(*p) for p in zip(*(frame[k] for k in RACE_KEY), strict=True)]
+    by_version = pd.DataFrame({"race": race_ids, "stamp": version_stamp})
+    by_version = by_version[by_version["race"].notna()]
+    every = np.zeros(len(frame), dtype=bool)
+    every[by_version.drop_duplicates(["race", "stamp"], keep="last").index.to_numpy()] = True
     counts = {
         "records": len(frame),
         "holdout_skipped": skipped,
@@ -254,25 +324,31 @@ def _versions(
         "deletions": races - len(latest),
         "non_jra": int((~jra).sum()),
         "kept": int(jra.sum()),
+        "versions": int(every.sum()),
     }
-    return use, counts
+    return use, every, counts
 
 
 def _read(
     record_type: str, path: Path, layout: spec.RecordSpec, chunk_records: int, holdout
-) -> tuple[list[pa.Table], dict[str, int]]:
-    use, counts = _versions(path, layout, chunk_records, holdout)
-    parts = []
+) -> tuple[list[pa.Table], list[pa.Table], dict[str, int]]:
+    """One file's table rows (the latest versions) and version rows, and its counts."""
+    use, every, counts = _versions(path, layout, chunk_records, holdout)
+    parts, version_parts = [], []
     start = 0
     for chunk, _ in _chunks(path, layout, chunk_records, holdout):
         if chunk is None:
             continue
         n = len(chunk[KUBUN])
-        mine = use[start : start + n]
+        mine, versions = use[start : start + n], every[start : start + n]
         start += n
         if mine.any():
             parts.append(_table(record_type, chunk, mine))
-    return parts, counts
+        if versions.any():
+            rows = _has_slot(chunk) & (records.text(chunk[KUBUN]) != "0")
+            version_parts.append(_table(record_type, chunk, versions & rows))
+            version_parts.append(_bare(record_type, chunk, versions & ~rows))
+    return parts, version_parts, counts
 
 
 # ------------------------------------------------------------------------------------------------
@@ -307,9 +383,10 @@ def build_mining_predictions(
     """Read the export's DM and TM year files (`raw` the export root, default
     `paths.raw_dir('jravan')`; `years` None for every year file of either folder), `chunk_records`
     records at a time, and write `<out>/mining_predictions.parquet` (default
-    `paths.processed_dir('jravan')`), one row group per year. Before anything is written, an `out`
+    `paths.processed_dir('jravan')`), one row group per year, and beside it every version in
+    `<out>/mining_prediction_versions.parquet` (#826). Before anything is written, an `out`
     inside the repository raises `paths.DataDirInsideRepo` and an export with no year file (no
-    `years` given) raises FileNotFoundError, so a table already there stays. Returns the counts,
+    `years` given) raises FileNotFoundError, so the files already there stay. Returns the counts,
     no record content."""
     root = Path(raw) if raw is not None else paths.raw_dir(SOURCE)
     folder = (
@@ -327,15 +404,25 @@ def build_mining_predictions(
 
     by_year: dict[int, dict[str, int]] = {}
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:12]}.tmp")
+    versions_target = folder / VERSIONS_FILENAME
+    token = uuid.uuid4().hex[:12]
+    tmp = target.with_name(f".{target.name}.{token}.tmp")
+    versions_tmp = versions_target.with_name(f".{versions_target.name}.{token}.tmp")
     try:
-        with pq.ParquetWriter(tmp, MINING_PREDICTIONS_SCHEMA, compression="zstd") as writer:
+        with (
+            pq.ParquetWriter(tmp, MINING_PREDICTIONS_SCHEMA, compression="zstd") as writer,
+            pq.ParquetWriter(
+                versions_tmp, MINING_PREDICTIONS_SCHEMA, compression="zstd"
+            ) as versions_writer,
+        ):
             for year, per_type in files.items():
                 counts = dict.fromkeys(REPORT_KEYS, 0)
                 parts: list[pa.Table] = []
+                version_parts: list[pa.Table] = []
                 for rt, path in sorted(per_type.items()):
-                    mine, read = _read(rt, path, layouts[rt], chunk_records, holdout)
+                    mine, versions, read = _read(rt, path, layouts[rt], chunk_records, holdout)
                     parts += mine
+                    version_parts += versions
                     for key, value in read.items():
                         counts[key] += value
                 if parts:
@@ -345,12 +432,51 @@ def build_mining_predictions(
                     if table.num_rows:
                         writer.write_table(table, row_group_size=table.num_rows)
                     del table
+                if version_parts:
+                    table = pa.concat_tables(version_parts).sort_by(_VERSION_SORT)
+                    del version_parts
+                    if table.num_rows:
+                        versions_writer.write_table(table, row_group_size=table.num_rows)
+                    del table
                 by_year[year] = counts
         os.replace(tmp, target)
+        os.replace(versions_tmp, versions_target)
     finally:
         tmp.unlink(missing_ok=True)
+        versions_tmp.unlink(missing_ok=True)
     totals = {key: sum(c[key] for c in by_year.values()) for key in REPORT_KEYS}
     return records.BuildReport(name=NAME, counts=totals, by_year=by_year, unmapped={}, failures=[])
+
+
+# ------------------------------------------------------------------------------------------------
+# Reading a version at t
+
+
+def mining_at(race_id: str, kind: str, t: datetime, *, folder: Path | None = None) -> pd.DataFrame:
+    """The DM or TM predictions of `race_id` as known at `t` (aware; compared as an instant): the
+    rows of its latest version in `<folder>/mining_prediction_versions.parquet` (`folder` default
+    `paths.processed_dir('jravan')`) whose `created_utc <= t`, the owner's rule C (#406); a null
+    `created_utc` never qualifies. Columns `MINING_PREDICTIONS_SCHEMA.names`, rows by horse_no;
+    empty when no version qualifies or the latest that does is a deletion. Only the race's and
+    kind's rows are read."""
+    if kind not in RECORD_TYPES:
+        raise ValueError(f"not a mining record type: {kind!r}")
+    if t.tzinfo is None or t.utcoffset() is None:
+        raise ValueError(f"t must be timezone-aware: {t!r}")
+    base = paths.processed_dir(SOURCE) if folder is None else Path(folder)
+    path = base / VERSIONS_FILENAME
+    if not path.is_file():
+        raise FileNotFoundError(f"no mining versions file at {path}")
+    table = pq.read_table(path, filters=[("race_id", "=", race_id), ("kind", "=", kind)])
+    created = table.column("created_utc")
+    table = table.filter(pc.less_equal(created, pa.scalar(t, created.type)).fill_null(False))
+    if table.num_rows:
+        latest = pc.max(table.column("created_utc"))
+        table = table.filter(pc.equal(table.column("created_utc"), latest))
+        table = table.filter(
+            pc.and_(pc.is_valid(table.column("horse_no")), pc.not_equal(table["data_kubun"], "0"))
+        )
+    return table.sort_by([("horse_no", "ascending")]).to_pandas()
 
 
 def mining_command(
@@ -359,7 +485,8 @@ def mining_command(
     ] = None,
 ) -> None:
     """Parse the JRA-VAN export's DM and TM mining predictions into
-    processed/jravan/mining_predictions.parquet; the counts in reports/jravan-mining.json."""
+    processed/jravan/mining_predictions.parquet and every version into
+    mining_prediction_versions.parquet; the counts in reports/jravan-mining.json."""
     try:
         report = build_mining_predictions(years=year or None)
         written = records.write_build_report(report)
@@ -369,7 +496,8 @@ def mining_command(
     typer.echo(
         f"mining: {c['rows']} rows, {len(report.by_year)} years; {c['records']} records, "
         f"{c['versions_dropped']} versions dropped, {c['deletions']} deletions, "
-        f"{c['non_jra']} non-JRA, {c['holdout_skipped']} on holdout days"
+        f"{c['non_jra']} non-JRA, {c['holdout_skipped']} on holdout days; "
+        f"{c['versions']} versions kept"
     )
     typer.echo(f"report: {written}")
 
