@@ -70,6 +70,41 @@ tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream i
 
 Optional keys are left out of a row, not written as null, when the source does not give them.
 
+### Every pool every minute from T-20 (ticket #801)
+
+The owner's decision 3c of 2026-11-29 (JRA only): with logger.yaml's `tier2.grain: true` tier 2
+(`FORECAST`, `TRIO`, `TIERCE`) is planned to tier 1's grain: from post - `hot_races.within_min`
+to the post each race's tier-2 pools are due every `hot_races.every_s` (60 s), before that every
+`floor_s` (300 s) counted from each window's start, and in the day-before window every round, as
+tier 1. Tier 1 keeps the round first (#387's grain
+unchanged): tier 2 is planned by the same deadlines on its own captures, hot races first, in what
+tier 1, the results polls and the post-time reads leave of the round, and is sent after tier 1, in
+tier 1's waits for `min_poll_interval_s`, and before a tier-1 capture only when a hot tier-2 race
+would otherwise be late and every tier-1 capture still starts by its deadline; tier 1's own plan
+gives way only at 09:30 (from which the floor counts), with races due minutes later. In the 07:00
+window and the night (rounds of `floor_s` or more) each capture starts at its period after the
+previous one. Without `grain`: tier 2 once per D2 grid point (#130). The health line gives each
+pool's largest gap inside T-20 (`pool_gap_t20_s`), the tier-2 captures there (`tier2_t20`) and the
+cards captured on time (`cards=`), after `tier2_skipped`; the pool-total rows per capture are
+#802's `pool_totals` (`logger/health.py`).
+
+The rate and what it holds (the owner's answer on #801, 2026-11-30: "go with 2.5 req/s for the
+logger"): logger.yaml's `venue_rates` runs every JRA day, one, two or three venues, at 2.5 requests
+a second once its venues are known, replacing #387's 1.25 on three-venue days. The owner fixed it
+after a live test from the logger VM (1,498 JRADB requests in 600 s at 2.49-2.51/s, every answer a
+normal page, no 403/429, the breaker never opened); jra.yaml's host rate (1.0, read by other
+tools), the circuit breaker (a 403/429 opens it), the jitter and the block ladder (`on_block`) are
+unchanged. At that rate:
+- tier 1's five pools hold #387's bounds, guaranteed: every hot race at least every
+  `hot_races.every_s` (plus one request's spacing) from T-20, every other race at least every
+  `floor_s` up to its T-15;
+- tier 2's grain (every minute inside T-20, `floor_s` before) and the card points
+  (`cards.within_s`) are best-effort, not guaranteed: the race-day simulation leaves single-race
+  near misses (61-78 s tier-2 gaps at some rates from 2.35 to 2.70), and the health line measures
+  them on every logged day (`pool_gap_t20_s`, `tier2_t20`, `cards=`);
+- the live check on 2026-12-05 (that day's health line and breaker log) decides whether 2.5
+  stays.
+
 ### Values on write
 
 - Datetimes are written in UTC with `isoformat()` (`+00:00`), whatever zone they carry; a naive
@@ -186,6 +221,17 @@ planner (logger.yaml `hot_races.every_s` and `floor_s`, JRA's schedule) no tier-
 way: the cards take only what tier 1, the results polls, the post-time reads and tier 2 leave of a
 round, and only when they end before the next round starts, so every odds call is the same with
 the cards as without.
+
+With `cards.within_s` (ticket #801: 60) each grid point is due within within_s after the point,
+exactly once in its stretch (best-effort at the day's rate, as tier 2's grain, and measured by the
+health line's `cards=`; see "Every pool every minute from T-20" above): at the point itself
+between rounds, and in a round from tier 2's share, up to `cards.reserve_share` of the round's
+budget: a point the next round could not keep in its window takes any tier-2 refresh of a race
+not hot, a point past its window (its one late try) any tier-2 refresh but a hot one due at once
+(a point inside the hot window, T-10 or T-3, that one too), the others only the refreshes tier 2's
+deadlines do not need; at 09:30 tier 1's races due minutes later give way too. A point is tried
+twice at most in its window and late once when it never was; a failed capture is no venue's
+failure. Tier 1 never gives way otherwise.
 
 - Append-only, in the log's format: one gzip member per capture (`odds_log.append_capture`), read
   back with `iter_members`. A later capture never rewrites an earlier one, so every capture of a

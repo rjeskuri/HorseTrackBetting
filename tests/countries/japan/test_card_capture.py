@@ -38,6 +38,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import importlib
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -453,9 +454,12 @@ def test_log_day_captures_each_card_on_its_grid_and_leaves_the_odds_as_they_were
     assert on.exit_code == 0, on.output
     assert off_members == [], "without the cards block no card is captured"
 
-    # The odds log and the health line are the same with the card captures as without.
+    # The odds log and the health line are the same with the card captures as without, but the
+    # line's card count (#801: `cards=<captured>/<due>` with the cards on, none without).
     assert off_odds and on_odds == off_odds
-    assert on_health == off_health
+    assert re.search(r" cards=\d+/\d+(?= |$)", on_health, re.M), on_health
+    assert " cards=" not in off_health, off_health
+    assert re.sub(r" cards=\d+/\d+(?= |$)", "", on_health, flags=re.M) == off_health
 
     # Every request went to a page the double serves; the cards were read through it.
     assert on_site.seen and all(s.served for s in on_site.seen)
