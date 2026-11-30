@@ -1,21 +1,28 @@
-"""Ticket #714: the best bets of a venue's next race, read on the nowcast's predicted final board.
+"""Tickets #714 and #818: the best bets of a venue's next race, read on the nowcast's predicted
+final board at T-11, T-6 and the final checkpoint.
 
 Contract pinned here for `horsetrack.countries.japan.board.best_bets` (the coder implements what
 these tests call; the server route is in test_best_bets_server.py, the page in
 test_best_bets_page.py):
 
-- `checkpoint_for(minutes_to_post) -> int`: 10 while more than 5 min to the post, 5 while more
-  than 2, 2 from post - 2 on (post - 5 exactly is T-5, post - 2 exactly is T-2).
-- `eligible(rows, checkpoint_min) -> list[LeaderboardRow]`: the rows that may be best bets at
-  T-k: selection `predicted_final@T-k` (that checkpoint only) or `decision_time`, a shrunk value,
-  n >= 100 (whatever its n_unit; #713's rows count races) and n_meetings >= 20. Licensed rows
-  count (the page is token-gated and not in the repository). look_ahead, card_only and unknown
-  rows, and the other checkpoints' rows, never.
+- `checkpoint_for(minutes_to_post, *, final_min) -> int` (#818, owner decision 3a): 11 while more
+  than 6 min to the post, 6 while more than `final_min`, `final_min` from then on (post - 6
+  exactly is T-6, post - final_min exactly the final checkpoint). `final_min` is decision.yaml's
+  `primary_min` (2 shipped); `build_best_bets` reads it from the config at each build
+  (`snapshot.load_decision_grid().primary`), so the owner's T-3 choice is a config change only.
+- `eligible(rows, checkpoint_min) -> list[LeaderboardRow]`, checkpoint_min 11 or 6: the rows that
+  may be best bets at T-k: selection `predicted_final@T-k` (that checkpoint only) or
+  `decision_time`, a shrunk value, n >= 100 (whatever its n_unit; #713's rows count races) and
+  n_meetings >= 20. Licensed rows count (the page is token-gated and not in the repository).
+  look_ahead, card_only and unknown rows, the other checkpoint's rows and v1's T-10, T-5 and T-2
+  rows (#713, in-sample; they stay on the leaderboard), never.
 - `match(rows, board, *, race) -> {"best_bets": [...], "unmatched": [...]}`: `rows` eligible,
   `board` the projected (predicted final) `RaceBoard`, `race` the card as a
   `predicted_final.RaceInput`. Each row whose rule is a `predicted_final.RULES` rule of its
-  family is read with that rule's matcher (`predicted_final.select`) on `board`; every other row
-  (no matcher for its family, an unknown rule, an unmeasured rule) is listed in `unmatched`
+  family is read with that rule's matcher (`predicted_final.select`) on `board`; a row of #798's
+  re-run family of a v1 family (`japan-713-predicted-final-v2-<x>`, the T-11 and T-6 rows the
+  leaderboard carries) is read with the same rule of `japan-713-predicted-final-<x>`; every other
+  row (no matcher for its family, an unknown rule, an unmeasured rule) is listed in `unmatched`
   ({"option_id", "family_id", ...}), never dropped; a matched row that buys nothing on the board
   is in neither list. Each ticket (pool, combination: the feed's text, "2" or "2,4", a Trio's
   horses ascending, an Exacta's or Trifecta's in finishing order) appears once, under its row of
@@ -28,10 +35,16 @@ test_best_bets_page.py):
 - `build_best_bets(race_date, *, venue, leaderboard, models, now, day_dir=None, cache=None)`: the
   venue's next race (its first race whose post time, read from the post-time sidecar as the feeds
   read it, so a delayed post counts, is after now()) as {"race": {"race_id", "race_no",
-  "post_utc"} or None, "checkpoint_min", "frozen", "best_bets", "unmatched"}. Before post - 2 the
-  board is the board as of now(), projected with `models.nowcast` (provisional); from post - 2 on it
-  is the board as of post - 2 (frozen: a capture after post - 2 changes nothing). A day with no
-  race left at the venue gives race None and no best bets.
+  "post_utc"} or None, "checkpoint_min", "frozen", "measured_at", "cells", "best_bets",
+  "unmatched", "by_pool"}. The board at checkpoint k is `snapshot.live_checkpoint` (#818): the
+  latest capture whose page clock (source_update_utc) is at or before post - k among those fetched
+  by now(), projected with `models.nowcast`; `frozen` is false at T-11 and T-6 and true at the
+  final checkpoint. `measured_at` names the rows read: "T-11" at T-11, "T-6" at T-6 and at the
+  final checkpoint, where the T-6 rows are read on the board projected with the live fit's logged
+  cells and `cells` is "logged: <n> days", n the logged days of the fit's manifest
+  (`models/japan/v0/manifest-nowcast-live-<models.ids["nowcast"]>.json` under the data dir, as
+  `nowcast_folds.fit_live` writes it). A day with no race left at the venue gives race None and no
+  best bets.
 - `LeaderboardFile(path).rows()`: the rows of the private leaderboard JSON (`to_json`'s text),
   read again when the file changes; [] while there is no file.
 
@@ -41,10 +54,11 @@ out by hand there.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -57,6 +71,7 @@ from horsetrack.countries.japan.research import predicted_final as pf
 
 # isort: split
 import best_bets_fakes as fx
+from decision_fakes import shipped_primary_min, use_primary_min
 
 UTC = fx.UTC
 
@@ -118,16 +133,64 @@ def eligible_by_hand(k: int):
 # --------------------------------------------------------------------------- the checkpoint
 
 
-@pytest.mark.parametrize(
-    ("minutes", "checkpoint"),
-    [
-        (45.0, 10), (10.5, 10), (10.0, 10), (7.25, 10), (5.01, 10),
-        (5.0, 5), (4.0, 5), (3.3, 5), (2.01, 5),
-        (2.0, 2), (1.5, 2), (0.2, 2), (0.0, 2),
-    ],
-)  # fmt: skip
-def test_the_checkpoint_follows_the_minutes_to_post(minutes, checkpoint):
-    assert bb.checkpoint_for(minutes) == checkpoint
+RELABEL = [  # (minutes to post, checkpoint) with the shipped final minute, 2
+    (45.0, 11), (12.0, 11), (11.0, 11), (10.0, 11), (7.25, 11), (6.01, 11),
+    (6.0, 6), (5.5, 6), (5.0, 6), (4.0, 6), (3.3, 6), (2.01, 6),
+    (2.0, 2), (1.5, 2), (0.2, 2), (0.0, 2),
+]  # fmt: skip
+
+
+def test_checkpoint_is_t11_then_t6_then_the_final_minute():
+    """#818 (owner decision 3a): T-11 while more than 6 min to the post, T-6 while more than the
+    final minute, the final minute from then on; T-10 and T-5 are gone."""
+    assert shipped_primary_min() == fx.FINAL_MIN
+    for minutes, checkpoint in RELABEL:
+        assert bb.checkpoint_for(minutes, final_min=fx.FINAL_MIN) == checkpoint, minutes
+    got = {bb.checkpoint_for(m / 4, final_min=fx.FINAL_MIN) for m in range(0, 241)}
+    assert got == {11, 6, 2}
+    # the payload carries the same checkpoint, from the shipped decision.yaml
+    fx.write_day()
+    for at, checkpoint, frozen in (
+        (fx.jst(9, 30), 11, False),  # TOK 1: post - 35
+        (fx.jst(9, 54), 11, False),  # post - 11 exactly
+        (fx.jst(9, 58, 59), 11, False),
+        (fx.jst(9, 59), 6, False),  # post - 6 exactly
+        (fx.jst(10, 2, 59), 6, False),
+        (fx.jst(10, 3), 2, True),  # post - 2 exactly
+        (fx.jst(10, 4, 30), 2, True),
+    ):
+        got = build("TOK", at)
+        assert (got["checkpoint_min"], got["frozen"]) == (checkpoint, frozen), at
+
+
+@pytest.mark.parametrize("final_min", [3, 5, 1])
+def test_the_final_minute_follows_decision_yaml(request, tmp_path, final_min):
+    """The owner's T-3 choice (or any other) is decision.yaml's primary_min alone: the function
+    follows its argument and build_best_bets reads the config, the board freezing at post -
+    final_min on the latest capture by page clock at or before it."""
+    for m in range(0, 121):
+        minutes = m / 4
+        want = 11 if minutes > 6 else 6 if minutes > final_min else final_min
+        assert bb.checkpoint_for(minutes, final_min=final_min) == want, (final_min, minutes)
+    use_primary_min(request, tmp_path, final_min, add_to_grid=True)
+    fx.write_day()
+    post = fx.POSTS[("TOK", 1)]
+    # (seconds before TOK 1's post, checkpoint, frozen, board or None: not checked). Captures: A
+    # page clock post - 40:10, B post - 3:40, C post - 1:40.
+    cases = {
+        3: [(240, 6, False, "A"), (181, 6, False, "A"), (180, 3, True, "B"), (60, 3, True, "B")],
+        5: [(301, 6, False, "A"), (300, 5, True, "A"), (120, 5, True, "A"), (30, 5, True, "A")],
+        1: [(180, 6, False, "A"), (61, 6, False, "A"), (60, 1, True, None), (5, 1, True, None)],
+    }[final_min]
+    for seconds, checkpoint, frozen, board in cases:
+        at = post - timedelta(seconds=seconds)
+        got = build("TOK", at)
+        where = f"T-{final_min} config, post - {seconds} s"
+        assert got["checkpoint_min"] == checkpoint, where
+        assert got["frozen"] is frozen, where
+        assert got["measured_at"] == "T-6", where
+        if board is not None:
+            fx.check_bets(got["best_bets"], board, 6, where)
 
 
 # --------------------------------------------------------------------------- eligibility
@@ -141,10 +204,12 @@ def test_only_measured_rows_of_the_checkpoint_over_the_thresholds_are_eligible(k
     assert set(got) == fx.eligible_ids(k)
     # the licensed row and the row exactly at 100 races and 20 meetings are in
     assert fx.option_id(fx.TOP1, k) in got and fx.option_id(fx.WIDE12, k) in got
+    assert not set(got) & fx.v1_ids()
 
 
 def test_eligibility_moves_with_each_threshold():
-    base = fx.row(fx.TOP1, 120.0, k=5)
+    base = fx.row(fx.TOP1, 120.0, k=6)
+    assert base.selection == "predicted_final@T-6"
     cases = [
         (base, True),
         (replace(base, n=100), True),
@@ -157,16 +222,20 @@ def test_eligibility_moves_with_each_threshold():
         (replace(base, shrunk_per_100=None), False),
         (replace(base, shrunk_per_100=40.0), True),  # a low return is still a row
         (replace(base, licensed=True), True),
-        (replace(base, selection="predicted_final@T-10"), False),
-        (replace(base, selection="predicted_final@T-2"), False),
+        (replace(base, selection="predicted_final@T-11"), False),  # the other checkpoint
+        (replace(base, selection="predicted_final@T-10"), False),  # v1
+        (replace(base, selection="predicted_final@T-5"), False),  # v1
+        (replace(base, selection="predicted_final@T-2"), False),  # v1
         (replace(base, selection="decision_time"), True),
         (replace(base, selection="look_ahead"), False),
         (replace(base, selection="card_only"), False),
         (replace(base, selection="unknown"), False),
     ]
     for candidate, want in cases:
-        got = [r.option_id for r in bb.eligible([candidate], 5)]
+        got = [r.option_id for r in bb.eligible([candidate], 6)]
         assert got == ([candidate.option_id] if want else []), candidate
+    at_11 = replace(base, selection="predicted_final@T-11")
+    assert [r.option_id for r in bb.eligible([base, at_11], 11)] == [at_11.option_id]
 
 
 # --------------------------------------------------------------------------- matching
@@ -186,12 +255,13 @@ def test_the_top_three_follow_the_hand_computed_matches():
     """Spot checks of the reference itself, so the first three are read off by hand too."""
     w2, w23, w24 = ("WIN", "2"), ("QUINELLA_PLACE", "2,3"), ("QUINELLA_PLACE", "2,4")
     f12, f13 = ("FORECAST", "1,2"), ("FORECAST", "1,3")
-    wd12, wd13 = ("QUINELLA_PLACE", "1,2"), ("QUINELLA_PLACE", "1,3")
     # per rank 1, 2, 3: the tickets allowed there (a tie may come in either order), and colour
+    f23, f24 = ("FORECAST", "2,3"), ("FORECAST", "2,4")
     top = {
-        ("A", 10): ([{w2}, {w23, w24}, {w23, w24}], ["strong", "strong", "strong"]),
-        ("B", 2): ([{f12, f13}, {f12, f13}, {wd12, wd13}], ["strong", "strong", "strong"]),
-        ("B", 5): ([{("TIERCE", "1,2,3")}, {("TRIO", "1,2,3")}, {f12, f13}],
+        ("A", 11): ([{w2}, {w23, w24}, {w23, w24}], ["strong", "strong", "strong"]),
+        ("A", 6): ([{("TIERCE", "2,3,4")}, {("TRIO", "2,3,4")}, {f23, f24}],
+                   ["strong", "strong", "muted"]),
+        ("B", 6): ([{("TIERCE", "1,2,3")}, {("TRIO", "1,2,3")}, {f12, f13}],
                    ["strong", "strong", "muted"]),
     }  # fmt: skip
     for (board, k), (allowed, colours) in top.items():
@@ -200,26 +270,26 @@ def test_the_top_three_follow_the_hand_computed_matches():
         assert len(set(got)) == 3, (board, k, got)
         assert all(t in ok for t, ok in zip(got, allowed, strict=True)), (board, k, got)
         assert [e["highlight"] for e in found[:3]] == colours, (board, k)
-    # B at T-5: WIN 1 is bought by BAND35 (99.5) and TOP1 (88): listed once, TOP1 under it
-    found = bb.match(eligible_by_hand(5), projected_board("B"), race=card())["best_bets"]
+    # B at T-6: WIN 1 is bought by BAND35 (99.5) and TOP1 (88): listed once, TOP1 under it
+    found = bb.match(eligible_by_hand(6), projected_board("B"), race=card())["best_bets"]
     win1 = [e for e in found if (e["pool"], e["combination"]) == ("WIN", "1")]
     assert len(win1) == 1
     assert win1[0]["rule"] == fx.BAND35
-    assert [d["option_id"] for d in win1[0]["duplicates"]] == [fx.option_id(fx.TOP1, 5)]
+    assert [d["option_id"] for d in win1[0]["duplicates"]] == [fx.option_id(fx.TOP1, 6)]
     # the colour moves with the shrunk value: 99.99 is muted, 100.0 strong
     exacta = [e for e in found if e["pool"] == "FORECAST"]
     assert exacta and all(e["highlight"] == "muted" for e in exacta)
 
 
 def test_a_row_without_a_matcher_is_listed_not_dropped():
-    lone = [fx.DECISION_ROW, fx.row(fx.UNKNOWN_RULE, 180.0, k=10)]
+    lone = [fx.DECISION_ROW, fx.row(fx.UNKNOWN_RULE, 180.0, k=11)]
     found = bb.match(lone, projected_board("A"), race=card())
     assert found["best_bets"] == []
     assert {u["option_id"] for u in found["unmatched"]} == {r.option_id for r in lone}
 
 
 def test_a_matched_rule_that_buys_nothing_is_neither_a_bet_nor_unmatched():
-    found = bb.match([fx.row(fx.E15, 150.0, k=10)], projected_board("A"), race=card())
+    found = bb.match([fx.row(fx.E15, 150.0, k=11)], projected_board("A"), race=card())
     assert found["best_bets"] == [] and found["unmatched"] == []
 
 
@@ -244,8 +314,9 @@ def check_payload(got: dict, venue, no, checkpoint, frozen, board, post=None) ->
     assert datetime.fromisoformat(got["race"]["post_utc"]) == post, where
     assert got["checkpoint_min"] == checkpoint, where
     assert got["frozen"] is frozen, where
-    fx.check_bets(got["best_bets"], board, checkpoint, where)
-    assert {u["option_id"] for u in got["unmatched"]} == fx.unmatched_ids(checkpoint), where
+    assert got["measured_at"] == f"T-{fx.measured(checkpoint)}", where
+    fx.check_bets(got["best_bets"], board, fx.measured(checkpoint), where)
+    fx.check_unmatched(got["unmatched"], checkpoint, where)
 
 
 @pytest.mark.parametrize(
@@ -278,10 +349,81 @@ def test_after_the_last_race_there_is_no_next_race():
         assert got["best_bets"] == [], (venue, at)
 
 
+def test_the_board_is_the_latest_capture_by_page_clock():
+    """#818: the board at T-k is the latest capture whose page clock is at or before post - k
+    among those fetched by now (`snapshot.live_checkpoint`), like for like with the history
+    boards: not the latest fetched by post - k, not the board as of now (fx.PAGE_TIMELINE)."""
+    fx.write_page_clock_day()
+    post = fx.PAGE_POST.astimezone(UTC)
+    for now, checkpoint, frozen, board in fx.PAGE_TIMELINE:
+        got = build(fx.PAGE_VENUE, now)
+        where = f"HAN 1 at {now:%H:%M:%S} T-{checkpoint}"
+        assert got["race"]["race_id"] == fx.rid(fx.PAGE_VENUE, fx.PAGE_RACE), where
+        assert datetime.fromisoformat(got["race"]["post_utc"]) == post, where
+        assert got["checkpoint_min"] == checkpoint, where
+        assert got["frozen"] is frozen, where
+        fx.check_bets(got["best_bets"], board, fx.measured(checkpoint), where)
+
+
+def test_t6_rows_are_read_at_the_final_checkpoint_with_logged_cells_and_say_so():
+    """#818: at the final checkpoint the T-6 rows' rules are read on the frozen board projected
+    with the live fit's logged cells; the payload says `measured_at` "T-6" and `cells` "logged: n
+    days", n from the fit's manifest. T-11's rows are not read there."""
+    fx.write_day()
+    for logged_days in (9, 4):
+        fx.write_live_manifest(logged_days)
+        for venue, at, no in (("TOK", fx.jst(10, 3), 1), ("TOK", fx.jst(10, 4, 30), 1),
+                              ("KYO", fx.jst(10, 19), 3)):  # fmt: skip
+            got = build(venue, at)
+            where = f"{venue} {no} at {at:%H:%M:%S}, {logged_days} logged days"
+            assert got["race"]["race_no"] == no, where
+            assert (got["checkpoint_min"], got["frozen"]) == (fx.FINAL_MIN, True), where
+            assert got["measured_at"] == "T-6", where
+            assert got["cells"] == f"logged: {logged_days} days", where
+            fx.check_bets(got["best_bets"], "B", 6, where)
+            assert all(e["selection"] == "predicted_final@T-6" for e in got["best_bets"]), where
+            check_by_pool(got, expected_by_pool("B", 6), where)
+            fx.check_unmatched(got["unmatched"], fx.FINAL_MIN, where)
+    # the label moves with the checkpoint: T-11's rows at T-11, T-6's at T-6
+    for at, k in ((fx.jst(9, 54), 11), (fx.jst(10, 0), 6)):
+        got = build("TOK", at)
+        assert (got["checkpoint_min"], got["measured_at"]) == (k, f"T-{k}"), at
+        fx.check_bets(got["best_bets"], "A", k, f"TOK 1 T-{k}")
+    # with only T-11 rows on the leaderboard, the final checkpoint has no bet
+    only_t11 = fx.scored_rows(11) + fx.unmatched_rows(11)
+    got = build("TOK", fx.jst(10, 4), only_t11)
+    assert got["checkpoint_min"] == fx.FINAL_MIN and got["measured_at"] == "T-6"
+    assert got["best_bets"] == [] and got["by_pool"] == []
+    assert got["unmatched"] == []
+
+
+def test_v1_t10_t5_t2_rows_are_not_matched():
+    """#713's in-sample v1 rows (T-10, T-5, T-2) stay on the leaderboard but are never eligible,
+    matched or listed, at any checkpoint; fx.v1_rows rank above every v2 row, so matching one
+    would put it first."""
+    fx.write_day()
+    v1 = fx.v1_ids()
+    assert len(v1) == 3 * (len(fx.SHRUNK[11]) + 2)
+    for k in fx.CHECKPOINTS:
+        assert not {r.option_id for r in bb.eligible(fx.all_rows(), k)} & v1, k
+    for venue, now, *_ in fx.TIMELINE:
+        got = build(venue, now)
+        text = json.dumps(got)
+        leaked = sorted(o for o in v1 if o in text)
+        assert not leaked, (venue, f"{now:%H:%M:%S}", got["checkpoint_min"], leaked[:3])
+    # a leaderboard of v1 rows alone (and the decision-time row): no bet at any checkpoint
+    alone = fx.v1_rows() + [fx.DECISION_ROW]
+    for at, k in ((fx.jst(9, 54), 11), (fx.jst(10, 0), 6), (fx.jst(10, 4), fx.FINAL_MIN)):
+        got = build("TOK", at, alone)
+        assert got["checkpoint_min"] == k, at
+        assert got["best_bets"] == [] and got["by_pool"] == [], (k, got["best_bets"][:1])
+        assert not {u["option_id"] for u in got["unmatched"]} & v1, k
+
+
 def test_the_leaderboard_decides_the_bets_not_the_model():
     """Same day, same moment, other leaderboard values: other bets; the models are unchanged."""
     fx.write_day()
-    at = fx.jst(9, 59)  # TOK 1 at T-10 on board A
+    at = fx.jst(9, 54)  # TOK 1 at T-11 on board A
     flipped = [
         replace(r, shrunk_per_100=200.0) if r.rule == fx.QUIN12 and r.shrunk_per_100 else r
         for r in fx.all_rows()
@@ -302,14 +444,14 @@ def test_the_leaderboard_file_is_read_and_read_again_when_it_changes(tmp_path):
     path = paths.reports_dir() / "leaderboard-japan.json"
     source = bb.LeaderboardFile(path)
     assert source.rows() == []
-    first = fx.scored_rows(10)
+    first = fx.scored_rows(11)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(to_json(first), encoding="utf-8")
     got = source.rows()
     assert [(r.option_id, r.shrunk_per_100) for r in got] == [
         (r.option_id, r.shrunk_per_100) for r in first
     ]
-    second = fx.scored_rows(5) + [fx.DECISION_ROW]
+    second = fx.scored_rows(6) + [fx.DECISION_ROW]
     path.write_text(to_json(second), encoding="utf-8")
     stamp = path.stat().st_mtime_ns + 5_000_000_000
     os.utime(path, ns=(stamp, stamp))
@@ -335,6 +477,8 @@ def test_the_leaderboard_file_is_read_and_read_again_when_it_changes(tmp_path):
 PAGE_ORDER = ["WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
               "BRACKET_QUINELLA"]  # fmt: skip
 OTHER = "Other"
+N8_V2 = fx.v2_family(pf.FAMILY_N8)  # #798's n8 family: the T-11 and T-6 rows' (#818)
+X435_V2 = fx.v2_family(pf.FAMILY_X435)
 
 
 def expected_by_pool(board: str, k: int, *, no_pool=()) -> list[tuple[str, list[tuple]]]:
@@ -371,17 +515,18 @@ def check_by_pool(got: dict, want: list[tuple[str, list[tuple]]], where: str) ->
 
 def test_entries_are_grouped_by_their_rows_pool_in_page_order():
     fx.write_day()
-    cases = [(venue, now, board, k) for venue, now, _, k, _, board in fx.TIMELINE]
-    for venue, now, board, k in cases:
+    cases = [(venue, now, board, cp) for venue, now, _, cp, _, board in fx.TIMELINE]
+    for venue, now, board, cp in cases:
         got = build(venue, now)
-        where = f"{venue} {now:%H:%M:%S} {board} T-{k}"
+        k = fx.measured(cp)  # the rows read: T-6's at the final checkpoint (#818)
+        where = f"{venue} {now:%H:%M:%S} {board} T-{cp}"
         check_by_pool(got, expected_by_pool(board, k), where)
         # nothing is dropped: every rule that buys a ticket has an entry, once
         n_entries = sum(len(g["entries"]) for g in got["by_pool"])
         assert n_entries == sum(1 for t in fx.TICKETS[board].values() if t), where
         # the flat list the race page badges from is as before
         fx.check_bets(got["best_bets"], board, k, where)
-        assert {u["option_id"] for u in got["unmatched"]} == fx.unmatched_ids(k), where
+        fx.check_unmatched(got["unmatched"], cp, where)
         # an entry's figures are its row's own
         rows = {r.option_id: r for r in fx.scored_rows(k)}
         for group in got["by_pool"]:
@@ -394,16 +539,16 @@ def test_entries_are_grouped_by_their_rows_pool_in_page_order():
                 assert e["description"] == pf.RULES[r.rule].description, where
                 assert e["highlight"] == ("strong" if e["shrunk_per_100"] >= 100 else "muted")
                 assert all(t["pool"] == group["pool"] for t in e["tickets"]), where
-    # A at T-10 by hand: by value the pools would run WIN, Wide, Trio, Trifecta, Exacta, Quinella;
+    # A at T-11 by hand: by value the pools would run WIN, Wide, Trio, Trifecta, Exacta, Quinella;
     # the page's order is WIN, Quinella, Wide, Exacta, Trio, Trifecta, and PLACE (no ticket) is out
-    got = build("TOK", fx.jst(9, 59))
+    got = build("TOK", fx.jst(9, 54))
     assert [g["pool"] for g in got["by_pool"]] == [
         "WIN", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
     ]  # fmt: skip
     trio = next(g for g in got["by_pool"] if g["pool"] == "TRIO")
     assert [e["option_id"] for e in trio["entries"]] == [
-        fx.option_id(fx.TRIO_BOX, 10),
-        fx.option_id(fx.TRIO_MKT, 10),
+        fx.option_id(fx.TRIO_BOX, 11),
+        fx.option_id(fx.TRIO_MKT, 11),
     ]
     assert tickets_of(trio["entries"][0]) == {
         ("TRIO", c) for c in ("1,2,3", "1,2,4", "1,3,4", "2,3,4")
@@ -412,14 +557,14 @@ def test_entries_are_grouped_by_their_rows_pool_in_page_order():
 
 def test_rows_buying_the_same_tickets_are_one_entry_naming_the_others():
     fx.write_day()
-    clone = fx.row(fx.TOP1, 120.0, k=10, oid="japan-713-predicted-final-x435/clone-of-top1@T-10")
-    low = fx.row(fx.TOP1, 40.0, k=10, oid="japan-713-predicted-final-x435/low-clone@T-10")
-    rows = fx.scored_rows(10) + [clone, low]
-    got = build("TOK", fx.jst(9, 59), rows)
+    clone = fx.row(fx.TOP1, 120.0, k=11, oid=f"{X435_V2}/clone-of-top1@T-11")
+    low = fx.row(fx.TOP1, 40.0, k=11, oid=f"{X435_V2}/low-clone@T-11")
+    rows = fx.scored_rows(11) + [clone, low]
+    got = build("TOK", fx.jst(9, 54), rows)
     win = next(g for g in got["by_pool"] if g["pool"] == "WIN")
     assert [e["option_id"] for e in win["entries"]] == [
-        fx.option_id(fx.TOP1, 10),
-        fx.option_id(fx.BAND35, 10),
+        fx.option_id(fx.TOP1, 11),
+        fx.option_id(fx.BAND35, 11),
     ]
     assert {a["option_id"] for a in win["entries"][0]["also"]} == {clone.option_id, low.option_id}
     assert win["entries"][1]["also"] == []
@@ -465,17 +610,17 @@ def test_each_pool_keeps_its_own_top_15(monkeypatch):
     for pool, rules in spec.items():
         for name, shrunk, combos in rules:
             _synthetic_rule(monkeypatch, name, pool, combos)
-            rows.append(fx.row(name, shrunk, k=10, family=pf.FAMILY_N8, pool=pool))
-    got = build("TOK", fx.jst(9, 59), rows)
+            rows.append(fx.row(name, shrunk, k=11, family=N8_V2, pool=pool))
+    got = build("TOK", fx.jst(9, 54), rows)
     assert [g["pool"] for g in got["by_pool"]] == ["WIN", "FORECAST", "TRIO"]
     for group in got["by_pool"]:
         rules = spec[group["pool"]]
-        top = sorted(rules, key=lambda r: (-r[1], fx.option_id(r[0], 10, pf.FAMILY_N8)))[:15]
+        top = sorted(rules, key=lambda r: (-r[1], fx.option_id(r[0], 11, N8_V2)))[:15]
         assert [e["option_id"] for e in group["entries"]] == [
-            fx.option_id(n, 10, pf.FAMILY_N8) for n, _, _ in top
+            fx.option_id(n, 11, N8_V2) for n, _, _ in top
         ], group["pool"]
         assert len(group["entries"]) == min(15, len(rules))
-        by_name = {fx.option_id(n, 10, pf.FAMILY_N8): c for n, _, c in rules}
+        by_name = {fx.option_id(n, 11, N8_V2): c for n, _, c in rules}
         for e in group["entries"]:
             want = {(group["pool"], ",".join(str(h) for h in c)) for c in by_name[e["option_id"]]}
             assert tickets_of(e) == want
@@ -489,21 +634,21 @@ def test_each_pool_keeps_its_own_top_15(monkeypatch):
 def test_a_row_without_a_pool_is_listed_under_other():
     fx.write_day()
     no_pool = (fx.TOP1, fx.TRIO_BOX)
-    rows = [replace(r, pool=None) if r.rule in no_pool else r for r in fx.scored_rows(10)]
+    rows = [replace(r, pool=None) if r.rule in no_pool else r for r in fx.scored_rows(11)]
     assert sum(r.pool is None for r in rows) == 2
-    got = build("TOK", fx.jst(9, 59), rows)
-    want = expected_by_pool("A", 10, no_pool=no_pool)
-    check_by_pool(got, want, "A T-10, two rows without a pool")
+    got = build("TOK", fx.jst(9, 54), rows)
+    want = expected_by_pool("A", 11, no_pool=no_pool)
+    check_by_pool(got, want, "A T-11, two rows without a pool")
     assert [g["pool"] for g in got["by_pool"]][-1] == OTHER
     other = got["by_pool"][-1]["entries"]
     assert [e["option_id"] for e in other] == [
-        fx.option_id(fx.TOP1, 10),
-        fx.option_id(fx.TRIO_BOX, 10),
+        fx.option_id(fx.TOP1, 11),
+        fx.option_id(fx.TRIO_BOX, 11),
     ]
     # the rest of their pools stay where they were; nothing is dropped
     assert sum(len(g["entries"]) for g in got["by_pool"]) == 8
     # and with every row in a pool there is no Other group
-    plain = build("TOK", fx.jst(9, 59))
+    plain = build("TOK", fx.jst(9, 54))
     assert OTHER not in [g["pool"] for g in plain["by_pool"]]
 
 

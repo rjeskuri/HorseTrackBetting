@@ -140,7 +140,7 @@ Code: `src/horsetrack/countries/japan/board/shadow_feed.py` (ticket #121), serve
 above is unchanged and stays free of probabilities and values; the shadow values travel only here.
 
 `build_shadow(race_date, *, venues=None, now=utc_now, models, flag_rules, n_draws=400, seed=0,
-cache=None, day_dir=None, member_inputs=None) -> dict`
+cache=None, day_dir=None, member_inputs=None, ensemble_inputs=None) -> dict`
 
 ```
 {race_date, generated_utc,
@@ -151,7 +151,9 @@ cache=None, day_dir=None, member_inputs=None) -> dict`
                   QUINELLA_PLACE: {"3,7": {value_at_low, value_at_high, flags, ladder}}},
           p_model: {POOL: {combination: probability}} | null,
           p_member: {"7": probability} | null,                     (only with a member, #717)
-          member: {segment, k, status, marked: ["7"]} | null}],    (only with a member, #717)
+          member: {segment, k, status, marked: ["7"]} | null,      (only with a member, #717)
+          p_ensemble: {"7": probability} | null,                   (only with an ensemble, #814)
+          ensemble: {fit, provisional, members, status}}],         (only with an ensemble, #814)
  win5: {race_date, capture_utc, investment, carryover, pool_ev} | null}
 ```
 
@@ -183,6 +185,7 @@ cache=None, day_dir=None, member_inputs=None) -> dict`
   board; the plain feed and board page stay free of it.
 - `p_model` (ticket #506): see "Model probabilities" below.
 - `p_member` and `member` (ticket #717): see "The horse member" below.
+- `p_ensemble` and `ensemble` (ticket #814): see "The ensemble" below.
 - No key names a stake, a bet, Kelly, an amount or a wager.
 
 ### Model probabilities
@@ -270,6 +273,56 @@ models/v0/loader.py); k is the p/q threshold the leaderboard ranks best.
 - Display only: no value, flag, `p_model`, the feed's `models` or the shadow log reads it.
 - Recompute: cached per race (`cache`), recomputed when the board (capture time, WIN figures), the
   fit, k or the race's inputs changed.
+
+### The ensemble
+
+`p_ensemble` and `ensemble` (ticket #814, epic #790): the provisional C4 stack of the mined
+members (`research/ensemble.py`, #812: the board member `board_flow_v1`, #810, and the form member
+`form_ae_v1`, #811) on race day. The live fit is the v0 pointer's "ensemble" entry
+(`{"members", "fit", "provisional"}`, written by `ensemble fit-live`, loaded as
+`ShadowModels.ensemble`); its file holds the stack's coefficients per checkpoint (T-11, T-6) and
+each member's live fit, `member_fits[stem]["11" | "6"]` = `{"features", "mean", "std", "beta",
+"era"}` as the mining harness fits a fold (`mining._fit_fold`). Code:
+`board/ensemble_live.py`.
+
+- Keys: present on every race when the models carry an ensemble, absent otherwise (the race keeps
+  its other keys exactly).
+- Inputs: `ensemble_inputs(race_id)` gives the race's member inputs, the frame of
+  `ensemble_live.member_inputs_live(race_date, venue, race_no, now=, checkpoint=)`, or None; left
+  out, no race has inputs. That frame has one row per runner not scratched on the race's board at
+  T-k, `horse_no`, `checkpoint` and every board and form feature, from what was fetched by now
+  only, through the history's own functions:
+  - the board member's features: `money_flow.flow_features` on the race's capture panel built from
+    the day's odds log (`<VENUE>.jsonl.gz`, the post from `post_times_for`, pool totals from the
+    `__pool__` rows) under the frame's kept-capture rule (`frame.checkpoints.kept_captures` on
+    each capture's `snapshot_utc`: the eve's latest capture, the first at or after 07:00 JST, the
+    window from post - 60 min, none within post_close_min of the post), the prices in float64 as
+    logged;
+  - the form member's features: `market_form.features_at` (prior `market_form_run.PRIOR`) of the
+    runners on that board, from the day's card log (`<VENUE>.cards.jsonl.gz`, the latest
+    `racecard_runners` row per horse: horse_id, jockey_code, trainer_code, actual_wt_kg) over the
+    jravan store's runs from `market_form_run.RUNS_START` to the day before (holdout days dropped
+    by the reader). A runner without a card row has NaN form features.
+  Before post - k, or without a post time, it raises: there is no T-k board.
+- Figure: `p_ensemble` is `{horse: P(win)}` over the runners on the board as of now (a scratched
+  runner has no key), summing to 1. q is the board's own WIN chance, `(1/O_WIN) / sum(1/O_WIN)`,
+  the q p_model and p_member use (the history predicts at the T-k board projected to the final by
+  the nowcast; the board as of now is at or after T-k and nearer the final). Each member predicts
+  log p_m = log softmax of ln q + sum beta (x - mean) / std, and the stack (`models.meta`, offset
+  form) u = ln q + sum coef[m] log p_m (+ coef["ln_q_final^2"] (ln q)^2 when quadratic), p the
+  softmax of u. Every `era_pre_reform` term is 0: live days are post-reform (D10 as amended).
+- `ensemble`: `{"fit": the live fit's fit_id, "provisional": the entry's flag (true while the
+  members cover fewer than epic #790's four input groups), "members": the entry's stems,
+  "status"}`. `status` is null with a figure; otherwise `p_ensemble` is null and `status` says
+  why: `no member inputs` (no provider, the provider gave None or raised), `no stack fit at T-k`,
+  `no live fit for <stem> at T-k` (what every race shows while `fit_live` writes the member fits
+  null), `no <stem> input <column>` (the frame lacks a column the member reads), `missing <stem>
+  inputs` (a runner on the board without a finite value of a feature the member reads, such as a
+  race without a card log), or `ensemble failed` (logged).
+- Provisional: the stack is #812's provisional one, and `ensemble.provisional` travels with every
+  figure so a reader never takes it for the finished C4. The shadow page does not draw it yet.
+- Display only: no value, flag, `p_model`, `p_member`, the feed's `models` or the shadow log reads
+  it. Recomputed on every build (the provider's reads are its own to cache).
 
 ### The shadow page
 
@@ -383,24 +436,37 @@ adopted, and nothing here places or sizes a bet.
 `build_best_bets` of the day for that venue as of the server's clock (`feed.utc_now`), rebuilt at
 most every `min_rebuild_s` per venue, gzip when asked, no ETag:
 `{race_date, venue, generated_utc, race: {race_id, race_no, post_utc} | null, checkpoint_min,
-frozen, board_capture_utc, note, best_bets: [...], unmatched: [...], by_pool: [...]}`.
+frozen, measured_at, cells, board_capture_utc, note, best_bets: [...], unmatched: [...],
+by_pool: [...]}`.
 
 - Rows: the private leaderboard JSON (`leaderboard_build.PRIVATE_JSON` under the reports dir,
   read at the first request and again when its size or mtime changes; [] without it). Eligible:
-  selection `predicted_final@T-k` at the current checkpoint k, or `decision_time`; a shrunk
-  return; n >= 100 (whatever its unit) and n_meetings >= 20; licensed rows included (the page is
-  token-gated and never in the repository). look_ahead, card_only and unknown rows never.
+  selection `predicted_final@T-k` at the checkpoint whose rows are read (T-11 or T-6; T-6 at the
+  final checkpoint, #818), or `decision_time`; a shrunk return; n >= 100 (whatever its unit) and
+  n_meetings >= 20; licensed rows included (the page is token-gated and never in the repository).
+  look_ahead, card_only and unknown rows never, nor #713's v1 rows at T-10, T-5 and T-2 (in-sample;
+  they stay on the leaderboard).
 - The race: the venue's first race whose post time (the post-time sidecar, so a delayed post
-  counts) is after now; null once the venue's last race has gone. The checkpoint is T-10 while
-  more than 5 min to the post, T-5 while more than 2, T-2 from post - 2 on.
-- The board: before post - 2 the board as of now (`frozen: false`, provisional); from post - 2
-  the latest row of each price captured (`snapshot_utc`) at or before post - 2 among the rows
-  available by now (the capture rule the ladder used before #819 moved it to the page clock;
-  `frozen: true`, so a later capture changes nothing). It is
-  projected to the final with `models.nowcast` by `predicted_final.project_board`, tau the
-  minutes from the board's capture to the post. No capture yet or no nowcast: no best bets, with
-  `note` saying why.
-- Matching: a row whose rule is a `predicted_final.RULES` rule of its family (#713) is read with
+  counts) is after now; null once the venue's last race has gone. The checkpoint (#818, owner
+  decision 3a) is T-11 while more than 6 min to the post, T-6 while more than `final_min`,
+  T-`final_min` from post - `final_min` on; `final_min` is decision.yaml's `primary_min` (2 today),
+  read at every build, so another final checkpoint is a config change.
+- The board: at checkpoint k, `snapshot.live_checkpoint` (#818): among the rows fetched by now,
+  the latest of each price whose page clock (`source_update_utc`) is at or before post - k, like
+  for like with the JRA-VAN history boards T-11 and T-6. At T-11 and T-6 it is provisional
+  (`frozen: false`; a later capture whose page clock is still before post - k can change it); at
+  the final checkpoint `frozen: true`, so a capture whose page clock is after post - `final_min`
+  changes nothing. It is projected to the final with `models.nowcast` by
+  `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
+  to the post. No capture yet or no nowcast: no best bets, with `note` saying why.
+- What was read (#818): `measured_at` is "T-11" at T-11 and "T-6" at T-6 and at the final
+  checkpoint, where the T-6 rows' rules are read on the board projected with the live fit's
+  logged cells. `cells` is then "logged: <n> days", n the distinct days of the live nowcast fit's
+  `logged_meetings` in its manifest (`models/japan/v0/manifest-nowcast-live-<fit_id>.json` under
+  the data dir, written by `nowcast_folds.fit_live`; fit_id is `models.ids["nowcast"]`); null
+  without that manifest, and at T-11 and T-6.
+- Matching: a row whose rule is a `predicted_final.RULES` rule of its family (#713), or of #798's
+  re-run of that family (`japan-713-predicted-final-v2-<x>`, the T-11 and T-6 rows), is read with
   that rule's picker on the projected board; every other row (another family, an unknown or an
   unmeasured rule) is listed in `unmatched`, never dropped. A rule that buys nothing on the board
   is in neither list. Each ticket (pool, combination as the feed writes it) appears once, under its
@@ -427,7 +493,10 @@ and the page polls `best-bets?venue=<that venue>` with the other feeds) lists th
 bets from `by_pool`, one section per pool (`data-best-pool`, in the payload's order, no section
 for a pool without an entry), each entry (`data-best-group`) with its figures, its tickets' current
 odds from /feed and Model p from /shadow-feed (`-` without one), the rule and the rows collapsed
-under it, then the unmatched rows. A payload without `by_pool` draws the flat list as before. Nothing is coloured by value
+under it, then the unmatched rows. The tab names the checkpoint (`data-best-checkpoint`,
+"provisional at T-11", "provisional at T-6" or "frozen at T-<final_min>") and, when `measured_at`
+is not that checkpoint, which rows it reads and the `cells` text (`data-best-measured`). A payload
+without `by_pool` draws the flat list as before. Nothing is coloured by value
 beyond the strong and muted highlight classes. On the race page the race's
 top three best bets each carry a rank badge in their row (`data-best-rank`, `data-highlight`
 `strong` or `muted`, by class, never an inline style), only for the payload of the race drawn,

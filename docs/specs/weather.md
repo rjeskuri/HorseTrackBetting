@@ -127,8 +127,11 @@ answers (#892). It is the live pages' hourly update padded for their undocumente
 view at 15:40 JST holds the 13:00 JST row at the latest. The stored values come from the next-day
 download and may carry corrections the live page did not show yet; #343 logs the live AMeDAS
 values with their fetch times to measure an exact rule. Every rebuild recomputes `available_utc`
-from the configured lag, so a changed lag reaches the whole table on the next build. What JMA says
-about publication (read 2026-11-25):
+from the configured lag, so a changed lag reaches the whole table on the next build. The file is
+the store table `weather` (#831), read at a decision time t through the as-of views under Japan's
+`column` rule on `available_utc`, no fallback (`docs/specs/as-of.md`);
+`jma.weather.read_weather_asof(con, t, venue=...)` keeps that view to the venue's station. What
+JMA says about publication (read 2026-11-25):
 
 - 過去の気象データ・ダウンロード: 「前日分のデータまで表示、ダウンロードが可能です。当日のデータは
   利用できません。」 and 「データは、その後の品質管理等により、値が修正になる場合があります。」

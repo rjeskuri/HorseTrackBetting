@@ -3,7 +3,7 @@
 Pure data, no pandas or pyarrow imports, so every store module and test can share it cheaply. The
 tables and columns are HKTrack's (its SPEC section 5), plus `jurisdiction` and the key columns on
 the JRDB tables, whose per-family columns are declared by the ticket that builds them, and
-JRA's `track_condition` (#90) and `win_sales` (#278).
+JRA's `track_condition` (#90) and `win_sales` (#278), and JMA's `weather` (#831).
 """
 
 from __future__ import annotations
@@ -153,6 +153,16 @@ _SPECS = (
         },
         ("race_date", "venue"),
     ),
+    # JRDB's quinella (OZ), wide (OW) and exacta (OU) odds, one row per race (#924); their
+    # <fam>_<stem>_<NN>_<MM> pair columns follow the JRDB specs
+    *(
+        TableSpec(
+            name,
+            {"jurisdiction": STR, "race_id": STR, "race_date": DATE, "race_key": STR},
+            ("race_id",),
+        )
+        for name in ("jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds")
+    ),
     # JRA's going pages and yearly records (#90): one row per (venue, race_date, surface) and
     # publication; built by `countries/japan/jra/track_condition.py`, not by the store build
     TableSpec(
@@ -174,6 +184,17 @@ _SPECS = (
             "fetched_utc": UTC,
         },
         ("race_id", "published_utc"),
+    ),
+    # JMA AMeDAS hourly observations of each venue's station (#831): one row per station and
+    # hour; built by `countries/japan/jma/weather.py` (#925), not by the store build
+    TableSpec(
+        "weather",
+        {
+            "jurisdiction": STR, "station_id": STR, "obs_utc": UTC, "temp_c": FLOAT,
+            "precip_mm": FLOAT, "wind_ms": FLOAT, "wind_dir_deg": FLOAT, "sunshine_h": FLOAT,
+            "available_utc": UTC, "ingested_utc": UTC,
+        },
+        ("station_id", "obs_utc"),
     ),
 )  # fmt: skip
 

@@ -16,6 +16,37 @@ Not decided here: see [the problem statement](../../../../docs/problem-statement
 
 Sources, their licences, and the as-of rule (what may be known at prediction time): to be filled in. Not decided: see [the problem statement](../../../../docs/problem-statement.md).
 
+### The data layer: the master frame (epic #892)
+
+The inputs of the pipeline are held in one table, the master frame (`frame/`, spec
+[docs/specs/frame.md](../../../../docs/specs/frame.md), column dictionary
+[docs/specs/frame-dictionary.md](../../../../docs/specs/frame-dictionary.md), flow in
+[docs/architecture.md](../../../../docs/architecture.md) 3a).
+
+- Rows: one per JRA runner `(race_id, horse_id)` of every development race day from 2003-10-04, the
+  first day of the JRA-VAN live-odds series (the final holdout days are never read). Beside it, the
+  `pairs` panel (Quinella and bracket Quinella boards by pair), the `captures` panel (every kept
+  board capture of a race, long) and the `runs` table (the form history of every horse from 1954,
+  long).
+- Columns: grouped in blocks, each from one source family (JRA-VAN, JRDB, our own odds logs, JMA
+  weather, JRA track condition): the card, the board at named checkpoints from the eve to T-6
+  (T-3 and T-2 from our own odds logs), the career counts, the horse static fields and pedigree,
+  the weights, going and race extras, the sale, the notices, JRDB's pre-race, workout and odds
+  files, the DM/TM mining predictions and the weather. Every column is a `key`, a `feature`, a `label` (`y_`: the final price, votes,
+  dividends and the result), an `avail` time or a `has_` flag.
+- As-of contract: a block's rule is `avail` (the values are known from a stated time, per row, as
+  in `config/availability.yaml`), `static` (a master field, accepted look-ahead), `pending` (no
+  rule yet: masked in every row) or `label` (post-race). `mask_at` returns the frame as known at a
+  decision time; `feature_boundary.frame_features` approves only a `feature` or `has` column of an
+  `avail` or `static` block, never a `y_` label, an avail time or a pending block.
+- Not yet built or pending: the JRDB comment block waits on the table of #715 (#920). The track-condition
+  blocks are coded but wait for the track-condition table of #228's backfill. The JRDB Quinella,
+  Wide and Exacta odds blocks are `pending` until the owner's availability rule (#988), and
+  `jrdb_tyb` until #715 measures the lag.
+- What reads it today: the money-flow member's panel and labels (#810); the other members read the
+  store tables the blocks are built from. The frame's files are licensed-source derived (D21), so
+  they live under the data dir and never in the repository; only the declarations are committed.
+
 ## Target and estimand
 
 Not decided: see [the problem statement](../../../../docs/problem-statement.md).

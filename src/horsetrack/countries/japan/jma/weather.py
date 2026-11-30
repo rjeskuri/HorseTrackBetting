@@ -5,7 +5,8 @@ Shift_JIS download CSVs), parses each with `parse.parse_amedas_page`, stamps `av
 obs_utc + `publication_lag_min` (`config/jma.yaml`) and `ingested_utc` = the page's printed
 download time, and writes `processed/jra/weather.parquet`: sorted by station_id and obs_utc, a
 missing value a parquet null, the same bytes from the same pages. `horsetrack japan weather build`
-runs it with the defaults.
+runs it with the defaults. The file is the store table `weather` (#831): `read_weather_asof` reads a
+venue's station at a decision time through the as-of views.
 """
 
 from __future__ import annotations
@@ -15,18 +16,22 @@ import math
 import os
 import re
 import uuid
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import duckdb
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import typer
 
 from horsetrack.core import paths
 from horsetrack.core.config import load_country_yaml
-from horsetrack.countries.japan.jma import fetch, parse
+from horsetrack.core.store.asof import Availability, load_availability, read_asof
+from horsetrack.countries.japan.jma import fetch, parse, stations
 
-COUNTRY, CONFIG, LAG_KEY = "japan", "jma", "publication_lag_min"
+COUNTRY, CONFIG, LAG_KEY, TABLE = "japan", "jma", "publication_lag_min", "weather"
 SOURCE, STORE, PAGE_TYPE = "jma", "jra", "amedas_hourly"
 ENCODING = "cp932"
 PAGE = re.compile(r"(?P<station>\d+)_(?P<year>\d{4})-(?P<month>\d{2})\.html\.gz")
@@ -109,6 +114,23 @@ def build_weather_table(*, raw: Path | None = None, out: Path | None = None) -> 
     finally:
         tmp.unlink(missing_ok=True)
     return out
+
+
+def read_weather_asof(
+    con: duckdb.DuckDBPyConnection,
+    at_utc: datetime,
+    *,
+    venue: str,
+    rules: Mapping[str, Availability] | None = None,
+) -> pd.DataFrame:
+    """The venue's weather rows available at `at_utc` (#831): the store's `weather` view at t
+    (`core.store.asof.read_asof`, by default under Japan's shipped rules, the owner's
+    available_utc rule) kept to the station `stations.station_for_venue(venue)` names, every column
+    of the table. KeyError for an unknown venue."""
+    station = stations.station_for_venue(venue)
+    rules = load_availability(COUNTRY) if rules is None else rules
+    frame = read_asof(con, TABLE, at_utc, rules=rules)
+    return frame[frame["station_id"] == station].reset_index(drop=True)
 
 
 weather_app = typer.Typer(no_args_is_help=True, help="#925: the JMA weather table.")

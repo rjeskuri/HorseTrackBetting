@@ -441,7 +441,9 @@ reads one year at a time with column-scoped reads (the 16 GB Mac).
 jrdb). The report holds the dictionary and each column's non-null share per year of the built files,
 counted from the Parquet footers' null counts. With `--write-doc` it also writes
 `docs/specs/frame-dictionary.md`, which holds only the declarations (names, kinds, dtypes, sources,
-rules and notes) and no figure from the data. A JRDB block's column names may be committed, its
+rules and notes) and no figure from the data. It is compact: one section per block, each rule and
+note once as a keyed legend entry, and a block of more than 150 columns in its own file under
+`docs/specs/frame-dictionary/` so no file passes the public-tree size cap. A JRDB block's column names may be committed, its
 values never (D21).
 
 `horsetrack japan frame check [--year YYYY ...]` runs `check.check_frame` and writes
@@ -640,12 +642,15 @@ frame.
 through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
 (a JRDB row's horse_id is not the spine's); since #910 also `jrdb_races`, joined on `race_id`
 (the race's row on each of its runners, an undrawn one too), and `jrdb_meetings`, joined on the
-spine's `(race_date, venue)`. One block per family:
+spine's `(race_date, venue)`; since #924 the odds tables `jrdb_quinella_odds`, `jrdb_wide_odds`
+and `jrdb_exacta_odds`, joined on `race_id`. One block per family:
 
 | Block | Columns | Rule and avail |
 |---|---|---|
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` | the table's `kyi_*`, `cyb_*`, `joa_*`, `kka_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
 | `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `avail` since #916 (race_date 00:00 JST, the other JRDB files' rule, KAB included), so `rules.avail_utc`; a table without a rule would be `pending`, the avail all null |
+| `jrdb_oz` (#924) | jrdb_pre_race's `oz_*` (OZ's head count, win and place odds) renamed `jrdb_oz_*` | `block_rule("jrdb_pre_race")`: `avail`, 00:00 JST of race_date |
+| `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (#924) | every non-key column of the table of the same name (`oz_quinella_odds_<NN>_<MM>`, `ow_wide_odds_..`, `ou_exacta_odds_..`) renamed `jrdb_<column>` | `block_rule(<table>)` at module load: `pending`, the avail all null, while availability.yaml has no rule for the table (the owner's, #988) |
 | `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
 | `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
 | `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
@@ -656,6 +661,12 @@ spine's `(race_date, venue)`. One block per family:
   (`tyb_fetched_utc` aside) are not all null. Else 0, with null values and a null avail.
 - Every year is built; before JRDB's rows begin the flags are 0 throughout (the deliveries
   from 1999 match through the jravan store before the jra store's 2010 start, #909).
+- The #924 blocks (`jrdb_oz`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`) are
+  built for every frame year, 2003-2026, like the spine. Their sources begin with JRDB's
+  deliveries: OZ and OW from 2001, OU from 2002; a runner of a race day before its source's
+  first delivery, or of a day its source lacks (OU has none for the frame's first race days, to
+  2003-10-25), has `has_` 0. The three odds blocks stay pending, every avail null, until the
+  owner's availability rule for their tables (#988).
 - A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
 
 ## Loading and masking
@@ -784,13 +795,14 @@ accepted look-ahead): a master's `affiliation`, `licence_revoked`, `is_retired`,
 `apprentice_code`, a jockey's stable (`jockeys.trainer_code`), `owners.silks` and
 `breeders.prefecture`; their per-race values come from `runner_extra`.
 
-## Planned blocks
+## Blocks by task
 
 Every task of epic #892, one row each. `open` means the task sets it; `-` means the task adds no
-block. The epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00
-JST of race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our
-fetch got it live, its year packs masked until #715 measures the lag. #916 gives the new tables
-their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #915 follow them.
+block. Every block named here is in `blocks.registry()` except the one a row marks not built. The
+epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00 JST of
+race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our fetch
+got it live, its year packs masked until #715 measures the lag. #916 gives the new tables their
+owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #915 follow them.
 
 | Block | Panel | Source | Rule | Task |
 |---|---|---|---|---|
@@ -821,11 +833,11 @@ their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910
 | `mining_dm`, `mining_tm`, `exclusions` | runners (`exclusions` as race lists repeated per runner) | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
-| `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
+| not built: `jrdb_comment_<kind>` waits on #715's table | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
+| `track_first`, `track_last` (no file until #228's backfill writes the table) | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
-| one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
+| `jrdb_oz`; `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` | runners | jrdb (jrdb_pre_race; jrdb_quinella_odds, jrdb_wide_odds, jrdb_exacta_odds from OZ, OW, OU) | avail; pending until the owner's rule (#988) | #924 Parse the backfilled JRDB file types into tables and blocks |
 | - | - | - | - | #925 Parse the cached JMA pages into the weather table (#89 ingest) |
 | - | - | - | - | #926 Backfill JMA hourly weather to 2003-10 through core.ingest |
 | - | - | - | - | #927 Survey sources none of JRA-VAN, JRDB, JMA or JRA carry |
