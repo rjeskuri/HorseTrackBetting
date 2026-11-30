@@ -379,7 +379,7 @@ def test_a_future_foal_run_never_moves_the_sire_dam_or_dam_sire_ae():
 def test_dam_and_dam_sire_debut_ae_use_only_earlier_foals_runs(parent, shift):
     """dam_debut_ae and dam_sire_debut_ae: the same rule over the dam's foals and the dam sire's
     daughters' foals."""
-    out, day = _ae_outputs(shift, 1.5, seed=shift + 7)
+    out, day = _ae_outputs(shift, 1.5, seed=shift + 207)  # a non-negative seed for every shift
     for runner in RUNNERS:
         expected = ref_debut_ae(parent, runner, day, 1.5)
         assert out[runner][f"{parent}_debut_ae"] == pytest.approx(expected), (runner, parent)
