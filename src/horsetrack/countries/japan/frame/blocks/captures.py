@@ -130,6 +130,12 @@ def read_days(
 
 def _panel_rows(day: pd.DataFrame, lag: BoardLag, runners: pd.DataFrame) -> pd.DataFrame:
     """One day's panel rows, in the declared columns and dtypes."""
+    return _typed(panel_values(day, lag, runners))
+
+
+def panel_values(day: pd.DataFrame, lag: BoardLag, runners: pd.DataFrame) -> pd.DataFrame:
+    """One day's panel rows (the declared columns among others) with the day's own number types:
+    the prices before the block's float32 (the live ensemble inputs read them, #814)."""
     kept = kept_captures(day, lag=lag).rename(columns={"snapshot_utc": "stamp_utc"})
     horses = kept.loc[kept["pool"].isin(["WIN", "PLACE"]) & (kept["combination"] != POOL_TOTAL)]
     horses = horses.assign(horse_no=pd.to_numeric(horses["combination"], errors="coerce"))
@@ -164,7 +170,7 @@ def _panel_rows(day: pd.DataFrame, lag: BoardLag, runners: pd.DataFrame) -> pd.D
     stamp = out["stamp_utc"].astype(_UTC)
     out["avail_utc"] = stamp + timedelta(seconds=lag.lag_s)
     out["min_to_post"] = (out["post_utc"].astype(_UTC) - stamp).dt.total_seconds() / 60
-    return _typed(out)
+    return out
 
 
 def _last(rows: pd.DataFrame, key: list[str]) -> pd.DataFrame:
