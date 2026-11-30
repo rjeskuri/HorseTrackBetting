@@ -41,12 +41,22 @@ Two forms, each over the frozen grid max_depth x learning_rate at `max_iter` ite
 - appends one record per (variant, run, checkpoint, k) to `spec.family_id`, read as leaderboard
   rows by `leaderboard_backfill`, and writes the private report through `write_report` (the
   frame is built on JRA-VAN boards, D21).
+
+`joined_frame(flow, form)` is the real input: the outer join on (race_id, horse_id, checkpoint)
+of the board-flow harness frame (`money_flow.harness_frame`) and the market-form mining frame
+(`market_form_run.build_frame`), each family's features its own (NaN where it lacks the starter),
+the prices from the form side where it has the row, else the flow side, and one meeting id per
+meeting (the flow side's 'date:venue' mapped to the form side's store id through the races both
+carry). A repeated key, a won or race day the two disagree on, or a holdout day is a ValueError.
+The command `horsetrack japan ensemble-gbm freeze|run` freezes `family_spec` and runs the family
+on the real frame from the master frame's first day (`FRAME`).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import math
 from dataclasses import dataclass
 from datetime import date
@@ -54,15 +64,24 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import typer
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from horsetrack.core import env, paths
 from horsetrack.core.eval.fdr import shuffle_within_race
 from horsetrack.core.eval.folds import load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import is_holdout_day
-from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec_hash
+from horsetrack.core.eval.registry import (
+    FamilyAlreadyFrozen,
+    FoldMetric,
+    RecordRefused,
+    Registry,
+    RunRecord,
+    _spec_hash,
+    default_registry,
+)
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
-from horsetrack.countries.japan.research import mining
+from horsetrack.countries.japan.research import market_form, market_form_run, mining, money_flow
 
 FAMILY = "japan-ensemble-gbm-v1"
 TICKET = 813
@@ -103,6 +122,14 @@ METHOD = {
     "predict": "the fold's test rows with ln_q_proj in place of ln_q_final, p the softmax in race",
 }
 PLACEBO = "the same pipeline on the features shuffled within race (seed)"
+FRAME = (
+    "joined_frame: the outer join on (race_id, horse_id, checkpoint) of money_flow.real_frame "
+    "(every FEATURE_COLUMNS, the full-era fold nowcasts) and market_form_run.load_frame, both "
+    "from the master frame's FRAME_START (the capture panel's first day) to the run's last day; "
+    "each family's features its own, NaN where it lacks the starter; ln_q_final, ln_q_proj and "
+    "win_dividend from the form side where it has the row, else the flow side; one meeting id "
+    "per meeting (the bootstrap cluster) whichever side the row came from"
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -148,8 +175,6 @@ class GbmRun:
 def feature_union() -> tuple[str, ...]:
     """The frozen features of every member family available now, in order, each once: the board
     flow (#810, `money_flow.FEATURE_COLUMNS`) and the market form (#811, `market_form.FEATURES`)."""
-    from horsetrack.countries.japan.research import market_form, money_flow
-
     return tuple(dict.fromkeys((*money_flow.FEATURE_COLUMNS, *market_form.FEATURES)))
 
 
@@ -200,6 +225,7 @@ def family_spec(spec: GbmSpec) -> dict:
         "bets": mining.BETS,
         "selection": "predicted_final@T-<checkpoint>",
         "member": "gbm_<variant>_v1-t<checkpoint>, placebo gbm_<variant>_v1-placebo-t<checkpoint>",
+        "frame": FRAME,
     }
 
 
@@ -616,3 +642,230 @@ def run(
         sources=SOURCES,
     )
     return GbmRun(table=table, members=members, report=report)
+
+
+# --------------------------------------------------------------------------- the joined frame
+
+KEY = ["race_id", "horse_id", "checkpoint"]
+_SHARED = ("race_date", "meeting_id", "won", "ln_q_final", "ln_q_proj", "win_dividend", ERA)
+
+
+def _side(frame: pd.DataFrame, features: tuple[str, ...], name: str) -> pd.DataFrame:
+    """One family's frame with plain keys (str, str, int64), race_date a day (datetime64), won
+    and era_pre_reform bool; ValueError for a missing column or value or a repeated key."""
+    missing = [c for c in (*REQUIRED, *features) if c not in frame.columns]
+    if missing:
+        raise ValueError(f"the {name} frame lacks the columns {missing}")
+    out = frame.loc[:, list(dict.fromkeys((*REQUIRED, *features)))].reset_index(drop=True)
+    for column in ("race_id", "horse_id", "checkpoint", "race_date", "meeting_id", "won", ERA):
+        if out[column].isna().any():
+            raise ValueError(f"the {name} frame has missing {column} values")
+    out = out.assign(
+        race_id=out["race_id"].astype(str),
+        horse_id=out["horse_id"].astype(str),
+        checkpoint=out["checkpoint"].astype("int64"),
+        race_date=mining._row_days(out["race_date"]).astype("datetime64[ns]"),
+        meeting_id=out["meeting_id"].astype(str),
+        won=out["won"].astype(bool),
+        **{ERA: out[ERA].astype(bool)},
+    )
+    if out.duplicated(KEY).any():
+        raise ValueError(f"the {name} frame repeats a (race_id, horse_id, checkpoint)")
+    return out
+
+
+def _meeting_map(flow: pd.DataFrame, form: pd.DataFrame) -> dict[str, str]:
+    """Each flow meeting id to the form meeting id of the races both frames carry; ValueError
+    when that would split or merge a meeting."""
+    shared = np.intersect1d(flow["race_id"].unique(), form["race_id"].unique())
+    pairs = (
+        flow.loc[flow["race_id"].isin(shared), ["race_id", "meeting_id"]]
+        .drop_duplicates()
+        .merge(
+            form.loc[form["race_id"].isin(shared), ["race_id", "meeting_id"]].drop_duplicates(),
+            on="race_id",
+            suffixes=("_flow", "_form"),
+        )[["meeting_id_flow", "meeting_id_form"]]
+        .drop_duplicates()
+    )
+    if pairs["meeting_id_flow"].duplicated().any() or pairs["meeting_id_form"].duplicated().any():
+        raise ValueError("the two frames group the shared races into different meetings")
+    return dict(zip(pairs["meeting_id_flow"], pairs["meeting_id_form"], strict=True))
+
+
+def _join(flow: pd.DataFrame, form: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """`joined_frame` and its counts (rows on both sides, flow only, form only; flow meetings
+    without a shared race, which keep their own id)."""
+    flow_features, form_features = tuple(money_flow.FEATURE_COLUMNS), tuple(market_form.FEATURES)
+    if set(flow_features) & set(form_features) or set(feature_union()) & set(REQUIRED):
+        raise ValueError("the two families' features overlap each other or the frame's columns")
+    flow = _side(flow, flow_features, "flow")
+    form = _side(form, form_features, "form")
+    days = np.unique(np.concatenate([flow["race_date"].unique(), form["race_date"].unique()]))
+    held = [d for d in (pd.Timestamp(v).date() for v in days) if is_holdout_day(COUNTRY, d)]
+    if held:
+        raise ValueError(f"{len(held)} holdout days in the frames (first {held[0]}): refused")
+    mapping = _meeting_map(flow, form)
+    mapped = flow["meeting_id"].map(mapping)
+    unmapped = int(flow.loc[mapped.isna(), "meeting_id"].nunique())
+    flow = flow.assign(meeting_id=mapped.where(mapped.notna(), flow["meeting_id"]).astype(str))
+
+    merged = flow.merge(
+        form,
+        on=KEY,
+        how="outer",
+        suffixes=("_flow", "_form"),
+        indicator="_side",
+        validate="one_to_one",
+    )
+    side = merged.pop("_side").astype(str).to_numpy()
+    both, has_form = side == "both", side != "left_only"
+    for fact in ("won", "race_date"):
+        a, b = merged[f"{fact}_flow"].to_numpy()[both], merged[f"{fact}_form"].to_numpy()[both]
+        if (a != b).any():
+            raise ValueError(f"the two frames disagree on {fact} for {int((a != b).sum())} rows")
+    columns = {}
+    for name in _SHARED:
+        from_form, from_flow = merged.pop(f"{name}_form"), merged.pop(f"{name}_flow")
+        columns[name] = from_form.where(has_form, from_flow)
+    out = merged.assign(
+        race_date=pd.to_datetime(columns["race_date"]),
+        meeting_id=columns["meeting_id"].astype(str),
+        won=columns["won"].astype(bool),
+        ln_q_final=columns["ln_q_final"].astype("float64"),
+        ln_q_proj=columns["ln_q_proj"].astype("float64"),
+        win_dividend=columns["win_dividend"].astype("float64"),
+        **{ERA: columns[ERA].astype(bool)},
+    )
+    out = out.loc[:, [*REQUIRED, *feature_union()]]
+    out = out.sort_values(KEY, kind="stable").reset_index(drop=True)
+    counts = {
+        "rows": len(out),
+        "rows_both": int(both.sum()),
+        "rows_flow_only": int((side == "left_only").sum()),
+        "rows_form_only": int((side == "right_only").sum()),
+        "flow_meetings_without_shared_race": unmapped,
+    }
+    return out, counts
+
+
+def joined_frame(flow: pd.DataFrame, form: pd.DataFrame) -> pd.DataFrame:
+    """The run's input from the board-flow and market-form frames (module docstring)."""
+    return _join(flow, form)[0]
+
+
+def real_joined_frame(*, end: date, rebuild: bool = False, echo=print) -> tuple[pd.DataFrame, dict]:
+    """The joined frame of the real flow and form frames from FRAME_START to `end` (FRAME), and
+    its counts."""
+    from horsetrack.countries.japan.frame.spec import FRAME_START
+
+    def within(frame: pd.DataFrame) -> pd.DataFrame:
+        days = mining._row_days(frame["race_date"])
+        keep = (days >= np.datetime64(FRAME_START, "D")) & (days <= np.datetime64(end, "D"))
+        return frame.loc[keep].reset_index(drop=True)
+
+    flow = money_flow.real_frame(
+        money_flow._years(FRAME_START.year, end.year), nowcasts=money_flow._nowcasts(), echo=echo
+    )
+    flow = within(flow)
+    form, form_counts = market_form_run.load_frame(end=end, rebuild=rebuild)
+    form = within(form)
+    echo(f"flow {len(flow)} rows, form {len(form)} rows")
+    frame, counts = _join(flow, form)
+    return frame, counts | {"form_frame": form_counts}
+
+
+# --------------------------------------------------------------------------- the command
+
+
+def _out_dir() -> Path:
+    return paths.reports_dir() / "mining"
+
+
+def _failed(registry: Registry, stage: str, error: str) -> None:
+    """One failed record on FAMILY for a run that failed outside `run`'s own records."""
+    record = RunRecord(
+        hypothesis_id=f"P{TICKET}",
+        family_id=FAMILY,
+        variant=f"run:{stage}",
+        ticket=TICKET,
+        git_sha=mining._commit(),
+        data_builds={},
+        sources=SOURCES,
+        fold_scheme="none",
+        components={"harness": "research/ensemble_gbm.py"},
+        params={"stage": stage},
+        metrics=(),
+        status="failed",
+        notes={"error": error},
+    )
+    try:
+        registry.append(record)
+    except RecordRefused:  # the same failure at the same commit is already recorded
+        pass
+
+
+def _frame_report(counts: dict) -> str:
+    lines = [f"# Joined frame: {FAMILY} (#{TICKET})", "", f"- frame: {FRAME}", ""]
+    lines += [f"- {k}: {v}" for k, v in sorted(counts.items())]
+    return "\n".join(lines) + "\n"
+
+
+ensemble_gbm_app = typer.Typer(
+    no_args_is_help=True, help="#813: gradient-boosting all-feature members."
+)
+
+
+@ensemble_gbm_app.command("freeze")
+def freeze_command() -> None:
+    """Freeze the family's spec (irreversible; again is a no-op). Reads and fits nothing."""
+    body = family_spec(GbmSpec(features=feature_union()))
+    try:
+        spec_hash = default_registry(COUNTRY).freeze_family(FAMILY, body)
+    except FamilyAlreadyFrozen as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"frozen {FAMILY} {spec_hash}")
+
+
+@ensemble_gbm_app.command("run")
+def run_command(
+    end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
+    n_boot: int = typer.Option(1000, "--n-boot", help="Bootstrap replicates."),
+    rebuild: bool = typer.Option(False, help="Rebuild the cached market-form frame."),
+) -> None:
+    """Build the joined frame, run every variant (members, registry records, private report) and
+    write the committed registry summary of the family."""
+    from horsetrack.countries.japan.studies.ability import write_committed_summary
+
+    registry = default_registry(COUNTRY)
+    out_dir = _out_dir()
+    stage = "frame"
+    try:
+        frame, counts = real_joined_frame(
+            end=date.fromisoformat(end) if end else date.today(), rebuild=rebuild, echo=typer.echo
+        )
+        write_report(out_dir / f"{FAMILY}-frame.md", _frame_report(counts), sources=SOURCES)
+        stage = "run"
+        result = run(
+            frame,
+            GbmSpec(features=feature_union()),
+            registry=registry,
+            out_dir=out_dir,
+            n_boot=n_boot,
+        )
+    except (FamilyAlreadyFrozen, LicensedOutputInRepo) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except Exception as exc:
+        _failed(registry, stage, f"{type(exc).__name__}: {exc}")
+        raise
+    write_committed_summary(registry, families=(FAMILY,))
+    table = result.table
+    out = {
+        "records": len(table),
+        "failed": int((table["status"] == "failed").sum()),
+        "members": {name: str(path) for name, path in result.members.items()},
+        "report": str(result.report),
+    }
+    typer.echo(json.dumps(out, indent=2, sort_keys=True))
