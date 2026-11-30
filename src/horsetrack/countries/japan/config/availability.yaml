@@ -219,6 +219,106 @@ tables:
     tz: Asia/Tokyo
     offset_min: 0
 
+  # The tables of the frame's new blocks (#916). Every rule below is the owner's answer on epic
+  # #892 (2026-11-30): the proposed rules accepted, JRDB KAB at race_date 00:00 JST like the other
+  # JRDB files. The jravan ones are read from processed/jravan/ like #376's.
+  # RA items the races mapping skips (#911): the card items from 00:00 JST of the race date; the
+  # weather and the two going codes null until post_utc - 60 min of their race (the runners'
+  # weights rule, read from races by race_id); the result items are label columns.
+  race_extras:
+    kind: offset
+    anchor: race_date
+    tz: Asia/Tokyo
+    offset_min: 0
+    gated_columns:
+      - columns: [ra_weather_code, ra_turf_going_code, ra_dirt_going_code, weather]
+        via: {table: races, match: [race_id]}
+        anchor: post_utc
+        offset_min: -60
+    label_columns:
+      - ra_finishers
+      - ra_jump_mile_time_raw
+      - ra_first_3f_tenths
+      - ra_first_4f_tenths
+      - ra_last_3f_tenths
+      - ra_last_4f_tenths
+      - ra_corner_no
+      - ra_corner_lap
+      - ra_corner_order
+      - ra_record_flag_code
+  # SE items the runners builder skips (#912): the card's rule; the 23 result items are labels.
+  runner_extras:
+    kind: offset
+    anchor: race_date
+    tz: Asia/Tokyo
+    offset_min: 0
+    label_columns:
+      - abnormal_code
+      - arrival_pos
+      - dead_heat_count
+      - margin_2_code
+      - margin_3_code
+      - corner_1_pos
+      - corner_2_pos
+      - corner_3_pos
+      - corner_4_pos
+      - prize_yen
+      - added_prize_yen
+      - last_4f_s
+      - last_3f_s
+      - rival_horse_ids
+      - rival_horse_names
+      - time_diff_s
+      - record_code
+      - mining_kubun
+      - mining_time_s
+      - mining_error_plus_s
+      - mining_error_minus_s
+      - mining_rank
+      - running_style_code
+  # UM static items with HY's name meanings (#913): static. The BN owners and BR breeders: current
+  # values as exported, in every view (#376's jockey and trainer masters rule; their look-ahead is
+  # accepted, docs/specs/as-of.md).
+  horse_extras:
+    kind: static
+  owners:
+    kind: current_value
+    in_view: true
+  breeders:
+    kind: current_value
+    in_view: true
+  # The HOSN sales (#914): each row from its available_utc.
+  sales:
+    kind: column
+    column: available_utc
+  # TK special registrations and YS schedule (#915): rule C as #406's mining_predictions: known
+  # once created_utc <= t, no fallback (a row with a null created_utc is in no view).
+  special_registrations:
+    kind: column
+    column: created_utc
+  schedule:
+    kind: column
+    column: created_utc
+  # CS course notes (#915): from 00:00 JST of the renovation date (renovated_on, a date), whatever
+  # the row's created_utc.
+  course_notes:
+    kind: offset
+    anchor: renovated_on
+    tz: Asia/Tokyo
+    offset_min: 0
+  # JRDB's BAC (jrdb_races) and KAB (jrdb_meetings) files (#910): the other JRDB files' rule, from
+  # 00:00 JST of the race date, KAB included.
+  jrdb_races:
+    kind: offset
+    anchor: race_date
+    tz: Asia/Tokyo
+    offset_min: 0
+  jrdb_meetings:
+    kind: offset
+    anchor: race_date
+    tz: Asia/Tokyo
+    offset_min: 0
+
 # The boards the board readers build (countries/japan/board/snapshot.py, docs/specs/board-at-t.md),
 # not store views: load_availability reads `tables:` only.
 boards:
