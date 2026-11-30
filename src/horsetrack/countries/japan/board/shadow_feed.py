@@ -9,11 +9,13 @@ Rules (docs/specs/board-feed.md, "The shadow feed"):
   stake, a bet, Kelly, an amount or a wager.
 - `win5` (ticket #135): on a WIN5 day the WIN5 pool total, carryover and pool EV as of now()
   (`research.win5.live_pool_ev` over the log's WIN5 `__pool__` rows); None on any other day.
-- `ladder` (ticket #499), per entry: the odds at T-20, T-10, T-5, T-2 and the final, keyed 20, 10,
-  5, 2, 0; a checkpoint passed is observed (the latest row captured at or before it, the plain
-  feed's `t20_odds` rule; the final from `final_board`), one ahead is projected from the current
-  figure with the drift cells of `models.nowcast` (docs/specs/board-feed.md, "The odds ladder").
-  Display only: values, flags and the shadow log do not read it.
+- `ladder` (ticket #499, rungs of #819), per entry: the odds at T-20, T-11, T-6, T-final_min
+  (decision.yaml's `primary_min`, read on each build) and the final, keyed 20, 11, 6, final_min,
+  0; a checkpoint passed is observed (the latest row whose page clock is at or before it, the
+  plain feed's reference rule; the final from `final_board`), one ahead is projected from the
+  current figure with the drift cells of `models.nowcast`, tau from the row's page clock
+  (docs/specs/board-feed.md, "The odds ladder"). Display only: values, flags and the shadow log
+  do not read it.
 - `p_model` (ticket #506), per race: {pool: {combination: probability}} of the board as of now.
   WIN is `models.win.predict(q, board.context())` with q the board's 1/O_WIN normalised; every
   other pool is `model_probabilities(p, models.ordering, brackets=..., starters=...)`, brackets by
@@ -95,13 +97,25 @@ WIN_FIELDS = ("value_mean", "value_q05", "value_q95")
 RANGE_FIELDS = ("value_at_low", "value_at_high")
 
 Entry = tuple[datetime, int, dict[str, Any]]  # (available, seq, row)
-LADDER_MINUTES = (20, 10, 5, 2)  # the ladder's checkpoints before the post; 0 is the final
+# the ladder's checkpoints before the post ahead of the final one (#819, decision 3a); the
+# final one is decision.yaml's primary_min and 0 is the final
+LADDER_MINUTES = (20, 11, 6)
 JRDB_PREFIX = "workouts_jrdb__"  # #438's JRDB member columns: without one the member shows nothing
 NO_JRDB = "no JRDB data"
 MEMBER_FAILED = "member failed"
-# the rung whose projection an observed checkpoint shows beside its real odds (#627); T-20's is
-# the board at post - 30
-PREVIOUS_RUNG = {20: 30, 10: 20, 5: 10, 2: 5, 0: 2}
+T20_PREVIOUS = 30  # the board whose projection T-20 shows (#627)
+
+
+def ladder_rungs(final_min: int) -> tuple[int, ...]:
+    """The ladder's keys: T-20, T-11, T-6, T-final_min and the final (0)."""
+    return (*LADDER_MINUTES, final_min, 0)
+
+
+def previous_rungs(final_min: int) -> dict[int, int]:
+    """The rung whose projection an observed checkpoint shows beside its real odds (#627): T-20's
+    is the board at post - 30, each other the rung before it."""
+    rungs = (T20_PREVIOUS, *ladder_rungs(final_min))
+    return dict(zip(rungs[1:], rungs[:-1], strict=True))
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -118,15 +132,24 @@ def _finite(value: float | None) -> float | None:
 class _DayRows:
     """The rows a board as of now needs, per race: the latest row per board key available by the
     last now, plus every row available after it (a replay's later captures). For the odds ladder
-    (#499) it also keeps, of the rows available by now, the latest captured at or before each
-    checkpoint post - k (and post - 30, the rung before T-20, #627) per board key and the rows of
-    the captures showing a final price. For the
-    places paid (#506) it keeps, per race, its earliest WIN capture available by now, the runners
-    not SCR on it and every runner on it (`_starters` reads them). A clock that goes back, or a
-    change of post times, reads the logs again from the start."""
+    (#499, #819) it also keeps, of the rows available by now, per board key the latest (capture
+    order) whose page clock is at or before post - k for each k of the `rungs` given to `update`
+    (`clock_refs`), and the rows of the captures showing a final price; for each k of
+    `capture_minutes` (best bets' frozen board, #714) the latest captured at or before post - k
+    (`refs`). For the places paid (#506) it keeps, per race, its earliest WIN capture available by
+    now, the runners not SCR on it and every runner on it (`_starters` reads them). A clock that
+    goes back, a change of post times or of the rungs reads the logs again from the start."""
 
-    def __init__(self, race_date: date, day_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        race_date: date,
+        day_dir: Path | None = None,
+        *,
+        capture_minutes: tuple[int, ...] = (),
+    ) -> None:
         self.race_date, self.day_dir = race_date, day_dir
+        self.capture_minutes = tuple(capture_minutes)
+        self.rungs: tuple[int, ...] = ()
         self.posts: dict[str, dict[int, datetime]] = {}
         self._reset()
 
@@ -137,8 +160,10 @@ class _DayRows:
         self.horizon: datetime | None = None
         self.seq = 0
         self.win5: list[dict[str, Any]] = []  # the WIN5 rows read so far, whatever their time
-        # race_id -> checkpoint minutes -> board key -> (capture, seq, row)
+        # race_id -> checkpoint minutes -> board key -> (capture, seq, row): by capture time
+        # (`capture_minutes`) and by page clock (`rungs`)
         self.refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
+        self.clock_refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
         self.final_snaps: dict[str, set[datetime]] = {}  # captures holding a final row
         self.finals: dict[str, list[dict[str, Any]]] = {}  # their rows, once available
         # race_id -> (its earliest WIN capture, the runners not SCR on it, every runner on it)
@@ -180,14 +205,20 @@ class _DayRows:
         post = self.post_of(race_id)
         if post is None:
             return
-        refs = self.refs.setdefault(race_id, {})
-        for k in (30, *LADDER_MINUTES):
-            if snap > post - timedelta(minutes=k):
+        clock = snapshot._page_clock(row)
+        for refs, minutes, at in (
+            (self.refs, self.capture_minutes, snap),
+            (self.clock_refs, self.rungs, clock),
+        ):
+            if at is None:
                 continue
-            slot = refs.setdefault(k, {})
-            current = slot.get(key)
-            if current is None or (snap, seq) >= current[:2]:
-                slot[key] = (snap, seq, row)
+            for k in minutes:
+                if at > post - timedelta(minutes=k):
+                    continue
+                slot = refs.setdefault(race_id, {}).setdefault(k, {})
+                current = slot.get(key)
+                if current is None or (snap, seq) >= current[:2]:
+                    slot[key] = (snap, seq, row)
 
     def post_of(self, race_id: str) -> datetime | None:
         parts = race_id.split(":")
@@ -199,11 +230,15 @@ class _DayRows:
         venues: list[str],
         now_utc: datetime,
         posts: dict[str, dict[int, datetime]] | None = None,
+        rungs: tuple[int, ...] = (),
     ) -> None:
-        posts = {} if posts is None else posts
-        if (self.horizon is not None and now_utc < self.horizon) or posts != self.posts:
+        """Read on to `now_utc`; `rungs`: the minutes before the post whose page-clock references
+        are kept (`clock_refs`)."""
+        posts, rungs = ({} if posts is None else posts), tuple(rungs)
+        late = self.horizon is not None and now_utc < self.horizon
+        if late or posts != self.posts or rungs != self.rungs:
             self._reset()
-        self.posts = posts
+        self.posts, self.rungs = posts, rungs
         for venue in venues:
             path = jra_day_dir(self.race_date, self.day_dir) / f"{venue}{_LOG_SUFFIX}"
             tail = self.tails.setdefault(venue, odds_log.LogTail(path))
@@ -533,46 +568,51 @@ def _ladders(
     post: datetime | None,
     now_utc: datetime,
     models: ShadowModels | None,
+    final_min: int,
 ) -> dict[tuple[str, str], dict[int, dict | None]]:
-    """(pool, combination) -> {20, 10, 5, 2, 0: {"odds", "observed"[, "projected"]} or None}
-    (docs/specs/board-feed.md, "The odds ladder"). An observed point also carries `projected`
-    (#627): what the previous rung (post - 30 for T-20, else the checkpoint before) projected for
-    it, from that rung's row of the combination and its fetch, or None. Display only: nothing
-    here feeds a value or a flag."""
+    """(pool, combination) -> {20, 11, 6, final_min, 0: {"odds", "observed"[, "projected"]} or
+    None} (docs/specs/board-feed.md, "The odds ladder"). An observed point also carries
+    `projected` (#627): what the previous rung (post - 30 for T-20, else the checkpoint before)
+    projected for it, from that rung's row of the combination and its page clock, or None.
+    Display only: nothing here feeds a value or a flag."""
     race_id = board.race_id
     final = None
     if day_rows.finals.get(race_id):
         final = final_board(day_rows.finals[race_id], race_id, post_utc=post)
     project = _projector(models)
     current = day_rows.latest.get(race_id, {})  # the row each board figure comes from
-    refs = day_rows.refs.get(race_id, {})
+    refs = day_rows.clock_refs.get(race_id, {})
+    previous = previous_rungs(final_min)
     figures = {WIN: board.win, PLACE: board.place, WIDE: board.wide}
     finals = {} if final is None else {WIN: final.win, PLACE: final.place, WIDE: final.wide}
     out: dict[tuple[str, str], dict[int, dict | None]] = {}
 
+    def age(row: dict[str, Any] | None) -> float | None:
+        """tau of a row (#819): the minutes from its page clock to the post, 0 after the post."""
+        clock = None if row is None else snapshot._page_clock(row)
+        if post is None or clock is None:
+            return None
+        return max(0.0, (post - clock) / timedelta(minutes=1))
+
     def earlier(pool: str, key: tuple, k: int) -> float | None:
         """What the previous rung projected for the observed checkpoint k, from its row."""
-        ref = refs.get(PREVIOUS_RUNG[k], {}).get(key)
+        ref = refs.get(previous[k], {}).get(key)
         row = None if ref is None else ref[2]
-        available = None if row is None else snapshot._available(row)
-        if post is None or available is None or not snapshot._priced(row):
+        tau = age(row)
+        if tau is None or not snapshot._priced(row):
             return None
-        tau = max(0.0, (post - available) / timedelta(minutes=1))
         return project(pool, float(row["odds"]), tau, k)
 
     for pool, shown in figures.items():
         for runners, figure in shown.items():
             combination = f"{runners[0]},{runners[1]}" if pool == WIDE else str(runners)
             odds_now, key = _low(figure), (pool, runners)  # key: the board key of snapshot._key
-            # tau_now: minutes to the post from the fetch of the row O_now comes from (its
-            # availability: fetched_utc, else snapshot_utc; snapshot._available)
+            # tau_now: minutes to the post from the page clock of the row O_now comes from (the
+            # latest by availability among the rows available by now)
             entry = current.get(key)
-            fetched = None if entry is None else entry[0]
-            tau_now = None
-            if post is not None and fetched is not None:
-                tau_now = max(0.0, (post - fetched) / timedelta(minutes=1))
+            tau_now = age(None if entry is None else entry[2])
             ladder: dict[int, dict | None] = {}
-            for k in (*LADDER_MINUTES, 0):
+            for k in ladder_rungs(final_min):
                 if k == 0:
                     seen = _low(finals.get(pool, {}).get(runners))
                     if seen is not None:
@@ -651,7 +691,10 @@ def build_shadow(
         if cache is not None:
             cache[key] = day_rows
     post_times = {venue: post_times_for(race_date, venue, day_dir=day_dir) for venue in logged}
-    day_rows.update(logged, now_utc, post_times)
+    final_min = grid.primary
+    day_rows.update(
+        logged, now_utc, post_times, rungs=(T20_PREVIOUS, *ladder_rungs(final_min)[:-1])
+    )
     probe_until = _probe_until(race_date)
     members = models.member if models is not None else {}
     classes = {v: snapshot.card_race_classes(race_date, v) for v in logged} if members else {}
@@ -688,7 +731,10 @@ def build_shadow(
                 "tau_bucket_min": bucket,
                 "board_capture_utc": _iso(board.capture_utc),
                 "pools": _pools(
-                    board, flags, values, _ladders(board, day_rows, post, now_utc, models)
+                    board,
+                    flags,
+                    values,
+                    _ladders(board, day_rows, post, now_utc, models, final_min),
                 ),
                 "p_model": p_model,
             }

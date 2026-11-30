@@ -18,13 +18,13 @@ board over its tier-1 rows. `WIN5` rows are dropped as each member is read.
 ```
 {race_date, generated_utc,
  venues: [{venue,
-           races: [{race_no, race_id, post_utc, last_capture_utc,
+           races: [{race_no, race_id, post_utc, last_capture_utc, final_min,
                     pools: {POOL: {investment,
                                    rows: [{combination, odds, odds_hi, status,
                                            morning_odds, move_morning_pct,
                                            t20_odds, move_t20_pct,
-                                           t10_odds, t5_odds,
-                                           t2_odds, move_t20_t2_pct}]},
+                                           t11_odds, t6_odds,
+                                           tfinal_odds, move_t20_tfinal_pct}]},
                            TIER2_POOL: {investment, capture_utc,
                                         rows: [{combination, odds, odds_hi, status}]}}}]}]}
 ```
@@ -35,7 +35,8 @@ board over its tier-1 rows. `WIN5` rows are dropped as each member is read.
   those named in `venues`. No log for the day gives an empty list.
 - `races`: every race id `jra:<date>:<VENUE>:<NN>` in the venue's log, in race-number order.
   `last_capture_utc` is the latest `snapshot_utc` among the race's rows; `post_utc` the race's
-  post time, or null.
+  post time, or null; `final_min` the minutes before the post of the final reference
+  (decision.yaml's `primary_min`, 2 as shipped, read on each build).
 - `pools`: every pool the race's rows name, sorted by name. `investment` is the `investment` of
   the latest `__pool__` row of that pool that carries one, else null; `__pool__` is never a row.
 - `rows`: one per logged `combination` text, in numeric order (`'2'` before `'10'`, `'1,7'` before
@@ -60,26 +61,32 @@ that moment. `generated_utc` is `now()`.
   day at or after `morning_from` Japan time (+09:00; 07:00 JST is 22:00 UTC the day before) and
   before midnight Japan time. Rows from before `morning_from` or from another day never count.
   When the only such row is the current one, the reference is that row and the move is 0.0.
-- T-20 reference (`t20_odds`): the latest row of the combination captured at or before
-  post - 20 min, when that row is priced. Null while `now` is before post - 20 min, without a post
-  time, and when the combination has no row by then.
-- T-2 reference (`t2_odds`, ticket #498): picked exactly as `t20_odds` is, at post - 2 min: the
-  latest row captured at or before post - 2 min, when that row is priced; null while `now` is
-  before post - 2 min, without a post time, and when the combination has no row by then.
-- T-10 and T-5 references (`t10_odds`, `t5_odds`, ticket #499): picked exactly as `t20_odds` is,
-  at post - 10 min and post - 5 min. The shadow page's odds ladder falls back to these four
+- References (ticket #819, the owner's decision 3a: T-11 and T-6 as in the JRA-VAN history;
+  they replace #499's `t10_odds`, `t5_odds` and #498's `t2_odds`): `t20_odds`, `t11_odds`,
+  `t6_odds` and `tfinal_odds`, at post - 20, 11, 6 and `final_min` min, `final_min` being
+  decision.yaml's `primary_min` (2 as shipped), read from the config on each build and carried
+  on each race. Each is the latest row of the combination (capture order, at one instant log
+  order), among the rows captured by `now`, whose page clock is at or before post - k, when that
+  row is priced. The page clock is the row's `source_update_utc` (the time the odds page says it
+  shows), else its `snapshot_utc` when the row has none (no key, or null): a row captured before
+  post - k showing a page from after it is not the reference, and one captured after post - k
+  showing a page from before it is, once captured. Null while `now` is before post - k, without
+  a post time, and when the combination has no such row. The shadow page's odds ladder falls
+  back to these four
   references when a row has no shadow ladder, and, as the two feeds refresh apart, shows a
   non-null reference as observed in place of a projected or null ladder point (an observed
   ladder point stays), but only when the plain race's `post_utc` equals the shadow race's: on a
   delayed post one feed may still carry the old post time, its checkpoints are for another
   schedule, and the ladder shows as it is. The race header (post time and minutes to post)
   shows the later of the two feeds' post times. `board-serve` rebuilds `/feed` when any of post - 20,
-  10, 5 or 2 min passes, so each reference fills at its cutoff without a log write.
+  11, 6 or `final_min` min passes (`final_min` read from the config at each check), so each
+  reference fills at its cutoff without a log write.
 - Move: `current / reference - 1`, in percent rounded to one decimal, on `odds` (the low figure
   of a ranged pool such as PLACE or QUINELLA_PLACE). Null when either figure is missing.
-- T-20 -> T-2 move (`move_t20_t2_pct`): `t2_odds / t20_odds - 1`, rounded the same way; null
-  without both references. The shadow page no longer shows it (#499 replaced its T-20→T-2 column
-  with the odds ladder); the field stays for the record.
+- T-20 -> final move (`move_t20_tfinal_pct`, #819, was `move_t20_t2_pct`):
+  `tfinal_odds / t20_odds - 1`, rounded the same way; null without both references. The shadow
+  page does not show it (#499 replaced its T-20→T-2 column with the odds ladder); the field stays
+  for the record.
 
 ## Scratches
 
@@ -301,42 +308,46 @@ bet type whatever the plain feed holds, in this order: Win, Place, Quinella, Wid
 
 ### The odds ladder
 
-`ladder` (ticket #499): the entry's odds at the checkpoints 20, 10, 5 and 2 minutes before the
-post and at the final, keyed `20`, `10`, `5`, `2`, `0` (text once JSON), each
-`{"odds": x, "observed": true}`, `{"odds": x, "observed": false}` or null. Display only: it feeds
-no value, flag, row order, shadow log record or `verify()`.
+`ladder` (ticket #499, on #819's rungs, the owner's decision 3a): the entry's odds at the
+checkpoints 20, 11, 6 and `final_min` minutes before the post and at the final, keyed `20`, `11`,
+`6`, `final_min` (`2` as shipped) and `0` (text once JSON), `final_min` being decision.yaml's
+`primary_min`, read from the config on each build; each `{"odds": x, "observed": true}`,
+`{"odds": x, "observed": false}` or null. The old keys `10` and `5` are gone. Display only: it
+feeds no value, flag, row order, shadow log record or `verify()`. The ladder log (#628,
+docs/specs/shadow-log.md) keeps its own checkpoints 20, 10, 5 and 2.
 
-- Observed, k > 0: once `now` is at or after post - k, the latest row of the combination captured
-  (`snapshot_utc`) at or before post - k among the rows available by `now`, the `t20_odds` rule of
-  the plain feed; null when that row is unpriced or there is none, and always without a post time.
+- Observed, k > 0: once `now` is at or after post - k, the latest row of the combination (capture
+  order) among the rows available by `now` whose page clock (`source_update_utc`, else
+  `snapshot_utc`) is at or before post - k, the plain feed's reference rule; null when that row is
+  unpriced or there is none, and always without a post time.
 - Observed, the final (0): once the final board exists (`final_board` over the captures that show
   a final price, available by `now`), that board's figure. Until then the final is projected.
 - Projected: a checkpoint still ahead, from O_now (the board's current figure) with the nowcast
   the values use (`models.nowcast`, the loader pointer's fit; read, never refitted):
   `ln O_k = ln O_now + mu(tau_now, b) - mu(k, b)`, `b = band_of(O_now, nowcast.bands)` for both
   terms. `mu(pool, tau, b)` is the fitted cell's mean, the expected `ln O_final - ln O_tau`, on the
-  nowcast's grid; between neighbouring grid taus (T-20, T-10, an off-grid tau_now) it is linear in
-  tau, below the smallest grid tau linear toward `mu(0) = 0`, and beyond the largest (T-60) it is
-  that cell's. mu reads only the cells it needs (the exact grid cell, or the two bracketing tau);
-  a checkpoint whose projection needs a cell the fit lacks (for tau_now or for k) is null, the
-  others still project. `tau_now` is the minutes from the fetch of the row O_now comes from to
-  the post, 0 after the post: the row's availability (`fetched_utc`, else `snapshot_utc`;
-  `snapshot._available`), the row being the latest by availability (then log order) among those
-  available by `now`. The native logger stamps a capture before it fetches the odds pages, so a
-  row snapped at post - 12 and fetched at post - 11 projects from tau 11. With staggered captures
-  each pool projects from its own row's fetch, not from the race's newest capture of another
-  pool. The observed checkpoints keep the capture rule above (`snapshot_utc` at or before
-  post - k, among the rows available by `now`). The figure shown is `exp(ln O_k)`, the median odds under the nowcast's
+  nowcast's grid; between neighbouring grid taus (T-20, T-11, T-6, an off-grid tau_now) it is
+  linear in tau, below the smallest grid tau linear toward `mu(0) = 0`, and beyond the largest
+  (T-60) it is that cell's. mu reads only the cells it needs (the exact grid cell, or the two
+  bracketing tau); a checkpoint whose projection needs a cell the fit lacks (for tau_now or for
+  k) is null, the others still project. `tau_now` is the board's real age (#819): the minutes from
+  the page clock of the row O_now comes from (`source_update_utc`, else `snapshot_utc`) to the
+  post, 0 after the post, not from its capture stamp, its fetch or `now`; the row is the latest by
+  availability (`fetched_utc`, else `snapshot_utc`; `snapshot._available`, then log order) among
+  those available by `now`. A row snapped at post - 12, fetched at post - 11 and showing a page of
+  post - 13 projects from tau 13. With staggered captures each pool projects from its own row's
+  page clock, not from the race's newest capture of another pool. The figure shown is
+  `exp(ln O_k)`, the median odds under the nowcast's
   log-normal drift (the mean would add `sigma^2 / 2`; the median is the forecast a reader can hold
   half above and half below), floored at 1.0 and rounded to two decimals. It is a forecast of the
   crowd's drift, not a value and not a signal.
 - Earlier projection (#627): an observed point (k > 0, and the final) also carries `projected`,
   `{"odds": x, "observed": true, "projected": y | null}`: what the previous rung projected for
-  it. The previous rung of T-10 is T-20, of T-5 T-10, of T-2 T-5 and of the final T-2; T-20's is
-  the board at post - 30. `y = project(pool, O_j, tau_j, k)`, the projection above applied to the
-  latest row of the combination captured at or before the previous rung's cutoff (post - 30, 20,
-  10, 5, 2; among the rows available by `now`, the observed-checkpoint rule), `tau_j` the minutes
-  from that row's availability (`fetched_utc`, else `snapshot_utc`) to the post. Null when there
+  it. The previous rung of T-11 is T-20, of T-6 T-11, of T-final_min T-6 and of the final
+  T-final_min; T-20's is the board at post - 30. `y = project(pool, O_j, tau_j, k)`, the
+  projection above applied to the row of the combination at the previous rung's cutoff
+  (post - 30, 20, 11, 6, final_min; the observed-checkpoint rule above, by page clock, among the
+  rows available by `now`), `tau_j` the minutes from that row's page clock to the post. Null when there
   is no such row, it is unpriced, there is no post time or models, the pool has no cells, or a
   cell the projection needs is missing. A point still ahead keeps exactly `{odds, observed}`.
   Stateless: formed from the log alone (the cutoff rows are kept as the rows are read), so a
@@ -383,8 +394,9 @@ frozen, board_capture_utc, note, best_bets: [...], unmatched: [...]}`.
   counts) is after now; null once the venue's last race has gone. The checkpoint is T-10 while
   more than 5 min to the post, T-5 while more than 2, T-2 from post - 2 on.
 - The board: before post - 2 the board as of now (`frozen: false`, provisional); from post - 2
-  the latest row of each price captured at or before post - 2 among the rows available by now
-  (the ladder's observed rule; `frozen: true`, so a later capture changes nothing). It is
+  the latest row of each price captured (`snapshot_utc`) at or before post - 2 among the rows
+  available by now (the capture rule the ladder used before #819 moved it to the page clock;
+  `frozen: true`, so a later capture changes nothing). It is
   projected to the final with `models.nowcast` by `predicted_final.project_board`, tau the
   minutes from the board's capture to the post. No capture yet or no nowcast: no best bets, with
   `note` saying why.

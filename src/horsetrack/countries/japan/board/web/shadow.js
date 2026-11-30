@@ -1,12 +1,13 @@
 /* The shadow page (#122): the live board (board.js, #42) plus each row's shadow value, the bucket
  * the value was read at, and the avoid flags (#117, candidate rules of #82, none adopted).
  *
- * renderShadow draws board.js's renderBoard with extra cells per row: the odds ladder (#499: T-20,
- * T-10, T-5, T-2 and the final from the shadow entry's `ladder`, observed odds as figures coloured
+ * renderShadow draws board.js's renderBoard with extra cells per row: the odds ladder (#499 on
+ * #819's rungs: T-20, T-11, T-6, T-<final_min> (the plain race's `final_min`) and the final from
+ * the shadow entry's `ladder`, observed odds as figures coloured
  * by their move since T-20 and, when the point has one (#627), the projection made one rung earlier
  * muted beside them as '(≈x.x)', the nowcast's projection of a checkpoint still ahead as '≈x.x'; without
  * a ladder, or when the shadow race's post time is not /feed's (the schedule authority), the plain
- * row's t20/t10/t5/t2_odds and '-' ahead), the value (WIN: mean with its 5-95%
+ * row's t20/t11/t6/tfinal_odds and '-' ahead), the value (WIN: mean with its 5-95%
  * band; other pools: the value at the low and the high odds), the bucket label and the flag chips.
  * One race per page, one section per bet type whatever the plain feed holds (#506, SECTIONS):
  * Win, Place, Quinella, Wide, Exacta, Trio, Trifecta, Bracket quinella. Their rows come from the
@@ -185,14 +186,34 @@
       '<span class="mono">' + esc(yen(own(w, "investment"))) + "</span></p>";
   }
 
-  /* The odds ladder (#499): [column, shadow ladder key, plain-feed reference, header]. */
-  var LADDER = [
-    ["ladder-t20", "20", "t20_odds", "T-20"],
-    ["ladder-t10", "10", "t10_odds", "T-10"],
-    ["ladder-t5", "5", "t5_odds", "T-5"],
-    ["ladder-t2", "2", "t2_odds", "T-2"],
-    ["ladder-final", "0", null, "Final"],
-  ];
+  /* The odds ladder (#499, #819's rungs): [column, shadow ladder key, plain-feed reference,
+   * header] for a race whose final reference is `finalMin` minutes before the post (the plain
+   * race's `final_min`, decision.yaml's primary_min; 2 when the race lacks it). */
+  var FINAL_MIN = 2;
+  function ladderOfRace(finalMin) {
+    var fm = String(finalMin);
+    return [
+      ["ladder-t20", "20", "t20_odds", "T-20"],
+      ["ladder-t11", "11", "t11_odds", "T-11"],
+      ["ladder-t6", "6", "t6_odds", "T-6"],
+      ["ladder-tfinal", fm, "tfinal_odds", "T-" + fm],
+      ["ladder-final", "0", null, "Final"],
+    ];
+  }
+
+  /* race_id -> the plain race's final_min (a whole number of minutes), FINAL_MIN without one. */
+  function finalMins(feed) {
+    var out = {};
+    var venues = feed && Array.isArray(feed.venues) ? feed.venues : [];
+    venues.forEach(function (v) {
+      (v && Array.isArray(v.races) ? v.races : []).forEach(function (r) {
+        if (!r) return;
+        var fm = num(r.final_min);
+        out[String(r.race_id)] = fm !== null && fm > 0 && fm === Math.floor(fm) ? fm : FINAL_MIN;
+      });
+    });
+    return out;
+  }
 
   /* The five checkpoints of a row, each {odds, observed} or null. /feed is the schedule
    * authority: the shadow entry's ladder is used only when the shadow race has /feed's post time
@@ -201,10 +222,10 @@
    * With a ladder of the same schedule an observed ladder point stays, else the plain row's
    * reference replaces a projected or null point (the feeds refresh apart). Without one, the
    * plain row's references as observed and null ahead (the final unless observed). */
-  function ladderOf(entry, line, sameSchedule) {
+  function ladderOf(rungs, entry, line, sameSchedule) {
     var ladder = own(entry, "ladder");
     var hasLadder = ladder && typeof ladder === "object";
-    return LADDER.map(function (c) {
+    return rungs.map(function (c) {
       var point = hasLadder ? own(ladder, c[1]) : null;
       if (!point || typeof point !== "object" || num(own(point, "odds")) === null) point = null;
       else {
@@ -213,7 +234,7 @@
         if (point.observed && num(earlier) !== null) point.projected = num(earlier);
       }
       if (point !== null && !sameSchedule && !(c[1] === "0" && point.observed)) point = null;
-      /* the T-2 projection of an observed Final belongs to the shadow race's own schedule */
+      /* the T-final projection of an observed Final belongs to the shadow race's own schedule */
       if (point !== null && !sameSchedule) delete point.projected;
       if (point !== null && point.observed) return point;
       var ref = c[2] === null ? null : num(own(line, c[2]));
@@ -224,8 +245,8 @@
   /* Observed odds with one decimal, coloured up / down against an observed T-20, and when the
    * point has the projection made one rung earlier (#627) a muted '(≈x.x)' after it in the same
    * cell; projected ones as '≈' and the odds, muted; '-' for none. */
-  function ladderCells(entry, line, sameSchedule) {
-    var points = ladderOf(entry, line, sameSchedule);
+  function ladderCells(rungs, entry, line, sameSchedule) {
+    var points = ladderOf(rungs, entry, line, sameSchedule);
     var t20 = points[0] && points[0].observed ? points[0].odds : null;
     return points.map(function (p, i) {
       var cls = "num lad", shown = esc(DASH);
@@ -241,12 +262,14 @@
         shown = esc("≈" + p.odds.toFixed(1));
         cls += " projected";
       }
-      return '<td data-col="' + LADDER[i][0] + '" class="' + cls + '">' + shown + "</td>";
+      return '<td data-col="' + rungs[i][0] + '" class="' + cls + '">' + shown + "</td>";
     }).join("");
   }
 
-  var HEAD_P = LADDER.map(function (c) { return '<th scope="col" class="num">' + c[3] + "</th>"; })
-    .join("") + '<th scope="col" class="num">Model p</th>';
+  function headP(rungs) {
+    return rungs.map(function (c) { return '<th scope="col" class="num">' + esc(c[3]) + "</th>"; })
+      .join("") + '<th scope="col" class="num">Model p</th>';
+  }
   var HEAD_MEMBER = '<th scope="col" class="num">Horse model %</th>';
   var HEAD_REST = '<th scope="col" class="num">Value</th>' +
     '<th scope="col">Read at</th><th scope="col">Flags</th>';
@@ -557,13 +580,18 @@
     opts = opts || {};
     var races = shadowRaces(shadowFeed);
     var same = sameSchedules(feed, races);
+    var mins = finalMins(feed);
     var badged = false;
     function shadowRace(raceId) {
       return has.call(races, String(raceId)) ? races[String(raceId)] : null;
     }
+    function rungsOf(raceId) {
+      return ladderOfRace(has.call(mins, String(raceId)) ? mins[String(raceId)] : FINAL_MIN);
+    }
     var columns = {
       head: function (raceId, code) {
-        return HEAD_P + (memberShown(shadowRace(raceId), code) ? HEAD_MEMBER : "") + HEAD_REST;
+        return headP(rungsOf(raceId)) + (memberShown(shadowRace(raceId), code) ? HEAD_MEMBER : "") +
+          HEAD_REST;
       },
       cells: function (raceId, code, line) {
         var race = shadowRace(raceId);
@@ -572,7 +600,7 @@
         var value = NO_FORECAST[code] ? productText(p, line) : valueText(code, entry);
         var bet = own(badgedBets(opts.bestBets, raceId), code + "|" + String(line.combination));
         if (bet) badged = true;
-        return ladderCells(entry, line, same[String(raceId)] === true) +
+        return ladderCells(rungsOf(raceId), entry, line, same[String(raceId)] === true) +
           '<td data-col="p-model" class="num">' + esc(percentText(p)) + "</td>" +
           (memberShown(race, code) ? memberCell(race, line) : "") +
           '<td data-col="value" class="num val">' + esc(value) + "</td>" +

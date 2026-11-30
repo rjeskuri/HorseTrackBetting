@@ -5,10 +5,12 @@ Rules (docs/specs/board-feed.md):
   requests anything. A row's capture time is its `snapshot_utc`; rows captured after `now()` are
   ignored, so the board is the one that could be shown at `now()`.
 - Current: the latest row per (race, pool, combination). Morning reference: the earliest priced
-  row captured on race day at or after `morning_from` Japan time. T-20 reference: the latest row
-  at or before post - 20 min, null before then or without a post time; the T-10, T-5 (#499) and
-  T-2 (#498) references are picked the same way at post - 10, 5 and 2 min. Moves are on `odds`;
-  the T-20 -> T-2 move is t2 / t20 - 1.
+  row captured on race day at or after `morning_from` Japan time. References (#819, the owner's
+  decision 3a): `t20_odds`, `t11_odds`, `t6_odds` and `tfinal_odds` at post - 20, 11, 6 and
+  `final_min` min, `final_min` being decision.yaml's `primary_min` (read on each build, carried
+  on each race). Each is the latest row, among those captured by now, whose page clock
+  (`source_update_utc`, else `snapshot_utc`) is at or before post - k; null before then or
+  without a post time. Moves are on `odds`; the T-20 -> final move is tfinal / t20 - 1.
 - A runner whose current WIN or PLACE row is `SCR` is scratched on every combination of its race
   that contains its number, listed or not since.
 - The feed is JSON-ready and carries prices only: no probability, value or bet field.
@@ -29,7 +31,13 @@ from pathlib import Path
 from typing import Any
 
 from horsetrack.countries.japan import odds_log
-from horsetrack.countries.japan.board.snapshot import SCRATCHED, jra_day_dir, post_times_for
+from horsetrack.countries.japan.board.snapshot import (
+    SCRATCHED,
+    _page_clock,
+    jra_day_dir,
+    load_decision_grid,
+    post_times_for,
+)
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 _JST = timezone(timedelta(hours=9))  # Japan keeps no daylight saving time
@@ -41,16 +49,29 @@ BOARD_POOLS = frozenset({"WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE"})
 TIER2_POOLS = frozenset({"BRACKET_QUINELLA", "FORECAST", "TRIO", "TIERCE"})
 _BRACKET_POOLS = frozenset({"BRACKET_QUINELLA"})  # combinations of brackets: no scratch carry
 T20 = timedelta(minutes=20)
-T10 = timedelta(minutes=10)
-T5 = timedelta(minutes=5)
-T2 = timedelta(minutes=2)
-CHECKPOINTS = (T20, T10, T5, T2)  # the references a line carries, each filled at its cutoff
+T11 = timedelta(minutes=11)
+T6 = timedelta(minutes=6)
+# the references a line carries before the final one, each filled at its cutoff (#819)
+REFERENCES = (("t20_odds", T20), ("t11_odds", T11), ("t6_odds", T6))
+FINAL_REFERENCE = "tfinal_odds"  # at post - final_min
 
 _instant = odds_log._instant
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def final_min() -> int:
+    """The final reference's minutes before the post: decision.yaml's `primary_min`, read now."""
+    return load_decision_grid().primary
+
+
+def references(minutes: int | None = None) -> tuple[tuple[str, timedelta], ...]:
+    """(field, offset) of each reference a line carries, the final one at `minutes` before the
+    post (decision.yaml's `primary_min`, read now, when None)."""
+    minutes = final_min() if minutes is None else minutes
+    return (*REFERENCES, (FINAL_REFERENCE, timedelta(minutes=minutes)))
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -102,10 +123,11 @@ def _venues_logged(race_date: date, day_dir: Path | None = None) -> list[str]:
 def _reference(
     history: list[tuple[datetime, dict[str, Any]]], at: datetime | None
 ) -> dict[str, Any] | None:
-    """The latest row captured at or before `at` when it is priced; None without `at`."""
+    """The latest row (capture order) whose page clock is at or before `at`, when it is priced;
+    None without `at`."""
     if at is None:
         return None
-    before = [row for t, row in history if t <= at]
+    before = [row for _, row in history if (clock := _page_clock(row)) is not None and clock <= at]
     return before[-1] if before and _priced(before[-1]) else None
 
 
@@ -120,19 +142,22 @@ def _row_feed(
     history: list[tuple[datetime, dict[str, Any]]],
     morning_start: datetime,
     morning_end: datetime,
-    cutoffs: dict[timedelta, datetime | None],
+    cutoffs: dict[str, datetime | None],
     scratched: bool = False,
 ) -> dict[str, Any]:
     """One combination's line from its rows in capture order (at the same instant, log order),
-    with its references at `cutoffs` (offset -> post - offset, or None while ahead); `scratched`
+    with its references at `cutoffs` (field -> post - offset, or None while ahead); `scratched`
     when one of its runners is out of the race."""
     _, current = history[-1]
     morning = next(
         (row for at, row in history if morning_start <= at < morning_end and _priced(row)), None
     )
-    refs = [_reference(history, cutoffs.get(offset)) for offset in CHECKPOINTS]
+    refs = {}
+    for field, at in cutoffs.items():
+        ref = _reference(history, at)
+        refs[field] = None if ref is None else ref.get("odds")
     morning_odds = None if morning is None else morning.get("odds")
-    t20_odds, t10_odds, t5_odds, t2_odds = (None if r is None else r.get("odds") for r in refs)
+    t20_odds, tfinal_odds = refs["t20_odds"], refs[FINAL_REFERENCE]
     priced = _priced(current) and not scratched
     return {
         "combination": current.get("combination"),
@@ -143,10 +168,10 @@ def _row_feed(
         "move_morning_pct": _move(current.get("odds"), morning_odds) if priced else None,
         "t20_odds": t20_odds,
         "move_t20_pct": _move(current.get("odds"), t20_odds) if priced else None,
-        "t10_odds": t10_odds,
-        "t5_odds": t5_odds,
-        "t2_odds": t2_odds,
-        "move_t20_t2_pct": _move(t2_odds, t20_odds) if priced else None,
+        "t11_odds": refs["t11_odds"],
+        "t6_odds": refs["t6_odds"],
+        "tfinal_odds": tfinal_odds,
+        "move_t20_tfinal_pct": _move(tfinal_odds, t20_odds) if priced else None,
     }
 
 
@@ -221,8 +246,12 @@ def _race_feed(
     morning_start: datetime,
     morning_end: datetime,
     tier2: _Tier2,
+    final_minutes: int,
 ) -> dict[str, Any]:
-    cutoffs = {offset: checkpoint_at(post_utc, now_utc, offset) for offset in CHECKPOINTS}
+    cutoffs = {
+        field: checkpoint_at(post_utc, now_utc, offset)
+        for field, offset in references(final_minutes)
+    }
     ordered = sorted(rows, key=lambda pair: pair[0])  # stable: log order within an instant
     histories: dict[str, dict[Any, list[tuple[datetime, dict[str, Any]]]]] = {}
     for at, row in ordered:
@@ -260,6 +289,7 @@ def _race_feed(
         "race_id": race_id,
         "post_utc": _iso(post_utc),
         "last_capture_utc": _iso(ordered[-1][0]),
+        "final_min": final_minutes,
         "pools": dict(sorted(pools.items())),
     }
 
@@ -271,6 +301,7 @@ def _venue_races(
     morning_start: datetime,
     morning_end: datetime,
     tier2: _Tier2,
+    final_minutes: int,
 ) -> list[dict[str, Any]]:
     by_race: dict[tuple[int, str], list[tuple[datetime, dict[str, Any]]]] = {}
     for row in rows:
@@ -288,6 +319,7 @@ def _venue_races(
             morning_start,
             morning_end,
             tier2,
+            final_minutes,
         )
         for no, race_id in sorted(by_race)
     ]
@@ -302,9 +334,11 @@ def build_board(
     day_dir: Path | None = None,
 ) -> dict[str, Any]:
     """The board of `race_date` as of `now()`: every venue logged that day (or only `venues`),
-    races in number order, each pool's lines with their morning, T-20 and T-20 -> T-2 moves. The
-    logs are read from `day_dir` when given (a pulled VM folder), else the Mac's own day folder."""
+    races in number order, each pool's lines with their morning, T-20 and T-20 -> final moves.
+    The logs are read from `day_dir` when given (a pulled VM folder), else the Mac's own day
+    folder."""
     now_utc = now().astimezone(timezone.utc)
+    final_minutes = final_min()
     morning_start = datetime.combine(race_date, time.fromisoformat(morning_from), _JST)
     morning_end = datetime.combine(race_date + timedelta(days=1), time(0, 0), _JST)
     logged = _venues_logged(race_date, day_dir)
@@ -329,6 +363,7 @@ def build_board(
             morning_start,
             morning_end,
             tier2,
+            final_minutes,
         )
         out.append({"venue": venue, "races": races})
     return {"race_date": race_date.isoformat(), "generated_utc": _iso(now_utc), "venues": out}
