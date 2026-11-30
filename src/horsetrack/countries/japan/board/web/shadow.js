@@ -489,6 +489,27 @@
     return out;
   }
 
+  /* #817: the payload's `by_pool` ([{pool, entries}], each pool cut and ranked by the server) as
+   * [{pool, groups}] in the payload's order, a pool without an entry left out; null when the
+   * payload has no `by_pool` (an older server), which draws the flat list as before. */
+  function poolGroups(best) {
+    var pools = own(best, "by_pool");
+    if (!Array.isArray(pools)) return null;
+    var out = [];
+    pools.forEach(function (p) {
+      var entries = own(p, "entries");
+      var groups = (Array.isArray(entries) ? entries : []).filter(function (e) {
+        return e && typeof e === "object";
+      }).map(function (e) {
+        var tickets = own(e, "tickets"), also = own(e, "also");
+        return { row: e, tickets: Array.isArray(tickets) ? tickets : [],
+          also: Array.isArray(also) ? also : [] };
+      });
+      if (groups.length) out.push({ pool: String(own(p, "pool")), groups: groups });
+    });
+    return out;
+  }
+
   function groupHtml(g, rank, feed, raceId, race) {
     var r = g.row, t = num(own(r, "shrunk_per_100")) !== null && num(own(r, "shrunk_per_100")) >= 100 ? "strong" : "muted";
     var pools = {};
@@ -547,7 +568,25 @@
       '<p class="legend" data-best-rule>' + esc(BEST_RULE) + "</p>";
     var bets = bestBetsOf(best);
     var note = own(best, "note");
-    if (!bets.length) {
+    var pooled = poolGroups(best);
+    if (pooled !== null) {  // #817: one section per bet type, each entry a bet placed together
+      if (!pooled.length) {
+        out += '<p class="muted small">No best bet on this board' +
+          (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
+      } else {
+        var total = pooled.reduce(function (n, p) { return n + p.groups.length; }, 0);
+        out += '<p class="muted small" data-best-shown>' + total + " bets in " + pooled.length +
+          " bet type" + (pooled.length === 1 ? "" : "s") + " (top " + BEST_SHOWN + " of each); " +
+          "each bet is every ticket its rule buys on this board, placed together.</p>";
+        pooled.forEach(function (p) {
+          var name = has.call(POOL_NAMES, p.pool) ? POOL_NAMES[p.pool] : p.pool;
+          out += '<section class="best-pool" data-best-pool="' + esc(p.pool) + '"><h3>' +
+            esc(name) + "</h3>" + '<ol class="best-list">' + p.groups.map(function (g, i) {
+              return groupHtml(g, i + 1, feed, raceId, race);
+            }).join("") + "</ol></section>";
+        });
+      }
+    } else if (!bets.length) {
       out += '<p class="muted small">No best bet on this board' +
         (typeof note === "string" && note ? ": " + esc(note) : "") + ".</p>";
     } else {

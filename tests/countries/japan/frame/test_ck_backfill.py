@@ -1143,3 +1143,781 @@ def test_an_unanchored_window_runner_builds_without_runs(
         row = rows[(race_id, K2)]
         assert row["has_ck_horse"] == 0 and row[SOURCE] is None, year
         assert {row[c] for c in COUNT_COLUMNS} == {None}, year
+
+
+# =============================================================================================
+# Ticket #919: the CK jockey and trainer totals of 2003-10-04 to 2007-10-05, by subtraction
+# =============================================================================================
+# Contract pinned here (the coder follows it):
+#
+# - `ck_backfill.people_totals(window_races, runs, ck, *, subject)`, `subject` 'jockey' or
+#   'trainer'. `window_races` has `race_id, horse_id, race_date, jockey_code, trainer_code` (the
+#   window's runners); `runs` the runs as above plus `jockey_code` and `trainer_code`; `ck` the
+#   career_counts long rows (other subjects' rows ignored). One row per window runner, in order:
+#   `race_id`, `horse_id`, the int counts `ck_<subject>_<period>_<slug>_<placing>` for both
+#   periods (this_year, career) and every slug of `career.conditions(subject)`, and
+#   `ck_<subject>_source`. The runner's subject is its `<subject>_code`; the subject's results
+#   are the runs carrying that code (a trainer's two runners in one race are two results).
+#   - With an anchor, the subject's first CK row (subject and subject_id) on or after
+#     2007-10-06, at date A: career at d is CK(A)'s career minus the subject's results with
+#     race_date in [d, A); this_year at d is career(d) minus career(1 January of d's year), i.e.
+#     its results with race_date in [1 January, d). CK(A)'s own this_year is not the source.
+#     Source 'subtracted'.
+#   - Without one (no CK row of that subject on or after 2007-10-06, or no code), every count is
+#     null and the source null (the ticket's default; the owner's master-total anchor is a
+#     follow-up).
+# - The conditions follow #918's semantics on the people's slugs: JRA runs only; a flat run counts
+#   in <surface>, <surface>_<distance band> and <venue>_<surface>; a jump run in jump and
+#   <venue>_jump. A scratched run counts nowhere; finish 1-5 is first..fifth, else unplaced.
+# - `ck_backfill.people_overlap_check(runs, ck, *, subject)`: one row per mismatching cell, with
+#   `check` ('subtracted'), `subject`, `subject_id`, `race_id`, `race_date` (the compared
+#   snapshot's), `period`, `condition` (the slug), `placing`, `ck` (that snapshot's value) and
+#   `derived` (the value the subject's next snapshot gives back at this one, after the results in
+#   between), for both periods. CK rows before 2007-10-06 are never compared.
+# - `ck_backfill.write_overlap_report(mismatches, *, people={subject: frame})` writes the jockey
+#   and trainer checks into the same private report.
+# - The `ck_jockey` and `ck_trainer` blocks take `people_totals` for runners from 2003-10-04 to
+#   2007-10-05: has_ 1 and source 'subtracted' with an anchor, else has_ 0 and every column null.
+
+PEOPLE = ("jockey", "trainer")
+PERIOD_NAMES = ("this_year", "career")
+PEOPLE_CONDITIONS = {s: career.conditions(s) for s in PEOPLE}
+PEOPLE_SLUGS = {s: tuple(m.values()) for s, m in PEOPLE_CONDITIONS.items()}
+PEOPLE_RUN_SCHEMA = pa.schema(
+    [*RUN_SCHEMA, runs_block.SCHEMA.field("jockey_code"), runs_block.SCHEMA.field("trainer_code")]
+)
+
+
+@dataclass(frozen=True)
+class Ride:
+    run: Run
+    jockey: str | None
+    trainer: str | None
+
+    def code(self, subject: str) -> str | None:
+        return self.jockey if subject == "jockey" else self.trainer
+
+
+def pcol(subject: str, period: str, slug: str, place: str) -> str:
+    return f"ck_{subject}_{period}_{slug}_{place}"
+
+
+def people_count_columns(subject: str) -> tuple[str, ...]:
+    return tuple(
+        pcol(subject, period, s, p)
+        for period in PERIOD_NAMES
+        for s in PEOPLE_SLUGS[subject]
+        for p in PLACES
+    )
+
+
+def people_slugs_of(run: Run) -> set[str]:
+    """The jockey/trainer conditions `run` counts in, by the semantics in the contract above."""
+    if run.jurisdiction != "jra":
+        return set()
+    surface, venue = run.true_surface, VENUE_NAME[run.venue]
+    if surface == "jump":
+        return {"jump", f"{venue}_jump"}
+    return {surface, f"{surface}_{band(run.distance)}", f"{venue}_{surface}"}
+
+
+def people_truth(rides: Iterable[Ride], subject: str, code: str, lo: date, hi: date) -> Counter:
+    """(slug, placing) -> the subject's results with lo <= race_date < hi."""
+    out: Counter = Counter()
+    for ride in rides:
+        run = ride.run
+        if ride.code(subject) == code and lo <= run.day < hi and counts(run):
+            for slug in people_slugs_of(run):
+                out[(slug, place_of(run.finish))] += 1
+    return out
+
+
+def pcells(subject: str, career_part: Mapping, this_year_part: Mapping) -> dict[str, int]:
+    out = {}
+    for period, part in (("career", career_part), ("this_year", this_year_part)):
+        for s in PEOPLE_SLUGS[subject]:
+            for p in PLACES:
+                out[pcol(subject, period, s, p)] = part.get((s, p), 0)
+    return out
+
+
+def want_totals(rides: Sequence[Ride], subject: str, code: str, d: date, hidden: Mapping) -> dict:
+    """The subject's expected window totals at d: career is its hidden history plus every result
+    before d (what CK(A) minus the results in [d, A) leaves); this_year its results since 1 Jan."""
+    career_part = Counter(hidden) + people_truth(rides, subject, code, date(1900, 1, 1), d)
+    return pcells(subject, career_part, people_truth(rides, subject, code, date(d.year, 1, 1), d))
+
+
+def people_snapshot(
+    subject: str, code: str, race_id: str, horse: str, career_part: Mapping, this_year_part: Mapping
+) -> list[dict]:
+    """A subject's CK rows on one runner: both periods, every condition of its mapping."""
+    day = fs.day_of(race_id)
+    out = []
+    for period, part in (("career", career_part), ("this_year", this_year_part)):
+        for condition, slug in PEOPLE_CONDITIONS[subject].items():
+            out.append(
+                {
+                    "race_id": race_id,
+                    "race_date": day,
+                    "horse_id": horse,
+                    "subject": subject,
+                    "subject_id": code,
+                    "period": period,
+                    "condition": condition,
+                    **{p: part.get((slug, p), 0) for p in PLACES},
+                }
+            )
+    return out
+
+
+def people_garbage(subject: str, code: str, ride: Ride) -> list[dict]:
+    """CK rows of a race before 2007-10-06: never an anchor, never compared."""
+    nines = {(s, p): 99 for s in PEOPLE_SLUGS[subject] for p in PLACES}
+    return people_snapshot(subject, code, ride.run.race_id, ride.run.horse_id, nines, nines)
+
+
+def rides_frame(rides: Sequence[Ride]) -> pd.DataFrame:
+    """The runs as `load_runs` gives them, with the jockey and trainer codes."""
+    rows = []
+    for ride in sorted(rides, key=lambda r: (r.run.horse_id, r.run.day, r.run.race_id)):
+        rows.append({**run_row(ride.run), "jockey_code": ride.jockey, "trainer_code": ride.trainer})
+    table = pa.Table.from_pylist(rows, schema=PEOPLE_RUN_SCHEMA)
+    return table.to_pandas(types_mapper=_NULLABLE)
+
+
+def people_window(rides: Iterable[Ride]) -> pd.DataFrame:
+    rows = [
+        {
+            "race_id": r.run.race_id,
+            "horse_id": r.run.horse_id,
+            "race_date": r.run.day,
+            "jockey_code": r.jockey,
+            "trainer_code": r.trainer,
+        }
+        for r in rides
+    ]
+    return pd.DataFrame(
+        rows, columns=["race_id", "horse_id", "race_date", "jockey_code", "trainer_code"]
+    )
+
+
+def people_totals(window: Sequence[Ride], rides: Sequence[Ride], ck_rows, subject: str) -> dict:
+    out = ck_backfill.people_totals(
+        people_window(window), rides_frame(rides), ck_frame(ck_rows), subject=subject
+    )
+    assert list(zip(out["race_id"], out["horse_id"], strict=True)) == [
+        (r.run.race_id, r.run.horse_id) for r in window
+    ], "one row per window runner, in order"
+    return totals_by_key(out)
+
+
+def in_window(rides: Iterable[Ride]) -> list[Ride]:
+    return [r for r in rides if r.run.jurisdiction == "jra" and FRAME_START <= r.run.day < CK_START]
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD: jockey and trainer totals fill the window where an anchor exists
+# ---------------------------------------------------------------------------------------------
+
+J1, T0 = "01011", "00611"
+X = [f"20031010{k:02d}" for k in range(12)]  # a horse per ride
+J1_RIDES = (
+    Ride(Run(X[0], date(2005, 11, 20), "TOK", "11", "good", 1600, finish=1, race_no=11), J1, T0),
+    Ride(Run(X[1], date(2006, 3, 5), "FKS", "24", "good", 1700, finish=2, race_no=9), J1, T0),
+    Ride(Run(X[2], date(2006, 12, 24), "NAK", "17", "good", 2000, finish=3, race_no=10), J1, T0),
+    Ride(Run(X[3], date(2007, 1, 6), "KYO", "24", "good", 1800, finish=1, race_no=3), J1, T0),
+    Ride(Run(X[4], date(2007, 1, 6), "KYO", "18", "good", 2200, finish=2, race_no=11), J1, T0),
+    Ride(Run(X[5], date(2007, 6, 2), "HSN", "54", "good", 3000, finish=5, race_no=8), J1, T0),
+    Ride(Run(X[6], date(2007, 9, 30), "NAK", "24", "good", 1200, finish=10, race_no=2), J1, T0),
+    Ride(Run(X[7], date(2007, 10, 7), "TOK", "11", "good", 1600, finish=1, race_no=5), J1, T0),
+    Ride(Run(X[8], date(2007, 10, 13), "TOK", "25", "good", 1600, finish=4, race_no=6), J1, T0),
+)
+# r0 turf/turf_1401_1600/tokyo_turf 1st; r1 dirt/dirt_1601_1800/fukushima_dirt 2nd; r2 turf/
+# turf_1801_2000/nakayama_turf 3rd; r3 dirt/dirt_1601_1800/kyoto_dirt 1st and r4 turf/
+# turf_2001_2200/kyoto_turf 2nd on one day; r5 jump/hanshin_jump 5th; r6 dirt/dirt_le1200/
+# nakayama_dirt unplaced; r7 is A (2007-10-07), r8 a later snapshot.
+J1_ANCHOR = Counter({  # CK career at A (2007-10-07), by hand; every other cell 0
+    ("turf", "first"): 41, ("turf", "second"): 30, ("turf", "third"): 12,
+    ("dirt", "first"): 25, ("dirt", "second"): 15, ("dirt", "unplaced"): 60,
+    ("jump", "fifth"): 4,
+    ("turf_1401_1600", "first"): 8, ("turf_1801_2000", "third"): 4,
+    ("turf_2001_2200", "second"): 5, ("dirt_1601_1800", "first"): 6,
+    ("dirt_1601_1800", "second"): 2, ("dirt_le1200", "unplaced"): 11,
+    ("tokyo_turf", "first"): 9, ("nakayama_turf", "third"): 2, ("kyoto_turf", "second"): 3,
+    ("fukushima_dirt", "second"): 1, ("kyoto_dirt", "first"): 3,
+    ("nakayama_dirt", "unplaced"): 7, ("hanshin_jump", "fifth"): 1,
+})  # fmt: skip
+
+
+def j1_ck_rows() -> list[dict]:
+    a, later = J1_RIDES[7], J1_RIDES[8]
+    fifties = {(s, p): 50 for s in PEOPLE_SLUGS["jockey"] for p in PLACES}
+    drifted = Counter(J1_ANCHOR)
+    drifted[("turf", "first")] += 1 + 5  # A's own win and five the runs table lacks
+    drifted[("tokyo_turf", "first")] += 1
+    return [
+        *people_garbage("jockey", J1, J1_RIDES[5]),  # 2007-06-02: before CK is point in time
+        # CK's this_year at A is no source of the window's this_year: 50s everywhere
+        *people_snapshot("jockey", J1, a.run.race_id, a.run.horse_id, J1_ANCHOR, fifties),
+        *people_snapshot("jockey", J1, later.run.race_id, later.run.horse_id, drifted, fifties),
+        # the trainer's rows on A are no jockey's
+        *people_snapshot("trainer", T0, a.run.race_id, a.run.horse_id, fifties, fifties),
+        *snapshot(a.run.horse_id, a.run.race_id, {(s, p): 70 for s in SLUGS for p in PLACES}),
+    ]
+
+
+def test_jockey_career_is_subtracted_from_the_anchor() -> None:
+    window = J1_RIDES[:7]
+    got = people_totals(window, J1_RIDES, j1_ck_rows(), "jockey")
+
+    r0, r1, r2, r3, r4, r5, r6 = (got[(r.run.race_id, r.run.horse_id)] for r in window)
+
+    def c(row: dict, slug: str, place: str) -> int:
+        return row[pcol("jockey", "career", slug, place)]
+
+    # 2005-11-20: every ride in [2005-11-20, A) comes off
+    assert c(r0, "turf", "first") == 40 and c(r0, "turf", "second") == 29
+    assert c(r0, "turf", "third") == 11 and c(r0, "dirt", "first") == 24
+    assert c(r0, "dirt", "second") == 14 and c(r0, "dirt", "unplaced") == 59
+    assert c(r0, "jump", "fifth") == 3 and c(r0, "tokyo_turf", "first") == 8
+    assert c(r0, "turf_1401_1600", "first") == 7 and c(r0, "dirt_1601_1800", "second") == 1
+    # 2006-03-05: the 2005 win stays in
+    assert c(r1, "turf", "first") == 41 and c(r1, "dirt", "second") == 14
+    assert c(r1, "fukushima_dirt", "second") == 0
+    # 2006-12-24: the Fukushima second is now behind it
+    assert c(r2, "dirt", "second") == 15 and c(r2, "turf", "third") == 11
+    assert c(r2, "nakayama_turf", "third") == 1
+    # 2007-01-06, two rides on the day: neither's result is in either's total
+    for row in (r3, r4):
+        assert c(row, "turf", "third") == 12 and c(row, "turf", "second") == 29
+        assert c(row, "dirt", "first") == 24 and c(row, "kyoto_turf", "second") == 2
+        assert c(row, "kyoto_dirt", "first") == 2
+    assert {k: v for k, v in r3.items() if k.startswith("ck_")} == {
+        k: v for k, v in r4.items() if k.startswith("ck_")
+    }
+    # 2007-06-02 and 2007-09-30, the window's last Sunday
+    assert c(r5, "turf", "second") == 30 and c(r5, "jump", "fifth") == 3
+    assert c(r5, "hanshin_jump", "fifth") == 0
+    assert c(r6, "dirt", "unplaced") == 59 and c(r6, "nakayama_dirt", "unplaced") == 6
+    assert c(r6, "dirt_le1200", "unplaced") == 10 and c(r6, "jump", "fifth") == 4
+    # not the later snapshot (turf first 47 there), not the 2007-06-02 rows (99s)
+    assert {c(row, "turf", "first") for row in (r1, r2, r3, r4, r5, r6)} == {41}
+
+    a_day = J1_RIDES[7].run.day
+    for ride in window:
+        row = got[(ride.run.race_id, ride.run.horse_id)]
+        assert row["ck_jockey_source"] == "subtracted", ride.run.race_id
+        d = ride.run.day
+        career_part = J1_ANCHOR - people_truth(J1_RIDES, "jockey", J1, d, a_day)
+        want = pcells("jockey", career_part, people_truth(J1_RIDES, "jockey", J1,
+                                                          date(d.year, 1, 1), d))  # fmt: skip
+        assert set(people_count_columns("jockey")) <= set(row), "both periods, every slug"
+        assert not diff(row, want), (ride.run.race_id, diff(row, want))
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD: this_year resets at the year start
+# ---------------------------------------------------------------------------------------------
+
+T2, J5, J6 = "00622", "01055", "01066"
+Y = [f"20041020{k:02d}" for k in range(10)]
+RESET_RIDES = (
+    Ride(Run(Y[0], date(2004, 3, 7), "NAK", "24", "good", 1800, finish=1, race_no=4), J5, T2),
+    Ride(Run(Y[1], date(2004, 12, 26), "NAK", "17", "good", 2500, finish=2, race_no=11), J6, T2),
+    Ride(Run(Y[2], date(2004, 12, 31), "TOK", "25", "good", 1600, finish=3, race_no=6), J6, T2),
+    # 1 January: two runners of one race, both the trainer's
+    Ride(Run(Y[3], date(2005, 1, 1), "KYO", "18", "good", 1400, finish=1, race_no=11), J5, T2),
+    Ride(Run(Y[4], date(2005, 1, 1), "KYO", "18", "good", 1400, finish=4, race_no=11), J6, T2),
+    Ride(Run(Y[5], date(2005, 1, 5), "KYO", "24", "good", 1200, finish=6, race_no=2), J6, T2),
+    Ride(Run(Y[6], date(2006, 1, 8), "NAK", "17", "good", 2000, finish=1, race_no=9), J6, T2),
+    Ride(Run(Y[7], date(2007, 10, 8), "TOK", "11", "good", 1600, finish=2, race_no=7), J6, T2),
+)
+RESET_HIDDEN = {
+    "trainer": Counter({("turf", "first"): 30, ("dirt", "first"): 22}),
+    "jockey": Counter({("turf", "second"): 17, ("dirt", "third"): 9}),
+}
+
+
+def reset_ck_rows() -> list[dict]:
+    a = RESET_RIDES[7]
+    rows = []
+    for subject, code in (("trainer", T2), ("jockey", J6), ("jockey", J5)):
+        if code == J5:
+            continue  # J5 has no CK row on or after 2007-10-06
+        before = people_truth(RESET_RIDES, subject, code, date(1900, 1, 1), a.run.day)
+        this = people_truth(RESET_RIDES, subject, code, date(2007, 1, 1), a.run.day)
+        rows += people_snapshot(subject, code, a.run.race_id, a.run.horse_id,
+                                RESET_HIDDEN[subject] + before, this)  # fmt: skip
+    return rows
+
+
+def test_this_year_counts_results_since_1_january() -> None:
+    window = in_window(RESET_RIDES)
+    assert len(window) == 7
+    trainer = people_totals(window, RESET_RIDES, reset_ck_rows(), "trainer")
+    by_day = {r.run.day: trainer[(r.run.race_id, r.run.horse_id)] for r in window}
+
+    def ty(row: dict, slug: str, place: str, subject: str = "trainer") -> int:
+        return row[pcol(subject, "this_year", slug, place)]
+
+    def cr(row: dict, slug: str, place: str, subject: str = "trainer") -> int:
+        return row[pcol(subject, "career", slug, place)]
+
+    # 2004-12-26: the March win; 2004-12-31: the March win and the 26 December second
+    assert ty(by_day[date(2004, 12, 26)], "dirt", "first") == 1
+    assert ty(by_day[date(2004, 12, 26)], "turf", "second") == 0
+    assert ty(by_day[date(2004, 12, 31)], "dirt", "first") == 1
+    assert ty(by_day[date(2004, 12, 31)], "turf", "second") == 1
+    # 1 January: the reset, and the day's own results wait for the next race day
+    jan1 = [trainer[(r.run.race_id, r.run.horse_id)] for r in window if r.run.day.month == 1
+            and r.run.day.day == 1]  # fmt: skip
+    assert len(jan1) == 2
+    for row in jan1:
+        assert {row[c] for c in people_count_columns("trainer") if "_this_year_" in c} == {0}
+        assert cr(row, "dirt", "first") == 23 and cr(row, "turf", "second") == 1  # no reset
+        assert cr(row, "dirt", "third") == 1
+    # 5 January: both 1 January runners count, from 1 January itself
+    jan5 = by_day[date(2005, 1, 5)]
+    assert ty(jan5, "turf", "first") == 1 and ty(jan5, "turf", "fourth") == 1
+    assert ty(jan5, "kyoto_turf", "first") == 1 and ty(jan5, "turf_1201_1400", "fourth") == 1
+    assert ty(jan5, "dirt", "first") == 0 and ty(jan5, "dirt", "third") == 0  # 2004's are gone
+    assert cr(jan5, "turf", "first") == 31 and cr(jan5, "dirt", "first") == 23
+    # 2006-01-08: nothing yet in 2006, while the career holds everything before it
+    jan8 = by_day[date(2006, 1, 8)]
+    assert {jan8[c] for c in people_count_columns("trainer") if "_this_year_" in c} == {0}
+    assert cr(jan8, "turf", "first") == 31 and cr(jan8, "dirt", "unplaced") == 1
+
+    jockey = people_totals(window, RESET_RIDES, reset_ck_rows(), "jockey")
+    j5 = jockey[(RESET_RIDES[5].run.race_id, RESET_RIDES[5].run.horse_id)]  # J6 on 2005-01-05
+    assert ty(j5, "turf", "fourth", "jockey") == 1 and ty(j5, "turf", "first", "jockey") == 0
+    assert ty(j5, "dirt", "third", "jockey") == 0 and cr(j5, "dirt", "third", "jockey") == 10
+
+    for subject, got in (("trainer", trainer), ("jockey", jockey)):
+        for ride in window:
+            code = ride.code(subject)
+            row = got[(ride.run.race_id, ride.run.horse_id)]
+            if code == J5:
+                assert row["ck_jockey_source"] is None, ride.run.race_id
+                continue
+            assert row[f"ck_{subject}_source"] == "subtracted", (subject, ride.run.race_id)
+            want = want_totals(RESET_RIDES, subject, code, ride.run.day, RESET_HIDDEN[subject])
+            assert not diff(row, want), (subject, ride.run.race_id, diff(row, want))
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD: a subject without an anchor has null totals
+# ---------------------------------------------------------------------------------------------
+
+J7, J8 = "01077", "01088"
+
+
+def test_a_subject_without_an_anchor_has_null_totals() -> None:
+    z = [f"20051030{k:02d}" for k in range(6)]
+    rides = (
+        Ride(Run(z[0], date(2005, 4, 3), "HSN", "17", "good", 1400, finish=1, race_no=11), J7, J7),
+        Ride(Run(z[1], date(2006, 4, 9), "HSN", "24", "good", 1800, finish=2, race_no=4), J7, J7),
+        Ride(Run(z[2], date(2006, 4, 9), "HSN", "18", "good", 2000, finish=3, race_no=9), None,
+             None),
+        Ride(Run(z[3], date(2006, 5, 6), "TOK", "11", "good", 1600, finish=1, race_no=3), J1, J8),
+        # after the window: the codes J7 and J8 here as trainers only; J1 as jockey
+        Ride(Run(z[4], date(2007, 10, 20), "KYO", "18", "good", 2200, finish=1, race_no=11), J1,
+             J7),
+        Ride(Run(z[5], date(2007, 11, 3), "KYO", "24", "good", 1800, finish=2, race_no=5), J1, J8),
+    )  # fmt: skip
+    a = rides[4].run
+    ones = {(s, p): 1 for s in PEOPLE_SLUGS["jockey"] for p in PLACES}
+    ck_rows = [
+        *people_garbage("jockey", J7, rides[1]),  # J7's jockey rows: before 2007-10-06 only
+        *people_snapshot("trainer", J7, a.race_id, a.horse_id, ones, ones),  # a trainer's code
+        *people_snapshot("trainer", J8, rides[5].run.race_id, rides[5].run.horse_id, ones, ones),
+        *people_snapshot(
+            "jockey", J1, a.race_id, a.horse_id, Counter({("turf", "first"): 12}), Counter()
+        ),  # fmt: skip
+    ]
+    window = in_window(rides)
+
+    jockey = people_totals(window, rides, ck_rows, "jockey")
+
+    for ride in window[:3]:  # J7 twice (no jockey row from 2007-10-06), and no code at all
+        row = jockey[(ride.run.race_id, ride.run.horse_id)]
+        assert row["ck_jockey_source"] is None, ride.run.race_id
+        assert {row[c] for c in people_count_columns("jockey")} == {None}, ride.run.race_id
+    j1 = jockey[(rides[3].run.race_id, rides[3].run.horse_id)]  # an anchored jockey alongside
+    assert j1["ck_jockey_source"] == "subtracted"
+    assert j1[pcol("jockey", "career", "turf", "first")] == 11
+    assert j1[pcol("jockey", "this_year", "turf", "first")] == 0
+
+    trainer = people_totals(window, rides, ck_rows, "trainer")
+    # the trainers J7 and J8 are anchored by their trainer rows; the codeless runner is not
+    for ride, anchored in zip(window, (True, True, False, True), strict=True):
+        row = trainer[(ride.run.race_id, ride.run.horse_id)]
+        if not anchored:
+            assert row["ck_trainer_source"] is None
+            assert {row[c] for c in people_count_columns("trainer")} == {None}
+            continue
+        assert row["ck_trainer_source"] == "subtracted", ride.run.race_id
+        anchor_day = a.day if ride.trainer == J7 else rides[5].run.day
+        career_part = Counter(ones) - people_truth(rides, "trainer", ride.trainer,
+                                                   ride.run.day, anchor_day)  # fmt: skip
+        assert row[pcol("trainer", "career", "turf", "first")] == career_part[("turf", "first")]
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD (broad): both subjects over generated rides, against the hand oracle
+# ---------------------------------------------------------------------------------------------
+
+
+def generated_people(seed: int = 919) -> tuple[list[Ride], list[dict], dict, set]:
+    """Rides of four jockeys and four trainers from 2003-06 to 2008-06, two runners a race; the
+    last jockey and trainer ride only before 2007-10-06. Every JRA runner from 2007-10-06 carries
+    its jockey's and trainer's CK rows: career = hidden history + results before the day (+ k on
+    the subject's k-th snapshot day after its first, history the runs table lacks), this_year =
+    results since 1 January. Returns rides, CK rows, hidden histories and the anchored codes."""
+    rng = random.Random(seed)
+    jockeys, trainers = ["01101", "01102", "01103", "01104"], ["00801", "00802", "00803", "00804"]
+    start, end = date(2003, 6, 1), date(2008, 6, 30)
+    rides: list[Ride] = []
+    for i, offset in enumerate(sorted(rng.sample(range((end - start).days + 1), 80))):
+        day = start + timedelta(days=offset)
+        late = day >= CK_START
+        kind = rng.random()
+        venue = rng.choice(list(VENUE_NAME))
+        track = rng.choice(JUMP_TRACKS) if kind < 0.2 else rng.choice(FLAT_TRACKS)
+        distance = rng.randint(2750, 4250) if track in JUMP_TRACKS else rng.choice(DISTANCES)
+        pair = rng.sample(jockeys[:3] if late else jockeys, 2)
+        finishes = rng.sample(range(1, 15), 2)
+        for k in range(2):
+            trainer = rng.choice(trainers[:3] if late else trainers)
+            horse = f"20021{i:03d}{k:02d}"
+            if kind > 0.92:
+                run = Run(horse, day, "30", None, "good", distance if track in FLAT_TRACKS else
+                          1600, finish=finishes[k], race_no=1 + i % 12, jurisdiction="nar",
+                          surface="dirt")  # fmt: skip
+            else:
+                scratched = rng.random() < 0.08
+                run = Run(horse, day, venue, track, rng.choice(list(GOING)), distance,
+                          finish=None if scratched else finishes[k], race_no=1 + i % 12,
+                          scratched=scratched)  # fmt: skip
+            rides.append(Ride(run, pair[k], trainer))
+    hidden = {}
+    for subject, codes in (("jockey", jockeys), ("trainer", trainers)):
+        for code in codes:
+            h = Counter()
+            for _ in range(rng.randint(2, 6)):
+                h[(rng.choice(PEOPLE_SLUGS[subject]), rng.choice(PLACES))] += rng.randint(1, 9)
+            hidden[(subject, code)] = h
+    ck_rows: list[dict] = []
+    anchored: set = set()
+    for subject in PEOPLE:
+        for code in {r.code(subject) for r in rides}:
+            post = [r for r in rides if r.code(subject) == code and r.run.day >= CK_START
+                    and r.run.jurisdiction == "jra"]  # fmt: skip
+            days = sorted({r.run.day for r in post})
+            for r in post:
+                d = r.run.day
+                drift = Counter({(PEOPLE_SLUGS[subject][0], "first"): days.index(d)})
+                career_part = hidden[(subject, code)] + drift + people_truth(
+                    rides, subject, code, date(1900, 1, 1), d)  # fmt: skip
+                this = people_truth(rides, subject, code, date(d.year, 1, 1), d)
+                ck_rows += people_snapshot(subject, code, r.run.race_id, r.run.horse_id,
+                                           career_part, this)  # fmt: skip
+            if post:
+                anchored.add((subject, code))
+            early = [r for r in rides if r.code(subject) == code and r.run.day < CK_START
+                     and r.run.jurisdiction == "jra"]  # fmt: skip
+            if early:
+                ck_rows += people_garbage(subject, code, early[-1])
+    return rides, ck_rows, hidden, anchored
+
+
+def test_people_totals_follow_the_anchor_for_jockeys_and_trainers() -> None:
+    rides, ck_rows, hidden, anchored = generated_people()
+    window = in_window(rides)
+    assert len(window) > 60
+    for subject in PEOPLE:
+        mine = {(s, c) for s, c in anchored if s == subject}
+        assert len(mine) == 3, (subject, mine)  # the fourth rides only before 2007-10-06
+        got = people_totals(window, rides, ck_rows, subject)
+        sources = Counter()
+        for ride in window:
+            code = ride.code(subject)
+            row = got[(ride.run.race_id, ride.run.horse_id)]
+            if (subject, code) not in anchored:
+                assert row[f"ck_{subject}_source"] is None, (subject, ride.run.race_id)
+                assert {row[c] for c in people_count_columns(subject)} == {None}
+                sources["none"] += 1
+                continue
+            assert row[f"ck_{subject}_source"] == "subtracted", (subject, ride.run.race_id)
+            want = want_totals(rides, subject, code, ride.run.day, hidden[(subject, code)])
+            assert not diff(row, want), (subject, ride.run.race_id, diff(row, want))
+            sources["subtracted"] += 1
+        assert sources["none"] > 3 and sources["subtracted"] > 30, (subject, sources)
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD: the overlap report covers both subjects
+# ---------------------------------------------------------------------------------------------
+
+JO1, JO2, TO1, TO2 = "01031", "01032", "00731", "00732"
+Z = [f"20061040{k:02d}" for k in range(13)]
+O_RIDES = (
+    Ride(Run(Z[0], date(2007, 3, 4), "NAK", "17", "good", 2000, finish=1, race_no=5), JO1, TO2),
+    Ride(Run(Z[1], date(2007, 9, 29), "HSN", "24", "good", 1400, finish=2, race_no=3), JO2, TO1),
+    Ride(Run(Z[2], date(2007, 10, 7), "TOK", "11", "good", 1200, finish=2, race_no=6), JO1, TO1),
+    Ride(Run(Z[3], date(2007, 10, 7), "TOK", "25", "good", 1600, finish=1, race_no=9), JO2, TO2),
+    Ride(Run(Z[4], date(2007, 11, 3), "KOK", "24", "good", 1700, finish=3, race_no=4), JO1, TO1),
+    Ride(Run(Z[5], date(2007, 12, 22), "NAK", "54", "good", 3200, finish=4, race_no=8), JO1, TO2),
+    Ride(Run(Z[6], date(2007, 12, 23), "NAK", "17", "good", 2500, finish=1, race_no=11), JO2, TO1),
+    Ride(Run(Z[7], date(2008, 1, 13), "KYO", "18", "good", 1200, finish=6, race_no=2), JO1, TO1),
+    Ride(Run(Z[8], date(2008, 1, 14), "KYO", "24", "good", 1800, finish=1, race_no=10), JO2, TO2),
+    Ride(Run(Z[9], date(2008, 2, 3), "KYO", "18", "good", 2000, finish=2, race_no=7), JO2, TO2),
+    Ride(Run(Z[10], date(2008, 2, 3), "KYO", "24", "good", 1400, finish=5, race_no=8), JO1, TO1),
+    Ride(Run(Z[11], date(2007, 11, 10), "30", None, "good", 1600, finish=1, jurisdiction="nar",
+             surface="dirt"), JO1, TO1),
+)  # fmt: skip
+NO_CK = {Z[4], Z[8], Z[11]}  # rides with no CK row: between snapshots, taken off by the check
+O_PEOPLE_HIDDEN = {
+    ("jockey", JO1): Counter({("turf", "first"): 120, ("dirt", "second"): 80,
+                              ("turf_le1200", "second"): 6, ("tokyo_turf", "second"): 3}),
+    ("jockey", JO2): Counter({("dirt", "first"): 15, ("kyoto_dirt", "first"): 2}),
+    ("trainer", TO1): Counter({("dirt", "first"): 200, ("dirt_1601_1800", "first"): 30}),
+    ("trainer", TO2): Counter({("jump", "fourth"): 5}),
+}  # fmt: skip
+# (subject, code, period, slug, placing): +1 on the subject's first snapshot (2007-10-07)
+PLANTS = {
+    ("jockey", JO1, "career", "turf_le1200", "second"),
+    ("jockey", JO1, "this_year", "tokyo_turf", "second"),
+    ("trainer", TO1, "career", "dirt_1601_1800", "first"),
+    ("trainer", TO1, "this_year", "kokura_dirt", "third"),
+}
+PEOPLE_MISMATCH_COLUMNS = {"check", "subject", "subject_id", "race_id", "race_date", "period",
+                           "condition", "placing", "ck", "derived"}  # fmt: skip
+
+
+def overlap_people_ck(plants: set = PLANTS) -> list[dict]:
+    rows = [*people_garbage("jockey", JO2, O_RIDES[1]), *people_garbage("trainer", TO1, O_RIDES[1])]
+    first = O_RIDES[2].run.race_id  # JO1's and TO1's first snapshot
+    for ride in O_RIDES:
+        if ride.run.horse_id in NO_CK or ride.run.day < CK_START:
+            continue
+        d = ride.run.day
+        for subject in PEOPLE:
+            code = ride.code(subject)
+            career_part = O_PEOPLE_HIDDEN[(subject, code)] + people_truth(
+                O_RIDES, subject, code, date(1900, 1, 1), d)  # fmt: skip
+            this = people_truth(O_RIDES, subject, code, date(d.year, 1, 1), d)
+            if ride.run.race_id == first:
+                for s, c, period, slug, place in plants:
+                    if (s, c) == (subject, code):
+                        part = career_part if period == "career" else this
+                        part[(slug, place)] += 1
+            rows += people_snapshot(subject, code, ride.run.race_id, ride.run.horse_id,
+                                    career_part, this)  # fmt: skip
+    return rows
+
+
+def test_the_overlap_check_covers_jockeys_and_trainers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    runs, ck = rides_frame(O_RIDES), ck_frame(overlap_people_ck())
+
+    found = {s: ck_backfill.people_overlap_check(runs, ck, subject=s) for s in PEOPLE}
+
+    first = O_RIDES[2].run
+    for subject, frame in found.items():
+        assert PEOPLE_MISMATCH_COLUMNS <= set(frame.columns), subject
+        assert set(frame["check"]) <= {"subtracted"} and set(frame["subject"]) <= {subject}
+        got = {(r.subject, r.subject_id, r.period, r.condition, r.placing) for r in
+               frame.itertuples()}  # fmt: skip
+        assert got == {p for p in PLANTS if p[0] == subject}, (subject, got)
+        assert set(frame["race_id"]) == {first.race_id}, subject
+        assert {pd.Timestamp(d).date() for d in frame["race_date"]} == {first.day}
+    values = {(r.subject, r.period): (int(r.ck), int(r.derived)) for f in found.values()
+              for r in f.itertuples()}  # fmt: skip
+    # by hand at 2007-10-07: JO1's hidden 6 le1200 seconds (the 2007-03-04 run is 2000 m) and no
+    # Tokyo turf second this year; TO1's hidden 30 dirt 1601-1800 wins, no Kokura dirt third
+    assert values == {
+        ("jockey", "career"): (7, 6),
+        ("jockey", "this_year"): (1, 0),
+        ("trainer", "career"): (31, 30),
+        ("trainer", "this_year"): (1, 0),
+    }
+
+    horse = ck_backfill.overlap_check(runs, ck)
+    path = ck_backfill.write_overlap_report(horse, people=found)
+    assert Path(path).resolve() == (root / "reports" / "frame-ck-backfill.md").resolve()
+    text = Path(path).read_text(encoding="utf-8")
+    for needle in ("jockey", "trainer", "this_year", "career", "turf_le1200", "tokyo_turf",
+                   "dirt_1601_1800", "kokura_dirt", "2007"):  # fmt: skip
+        assert needle in text, needle
+
+    # snapshots that agree with the rides (the cross-year pair included): no mismatch either
+    # side, and the report still names both subjects
+    clean = ck_frame(overlap_people_ck(set()))
+    agree = {s: ck_backfill.people_overlap_check(runs, clean, subject=s) for s in PEOPLE}
+    assert {s: len(f) for s, f in agree.items()} == {"jockey": 0, "trainer": 0}
+    Path(path).unlink()
+    text = Path(ck_backfill.write_overlap_report(horse, people=agree)).read_text(encoding="utf-8")
+    assert "jockey" in text and "trainer" in text
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD: the ck_jockey and ck_trainer blocks take the window's totals
+# ---------------------------------------------------------------------------------------------
+
+JB1, JB2, JB9, TB1, TB2, TB9 = "01201", "01202", "01209", "00901", "00902", "00909"
+P = [f"20031050{k:02d}" for k in range(8)]
+KYO11B = "jra:2007-10-20:KYO:11"
+BLOCK_RIDES = (
+    Ride(Run(P[6], date(2005, 2, 12), "KOK", "24", "good", 1200, finish=3, race_no=7), JB1, TB1),
+    Ride(Run(P[0], date(2005, 6, 5), "TOK", "11", "good", 1600, finish=1, race_no=3), JB1, TB1),
+    Ride(Run(P[1], date(2005, 6, 5), "TOK", "11", "good", 1600, finish=4, race_no=3), JB9, TB9),
+    Ride(Run(P[2], date(2006, 7, 2), "FKS", "24", "good", 1700, finish=2, race_no=5), JB1, TB1),
+    Ride(Run(P[1], date(2006, 8, 15), "30", None, "good", 1600, finish=1, race_no=5,
+             jurisdiction="nar", surface="dirt"), None, None),
+    Ride(Run(P[0], date(2007, 9, 29), "NAK", "24", "bad", 1800, finish=7, race_no=3), JB1, TB9),
+    Ride(Run(P[3], date(2007, 10, 20), "KYO", "18", "good", 2200, finish=1, race_no=11), JB1, TB1),
+    Ride(Run(P[4], date(2007, 10, 20), "KYO", "18", "good", 2200, finish=3, race_no=11), JB2, TB2),
+)  # fmt: skip
+BLOCK_HIDDEN = {
+    ("jockey", JB1): Counter({("turf", "first"): 40, ("dirt", "third"): 11,
+                              ("tokyo_turf", "first"): 6}),
+    ("trainer", TB1): Counter({("dirt", "second"): 25, ("fukushima_dirt", "second"): 3}),
+}  # fmt: skip
+JB2_CK = {(s, p): (i * 5 + j) % 13 for i, s in enumerate(PEOPLE_SLUGS["jockey"])
+          for j, p in enumerate(PLACES)}  # fmt: skip
+
+
+def write_people_block_data(root: Path) -> None:
+    races_schema, runners_schema = arrow_schema("races"), arrow_schema("runners")
+    races: dict[bool, dict[str, dict]] = {True: {}, False: {}}
+    runners: dict[bool, list[dict]] = {True: [], False: []}
+    extras = {}
+    numbers: Counter = Counter()
+    for ride in BLOCK_RIDES:
+        run = ride.run
+        jra = run.jurisdiction == "jra"
+        meta = {
+            "jurisdiction": run.jurisdiction,
+            "race_id": run.race_id,
+            "meeting_id": run.race_id.rsplit(":", 1)[0],
+            "race_date": run.day,
+            "venue": run.venue,
+            "race_no": run.race_no,
+            "season": str(run.day.year),
+        }
+        race = {**meta, "distance_m": run.distance, "surface": run.true_surface,
+                "going": GOING[run.going], "post_time_local": "12:00", "status": "run"}  # fmt: skip
+        races[jra][run.race_id] = {n: race.get(n) for n in races_schema.names}
+        numbers[run.race_id] += 1
+        runner = {**meta, "horse_id": run.horse_id, "horse_no": numbers[run.race_id],
+                  "is_scratched": False, "finish_pos": run.finish, "jockey_code": ride.jockey,
+                  "trainer_code": ride.trainer}  # fmt: skip
+        runners[jra].append({n: runner.get(n) for n in runners_schema.names})
+        if jra:
+            extras[run.race_id] = {"race_id": run.race_id, "race_date": run.day,
+                                   "ra_track_code": run.track}  # fmt: skip
+    folder = root / "processed" / "jravan"
+    fs._write_days(folder / "races.parquet", list(races[True].values()), races_schema)
+    fs._write_days(folder / "runners.parquet", runners[True], runners_schema)
+    fs._write_days(folder / "form_races.parquet", list(races[False].values()), races_schema)
+    fs._write_days(folder / "form_runners.parquet", runners[False], runners_schema)
+    extras_schema = race_extras.schema()
+    fs._write_days(
+        folder / "race_extras.parquet",
+        [{n: e.get(n) for n in extras_schema.names} for e in extras.values()],
+        extras_schema,
+    )
+    a, other = BLOCK_RIDES[6], BLOCK_RIDES[7]
+    ck_rows = [*people_garbage("jockey", JB9, BLOCK_RIDES[2]),
+               *people_garbage("trainer", TB9, BLOCK_RIDES[2])]  # fmt: skip
+    for subject, code in (("jockey", JB1), ("trainer", TB1)):
+        d = a.run.day
+        career_part = BLOCK_HIDDEN[(subject, code)] + people_truth(
+            BLOCK_RIDES, subject, code, date(1900, 1, 1), d)  # fmt: skip
+        this = people_truth(BLOCK_RIDES, subject, code, date(d.year, 1, 1), d)
+        ck_rows += people_snapshot(subject, code, a.run.race_id, a.run.horse_id, career_part, this)
+    ck_rows += people_snapshot("jockey", JB2, other.run.race_id, other.run.horse_id, JB2_CK,
+                               Counter(JB2_CK))  # fmt: skip
+    ck_rows += people_snapshot("trainer", TB2, other.run.race_id, other.run.horse_id, Counter(),
+                               JB2_CK)  # fmt: skip
+    fs.write_career_counts(
+        root,
+        [
+            fs.CK(
+                r["race_id"],
+                r["horse_id"],
+                r["subject"],
+                r["subject_id"],
+                r["period"],
+                r["condition"],
+                tuple(r[p] for p in PLACES),
+            )  # fmt: skip
+            for r in ck_rows
+        ],
+    )
+
+
+def people_block_rows(root: Path, subject: str, year: int) -> dict[tuple[str, str], dict]:
+    path = frame_root(root) / "runners" / f"ck_{subject}" / f"{year}.parquet"
+    return {(r["race_id"], r["horse_id"]): r for r in fs.plain_rows(pq.read_table(path))}
+
+
+def test_ck_jockey_and_trainer_blocks_take_the_window_totals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    fs.stand_in(monkeypatch, frozenset())
+    write_people_block_data(root)
+    for year in range(2005, 2008):
+        build_year(year, blocks=["runs"])
+    for year in range(2005, 2008):
+        build_year(year, blocks=["ck_jockey", "ck_trainer"])
+
+    rows = {(s, y): people_block_rows(root, s, y) for s in PEOPLE for y in range(2005, 2008)}
+    anchored = {("jockey", JB1), ("trainer", TB1)}
+    checked = Counter()
+    for ride in BLOCK_RIDES:
+        run = ride.run
+        if run.jurisdiction != "jra" or run.day >= CK_START:
+            continue
+        for subject in PEOPLE:
+            code = ride.code(subject)
+            row = rows[(subject, run.day.year)][(run.race_id, run.horse_id)]
+            columns = people_count_columns(subject)
+            if (subject, code) in anchored:
+                want = want_totals(BLOCK_RIDES, subject, code, run.day,
+                                   BLOCK_HIDDEN[(subject, code)])  # fmt: skip
+                assert row[f"has_ck_{subject}"] == 1, (subject, run.race_id)
+                assert row[f"ck_{subject}_source"] == "subtracted", (subject, run.race_id)
+                assert not diff(row, want), (subject, run.race_id, diff(row, want))
+                checked["subtracted"] += 1
+            else:  # JB9 and TB9: CK rows before 2007-10-06 only
+                assert row[f"has_ck_{subject}"] == 0, (subject, run.race_id)
+                assert row[f"ck_{subject}_source"] is None, (subject, run.race_id)
+                assert {row[c] for c in columns} == {None}, (subject, run.race_id)
+                checked["none"] += 1
+    assert checked == {"subtracted": 7, "none": 3}, checked
+
+    # by hand: JB1 on 2005-06-05 has the Kokura dirt third of 2005-02-12 this year, and its
+    # career is its hidden history plus that third (the day's own win waits)
+    j = rows[("jockey", 2005)][(BLOCK_RIDES[1].run.race_id, P[0])]
+    assert j[pcol("jockey", "this_year", "kokura_dirt", "third")] == 1
+    assert j[pcol("jockey", "career", "dirt", "third")] == 12
+    assert j[pcol("jockey", "career", "turf", "first")] == 40
+    assert j[pcol("jockey", "career", "tokyo_turf", "first")] == 6
+    t = rows[("trainer", 2007)][(BLOCK_RIDES[5].run.race_id, P[0])]  # TB9's: no anchor
+    assert t["has_ck_trainer"] == 0
+
+    # from 2007-10-06: CK's own values, source 'ck'
+    for subject, career_part, this in (
+        ("jockey", JB2_CK, JB2_CK),  # JB2's rows
+        ("trainer", {}, JB2_CK),  # TB2's rows
+    ):
+        row = rows[(subject, 2007)][(KYO11B, P[4])]
+        assert row[f"has_ck_{subject}"] == 1 and row[f"ck_{subject}_source"] == "ck", subject
+        assert not diff(row, pcells(subject, career_part, this)), subject
