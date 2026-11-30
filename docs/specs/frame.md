@@ -60,12 +60,13 @@ needs, and pivots them onto the spine by (race_id, horse_id).
 - `ck_<subject>_<period>_<slug>_<placing>` (int64) is one count: the horse's period is `career`,
   the jockey's and trainer's `this_year` and `career`; placing is first, second, third, fourth,
   fifth or unplaced. A count that is not a number stays null.
-- `ck_jockey_id`, `ck_trainer_id` (string) are the rows' subject_id; `ck_<subject>_source`
-  (string) is `ck` (on `ck_horse` before 2007-10-06, `subtracted` or `own_runs`, below).
+- `ck_jockey_id`, `ck_trainer_id` (string) are the rows' subject_id (before 2007-10-06, the
+  runner's jockey_code or trainer_code where the backfill gives it totals); `ck_<subject>_source`
+  (string) is `ck` (before 2007-10-06, on `ck_horse` `subtracted` or `own_runs`, on `ck_jockey`
+  and `ck_trainer` `subtracted`, below).
 - `ck_<subject>_avail_utc` is 00:00 Asia/Tokyo of race_date, and `has_ck_<subject>` is 1 where
-  the table holds the runner's rows for that subject on a race from 2007-10-06, or (`ck_horse`)
-  where the backfill below gives the runner totals. Where it is 0 every other column but the keys
-  is null. #919 fills the jockey and trainer before 2007-10-06.
+  the table holds the runner's rows for that subject on a race from 2007-10-06, or where the
+  backfills below give the runner totals. Where it is 0 every other column but the keys is null.
 
 ### The CK horse backfill, 2003-10-04 to 2007-10-05 (#918)
 
@@ -111,7 +112,36 @@ result in it.
   the years named, `subtracted` compares it with the horse's next snapshot minus its results in
   between, and `own_runs` with the forward count of its runs before it; a cell with a null on
   either side is not compared. The mismatches per check, condition and year go to the private
-  `reports/frame-ck-backfill.md` (write_report, D21), written when there are none too.
+  `reports/frame-ck-backfill.md` (write_report, D21), written when there are none too, with the
+  jockey and trainer checks below.
+
+### The CK jockey and trainer backfill, 2003-10-04 to 2007-10-05 (#919)
+
+`ck_jockey` and `ck_trainer` take, on the runners of race dates d from FRAME_START to
+2007-10-05, the subtraction of the horse backfill applied to the runner's jockey or trainer
+(`ck_backfill.people_totals`, `people_block_totals`). The subject is the runner's jockey_code or
+trainer_code in the jravan `runners`, and its results are the built `runs` carrying that code (a
+trainer's two runners in one race are two results), read a year at a time from d's year through
+the subject's anchor year, with race_extras' トラックコード. The same refusal holds: `runs` built
+for every year from the earliest anchored window runner's race date through the latest anchor
+year.
+
+- With an anchor, the subject's first CK snapshot on or after 2007-10-06 at date A (its
+  subject_id), `career` at d is CK(A)'s career minus the subject's results with race_date in
+  [d, A), and `this_year` its results in [1 January of d's year, d); CK(A)'s own this_year is
+  not used. Source `subtracted`, has 1, `ck_<subject>_id` the code.
+- Without one (no CK row of the subject on or after 2007-10-06), or without a code, has 0 and
+  every count null. The owner's answer for a retired subject, the KS/CH master total minus later
+  rides, waits on a follow-up: the store keeps no master totals.
+- The conditions are #918's on the people's slugs: JRA runs only; 芝, ダート and 障害 by surface, the
+  distance bands of a flat run, and <venue><surface>.
+- The build record counts `window_runners`, `window_subtracted`, `window_without_source`,
+  `window_without_code` and `<subject>_negative_cells`.
+- The overlap check (`people_overlap_check`, in `ck-backfill-check` after the horses, a bucket of
+  subject_ids at a time) compares each jockey and trainer snapshot of the years named with the
+  subject's next one minus its results in between, for both periods; a this_year cell whose next
+  snapshot is in a later year has no derivation and is not compared. Each subject's mismatches
+  per period, condition and year are a section of the same private report.
 - The slugs come from `frame/ck_conditions.yaml` (`career.CONDITIONS_PATH`), one mapping per
   subject from the CK condition (the layout item's name without 着回数, such as 芝直) to an ASCII
   slug (`turf_straight`). Its keys are exactly the layout's conditions of each subject, and it is
