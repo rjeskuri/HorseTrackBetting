@@ -41,6 +41,7 @@ out by hand there.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import replace
 from datetime import datetime
@@ -316,3 +317,196 @@ def test_the_leaderboard_file_is_read_and_read_again_when_it_changes(tmp_path):
     assert [(r.option_id, r.shrunk_per_100) for r in again] == [
         (r.option_id, r.shrunk_per_100) for r in second
     ]
+
+
+# --------------------------------------------------------------------------- by pool (#817)
+#
+# Contract pinned for #817 (the coder implements what these call): the payload of
+# `build_best_bets` gains `by_pool`: [{"pool": <code>, "entries": [...]}]. Pools come in the shadow
+# page's order (WIN, PLACE, QUINELLA, QUINELLA_PLACE, FORECAST, TRIO, TIERCE, BRACKET_QUINELLA),
+# then "Other" (a row without a pool); a pool with no entry is absent. An entry is one rule (one
+# leaderboard row) with every ticket it buys, one entry per distinct ticket set under its best row,
+# by shrunk descending then option_id, the first 15 of each pool. Each entry carries the row's
+# figures as `best_bets` entries do (option_id, shrunk_per_100, return_per_100, ci_lo, ci_hi, n,
+# n_meetings, variants_searched, description, highlight), `tickets` ([{"pool", "combination",
+# "horses"}]) and `also` ([{"option_id", "shrunk_per_100"}]: the rows collapsed under it). The
+# flat `best_bets` and `unmatched` stay as they are (the race page badges the first three).
+
+PAGE_ORDER = ["WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
+              "BRACKET_QUINELLA"]  # fmt: skip
+OTHER = "Other"
+
+
+def expected_by_pool(board: str, k: int, *, no_pool=()) -> list[tuple[str, list[tuple]]]:
+    """[(pool, [(option_id, shrunk, tickets)])] worked from fx.TICKETS and fx.SHRUNK alone: one
+    entry per rule that buys something, in the pool of its own tickets (`no_pool` rules: Other)."""
+    groups: dict[str, list[tuple]] = {}
+    for rule, tickets in fx.TICKETS[board].items():
+        if not tickets:
+            continue
+        pool = OTHER if rule in no_pool else tickets[0][0]
+        groups.setdefault(pool, []).append(
+            (fx.option_id(rule, k), fx.SHRUNK[k][rule], frozenset(tickets))
+        )
+    order = [*PAGE_ORDER, OTHER]
+    return [
+        (pool, sorted(groups[pool], key=lambda e: (-e[1], e[0])))
+        for pool in order
+        if pool in groups
+    ]
+
+
+def tickets_of(entry: dict) -> frozenset:
+    return frozenset((t["pool"], t["combination"]) for t in entry["tickets"])
+
+
+def check_by_pool(got: dict, want: list[tuple[str, list[tuple]]], where: str) -> None:
+    assert [g["pool"] for g in got["by_pool"]] == [p for p, _ in want], where
+    for group, (pool, entries) in zip(got["by_pool"], want, strict=True):
+        shown = [(e["option_id"], e["shrunk_per_100"], tickets_of(e)) for e in group["entries"]]
+        assert [(o, tk) for o, _, tk in shown] == [(o, tk) for o, _, tk in entries], (where, pool)
+        for (_, have, _), (_, shrunk, _) in zip(shown, entries, strict=True):
+            assert math.isclose(have, shrunk), (where, pool)
+
+
+def test_entries_are_grouped_by_their_rows_pool_in_page_order():
+    fx.write_day()
+    cases = [(venue, now, board, k) for venue, now, _, k, _, board in fx.TIMELINE]
+    for venue, now, board, k in cases:
+        got = build(venue, now)
+        where = f"{venue} {now:%H:%M:%S} {board} T-{k}"
+        check_by_pool(got, expected_by_pool(board, k), where)
+        # nothing is dropped: every rule that buys a ticket has an entry, once
+        n_entries = sum(len(g["entries"]) for g in got["by_pool"])
+        assert n_entries == sum(1 for t in fx.TICKETS[board].values() if t), where
+        # the flat list the race page badges from is as before
+        fx.check_bets(got["best_bets"], board, k, where)
+        assert {u["option_id"] for u in got["unmatched"]} == fx.unmatched_ids(k), where
+        # an entry's figures are its row's own
+        rows = {r.option_id: r for r in fx.scored_rows(k)}
+        for group in got["by_pool"]:
+            for e in group["entries"]:
+                r = rows[e["option_id"]]
+                assert (e["n"], e["n_meetings"]) == (r.n, r.n_meetings), where
+                assert math.isclose(e["return_per_100"], r.return_per_100), where
+                assert (e["ci_lo"], e["ci_hi"]) == pytest.approx((r.ci_lo, r.ci_hi)), where
+                assert e["variants_searched"] == r.variants_searched, where
+                assert e["description"] == pf.RULES[r.rule].description, where
+                assert e["highlight"] == ("strong" if e["shrunk_per_100"] >= 100 else "muted")
+                assert all(t["pool"] == group["pool"] for t in e["tickets"]), where
+    # A at T-10 by hand: by value the pools would run WIN, Wide, Trio, Trifecta, Exacta, Quinella;
+    # the page's order is WIN, Quinella, Wide, Exacta, Trio, Trifecta, and PLACE (no ticket) is out
+    got = build("TOK", fx.jst(9, 59))
+    assert [g["pool"] for g in got["by_pool"]] == [
+        "WIN", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
+    ]  # fmt: skip
+    trio = next(g for g in got["by_pool"] if g["pool"] == "TRIO")
+    assert [e["option_id"] for e in trio["entries"]] == [
+        fx.option_id(fx.TRIO_BOX, 10),
+        fx.option_id(fx.TRIO_MKT, 10),
+    ]
+    assert tickets_of(trio["entries"][0]) == {
+        ("TRIO", c) for c in ("1,2,3", "1,2,4", "1,3,4", "2,3,4")
+    }
+
+
+def test_rows_buying_the_same_tickets_are_one_entry_naming_the_others():
+    fx.write_day()
+    clone = fx.row(fx.TOP1, 120.0, k=10, oid="japan-713-predicted-final-x435/clone-of-top1@T-10")
+    low = fx.row(fx.TOP1, 40.0, k=10, oid="japan-713-predicted-final-x435/low-clone@T-10")
+    rows = fx.scored_rows(10) + [clone, low]
+    got = build("TOK", fx.jst(9, 59), rows)
+    win = next(g for g in got["by_pool"] if g["pool"] == "WIN")
+    assert [e["option_id"] for e in win["entries"]] == [
+        fx.option_id(fx.TOP1, 10),
+        fx.option_id(fx.BAND35, 10),
+    ]
+    assert {a["option_id"] for a in win["entries"][0]["also"]} == {clone.option_id, low.option_id}
+    assert win["entries"][1]["also"] == []
+    assert sum(len(g["entries"]) for g in got["by_pool"]) == 8
+
+
+# a pool's top 15 does not depend on the other pools: synthetic rules in the rule table
+def _synthetic_rule(monkeypatch, name: str, pool: str, combos: tuple[tuple[int, ...], ...]):
+    from horsetrack.countries.japan.betting.formations import TicketSet
+
+    tickets = TicketSet(pool, combos)
+    rule = pf.Rule(
+        rule_id=name,
+        family_id=pf.FAMILY_N8,
+        ticket=713,
+        pool=pool,
+        description=f"synthetic {name}",
+        pick=lambda board, race, found=tickets: found,
+    )
+    monkeypatch.setitem(pf.RULES, name, rule)
+
+
+def test_each_pool_keeps_its_own_top_15(monkeypatch):
+    import itertools
+    import random
+
+    rng = random.Random(817)
+    fx.write_day()
+    horses = range(1, 9)
+    subsets = [s for r in range(1, 4) for s in itertools.combinations(horses, r)]
+    spec: dict[str, list[tuple[str, float, tuple]]] = {"WIN": [], "FORECAST": [], "TRIO": []}
+    win_values = rng.sample(range(4000, 9900), 20)  # WIN 40-99, FORECAST 100-140, Trio 20-22
+    for i, s in enumerate(rng.sample(subsets, 20)):
+        spec["WIN"].append((f"syn:WIN:{i:02d}", win_values[i] / 100, tuple((h,) for h in s)))
+    fc_values = rng.sample(range(10000, 14000), 17)
+    fc_values[3] = fc_values[2]  # a tie inside the top 15: option id decides
+    pairs = rng.sample(list(itertools.permutations(horses, 2)), 17)
+    for i, p in enumerate(pairs):
+        spec["FORECAST"].append((f"syn:FORECAST:{i:02d}", fc_values[i] / 100, (p,)))
+    for i, t in enumerate(rng.sample(list(itertools.combinations(horses, 3)), 3)):
+        spec["TRIO"].append((f"syn:TRIO:{i}", (2000 + 100 * i) / 100, (t,)))  # 20, 21, 22
+    rows = []
+    for pool, rules in spec.items():
+        for name, shrunk, combos in rules:
+            _synthetic_rule(monkeypatch, name, pool, combos)
+            rows.append(fx.row(name, shrunk, k=10, family=pf.FAMILY_N8, pool=pool))
+    got = build("TOK", fx.jst(9, 59), rows)
+    assert [g["pool"] for g in got["by_pool"]] == ["WIN", "FORECAST", "TRIO"]
+    for group in got["by_pool"]:
+        rules = spec[group["pool"]]
+        top = sorted(rules, key=lambda r: (-r[1], fx.option_id(r[0], 10, pf.FAMILY_N8)))[:15]
+        assert [e["option_id"] for e in group["entries"]] == [
+            fx.option_id(n, 10, pf.FAMILY_N8) for n, _, _ in top
+        ], group["pool"]
+        assert len(group["entries"]) == min(15, len(rules))
+        by_name = {fx.option_id(n, 10, pf.FAMILY_N8): c for n, _, c in rules}
+        for e in group["entries"]:
+            want = {(group["pool"], ",".join(str(h) for h in c)) for c in by_name[e["option_id"]]}
+            assert tickets_of(e) == want
+    # 20 WIN and 17 FORECAST rules lose five and two entries; the three Trio rules (the lowest
+    # returns of all) are not crowded out by the 15 above them
+    assert [len(g["entries"]) for g in got["by_pool"]] == [15, 15, 3]
+    shown = {e["option_id"] for g in got["by_pool"] for e in g["entries"]}
+    assert len(shown) == 33
+
+
+def test_a_row_without_a_pool_is_listed_under_other():
+    fx.write_day()
+    no_pool = (fx.TOP1, fx.TRIO_BOX)
+    rows = [replace(r, pool=None) if r.rule in no_pool else r for r in fx.scored_rows(10)]
+    assert sum(r.pool is None for r in rows) == 2
+    got = build("TOK", fx.jst(9, 59), rows)
+    want = expected_by_pool("A", 10, no_pool=no_pool)
+    check_by_pool(got, want, "A T-10, two rows without a pool")
+    assert [g["pool"] for g in got["by_pool"]][-1] == OTHER
+    other = got["by_pool"][-1]["entries"]
+    assert [e["option_id"] for e in other] == [
+        fx.option_id(fx.TOP1, 10),
+        fx.option_id(fx.TRIO_BOX, 10),
+    ]
+    # the rest of their pools stay where they were; nothing is dropped
+    assert sum(len(g["entries"]) for g in got["by_pool"]) == 8
+    # and with every row in a pool there is no Other group
+    plain = build("TOK", fx.jst(9, 59))
+    assert OTHER not in [g["pool"] for g in plain["by_pool"]]
+
+
+def test_a_day_without_a_next_race_has_no_pool_groups():
+    fx.write_day()
+    assert build("TOK", fx.jst(12, 0))["by_pool"] == []
