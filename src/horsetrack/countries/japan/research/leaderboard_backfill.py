@@ -49,6 +49,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   selection ``predicted_final@T-k``, variants_searched the discovery family's count; measured
   from its walk-forward 'return_per_100', unmeasured when failed or without a bet. The discovery
   families are the core's unmeasured rows.
+- every #813 gradient-boosting family ('japan-ensemble-gbm-*', one run per variant x run x
+  checkpoint x k, with the confirmation records' params): read as a mining confirmation record.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -554,11 +556,13 @@ def _mining_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     ]
 
 
+_ENSEMBLE_GBM_PREFIX = "japan-ensemble-gbm-"  # research/ensemble_gbm.py's families (#813)
+
+
 def _is_mining(family_id: object) -> bool:
-    return (
-        isinstance(family_id, str)
-        and family_id.startswith(_MINING_PREFIX)
-        and family_id.endswith(_MINING_SUFFIX)
+    return isinstance(family_id, str) and (
+        (family_id.startswith(_MINING_PREFIX) and family_id.endswith(_MINING_SUFFIX))
+        or family_id.startswith(_ENSEMBLE_GBM_PREFIX)
     )
 
 
@@ -685,7 +689,8 @@ LEGACY_ADAPTERS: Mapping[str, Adapter] = {
 class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
-    #713 family and ``_mining_rows`` for every #808 confirmation family, each by its prefix."""
+    #713 family and ``_mining_rows`` for every #808 confirmation family and #813
+    gradient-boosting family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
