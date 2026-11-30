@@ -207,6 +207,12 @@ def _fit_one(sub: pd.DataFrame, feature: str) -> dict:
     std = x.std()
     if not (np.isfinite(std) and std > 0):
         raise ValueError(f"{feature!r} is constant on the fitted rows")
+    # a feature constant within every race drops out of the conditional likelihood: no fit (#824)
+    within = x - pd.Series(x).groupby(codes[keep]).transform("mean").to_numpy()
+    if np.abs(within).max() <= 1e-9 * (np.abs(x).max() + 1.0):
+        raise ValueError(
+            f"{feature!r} is constant within every race: the conditional logit cannot identify it"
+        )
     columns = [(x - x.mean()) / std]
     ln_q = sub["ln_q_final"].to_numpy(dtype=float)[keep]
     pre = sub[ERA].to_numpy(dtype=bool)[keep]
