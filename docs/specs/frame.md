@@ -61,11 +61,47 @@ needs, and pivots them onto the spine by (race_id, horse_id).
   the jockey's and trainer's `this_year` and `career`; placing is first, second, third, fourth,
   fifth or unplaced. A count that is not a number stays null.
 - `ck_jockey_id`, `ck_trainer_id` (string) are the rows' subject_id; `ck_<subject>_source`
-  (string) is `ck`.
+  (string) is `ck` (on `ck_horse` before 2007-10-06, `subtracted` or `own_runs`, below).
 - `ck_<subject>_avail_utc` is 00:00 Asia/Tokyo of race_date, and `has_ck_<subject>` is 1 where
-  the table holds the runner's rows for that subject on a race from 2007-10-06. Where it is 0 (no
-  rows, or a race before 2007-10-06) every other column but the keys is null. #918 and #919 fill
-  the earlier races by subtraction.
+  the table holds the runner's rows for that subject on a race from 2007-10-06, or (`ck_horse`)
+  where the backfill below gives the runner totals. Where it is 0 every other column but the keys
+  is null. #919 fills the jockey and trainer before 2007-10-06.
+
+### The CK horse backfill, 2003-10-04 to 2007-10-05 (#918)
+
+`frame/ck_backfill.py` fills `ck_horse` on the runners of race dates d from FRAME_START to
+2007-10-05 (the owner, 2026-11-30: no forward reconstruction from the 1950s; before 2007-10-06
+only today's current-value masters exist). The block reads, beyond the year it builds, each
+window horse's career_counts rows on or after 2007-10-06 (a year at a time, only the horses not
+yet anchored), the built `runs` of every year (`load_runs`, column-scoped, by horse) and the
+race_extras トラックコード of their JRA races; a missing `runs` build or race_extras file gives no
+runs or null track codes, never an error.
+
+- With an anchor, the horse's first CK snapshot on or after 2007-10-06 at date A, each count is
+  CK(A) minus the horse's results with race_date in [d, A); source `subtracted`. CK rows before
+  2007-10-06 are never an anchor.
+- Without one, the count of the horse's own results with race_date < d (jravan `runners` and
+  `form_runners`, the `runs` block); source `own_runs`.
+- With neither an anchor nor a run, has 0 and every count null.
+- Neither total holds a result on or after d: CK is as of the card (00:00 JST), and the
+  subtraction takes off every result from d on.
+- `classify_conditions` maps each run to its CK conditions: 総合 counts every run (JRA, NAR,
+  overseas); every other condition JRA runs only; a jump run counts in 障害, 障<going> and
+  <venue>障; a flat run in <surface><direction> (トラックコード 10 and 29 straight, 11-16, 23, 25
+  left, 17-22, 24, 26 right), <surface><going> (going codes 1-4), the distance band and
+  <venue><surface>. A run it cannot classify still counts; the conditions it might be in are null,
+  and so is every total that needs one. Finish 1-5 are first to fifth, 6 on unplaced, a run with
+  no place that started (競走中止, 失格) unplaced; a scratched run or one of an abandoned race counts
+  nowhere.
+- The build record counts `window_runners`, `window_subtracted`, `window_own_runs`,
+  `window_without_source`, `negative_cells` (a subtracted count below zero, kept as computed) and
+  the runs without a track code.
+- The overlap check, `horsetrack japan frame ck-backfill-check [--first-year] [--last-year]
+  [--buckets]` (`run_overlap_check`, a bucket of horses at a time): for every CK horse snapshot of
+  the years named, `subtracted` compares it with the horse's next snapshot minus its results in
+  between, and `own_runs` with the forward count of its runs before it; a cell with a null on
+  either side is not compared. The mismatches per check, condition and year go to the private
+  `reports/frame-ck-backfill.md` (write_report, D21), written when there are none too.
 - The slugs come from `frame/ck_conditions.yaml` (`career.CONDITIONS_PATH`), one mapping per
   subject from the CK condition (the layout item's name without 着回数, such as 芝直) to an ASCII
   slug (`turf_straight`). Its keys are exactly the layout's conditions of each subject, and it is

@@ -9,6 +9,9 @@
   committed `docs/specs/frame-dictionary.md`, the declarations alone.
 - `check [--year YYYY ...]` (#895): `frame.check.check_frame` to the private
   `reports/frame-check.md`; exit 1 on any failure.
+- `ck-backfill-check [--first-year YYYY] [--last-year YYYY] [--buckets N]` (#918): the overlap
+  check of the CK horse backfill (`frame.ck_backfill.run_overlap_check`) on the CK snapshots of
+  those years, to the private `reports/frame-ck-backfill.md`.
 """
 
 from __future__ import annotations
@@ -21,8 +24,10 @@ import typer
 from horsetrack.core import env, paths
 from horsetrack.core.eval.reports import LicensedOutputInRepo, write_report
 from horsetrack.countries.japan.frame.blocks import registry
+from horsetrack.countries.japan.frame.blocks.career import CK_START
 from horsetrack.countries.japan.frame.build import build_year
 from horsetrack.countries.japan.frame.check import CheckResult, check_frame
+from horsetrack.countries.japan.frame.ck_backfill import run_overlap_check
 from horsetrack.countries.japan.frame.dictionary import doc_text, report_text
 
 REPORT_SOURCES = ("jravan", "jrdb")
@@ -134,6 +139,31 @@ def check_command(
     )
     if result.failures:
         raise typer.Exit(1)
+
+
+@frame_app.command("ck-backfill-check")
+def ck_backfill_check_command(
+    first_year: Annotated[
+        int, typer.Option("--first-year", help="The first CK snapshot year (from 2007).")
+    ] = CK_START.year,
+    last_year: Annotated[
+        int, typer.Option("--last-year", help="The last CK snapshot year.")
+    ] = 2009,
+    buckets: Annotated[
+        int, typer.Option("--buckets", help="Horse groups read one at a time (1-10).")
+    ] = 10,
+) -> None:
+    """#918: compare the CK horse snapshots of the years named with the backfill's derivations
+    (the next snapshot minus the results in between; the forward count of the runs) and write the
+    mismatches per condition and year to the private report."""
+    try:
+        found, report = run_overlap_check(
+            first_year=first_year, last_year=last_year, buckets=buckets
+        )
+    except _ERRORS as exc:
+        typer.echo(f"ERROR {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"{len(found)} mismatching cells; wrote {report}")
 
 
 def _check_text(result: CheckResult, years: list[int] | None) -> str:
