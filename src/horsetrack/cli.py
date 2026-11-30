@@ -69,6 +69,7 @@ from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_comma
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.coverage import coverage_command
+from horsetrack.countries.japan.research.ensemble import ensemble_app
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
@@ -77,6 +78,7 @@ from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
+from horsetrack.countries.japan.research.money_flow import money_flow_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
@@ -134,12 +136,16 @@ japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
 japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(market_form_app, name="market-form")
+japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
 japan.add_typer(weather_app, name="weather")
+mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
+japan.add_typer(mining, name="mining")
+mining.add_typer(money_flow_app, name="money-flow")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
 jrdb.command("build")(jrdb_build_command)

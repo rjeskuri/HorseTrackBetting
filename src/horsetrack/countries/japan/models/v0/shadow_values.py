@@ -92,6 +92,9 @@ class ShadowModels:
     # segment -> models.v0.member.MemberEntry (.fit, .k), #717: the shadow page's horse member,
     # display only; empty for the market only. Never in `ids`, a value or p_model.
     member: Mapping[str, Any] = field(default_factory=dict)
+    # models.v0.loader.EnsembleEntry (.members, .provisional, .fit), #812: the C4 stack's live
+    # fit; None without one. Never in `ids` or a value.
+    ensemble: Any = None
 
 
 @dataclass(frozen=True)
