@@ -59,7 +59,9 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from typer.testing import CliRunner
 
+from horsetrack.cli import app
 from horsetrack.core import paths
 from horsetrack.core.store.build import arrow_schema
 from horsetrack.countries.japan.frame.blocks import career
@@ -989,3 +991,155 @@ def test_an_unclassifiable_run_nulls_its_conditions_and_is_counted() -> None:
     later = got[keys[2]]
     want = cells(v_hidden, truth(v_runs, HV, v_runs[2].day))
     assert later[SOURCE] == "subtracted" and not diff(later, want), diff(later, want)
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD (no look-ahead in the build): ck_horse refuses unbuilt runs years; runs is built first
+# ---------------------------------------------------------------------------------------------
+# BLOCK_RUNS: K1 is anchored (first CK snapshot 2007-10-20) with window runs on 2005-06-05 and
+# 2007-06-02, so its 2005 total subtracts the results of 2005 to 2007; K2 has no anchor.
+
+NAK02 = "jra:2004-05-01:NAK:02"  # K2's 2004 window runner
+CKY05 = "jra:2006-03-04:CKY:05"  # K2's 2006 window runner
+
+
+def fresh_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str = "data") -> Path:
+    root = (tmp_path / name).resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    fs.stand_in(monkeypatch, frozenset())
+    write_block_data(root)
+    return root
+
+
+def frame_root(root: Path) -> Path:
+    return root / "processed" / "japan" / "frame"
+
+
+def ck_file(root: Path, year: int) -> Path:
+    return frame_root(root) / "runners" / "ck_horse" / f"{year}.parquet"
+
+
+def ck_record(root: Path, year: int) -> Path:
+    return frame_root(root) / "_build" / f"ck_horse-{year}.json"
+
+
+def runs_file(root: Path, year: int) -> Path:
+    return frame_root(root) / "long" / "runs" / f"{year}.parquet"
+
+
+def runs_record(root: Path, year: int) -> Path:
+    return frame_root(root) / "_build" / f"runs-{year}.json"
+
+
+def assert_refused(year: int, missing: Sequence[int]) -> None:
+    """build_year(year, ['ck_horse']) raises a ValueError naming the runs block and each year."""
+    with pytest.raises(ValueError) as caught:
+        build_year(year, blocks=["ck_horse"])
+    message = str(caught.value)
+    assert "runs" in message, message
+    for y in missing:
+        assert str(y) in message, (y, message)
+
+
+def k1_window_rows_are_subtracted(root: Path) -> None:
+    """K1's window rows hold CK(A) minus every result in [d, A): no same-day or later result."""
+    k1 = [r for r in BLOCK_RUNS if r.horse_id == K1]
+    for day, year in ((date(2005, 6, 5), 2005), (date(2007, 6, 2), 2007)):
+        run = next(r for r in k1 if r.day == day)
+        row = block_rows(root, year)[(run.race_id, K1)]
+        want = cells(K1_HIDDEN, truth(k1, K1, day))
+        assert row["has_ck_horse"] == 1 and row[SOURCE] == "subtracted", run.race_id
+        assert not diff(row, want), (run.race_id, diff(row, want))
+    early = block_rows(root, 2005)[(TOK03, K1)]
+    assert early[col("tokyo_turf", "first")] == 0  # its own win that day
+    assert early[col("hanshin_turf", "fourth")] == 0  # 2007-06-02, later than d
+    assert early[col("turf_right", "first")] == 3
+    assert block_rows(root, 2007)[(k1[1].race_id, K1)][col("hanshin_turf", "fourth")] == 0
+
+
+def test_ck_horse_refuses_a_window_year_over_unbuilt_runs_years(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = fresh_data(tmp_path, monkeypatch)
+
+    # no runs built at all: K1's 2005 runner needs 2005 to 2007
+    assert_refused(2005, [2005, 2006, 2007])
+    assert not ck_file(root, 2005).exists() and not ck_record(root, 2005).exists()
+
+    # the reviewer's order: runs and ck_horse a year at a time; 2005 finds 2006 and 2007 unbuilt
+    for year in range(2004, 2009):
+        if year == 2005:
+            with pytest.raises(ValueError) as caught:
+                build_year(year, blocks=["runs", "ck_horse"])
+            message = str(caught.value)
+            assert "runs" in message and "2006" in message and "2007" in message, message
+            assert not ck_file(root, 2005).exists() and not ck_record(root, 2005).exists()
+        else:
+            build_year(year, blocks=["runs", "ck_horse"])
+            assert ck_file(root, year).is_file(), year
+    for year in range(2004, 2009):
+        assert runs_file(root, year).is_file() and runs_record(root, year).is_file(), year
+
+    # a runs year needs both its build record and its file
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    for path in (runs_record(root, 2006), runs_file(root, 2006)):
+        moved = aside / path.name
+        path.rename(moved)
+        assert_refused(2005, [2006])
+        assert not ck_file(root, 2005).exists() and not ck_record(root, 2005).exists()
+        moved.rename(path)
+
+    # every runs year built: the 2005 build goes through, with the subtracted totals
+    build_year(2005, blocks=["ck_horse"])
+    assert ck_record(root, 2005).is_file()
+    k1_window_rows_are_subtracted(root)
+
+
+def test_build_year_builds_runs_before_ck_horse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = fresh_data(tmp_path, monkeypatch)
+    # K1's 2007-06-02 runner needs runs of 2007 alone, which the same call builds: ck_horse named
+    # first, runs second
+    build_year(2007, blocks=["ck_horse", "runs"])
+    assert runs_file(root, 2007).is_file() and ck_file(root, 2007).is_file()
+    k1 = [r for r in BLOCK_RUNS if r.horse_id == K1]
+    row = block_rows(root, 2007)[(k1[1].race_id, K1)]
+    want = cells(K1_HIDDEN, truth(k1, K1, k1[1].day))
+    assert row[SOURCE] == "subtracted" and not diff(row, want), diff(row, want)
+    assert row[col("hanshin_turf", "fourth")] == 0  # that day's own fourth place
+
+
+def test_the_build_command_builds_runs_for_every_year_before_ck_horse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = fresh_data(tmp_path, monkeypatch)
+    years = [a for y in range(2004, 2009) for a in ("--year", str(y))]
+    result = CliRunner().invoke(
+        app, ["japan", "frame", "build", "--block", "ck_horse", "--block", "runs", *years]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    for year in range(2004, 2009):
+        assert runs_file(root, year).is_file() and ck_file(root, year).is_file(), year
+    k1_window_rows_are_subtracted(root)
+    k2 = [r for r in BLOCK_RUNS if r.horse_id == K2]
+    row = block_rows(root, 2005)[(TOK03, K2)]
+    want = cells(truth(k2, K2, date(2005, 6, 5)))
+    assert row[SOURCE] == "own_runs" and not diff(row, want), diff(row, want)
+
+
+def test_an_unanchored_window_runner_builds_without_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = fresh_data(tmp_path, monkeypatch)
+    # K2 has no CK snapshot on or after 2007-10-06: nothing to subtract, no runs year required
+    for year, race_id in ((2004, NAK02), (2006, CKY05)):
+        build_year(year, blocks=["ck_horse"])
+        assert ck_file(root, year).is_file() and ck_record(root, year).is_file(), year
+        assert not runs_file(root, year).exists()
+        rows = block_rows(root, year)
+        assert set(rows) == {(race_id, K2)}, (year, set(rows))
+        row = rows[(race_id, K2)]
+        assert row["has_ck_horse"] == 0 and row[SOURCE] is None, year
+        assert {row[c] for c in COUNT_COLUMNS} == {None}, year
