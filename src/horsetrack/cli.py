@@ -85,6 +85,7 @@ from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
+from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
 from horsetrack.countries.japan.research.win5_backfill import win5_history_command
 from horsetrack.countries.japan.research.win5_study import win5_study_app
@@ -151,6 +152,7 @@ japan.add_typer(weather_app, name="weather")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
+mining.add_typer(same_day_app, name="same-day")
 mining.add_typer(layoff_app, name="layoff")
 jrdb = typer.Typer(no_args_is_help=True, help="JRDB commands.")
 japan.add_typer(jrdb, name="jrdb")
