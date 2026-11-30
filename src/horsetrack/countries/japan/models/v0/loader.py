@@ -22,6 +22,12 @@ member file that is missing drops that segment alone, with one warning; one that
 not parse raises, and so do a key other than DEBUT or MAIDEN, a fit of another segment than its
 key, and a k that is missing, not a number, not finite or not above 0. The member is display only:
 it is not in `ids` and changes no other fit.
+
+An optional "ensemble" entry (#812), {"members": [...], "fit": file, "provisional": bool} as
+`research.ensemble.fit_live` writes it, loads into `ShadowModels.ensemble` as an EnsembleEntry
+(the members and provisional flag the entry names, the fit file's JSON). No entry (absent or
+null) or a named fit file that is missing (one warning) leaves it None; an entry of another
+shape or a fit file that does not parse raises. It changes no other fit and is not in `ids`.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 from horsetrack.core import paths
@@ -89,6 +96,44 @@ def _load_member(pointer: Path, entry: object) -> dict[str, MemberEntry]:
     return out
 
 
+@dataclass(frozen=True, eq=False)
+class EnsembleEntry:
+    """The pointer's "ensemble" entry: the stacked members, whether the stack is provisional
+    (fewer than the four input groups in), and its live fit file's JSON."""
+
+    members: tuple[str, ...]
+    provisional: bool
+    fit: dict
+
+
+def _load_ensemble(pointer: Path, entry: object) -> EnsembleEntry | None:
+    """The pointer's "ensemble" entry, or None; see the module doc."""
+    if entry is None:
+        return None
+    members = entry.get("members") if isinstance(entry, dict) else None
+    if (
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("fit"), str)
+        or not isinstance(members, list)
+        or not all(isinstance(m, str) for m in members)
+        or not isinstance(entry.get("provisional"), bool)
+    ):
+        raise ValueError(
+            f"{pointer}: 'ensemble' must be {{members: [...], fit: file, provisional}}"
+        )
+    name = entry["fit"]
+    path = Path(name) if Path(name).is_absolute() else pointer.parent / name
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        log.warning("shadow models: the ensemble fit %s is missing; not loaded", path)
+        return None
+    fit = json.loads(text)
+    if not isinstance(fit, dict):
+        raise ValueError(f"{path}: expected a JSON object, the ensemble's live fit")
+    return EnsembleEntry(members=tuple(members), provisional=entry["provisional"], fit=fit)
+
+
 def load_shadow_models(pointer: Path | None = None) -> ShadowModels | None:
     """The fits the pointer names, or None (with one warning) when the pointer or a needed file is
     missing."""
@@ -125,8 +170,11 @@ def load_shadow_models(pointer: Path | None = None) -> ShadowModels | None:
         ids["ordering"] = ordering.fit_id
     ids["nowcast"] = nowcast.fit_id
     member = _load_member(pointer, names.get("member"))
+    ensemble = _load_ensemble(pointer, names.get("ensemble"))
     if texts["residual"] is None:
-        return ShadowModels(win=win, ordering=ordering, nowcast=nowcast, ids=ids, member=member)
+        return ShadowModels(
+            win=win, ordering=ordering, nowcast=nowcast, ids=ids, member=member, ensemble=ensemble
+        )
     residual = ResidualFit.from_json(texts["residual"])
     if residual.base != win:
         raise ValueError(
@@ -134,4 +182,6 @@ def load_shadow_models(pointer: Path | None = None) -> ShadowModels | None:
             f"{residual.base.fit_id}, not on the named win fit {win.fit_id}"
         )
     ids["residual"] = residual.fit_id
-    return ShadowModels(win=residual, ordering=ordering, nowcast=nowcast, ids=ids, member=member)
+    return ShadowModels(
+        win=residual, ordering=ordering, nowcast=nowcast, ids=ids, member=member, ensemble=ensemble
+    )
