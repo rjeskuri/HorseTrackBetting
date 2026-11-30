@@ -793,13 +793,14 @@ accepted look-ahead): a master's `affiliation`, `licence_revoked`, `is_retired`,
 `apprentice_code`, a jockey's stable (`jockeys.trainer_code`), `owners.silks` and
 `breeders.prefecture`; their per-race values come from `runner_extra`.
 
-## Planned blocks
+## Blocks by task
 
 Every task of epic #892, one row each. `open` means the task sets it; `-` means the task adds no
-block. The epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00
-JST of race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our
-fetch got it live, its year packs masked until #715 measures the lag. #916 gives the new tables
-their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #915 follow them.
+block. Every block named here is in `blocks.registry()` except the one a row marks not built. The
+epic's owner answers of 2026-11-30 bind over a task's body: JRDB KAB is `avail` (00:00 JST of
+race_date, like the other JRDB files), and TYB is available from `tyb_fetched_utc` where our fetch
+got it live, its year packs masked until #715 measures the lag. #916 gives the new tables their
+owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #915 follow them.
 
 | Block | Panel | Source | Rule | Task |
 |---|---|---|---|---|
@@ -830,8 +831,8 @@ their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910
 | `mining_dm`, `mining_tm`, `exclusions` | runners (`exclusions` as race lists repeated per runner) | jravan (MING DM/TM, RACE JG) | avail | #917 Add the DM/TM mining and JG exclusion blocks to the frame |
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
-| `jrdb_comment_<kind>` | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
+| not built: `jrdb_comment_<kind>` waits on #715's table | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
+| `track_first`, `track_last` (no file until #228's backfill writes the table) | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
 | `jrdb_oz`; `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` | runners | jrdb (jrdb_pre_race; jrdb_quinella_odds, jrdb_wide_odds, jrdb_exacta_odds from OZ, OW, OU) | avail; pending until the owner's rule (#988) | #924 Parse the backfilled JRDB file types into tables and blocks |
