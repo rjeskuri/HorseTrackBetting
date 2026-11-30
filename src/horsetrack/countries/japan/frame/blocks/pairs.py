@@ -44,8 +44,14 @@ import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import is_holdout_day
-from horsetrack.countries.japan.board.snapshot import LAG_FILE, SCRATCHED, BoardLag, load_board_lag
-from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS, MINUTES, checkpoint_rows
+from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
+from horsetrack.countries.japan.frame.checkpoints import (
+    CHECKPOINTS,
+    MINUTES,
+    checkpoint_rows,
+    is_scratch,
+)
+from horsetrack.countries.japan.frame.checkpoints import SCRATCH_TEXTS as SCRATCH_TEXTS
 from horsetrack.countries.japan.frame.rules import block_rule
 from horsetrack.countries.japan.frame.spec import (
     KEYS,
@@ -64,9 +70,6 @@ QN, BQ = "QUINELLA", "BRACKET_QUINELLA"
 PAIR_POOLS = (QN, BQ)
 RUNNER_POOLS = ("WIN", "PLACE")
 KEY = ("race_id", "pool", "pair", "checkpoint")
-# a WIN or PLACE status_raw (stripped) that scratches the runner: ours, and JRA-VAN's cancel texts
-# (docs/specs/jravan.md); '0000' (no votes) is not one
-SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 DAY_DIR = "odds_timeseries"  # under processed/jravan
 _DAY_COLUMNS = [
     "race_id",
@@ -153,20 +156,13 @@ def _legs(pool: str, text: object) -> tuple[int, int] | None:
     return a, b
 
 
-def _scratch(status: pd.Series) -> pd.Series:
-    """True where a WIN or PLACE row's status_raw, stripped of padding, marks a scratch: 'SCR' (our
-    logs) or JRA-VAN's '****' (cancelled after sale) and '----' (cancelled before sale)."""
-    text = status.astype("string").str.strip()
-    return text.isin(SCRATCH_TEXTS).fillna(False).astype(bool)
-
-
 def _board(day: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...]:
     """The day's board at `cp`: its pair rows (with `a`, `b`), its scratched runners
     (race_id, horse_no) and each race's latest stamp (race_id, board_utc)."""
     rows = checkpoint_rows(day, checkpoint=cp, lag=lag)
     total = rows["combination"] == POOL_TOTAL
     horse = rows["pool"].isin(list(RUNNER_POOLS)) & ~total
-    scr = horse & _scratch(rows["status_raw"])
+    scr = horse & is_scratch(rows["status_raw"])
     scratches = pd.DataFrame(
         {
             "race_id": rows.loc[scr, "race_id"].astype(object).to_numpy(),
