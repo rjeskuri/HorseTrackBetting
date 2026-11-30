@@ -34,9 +34,13 @@ the lineage of the pedigree block's sire where it names one, else the sire itsel
 `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; `real_frame` builds the harness
 frame a year at a time (card, board_t11 / board_t6 prices, capture panel and labels through
 `money_flow.labels_and_boards` and `money_flow.harness_frame`), every null feature filled with its
-race's mean over the runners that have one (0 when none has: `layoff_mining.fill_unknown`); the
-construction is frozen on `<FAMILY>-frame` (`frame_spec`) before any row is read. The command
-`horsetrack japan mining draw discover|freeze|confirm` runs it.
+race's mean over the runners that have one at the same checkpoint (0 when none has:
+`layoff_mining.fill_unknown`, called inside the checkpoint loop); the construction is frozen on
+`<RUN_FAMILY>-frame` (`frame_spec`) before any row is read. The command
+`horsetrack japan mining draw discover|freeze|confirm` runs it on `RUN_FAMILY`
+(`japan-mining-draw-v2`). The first run, `FAMILY` (`japan-mining-draw-v1`), filled the T-11 nulls
+with a mean over both checkpoints' rows, so a T-11 value read T-6 captures; its records stay on
+the registry, `mark_superseded` records it as a failed variant on `<FAMILY>-frame`.
 """
 
 from __future__ import annotations
@@ -60,8 +64,10 @@ from horsetrack.countries.japan.research import market_form as mf
 from horsetrack.countries.japan.research import mining
 from horsetrack.countries.japan.research import money_flow as flow
 
-FAMILY = "japan-mining-draw-v1"
-FRAME_FAMILY = f"{FAMILY}-frame"
+FAMILY = "japan-mining-draw-v1"  # the first run: its T-11 fill mixed in T-6 rows (superseded)
+RUN_FAMILY = "japan-mining-draw-v2"  # the run the commands make: the fill within one checkpoint
+FRAME_FAMILY = f"{RUN_FAMILY}-frame"
+SUPERSEDED_FRAME_FAMILY = f"{FAMILY}-frame"
 MEMBER = "draw_v1"
 TICKET = 830
 CHECKPOINTS = (11, 6)
@@ -353,6 +359,11 @@ def mining_spec(**overrides) -> mining.MiningSpec:
     return mining.MiningSpec(**(fields | overrides))
 
 
+def run_spec(**overrides) -> mining.MiningSpec:
+    """The spec of the run the commands make: `mining_spec` on `RUN_FAMILY`."""
+    return mining_spec(**({"family_id": RUN_FAMILY} | overrides))
+
+
 def confirm(
     frame: pd.DataFrame,
     spec: mining.MiningSpec,
@@ -373,7 +384,7 @@ def frame_spec() -> dict:
     """The harness frame's pre-registered construction (frozen on FRAME_FAMILY before any read)."""
     return {
         "ticket": TICKET,
-        "family": FAMILY,
+        "family": RUN_FAMILY,
         "member": MEMBER,
         "features": list(FEATURES),
         "late_move": f"ln(s_now / s_base), s = (1/O) / sum(1/O) over the field's Win prices on one "
@@ -390,7 +401,8 @@ def frame_spec() -> dict:
         "crosses": "each of draw_bias, wt_vs_field_kg, sire_going_bias, field_size times late_move",
         "history": "every race day of the frame from FRAME_START strictly before the race's day; "
         "scratched entries and holdout days dropped (D14)",
-        "fill": "each null feature: its race's mean over the runners with a value, else 0",
+        "fill": "each null feature: its race's mean over the runners with a value at the same "
+        "checkpoint (never a later checkpoint's rows), else 0",
         "rows": "the frame's spine from FRAME_START; labels y_price, y_result; ln_q_proj from "
         "board_t11 / board_t6 Win prices by money_flow.harness_frame (full-era fold nowcasts)",
         "checkpoints": list(CHECKPOINTS),
@@ -492,10 +504,11 @@ def real_frame(
         for k in CHECKPOINTS:
             base = _base(card, panel, k)
             made = _finish(base, *history.lookup(base))
-            feats.append(made.assign(race_id=made["race_id"].astype(str)))
+            made = made.assign(race_id=made["race_id"].astype(str))
+            # the fill reads one checkpoint only: a T-6 capture is not known at T-11
+            feats.append(layoff.fill_unknown(made, names)[[*KEYS, *names]])
         del panel
         feats = pd.concat(feats, ignore_index=True)
-        feats = layoff.fill_unknown(feats, names)[[*KEYS, *names]]
         feats = feats.astype(dict.fromkeys(names, "float32"))
         part = flow.harness_frame(feats, boards=boards, labels=labels, nowcasts=nowcasts)
         echo(f"{year}: {len(part)} rows, {part['race_id'].nunique()} races")
@@ -513,7 +526,7 @@ def _out_dir() -> Path:
 
 
 def _discovery_path() -> Path:
-    return _out_dir() / f"{FAMILY}-discovery.json"
+    return _out_dir() / f"{RUN_FAMILY}-discovery.json"
 
 
 def _failed(registry: Registry, stage: str, error: str) -> None:
@@ -532,6 +545,35 @@ def _failed(registry: Registry, stage: str, error: str) -> None:
             metrics=(),
             status="failed",
             notes={"error": error},
+        )
+    )
+
+
+def mark_superseded(registry: Registry) -> None:
+    """Record the first run (`FAMILY`) as a failed variant on its frame family, once: its T-11
+    fill was a mean over both checkpoints' rows (a look-ahead). Nothing is deleted or changed."""
+    variant = "run:superseded"
+    if any(r.variant == variant for r in registry.records(SUPERSEDED_FRAME_FAMILY)):
+        return
+    registry.append(
+        RunRecord(
+            hypothesis_id=f"P{TICKET}",
+            family_id=SUPERSEDED_FRAME_FAMILY,
+            variant=variant,
+            ticket=TICKET,
+            git_sha=mining._commit(),
+            data_builds={},
+            sources=mining.SOURCES,
+            fold_scheme="none",
+            components={"harness": "research/draw_mining.py"},
+            params={"superseded_by": RUN_FAMILY},
+            metrics=(),
+            status="failed",
+            notes={
+                "error": "the T-11 null fill was a race mean over both checkpoints' rows, so a "
+                f"T-11 value read T-6 captures; the discovery and confirmation records of {FAMILY} "
+                f"stay on the record, superseded by {RUN_FAMILY}"
+            },
         )
     )
 
@@ -560,14 +602,15 @@ def discover_command(
     first_year: int = typer.Option(2003, "--first-year", help="The first race year read."),
 ) -> None:
     """Discovery on the development days to 2019-12-31 (registry records, private report)."""
-    spec, registry = mining_spec(), default_registry("japan")
+    spec, registry = run_spec(), default_registry("japan")
+    mark_superseded(registry)
     frame = _frame(registry, "discovery", flow._years(first_year, spec.discovery_end.year))
     frame = frame.loc[pd.to_datetime(frame["race_date"].astype(str)).dt.date <= spec.discovery_end]
     discovery = mining.discover(
         frame.reset_index(drop=True), spec, registry=registry, out_dir=_out_dir()
     )
     body = {
-        "family_id": FAMILY,
+        "family_id": RUN_FAMILY,
         "survivors": [dataclasses.asdict(s) for s in discovery.survivors],
         "tested": int(discovery.tested),
         "placebo_survivors": int(discovery.placebo_survivors),
@@ -586,8 +629,8 @@ def freeze_command(
 ) -> None:
     """Freeze `<family>-confirmation` on the saved discovery (irreversible; again is a no-op)."""
     discovery = flow.load_discovery(_discovery_path())
-    body = mining.confirmation_spec(mining_spec(), discovery, n_boot=n_boot)
-    family = f"{FAMILY}-{mining.CONFIRMATION}"
+    body = mining.confirmation_spec(run_spec(), discovery, n_boot=n_boot)
+    family = f"{RUN_FAMILY}-{mining.CONFIRMATION}"
     typer.echo(f"frozen {family} {default_registry('japan').freeze_family(family, body)}")
 
 
@@ -601,7 +644,7 @@ def confirm_command(
     draw_v1-t<k> and draw_v1-placebo-t<k> and the committed registry summary."""
     from horsetrack.countries.japan.studies.ability import write_committed_summary
 
-    spec, registry = mining_spec(), default_registry("japan")
+    spec, registry = run_spec(), default_registry("japan")
     discovery = flow.load_discovery(_discovery_path())
     keep = [s.feature for s in discovery.survivors]
     frame = _frame(registry, "confirmation", flow._years(first_year, last_year), keep=keep)
@@ -609,5 +652,6 @@ def confirm_command(
     for name, path in result.members.items():
         typer.echo(f"member {name}: {path}")
     stages = ("discovery", "placebo-discovery", mining.CONFIRMATION, "frame")
-    write_committed_summary(registry, families=tuple(f"{FAMILY}-{s}" for s in stages))
+    families = [f"{f}-{s}" for f in (FAMILY, RUN_FAMILY) for s in stages]
+    write_committed_summary(registry, families=tuple(families))
     typer.echo(f"{len(result.table)} rows; report {result.report}")
