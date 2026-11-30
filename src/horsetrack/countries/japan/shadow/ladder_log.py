@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from horsetrack.countries.japan.board import snapshot
-from horsetrack.countries.japan.board.shadow_feed import LADDER_MINUTES, _projector
+from horsetrack.countries.japan.board.shadow_feed import _projector
 from horsetrack.countries.japan.board.snapshot import PLACE, WIDE, WIN, RaceBoard, final_board
 from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
 from horsetrack.countries.japan.shadow.log import (
@@ -32,7 +32,9 @@ from horsetrack.countries.japan.shadow.log import (
     shadow_log_path,
 )
 
-CHECKPOINTS = LADDER_MINUTES  # (20, 10, 5, 2): minutes before the post
+# minutes before the post: the ladder log's own checkpoints (#628), kept when the page's ladder
+# moved to T-20, T-11, T-6 and T-final_min (#819)
+CHECKPOINTS = (20, 10, 5, 2)
 FINAL = 0  # checkpoint_min of a final record
 ANY = "*"  # pool and combination of a no_board record: it stands for the whole checkpoint
 KEY_FIELDS = ("race_id", "pool", "combination", "checkpoint_min")
@@ -145,8 +147,9 @@ def _offer(slot: dict[tuple, Ref], key: tuple, entry: Ref) -> None:
 
 class _RaceLadder:
     """One race's undecided checkpoints, each with the latest row per board key captured at or
-    before post - k (`shadow_feed._DayRows.refs`' rule), the latest row per key overall (to re-time
-    a moved post) and, until its final is written, the rows of its captures showing a final."""
+    before post - k (by capture time, the page's rule before #819), the latest row per key
+    overall (to re-time a moved post) and, until its final is written, the rows of its captures
+    showing a final."""
 
     def __init__(self, race_id: str) -> None:
         self.race_id = race_id

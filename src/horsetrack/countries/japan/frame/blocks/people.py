@@ -15,9 +15,10 @@
 value column null. Each block's rule is `block_rule(<its table>)` and each value column declares
 `approximations(<its table>)`: `jockeys` and `trainers` are `current_value` with `in_view`
 (#376), so their blocks are 'static' and tagged `accepted-look-ahead`; `horse_extras`, `owners`
-and `breeders` have no rule until #916, so their blocks are 'pending' with an all-null
-`<block>_avail_utc`. Never read: a master's affiliation, licence_revoked, is_retired,
-apprentice_code, a jockey's stable (`jockeys.trainer_code`), `owners.silks` and
+and `breeders` have the owner's rules since #916 (`horse_extras` static; `owners` and `breeders`
+current_value with in_view, tagged like the others), so their blocks are 'static'. Never read: a
+master's affiliation, licence_revoked, is_retired, apprentice_code, a jockey's stable
+(`jockeys.trainer_code`), `owners.silks` and
 `breeders.prefecture` (the per-race values come from runner_extras). The joins are index lookups
 over the codes the spine's runners carry, so the spine's order holds.
 """

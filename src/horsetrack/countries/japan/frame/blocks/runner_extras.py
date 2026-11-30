@@ -6,9 +6,10 @@ A runner's row is the table's row of its (race_id, horse_id). Each block carries
 columns of its kind (`jravan.runner_extras.columns`, the mapping `runner_extras.yaml`) in the
 table's order, as `runner_extra_<column>` and `y_runner_extra_<column>` with the table's type,
 null where the runner has no row (`has_runner_extra` and `y_has_runner_extra` 0, else 1).
-`runner_extra`'s rule is `block_rule('runner_extras')`: 'pending' until #916 gives the table a
-rule, so `runner_extra_avail_utc` is all null; under an 'avail' rule it is `rules.avail_utc` of
-the row; a 'static' block has no avail column. `y_runner_extra` is a 'label' block.
+`runner_extra`'s rule is `block_rule('runner_extras')`: 'avail' since #916 (the owner's rule, epic
+#892), so `runner_extra_avail_utc` is `rules.avail_utc` of the row; a table without a rule would
+be 'pending' with it all null, a 'static' one has no avail column. `y_runner_extra` is a 'label'
+block.
 """
 
 from __future__ import annotations

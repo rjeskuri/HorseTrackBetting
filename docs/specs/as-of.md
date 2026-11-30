@@ -280,6 +280,17 @@ checks the file against those answers.
 | `exclusions` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule; `published_date` gates nothing (the owner's answer on #405, 2026-11-28) | none |
 | `mining_predictions` (jravan) | `column` | `created_utc`, the kept DM or TM record's creation stamp, no fallback (rule C, the owner's answer on #406, 2026-11-28) | none |
 | `career_counts` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule (the owner's answer B on #407, 2026-11-28); the build drops a key whose kept version's データ作成年月日 is after its race date, or blank, and counts it in `created_after_race` | none |
+| `race_extras` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min for the card items; `ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code` and `weather` null until the race's `post_utc` − 60 min (`via` races on `race_id`, as the runners' weights); the owner's answer on epic #892, 2026-11-30 (#911) | the 10 `result` items of `jravan/race_extras.yaml` (`ra_finishers`, `ra_jump_mile_time_raw`, `ra_first_3f_tenths`, `ra_first_4f_tenths`, `ra_last_3f_tenths`, `ra_last_4f_tenths`, `ra_corner_no`, `ra_corner_lap`, `ra_corner_order`, `ra_record_flag_code`) |
+| `runner_extras` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule (the owner's answer on epic #892, 2026-11-30; #912) | the 23 `result` items of `jravan/runner_extras.yaml` (the `y_runner_extra` block) |
+| `horse_extras` (jravan) | `static` | always: the UM static items and HY's name meanings (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `owners` (jravan) | `current_value` with `in_view` | always: the BN owner master as exported, no history; look-ahead accepted as for the jockey and trainer masters (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `breeders` (jravan) | `current_value` with `in_view` | always: the BR breeder master as exported, no history; look-ahead accepted as for the jockey and trainer masters (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `sales` (jravan) | `column` | `available_utc`, the HOSN sale's own time (the owner's answer on epic #892, 2026-11-30; #914) | none |
+| `special_registrations` (jravan) | `column` | `created_utc`, the TK record's creation stamp, no fallback (rule C as `mining_predictions`; the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `schedule` (jravan) | `column` | `created_utc`, the YS record's creation stamp, no fallback (rule C as `mining_predictions`; the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `course_notes` (jravan) | `offset` | `renovated_on` (a date) 00:00 JST (`tz` Asia/Tokyo) + 0 min, whatever the row's `created_utc` (the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `jrdb_races` | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, as the other JRDB files (BAC; the owner's answer on epic #892, 2026-11-30; #910) | none |
+| `jrdb_meetings` | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, as the other JRDB files (KAB; the owner's answer on epic #892, 2026-11-30; #910) | none |
 
 - Nothing else is banned. JRDB tables are inputs to private models only (D21: no JRDB-derived
   figure in the public repository).
@@ -416,6 +427,20 @@ schema adds to a known table would reach a model by default. Japan's model bound
 
 A new column becomes a feature only through a config change: a `feature_at_t` supply in the
 inventory, under the availability rules.
+
+### The master frame (#898)
+
+The master frame ([frame.md](frame.md)) is not a store table, so the inventory lists it as the
+input `master_frame` with no supply, and its columns are approved by
+`frame_features(columns, *, dictionary=None)` from the frame's data dictionary instead. The
+columns come back unchanged (a new list, in the given order) when each is of kind `feature` or
+`has` in a block whose rule is `avail` or `static`. Otherwise none is approved and the error
+names every refused column as `frame.<column>`: `FeatureNotApproved` for a label (every `y_`
+column, whatever the dictionary says), a `key` or `avail` column, or a column of a `pending`
+block; `UnclassifiedColumn` for a column the dictionary lacks. A name that several blocks declare
+with different kinds (`horse_id` is a key in most blocks and a feature in the capture panel) is
+refused unless every declaration is approvable. An earlier race's post-race values reach a later
+row only through a derivation (a feature built from races before t), never through a `y_` column.
 
 ### Adopting the boundary
 

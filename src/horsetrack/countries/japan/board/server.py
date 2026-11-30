@@ -15,8 +15,8 @@ X-Content-Type-Options nosniff and X-Frame-Options DENY.
 
 The feed is rebuilt at most every `min_rebuild_s`, and only when a file of the day folder (an odds
 log or a post-time sidecar) appeared, went away, or changed size or mtime, or when a race's
-post - 20, 10, 5 or 2 min passed (its T-20 / T-10 / T-5 / T-2 reference fills then, #498, #499;
-the clock is
+post - 20, 11, 6 or final_min min passed (its T-20 / T-11 / T-6 / final reference fills then,
+#498, #499, #819; final_min is decision.yaml's `primary_min`; the clock is
 `feed.utc_now`). A log being appended
 reads safely: `odds_log` counts whole gzip members only, so a torn last member is ignored. A build
 that fails keeps the last good feed. The shadow feed is rebuilt at most every `min_rebuild_s` too,
@@ -97,13 +97,15 @@ Fingerprint = tuple[tuple[str, int, int], ...]
 
 
 def _next_cutoff(board: dict[str, Any], now: datetime) -> datetime | None:
-    """The first post - 20, 10, 5 or 2 min of a race on `board` still after `now`."""
+    """The first post - 20, 11, 6 or final_min min of a race on `board` still after `now`,
+    final_min being decision.yaml's `primary_min` as read now (#819)."""
+    offsets = [offset for _, offset in board_feed.references()]
     cutoffs = [
         datetime.fromisoformat(race["post_utc"]) - offset
         for venue in board["venues"]
         for race in venue["races"]
         if race.get("post_utc")
-        for offset in board_feed.CHECKPOINTS
+        for offset in offsets
     ]
     return min((at for at in cutoffs if at > now), default=None)
 

@@ -44,6 +44,11 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
 - every #716 member-filter family ('japan-716-member-filter-*', one run per checkpoint): read as
   #713's, one row per combination of params['rules'] (rule the combination id
   '<rule>|<member>|k<k>', pool the #713 rule's), unmeasured without a qualifying ticket.
+- every #808 mining confirmation family ('japan-mining-*-confirmation', one run per run x
+  checkpoint x k): one Win row, kind 'member' (the real run) or 'comparator' (its placebo),
+  selection ``predicted_final@T-k``, variants_searched the discovery family's count; measured
+  from its walk-forward 'return_per_100', unmeasured when failed or without a bet. The discovery
+  families are the core's unmeasured rows.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -488,6 +493,75 @@ _member_filter_rows = partial(
 )
 
 
+# --------------------------------------------------------------------------- mining (#808)
+
+# research/mining.py's confirmation families, one record per (run, checkpoint, k); the discovery
+# families ('<family>-discovery', '<family>-placebo-discovery') are left to the core.
+_MINING_PREFIX = "japan-mining-"
+_MINING_SUFFIX = "-confirmation"
+_MINING_FOLD = "walk_forward"
+_MINING_KINDS = {"real": "member", "placebo": "comparator"}
+
+
+def _mining_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A confirmation record as one Win row: kind 'member' for the real run, 'comparator' for its
+    placebo, selection its ``predicted_final@T-k``, variants_searched the discovery family's count
+    (params['variants_searched']), measured from its walk-forward 'return_per_100' (per ¥100, the
+    meeting bootstrap's one-sided bounds at params['ci_level'], n in bets) and 'n_meetings';
+    unmeasured, with the reason in ``note``, for a failed record or a k with no bet. None for a
+    malformed record: the core's unmeasured row."""
+    params = record.params
+    run = params.get("run")
+    kind = _MINING_KINDS.get(run) if isinstance(run, str) else None
+    selection = params.get("selection")
+    if kind is None or selection not in PREDICTED_FINAL_SELECTIONS:
+        return []
+    searched = params.get("variants_searched")
+    if isinstance(searched, bool) or not isinstance(searched, int) or searched < 1:
+        searched = size
+    found = {m.metric: m for m in record.metrics if m.fold == _MINING_FOLD}
+    metric = found.get("return_per_100")
+    note = None
+    if metric is None:
+        error = (record.notes or {}).get("error")
+        note = error if record.status == "failed" and error else "no horse at p / q_proj >= k"
+    level = params.get("ci_level")
+    member, k = params.get("member"), params.get("k")
+    rule = f"{member}: Win ¥100 on every horse with p / exp(ln_q_proj) >= {k}"
+    return [
+        LeaderboardRow(
+            option_id=f"{record.family_id}/{record.variant}",
+            family_id=record.family_id,
+            ticket=record.ticket,
+            kind=kind,
+            pool="WIN",
+            segment="all",
+            rule=rule,
+            selection=selection,
+            sources=tuple(record.sources),
+            variants_searched=searched,
+            status=record.status,
+            return_per_100=None if metric is None else metric.value,
+            ci_lo=None if metric is None else metric.lo,
+            ci_hi=None if metric is None else metric.hi,
+            ci_level=None if metric is None else level,
+            n=None if metric is None else metric.n,
+            n_unit=None if metric is None else "bets",
+            n_meetings=_whole(found.get("n_meetings")),
+            payout_rate=payout_rate("WIN"),
+            note=note,
+        )
+    ]
+
+
+def _is_mining(family_id: object) -> bool:
+    return (
+        isinstance(family_id, str)
+        and family_id.startswith(_MINING_PREFIX)
+        and family_id.endswith(_MINING_SUFFIX)
+    )
+
+
 # --------------------------------------------------------------------------- Family L, #82 (#466)
 
 _FLOOR_TAIL_FAVOURITE_PREFIX = "japan-family-l-floor-tail-favourite"  # #82's v1..v5
@@ -610,8 +684,8 @@ LEGACY_ADAPTERS: Mapping[str, Adapter] = {
 
 class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
-    ``_floor_tail_favourite_rows`` for every #82 family and ``_predicted_final_rows`` for every
-    #713 family, each by its prefix."""
+    ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
+    #713 family and ``_mining_rows`` for every #808 confirmation family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -624,6 +698,8 @@ class _Adapters(Mapping):
             return _predicted_final_rows
         if isinstance(family_id, str) and family_id.startswith(_MEMBER_FILTER_PREFIX):
             return _member_filter_rows
+        if _is_mining(family_id):
+            return _mining_rows
         raise KeyError(family_id)
 
     def __iter__(self):

@@ -14,10 +14,15 @@ Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
   the highest shrunk return per 100 yen, the other rows buying it as its duplicates; tickets are
   ranked by that shrunk return. The highlight is "strong" at 100 or more, "muted" below. The
   page's Model % plays no part.
+- By pool (`_by_pool`, #817): the payload's `by_pool` is [{pool, entries}], an entry one rule (row)
+  with every ticket it buys, in its row's pool (a row without one: "Other", last), the pools in
+  the shadow page's order, a pool with no entry absent. Rows buying the same tickets are one
+  entry under the best, naming the others as `also`; entries are ranked by shrunk return and cut
+  at 15 within their pool.
 - The board (`build_best_bets`): the venue's first race whose post time (the post-time sidecar, so
   a delayed post counts) is after now. Before post - 2 the board as of now (provisional); from post
-  - 2 on the latest row of each price captured at or before post - 2 (frozen: the ladder's T-2
-  rule, so a capture after post - 2 changes nothing). Either is projected to the final with
+  - 2 on the latest row of each price captured at or before post - 2 (frozen: a capture after
+  post - 2 changes nothing). Either is projected to the final with
   `models.nowcast` by `predicted_final.project_board`, tau the minutes from the board's capture to
   the post.
 - Horse numbers carry their names from the day's card log (`<VENUE>.cards.jsonl.gz`, the logger's
@@ -61,6 +66,18 @@ STRONG_AT = 100.0  # shrunk return per 100 yen from which the highlight is stron
 FREEZE_MIN = 2  # the checkpoint at which the list freezes
 CARD_SUFFIX = ".cards.jsonl.gz"
 BRACKET_POOLS = frozenset({"BRACKET_QUINELLA"})  # combinations of brackets, not horses
+POOL_ORDER = (  # the shadow page's section order (shadow.js SECTIONS)
+    "WIN",
+    "PLACE",
+    "QUINELLA",
+    "QUINELLA_PLACE",
+    "FORECAST",
+    "TRIO",
+    "TIERCE",
+    "BRACKET_QUINELLA",
+)
+OTHER_POOL = "Other"  # the group of a row without a pool, always last
+POOL_SHOWN = 15  # entries listed per pool
 
 
 def checkpoint_for(minutes_to_post: float) -> int:
@@ -140,6 +157,51 @@ def _combination_order(key: tuple[str, str]) -> tuple:
     return (key[0], tuple(int(h) for h in key[1].split(",")))
 
 
+def _horses(pool: str, combination: str, names: dict[int, str] | None) -> list | None:
+    if pool in BRACKET_POOLS:
+        return None
+    return [{"no": int(h), "name": (names or {}).get(int(h))} for h in combination.split(",")]
+
+
+def _by_pool(
+    bought: list[tuple[LeaderboardRow, list[tuple[str, str]]]], names: dict[int, str] | None
+) -> list[dict[str, Any]]:
+    """[{"pool", "entries"}] (module docstring): one entry per rule with every ticket it buys, in
+    its row's pool, the pools in the shadow page's order and "Other" last. Rows buying the same
+    tickets are one entry under the highest shrunk return, naming the others as `also`; each
+    pool's entries are ranked by shrunk return and cut at POOL_SHOWN."""
+    groups: dict[str, dict[frozenset, list[tuple[LeaderboardRow, list[tuple[str, str]]]]]] = {}
+    for row, keys in bought:
+        pool = row.pool if row.pool in POOL_ORDER else OTHER_POOL
+        groups.setdefault(pool, {}).setdefault(frozenset(keys), []).append((row, keys))
+    out = []
+    for pool in (*POOL_ORDER, OTHER_POOL):
+        if pool not in groups:
+            continue
+        entries = []
+        for same in groups[pool].values():
+            same.sort(key=lambda e: _by_shrunk(e[0]))
+            top, keys = same[0]
+            entries.append(
+                {
+                    **_figures(top),
+                    "description": pf.RULES[top.rule].description,
+                    "highlight": "strong" if float(top.shrunk_per_100) >= STRONG_AT else "muted",
+                    "tickets": [
+                        {"pool": p, "combination": c, "horses": _horses(p, c, names)}
+                        for p, c in sorted(keys, key=_combination_order)
+                    ],
+                    "also": [
+                        {"option_id": r.option_id, "shrunk_per_100": r.shrunk_per_100}
+                        for r, _ in same[1:]
+                    ],
+                }
+            )
+        entries.sort(key=lambda e: (-float(e["shrunk_per_100"]), e["option_id"]))
+        out.append({"pool": pool, "entries": entries[:POOL_SHOWN]})
+    return out
+
+
 def match(
     rows: Iterable[LeaderboardRow],
     board: RaceBoard,
@@ -151,6 +213,7 @@ def match(
     `board` (module docstring). `names`: horse number -> name, shown beside each ticket."""
     rows = list(rows)
     buyers: dict[tuple[str, str], list[LeaderboardRow]] = {}
+    bought: list[tuple[LeaderboardRow, list[tuple[str, str]]]] = []
     for row in rows:
         rule = _matcher(row)
         if rule is None:
@@ -158,8 +221,11 @@ def match(
         tickets = pf.select(rule.rule_id, board, race=race)
         if tickets is None:
             continue
-        for combo in tickets.combinations:
-            buyers.setdefault((tickets.pool, ",".join(str(h) for h in combo)), []).append(row)
+        keys = [(tickets.pool, ",".join(str(h) for h in combo)) for combo in tickets.combinations]
+        for key in keys:
+            buyers.setdefault(key, []).append(row)
+        if keys:
+            bought.append((row, keys))
     entries = []
     for key, found in buyers.items():
         found.sort(key=_by_shrunk)
@@ -168,11 +234,7 @@ def match(
     best = []
     for rank, ((pool, combination), found) in enumerate(entries, 1):
         top = found[0]
-        horses = None
-        if pool not in BRACKET_POOLS:
-            horses = [
-                {"no": int(h), "name": (names or {}).get(int(h))} for h in combination.split(",")
-            ]
+        horses = _horses(pool, combination, names)
         best.append(
             {
                 "rank": rank,
@@ -187,7 +249,11 @@ def match(
                 ],
             }
         )
-    return {"best_bets": best, "unmatched": _unmatched(rows)}
+    return {
+        "best_bets": best,
+        "unmatched": _unmatched(rows),
+        "by_pool": _by_pool(bought, names),
+    }
 
 
 # ---------------------------------------------------------------- the day's card
@@ -236,7 +302,7 @@ def _next_race(posts: dict[int, datetime], now_utc: datetime) -> tuple[int, date
 
 
 def _frozen_board(day_rows: _DayRows, race_id: str, post: datetime) -> RaceBoard | None:
-    """The latest row of each price captured at or before post - 2 (the ladder's T-2 rule)."""
+    """The latest row of each price captured at or before post - 2 (by capture time)."""
     refs = day_rows.refs.get(race_id, {}).get(FREEZE_MIN, {})
     rows = [row for _, _, row in sorted(refs.values(), key=lambda e: e[1])]
     if not rows:
@@ -257,6 +323,7 @@ def _empty(race_date: date, venue: str, now_utc: datetime) -> dict[str, Any]:
         "note": None,
         "best_bets": [],
         "unmatched": [],
+        "by_pool": [],
     }
 
 
@@ -294,7 +361,7 @@ def build_best_bets(
     key = ("best-bets-logs", race_date, day_dir, venue)
     day_rows = cache.get(key)
     if day_rows is None:
-        day_rows = cache[key] = _DayRows(race_date, day_dir)
+        day_rows = cache[key] = _DayRows(race_date, day_dir, capture_minutes=(FREEZE_MIN,))
     day_rows.update([venue], now_utc, {venue: posts})
     if frozen:
         board = _frozen_board(day_rows, race_id, post)

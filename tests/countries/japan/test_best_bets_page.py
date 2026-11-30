@@ -309,7 +309,9 @@ def ticket_cells(row_el) -> tuple[str, str]:
     return shown_odds, shown_p
 
 
-def check_group(group, row: dict, tickets: set, also: list[str], rank: int, odds, where) -> None:
+def check_group(
+    group, row: dict, tickets: set, also: list[str], rank: int | None, odds, where
+) -> None:  # rank None: not checked
     got = {(t["data-best-pool"], t["data-best-combination"])
            for t in group.select("[data-best-pool][data-best-combination]")}  # fmt: skip
     assert got == tickets, (where, got)
@@ -343,7 +345,7 @@ def check_group(group, row: dict, tickets: set, also: list[str], rank: int, odds
     assert marks, where
     tone = "strong" if row["shrunk_per_100"] >= 100 else "muted"
     assert marks[0]["data-highlight"] == tone, (where, marks[0])
-    assert rank in numbers(sp.text(marks[0])), (where, sp.text(marks[0]))
+    assert rank is None or rank in numbers(sp.text(marks[0])), (where, sp.text(marks[0]))
     for other in also:
         assert other in sp.text(group), (where, other)
 
@@ -557,3 +559,94 @@ def test_the_page_polls_the_selected_venues_best_bets_and_badges_its_race(tmp_pa
     page = sp.soup(out["results"][-1]["shadow"])
     badges = badges_by_row(page, KYO3)  # KYO 3 is KYO's next race at NOW, the default draw
     assert set(badges) == {(b["pool"], b["combination"]) for b in BEST_1["best_bets"][:3]}
+
+
+# ---------------------------------------------------------------- by pool (#817)
+#
+# Contract pinned for #817: a payload with `by_pool` ([{"pool", "entries"}], test_best_bets.py)
+# is drawn as one section per pool, in the payload's order, each an element carrying
+# `data-best-pool="<pool>"` (and no `data-best-combination`: that is a ticket's). Each section
+# holds its pool's entries as `data-best-group` elements with the figures, tickets and rule text
+# of today's entries; the page draws every entry it is given (the payload cut each pool at 15).
+# A pool with no entry has no section. The race page's badges still read the flat `best_bets`.
+
+
+def pool_entry(name: str, shrunk: float, tickets: list[tuple[str, str]], also=(), **kw) -> dict:
+    def ticket(pool: str, combination: str) -> dict:
+        horses = [{"no": int(h), "name": None} for h in combination.split(",")]
+        return {"pool": pool, "combination": combination, "horses": horses}
+
+    return {
+        **rule_row(name, shrunk, **kw),
+        "highlight": "strong" if shrunk >= 100 else "muted",
+        "tickets": [ticket(p, c) for p, c in tickets],
+        "also": [{"option_id": o, "shrunk_per_100": shrunk - 5.5} for o in also],
+    }
+
+
+def pool_payload() -> tuple[dict, list[tuple[str, list[dict]]]]:
+    horses = ["1", "2", "5", "10"]
+    win = [
+        pool_entry(f"win-{i:02d}", 141.0 - 4.25 * i, [("WIN", horses[i % 4])], n=120 + i)
+        for i in range(15)
+    ]
+    pair = lambda i: f"{horses[i % 4]},{horses[(i + 1) % 4]}"  # noqa: E731
+    exacta = [
+        pool_entry(f"exacta-{i:02d}", 90.0 - 1.5 * i, [("FORECAST", pair(i))],
+                   meetings=25 + i, variants=8 + i)
+        for i in range(15)
+    ]  # fmt: skip
+    pools = [
+        ("WIN", win),
+        ("PLACE", [pool_entry("place-10", 97.5, [("PLACE", "10")], n=640, meetings=90)]),
+        ("QUINELLA_PLACE", [
+            pool_entry("box-123", 105.0, BOX, also=[ROW_COPY["option_id"]], n=300, meetings=48),
+            pool_entry("wide-12", 62.0, [("QUINELLA_PLACE", "1,2")]),
+        ]),
+        ("FORECAST", exacta),
+        ("Other", [pool_entry("unlabelled-win-5", 120.0, [("WIN", "5")], n=222, meetings=35)]),
+    ]  # fmt: skip
+    best = {
+        **payload(KYO3, BEST_1["best_bets"]),
+        "by_pool": [{"pool": p, "entries": e} for p, e in pools],
+    }
+    return best, pools
+
+
+@needs_node
+def test_the_page_draws_one_section_per_pool(tmp_path):
+    best, pools = pool_payload()
+    odds = plain_odds(KYO3)
+    page = render_tab(tmp_path, best)[0]
+    (tab,) = page.select('[data-best-venue="KYO"]')
+    sections = tab.select("[data-best-pool]:not([data-best-combination])")
+    # one section per pool with entries, in the payload's order; PLACE etc. with none are absent
+    assert [s["data-best-pool"] for s in sections] == [p for p, _ in pools]
+    absent = {"QUINELLA", "TRIO", "TIERCE", "BRACKET_QUINELLA"}
+    assert not absent & {s["data-best-pool"] for s in sections}
+    for section, (pool, entries) in zip(sections, pools, strict=True):
+        groups = section.select("[data-best-group]")
+        assert [g["data-best-group"] for g in groups] == [e["option_id"] for e in entries], pool
+        for group, entry in zip(groups, entries, strict=True):
+            tickets = {(t["pool"], t["combination"]) for t in entry["tickets"]}
+            also = [a["option_id"] for a in entry["also"]]
+            check_group(group, entry, tickets, also, None, odds, f"{pool} {entry['option_id']}")
+    # every entry is in exactly one section, and none is drawn outside one: 15 + 1 + 2 + 15 + 1
+    drawn = [g["data-best-group"] for g in tab.select("[data-best-group]")]
+    assert len(drawn) == 34 == len(set(drawn))
+    assert drawn == [g["data-best-group"] for s in sections for g in s.select("[data-best-group]")]
+    # the tickets keep their own pool inside a section
+    for section in sections[:4]:
+        for t in section.select("[data-best-pool][data-best-combination]"):
+            assert t["data-best-pool"] == section["data-best-pool"]
+    html = str(page)
+    assert not sp.stake_words_in(html), sorted(set(sp.stake_words_in(html)))
+    assert not sp.AMOUNT_INPUTS.search(html)
+    # the race page's badges are still the first three of the flat list
+    (race_page,) = render_race(tmp_path, best)
+    badges = badges_by_row(race_page, KYO3)
+    assert set(badges) == {(b["pool"], b["combination"]) for b in best["best_bets"][:3]}
+    # a payload with no entries in any pool has no section and no group
+    empty = {**best, "by_pool": []}
+    (bare,) = render_tab(tmp_path, empty)
+    assert not bare.select("[data-best-pool]:not([data-best-combination])")
