@@ -268,6 +268,40 @@ named blocks' first `first_year` to the last race year of the jravan races, take
 file's footer statistics. A block is built from its own `first_year` on. With no `--block` it builds
 every block. The build reads one year at a time with column-scoped reads (the 16 GB Mac).
 
+## The data dictionary and the check
+
+`dictionary.py` (#895) holds the data dictionary.
+
+- `dictionary(blocks=None)` returns one row per declared column of every block, with the fields
+  `column, block, panel, kind, dtype, source, rule, approximations, note`. Blocks come in registry
+  order and columns in declared order, so a key column has a row in each block.
+- `resolve(columns, blocks=None)` maps each column to its block. A key maps to `spine`, and an
+  undeclared column is a KeyError.
+
+`horsetrack japan frame dictionary [--write-doc]` writes the private
+`$HORSETRACK_DATA_DIR/reports/frame-dictionary.md` through `write_report` (sources jravan and
+jrdb). The report holds the dictionary and each column's non-null share per year of the built files,
+counted from the Parquet footers' null counts. With `--write-doc` it also writes
+`docs/specs/frame-dictionary.md`, which holds only the declarations (names, kinds, dtypes, sources,
+rules and notes) and no figure from the data. A JRDB block's column names may be committed, its
+values never (D21).
+
+`horsetrack japan frame check [--year YYYY ...]` runs `check.check_frame` and writes
+`reports/frame-check.md` through `write_report`. It exits 1 on any failure, else 0, and 2 on an
+error. It reads one file and a few columns at a time. A file fails when:
+
+- it lacks a declared column of its block or holds an undeclared one, or its columns are out of
+  declared order;
+- it is a runners file whose keys are not the spine's of that year in the spine's order, or whose
+  keys are null or repeated;
+- a `race_date` is a holdout day (`is_holdout_day`);
+- a `has` column holds anything but 0 and 1, or a `has_<block>` 0 row holds a value in a feature
+  column of the block (`y_has_<block>`: a label column).
+
+A built file of an undeclared block also fails, and so does a `--year` without a spine file. Each
+block's sources (its build records' inputs) whose row groups may mix a holdout day with development
+days, by the footers' race_date min and max, give a warning, never a failure.
+
 ## The capture panel
 
 `blocks/captures.py`, the long block `captures` (#899; rule `avail`, key `race_id, horse_no,
@@ -316,6 +350,36 @@ and the checkpoint blocks (#900).
   every year built, or the named years (a year not built is a FileNotFoundError); only `columns`;
   and with `before` (an aware datetime) only the rows with `avail_utc <= before`, whether or not
   `avail_utc` is among the columns.
+
+## The board checkpoint blocks
+
+`blocks/board.py`, the runners blocks `board_<cp>` for each cp in `checkpoints.CHECKPOINTS`
+(`eve, morning, t60, t30, t20, t11, t6`; #900; rule `avail`, `block_rule('odds_timeseries')`,
+every year from 2003): each runner's WIN and PLACE board at that checkpoint.
+
+- The board of a race at cp is `checkpoint_rows(day, checkpoint=cp, lag=)` on each of the year's
+  day files, read as the capture panel reads them (`captures.read_days` under
+  `captures.board_lag()`: one day at a time, column-scoped, no holdout day opened, the same
+  counts and inputs). It does not read the panel, so a block builds on its own and in any order.
+  Eve and morning are the kept capture of that kind; `t<k>` the latest non-post-close row of each
+  (pool, combination) stamped at or before post - max(k, post_close_min) min, whether or not the
+  panel keeps that capture, so t11 and t6 are `board.snapshot.history_checkpoint`. For the t
+  checkpoints only the WIN and PLACE rows and the four pool totals are read.
+- Its columns, per runner (the spine's horse_no):
+  - `board_<cp>_stamp_utc` (timestamp[us, UTC]), the stamp of the runner's WIN row used (its
+    PLACE row's without one), and `board_<cp>_age_s` (float64), the row's post_utc - that stamp
+    in seconds;
+  - `board_<cp>_win_odds`, `_place_lo`, `_place_hi` (float32, null where unpriced or scratched)
+    and `board_<cp>_scratched` (bool, true where the WIN or PLACE row used is `SCR`);
+  - `board_<cp>_win_pool_yen`, `_place_pool_yen`, `_bracket_pool_yen`, `_quinella_pool_yen`
+    (float64): the race's `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA and QUINELLA on
+    that board, each the pool's own latest total, null where there is none;
+  - `board_<cp>_avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and pool-total
+    rows used: the race's board is in hand only once its latest row is, even for a runner whose
+    own WIN row is older;
+  - `has_board_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
+    every other column null (a runner on no capture, a race without rows, a day without a file).
+    Counted `rows_without_board_<cp>`.
 
 ## The pair panel
 
@@ -546,7 +610,7 @@ their owner rules, and the `pending` blocks of #910 to #915 follow those rules o
 | `y_price` | runners | jravan (final_odds, pool_votes, dividends) | label | #897 Add the final odds, votes and dividends label block to the frame |
 | - | - | - | - | #898 Refuse y_ labels and unruled frame columns at the model boundary |
 | `captures` | long | jravan (odds_timeseries day files) | avail | #899 Build the board capture panel from the JRA-VAN history |
-| `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (via `captures`) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
+| `board_<cp>` (eve, morning, t60, t30, t20, t11, t6) | runners | jravan (odds_timeseries day files, read as `captures` reads them) | avail | #900 Add the WIN and PLACE board checkpoint blocks to the frame |
 | `pairs_board`; `pairs_<cp>` | pairs; runners | jravan (odds_timeseries, final_odds, pool_votes, dividends) | avail (`pairs_board` with `y_` labels) | #901 Add the Quinella and bracket pair panel and per-horse summaries |
 | `log_t3`, `log_t2`; `log_pairs` | runners; pairs | our odds logs | avail | #902 Add the T-3 and T-2 blocks from our own odds logs |
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`; `jrdb_tyb`; `y_jrdb_sed`, `y_jrdb_skb` | runners | jrdb (jrdb_pre_race, jrdb_workouts, jrdb_post_race) | avail; `jrdb_tyb` pending with its live-fetch avail; label | #903 Add the JRDB pre-race, workout and post-race blocks to the frame |
