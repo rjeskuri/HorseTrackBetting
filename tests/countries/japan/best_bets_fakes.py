@@ -584,3 +584,292 @@ def write_page_clock_day(logged_days: int = 5) -> None:
 
 
 _check_tables()
+
+
+# --------------------------------------------------------------------------- plans (#820)
+#
+# The plan family's leaderboard rows as `leaderboard_backfill._plans_rows` writes them (#816):
+# option '<family>/<variant>', variant '<pool>|cover<n>|k<k>@T-<k>' ('-' for no cover or no
+# upside, 'placebo:' before a placebo twin, kind 'comparator'), and each cover + upside variant's
+# descriptive '<option>/vs-upside-only' row (kind 'other', never ranked).
+#
+# The live ensemble is steered so its P(win) is known by hand: the board member reads one feature
+# (BOARD_FEATURES[0], mean 0, std 1, beta 2), the form member one (FORM_FEATURES[0], beta 0), and
+# the stack's member coefficients are +0.5 and -0.5, so with x_h the board feature of horse h
+#   p_h = q_h exp(x_h) / sum_j q_j exp(x_j),   p_h / q_h = exp(x_h) / sum_j q_j exp(x_j)
+# (q the projected Win chance; every live day post-reform, the era term times 0). The tests read
+# p through `ensemble_live_fakes.reference_p`, never through the code under test.
+#
+# `ref_tickets` is the tests' own reading of #815's plans (betting/plans.py's docstring): the cover
+# is the top `cover_n` starters by p (ties to the lower number), as singles (Win), their pairs
+# (Quinella) or the brackets of their pairs (Bracket quinella); the upside is every combination
+# whose model chance is at least k x the crowd's. The crowd's chance is the pool's 1/odds on the
+# board normalised to 1; the model's Quinella and bracket chances are plain Harville on p (the
+# ordering fit HARVILLE, lambdas 1 and 1): P(a then b) = p_a p_b / (1 - p_a).
+
+import itertools  # noqa: E402
+
+import ensemble_live_fakes as elf  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from horsetrack.countries.japan.models.v0.loader import EnsembleEntry  # noqa: E402
+from horsetrack.countries.japan.models.v0.ordering import OrderingFit  # noqa: E402
+
+PLANS_FAMILY = "japan-plans-v1-provisional"
+QUINELLA, BRACKET_Q = "QUINELLA", "BRACKET_QUINELLA"
+HARVILLE = OrderingFit("discounted_harville", (1.0, 1.0), "plans-live-harville", 1000)
+PLAN_VARIANTS = 344  # the family's variants (172 plans x 2 checkpoints), placebo twins aside
+
+
+def plan_variant(pool: str, cover_n: int | None, k: float | None, checkpoint: int) -> str:
+    n = "-" if cover_n is None else str(cover_n)
+    x = "-" if k is None else f"{k:g}"
+    return f"{pool}|cover{n}|k{x}@T-{checkpoint}"
+
+
+def plan_option(pool: str, cover_n: int | None, k: float | None, checkpoint: int) -> str:
+    return f"{PLANS_FAMILY}/{plan_variant(pool, cover_n, k, checkpoint)}"
+
+
+def plan_row(
+    pool: str,
+    cover_n: int | None,
+    k: float | None,
+    shrunk: float | None,
+    *,
+    checkpoint: int = 11,
+    n: int | None = 150,
+    meetings: int | None = 30,
+    raw: float | None = None,
+    variants: int = PLAN_VARIANTS,
+    placebo: bool = False,
+) -> LeaderboardRow:
+    """One plan row; raw defaults to shrunk + 9.5, the CI to raw - 40.25 .. raw + 38.5."""
+    variant = plan_variant(pool, cover_n, k, checkpoint)
+    if placebo:
+        variant = f"placebo:{variant}"
+    if raw is None and shrunk is not None:
+        raw = shrunk + 9.5
+    measured = raw is not None
+    return LeaderboardRow(
+        option_id=f"{PLANS_FAMILY}/{variant}",
+        family_id=PLANS_FAMILY,
+        ticket=816,
+        kind="comparator" if placebo else "rule",
+        pool=pool,
+        segment="all",
+        rule=f"{pool}: cover {cover_n}, upside k {k}; 100 yen a ticket",
+        selection=f"predicted_final@T-{checkpoint}",
+        sources=("jravan", "jra"),
+        variants_searched=variants,
+        status="scored" if measured else "failed",
+        return_per_100=raw,
+        ci_lo=raw - 40.25 if measured else None,
+        ci_hi=raw + 38.5 if measured else None,
+        ci_level=0.95 if measured else None,
+        n=n if measured else None,
+        n_unit="races" if measured else None,
+        n_meetings=meetings if measured else None,
+        payout_rate=0.8,
+        shrunk_per_100=shrunk,
+        licensed=True,
+        note="provisional: board and form members",
+    )
+
+
+def pairing_row(pool: str, cover_n: int, k: float, value: float, *, checkpoint: int = 11):
+    """The descriptive gain row of a cover + upside variant over upside only (never ranked)."""
+    option = plan_option(pool, cover_n, k, checkpoint)
+    return LeaderboardRow(
+        option_id=f"{option}/vs-upside-only",
+        family_id=PLANS_FAMILY,
+        ticket=816,
+        kind="other",
+        pool=pool,
+        segment="all",
+        rule="the gain over upside only",
+        selection=f"predicted_final@T-{checkpoint}",
+        sources=("jravan", "jra"),
+        variants_searched=PLAN_VARIANTS,
+        status="scored",
+        return_per_100=value,
+        ci_lo=value - 20.0,
+        ci_hi=value + 20.0,
+        ci_level=0.95,
+        n=900,
+        n_unit="races",
+        n_meetings=90,
+        shrunk_per_100=value,
+        licensed=True,
+        descriptive=True,
+    )
+
+
+def plan_distractors(checkpoint: int) -> list[LeaderboardRow]:
+    """Rows that are never a plan at T-`checkpoint`, each ranked above every real candidate and
+    each buying something on any board if it were read: a placebo twin, a descriptive pairing
+    row, rows under the thresholds, an unmeasured row, a #713 best-bet row and plan rows of the
+    other checkpoint."""
+    other = 6 if checkpoint == 11 else 11
+    return [
+        plan_row("WIN", 1, 1.1, 400.0, checkpoint=checkpoint, placebo=True),
+        pairing_row("WIN", 1, 1.1, 390.0, checkpoint=checkpoint),
+        plan_row("WIN", 1, None, 380.0, checkpoint=checkpoint, n=99),
+        plan_row("WIN", 2, None, 370.0, checkpoint=checkpoint, meetings=19),
+        plan_row("QUINELLA", 2, None, 360.0, checkpoint=checkpoint, n=None),
+        plan_row("QUINELLA", 3, None, None, checkpoint=checkpoint, raw=500.0),
+        row(TOP1, 350.0, k=checkpoint),
+        plan_row("WIN", 1, None, 340.0, checkpoint=other),
+        plan_row("QUINELLA", 3, None, 330.0, checkpoint=other),
+    ]
+
+
+# ------------------------------------------------------------- the steered ensemble
+
+BOARD_FEATURE = elf.BOARD_FEATURES[0]
+FORM_FEATURE = elf.FORM_FEATURES[0]
+
+
+def steered_fit(fit_id: str = "steered-820") -> dict:
+    """A live fit whose P(win) is q exp(x) normalised (module section note)."""
+    fit = elf.live_fit(7, quadratic=False, era=True, fit_id=fit_id)
+    for k in elf.CHECKPOINTS:
+        fit["member_fits"][elf.BOARD][str(k)] = {
+            "features": [BOARD_FEATURE], "mean": [0.0], "std": [1.0], "beta": [2.0], "era": 0.4,
+        }  # fmt: skip
+        fit["member_fits"][elf.FORM][str(k)] = {
+            "features": [FORM_FEATURE], "mean": [0.0], "std": [1.0], "beta": [0.0], "era": -0.3,
+        }  # fmt: skip
+        coef = fit["checkpoints"][str(k)]["coef"]
+        coef[elf.BOARD], coef[elf.FORM] = 0.5, -0.5
+    return fit
+
+
+def ensemble_entry(*, provisional: bool = True, fit: dict | None = None) -> EnsembleEntry:
+    fit = steered_fit() if fit is None else fit
+    return EnsembleEntry(members=tuple(elf.MEMBERS), provisional=provisional, fit=fit)
+
+
+def steered_inputs(horses, checkpoint: int, boost: dict[int, float]) -> pd.DataFrame:
+    """Member inputs with every column 0 but the board feature, x_h = boost.get(h, 0)."""
+    horses = sorted(int(h) for h in horses)
+    out = pd.DataFrame(
+        {
+            "horse_no": np.asarray(horses, dtype="int64"),
+            "checkpoint": np.full(len(horses), int(checkpoint), dtype="int64"),
+        }
+    )
+    values = {c: np.zeros(len(horses)) for c in elf.INPUT_COLUMNS}
+    values[BOARD_FEATURE] = np.array([float(boost.get(h, 0.0)) for h in horses])
+    return pd.concat([out, pd.DataFrame(values)], axis=1)
+
+
+def normalised_inverse(odds: dict) -> dict:
+    total = math.fsum(1.0 / o for o in odds.values())
+    return {c: (1.0 / o) / total for c, o in odds.items()}
+
+
+def reference_p(inputs: pd.DataFrame, fit: dict, win_odds: dict[int, float]) -> dict[int, float]:
+    """The ensemble's P(win) at q = the board's normalised 1/Win odds (elf.reference_p)."""
+    return elf.reference_p(inputs, fit, {h: 1.0 / o for h, o in win_odds.items()})
+
+
+# ------------------------------------------------------------- the reference plan
+
+
+def harville_pairs(p: dict[int, float]) -> dict[tuple[int, int], float]:
+    """P({first two} = {a, b}), a < b, plain Harville on p normalised."""
+    total = math.fsum(p.values())
+    q = {h: v / total for h, v in p.items()}
+    return {
+        (a, b): q[a] * q[b] / (1.0 - q[a]) + q[b] * q[a] / (1.0 - q[b])
+        for a, b in itertools.combinations(sorted(q), 2)
+    }
+
+
+def bracket_pairs(p: dict[int, float], brackets: dict[int, int]) -> dict[tuple[int, int], float]:
+    """P({bracket of the first, bracket of the second} = {x, y}), x <= y, plain Harville."""
+    out: dict[tuple[int, int], float] = defaultdict(float)
+    for (a, b), v in harville_pairs(p).items():
+        x, y = sorted((brackets[a], brackets[b]))
+        out[(x, y)] += v
+    return dict(out)
+
+
+def _text(combo) -> str:
+    return ",".join(str(h) for h in combo)
+
+
+def ref_tickets(
+    pool: str,
+    cover_n: int | None,
+    k: float | None,
+    p: dict[int, float],
+    *,
+    win: dict[int, float],
+    quinella: dict | None = None,
+    bracket: dict | None = None,
+    brackets: dict[int, int] | None = None,
+) -> set[tuple[str, str]]:
+    """The plan's tickets as (pool, combination text), by hand (module section note). `win`,
+    `quinella`, `bracket`: the board's odds; the starters are the horses of `win`."""
+    brackets = brackets or {}
+    starters = sorted(win)
+    chosen: set[tuple[int, ...]] = set()
+    if cover_n is not None:
+        top = sorted(starters, key=lambda h: (-p[h], h))[:cover_n]
+        if pool in ("WIN", "PLACE"):
+            chosen |= {(h,) for h in top}
+        elif pool == QUINELLA:
+            chosen |= set(itertools.combinations(sorted(top), 2))
+        else:
+            chosen |= {
+                tuple(sorted((brackets[a], brackets[b]))) for a, b in itertools.combinations(top, 2)
+            }
+    if k is not None:
+        if pool == "WIN":
+            model = {(h,): v for h, v in p.items()}
+            crowd = {(h,): v for h, v in normalised_inverse(win).items()}
+        elif pool == QUINELLA:
+            model = harville_pairs(p)
+            crowd = normalised_inverse(quinella) if quinella else {}
+        elif pool == BRACKET_Q:
+            model = bracket_pairs(p, brackets)
+            crowd = normalised_inverse(bracket) if bracket else {}
+        else:
+            raise ValueError(f"no reference for {pool} upside")
+        chosen |= {c for c, v in model.items() if c in crowd and v >= k * crowd[c]}
+    runners: dict[int, int] = defaultdict(int)
+    for h in starters:
+        if h in brackets:
+            runners[brackets[h]] += 1
+    if pool == BRACKET_Q:
+        chosen = {
+            (x, y) for x, y in chosen if runners[x] >= (2 if x == y else 1) and runners[y] >= 1
+        }
+    return {(pool, _text(c)) for c in chosen}
+
+
+def upside_ratios(
+    pool: str, p: dict[int, float], *, win: dict, quinella=None, bracket=None, brackets=None
+) -> dict[tuple[int, ...], float]:
+    """Model chance / crowd chance of each combination the crowd prices (a test's premise)."""
+    if pool == "WIN":
+        crowd = normalised_inverse(win)
+        return {(h,): p[h] / crowd[h] for h in win}
+    if pool == QUINELLA:
+        model, crowd = harville_pairs(p), normalised_inverse(quinella)
+    else:
+        model, crowd = bracket_pairs(p, brackets), normalised_inverse(bracket)
+    return {c: model[c] / v for c, v in crowd.items() if c in model}
+
+
+def flat_stake_shipped() -> int:
+    """betting.yaml's flat stake, read from the shipped file itself."""
+    import yaml
+
+    from horsetrack.core import config as core_config
+
+    path = Path(core_config._COUNTRIES) / "japan" / "config" / "betting.yaml"
+    return int(yaml.safe_load(path.read_text(encoding="utf-8"))["flat_stake_yen"])

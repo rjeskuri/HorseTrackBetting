@@ -55,6 +55,7 @@ from __future__ import annotations
 import copy
 import random
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -707,3 +708,133 @@ def test_the_page_names_the_checkpoint_and_the_measured_at_note(tmp_path):
     # the logged-days note follows the payload, not a fixed text
     notes = [sp.text(p.select("[data-best-measured]")[0]) for p in pages[2:]]
     assert "7 days" in notes[0] and "12 days" in notes[1] and "12 days" not in notes[0]
+
+
+# ---------------------------------------------------------------- plans (#820)
+#
+# With `plans` in the payload (test_best_bets.py: one entry per upcoming race, ranked, each
+# {"race_no", "race_id", "post_utc", "checkpoint_min", "plan", "reason"}), the tab draws ONE element
+# `data-best-plans` before any pool section, holding one element `data-best-plan="<race_id>"` per
+# entry in the payload's order (each race once). A plan's element holds:
+# - one element per ticket, `data-plan-ticket` with `data-plan-pool` and `data-plan-combination`
+#   (the ticket's numbers in its text); never `data-best-pool`, which marks the pool sections;
+# - the cost, an element `data-plan-cost` whose text holds cost_yen (thousands separators allowed);
+# - the plan row's shrunk return per 100 yen in a `data-col="shrunk"` cell;
+# - when the plan's `provisional` is true, one element `data-plan-provisional` whose text says
+#   "provisional"; none when it is false.
+# An entry without a plan draws no ticket and shows its `reason` (escaped like every feed text).
+# The plans section carries no inline style (no colour by value), and the tab keeps the stake-word
+# and no-input rules. A payload without `plans` draws no plan element.
+
+
+def plan_entry(no: int, shrunk: float | None, pool=None, tickets=(), *, cover_n=None, k=None,
+               provisional=True, reason=None) -> dict:  # fmt: skip
+    race_id = sp.rid("KYO", no)
+    plan = None
+    if shrunk is not None:
+        bracket = pool == "BRACKET_QUINELLA"
+        plan = {
+            "pool": pool,
+            "cover_n": cover_n,
+            "k": k,
+            "option_id": f"japan-plans-v1-provisional/{pool}|cover{cover_n}|k{k}@T-11",
+            "shrunk_per_100": shrunk,
+            "return_per_100": shrunk + 12.5,
+            "ci_lo": shrunk - 30.0,
+            "ci_hi": shrunk + 52.0,
+            "ci_level": 0.95,
+            "n": 310 + no,
+            "n_meetings": 44 + no,
+            "variants_searched": 344,
+            "provisional": provisional,
+            "tickets": [
+                {
+                    "pool": pool,
+                    "combination": c,
+                    "horses": None
+                    if bracket
+                    else [{"no": int(h), "name": f"Runner {h}"} for h in c.split(",")],
+                }
+                for c in tickets
+            ],  # fmt: skip
+            "cost_yen": 1000 * len(tickets),
+        }
+    return {
+        "race_no": no,
+        "race_id": race_id,
+        "post_utc": sp.utc_text(sp.jst(10, 10) + timedelta(minutes=35 * (no - 3))),
+        "checkpoint_min": 11,
+        "plan": plan,
+        "reason": reason,
+    }
+
+
+PLAN_ENTRIES = [
+    plan_entry(5, 140.0, "WIN", ("7", "9"), k=2.0),
+    plan_entry(3, 120.5, "QUINELLA", ("1,2", "1,10", "2,10"), cover_n=2, k=1.25),
+    plan_entry(10, 101.0, "BRACKET_QUINELLA", ("3,8", "8,8"), cover_n=3, k=1.5,
+               provisional=False),
+    plan_entry(4, None, reason="no member inputs <b>for this race</b>"),
+    plan_entry(7, None, reason="no board captured yet"),
+]  # fmt: skip
+
+
+def plans_payload(entries=PLAN_ENTRIES) -> dict:
+    best, _ = pool_payload()
+    return {**best, "plans": copy.deepcopy(entries)}
+
+
+@needs_node
+def test_the_page_draws_plans_before_the_pool_sections_with_the_provisional_label(tmp_path):
+    best = plans_payload()
+    shuffled = plans_payload([PLAN_ENTRIES[i] for i in (2, 0, 4, 1, 3)])  # the payload's order
+    bare, _ = pool_payload()  # an older payload: no `plans` key
+    page, other, without = render_tab(tmp_path, best, shuffled, bare)
+    for got, entries in ((page, PLAN_ENTRIES), (other, shuffled["plans"])):
+        (tab,) = got.select('[data-best-venue="KYO"]')
+        sections = tab.select("[data-best-plans]")
+        assert len(sections) == 1, sections
+        plans = tab.select("[data-best-plan]")
+        assert [p["data-best-plan"] for p in plans] == [e["race_id"] for e in entries]
+        assert all(any(up is sections[0] for up in p.parents) for p in plans)
+        # before every pool section: document order
+        order = {id(el): i for i, el in enumerate(tab.find_all(True))}
+        pools = tab.select("[data-best-pool]:not([data-best-combination])")
+        assert pools, "the pool sections are still drawn"
+        assert order[id(sections[0])] < min(order[id(s)] for s in pools)
+        assert max(order[id(p)] for p in plans) < min(order[id(s)] for s in pools)
+        for el, entry in zip(plans, entries, strict=True):
+            where = entry["race_id"]
+            plan = entry["plan"]
+            tickets = el.select("[data-plan-ticket]")
+            if plan is None:
+                assert not tickets, where
+                assert entry["reason"] in sp.text(el), (where, sp.text(el))
+                assert not el.select("b"), where  # the reason is escaped text
+                assert not el.select("[data-plan-provisional]"), where
+                continue
+            got_tickets = [(t["data-plan-pool"], t["data-plan-combination"]) for t in tickets]
+            assert got_tickets and set(got_tickets) == {
+                (plan["pool"], t["combination"]) for t in plan["tickets"]
+            }, (where, got_tickets)
+            assert len(got_tickets) == len(plan["tickets"]), where
+            for t in tickets:
+                numbers_shown = {int(x) for x in re.findall(r"\d+", sp.text(t))}
+                assert {int(h) for h in t["data-plan-combination"].split(",")} <= numbers_shown
+            (cost,) = el.select("[data-plan-cost]")
+            assert plan["cost_yen"] in numbers(sp.text(cost).replace(",", "")), sp.text(cost)
+            assert near(sp.text(sp.cell(el, "shrunk")), plan["shrunk_per_100"]), where
+            marks = el.select("[data-plan-provisional]")
+            if plan["provisional"]:
+                assert len(marks) == 1, (where, marks)
+                assert "provisional" in sp.text(marks[0]).lower(), (where, sp.text(marks[0]))
+            else:
+                assert not marks, (where, marks)
+        assert "style=" not in str(sections[0]).lower()
+        html = str(got)
+        assert not sp.stake_words_in(html), sorted(set(sp.stake_words_in(html)))
+        assert not sp.AMOUNT_INPUTS.search(html)
+    # a payload without plans draws none, and its pool sections as before
+    (tab,) = without.select('[data-best-venue="KYO"]')
+    assert not tab.select("[data-best-plan]") and not tab.select("[data-best-plans]")
+    assert tab.select("[data-best-pool]:not([data-best-combination])")
