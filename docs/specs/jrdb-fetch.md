@@ -2,9 +2,10 @@
 
 Code: `src/horsetrack/countries/japan/jrdb/fetch.py` (#718). It downloads one race day's JRDB
 member files with the owner's login into `$HORSETRACK_DATA_DIR/raw/jrdb/`, where
-`horsetrack japan jrdb build` (`jrdb/tables.py`) reads them. JRDB is licensed for private use
-(D21): the files, and anything built on them, stay under the data dir. This spec holds rules
-only, no JRDB value or count.
+`horsetrack japan jrdb build` (`jrdb/tables.py`) reads them; `jrdb/backfill.py` (#923) takes the
+history from 1999 under the same rules ([The backfill](#the-backfill)). JRDB is licensed for
+private use (D21): the files, and anything built on them, stay under the data dir. This spec
+holds rules only, no JRDB value or count.
 
 ## Command
 
@@ -42,8 +43,10 @@ knowledge of JRDB's member data, until measured: each manifest entry records `pu
 | SED, SKB | 成績データ and its extension: results | after the races | `--families` only |
 | SEC | results served only as .lzh | after the races | `--families` only; stored as served, not unpacked (no decoder) |
 
-JOA is not fetched: it has no zip day file, and an .lzh alone in `raw/jrdb/JOA/` would stop the
-build.
+The nightly fetch does not take JOA, OZ, OW, OU, OT or HJC. Only the backfill asks for them, at
+the datazip shapes (the day file and the year pack), and records each file JRDB does not serve
+there as missing. No .lzh is asked for them, so neither command leaves an .lzh alone in
+`raw/jrdb/JOA/`, which would stop the build.
 
 ## What is written
 
@@ -68,7 +71,8 @@ stops the run before anything is sent and is left byte for byte.
 A file is held, and never requested, when a `files` entry names its url_path or its file, or
 its archive is on disk. A missing file is asked for again only once `MIN_RECHECK` (1 hour) has
 passed since its `checked_utc`, or with `--retry-missing`; an entry without `checked_utc` (the
-backfill's shape) can be asked for at once. A missing file then fetched leaves `missing`.
+shape of the owner's earlier downloads) can be asked for at once. The backfill has no recheck
+interval (below). A missing file then fetched leaves `missing`.
 
 ## Stop rule
 
@@ -138,3 +142,49 @@ Print and reinstall it after a change of the Mac's time zone or a daylight-savin
 hour is fixed at print time). The unattended run needs the login keychain unlocked (the Mac's
 user logged in) and `security` allowed to read the item: if macOS asks on the first run, choose
 "Always Allow", or the run finds no password and stops with the keychain message. Holdout days are fetched and built like any other; no study reads them (D14).
+
+## The backfill
+
+Code: `src/horsetrack/countries/japan/jrdb/backfill.py` (#923), registered beside the fetch. It
+takes a family's history from 1999, the six families never pulled before included, with the
+fetch's own code for every request, file and manifest entry.
+
+```
+horsetrack japan jrdb backfill --families X,Y [--from YYYY] [--to YYYY-MM-DD] [--dry-run]
+                               [--retry-missing]
+```
+
+| option | meaning |
+|---|---|
+| `--families` | required: any of the fetch's zip families (BAC, KAB, KYI, CYB, CHA, KKA, UKC, TYB, SED, SKB) and JOA, OZ, OW, OU, OT, HJC, all at the datazip shapes. An unknown code, the lzh family SEC included: exit 2, nothing sent or written |
+| `--from` | the first year (YYYY); default 1999 |
+| `--to` | the last day (YYYY-MM-DD), inclusive; default today in Asia/Tokyo. A day after today, or before 1 January of `--from`: exit 2 |
+| `--dry-run` | resolves the login, prints the URL path of every file a real run now would request, in its order; held, recorded-missing and holdout files are only counted; sends and writes nothing |
+| `--retry-missing` | asks again for files recorded missing |
+
+The plan, per family (in the order named) and year of the range:
+
+- The year pack `https://jrdb.com/member/datazip/<Fam>/<FAM>_<YYYY>.zip` when the whole year is
+  inside the range, the year is before the current year in Tokyo, no day of the year (raced or
+  not) is a holdout day (`core.eval.holdout.is_holdout_day`), and the pack is not recorded
+  missing (or `--retry-missing` is given).
+- A held pack covers its year: nothing more of that year is asked for, whatever the range.
+- Otherwise the day file of every race day of the jravan `meetings` table in the range (only its
+  `race_date` column is read; no table: exit 1, nothing sent) that is not a holdout day, not
+  held, and not recorded missing (or `--retry-missing` is given).
+- Packs first, then day files; within each, family by family in time order.
+
+A pack answering 404 or 410 is recorded in `missing`, and its year's day files, by the rules
+above, are asked for after the planned files in the same run. A file recorded missing, pack or
+day file, is asked for again only with `--retry-missing`: the backfill has no recheck interval.
+
+A pack is stored as `raw/jrdb/<FAM>/<FAM>_<YYYY>.zip`, as served, its `.txt` members unpacked
+beside it under their base names by the day file's rules (a member written over any of the same
+name), and recorded by a `files` entry of the same keys. `tables.collect` reads each day's
+delivery once.
+
+Everything else is the fetch's: a held file is never requested, the stop rule, the closed hours
+(a run starting in them sends nothing and exits 0; one reaching them stops before its next
+request and exits 0), the manifest, and the login (the account from `HORSETRACK_JRDB_ACCOUNT`, the
+password from the keychain item only and on no argv; neither in output, logs or files). Unlike the nightly
+fetch, the backfill never requests a holdout day (D14).
