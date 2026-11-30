@@ -159,8 +159,10 @@ def check(reply: Reply, venue, no, checkpoint, frozen, board, post=None) -> None
     assert datetime.fromisoformat(got["race"]["post_utc"]) == post, where
     assert got["checkpoint_min"] == checkpoint, where
     assert got["frozen"] is frozen, where
-    fx.check_bets(got["best_bets"], board, checkpoint, where)
-    assert {u["option_id"] for u in got["unmatched"]} == fx.unmatched_ids(checkpoint), where
+    # #818: T-11 and T-6 read their own rows, the final checkpoint T-6's
+    assert got["measured_at"] == f"T-{fx.measured(checkpoint)}", where
+    fx.check_bets(got["best_bets"], board, fx.measured(checkpoint), where)
+    fx.check_unmatched(got["unmatched"], checkpoint, where)
 
 
 def test_each_venue_gets_its_next_race_and_switches_at_the_post(serve, clock):
@@ -191,9 +193,9 @@ def test_a_changed_leaderboard_file_is_read_again(serve, clock):
     fx.write_day()
     write_leaderboard(fx.all_rows())
     srv = serve()
-    clock.set(fx.jst(9, 59))  # TOK 1, T-10, board A
+    clock.set(fx.jst(9, 54))  # TOK 1, T-11, board A
     reply = best(srv, "TOK")
-    check(reply, "TOK", 1, 10, False, "A")
+    check(reply, "TOK", 1, 11, False, "A")
     first = reply.json()["best_bets"]
     assert (first[0]["pool"], first[0]["combination"]) == ("WIN", "2")
     flipped = [
@@ -220,9 +222,9 @@ def test_best_bets_is_gated_by_the_token(serve, clock):
     wrong = best(srv, "TOK", "&t=" + other)
     assert wrong.status == 404 and wrong.body == b""
     granted = best(srv, "TOK", "&t=" + ACCESS)
-    check(granted, "TOK", 1, 10, False, "A")
+    check(granted, "TOK", 1, 11, False, "A")
     cookie = granted.headers["Set-Cookie"].split(";")[0]
-    check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 10, False, "A")
+    check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 11, False, "A")
 
 
 def test_the_best_page_is_served_behind_the_token_like_the_race_page(serve, clock):

@@ -40,6 +40,12 @@ test_shadow_page_pools.py's:
 - `poll()` also GETs `best-bets?venue=<the selected venue>` (relative or rooted), and the page
   draws the badges of the race drawn from it.
 - No stake words and no inputs in either rendering (test_shadow_page.py's rule).
+- The checkpoint (#818, owner decision 3a): the tab has one element `data-best-checkpoint` naming
+  the payload's checkpoint as `T-<checkpoint_min>` (T-11, T-6, or the final minute decision.yaml
+  names) and no other `T-<n>`. When the payload's `measured_at` is not that checkpoint (the final
+  checkpoint reads the T-6 rows) one element `data-best-measured` states it and the payload's
+  `cells` text ("logged: <n> days") as given. Nothing on the tab names #713's T-10 or T-5, and the
+  final minute is the payload's, never a fixed T-2.
 
 Every payload and feed is a synthetic object built here.
 """
@@ -68,8 +74,8 @@ def bet(rank, pool, combination, shrunk, raw, *, lo, hi, n, meetings, variants, 
         "rank": rank,
         "pool": pool,
         "combination": combination,
-        "option_id": f"japan-713-predicted-final-n8/rule-{rank}-{pool}@T-10",
-        "family_id": "japan-713-predicted-final-n8",
+        "option_id": f"japan-713-predicted-final-v2-n8/rule-{rank}-{pool}@T-6",
+        "family_id": "japan-713-predicted-final-v2-n8",
         "rule": f"rule-{rank}",
         "description": f"plain rule {rank}: {pool} on {combination} of the projected board",
         "shrunk_per_100": shrunk,
@@ -98,7 +104,7 @@ def payload(race_id: str | None, bets: list[dict], unmatched=(), venue="KYO") ->
         "race": None
         if race_id is None
         else {"race_id": race_id, "race_no": no, "post_utc": sp.utc_text(sp.jst(10, 10))},
-        "checkpoint_min": 5,
+        "checkpoint_min": 6,
         "frozen": False,
         "best_bets": bets,
         "unmatched": [{"option_id": o, "family_id": o.split("/")[0]} for o in unmatched],
@@ -109,22 +115,23 @@ BEST_1 = payload(
     KYO3,
     [
         bet(1, "WIN", "1", 131.4, 140.2, lo=101.5, hi=171.0, n=412, meetings=57, variants=176,
-            dups=("japan-713-predicted-final-n1/n1:WIN:band:lt2@T-5",
-                  "japan-713-predicted-final-x435/x435:offset:normalised:WIN:top1@T-5")),
+            dups=("japan-713-predicted-final-v2-n1/n1:WIN:band:lt2@T-6",
+                  "japan-713-predicted-final-v2-x435/x435:offset:normalised:WIN:top1@T-6")),
         bet(2, "QUINELLA_PLACE", "1,2", 100.0, 104.0, lo=71.0, hi=139.5, n=100, meetings=20,
             variants=27),
         bet(3, "PLACE", "10", 99.6, 120.3, lo=88.25, hi=152.75, n=233, meetings=41, variants=53),
         bet(4, "WIN", "2", 97.0, 111.0, lo=60.0, hi=160.0, n=180, meetings=33, variants=53),
         bet(5, "TRIO", "1,2,10", 90.0, 95.5, lo=40.0, hi=150.0, n=150, meetings=25, variants=9),
     ],
-    unmatched=("japan-82-family-l/L1:TRIO:threshold_3.0", "japan-713-predicted-final-n8/gone@T-5"),
+    unmatched=("japan-82-family-l/L1:TRIO:threshold_3.0",
+               "japan-713-predicted-final-v2-n8/gone@T-6"),
 )  # fmt: skip
 BEST_2 = payload(
     KYO3,
     [
         bet(1, "WIN", "5", 118.0, 164.0, lo=90.0, hi=230.0, n=301, meetings=62, variants=176),
         bet(2, "WIN", "2", 99.99, 102.5, lo=70.0, hi=135.0, n=510, meetings=88, variants=176,
-            dups=("japan-713-predicted-final-n8/n8:wide:1/2-3@T-5",)),
+            dups=("japan-713-predicted-final-v2-n8/n8:wide:1/2-3@T-6",)),
         bet(3, "QUINELLA_PLACE", "2,10", 64.0, 77.0, lo=30.0, hi=120.0, n=120, meetings=22,
             variants=27),
         bet(4, "PLACE", "1", 50.0, 52.0, lo=40.0, hi=64.0, n=900, meetings=120, variants=53),
@@ -171,7 +178,7 @@ def near(text: str, value: float, tol: float = 0.5) -> bool:
 
 # ---------------------------------------------------------------- the rules and their tickets
 
-N8 = "japan-713-predicted-final-n8"
+N8 = "japan-713-predicted-final-v2-n8"
 
 
 def rule_row(
@@ -180,10 +187,10 @@ def rule_row(
     """One leaderboard row's figures as the payload carries them (best_bets._figures)."""
     raw = shrunk + 7.5 if raw is None else raw
     return {
-        "option_id": f"{N8}/{name}@T-5",
+        "option_id": f"{N8}/{name}@T-6",
         "family_id": N8,
         "rule": name,
-        "selection": "predicted_final@T-5",
+        "selection": "predicted_final@T-6",
         "description": f"plain rule {name}: the projected board's pick",
         "shrunk_per_100": shrunk,
         "return_per_100": raw,
@@ -430,7 +437,7 @@ def test_rules_with_identical_ticket_sets_collapse_under_the_best_row(tmp_path):
     groups = page.select("[data-best-group]")
     assert [g["data-best-group"] for g in groups] == [
         best_row["option_id"],
-        f"{N8}/one-of-them@T-5",
+        f"{N8}/one-of-them@T-6",
     ]
 
 
@@ -650,3 +657,53 @@ def test_the_page_draws_one_section_per_pool(tmp_path):
     empty = {**best, "by_pool": []}
     (bare,) = render_tab(tmp_path, empty)
     assert not bare.select("[data-best-pool]:not([data-best-combination])")
+
+
+# ---------------------------------------------------------------- the checkpoint (#818)
+
+
+def at_checkpoint(checkpoint: int, frozen: bool, measured: str, cells: str | None) -> dict:
+    return {
+        **copy.deepcopy(BEST_1),
+        "checkpoint_min": checkpoint,
+        "frozen": frozen,
+        "measured_at": measured,
+        "cells": cells,
+    }
+
+
+CHECKPOINT_PAYLOADS = [  # (payload, its checkpoint, the measured-at note's figures or None)
+    (at_checkpoint(11, False, "T-11", None), 11, None),
+    (at_checkpoint(6, False, "T-6", None), 6, None),
+    (at_checkpoint(2, True, "T-6", "logged: 7 days"), 2, ("T-6", "logged: 7 days")),
+    (at_checkpoint(3, True, "T-6", "logged: 12 days"), 3, ("T-6", "logged: 12 days")),  # T-3
+]
+T_TOKEN = re.compile(r"\bT-(\d+)\b")
+
+
+@needs_node
+def test_the_page_names_the_checkpoint_and_the_measured_at_note(tmp_path):
+    pages = render_tab(tmp_path, *(p for p, _, _ in CHECKPOINT_PAYLOADS))
+    for page, (best, checkpoint, note) in zip(pages, CHECKPOINT_PAYLOADS, strict=True):
+        where = f"T-{checkpoint}"
+        (tab,) = page.select('[data-best-venue="KYO"]')
+        marks = tab.select("[data-best-checkpoint]")
+        assert len(marks) == 1, (where, marks)
+        assert set(T_TOKEN.findall(sp.text(marks[0]))) == {str(checkpoint)}, (
+            where, sp.text(marks[0]))  # fmt: skip
+        whole = sp.text(tab)
+        assert not {"10", "5"} & set(T_TOKEN.findall(whole)), (where, whole)  # v1's checkpoints
+        measured = tab.select("[data-best-measured]")
+        if note is not None:
+            assert len(measured) == 1, (where, measured)
+            said = sp.text(measured[0])
+            assert note[0] in said, (where, said)
+            assert note[1] in said, (where, said)
+        # the bets are drawn as before at every checkpoint
+        check_tab(page, groups_of_payload(best), plain_odds(KYO3))
+    # with the owner's T-3 the page never names a fixed T-2
+    t3 = sp.text(pages[3].select('[data-best-venue="KYO"]')[0])
+    assert "2" not in T_TOKEN.findall(t3), t3
+    # the logged-days note follows the payload, not a fixed text
+    notes = [sp.text(p.select("[data-best-measured]")[0]) for p in pages[2:]]
+    assert "7 days" in notes[0] and "12 days" in notes[1] and "12 days" not in notes[0]
