@@ -51,6 +51,7 @@ per family, each holding that family's runs.
 - [japan-debut-maiden-members-v1](japan-debut-maiden-members-v1.md)
 - [japan-debut-maiden-members-v2](japan-debut-maiden-members-v2.md)
 - [japan-debut-prior-segments-final-win](japan-debut-prior-segments-final-win.md)
+- [japan-ensemble-gbm-v1](japan-ensemble-gbm-v1.md)
 - [japan-entropy-gradient-tail-conditioned](japan-entropy-gradient-tail-conditioned.md)
 - [japan-family-l-exotic-pool-choice](japan-family-l-exotic-pool-choice.md)
 - [japan-family-l-floor-tail-favourite](japan-family-l-floor-tail-favourite.md)
