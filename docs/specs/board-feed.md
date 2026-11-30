@@ -372,7 +372,7 @@ adopted, and nothing here places or sizes a bet.
 `build_best_bets` of the day for that venue as of the server's clock (`feed.utc_now`), rebuilt at
 most every `min_rebuild_s` per venue, gzip when asked, no ETag:
 `{race_date, venue, generated_utc, race: {race_id, race_no, post_utc} | null, checkpoint_min,
-frozen, board_capture_utc, note, best_bets: [...], unmatched: [...]}`.
+frozen, board_capture_utc, note, best_bets: [...], unmatched: [...], by_pool: [...]}`.
 
 - Rows: the private leaderboard JSON (`leaderboard_build.PRIVATE_JSON` under the reports dir,
   read at the first request and again when its size or mtime changes; [] without it). Eligible:
@@ -398,11 +398,25 @@ frozen, board_capture_utc, note, best_bets: [...], unmatched: [...]}`.
   return_per_100, CI, n, n_meetings and variants_searched, `horses` (number and card name; names
   from the day's card log `<VENUE>.cards.jsonl.gz` when it has them, else null) and `highlight`:
   `strong` at a shrunk return of 100 or more, `muted` below. Model p plays no part.
+- By pool (#817): `by_pool` is `[{pool, entries}]`, the same rows grouped by bet type for the
+  best-bets page. `pool` is the row's leaderboard pool code, in the shadow page's order (WIN,
+  PLACE, QUINELLA, QUINELLA_PLACE, FORECAST, TRIO, TIERCE, BRACKET_QUINELLA), then `"Other"` for a
+  row without a pool; a pool with no entry is absent, and `[]` when there is no next race. An
+  entry is one rule (one row) with every ticket it buys: option_id, family_id, rule, `description`,
+  shrunk_per_100, return_per_100, CI, n, n_meetings, variants_searched, `highlight` as above,
+  `tickets` (`[{pool, combination, horses}]`, as in `best_bets`) and `also` (`[{option_id,
+  shrunk_per_100}]`, the rows buying the same tickets, shrunk descending). Rows buying the same
+  tickets are one entry under the row of the highest shrunk return; entries are ranked by shrunk
+  return (option_id on a tie) and each pool is cut at its first 15, independently of the other
+  pools. `best_bets` and `unmatched` are unchanged: the race page's badges read `best_bets`.
 
 The page: above the race, the selected venue's tab (`data-best-venue`; it follows the venue tabs,
 and the page polls `best-bets?venue=<that venue>` with the other feeds) lists the next race's best
-bets with their figures, the ticket's current odds from /feed and its Model p from /shadow-feed
-(`-` without one), the rule, the duplicates and the unmatched rows. On the race page the race's
+bets from `by_pool`, one section per pool (`data-best-pool`, in the payload's order, no section
+for a pool without an entry), each entry (`data-best-group`) with its figures, its tickets' current
+odds from /feed and Model p from /shadow-feed (`-` without one), the rule and the rows collapsed
+under it, then the unmatched rows. A payload without `by_pool` draws the flat list as before. Nothing is coloured by value
+beyond the strong and muted highlight classes. On the race page the race's
 top three best bets each carry a rank badge in their row (`data-best-rank`, `data-highlight`
 `strong` or `muted`, by class, never an inline style), only for the payload of the race drawn,
 and the page states the selection rule beside them (`data-best-rule`).
