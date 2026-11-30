@@ -441,7 +441,9 @@ reads one year at a time with column-scoped reads (the 16 GB Mac).
 jrdb). The report holds the dictionary and each column's non-null share per year of the built files,
 counted from the Parquet footers' null counts. With `--write-doc` it also writes
 `docs/specs/frame-dictionary.md`, which holds only the declarations (names, kinds, dtypes, sources,
-rules and notes) and no figure from the data. A JRDB block's column names may be committed, its
+rules and notes) and no figure from the data. It is compact: one section per block, each rule and
+note once as a keyed legend entry, and a block of more than 150 columns in its own file under
+`docs/specs/frame-dictionary/` so no file passes the public-tree size cap. A JRDB block's column names may be committed, its
 values never (D21).
 
 `horsetrack japan frame check [--year YYYY ...]` runs `check.check_frame` and writes
