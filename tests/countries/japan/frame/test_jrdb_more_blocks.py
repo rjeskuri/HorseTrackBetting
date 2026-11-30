@@ -27,6 +27,17 @@ order (the module they live in is the coder's choice):
   type's family, a source naming its table and column, and a rule. Every read goes through
   `spec.read_year` (the table is an input of the block's build record).
 
+#924 adds four more such blocks, one per odds family's table, each following its table's rule:
+- `jrdb_oz`: the `oz_*` columns of `jrdb_pre_race` renamed `jrdb_oz_*`, `jrdb_oz_avail_utc`,
+  `has_jrdb_oz`, joined on (race_id, horse_no); rule `block_rule("jrdb_pre_race")` ("avail").
+- `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`: every non-key column of the table of
+  the same name under `processed/jra` (`oz_quinella_odds_01_02`, `ow_wide_odds_..`,
+  `ou_exacta_odds_..`) renamed `jrdb_<column>`, `<block>_avail_utc`, `has_<block>`: the race's row
+  on every runner of the race, joined on race_id. Rule `block_rule(<table>)` at module load:
+  'pending' while availability.yaml has no rule for the table (none has one yet), with an
+  all-null avail; with a rule, what the rule gives.
+No other block takes an `oz_` column of jrdb_pre_race.
+
 All data is synthetic and written under tmp_path. Expected values are worked out here from the
 fixture rows and zoneinfo, never from the code under test. D21: nothing here is a JRDB layout or
 figure.
@@ -517,3 +528,198 @@ def test_describe_covers_every_built_column(data: Path) -> None:
         rows = fs.plain_rows(table)
         want = expected(name, FIELDS_NEXT[name])
         assert [{k: r[k] for k in want[0]} for r in rows] == want, name
+
+
+# ---------------------------------------------------------------------------------------------
+# #924: the odds families' blocks (OZ in jrdb_pre_race; the quinella, wide and exacta tables)
+# ---------------------------------------------------------------------------------------------
+
+OZ = "jrdb_oz"
+QUINELLA_T, WIDE_T, EXACTA_T = "jrdb_quinella_odds", "jrdb_wide_odds", "jrdb_exacta_odds"
+ODDS = (QUINELLA_T, WIDE_T, EXACTA_T)  # each block is named after its table
+F64 = pa.float64()
+OZ_FIELDS = (("oz_runners", F64), ("oz_win_odds", F64), ("oz_place_odds", F64))
+ODDS_FIELDS = {
+    QUINELLA_T: tuple((f"oz_quinella_odds_{p}", F64) for p in ("01_02", "01_03", "02_03")),
+    WIDE_T: tuple((f"ow_wide_odds_{p}", F64) for p in ("01_02", "02_03")),
+    EXACTA_T: tuple((f"ou_exacta_odds_{p}", F64) for p in ("01_02", "02_01", "03_01")),
+}
+# each table's races: different sets, so a block reading another's table cannot pass
+ODDS_ROWS = {QUINELLA_T: (R1, R2, R4, ORPHAN), WIDE_T: (R1, R3, ORPHAN), EXACTA_T: (R2, R5)}
+# jrdb_pre_race rows with the families that printed them (oz among them or not)
+OZ_PRE_ROWS = (
+    (R1, 1, {"kyi", "oz"}),
+    (R1, 2, {"oz"}),
+    (R1, 3, {"kyi", "kka"}),  # in the table, but OZ has no row for it: has_jrdb_oz 0
+    (R2, 1, {"oz"}),
+    (R2, 2, {"kka", "oz"}),
+    (R4, 2, {"oz"}),
+    (R5, 1, {"kyi"}),
+    (ORPHAN, 1, {"oz"}),
+)
+
+
+def write_odds_tables(data: Path) -> None:
+    """jrdb_pre_race with KYI's, KKA's and OZ's columns, and the three odds tables, rows in
+    reverse order."""
+    folder = data / "processed" / "jra"
+    fields = (*PRE_FIELDS, *OZ_FIELDS)
+    write_days(
+        folder / f"{PRE}.parquet",
+        [pre_row(r, h, f, fields) for r, h, f in reversed(OZ_PRE_ROWS)],
+        pa.schema(pre_key_fields() + list(fields)),
+    )
+    for table in ODDS:
+        write_days(
+            folder / f"{table}.parquet",
+            [bac_row(r, ODDS_FIELDS[table]) for r in reversed(ODDS_ROWS[table])],
+            pa.schema([*RACE_KEYS, *ODDS_FIELDS[table]]),
+        )
+
+
+def expected_odds_block(name: str, avail: bool) -> list[dict]:
+    """The block's rows over the spine: its family's values where the source has the row, the
+    avail at 00:00 JST of race_date there when ``avail`` (else null throughout), and has_."""
+    out = []
+    for s in fs.expected_spine(RACES, RUNNERS, YEAR):
+        if name == OZ:
+            printed = {(r, h): f for r, h, f in OZ_PRE_ROWS}.get((s["race_id"], s["horse_no"]))
+            key = (s["race_id"], s["horse_no"]) if printed and "oz" in printed else None
+            fields = OZ_FIELDS
+        else:
+            key = (s["race_id"],) if s["race_id"] in ODDS_ROWS[name] else None
+            fields = ODDS_FIELDS[name]
+        row = {k: s[k] for k in KEYS}
+        for column, kind in fields:
+            row[f"jrdb_{column}"] = None if key is None else value(column, kind, key)
+        row[f"{name}_avail_utc"] = midnight_jst(s["race_date"]) if key and avail else None
+        row[f"has_{name}"] = int(key is not None)
+        out.append(row)
+    return out
+
+
+def assert_block_rows(tables: dict[str, pa.Table], name: str, avail: bool) -> None:
+    rows = fs.plain_rows(tables[name])
+    spine = fs.expected_spine(RACES, RUNNERS, YEAR)
+    assert [tuple(r[k] for k in KEYS) for r in rows] == [
+        tuple(s[k] for k in KEYS) for s in spine
+    ], f"{name}: not the spine's rows in the spine's order"
+    want = expected_odds_block(name, avail)
+    assert [{c: r.get(c, "<absent>") for c in want[0]} for r in rows] == want, name
+    assert tables[name].schema.field(f"has_{name}").type == pa.int8(), name
+    kind = tables[name].schema.field(f"{name}_avail_utc").type
+    assert pa.types.is_timestamp(kind), (name, kind)
+
+
+def test_a_new_family_block_follows_its_tables_rule(data: Path) -> None:
+    rules = load_availability("japan")
+    # jrdb_oz follows jrdb_pre_race (the owner's rule); the odds tables have no rule yet, so
+    # their blocks are pending
+    assert block_rule(PRE) == "avail"
+    assert block_of(OZ).rule == block_rule(PRE)
+    for table in ODDS:
+        assert table not in rules, f"{table} has a rule now: this test's premise is gone"
+        assert block_rule(table) == "pending", table
+        assert block_of(table).rule == "pending", table
+    for name in (OZ, *ODDS):
+        block = block_of(name)
+        assert block.panel == "runners" and tuple(block.key) == KEYS, name
+    # no other block takes an oz_ column, and the odds blocks take no column of jrdb_pre_race
+    write_odds_tables(data)
+    for other, block in frame_blocks.registry().items():
+        names = [c.name for c in block.columns()]
+        if other not in (OZ, QUINELLA_T):
+            assert not [n for n in names if "oz_" in n], other
+        if other in ODDS:
+            assert not [n for n in names if n in ("jrdb_oz_runners", "jrdb_oz_win_odds")], other
+
+    tables = built(OZ, *ODDS)
+    assert_block_rows(tables, OZ, avail=True)
+    for table in ODDS:
+        assert_block_rows(tables, table, avail=False)  # pending: a null avail
+    for name, table in ((OZ, PRE), *((t, t) for t in ODDS)):
+        record = fs.read_json(frame_dir() / BUILD_DIR / f"{name}-{YEAR}.json")
+        assert f"processed/jra/{table}.parquet" in record["inputs"], (name, record)
+
+    # by hand: R1's undrawn runner and R3 have no OZ row; R1's 3 is in jrdb_pre_race, not OZ's;
+    # R3 is in the wide table only, R5 in the exacta table only
+    names = (OZ, *ODDS)
+    spine = fs.expected_spine(RACES, RUNNERS, YEAR)
+    flags = {
+        n: {
+            (s["race_id"], s["horse_no"]): r[f"has_{n}"]
+            for s, r in zip(spine, fs.plain_rows(tables[n]), strict=True)
+        }
+        for n in names
+    }
+    assert [flags[n][(R1, None)] for n in names] == [0, 1, 1, 0]
+    assert [flags[n][(R1, 3)] for n in names] == [0, 1, 1, 0]
+    assert [flags[n][(R1, 2)] for n in names] == [1, 1, 1, 0]
+    assert [flags[n][(R3, 1)] for n in names] == [0, 0, 1, 0]
+    assert [flags[n][(R5, 1)] for n in names] == [0, 0, 0, 1]
+    assert [flags[n][(R4, 2)] for n in names] == [1, 1, 0, 0]
+
+    # the rule is the table's: given the other JRDB files' rule, an odds block is "avail" with
+    # 00:00 JST of race_date where its table has the row; without jrdb_pre_race's rule, jrdb_oz
+    # is pending; no code change either way
+    given = {**rules, **{t: rules[RACES_T] for t in ODDS}}
+    without_pre = {k: v for k, v in rules.items() if k != PRE}
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(rules_module, "load_availability", lambda country, path=None: given)
+            _reload_blocks()
+            registry = frame_blocks.registry()
+            assert [registry[t].rule for t in ODDS] == ["avail"] * len(ODDS)
+            assert registry[OZ].rule == "avail"
+            ruled = built(*ODDS)
+            for table in ODDS:
+                assert_block_rows(ruled, table, avail=True)
+            mp.setattr(rules_module, "load_availability", lambda country, path=None: without_pre)
+            _reload_blocks()
+            assert frame_blocks.registry()[OZ].rule == "pending"
+    finally:
+        _reload_blocks()
+    assert block_of(OZ).rule == "avail"
+    assert [block_of(t).rule for t in ODDS] == ["pending"] * len(ODDS)
+
+
+def test_the_odds_blocks_describe_their_tables_columns(data: Path) -> None:
+    """Each new block declares the keys, `jrdb_<column>` per family column of its table's file
+    (a column added to the file appears, one dropped goes), its avail and has_, each with a dtype
+    of the written type's family and a source naming its table and column."""
+    write_odds_tables(data)
+    for name in (OZ, *ODDS):
+        fields = OZ_FIELDS if name == OZ else ODDS_FIELDS[name]
+        want = [*KEYS, *(f"jrdb_{c}" for c, _ in fields), f"{name}_avail_utc", f"has_{name}"]
+        assert set(declared(name)) == set(want), (name, sorted(declared(name)))
+        assert list(declared(name))[:2] == list(KEYS), name
+
+    # one more slot in the quinella table: the block follows the file
+    grown = (*ODDS_FIELDS[QUINELLA_T], ("oz_quinella_odds_03_04", F64))
+    write_days(
+        data / "processed" / "jra" / f"{QUINELLA_T}.parquet",
+        [bac_row(r, grown) for r in ODDS_ROWS[QUINELLA_T]],
+        pa.schema([*RACE_KEYS, *grown]),
+    )
+    assert "jrdb_oz_quinella_odds_03_04" in declared(QUINELLA_T)
+
+    tables = built(OZ, *ODDS)
+    for name in (OZ, *ODDS):
+        table = tables[name]
+        columns = block_of(name).columns()
+        assert [c.name for c in columns] == table.schema.names, name  # the file, in order
+        source_table = PRE if name == OZ else name
+        for c in columns:
+            kind = table.schema.field(c.name).type
+            assert family_of_dtype(c.dtype) == family_of_type(kind), (name, c.name, c.dtype)
+            assert c.rule.strip() and c.source.strip(), (name, c.name)
+            if c.name in KEYS:
+                assert c.kind == "key", c.name
+            elif c.name == f"{name}_avail_utc":
+                assert c.kind == "avail", c.name
+            elif c.name == f"has_{name}":
+                assert c.kind == "has", c.name
+            else:
+                assert c.kind == "feature", c.name
+                column = c.name.removeprefix("jrdb_")
+                assert source_table in c.source and column in c.source, (c.name, c.source)

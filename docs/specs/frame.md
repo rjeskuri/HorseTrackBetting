@@ -640,12 +640,15 @@ frame.
 through `spec.read_year(..., source='jra')` and joins each to the spine on `(race_id, horse_no)`
 (a JRDB row's horse_id is not the spine's); since #910 also `jrdb_races`, joined on `race_id`
 (the race's row on each of its runners, an undrawn one too), and `jrdb_meetings`, joined on the
-spine's `(race_date, venue)`. One block per family:
+spine's `(race_date, venue)`; since #924 the odds tables `jrdb_quinella_odds`, `jrdb_wide_odds`
+and `jrdb_exacta_odds`, joined on `race_id`. One block per family:
 
 | Block | Columns | Rule and avail |
 |---|---|---|
 | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_kka` | the table's `kyi_*`, `cyb_*`, `joa_*`, `kka_*` renamed `jrdb_kyi_*` etc. | `avail`, the jrdb_pre_race rule (`rules.avail_utc`): 00:00 JST of race_date |
 | `jrdb_bac`, `jrdb_kab` | `jrdb_races`' `bac_*`, `jrdb_meetings`' `kab_*` renamed `jrdb_bac_*`, `jrdb_kab_*` | `block_rule(<table>)` at module load: `avail` since #916 (race_date 00:00 JST, the other JRDB files' rule, KAB included), so `rules.avail_utc`; a table without a rule would be `pending`, the avail all null |
+| `jrdb_oz` (#924) | jrdb_pre_race's `oz_*` (OZ's head count, win and place odds) renamed `jrdb_oz_*` | `block_rule("jrdb_pre_race")`: `avail`, 00:00 JST of race_date |
+| `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (#924) | every non-key column of the table of the same name (`oz_quinella_odds_<NN>_<MM>`, `ow_wide_odds_..`, `ou_exacta_odds_..`) renamed `jrdb_<column>` | `block_rule(<table>)` at module load: `pending`, the avail all null, while availability.yaml has no rule for the table (the owner's, #988) |
 | `jrdb_tyb` | `tyb_*` renamed `jrdb_tyb_*`, `jrdb_tyb_fetched_utc` included | `pending`; `jrdb_tyb_avail_utc` is the fetch time where strictly before the spine's `post_utc`, else null (a year pack, a late fetch, no fetch or post time; the owner's answer on #892) |
 | `jrdb_cha` | `jrdb_workouts`' workout columns renamed `jrdb_cha_*` | `avail`: `handicap.workouts.published_at(race_date)`, (D-1) 20:00 JST |
 | `y_jrdb_sed`, `y_jrdb_skb` | `sed_*`, `skb_*` renamed `y_jrdb_sed_*`, `y_jrdb_skb_*`, with `y_has_jrdb_sed`, `y_has_jrdb_skb` | `label` |
@@ -825,7 +828,7 @@ their owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910
 | `track_first`, `track_last` | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
-| one block per confirmed JRDB family | open | jrdb | pending until the owner's rule | #924 Parse the backfilled JRDB file types into tables and blocks |
+| `jrdb_oz`; `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` | runners | jrdb (jrdb_pre_race; jrdb_quinella_odds, jrdb_wide_odds, jrdb_exacta_odds from OZ, OW, OU) | avail; pending until the owner's rule (#988) | #924 Parse the backfilled JRDB file types into tables and blocks |
 | - | - | - | - | #925 Parse the cached JMA pages into the weather table (#89 ingest) |
 | - | - | - | - | #926 Backfill JMA hourly weather to 2003-10 through core.ingest |
 | - | - | - | - | #927 Survey sources none of JRA-VAN, JRDB, JMA or JRA carry |
