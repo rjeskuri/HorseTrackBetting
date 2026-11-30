@@ -535,8 +535,10 @@ def _hand(combination, odds, hi=None, *, scr=False, morning=None) -> dict:
         "move_morning_pct": None,
         "t20_odds": None,
         "move_t20_pct": None,
-        "t2_odds": None,
-        "move_t20_t2_pct": None,
+        "t11_odds": None,
+        "t6_odds": None,
+        "tfinal_odds": None,
+        "move_t20_tfinal_pct": None,
     }
 
 
@@ -588,6 +590,7 @@ def order_feed() -> dict:
         "race_id": rid("TOK", 5),
         "post_utc": jst(11, 0).astimezone(UTC).isoformat(),
         "last_capture_utc": NOW.astimezone(UTC).isoformat(),
+        "final_min": 2,
         "pools": {p: {"investment": 1_000_000, "rows": rows} for p, rows in ORDER_POOLS.items()},
     }
     return {
@@ -890,3 +893,156 @@ def test_page_has_no_bet_or_probability_words():
         assert source.strip(), f"{path.name} is empty"
         assert not forbidden_in(source), f"{path.name}: {sorted(set(forbidden_in(source)))}"
     assert "renderBoard" in SCRIPT.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- the shadow page's rungs (#819)
+#
+# shadow.js (test_shadow_page.py has its full contract) draws the odds ladder on the rungs of
+# decision 3a: five cells per row, `data-col` "ladder-t20", "ladder-t11", "ladder-t6",
+# "ladder-tfinal" and "ladder-final", in that order, under headers "T-20", "T-11", "T-6",
+# "T-<final_min>" and "Final". The T-final cell reads the shadow ladder's key str(final_min) and
+# the plain row's `tfinal_odds`, final_min being the plain race's `final_min` (decision.yaml's
+# primary_min, 2 as shipped). The old cells "ladder-t10", "ladder-t5", "ladder-t2" are gone, and
+# neither the old ladder keys ("10", "5", and "2" unless it is final_min) nor the old plain
+# references (`t10_odds`, `t5_odds`, `t2_odds`) are read.
+
+SHADOW_SCRIPT = WEB / "shadow.js"
+RUNG_COLS = ("ladder-t20", "ladder-t11", "ladder-t6", "ladder-tfinal", "ladder-final")
+OLD_COLS = ("ladder-t10", "ladder-t5", "ladder-t2")
+
+
+def render_shadow(calls: list[tuple], tmp_path: Path) -> list[BeautifulSoup]:
+    """shadow.js's renderShadow(*args) for each call, under the board harness (shadow.js loads
+    board.js itself under node)."""
+    assert SHADOW_SCRIPT.is_file(), f"{SHADOW_SCRIPT.relative_to(REPO)} is missing"
+    out = tmp_path / "shadow-out.json"
+    steps = [{"call": "renderShadow", "args": list(args)} for args in calls]
+    proc = subprocess.run(
+        [NODE, "-e", HARNESS, str(SHADOW_SCRIPT), str(out)],
+        input=json.dumps({"steps": steps, "server": None, "now": ms(NOW), "hash": ""}),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    return [soup(r["result"]) for r in json.loads(out.read_text(encoding="utf-8"))["results"]]
+
+
+def _seen(odds):
+    return {"odds": odds, "observed": True}
+
+
+def _ahead(odds):
+    return {"odds": odds, "observed": False}
+
+
+def _plain_row(combination, odds, t20, t11, t6, tfinal) -> dict:
+    """A plain row with the new references, and the old ones a stale feed would carry (decoys)."""
+    return {
+        **_hand(combination, odds),
+        "t20_odds": t20,
+        "move_t20_pct": None if t20 is None else round((odds / t20 - 1) * 100, 1),
+        "t11_odds": t11,
+        "t6_odds": t6,
+        "tfinal_odds": tfinal,
+        "t10_odds": 91.0,
+        "t5_odds": 92.0,
+        "t2_odds": 93.0,
+    }
+
+
+def rung_feeds(final_min: int) -> tuple[dict, dict]:
+    """TOK 4, posting four minutes after NOW, on both feeds with the same post time. Each shadow
+    ladder carries the rungs 20, 11, 6, str(final_min), 0 and decoys on the old keys."""
+    post = (NOW + timedelta(minutes=4)).astimezone(UTC).isoformat()
+    race_id = rid("TOK", 4)
+    rows = [
+        _plain_row("1", 3.0, 3.4, 3.2, 3.1, None),
+        _plain_row("2", 6.0, 5.5, 5.7, 5.8, 6.1),
+        _plain_row("3", 12.0, None, None, None, None),
+    ]
+    plain = {
+        "race_date": DAY.isoformat(),
+        "generated_utc": NOW.astimezone(UTC).isoformat(),
+        "venues": [{"venue": "TOK", "races": [{
+            "race_no": 4, "race_id": race_id, "post_utc": post,
+            "last_capture_utc": NOW.astimezone(UTC).isoformat(), "final_min": final_min,
+            "pools": {"WIN": {"investment": 1_000_000, "rows": rows}},
+        }]}],
+    }  # fmt: skip
+    decoys = {"10": _seen(44.0), "5": _seen(45.0)}
+    if final_min != 2:
+        decoys["2"] = _ahead(46.0)
+    ladders = {
+        "1": {"20": _seen(3.4), "11": _seen(3.2), "6": _seen(3.1),
+              str(final_min): _ahead(2.97), "0": _ahead(2.83)},
+        "2": {"20": _seen(5.5), "11": None, "6": _seen(5.8),
+              str(final_min): _seen(6.1), "0": _ahead(6.34)},
+    }  # fmt: skip
+    entry = {"value_mean": 0.9, "value_q05": 0.8, "value_q95": 1.0, "flags": []}
+    shadow = {
+        "race_date": DAY.isoformat(),
+        "generated_utc": NOW.astimezone(UTC).isoformat(),
+        "models": {"nowcast": "rungs"},
+        "races": [{
+            "race_id": race_id, "venue": "TOK", "race_no": 4, "post_utc": post,
+            "minutes_to_post": 4.0, "tau_bucket_min": 5,
+            "board_capture_utc": NOW.astimezone(UTC).isoformat(),
+            "pools": {"WIN": {c: {**entry, "ladder": {**decoys, **lad}}
+                              for c, lad in ladders.items()}},
+        }],
+    }  # fmt: skip
+    return plain, shadow
+
+
+# the cells wanted per row (the same-schedule merge: an observed ladder point stays, a projected
+# or null one gives way to a non-null plain reference; row 3 has no shadow entry)
+RUNG_CELLS = {
+    "1": ("3.4", "3.2", "3.1", "≈3.0", "≈2.8"),
+    "2": ("5.5", "5.7", "5.8", "6.1", "≈6.3"),
+    "3": ("-", "-", "-", "-", "-"),
+}
+PLAIN_CELLS = {  # no shadow feed: the plain references, '-' for the final
+    "1": ("3.4", "3.2", "3.1", "-", "-"),
+    "2": ("5.5", "5.7", "5.8", "6.1", "-"),
+    "3": ("-", "-", "-", "-", "-"),
+}
+
+
+@needs_node
+def test_the_shadow_page_draws_the_new_rungs(tmp_path):
+    finals = (2, 5, 1)
+    calls = []
+    for final_min in finals:
+        plain, shadow = rung_feeds(final_min)
+        opts = {"now": ms(NOW), "venue": "TOK", "race": rid("TOK", 4)}
+        calls += [(plain, shadow, opts), (plain, None, opts)]
+    pages = render_shadow(calls, tmp_path)
+    for i, final_min in enumerate(finals):
+        for page, want in ((pages[2 * i], RUNG_CELLS), (pages[2 * i + 1], PLAIN_CELLS)):
+            pool_el = pool_block(race_block(page, rid("TOK", 4)), "WIN")
+            heads = [text(th) for th in pool_el.select("thead th")]
+            for combination, cells in want.items():
+                row_el = row_of(pool_el, combination)
+                where = (final_min, combination, want is RUNG_CELLS)
+                for old in OLD_COLS:
+                    assert not row_el.select(f'[data-col="{old}"]'), (where, old)
+                shown = [cell(row_el, col) for col in RUNG_COLS]
+                positions = row_el.find_all(["th", "td"], recursive=False)
+                at = [positions.index(c) for c in shown]
+                assert at == sorted(at), (where, at)
+                got = [re.sub(r"≈\s+", "≈", text(c)) for c in shown]
+                assert tuple(got) == cells, (where, got, cells)
+                for c, figure in zip(shown, cells, strict=True):
+                    assert ("projected" in classes(c)) == figure.startswith("≈"), (where, c)
+                # the headers name the rungs, each above its cells
+                for col, head in zip(RUNG_COLS, ("T-20", "T-11", "T-6", f"T-{final_min}",
+                                                 "Final"), strict=True):  # fmt: skip
+                    assert head in heads, (where, head, heads)
+                    assert heads.index(head) == positions.index(cell(row_el, col)), (where, col)
+            stale = {"T-10", "T-5", "T-2"} - {f"T-{final_min}"}  # the old rungs' headers
+            assert not stale & set(heads), (final_min, heads)
+            assert heads.count(f"T-{final_min}") == 1, (final_min, heads)
+            html = str(pool_el)
+            for decoy in ("44.0", "45.0", "46.0", "91.0", "92.0", "93.0"):
+                assert decoy not in html, (final_min, decoy)
