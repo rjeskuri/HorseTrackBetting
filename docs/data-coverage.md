@@ -60,9 +60,10 @@ Both stores take the flag from the final result, so a race-day scratch is in the
 
 Layers C0; role `feature_at_t`; tickets #405.
 
-JV-Data JG (horses excluded from a race's entries, e.g. by ballot), dumped but not mapped into a table, so it has no availability rule.
+JV-Data JG (horses excluded from a race's entries, e.g. by ballot), mapped into the jravan exclusions table with its publication date (published_date). The table keeps every entry with its entry_kind and exclusion_kind, and consumers filter (the owner's answer on #405, 2026-11-28); the coverage counts the excluded entries only, those excluded at close or on redeclaration. Known from 00:00 JST of the race date, the card's rule (availability.yaml).
 
-- jravan `records/RACE/JG._record`: withheld (D21)
+- jravan `exclusions.exclusion_kind` where entry_kind = excluded_at_close: withheld (D21)
+- jravan `exclusions.exclusion_kind` where entry_kind = excluded_on_redeclaration: withheld (D21)
 
 ## result_published
 
@@ -154,7 +155,7 @@ The high end of the lo-hi range the Place and Wide (QUINELLA_PLACE) boards show 
 
 Layers C2; role `feature_at_t`; tickets #403, #377, #404.
 
-A horse's earlier runs, read from runners (#128). Both stores hold JRA races only; `horse_runs` (every run of a horse) is built from the jravan races and runners (#403) and not for the jra store, and the NAR and overseas runs are left out (#377).
+A horse's earlier runs, read from runners (#128). Both stores' runners hold JRA races only; `horse_runs` (every run of a horse) is built from the jravan races and runners (#403) and not for the jra store, and includes the NAR and overseas runs under their own jurisdiction, win_odds null (#377).
 
 - jra `runners.finish_pos`: 2010-01-05 to 2026-11-23, 824,386 rows; no gap year
 - jravan `runners.finish_pos`: withheld (D21)
@@ -288,9 +289,9 @@ The lineage (#95); netkeiba's pedigree card names no sire line.
 
 Layers C2; role `feature_at_t`; tickets #407.
 
-JV-Data CK (each runner's placings so far, by surface, distance, going and venue, and its jockey's and trainer's), dumped but not mapped into a table.
+JV-Data CK (each runner's placings so far, by surface, distance, going and venue, and its jockey's and trainer's), mapped into the long jravan table (#407); `first` stands for its six placing-count columns.
 
-- jravan `records/SNPN/CK._record`: withheld (D21)
+- jravan `career_counts.first`: withheld (D21)
 
 ## finish_time
 
@@ -458,10 +459,10 @@ The JRDB pre-race and post-race tables (#57), matched to the store's runners; pr
 
 Layers C4; role `feature_at_t`; tickets #406.
 
-JV-Data DM (time-type) and TM (match-type) data-mining predictions, published before the race; dumped but not mapped, so no publication time is known.
+JV-Data DM (time-type) and TM (match-type) data-mining predictions, published before the race; mapped into the jravan mining_predictions table (#406). Available at t once the kept record's created_utc <= t (rule C, the owner's answer on #406, 2026-11-28); created_utc is the kept record's creation stamp, not a known publication time.
 
-- jravan `records/MING/DM._record`: withheld (D21)
-- jravan `records/MING/TM._record`: withheld (D21)
+- jravan `mining_predictions.value` where kind = DM: withheld (D21)
+- jravan `mining_predictions.value` where kind = TM: withheld (D21)
 
 ## win_sales
 

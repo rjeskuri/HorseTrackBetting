@@ -8,15 +8,15 @@ built on a licensed source shows no values here.
 
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| E2 | WIN:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | WIN:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | PLACE:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | PLACE:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | QUINELLA_PLACE:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | TRIO:fit=q_board | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:fit=q_final | scored | withheld (licensed source) | | | | |
-| E2 | coefficients:fit=q_board | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:fit=q_final | scored | withheld (licensed source) | | | | |
-| E45 | coefficients:fit=q_board | scored | withheld (licensed source) | | | | |
+| E45 | PLACE:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | PLACE:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | QUINELLA_PLACE:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | TRIO:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | TRIO:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | WIN:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | WIN:fit=q_final | withheld (licensed source) | | | | | |
+| E2 | coefficients:fit=q_board | withheld (licensed source) | | | | | |
+| E45 | coefficients:fit=q_board | withheld (licensed source) | | | | | |
+| E2 | coefficients:fit=q_final | withheld (licensed source) | | | | | |
+| E45 | coefficients:fit=q_final | withheld (licensed source) | | | | | |

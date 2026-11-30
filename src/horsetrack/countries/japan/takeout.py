@@ -20,6 +20,11 @@ matches only races restricted to N-year-olds: the race's conditions label (the s
 cannot tell those races apart, so `race_takeout` takes the label as `race_class_raw` and raises
 RaceConditionsNeeded when an age entry matches the race's date, venue, race and pool and no label
 was given. Entries without `age` ignore the label.
+
+Before 2014-06-07 no single rate applied (`race_takeout` raises TakeoutUnknown). Under D10 as
+amended 2026-11-29 (owner decision 3d, #805) those races enter at their own measured rate:
+`effective_payout_rate` measures it from the pool and the dividends paid, and `payout_rate`
+returns it before the reform and `race_takeout`'s rate on and after.
 """
 
 from __future__ import annotations
@@ -210,6 +215,43 @@ def race_takeout(
         boost=boost,
         boost_may_be_withheld=bool(kinds & _TOPS_UP),
     )
+
+
+def effective_payout_rate(pool_net_yen: float, paid: Iterable[tuple[float, float]]) -> float:
+    """The share of a pool's net money paid out: sum(dividend / 100 x winning stake) / pool_net_yen
+    over `paid`, pairs of (dividend per 100 yen, winning stake in yen); a dead heat passes every
+    paying combination. `pool_net_yen` is the pool's money that pays, refunds taken out (#805)."""
+    net = float(pool_net_yen)
+    if not net > 0:
+        raise ValueError(f"pool_net_yen must be positive, got {pool_net_yen!r}")
+    return float(sum(float(dividend) / 100 * float(stake) for dividend, stake in paid) / net)
+
+
+def payout_rate(
+    race_id: str,
+    pool: str,
+    *,
+    measured: float | None = None,
+    calendar: BoostCalendar | None = None,
+    race_class_raw: str | None = None,
+) -> float:
+    """The rate `pool` paid in `race_id` under D10 as amended 2026-11-29 (owner decision 3d, #805).
+
+    On and after 2014-06-07, `race_takeout(...).payout_rate` (`measured` is ignored; `calendar` and
+    `race_class_raw` are passed on, so RaceConditionsNeeded propagates). Before it no single rate
+    applied: the race's own `measured` rate (`research.pre_reform_takeout`) is returned, and
+    TakeoutUnknown is raised without one; no constant is assumed.
+    """
+    try:
+        return race_takeout(
+            race_id, pool, calendar=calendar, race_class_raw=race_class_raw
+        ).payout_rate
+    except TakeoutUnknown as exc:
+        if measured is None:
+            raise TakeoutUnknown(
+                f"{race_id} {pool}: before 2014-06-07, pass the measured rate"
+            ) from exc
+        return float(measured)
 
 
 def combine_boosts(base_rate: float, kinds: Iterable[str]) -> tuple[float, str | None]:

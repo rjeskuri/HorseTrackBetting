@@ -5,18 +5,28 @@ Rules (docs/specs/board-at-t.md):
   fetched_utc). The board at t takes, per (pool, combination), the latest row available at or
   before t; `capture_utc` is the oldest availability time among the price rows on the board and
   the SCR rows (a stale row dropped for naming a scratched runner does not count).
+- Quinella and bracket (#795): `quinella[(a, b)]` from QUINELLA rows, `bracket[(x, y)]` from
+  BRACKET_QUINELLA rows, one price each, by the same latest-row rule; a scratched runner drops its
+  Quinella pairs, never a bracket pair (bracket numbers). Pair rows neither make a board nor count
+  toward `capture_utc`; the final board takes them from the anchor capture.
 - A row is final when `source_update_utc` is null and '最終オッズ' is in `page_state` or
   `status_raw`. A capture (rows sharing a snapshot_utc) is final for a pool when it holds a priced
   row of that pool and every one is final. The final board starts from the anchor, the first
   capture final for WIN; PLACE and Wide come from each pool's first final capture at or after the
   anchor, else its latest one before it (HKTrack logs Wide as its own capture ~2 s after WIN+PLACE).
 - `bucket_for` maps minutes to post onto the smallest grid horizon at or above it.
+- JRA-VAN history (owner decision 3a, 2026-11-29): with a `BoardLag`, a row without a fetch time
+  is available at its snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes
+  before the post is on no board; logged rows keep their fetch time. `history_checkpoint` names
+  the history boards T-11 and T-6 by their stamps, `live_checkpoint` the logged ones by the page's
+  clock.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -30,7 +40,9 @@ from horsetrack.countries.japan.odds_log import POOL_TOTAL
 FINAL_TEXT = "最終オッズ"
 SCRATCHED = "SCR"
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
+QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
 _PRICE_POOLS = (WIN, PLACE, WIDE)
+_PAIR_POOLS = (QUINELLA, BRACKET)  # one price per pair, never in capture_utc (#795)
 _JST = timezone(timedelta(hours=9))  # Japan keeps no daylight saving time
 
 _instant = odds_log._instant  # one reading of logged timestamps for the log and the board
@@ -56,6 +68,8 @@ class RaceBoard:
     wide: dict[tuple[int, int], tuple[float, float | None]]
     totals: dict[str, float]
     scratched: frozenset[int]
+    quinella: dict[tuple[int, int], float] = field(default_factory=dict)  # (a, b), a < b
+    bracket: dict[tuple[int, int], float] = field(default_factory=dict)  # brackets (x, y), x <= y
 
     @property
     def starters(self) -> int:
@@ -65,6 +79,42 @@ class RaceBoard:
     def context(self) -> RaceContext:
         _, _, venue, race_no = self.race_id.split(":")
         return RaceContext(self.race_id, venue, int(race_no), self.starters)
+
+
+@dataclass(frozen=True)
+class BoardLag:
+    """When a JRA-VAN row reaches a board: `lag_s` seconds after its stamp, and never when it is
+    stamped fewer than `post_close_min` minutes before the post (owner decision 3a, 2026-11-29)."""
+
+    lag_s: int
+    post_close_min: int
+
+
+class BoardLagUnknown(FileNotFoundError):
+    """The private lag file is missing: `horsetrack japan board-lag run` (#791) writes it."""
+
+
+LAG_FILE = "jravan-board-lag.json"
+LAG_COMMAND = "horsetrack japan board-lag run"
+HISTORY_CHECKPOINTS = (11, 6)  # minutes before the post: the JRA-VAN history boards T-11, T-6
+
+
+def load_board_lag(path: Path | None = None) -> BoardLag:
+    """The lag from `path`, else `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (resolved at
+    the call); only its `lag_s` and `post_close_min` are read. A missing file is `BoardLagUnknown`,
+    a value that is not a whole number of at least 0 a ValueError."""
+    path = paths.reports_dir() / LAG_FILE if path is None else path
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise BoardLagUnknown(f"no JRA-VAN board lag at {path}: run `{LAG_COMMAND}`") from exc
+    values = {}
+    for name in ("lag_s", "post_close_min"):
+        value = raw.get(name) if isinstance(raw, dict) else None
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{path}: {name} is not a whole number of at least 0: {value!r}")
+        values[name] = value
+    return BoardLag(**values)
 
 
 # ---------------------------------------------------------------- rows
@@ -93,6 +143,19 @@ def _key(row: dict[str, Any]) -> tuple[str, Any] | None:
     return None
 
 
+def _board_key(row: dict[str, Any]) -> tuple[str, Any] | None:
+    """`_key`, and (pool, (low, high)) for a QUINELLA or BRACKET_QUINELLA row (#795). `_key`
+    itself is unchanged: the shadow day and feed key the pair pools by their text."""
+    key = _key(row)
+    if key is not None or row.get("pool") not in _PAIR_POOLS:
+        return key
+    try:
+        a, b = sorted(int(part) for part in str(row.get("combination")).split(","))
+    except (TypeError, ValueError):
+        return None
+    return row["pool"], (a, b)
+
+
 def _is_final(row: dict[str, Any]) -> bool:
     if row.get("source_update_utc") is not None:
         return False
@@ -118,7 +181,7 @@ def _latest(rows: Iterable[tuple[datetime, dict[str, Any]]]) -> dict[tuple, tupl
     """Latest row per key by availability; at the same instant the later row given wins."""
     best: dict[tuple, tuple[datetime, dict[str, Any]]] = {}
     for available, row in rows:
-        key = _key(row)
+        key = _board_key(row)
         if key is None:
             continue
         current = best.get(key)
@@ -133,7 +196,8 @@ def _build(
     at_utc: datetime,
     post_utc: datetime | None,
 ) -> RaceBoard | None:
-    prices = {k: v for k, v in latest.items() if k[1] != POOL_TOTAL}
+    pairs = {k: v for k, v in latest.items() if k[0] in _PAIR_POOLS and isinstance(k[1], tuple)}
+    prices = {k: v for k, v in latest.items() if k[1] != POOL_TOTAL and k[0] not in _PAIR_POOLS}
     if not prices:
         return None
     scratched = frozenset(
@@ -164,6 +228,15 @@ def _build(
                 odds,
                 None if hi is None else float(hi),
             )
+    quinella: dict[tuple[int, int], float] = {}
+    bracket: dict[tuple[int, int], float] = {}
+    for (pool, pair), (_, row) in pairs.items():
+        if not _priced(row):
+            continue
+        if pool == BRACKET:  # bracket numbers, not horses: a scratch never removes one
+            bracket[pair] = float(row["odds"])
+        elif not set(pair) & scratched:
+            quinella[pair] = float(row["odds"])
     totals = {
         pool: float(row["investment"])
         for (pool, combination), (_, row) in latest.items()
@@ -181,6 +254,8 @@ def _build(
         wide=wide,
         totals=totals,
         scratched=scratched,
+        quinella=quinella,
+        bracket=bracket,
     )
 
 
@@ -198,17 +273,88 @@ def _race_rows(rows: Iterable[dict[str, Any]], race_id: str) -> list[tuple[datet
 # ---------------------------------------------------------------- boards
 
 
+def _lagged(
+    race: list[tuple[datetime, dict]], lag: BoardLag, post_utc: datetime | None
+) -> list[tuple[datetime, dict]]:
+    """The rows under the JRA-VAN rule: a row without a fetch time at its stamp + lag_s, and none
+    stamped fewer than post_close_min minutes before the post; logged rows as they are."""
+    if post_utc is None:
+        raise ValueError("jravan_lag needs post_utc: the post-close rule is read from the post")
+    shift = timedelta(seconds=lag.lag_s)
+    closes = post_utc - timedelta(minutes=lag.post_close_min)
+    out = []
+    for available, row in race:
+        if _instant(row.get("fetched_utc")) is not None:
+            out.append((available, row))
+        elif available <= closes:  # without a fetch time, available is the stamp
+            out.append((available + shift, row))
+    return out
+
+
 def board_at(
     rows: Iterable[dict[str, Any]],
     race_id: str,
     at_utc: datetime,
     *,
     post_utc: datetime | None = None,
+    jravan_lag: BoardLag | None = None,
 ) -> RaceBoard | None:
     """The board of `race_id` as it could be known at `at_utc`; None when no price row of the race
-    (WIN, PLACE or Wide) is available by then."""
-    usable = [(a, r) for a, r in _race_rows(rows, race_id) if a <= at_utc]
+    (WIN, PLACE or Wide) is available by then (Quinella and bracket rows alone make none). With
+    `jravan_lag` (which needs `post_utc`), a row without a fetch time is available at its
+    snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes before `post_utc` is on
+    no board at any t; rows with a fetch time keep it. Without it, every row reads as before."""
+    race = _race_rows(rows, race_id)
+    if jravan_lag is not None:
+        race = _lagged(race, jravan_lag, post_utc)
+    usable = [(a, r) for a, r in race if a <= at_utc]
     return _build(race_id, _latest(usable), at_utc, post_utc)
+
+
+def history_checkpoint(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    lag: BoardLag,
+) -> RaceBoard | None:
+    """The JRA-VAN history board named T-k (k 11 or 6): the latest rows stamped at or before
+    post - k min outside post_close_min, i.e. `board_at` at post - k min + lag_s, so its `at_utc`
+    and `capture_utc` carry the lag. None when there is no such row."""
+    if k not in HISTORY_CHECKPOINTS:
+        raise ValueError(f"no history checkpoint T-{k} (have {HISTORY_CHECKPOINTS})")
+    at_utc = post_utc - timedelta(minutes=k) + timedelta(seconds=lag.lag_s)
+    return board_at(rows, race_id, at_utc, post_utc=post_utc, jravan_lag=lag)
+
+
+def _page_clock(row: dict[str, Any]) -> datetime | None:
+    """The page's own clock (`source_update_utc`), else the row's snapshot_utc."""
+    clock = _instant(row.get("source_update_utc"))
+    return clock if clock is not None else _instant(row.get("snapshot_utc"))
+
+
+def live_checkpoint(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    now: datetime,
+) -> RaceBoard | None:
+    """The logged board named T-k: among the rows fetched at or before `now` whose page clock is at
+    or before post - k min, the latest of each price by fetch time (`board_at` at `now` on those
+    rows). Rows without a fetch time are left out. None when there is no such row."""
+    cutoff = post_utc - timedelta(minutes=k)
+    seen = [
+        row
+        for row in rows
+        if row.get("race_id") == race_id
+        and _instant(row.get("fetched_utc")) is not None
+        and (clock := _page_clock(row)) is not None
+        and clock <= cutoff
+    ]
+    return board_at(seen, race_id, now, post_utc=post_utc)
 
 
 def final_board(
@@ -270,6 +416,33 @@ def _card_post_times(path: Path) -> dict[int, datetime]:
     return out
 
 
+def card_post_times(race_date: date, venue: str) -> dict[int, datetime]:
+    """Race number -> post time (aware UTC) from the meeting's stored card alone; empty without
+    one. A race the card leaves without a post time is not listed."""
+    card = _card_path(race_date, venue)
+    return _card_post_times(card) if card.is_file() else {}
+
+
+def card_race_classes(race_date: date, venue: str) -> dict[int, str | None]:
+    """Race number -> `race_class` on the meeting's stored card (None where the card leaves it
+    null); empty without a card or without the column."""
+    import pyarrow.parquet as pq
+
+    card = _card_path(race_date, venue)
+    if not card.is_file():
+        return {}
+    table = pq.read_table(card)
+    if "race_no" not in table.column_names or "race_class" not in table.column_names:
+        return {}
+    return {
+        int(no): None if grade is None else str(grade)
+        for no, grade in zip(
+            table.column("race_no").to_pylist(), table.column("race_class").to_pylist(), strict=True
+        )
+        if no is not None
+    }
+
+
 def jra_day_dir(race_date: date, day_dir: Path | None = None) -> Path:
     """The folder of the day's JRA odds logs: `day_dir` when given (a pulled VM folder, ticket
     #236), else the Mac's own `odds_snapshots/jra/<date>/`."""
@@ -286,8 +459,7 @@ def post_times_for(
     sidecar = odds_log.read_post_times(jra_day_dir(race_date, day_dir) / f"{venue}.races.json")
     if sidecar:
         return sidecar
-    card = _card_path(race_date, venue)
-    return _card_post_times(card) if card.is_file() else {}
+    return card_post_times(race_date, venue)
 
 
 # ---------------------------------------------------------------- decision grid

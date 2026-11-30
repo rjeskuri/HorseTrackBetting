@@ -1,0 +1,173 @@
+"""The frame's year-by-year block build (#893, docs/specs/frame.md).
+
+`build_year(year, blocks=...)` builds the spine, writes it, then builds each named block whose
+`first_year <= year` from it. A block must return exactly the columns it declares, in order, and a
+`runners` block the spine's keys in the spine's order, else a ValueError naming it and no file of
+it is written. Each file is `<frame_dir>/<panel>/<block>/<YYYY>.parquet` (zstd, no pandas index),
+written through a tmp file and `os.replace`, so the same inputs give the same bytes, with its
+build record `<frame_dir>/_build/<block>-<YYYY>.json`: the rows written, the file's sha256, the
+code version (`git rev-parse HEAD`, else 'unknown'), each input's sha256 (the files `read_year`
+read, and for a block the spine file) and the block's counts; no wall time. A year without a
+development race day writes nothing. The frame dir is checked to lie outside the repository
+before anything is read or written.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from horsetrack.core import paths
+from horsetrack.countries.japan.frame.blocks import registry
+from horsetrack.countries.japan.frame.blocks.spine import SPINE
+from horsetrack.countries.japan.frame.spec import (
+    FRAME_SUBDIR,
+    KEYS,
+    Block,
+    Collected,
+    block_file,
+    collecting,
+    frame_dir,
+)
+
+BUILD_DIR = "_build"
+# An input larger than this is identified by the sha256 of its Parquet footer (the file's last
+# 8 + footer-length bytes) rather than of the whole file.
+WHOLE_FILE_SHA_MAX_BYTES = 1_000_000_000
+
+
+@dataclass(frozen=True)
+class YearReport:
+    """The rows written per block of one year, in build order."""
+
+    year: int
+    rows: dict[str, int]
+
+
+def build_year(year: int, *, blocks: Sequence[str] | None = None) -> YearReport:
+    """Build and write the spine and the named registry blocks (None: all) of `year`."""
+    root = frame_dir()
+    found = registry()
+    names = list(found) if blocks is None else list(dict.fromkeys(blocks))
+    unknown = [n for n in names if n not in found]
+    if unknown:
+        raise ValueError(f"no frame block {unknown}: the blocks are {list(found)}")
+    version = code_version()
+    with collecting() as collected:
+        spine = found[SPINE].build(year, None)
+    _check(found[SPINE], spine, spine)
+    if spine.empty:
+        return YearReport(year, {SPINE: 0})
+    rows = {SPINE: _write(root, found[SPINE], year, spine, collected, version)}
+    spine_file = FRAME_SUBDIR / block_file(found[SPINE], year)
+    for name in names:
+        block = found[name]
+        if name == SPINE or block.first_year > year:
+            continue
+        with collecting() as collected:
+            frame = block.build(year, spine.copy())
+        _check(block, frame, spine)
+        collected.inputs[spine_file.as_posix()] = root / block_file(found[SPINE], year)
+        rows[name] = _write(root, block, year, frame, collected, version)
+    return YearReport(year, rows)
+
+
+def code_version() -> str:
+    """`git rev-parse HEAD` of the checkout holding this code, else 'unknown'."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return out.stdout.strip() or "unknown"
+
+
+def _check(block: Block, frame: pd.DataFrame, spine: pd.DataFrame) -> None:
+    declared = [c.name for c in block.columns()]
+    if list(frame.columns) != declared:
+        raise ValueError(
+            f"block {block.name!r} returned the columns {list(frame.columns)}, "
+            f"not the ones it declares {declared}"
+        )
+    if block.panel != "runners":
+        return
+    aligned = len(frame) == len(spine) and all(
+        np.array_equal(frame[k].to_numpy(dtype=object), spine[k].to_numpy(dtype=object))
+        for k in KEYS
+    )
+    if not aligned:
+        raise ValueError(
+            f"block {block.name!r}: its {len(frame)} rows are not the spine's {len(spine)} "
+            f"{KEYS} in the spine's order"
+        )
+
+
+def _write(
+    root: Path, block: Block, year: int, frame: pd.DataFrame, collected: Collected, version: str
+) -> int:
+    """The block's file and build record; the rows written."""
+    path = root / block_file(block, year)
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    _replace(path, lambda tmp: pq.write_table(table, tmp, compression="zstd"))
+    record = {
+        "block": block.name,
+        "year": year,
+        "file": block_file(block, year).as_posix(),
+        "rows": table.num_rows,
+        "sha256": sha256_of(path),
+        "code_version": version,
+        "inputs": {key: sha256_of(source) for key, source in sorted(collected.inputs.items())},
+        "counts": dict(sorted(collected.counts.items())),
+    }
+    text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    _replace(
+        root / BUILD_DIR / f"{block.name}-{year}.json",
+        lambda tmp: tmp.write_text(text, encoding="utf-8"),
+    )
+    return table.num_rows
+
+
+def sha256_of(path: Path) -> dict[str, str]:
+    """`{"sha256": ..., "of": "file"}`, or of the Parquet footer for a file over
+    WHOLE_FILE_SHA_MAX_BYTES."""
+    digest = hashlib.sha256()
+    size = path.stat().st_size
+    with open(path, "rb") as fh:
+        if size > WHOLE_FILE_SHA_MAX_BYTES:
+            fh.seek(size - 8)
+            footer = int.from_bytes(fh.read(4), "little") + 8
+            fh.seek(size - footer)
+            digest.update(fh.read(footer))
+            return {"sha256": digest.hexdigest(), "of": "footer"}
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return {"sha256": digest.hexdigest(), "of": "file"}
+
+
+def _replace(path: Path, write: Callable[[Path], object]) -> None:
+    """`write` a tmp file beside `path`, then `os.replace` it there; a failure leaves the earlier
+    file whole and no tmp file. A path inside the repository is refused before anything."""
+    paths.outside_repo(path, what="a frame file")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:12]}.tmp")
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)

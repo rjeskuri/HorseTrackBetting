@@ -26,10 +26,16 @@ plan_round(now, venues, config, rps) -> list[Job]   (horsetrack.countries.japan.
   len(races). At most one Job per venue per round: a venue's hot and cycle races share one capture,
   so navigation is charged once.
 - Budget = every_s of the window in force at `now` x rps. Before the first window: [] always.
-- A race is hot when post - within_min <= now <= post + after_post_min (closed at both ends). Hot
-  races are taken first, nearest post first, race by race across venues, each one that still fits
-  (a hot race no plan includes would not have fit on top of the planned hot races). Then the spare
-  budget fills the venues' due full cycles race by race until no further race fits.
+- A race is hot when post - within_min <= now <= post + after_post_min (closed at both ends).
+  With a fresh VenueState (no race captured yet), and always without `hot_races.every_s` and
+  `floor_s` (this file's CONFIG): hot races are taken first, nearest post first, race by race
+  across venues, each one that still fits (a hot race no plan includes would not have fit on top
+  of the planned hot races). Then the spare budget fills the venues' due full cycles race by race
+  until no further race fits.
+- The owner's rule (#387, 2026-11-29; logger.yaml `hot_races.every_s` 60, `floor_s` 300,
+  `venue_rates`, `on_block`): each hot race at least every 60 s, every other race at least every
+  300 s, a faster JRA rate on three-venue days, and a block that backs off instead of ending the
+  day. test_five_minute_floor.py pins it (VenueState.captured, the must races, the race day).
 - The sum of Job.requests is <= budget, except when the budget is below one hot race's cost
   (navigation + per_race): then the plan is that single race alone ("one hot job always runs").
 - A venue whose last_capture is less than min_poll_interval_s before `now` gets no Job (exactly
@@ -67,7 +73,9 @@ run_day(race_date, site, store, *, config, now, sleep, block_marker, venues=None
   naming the host and the race's Tokyo date (ISO, e.g. 2026-11-28). A run that finds a marker for
   this host and today's date sends nothing (no discover either); a marker for another date or host
   does not block. With cooldown_min N: nothing for N minutes, then the run resumes once; the next
-  CircuitOpen ends it.
+  CircuitOpen ends it. (#387: logger.yaml's JRA on_block is a back-off ladder, its own key, under
+  which no block ends the day and a marker holds a run only for the pause after its latest
+  block; test_five_minute_floor.py pins it. This file's config() keeps the rules above.)
 - DaySummary: `venues` {code: VenueSummary}, `requests` (at least the captures' requests, at most
   what the site sent), `deferred` (race captures a round left out for budget: 0 when the budget
   never binds, > 0 when it does). VenueSummary: snapshots (successful captures), rows (sum of
@@ -100,6 +108,7 @@ from horsetrack.countries.japan.jra.capture import (
     NotListed,
     WrongMeeting,
 )
+from horsetrack.countries.japan.logger.health import MAX_GAP_S
 
 # isort: split
 # The module under test gets a block of its own: while it is missing, it is the import error a
@@ -494,13 +503,52 @@ def assert_summary_matches(summary, site: FakeSite, store: FakeStore) -> None:
 
 def test_logger_yaml_ships_the_outline_values():
     shipped = load_country_yaml("japan", "logger")
-    # #358: bracket quinella is captured every round with tier 1, on a page of its own
+    # #358: bracket quinella is captured every round with tier 1, on a page of its own; #387: the
+    # owner's 60 s hot grain and 300 s floor beside the hot window and the cycles as they were.
+    # on_block is the owner's back-off since #387 (test_five_minute_floor.py pins it).
     want = config(
         pools=["WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "BRACKET_QUINELLA"],
         requests={"navigation": 2, "per_race": 4},
+        hot_races={"every_s": 60, "floor_s": 300},
     )
     for key, value in want.items():
+        if key == "on_block":
+            continue
         assert shipped.get(key) == value, f"logger.yaml {key}: {shipped.get(key)!r}, not {value!r}"
+
+    # Decision 3c (the owner, 2026-11-29, ticket #801): "The VM logger captures every pool every
+    # minute from T-20 to post (5-minute grain elsewhere)", and the card log runs. Tier 2 keeps tier
+    # 1's grain (hot_races.every_s from T-20 to post, floor_s before: `tier2.grain`), its pools,
+    # costs and D2 grid (the grid counts tier2_skipped) as before; each card grid point (T-120,
+    # T-60, T-30, T-10, T-3) is captured within 60 s of the point (`cards.within_s`) from a
+    # reserved share of the round (`cards.reserve_share`), ahead of tier-2 refreshes outside the
+    # hot window. The key names are #801's Rulings; test_five_minute_floor.py pins the rule.
+    tier2 = shipped.get("tier2") or {}
+    assert tier2.get("grain") is True, f"logger.yaml tier2: {tier2!r}: no grain (decision 3c)"
+    assert tier2.get("pools") == ["FORECAST", "TRIO", "TIERCE"], tier2
+    assert tier2.get("grid_min") == [60, 30, 16, 5, 2, 1], tier2
+    assert tier2.get("requests") == {"navigation": 2, "per_race": 3}, tier2
+    cards = shipped.get("cards") or {}
+    assert cards.get("grid_min") == [120, 60, 30, 10, 3], f"logger.yaml cards: {cards!r}"
+    assert cards.get("requests") == {"navigation": 2, "per_race": 1}, cards
+    assert cards.get("within_s") == 60, f"logger.yaml cards: {cards!r}: no 60 s (decision 3c)"
+    share = cards.get("reserve_share")
+    assert isinstance(share, (int, float)) and not isinstance(share, bool), cards
+    assert 0 < share < 1, f"cards.reserve_share {share!r}: a share of the round"
+
+    # The rate decision 3c runs at (the owner's answer on #801, 2026-11-30: "go with 2.5 req/s for
+    # the logger", after a live test from the logger VM: 1,498 JRA requests at 2.49-2.51/s, no
+    # 403/429, the breaker never opened): venue_rates gives 2.5 at one, two and three venues (the
+    # entry with the greatest min_venues not over the day's venues). The back-off after a block
+    # stays 1 req/s (#387), and the breaker, the jitter and the ladder stay as they are.
+    rates = shipped.get("venue_rates") or []
+    for venues in (1, 2, 3):
+        applies = [e for e in rates if int(e["min_venues"]) <= venues]
+        assert applies, f"logger.yaml venue_rates {rates!r}: none for {venues} venues (#801)"
+        rate = float(max(applies, key=lambda e: int(e["min_venues"]))["requests_per_second"])
+        assert rate == 2.5, f"logger.yaml: {venues} venues at {rate} req/s, not the owner's 2.5"
+    assert shipped["on_block"].get("resume_requests_per_second") == 1.0, shipped["on_block"]
+    assert shipped["on_block"].get("ladder") is True, shipped["on_block"]
 
 
 # ---------------------------------------------------------------- plan_round
@@ -544,8 +592,14 @@ def _spaced(now: datetime, anchor: int, minutes: float) -> dict[int, datetime]:
 
 
 def test_hot_races_come_first_nearest_post_first_when_the_budget_is_short():
+    for cfg in (config(), config(hot_races={"every_s": 60, "floor_s": 300})):
+        # With the owner's grain and floor (#387) too: no VenueState here has a capture, so every
+        # hot race is due and #24's order stands (test_five_minute_floor.py has the captures).
+        _hot_races_come_first(cfg)
+
+
+def _hot_races_come_first(cfg: dict) -> None:
     now = jst(12, 0, 7)
-    cfg = config()
     # (rps, hot races planned, cycle races planned); hot jobs cost 5, a cycle race at a venue
     # already in the round 3 (navigation paid), at another venue 5
     cases = [
@@ -789,7 +843,8 @@ def test_three_venues_are_logged_until_after_their_last_races(tmp_path):
         vs = summary.venues[venue]
         assert (vs.failures, vs.wrong_meeting) == (0, 0), venue
         assert vs.stopped not in ("circuit_open", "wrong_meeting"), (venue, vs.stopped)
-        assert vs.longest_cycle_s >= 20 - EPS, f"{venue}: a 50-request cycle takes 3 rounds"
+        # (#387: with the shipped floor the 300 s captures may take the full cycles' place from
+        # 09:30; test_a_full_cycle_is_spread_over_rounds_race_by_race keeps #24's cycles.)
         reads = [c for c in site.calls if c.kind == "post_times" and c.venue == venue]
         assert 1 <= len(reads) <= secs(end - jst(7, 0)) / 300 + 2, f"{venue}: {len(reads)} reads"
         assert (venue, meetings[venue]) in store.post_times, f"{venue}: post times not stored"
@@ -797,8 +852,10 @@ def test_three_venues_are_logged_until_after_their_last_races(tmp_path):
     last_post = max(meetings["FKS"].values())
     after_hot = [c for c in caps(site, "FKS", ok=True) if last_post + timedelta(minutes=5) < c.t]
     assert after_hot, "FKS not captured between its last post + 5 and + 10 minutes"
-    # three venues with one hot race each cost 18 of a round's 20 requests: every round has them
-    assert_hot_races_followed(site, shipped, meetings, every=20)
+    # Three venues at jra.yaml's 1 req/s (no `resume` here, so no three-venue rate, #387): the
+    # hot races keep at least the health line's T-20 criterion, MAX_GAP_S. The owner's 60 s grain
+    # at the three-venue rate is test_five_minute_floor.py's.
+    assert_hot_races_followed(site, shipped, meetings, every=MAX_GAP_S)
     assert_summary_matches(summary, site, store)
     assert clock.t <= max(ends.values()) + timedelta(seconds=300), f"returned at {hhmm(clock.t)}"
 

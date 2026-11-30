@@ -1001,3 +1001,108 @@ def test_the_store_races_boosted_in_each_window_match_the_page_counts(store_race
             assert result.payout_rate == pytest.approx(0.85), rid
             assert str(cls).startswith("2歳") and "歳以上" not in str(cls), (rid, cls)
     assert got == expected
+
+
+# --- #805: measured payout rates before 2014-06-07 --------------------------------------------
+#
+# `takeout.effective_payout_rate(pool_net_yen, paid) -> float`: each pair of `paid` is (dividend
+# per 100 yen, winning stake in yen); the rate is sum(dividend / 100 x stake) / pool_net_yen.
+# `takeout.payout_rate(race_id, pool, *, measured=None, calendar=None, race_class_raw=None)`:
+# on and after 2014-06-07 race_takeout(...).payout_rate; before it `measured`, and
+# TakeoutUnknown without it (no constant is assumed). Both are looked up on the module at call
+# time, so the tests above import without them.
+
+# (net pool yen, [(dividend per 100, winning stake yen)], the rate worked by hand)
+EFFECTIVE_CASES = [
+    (10_000_000, [(380, 2_000_000)], 0.76),  # the ticket's case: 7,600,000 / 10,000,000
+    (5_000_000, [(150, 2_600_000)], 0.78),  # 3,900,000 / 5,000,000
+    (20_000_000, [(380, 2_000_000)], 0.38),  # the pool alone doubles: the rate halves
+    (10_000_000, [(760, 1_000_000)], 0.76),  # half the stake at twice the dividend
+    (8_000_000, [(1_250, 500_000)], 0.78125),  # 6,250,000 / 8,000,000
+    # a Place pool: three paying combinations, 2,000,000 + 2,600,000 + 3,300,000 paid
+    (10_000_000, [(200, 1_000_000), (130, 2_000_000), (110, 3_000_000)], 0.79),
+    (1_234_500, [(100, 987_600)], 0.8),  # the minimum dividend: the stake back
+]
+
+
+@pytest.mark.parametrize("net, paid, want", EFFECTIVE_CASES)
+def test_effective_payout_rate_is_paid_money_over_the_net_pool(net, paid, want) -> None:
+    got = takeout.effective_payout_rate(net, paid)
+    assert isinstance(got, float)
+    assert got == pytest.approx(want, rel=1e-12)
+    # any iterable of pairs, in any order
+    assert takeout.effective_payout_rate(float(net), iter(reversed(paid))) == pytest.approx(
+        want, rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    "net, first, second, want",
+    [
+        # Win dead heat: 1,000,000 at 310 and 1,500,000 at 200 on an 8,000,000 pool
+        (8_000_000, (310, 1_000_000), (200, 1_500_000), (3_100_000 + 3_000_000) / 8_000_000),
+        # Exacta dead heat for second: two paying orders
+        (4_000_000, (5_420, 30_000), (2_710, 50_000), (1_626_000 + 1_355_000) / 4_000_000),
+        # Quinella dead heat for second, a short-priced pair and a long one
+        (6_000_000, (180, 1_900_000), (4_550, 30_000), (3_420_000 + 1_365_000) / 6_000_000),
+    ],
+)
+def test_a_dead_heat_sums_both_paid_combinations(net, first, second, want) -> None:
+    both = takeout.effective_payout_rate(net, [first, second])
+    assert both == pytest.approx(want, rel=1e-12)
+    assert takeout.effective_payout_rate(net, [second, first]) == pytest.approx(want, rel=1e-12)
+    one = takeout.effective_payout_rate(net, [first])
+    other = takeout.effective_payout_rate(net, [second])
+    assert one == pytest.approx(first[0] / 100 * first[1] / net, rel=1e-12)
+    assert both == pytest.approx(one + other, rel=1e-12)
+    assert both > max(one, other)
+
+
+PRE_REFORM_RACES = ["jra:2014-06-06:TOK:5", "jra:2014-06-01:NAK:11", "jra:2010-12-26:NAK:10"]
+
+
+@pytest.mark.parametrize("race_id", PRE_REFORM_RACES)
+@pytest.mark.parametrize("pool", ["WIN", "PLACE", "QUINELLA", "TIERCE"])
+def test_payout_rate_before_2014_needs_the_measured_rate(tmp_path: Path, race_id, pool) -> None:
+    empty = calendar(tmp_path, "boosts: []\n")
+    day = race_id.split(":")[1]
+    boosted = calendar(tmp_path, f"boosts:\n  - {{kind: super_premium, date: {day}}}\n")
+    # no constant is assumed before the reform: without a measured rate it is unknown
+    for cal in (None, empty, boosted):
+        with pytest.raises(TakeoutUnknown):
+            takeout.payout_rate(race_id, pool, calendar=cal)
+    # with one, the measured rate is the rate, whatever the calendar says
+    for measured in (0.7412, 0.765, 0.80125):
+        assert takeout.payout_rate(race_id, pool, measured=measured) == pytest.approx(measured)
+        got = takeout.payout_rate(race_id, pool, measured=measured, calendar=boosted)
+        assert got == pytest.approx(measured)
+
+
+@pytest.mark.parametrize("pool", POOLS)
+@pytest.mark.parametrize("race_id", ["jra:2014-06-07:NAK:1", "jra:2025-06-01:SAP:12"])
+def test_payout_rate_from_2014_06_07_is_the_race_takeout(tmp_path: Path, race_id, pool) -> None:
+    empty = calendar(tmp_path, "boosts: []\n")
+    day = race_id.split(":")[1]
+    boosted = calendar(tmp_path, f"boosts:\n  - {{kind: super_premium, date: {day}}}\n")
+    for cal, want in ((empty, 1 - TAKEOUT[pool]), (boosted, 0.80)):
+        expected = race_takeout(race_id, pool, calendar=cal).payout_rate
+        assert expected == pytest.approx(want)
+        assert takeout.payout_rate(race_id, pool, calendar=cal) == pytest.approx(expected)
+        # a measured rate does not replace the published one in the price era
+        got = takeout.payout_rate(race_id, pool, measured=0.5, calendar=cal)
+        assert got == pytest.approx(expected)
+
+
+def test_payout_rate_passes_the_race_conditions_on(tmp_path: Path) -> None:
+    cal = calendar(
+        tmp_path, "boosts:\n  - {kind: premium, date: 2025-06-01, age: 2, pools: [WIN]}\n"
+    )
+    race_id = "jra:2025-06-01:TOK:5"
+    assert takeout.payout_rate(race_id, "WIN", calendar=cal, race_class_raw="2歳未勝利") == (
+        pytest.approx(0.85)
+    )
+    assert takeout.payout_rate(race_id, "WIN", calendar=cal, race_class_raw="3歳以上1勝クラス") == (
+        pytest.approx(0.80)
+    )
+    with pytest.raises(conditions_needed()):
+        takeout.payout_rate(race_id, "WIN", calendar=cal)

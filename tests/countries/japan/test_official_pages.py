@@ -29,11 +29,14 @@ from datetime import date, datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
 
+import jradb_double as dbl
 import jradb_pages as pages
 from bs4.element import Tag
 from jradb_pages import CARD_PATH, ODDS_PATH
 
+from horsetrack.countries.japan.jra import exotic_pages as ep
 from horsetrack.countries.japan.jra import official_pages as op
+from horsetrack.countries.japan.jra.capture import capture_meeting
 
 UTC = timezone.utc
 SAT = date(2026, 11, 28)
@@ -623,3 +626,224 @@ def test_the_parser_reads_only_declared_selectors(monkeypatch):
     # The odds pages are read through selectors declared for them, not another kind's.
     for kind in SAMPLE_KIND_POOLS:
         assert by_kind[kind] & set(op.SELECTORS[kind]), kind
+
+
+# ---------------------------------------------------------------- pool totals when printed (#802)
+#
+# Contract pinned here (ticket #802): wherever an odds page prints a pool's tickets in its 発売票数
+# block, the page's rows hold exactly one "__pool__" row for that pool (investment = tickets x the
+# 100-yen unit stake, a printed 0 included) beside every price row of the page. The block's last
+# row, 総票数合計 (all pools' tickets), is never a pool total. Where the page prints no total for a
+# pool (no block, as on every page before the close on 2026-11-28; a cell that is not a whole
+# number; no cell; a label naming no pool), that pool gets no "__pool__" row, every price row is
+# still returned, and nothing is raised. Tier 1 is every round's five pools: WIN and PLACE off the
+# 単勝・複勝 page, QUINELLA (馬連), QUINELLA_PLACE (ワイド), and BRACKET_QUINELLA (枠連), whose page
+# capture reads with `exotic_pages` (#358). The votes block is built in the real layout
+# (jradb_pages._votes: a caption, a row per pool, then 総票数合計); every value is invented.
+
+TIER1 = ["WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "BRACKET_QUINELLA"]
+LABEL = {
+    "WIN": "単勝",
+    "PLACE": "複勝",
+    "QUINELLA": "馬連",
+    "QUINELLA_PLACE": "ワイド",
+    "BRACKET_QUINELLA": "枠連",
+}
+YEN_PER_TICKET = 100  # jra.yaml unit_stake
+BRACKET = {(1, 1): 45.6, (1, 2): 12.3, (8, 1): 77.7, (3, 3): 210.0, (7, 8): 9.9}
+BRACKET_SORTED = {"1,1": 45.6, "1,2": 12.3, "1,8": 77.7, "3,3": 210.0, "7,8": 9.9}
+
+
+def bracket_rows(body: bytes) -> list[dict]:
+    """The rows capture takes off a 枠連 page: exotic_pages', one pool per page."""
+    rows = ep.odds_rows(body, RACE_ID, "BRACKET_QUINELLA", snapshot_utc=SNAP, fetched_utc=FETCHED)
+    return list(rows)
+
+
+def totals_of(rows: list[dict]) -> dict[str, list[float]]:
+    """pool -> the investments of its "__pool__" rows, in page order."""
+    out: dict[str, list[float]] = {}
+    for row in rows:
+        if row["combination"] == POOL:
+            out.setdefault(row["pool"], []).append(row["investment"])
+    return out
+
+
+def tier1_page(kind: str, votes: list) -> tuple[bytes, list[str], list[dict]]:
+    """(page, the pools read off it, its price rows as expected) of one tier-1 page kind."""
+    if kind == "win_place":
+        body = pages.win_place(SAT, MEETING, 11, RUNNERS, state=NOW_STATE, votes=votes)
+        want = [price_row("WIN", str(n), w) for n, (w, _) in RUNNERS.items()]
+        want += [price_row("PLACE", str(n), lo, hi) for n, (_, (lo, hi)) in RUNNERS.items()]
+        return body, ["WIN", "PLACE"], want
+    if kind == "quinella":
+        body = pages.pairs(SAT, MEETING, 11, QUINELLA, state=NOW_STATE, votes=votes)
+        return (
+            body,
+            ["QUINELLA"],
+            [price_row("QUINELLA", SORTED[k], v) for k, v in QUINELLA.items()],
+        )
+    if kind == "wide":
+        body = pages.pairs(SAT, MEETING, 11, WIDE, state=NOW_STATE, votes=votes)
+        want = [price_row("QUINELLA_PLACE", SORTED[k], lo, hi) for k, (lo, hi) in WIDE.items()]
+        return body, ["QUINELLA_PLACE"], want
+    assert kind == "bracket_quinella", kind
+    body = pages.legs(SAT, MEETING, 11, BRACKET, state=NOW_STATE, votes=votes)
+    want = [price_row("BRACKET_QUINELLA", c, v) for c, v in BRACKET_SORTED.items()]
+    return body, ["BRACKET_QUINELLA"], want
+
+
+def tier1_rows(kind: str, body: bytes, pools: list[str]) -> list[dict]:
+    return bracket_rows(body) if kind == "bracket_quinella" else rows_of(body, pools)
+
+
+WIN_PLACE_VOTES = [
+    # (the votes rows as printed, WIN tickets, PLACE tickets)
+    ([("単勝", 716_227), ("複勝", 648_500)], 716_227, 648_500),
+    ([("複勝", 7), ("単勝", 1)], 1, 7),  # Place printed first
+    # the grand total printed with its own figure: still not a pool
+    ([("単勝", 12_345_678), ("複勝", 9_876_543), (pages.VOTES_TOTAL, 99)], 12_345_678, 9_876_543),
+    ([("単勝", 0), ("複勝", 5_000)], 0, 5_000),  # a printed 0 is a total
+    ([("単勝", 4_321), ("複勝", 4_321)], 4_321, 4_321),
+]
+
+
+def yen(tickets: int) -> float:
+    return float(tickets * YEN_PER_TICKET)
+
+
+def test_a_win_place_page_gives_both_pool_totals_when_printed():
+    _, _, prices = tier1_page("win_place", [])
+    win = [r for r in prices if r["pool"] == "WIN"]
+    place = [r for r in prices if r["pool"] == "PLACE"]
+    for votes, w, p in WIN_PLACE_VOTES:
+        body = pages.win_place(SAT, MEETING, 11, RUNNERS, state=NOW_STATE, votes=votes)
+        totals = [pool_row("WIN", yen(w)), pool_row("PLACE", yen(p))]
+        assert by_key(rows_of(body, ["WIN", "PLACE"])) == by_key(win + place + totals), votes
+        # each pool asked alone: its own prices and its own total, never the other's
+        assert by_key(rows_of(body, ["WIN"])) == by_key(win + totals[:1]), votes
+        assert by_key(rows_of(body, ["PLACE"])) == by_key(place + totals[1:]), votes
+
+    # Before the close the page prints no 発売票数 block: no total, every price as printed.
+    body = pages.win_place(SAT, MEETING, 11, RUNNERS, state=NOW_STATE)
+    assert b'id="votes"' not in body
+    assert by_key(rows_of(body, ["WIN", "PLACE"])) == by_key(win + place)
+
+
+TIER1_TICKETS = [  # tickets per pool, in TIER1's order
+    dict(zip(TIER1, (716_227, 648_500, 877_724, 764_551, 43_210), strict=True)),
+    dict(zip(TIER1, (3, 1, 25, 9, 2), strict=True)),
+    dict(zip(TIER1, (23_456_789, 19_876_543, 31_415_926, 27_182_818, 1_234_567), strict=True)),
+]
+TIER1_KINDS = ["win_place", "quinella", "wide", "bracket_quinella"]
+DECOY = {  # another pool's row on the page's table: not this page's pool
+    "win_place": ("枠連", 333),
+    "quinella": ("ワイド", 111),
+    "wide": ("馬連", 222),
+    "bracket_quinella": ("馬連", 444),
+}
+
+
+def test_every_tier1_page_kind_gives_its_pool_total_when_printed(tmp_path, monkeypatch):
+    # Each page kind, read as capture reads it: one "__pool__" row per pool the page prints.
+    for kind in TIER1_KINDS:
+        for tickets in TIER1_TICKETS:
+            _, pools, _ = tier1_page(kind, [])
+            own = [(LABEL[pool], tickets[pool]) for pool in pools]
+            for votes in (own, [DECOY[kind], *own]):
+                body, pools, prices = tier1_page(kind, votes)
+                rows = tier1_rows(kind, body, pools)
+                want = [pool_row(pool, yen(tickets[pool])) for pool in pools]
+                assert by_key(rows) == by_key(prices + want), (kind, votes)
+        body, pools, prices = tier1_page(kind, [])  # before the close: no block
+        assert by_key(tier1_rows(kind, body, pools)) == by_key(prices), kind
+
+    # Through capture_meeting, every tier-1 pool of every race: each page printing its total.
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr("horsetrack.core.env.repo_root", lambda: root)
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path / "data"))
+    world = dbl.World({SAT: [dbl.Meeting("TOK", 3)]})
+    meeting = world.meeting(SAT, "TOK").name
+    printed: dict[tuple[str, str], int] = {}
+    for n in range(1, 4):
+        race = world.race(SAT, "TOK", n)
+        sold = {pool: 10_000 * n + 1_111 * (i + 1) for i, pool in enumerate(TIER1)}
+        sold["BRACKET_QUINELLA"] = dbl.exotic_tickets(race, "BRACKET_QUINELLA")  # the double's
+        printed.update({(race.race_id, pool): count for pool, count in sold.items()})
+        runners = {h: (race.win[h], race.place[h]) for h in race.win}
+        live = dbl.LIVE_STATE
+        wp_votes = [("単勝", sold["WIN"]), ("複勝", sold["PLACE"])]
+        built = {
+            "winplace": pages.win_place(SAT, meeting, n, runners, state=live, votes=wp_votes),
+            "quinella": pages.pairs(
+                SAT, meeting, n, race.quinella, state=live, votes=[("馬連", sold["QUINELLA"])]
+            ),
+            "wide": pages.pairs(
+                SAT, meeting, n, race.wide, state=live, votes=[("ワイド", sold["QUINELLA_PLACE"])]
+            ),
+        }
+        for kind, body in built.items():
+            world.pages[world.odds_link(SAT, "TOK", n, kind)] = body
+    site = dbl.JradbSite(dict(world.pages))
+    at = datetime(2026, 11, 28, 6, 30, tzinfo=UTC)
+    fetcher = dbl.make_fetcher(site)
+    with fetcher:
+        cap = capture_meeting(fetcher, SAT, "TOK", TIER1, now=lambda: at, raw_pages="none")
+
+    got: dict[tuple[str, str], list[float]] = {}
+    for row in cap.rows:
+        if row["combination"] == POOL:
+            got.setdefault((row["race_id"], row["pool"]), []).append(row["investment"])
+    assert got == {key: [yen(count)] for key, count in printed.items()}
+    classic = [r for r in cap.rows if r["pool"] != "BRACKET_QUINELLA"]
+    assert dbl.price_rows(classic) == world.expected_rows(SAT, "TOK", TIER1[:4])
+    for n in range(1, 4):
+        race = world.race(SAT, "TOK", n)
+        board = {
+            r["combination"]: r["odds"]
+            for r in cap.rows
+            if r["race_id"] == race.race_id
+            and r["pool"] == "BRACKET_QUINELLA"
+            and r["combination"] != POOL
+        }
+        assert board == dbl.exotic_expected(race, "BRACKET_QUINELLA"), n
+
+
+# A cell that is no total: (the votes row as printed for the pool, why)
+BAD_ROWS = [
+    (lambda label: (label, "集計中"), "text, not a number"),
+    (lambda label: (label, ""), "an empty cell"),
+    (lambda label: (label, None), "no td"),
+    (lambda label: (label, "12.5"), "not a whole number"),
+    (lambda label: (label, "１２３"), "full-width digits"),
+    (lambda label: (label, "-40"), "a sign"),
+    (lambda label: (label, "1,2,3x"), "trailing text"),
+    (lambda label: (label[:1] + "？", 5_555), "a garbled label"),
+    (lambda label: (None, 5_555), "no th"),
+]
+GRAND = (pages.VOTES_TOTAL, 987_654)  # printed and a number: still never a pool total
+
+
+def test_a_bad_total_cell_keeps_the_prices():
+    good = dict(zip(TIER1, (31_000, 27_000, 45_000, 52_000, 6_000), strict=True))
+    for kind in TIER1_KINDS:
+        _, pools, _ = tier1_page(kind, [])
+        for bad_pool in pools:
+            for make, why in BAD_ROWS:
+                votes = [
+                    make(LABEL[pool]) if pool == bad_pool else (LABEL[pool], good[pool])
+                    for pool in pools
+                ]
+                body, _, prices = tier1_page(kind, [*votes, GRAND])
+                rows = tier1_rows(kind, body, pools)  # never raises
+                kept = [pool_row(p, yen(good[p])) for p in pools if p != bad_pool]
+                assert by_key(rows) == by_key(prices + kept), (kind, bad_pool, why)
+                assert bad_pool not in totals_of(rows), (kind, bad_pool, why)
+
+    # The bad pool asked alone on the 単勝・複勝 page: its prices, no total, the other's neither.
+    for make, why in BAD_ROWS:
+        votes = [make("単勝"), ("複勝", 8_000), GRAND]
+        body, _, prices = tier1_page("win_place", votes)
+        win = [r for r in prices if r["pool"] == "WIN"]
+        assert by_key(rows_of(body, ["WIN"])) == by_key(win), why

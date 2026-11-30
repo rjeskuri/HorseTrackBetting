@@ -130,7 +130,7 @@ flowchart LR
 | `vm/{alias}/` | `countries/japan/logger/pull_vm.py` | `board-serve` and `shadow-day` with `--from-vm` |
 | `logs/japan/` | log-day's health lines and block markers (`countries/japan/logger/health.py`, `countries/japan/logger/log_day.py`) | the owner |
 | `models/japan/v0/` | `countries/japan/models/v0/calibration.py`, `countries/japan/models/v0/nowcast.py`, `countries/japan/models/v0/ordering.py`, `countries/japan/models/v0/residual.py` | `countries/japan/models/v0/loader.py` |
-| `shadow/japan/{date}.jsonl` | `countries/japan/shadow/log.py` | settling against final dividends, planned (#101); the shadow page never reads it |
+| `shadow/japan/{date}.jsonl` | `countries/japan/shadow/log.py` (also through `log_decisions` in `countries/japan/models/shadow.py`) | `countries/japan/models/shadow.py` (`read_shadow`, development days only, then `settle_shadow` against the final dividends, #101); the shadow page never reads it |
 | `registry/{country}.jsonl` | `core/eval/registry.py`, from the studies and fits | its committed summary `docs/experiments/registry/japan/`; `countries/japan/research/leaderboard_build.py` (the leaderboard rows) |
 | `reports/` | `core/eval/reports.py` (`write_report`), `core/store/checks.py` | the owner |
 | `reports/candidate-cells/` | the studies, in the candidate-cell schema (#430), e.g. `countries/japan/research/exacta_ceiling.py` | `countries/japan/research/leaderboard_build.py` |
@@ -243,7 +243,7 @@ flowchart TD
 | nowcast | `countries/japan/models/v0/nowcast.py`; config `countries/japan/config/nowcast_v0.yaml` |
 | shadow values | `countries/japan/models/v0/shadow_values.py` (with `countries/japan/models/v0/calibration.py`, `countries/japan/models/v0/ordering.py`, `countries/japan/models/v0/residual.py`) |
 | avoid flags | `countries/japan/board/flags.py`; config `countries/japan/config/avoid_flags.yaml` |
-| pick rule | planned, #100 (the shadow decider) and #101 (settling and staking on paper) |
+| pick rule | shadow EV in `countries/japan/models/decision.py` (#100); settled, staked flat under the cap and scored on paper in `countries/japan/models/shadow.py`, run by `countries/japan/studies/shadow_run.py` (#101) |
 | sealed shadow log | `countries/japan/shadow/log.py`, written by `shadow-day` in `countries/japan/shadow/day.py`; spec `docs/specs/shadow-log.md` |
 | shadow feed, shadow page | `countries/japan/board/shadow_feed.py`, `countries/japan/board/server.py`, `countries/japan/board/web/shadow.html`, `countries/japan/board/web/shadow.js` |
 | tunnel to the phone | `countries/japan/board/tunnel.py`, started by `board-serve --tunnel` (`countries/japan/board/server.py` gates every path with the run's access token); spec `docs/specs/board-feed.md` |
@@ -416,5 +416,47 @@ flowchart LR
 | --- | --- |
 | ticket, tests, code, review, land, dispatch | the harness tooling outside this repository (`harness-board`, `harness-red`, `harness-pr`, `/harness:work`); templates `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` |
 | commit and push guards | `.githooks/pre-commit`, `.githooks/pre-push`, `.githooks/pre-merge-commit` |
-| CI: verify | `.github/workflows/ci.yml` runs `scripts/verify.sh`; the public-tree guard `scripts/check_public_tree.py` |
+| CI: verify | `.github/workflows/ci.yml` runs lint, the plan, four duration-balanced test shards and the `verify` aggregate (the required check) on each PR, on push to main and nightly (view 5a); `scripts/verify.sh` is the same suite plus lint in one local run; the public-tree guard `scripts/check_public_tree.py`; the non-required shadow selection report `scripts/select_tests.py` and the `slow` marker policy (`docs/specs/ci-test-selection.md`) |
 | deploy guard | `.github/workflows/deploy.yml` runs `scripts/deploy_guard.py` and the smoke check `scripts/smoke.sh` |
+
+### 5a. CI: the shards behind `verify`
+
+The suite runs in four matrix jobs side by side with lint and the plan (#859). Each shard computes
+its own files from the same deterministic plan, so no shard waits for the plan job; only `verify`
+does. `verify` runs `if: always()`, so a failed, cancelled or skipped job turns it red instead of
+skipping it, and it is the one name branch protection and `harness-pr land` require. Pull
+requests, push to main and the nightly run all run these jobs; `select` runs beside them on pull
+requests only, and nothing needs it.
+
+```mermaid
+flowchart LR
+  man[(".test-durations.json")]
+  lint["lint"]
+  plan["plan<br>collect the suite,<br>check the coverage"]
+  s0["shard 0"]
+  s1["shard 1"]
+  s2["shard 2"]
+  s3["shard 3"]
+  ver["verify<br>(required check)"]
+  sel["select<br>(informational)"]
+  man --> plan
+  man --> s0
+  man --> s1
+  man --> s2
+  man --> s3
+  lint --> ver
+  plan -->|"collected total"| ver
+  s0 -->|"JUnit XML"| ver
+  s1 -->|"JUnit XML"| ver
+  s2 -->|"JUnit XML"| ver
+  s3 -->|"JUnit XML"| ver
+```
+
+| Box | Code |
+| --- | --- |
+| .test-durations.json | the repo-root manifest of recorded seconds per test file, written from a JUnit XML by `scripts/durations_manifest.py` |
+| lint | `ruff check .` and `ruff format --check .` |
+| plan | `pytest --collect-only -q`, then `scripts/ci_test_plan.py --check`: every collected file in exactly one shard; the collected count is the job's output |
+| shard 0-3 | `scripts/ci_test_plan.py --shard K` (greedy longest-first on the manifest; a file it lacks weighs the mean recorded cost, at least the median; an empty or unknown shard fails the job), then `pytest -n 4 --dist load` on those files; uploads the JUnit XML and the phase timings as `test-timings-shard-K`, on failure too |
+| verify | `scripts/ci_aggregate.py`: red on any job not succeeded, a missing shard artifact, a failed or errored test, or shard testcases not adding up to the plan's collected total |
+| select | `scripts/select_tests.py`, the shadow selection report (`docs/specs/ci-test-selection.md`) |

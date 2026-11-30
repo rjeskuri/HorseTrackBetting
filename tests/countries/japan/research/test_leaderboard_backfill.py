@@ -43,8 +43,10 @@ read only by the ``local`` test, which prints no figure.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
@@ -1073,6 +1075,13 @@ KINDS = [
     ("japan-speed-top3-c3-timing", "member"),  # #416, the C3 speed member on complete timing
     ("japan-debut-maiden-members-v1", "member"),  # #438, member by member in debuts and maidens
     ("japan-debut-maiden-members-v2", "member"),
+    # #538, E37's lineage member families (netkeiba pedigree): v1, v2, v3 and their trials
+    ("japan-c2-lineage-e37-netkeiba", "member"),
+    ("japan-c2-lineage-e37-netkeiba-trial", "member"),
+    ("japan-c2-lineage-e37-netkeiba-v2", "member"),
+    ("japan-c2-lineage-e37-netkeiba-v2-trial", "member"),
+    ("japan-c2-lineage-e37-netkeiba-v3", "member"),
+    ("japan-c2-lineage-e37-netkeiba-v3-trial", "member"),
     # E25 (#435): the T-2 cross-pool signal in a conditional logit over the final Win price
     ("japan-cross-pool-t2-v1", "model"),
     ("japan-cross-pool-t2-trial", "model"),
@@ -1160,6 +1169,10 @@ def test_every_committed_summary_family_gets_a_justified_kind(reg):
         "japan-speed-top3-c3-timing",
         "japan-debut-maiden-members-v1",
         "japan-debut-maiden-members-v2",
+        "japan-c2-lineage-e37-netkeiba",  # #538's E37 runs
+        "japan-c2-lineage-e37-netkeiba-trial",
+        "japan-c2-lineage-e37-netkeiba-v2",
+        "japan-c2-lineage-e37-netkeiba-v3",
     ):
         assert family in families, f"{family} has no committed summary"
     checked = [
@@ -1270,6 +1283,436 @@ def test_backfill_writes_nothing_to_the_registry(reg, tmp_path):
     assert len(first) >= 6
 
 
+# --------------------------------------------------------------------------- Family L, #82 (#466)
+#
+# Contract (ticket #466): every 'japan-family-l-floor-tail-favourite*' family (#82's v1..v5) is
+# read by one adapter. Per scored L2, L3 or L7 variant with a 'rule_mean_return' (fold
+# 'development', or 'walk_forward:test_windows' for a '<variant>:walk_forward' twin, whose own
+# per-window folds are ignored):
+#   '<family>/<variant>'              kind 'rule', rule = the variant, segment 'all': 100 x
+#                                     rule_mean_return, its bounds x 100 (ci_level 0.95, D7), n
+#                                     races, n_meetings from 'meetings'; the stake-back paired row
+#   '<family>/<variant>/comparator'   kind 'comparator', segment 'all': 100 x comparator_mean_return
+# and, for an L7 variant only, the per-yen rows of its comparator's favourite ticket(s) split by the
+# rule's skip, from the metrics 'skipped_mean_return' / 'kept_mean_return' (value per yen staked,
+# one-sided bounds, n races) and 'skipped_meetings' / 'kept_meetings' (the value is the count):
+#   '<family>/<variant>/skipped'      kind 'comparator' (the bets the rule does not place), segment
+#                                     'l7_skipped'
+#   '<family>/<variant>/kept'         kind 'rule' (the bets the rule places), segment 'l7_kept'
+# each 100 x per yen, bounds x 100, ci_level 0.95, n races, n_meetings, the variant's pool and
+# selection ('look_ahead' for ':final_look_ahead', 'decision_time' for ':board_at_t').
+# A segment with no mean (no race, or a record that predates the metrics) is an unmeasured row;
+# a record without the '*_meetings' metrics says in its note that it 'predates' them.
+
+FAMILY_82 = "japan-family-l-floor-tail-favourite-v5"
+WALK_FORWARD_FOLD = "walk_forward:test_windows"
+
+
+def fold_metric(fold, metric, value, lo=None, hi=None, n=0) -> FoldMetric:
+    return FoldMetric(fold=fold, metric=metric, value=value, lo=lo, hi=hi, n=n)
+
+
+@dataclasses.dataclass(frozen=True)
+class L7Figures:
+    """One L7 variant's made-up figures: (value, lo, hi) per side, the segments' n and meetings."""
+
+    rule: tuple[float, float, float]
+    comparator: tuple[float, float, float]
+    skipped: tuple[float, float, float]
+    kept: tuple[float, float, float]
+    n: int
+    n_skipped: int
+    meetings: int
+    meetings_skipped: int
+    meetings_kept: int
+
+    @property
+    def n_kept(self) -> int:
+        return self.n - self.n_skipped
+
+
+def l7_metrics(f: L7Figures, fold: str = "development", *, segments: bool = True):
+    def mk(name, triple, n):
+        return fold_metric(fold, name, triple[0], triple[1], triple[2], n)
+
+    out = [
+        fold_metric(fold, "paired_return_difference", 0.01, 0.0, 0.02, f.n),
+        mk("rule_mean_return", f.rule, f.n),
+        mk("comparator_mean_return", f.comparator, f.n),
+        fold_metric(fold, "dropped_races", 2.0, None, None, f.n + 2),
+        fold_metric(fold, "meetings", float(f.meetings), None, None, f.n),
+        fold_metric(fold, "races_changed", float(f.n_skipped), None, None, f.n),
+    ]
+    if segments:
+        out += [
+            mk("skipped_mean_return", f.skipped, f.n_skipped),
+            mk("kept_mean_return", f.kept, f.n_kept),
+            fold_metric(
+                fold, "skipped_meetings", float(f.meetings_skipped), None, None, f.n_skipped
+            ),
+            fold_metric(fold, "kept_meetings", float(f.meetings_kept), None, None, f.n_kept),
+        ]
+    return tuple(out)
+
+
+def l82_record(variant, metrics, *, pool, status="scored", family=FAMILY_82, **params) -> RunRecord:
+    return record(
+        hypothesis_id=variant.split(":")[0],
+        family_id=family,
+        variant=variant,
+        ticket=82,
+        sources=("jra",),
+        params={"pool": pool, "stake_yen": 100, **params},
+        metrics=metrics,
+        status=status,
+    )
+
+
+# (variant, pool, selection, figures): different pools, selections and every figure distinct, so no
+# constant, no copied field and no swapped side can pass
+L7_VARIANTS = [
+    (
+        "L7:handicap:WIN:final_look_ahead",
+        "WIN",
+        "look_ahead",
+        L7Figures(
+            (0.93, 0.90, 0.96),
+            (0.78, 0.74, 0.82),
+            (0.64, 0.52, 0.76),
+            (0.81, 0.77, 0.85),
+            n=1200,
+            n_skipped=150,
+            meetings=210,
+            meetings_skipped=88,
+            meetings_kept=205,
+        ),
+    ),
+    (
+        "L7:handicap:PLACE:board_at_t",
+        "PLACE",
+        "decision_time",
+        L7Figures(
+            (0.88, 0.85, 0.91),
+            (0.84, 0.80, 0.88),
+            (0.72, 0.60, 0.83),
+            (0.85, 0.81, 0.89),
+            n=410,
+            n_skipped=61,
+            meetings=95,
+            meetings_skipped=40,
+            meetings_kept=93,
+        ),
+    ),
+    (
+        "L7:flattest_quintile:PLACE:final_look_ahead",
+        "PLACE",
+        "look_ahead",
+        L7Figures(
+            (0.91, 0.89, 0.93),
+            (0.80, 0.77, 0.83),
+            (0.69, 0.62, 0.76),
+            (0.83, 0.79, 0.87),
+            n=2300,
+            n_skipped=460,
+            meetings=250,
+            meetings_skipped=190,
+            meetings_kept=248,
+        ),
+    ),
+    (
+        "L7:handicap:TIERCE_top3_box:board_at_t",
+        "TIERCE",
+        "decision_time",
+        L7Figures(
+            (0.66, 0.60, 0.72),
+            (0.52, 0.45, 0.59),
+            (0.35, 0.22, 0.48),
+            (0.55, 0.47, 0.63),
+            n=380,
+            n_skipped=57,
+            meetings=90,
+            meetings_skipped=33,
+            meetings_kept=89,
+        ),
+    ),
+]
+
+
+def l7_record(variant, pool, figures, **kw) -> RunRecord:
+    return l82_record(variant, l7_metrics(figures), pool=pool, **kw)
+
+
+def assert_ci(row: LeaderboardRow, triple: tuple[float, float, float]) -> None:
+    value, lo, hi = triple
+    assert row.return_per_100 == pytest.approx(100 * value)
+    assert (row.ci_lo, row.ci_hi) == (pytest.approx(100 * lo), pytest.approx(100 * hi))
+    assert row.ci_level == pytest.approx(0.95)
+
+
+def test_l7_variant_gives_paired_rows_and_skipped_and_kept_favourite_rows(reg):
+    """The ticket's named test: a synthetic L7 record yields the skipped and kept rows, per yen
+    staked, with n and the CI, beside the paired rule and comparator rows."""
+    variant, pool, selection, f = L7_VARIANTS[0]
+    reg.append(l7_record(variant, pool, f))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert sorted(r.option_id for r in family_rows(rows, FAMILY_82)) == [
+        base,
+        f"{base}/comparator",
+        f"{base}/kept",
+        f"{base}/skipped",
+    ]
+    paired = rows[base]
+    assert (paired.kind, paired.rule, paired.segment) == ("rule", variant, "all")
+    assert_ci(paired, f.rule)
+    assert (paired.n, paired.n_unit, paired.n_meetings) == (1200, "races", 210)
+    comparator = rows[f"{base}/comparator"]
+    assert (comparator.kind, comparator.segment) == ("comparator", "all")
+    assert_ci(comparator, f.comparator)
+    assert (comparator.n, comparator.n_unit, comparator.n_meetings) == (1200, "races", 210)
+
+    skipped, kept = rows[f"{base}/skipped"], rows[f"{base}/kept"]
+    assert (skipped.kind, skipped.segment) == ("comparator", "l7_skipped")
+    assert (kept.kind, kept.segment) == ("rule", "l7_kept")
+    assert_ci(skipped, f.skipped)
+    assert_ci(kept, f.kept)
+    assert (skipped.n, skipped.n_unit, skipped.n_meetings) == (150, "races", 88)
+    assert (kept.n, kept.n_unit, kept.n_meetings) == (1050, "races", 205)
+    for row in rows.values():
+        assert (row.family_id, row.ticket, row.status) == (FAMILY_82, 82, "scored")
+        assert (row.pool, row.selection) == (pool, selection)
+        assert row.sources == ("jra",) and row.licensed is False
+        assert row.measured and row.rule.strip()
+    assert skipped.rule != kept.rule  # each row names its own segment
+
+
+@pytest.mark.parametrize(("variant", "pool", "selection", "f"), L7_VARIANTS)
+def test_each_l7_variant_carries_its_own_figures_pool_and_selection(
+    reg, variant, pool, selection, f
+):
+    for other, other_pool, _, other_f in L7_VARIANTS:  # the whole family in one registry
+        reg.append(l7_record(other, other_pool, other_f))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    for suffix, triple, n, meetings in (
+        ("", f.rule, f.n, f.meetings),
+        ("/comparator", f.comparator, f.n, f.meetings),
+        ("/skipped", f.skipped, f.n_skipped, f.meetings_skipped),
+        ("/kept", f.kept, f.n_kept, f.meetings_kept),
+    ):
+        row = rows[base + suffix]
+        assert_ci(row, triple)
+        assert (row.n, row.n_meetings) == (n, meetings), suffix
+        assert (row.pool, row.selection) == (pool, selection), suffix
+    assert len(family_rows(rows, FAMILY_82)) == 4 * len(L7_VARIANTS)
+
+
+def test_the_skipped_and_kept_rows_are_per_yen_not_stake_back(reg):
+    """The paired row counts a skipped race as stake back (1.0); the segment rows do not: a skipped
+    favourite that returns 0.64 per yen shows 64, whatever the paired row says."""
+    variant, pool, _, f = L7_VARIANTS[0]
+    reg.append(l7_record(variant, pool, f))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert rows[f"{base}/skipped"].return_per_100 == pytest.approx(64.0)
+    assert rows[f"{base}/kept"].return_per_100 == pytest.approx(81.0)
+    assert rows[base].return_per_100 == pytest.approx(93.0)
+    assert rows[f"{base}/comparator"].return_per_100 == pytest.approx(78.0)
+
+
+def test_the_walk_forward_twin_gives_its_own_rows_from_its_pooled_fold(reg):
+    """A '<variant>:walk_forward' record scores the test windows alone, its metrics under the
+    pooled fold; its rows are named by its variant, so they sit beside the descriptive ones, and
+    its per-window folds give no row."""
+    variant, pool, selection, f = L7_VARIANTS[1]
+    twin = dataclasses.replace(
+        f,
+        rule=(0.71, 0.66, 0.76),
+        comparator=(0.69, 0.63, 0.75),
+        skipped=(0.40, 0.25, 0.55),
+        kept=(0.73, 0.68, 0.78),
+        n=170,
+        n_skipped=24,
+        meetings=31,
+        meetings_skipped=14,
+        meetings_kept=30,
+    )
+    window = fold_metric("walk_forward:2026-06-07", "paired_return_difference", 0.5, None, None, 60)
+    reg.append(l7_record(variant, pool, f))
+    reg.append(
+        l82_record(
+            f"{variant}:walk_forward", (*l7_metrics(twin, WALK_FORWARD_FOLD), window), pool=pool
+        )
+    )
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert rows[f"{base}/skipped"].return_per_100 == pytest.approx(100 * f.skipped[0])
+    wf = f"{base}:walk_forward"
+    assert sorted(i for i in rows if i.startswith(wf)) == [
+        wf,
+        f"{wf}/comparator",
+        f"{wf}/kept",
+        f"{wf}/skipped",
+    ]
+    for suffix, triple, n, meetings in (
+        ("", twin.rule, 170, 31),
+        ("/comparator", twin.comparator, 170, 31),
+        ("/skipped", twin.skipped, 24, 14),
+        ("/kept", twin.kept, 146, 30),
+    ):
+        row = rows[wf + suffix]
+        assert_ci(row, triple)
+        assert (row.n, row.n_meetings, row.n_unit) == (n, meetings, "races"), suffix
+        assert (row.pool, row.selection) == (pool, selection), suffix
+        assert row.measured
+
+
+def test_an_l7_record_that_predates_the_per_yen_metrics_gives_unmeasured_segment_rows(reg):
+    """The v5 records already in the registry carry no skipped or kept metrics: their paired rows
+    stay measured, the segment rows are there but unmeasured and say why."""
+    variant, pool, _, f = L7_VARIANTS[2]
+    reg.append(l82_record(variant, l7_metrics(f, segments=False), pool=pool))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert sorted(rows) == [base, f"{base}/comparator", f"{base}/kept", f"{base}/skipped"]
+    assert rows[base].measured and rows[f"{base}/comparator"].measured
+    assert_ci(rows[base], f.rule)
+    for suffix in ("/skipped", "/kept"):
+        row = rows[base + suffix]
+        assert_unmeasured(row)
+        assert (row.n, row.n_meetings) == (None, None)
+        assert (row.pool, row.status, row.family_id) == (pool, "scored", FAMILY_82)
+        assert row.note and re.search(r"predate", row.note, re.IGNORECASE)
+    assert (rows[f"{base}/skipped"].kind, rows[f"{base}/kept"].kind) == ("comparator", "rule")
+
+
+def test_a_segment_with_no_race_is_an_unmeasured_row_not_a_zero(reg):
+    """No race in a segment: its mean is not recorded (its meetings are 0), so its row is
+    unmeasured rather than a return of 0; the other segment keeps its figures."""
+    variant, pool, _, f = L7_VARIANTS[2]
+    empty = dataclasses.replace(f, n_skipped=0, meetings_skipped=0, meetings_kept=f.meetings)
+    metrics = tuple(m for m in l7_metrics(empty) if m.metric != "skipped_mean_return")
+    reg.append(l82_record(variant, metrics, pool=pool))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert_unmeasured(rows[f"{base}/skipped"])
+    assert_ci(rows[f"{base}/kept"], f.kept)
+    assert rows[f"{base}/kept"].n == f.n
+
+
+def test_a_failed_l7_variant_is_one_unmeasured_row(reg):
+    variant, pool, _, _ = L7_VARIANTS[1]
+    reg.append(l82_record(variant, (), pool=pool, status="failed"))
+
+    rows = read(reg)
+
+    assert sorted(rows) == [f"{FAMILY_82}/{variant}"]
+    assert_unmeasured(rows[f"{FAMILY_82}/{variant}"])
+    assert rows[f"{FAMILY_82}/{variant}"].status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("variant", "pool"),
+    [
+        ("L2:WIN:final_look_ahead", "WIN"),
+        ("L2:QUINELLA_PLACE:board_at_t", "QUINELLA_PLACE"),
+        ("L3:WIN:above_101:final_look_ahead", "WIN"),
+        ("L3:TRIO:rank_6_or_worse:board_at_t", "TRIO"),
+    ],
+)
+def test_l2_and_l3_variants_give_paired_rows_and_no_segment_rows(reg, variant, pool):
+    f = L7_VARIANTS[0][3]
+    reg.append(l82_record(variant, l7_metrics(f, segments=False), pool=pool))
+
+    rows = read(reg)
+
+    base = f"{FAMILY_82}/{variant}"
+    assert sorted(rows) == [base, f"{base}/comparator"]
+    assert rows[base].kind == "rule" and rows[f"{base}/comparator"].kind == "comparator"
+    assert_ci(rows[base], f.rule)
+    assert_ci(rows[f"{base}/comparator"], f.comparator)
+    assert rows[base].pool == pool
+    assert rows[base].selection == ("look_ahead" if "final" in variant else "decision_time")
+
+
+def test_the_100_vs_110_check_and_unrecognised_variants_are_one_row_each(reg):
+    """A record with no paired return (the Plus-10 check, or a variant the adapter does not know)
+    is the core's one unmeasured row, never a crash or a pair of rows."""
+    reg.append(
+        l82_record(
+            "L2:plus10_100_vs_110:final_look_ahead",
+            (fold_metric("development", "realised_100", 3.0, None, None, 9),),
+            pool="PLACE",
+        )
+    )
+    reg.append(
+        record(
+            family_id=FAMILY_82,
+            variant="v-a",
+            metrics=(dev("log_loss_gain", 0.0031, 0.0012, 0.0051, 2000),),
+        )
+    )
+
+    rows = read(reg)
+
+    assert sorted(rows) == [
+        f"{FAMILY_82}/L2:plus10_100_vs_110:final_look_ahead",
+        f"{FAMILY_82}/v-a",
+    ]
+    assert all(not r.measured for r in rows.values())
+    assert rows[f"{FAMILY_82}/v-a"].kind == "other"
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        "japan-family-l-floor-tail-favourite",
+        "japan-family-l-floor-tail-favourite-v2",
+        "japan-family-l-floor-tail-favourite-v3",
+        "japan-family-l-floor-tail-favourite-v4",
+        "japan-family-l-floor-tail-favourite-v5",
+    ],
+)
+def test_every_version_of_the_82_family_is_read_by_the_adapter(reg, family):
+    variant, pool, _, f = L7_VARIANTS[3]
+    reg.append(l7_record(variant, pool, f, family=family))
+
+    rows = read(reg)
+
+    assert sorted(rows) == [
+        f"{family}/{variant}{suffix}" for suffix in ("", "/comparator", "/kept", "/skipped")
+    ]
+    assert_ci(rows[f"{family}/{variant}/skipped"], f.skipped)
+    assert_ci(rows[f"{family}/{variant}/kept"], f.kept)
+
+
+def test_the_skipped_and_kept_rows_rank_in_their_pool_beside_the_paired_rows(reg):
+    """The segment rows are ranked rows of their pool: an avoided favourite that returns less
+    ranks below the kept one, and the paired rows stay as they are."""
+    variant, pool, _, f = L7_VARIANTS[0]
+    reg.append(l7_record(variant, pool, f))
+    rows = backfill().legacy_rows(reg)
+
+    order = [ranked.row.option_id for ranked in rank(rows)]
+
+    base = f"{FAMILY_82}/{variant}"
+    assert order.index(f"{base}/kept") < order.index(f"{base}/skipped")
+    assert order.index(base) < order.index(f"{base}/comparator")
+    assert "l7_skipped" in render_markdown(rows, title="Japan leaderboard", public=True)
+
+
 # --------------------------------------------------------------------------- the real registry
 
 
@@ -1303,3 +1746,195 @@ def test_the_real_registry_backfills(tmp_path):
     missing = sorted(families - on_board)
     assert not missing, f"families missing from the board: {missing}"
     render_markdown(rows, title="Japan leaderboard", public=True)
+
+
+# ---------------------------------------------------------------------- #798: v2 predicted final
+
+
+def test_v2_predicted_final_rows_carry_t11_and_t6_selections(reg, tmp_path):
+    """#798: #713's v1 run (T-10, T-5, T-2, fold scheme in-sample:development-days) and its v2
+    re-run (`run_study` with the v2 keywords: T-11, T-6 on per-fold nowcasts, fold scheme
+    walk_forward:quarter:expanding:embargo7, ticket 798) in one registry. Every v2 rule x
+    checkpoint is a row '<v2 family>/<rule>@T-k' with selection predicted_final@T-11 or @T-6, the
+    v2 run's own figures and ticket; every v1 row stays as it was before the v2 run, beside them.
+    The races and fits are synthetic (predicted_final_v2_support.py)."""
+    import predicted_final_v2_support as S
+
+    from horsetrack.countries.japan.research import predicted_final as pf
+
+    lb = backfill()
+    out_dir = tmp_path / "guard-data" / "reports"
+    for family_id in pf.FAMILIES:
+        reg.freeze_family(family_id, pf.family_spec(family_id))
+    pf.run_study(
+        races=[S.make_race(n, boards_at=S.V1_BOARDS_AT) for n in S.SCORED],
+        nowcast=S.v1_nowcast(),
+        registry=reg,
+        out_dir=out_dir,
+        seed=S.SEED,
+        n_boot=S.N_BOOT,
+    )
+    before = {r.option_id: r for r in lb.legacy_rows(reg) if r.family_id in pf.FAMILIES}
+
+    for family_id, spec in pf.family_specs(**S.V2).items():
+        reg.freeze_family(family_id, spec)
+    pf.run_study(
+        races=S.study_races(),
+        nowcast_for=S.fold_nowcasts().nowcast_for,
+        registry=reg,
+        out_dir=out_dir,
+        seed=S.SEED,
+        n_boot=S.N_BOOT,
+        **S.V2,
+    )
+    after = {r.option_id: r for r in lb.legacy_rows(reg)}
+
+    v1_ids = {
+        f"{family}/{rule}@T-{k}": (family, rule, k)
+        for family, rules in pf.FAMILIES.items()
+        for rule in rules
+        for k in S.V1_CHECKPOINTS
+    }
+    v2_ids = {
+        f"{S.v2_family_of(family)}/{rule}@T-{k}": (S.v2_family_of(family), rule, k)
+        for family, rules in pf.FAMILIES.items()
+        for rule in rules
+        for k in S.V2_CHECKPOINTS
+    }
+    assert set(before) == set(v1_ids)
+    v1_after = {o: r for o, r in after.items() if r.family_id in pf.FAMILIES}
+    assert v1_after == before, "a v1 row changed when the v2 run was added"
+    v2_after = {o: r for o, r in after.items() if r.family_id.startswith(S.V2_PREFIX + "-")}
+    assert set(v2_after) == set(v2_ids)
+
+    for option, (family, rule, k) in v2_ids.items():
+        row = v2_after[option]
+        assert row.family_id == family and row.rule == rule, option
+        assert row.selection == f"predicted_final@T-{k}", option
+        assert row.ticket == S.V2_TICKET and row.segment == "all" and row.kind == "rule", option
+        assert row.withheld, "built on JRA-VAN: withheld from the public leaderboard (D21)"
+    for option, (_, _, k) in v1_ids.items():
+        assert v1_after[option].selection == f"predicted_final@T-{k}"
+        assert v1_after[option].ticket == S.V1_TICKET
+
+    # the v2 rows carry the v2 run's figures: the favourite rule bet every scored race
+    right = S.ref_totals(S.FOLD_ASSIGN)
+    fav_family = S.v2_family_of(next(f for f, rules in pf.FAMILIES.items() if S.FAV in rules))
+    for k in S.V2_CHECKPOINTS:
+        row = v2_after[f"{fav_family}/{S.FAV}@T-{k}"]
+        n_bets, _, n_meetings, staked, returned = right[(S.FAV, k)]
+        assert row.return_per_100 == pytest.approx(100.0 * returned / staked, rel=1e-9), k
+        assert row.n == n_bets and row.n_meetings == n_meetings, k
+
+    schemes = {(r.family_id, r.fold_scheme, r.ticket) for r in reg.records()}
+    assert schemes == {
+        *((f, S.V1_FOLD_SCHEME, S.V1_TICKET) for f in pf.FAMILIES),
+        *((S.v2_family_of(f), S.V2_FOLD_SCHEME, S.V2_TICKET) for f in pf.FAMILIES),
+    }
+
+
+# ---------------------------------------------------------------------- #799: v2 member filter
+
+
+def test_v2_member_filter_rows_carry_t11_and_t6_selections(reg, tmp_path):
+    """#799: #716's v1 run (T-10, T-5, T-2, fold scheme in-sample:development-days, ticket 716)
+    and its v2 re-run (`run_study` with the v2 keywords: T-11, T-6 on per-fold nowcasts, fold
+    scheme walk_forward:quarter:expanding:embargo7, ticket 799) in one registry. Every v2
+    combination x checkpoint is a row '<v2 family>/<rule|member|k>@T-k' with selection
+    predicted_final@T-11 or @T-6, the v2 run's own figures and ticket, unmeasured ones included;
+    every v1 row stays as it was before the v2 run, beside them. The races, fits and predictions
+    are synthetic (predicted_final_v2_support.py, member_filter_v2_support.py)."""
+    import member_filter_v2_support as M
+    import predicted_final_v2_support as S
+
+    from horsetrack.countries.japan.research import member_filter as mf
+
+    lb = backfill()
+    out_dir = tmp_path / "guard-data" / "reports"
+    for family_id in mf.FAMILIES:
+        reg.freeze_family(family_id, mf.family_spec(family_id))
+    mf.run_study(
+        races=[S.make_race(n, boards_at=S.V1_BOARDS_AT) for n in S.SCORED],
+        predictions=M.predictions(),
+        provenance=M.provenances(),
+        nowcast=S.v1_nowcast(),
+        registry=reg,
+        out_dir=out_dir,
+        seed=M.SEED,
+        n_boot=M.N_BOOT,
+    )
+    before = {r.option_id: r for r in lb.legacy_rows(reg) if r.family_id in mf.FAMILIES}
+
+    for family_id, spec in mf.family_specs(**M.V2).items():
+        reg.freeze_family(family_id, spec)
+    mf.run_study(
+        races=S.study_races(),
+        predictions=M.predictions(),
+        provenance=M.provenances(),
+        nowcast_for=S.fold_nowcasts().nowcast_for,
+        registry=reg,
+        out_dir=out_dir,
+        seed=M.SEED,
+        n_boot=M.N_BOOT,
+        **M.V2,
+    )
+    after = {r.option_id: r for r in lb.legacy_rows(reg)}
+
+    v1_ids = {
+        f"{c.family_id}/{cid}@T-{k}": (c.family_id, cid, k)
+        for cid, c in mf.COMBINATIONS.items()
+        for k in M.V1_CHECKPOINTS
+    }
+    v2_ids = {
+        f"{M.v2_family_of(c.family_id)}/{cid}@T-{k}": (M.v2_family_of(c.family_id), cid, k)
+        for cid, c in mf.COMBINATIONS.items()
+        for k in M.V2_CHECKPOINTS
+    }
+    assert set(before) == set(v1_ids)
+    v1_after = {o: r for o, r in after.items() if r.family_id in mf.FAMILIES}
+    assert v1_after == before, "a v1 row changed when the v2 run was added"
+    v2_after = {o: r for o, r in after.items() if r.family_id.startswith(M.V2_PREFIX + "-")}
+    assert set(v2_after) == set(v2_ids)
+
+    for option, (family, cid, k) in v2_ids.items():
+        row = v2_after[option]
+        assert row.family_id == family and row.rule == cid, option
+        assert row.selection == f"predicted_final@T-{k}", option
+        assert row.ticket == M.V2_TICKET and row.segment == "all" and row.kind == "rule", option
+        assert row.pool == pf_pool(cid), option
+        assert row.withheld, "built on JRA-VAN: withheld from the public leaderboard (D21)"
+    for option, (_, _, k) in v1_ids.items():
+        assert v1_after[option].selection == f"predicted_final@T-{k}"
+        assert v1_after[option].ticket == M.V1_TICKET
+
+    # the v2 rows carry the v2 run's figures, measured and unmeasured
+    for (rule, lab, x, k), (n_bets, _, n_meetings, staked, returned, _) in M.RIGHT.items():
+        cid = mf.combination_id(rule, M.member(lab), x)
+        row = v2_after[f"{M.v2_family_of(mf.COMBINATIONS[cid].family_id)}/{cid}@T-{k}"]
+        if n_bets:
+            assert row.return_per_100 == pytest.approx(100.0 * returned / staked, rel=1e-9)
+            assert row.n == n_bets and row.n_meetings == n_meetings, (cid, k)
+        else:
+            assert row.return_per_100 is None, (cid, k)
+    for x in M.K_GRID:
+        cid = mf.combination_id(S.FAV, M.member("J"), x)
+        for k in M.V2_CHECKPOINTS:
+            row = v2_after[f"{M.v2_family_of(mf.COMBINATIONS[cid].family_id)}/{cid}@T-{k}"]
+            assert row.return_per_100 is None and row.note, (cid, k)
+
+    schemes = {(r.family_id, r.fold_scheme, r.ticket) for r in reg.records()}
+    assert schemes == {
+        *((f, M.V1_FOLD_SCHEME, M.V1_TICKET) for f in mf.FAMILIES),
+        *((M.v2_family_of(f), M.V2_FOLD_SCHEME, M.V2_TICKET) for f in mf.FAMILIES),
+    }
+
+
+def pf_pool(combination: str) -> str:
+    """The pool of a member-filter combination: its #713 rule's.
+
+    A combination id is '<rule>|<member>|k<k>' and some #713 rule ids
+    contain '|' themselves, so the rule is everything before the last two.
+    """
+    from horsetrack.countries.japan.research import predicted_final as pf
+
+    return pf.RULES[combination.rsplit("|", 2)[0]].pool

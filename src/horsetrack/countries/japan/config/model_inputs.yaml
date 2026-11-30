@@ -2,10 +2,14 @@
 # and the store tables that supply them, read by `horsetrack japan coverage` (#374,
 # research/coverage.py), which writes docs/data-coverage.md and a private report.
 #
-# This is an inventory of what exists, not a feature-inclusion decision: whether a model may read
-# an input, from which date and at which time is the owner's (the availability rules in
-# availability.yaml, D10, D14, the frozen specs). `d10: true` restates D10 for an input that is a
-# price, a pool or a dividend: its rows before 2014-06-07 enter no component.
+# It is also what the model boundary approves (#417, countries/japan/feature_boundary.py): a
+# column enters a model feature frame only when a `feature_at_t` input here supplies it
+# {source, table, column} and the availability rules (availability.yaml) let its table into the
+# views and keep it out of the label columns. A column no entry here names is refused there as
+# unclassified, so adding a supply here, or a role change, is a feature-inclusion change. When an
+# input enters and at which time stays with availability.yaml, D10, D14 and the frozen specs.
+# `d10: true` restates D10 for an input that is a price, a pool or a dividend: its rows before
+# 2014-06-07 enter no component.
 #
 # Per input:
 #   layers   the layers that use it, C0 to C6
@@ -64,11 +68,17 @@ inputs:
     layers: [C0]
     role: feature_at_t
     supplies:
-      - {source: jravan, table: records/RACE/JG, column: _record}
+      - {source: jravan, table: exclusions, column: exclusion_kind,
+         filter: {entry_kind: excluded_at_close}}
+      - {source: jravan, table: exclusions, column: exclusion_kind,
+         filter: {entry_kind: excluded_on_redeclaration}}
     tickets: [405]
     note: >-
-      JV-Data JG (horses excluded from a race's entries, e.g. by ballot), dumped but not mapped
-      into a table, so it has no availability rule.
+      JV-Data JG (horses excluded from a race's entries, e.g. by ballot), mapped into the jravan
+      exclusions table with its publication date (published_date). The table keeps every entry
+      with its entry_kind and exclusion_kind, and consumers filter (the owner's answer on #405,
+      2026-11-28); the coverage counts the excluded entries only, those excluded at close or on
+      redeclaration. Known from 00:00 JST of the race date, the card's rule (availability.yaml).
   result_published:
     layers: [C0, C2, C3]
     role: conditioner
@@ -177,9 +187,10 @@ inputs:
       - {source: jravan, table: horse_runs, column: placing_raw}
     tickets: [403, 377, 404]
     note: >-
-      A horse's earlier runs, read from runners (#128). Both stores hold JRA races only;
-      `horse_runs` (every run of a horse) is built from the jravan races and runners (#403)
-      and not for the jra store, and the NAR and overseas runs are left out (#377).
+      A horse's earlier runs, read from runners (#128). Both stores' runners hold JRA races
+      only; `horse_runs` (every run of a horse) is built from the jravan races and runners
+      (#403) and not for the jra store, and includes the NAR and overseas runs under their own
+      jurisdiction, win_odds null (#377).
   margins:
     layers: [C2]
     role: feature_at_t
@@ -306,11 +317,12 @@ inputs:
     layers: [C2]
     role: feature_at_t
     supplies:
-      - {source: jravan, table: records/SNPN/CK, column: _record}
+      - {source: jravan, table: career_counts, column: first}
     tickets: [407]
     note: >-
       JV-Data CK (each runner's placings so far, by surface, distance, going and venue, and its
-      jockey's and trainer's), dumped but not mapped into a table.
+      jockey's and trainer's), mapped into the long jravan table (#407); `first` stands for its
+      six placing-count columns.
 
   # ---------------------------------------------------------------------------------------------
   # C3: speed and par
@@ -492,12 +504,14 @@ inputs:
     layers: [C4]
     role: feature_at_t
     supplies:
-      - {source: jravan, table: records/MING/DM, column: _record}
-      - {source: jravan, table: records/MING/TM, column: _record}
+      - {source: jravan, table: mining_predictions, column: value, filter: {kind: DM}}
+      - {source: jravan, table: mining_predictions, column: value, filter: {kind: TM}}
     tickets: [406]
     note: >-
       JV-Data DM (time-type) and TM (match-type) data-mining predictions, published before the
-      race; dumped but not mapped, so no publication time is known.
+      race; mapped into the jravan mining_predictions table (#406). Available at t once the kept
+      record's created_utc <= t (rule C, the owner's answer on #406, 2026-11-28); created_utc is
+      the kept record's creation stamp, not a known publication time.
   win_sales:
     layers: [C4]
     role: conditioner

@@ -25,10 +25,20 @@ Rules (docs/specs/board-feed.md, "The shadow feed"):
   priced there and scratched later counts, one already SCR there does not); at or after it (a
   logger first run in the race date's 07:00 window), or with no `probe_until`, the log missed the
   opening and every runner it shows counts, SCR there or on the board included (the scratch
-  taken as after the opening). Without an ordering fit only WIN; without models None. Display
-  only: it never reaches a value, a flag or the shadow log.
+  taken as after the opening). Without an ordering fit only WIN; without models None. On the
+  page it never reaches a value or a flag; shadow-day (#564) logs the same p_model of its
+  decision board through `_p_model` and `_starters`.
+- `p_member` and `member` (ticket #717), per race when `models.member` names a segment (else the
+  keys are absent): a race whose `race_class` on the stored card (`snapshot.card_race_classes`)
+  is a segment the pointer names carries `p_member`, {horse: P(win)} of #438's member fit
+  (`models.v0.member`) at the board's q over the runners on the board, and `member`, {"segment",
+  "k", "status": None, "marked": the horses with p_member / q >= k}; without a JRDB member value
+  (`workouts_jrdb__*`) for any runner in `member_inputs(race_id)` it has `p_member` None and
+  status "no JRDB data", no figure; any other race has both None. Display only: no value, flag,
+  p_model or shadow-log record reads it.
 - `cache`: a mapping the caller keeps between builds. A race's values are recomputed only when its
-  board (capture time and figures) or its bucket changed, its p_model only when its board did;
+  board (capture time and figures) or its bucket changed, its p_model only when its board did, its
+  p_member when its board or its member inputs did;
   flags read the clock on every build. The log readers live in the same mapping, so a rebuild
   parses only the members appended since.
 """
@@ -38,12 +48,13 @@ from __future__ import annotations
 import logging
 import math
 from bisect import bisect_left
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from horsetrack.core.config import load_country_yaml
 from horsetrack.countries.japan import odds_log
@@ -73,10 +84,10 @@ from horsetrack.countries.japan.models.v0.ordering import OrderingFit
 from horsetrack.countries.japan.models.v0.shadow_values import (
     ShadowModels,
     model_probabilities,
+    point_seed,
     shadow_values,
 )
 from horsetrack.countries.japan.research.win5 import live_pool_ev
-from horsetrack.countries.japan.shadow.day import point_seed
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +96,12 @@ RANGE_FIELDS = ("value_at_low", "value_at_high")
 
 Entry = tuple[datetime, int, dict[str, Any]]  # (available, seq, row)
 LADDER_MINUTES = (20, 10, 5, 2)  # the ladder's checkpoints before the post; 0 is the final
+JRDB_PREFIX = "workouts_jrdb__"  # #438's JRDB member columns: without one the member shows nothing
+NO_JRDB = "no JRDB data"
+MEMBER_FAILED = "member failed"
+# the rung whose projection an observed checkpoint shows beside its real odds (#627); T-20's is
+# the board at post - 30
+PREVIOUS_RUNG = {20: 30, 10: 20, 5: 10, 2: 5, 0: 2}
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -102,7 +119,8 @@ class _DayRows:
     """The rows a board as of now needs, per race: the latest row per board key available by the
     last now, plus every row available after it (a replay's later captures). For the odds ladder
     (#499) it also keeps, of the rows available by now, the latest captured at or before each
-    checkpoint post - k per board key and the rows of the captures showing a final price. For the
+    checkpoint post - k (and post - 30, the rung before T-20, #627) per board key and the rows of
+    the captures showing a final price. For the
     places paid (#506) it keeps, per race, its earliest WIN capture available by now, the runners
     not SCR on it and every runner on it (`_starters` reads them). A clock that goes back, or a
     change of post times, reads the logs again from the start."""
@@ -163,7 +181,7 @@ class _DayRows:
         if post is None:
             return
         refs = self.refs.setdefault(race_id, {})
-        for k in LADDER_MINUTES:
+        for k in (30, *LADDER_MINUTES):
             if snap > post - timedelta(minutes=k):
                 continue
             slot = refs.setdefault(k, {})
@@ -369,6 +387,79 @@ def _p_model(
     return found
 
 
+# ---------------------------------------------------------------- the horse member (#717)
+
+
+def _input_value(value: Any) -> float:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return math.nan
+    return out if math.isfinite(out) else math.nan
+
+
+def _runner_inputs(inputs: Mapping | None, horse: int) -> Mapping:
+    """One runner's member inputs, keyed by its number (an int, or its text)."""
+    if not isinstance(inputs, Mapping):
+        return {}
+    row = inputs.get(horse, inputs.get(str(horse)))
+    return row if isinstance(row, Mapping) else {}
+
+
+def _member(
+    board: RaceBoard,
+    segment: str,
+    entry: Any,
+    inputs: Mapping | None,
+    cache: MutableMapping | None,
+) -> tuple[dict[str, float] | None, dict[str, Any]]:
+    """(p_member, member) of one DEBUT or MAIDEN race (docs/specs/board-feed.md, "The horse
+    member"): the member fit's P(win) at the board's q over the runners on the board, and the
+    horses with p_member / q >= k; no figure without a JRDB member value for any runner."""
+    fit, k = entry.fit, float(entry.k)
+    runners = sorted(board.win)
+    rows = {h: _runner_inputs(inputs, h) for h in runners}
+    columns = {f: tuple(_input_value(rows[h].get(f)) for h in runners) for f in fit.features}
+    head = {"segment": segment, "k": k}
+    jrdb = any(
+        math.isfinite(_input_value(v))
+        for row in rows.values()
+        for name, v in row.items()
+        if str(name).startswith(JRDB_PREFIX)
+    )
+    if not runners or not jrdb:
+        return None, {**head, "status": NO_JRDB, "marked": []}
+    key = (
+        board.race_id,
+        _iso(board.capture_utc),
+        fit.fit_id,
+        k,
+        tuple(sorted(board.win.items())),
+        tuple((f, tuple(None if math.isnan(v) else v for v in vs)) for f, vs in columns.items()),
+    )
+    slot = ("member", board.race_id)
+    if cache is not None:
+        hit = cache.get(slot)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+    try:
+        inv = np.array([1.0 / board.win[h] for h in runners])
+        q = inv / inv.sum()
+        frame = pd.DataFrame({f: np.asarray(vs, dtype=float) for f, vs in columns.items()})
+        p = np.asarray(fit.predict(q, frame), dtype=float)
+        if p.shape != (len(runners),) or not np.isfinite(p).all():
+            raise ValueError(f"member predict returned {p!r} for {len(runners)} runners")
+    except Exception:  # the race shows without the member; tried again on the next build
+        log.exception("%s: horse member failed; shown without", board.race_id)
+        return None, {**head, "status": MEMBER_FAILED, "marked": []}
+    p_member = {str(h): float(v) for h, v in zip(runners, p, strict=True)}
+    marked = [str(h) for h, pv, qv in zip(runners, p, q, strict=True) if pv / qv >= k]
+    found = (p_member, {**head, "status": None, "marked": marked})
+    if cache is not None:
+        cache[slot] = (key, found)
+    return found
+
+
 # ---------------------------------------------------------------- the odds ladder (#499)
 
 
@@ -443,8 +534,11 @@ def _ladders(
     now_utc: datetime,
     models: ShadowModels | None,
 ) -> dict[tuple[str, str], dict[int, dict | None]]:
-    """(pool, combination) -> {20, 10, 5, 2, 0: {"odds", "observed"} or None} (docs/specs/
-    board-feed.md, "The odds ladder"). Display only: nothing here feeds a value or a flag."""
+    """(pool, combination) -> {20, 10, 5, 2, 0: {"odds", "observed"[, "projected"]} or None}
+    (docs/specs/board-feed.md, "The odds ladder"). An observed point also carries `projected`
+    (#627): what the previous rung (post - 30 for T-20, else the checkpoint before) projected for
+    it, from that rung's row of the combination and its fetch, or None. Display only: nothing
+    here feeds a value or a flag."""
     race_id = board.race_id
     final = None
     if day_rows.finals.get(race_id):
@@ -455,6 +549,17 @@ def _ladders(
     figures = {WIN: board.win, PLACE: board.place, WIDE: board.wide}
     finals = {} if final is None else {WIN: final.win, PLACE: final.place, WIDE: final.wide}
     out: dict[tuple[str, str], dict[int, dict | None]] = {}
+
+    def earlier(pool: str, key: tuple, k: int) -> float | None:
+        """What the previous rung projected for the observed checkpoint k, from its row."""
+        ref = refs.get(PREVIOUS_RUNG[k], {}).get(key)
+        row = None if ref is None else ref[2]
+        available = None if row is None else snapshot._available(row)
+        if post is None or available is None or not snapshot._priced(row):
+            return None
+        tau = max(0.0, (post - available) / timedelta(minutes=1))
+        return project(pool, float(row["odds"]), tau, k)
+
     for pool, shown in figures.items():
         for runners, figure in shown.items():
             combination = f"{runners[0]},{runners[1]}" if pool == WIDE else str(runners)
@@ -471,13 +576,25 @@ def _ladders(
                 if k == 0:
                     seen = _low(finals.get(pool, {}).get(runners))
                     if seen is not None:
-                        ladder[0] = {"odds": seen, "observed": True}
+                        ladder[0] = {
+                            "odds": seen,
+                            "observed": True,
+                            "projected": earlier(pool, key, 0),
+                        }
                         continue
                 elif post is not None and now_utc >= post - timedelta(minutes=k):
                     ref = refs.get(k, {}).get(key)
                     row = None if ref is None else ref[2]
                     priced = row is not None and snapshot._priced(row)
-                    ladder[k] = {"odds": float(row["odds"]), "observed": True} if priced else None
+                    ladder[k] = (
+                        {
+                            "odds": float(row["odds"]),
+                            "observed": True,
+                            "projected": earlier(pool, key, k),
+                        }
+                        if priced
+                        else None
+                    )
                     continue
                 odds = None if odds_now is None else project(pool, odds_now, tau_now, k)
                 ladder[k] = None if odds is None else {"odds": odds, "observed": False}
@@ -516,8 +633,11 @@ def build_shadow(
     seed: int = 0,
     cache: MutableMapping | None = None,
     day_dir: Path | None = None,
+    member_inputs: Callable[[str], Mapping | None] | None = None,
 ) -> dict[str, Any]:
-    """The shadow values and avoid flags of every race of `race_date` with a board as of now()."""
+    """The shadow values and avoid flags of every race of `race_date` with a board as of now().
+    `member_inputs(race_id)`: the race's race-day member inputs, {horse: {column: value}} or None
+    (#717); left out, no race has any."""
     now_utc = now().astimezone(timezone.utc)
     grid = load_decision_grid()
     logged = _venues_logged(race_date, day_dir)
@@ -533,6 +653,8 @@ def build_shadow(
     post_times = {venue: post_times_for(race_date, venue, day_dir=day_dir) for venue in logged}
     day_rows.update(logged, now_utc, post_times)
     probe_until = _probe_until(race_date)
+    members = models.member if models is not None else {}
+    classes = {v: snapshot.card_race_classes(race_date, v) for v in logged} if members else {}
 
     races = []
     for venue in logged:
@@ -557,21 +679,32 @@ def build_shadow(
             if models is not None:
                 starters = _starters(board, day_rows.opening.get(race_id), probe_until)
                 p_model = _p_model(board, models, cache, starters)
-            races.append(
-                {
-                    "race_id": race_id,
-                    "venue": venue,
-                    "race_no": race_no,
-                    "post_utc": _iso(post),
-                    "minutes_to_post": None if minutes is None else round(minutes, 2),
-                    "tau_bucket_min": bucket,
-                    "board_capture_utc": _iso(board.capture_utc),
-                    "pools": _pools(
-                        board, flags, values, _ladders(board, day_rows, post, now_utc, models)
-                    ),
-                    "p_model": p_model,
-                }
-            )
+            race = {
+                "race_id": race_id,
+                "venue": venue,
+                "race_no": race_no,
+                "post_utc": _iso(post),
+                "minutes_to_post": None if minutes is None else round(minutes, 2),
+                "tau_bucket_min": bucket,
+                "board_capture_utc": _iso(board.capture_utc),
+                "pools": _pools(
+                    board, flags, values, _ladders(board, day_rows, post, now_utc, models)
+                ),
+                "p_model": p_model,
+            }
+            if members:
+                race["p_member"], race["member"] = None, None
+                segment = classes.get(venue, {}).get(race_no)
+                entry = members.get(segment) if segment is not None else None
+                if entry is not None:
+                    inputs = None
+                    if member_inputs is not None:
+                        try:
+                            inputs = member_inputs(race_id)
+                        except Exception:  # shown as no JRDB data; asked again on the next build
+                            log.exception("%s: member inputs failed", race_id)
+                    race["p_member"], race["member"] = _member(board, segment, entry, inputs, cache)
+            races.append(race)
     return {
         "race_date": race_date.isoformat(),
         "generated_utc": _iso(now_utc),

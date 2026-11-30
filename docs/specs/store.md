@@ -53,6 +53,8 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
 | `horse_pedigree` | one horse's pedigree | `horse_id` |
 | `jrdb_pre_race` | one JRDB pre-race row matched to a runner | `race_id, horse_no` |
 | `jrdb_post_race` | one JRDB post-race row matched to a runner | `race_id, horse_no` |
+| `jrdb_races` | one JRDB BAC race programme row matched to a race (#910) | `race_id` |
+| `jrdb_meetings` | one JRDB KAB meeting row matched to a venue's race day (#910) | `race_date, venue` |
 | `track_condition` | one JRA publication of a venue's going for a race date and surface | `race_date, venue, surface, published_utc` |
 | `win_sales` | one publication of a race's Win pool sales | `race_id, published_utc` |
 
@@ -101,12 +103,37 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   `horsetrack japan jrdb build` rewrites it when JRDB UKC is delivered: UKC's rows, plus the
   netkeiba rows for horses UKC lacks, in `jrdb.pedigree.OUTPUT_COLUMNS` (the netkeiba-only
   columns dropped; see `countries/japan/jrdb/tables.py`).
-- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners. Declared
+- **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners: the
+  jra store's, and the jravan store's (`processed_dir("jravan")`, #909) for every race the jra
+  store lacks, so the 1999-2009 deliveries match; both read with holdout days dropped, and
+  `reports/jrdb-build.json` counts each table's rows per store and year (`matched_by_store`). Declared
   here: the key columns `race_id, race_date, horse_no, horse_id, race_key, jrdb_horse_id,
   matched_by`. The per-family data columns (`<family>_<column>`, from each family's spec under
   `<data dir>/jrdb/specs`) are written by `horsetrack japan jrdb build`
   (`countries/japan/jrdb/tables.py`), which also writes `jurisdiction`; a family not delivered
-  still has its columns, all null.
+  still has its columns, all null. `jrdb_pre_race` also has `tyb_fetched_utc` (#603), a UTC
+  timestamp: when the row's TYB archive was fetched, read from the downloader's
+  `raw/jrdb/manifest.json` (`fetched_utc` of the entry whose `file` is the archive; a year pack's
+  members share the pack's time; a `.txt` with no entry of its own takes that of the `.zip` of the
+  same stem beside it, which `jrdb fetch` unpacked it from). Null when the manifest, the entry or its time is missing or
+  unparseable; never the file's mtime. `jrdb_pre_race`'s families are KYI, CYB, JOA, TYB and
+  KKA (#910; KKA prints no JRDB id, so its runners are matched by number).
+- **jrdb_races**, **jrdb_meetings** (#910): JRDB BAC (the race programme, from 1999) and KAB (the
+  meeting, from 1999) records matched to the same stores, holdout days dropped; a record the
+  stores do not hold is dropped, and a race printed in two deliveries keeps the later delivery's
+  (a meeting, the later per printed date). `jrdb_races`: `jurisdiction, race_id, race_date` (the store's), `race_key` (as
+  printed), then every BAC column as `bac_<column>` (BAC's own date is `bac_race_date`); found by
+  race key as the runner tables are. `jrdb_meetings`: `jurisdiction, meeting_id`
+  (`jra:<race_date>:<venue>`), `race_date, venue` (the store race's), `meeting_key` (as printed:
+  venue, year, kai, hex nichi), then every KAB column as `kab_<column>`; found by the meeting key
+  against the store races' source race keys (`jrdb.join.match_meetings`): the store race day of
+  the key on KAB's printed date (`kab_race_date`), since a meeting postponed partway through keeps
+  its key on two race days, else (blank, or no store race day of the key) the key's first store
+  race day; two records landing on one (race_date, venue) keep the one printing that day, else
+  the later delivery's. Written by `horsetrack
+  japan jrdb build` beside the runner tables, a row group per race day; a family not delivered
+  gives an empty table with its columns. Both have no availability rule yet (their frame blocks
+  are `pending`).
 - **track_condition** (#90): JRA's going measurements as published, `venue, race_date, surface`
   (`turf`, `dirt`), `going` (the code, as on races), `rail` (the turf course in use, `A` to `D`;
   null on dirt and when not printed), `cushion` (turf only), `moisture_goal, moisture_4c` (%),
@@ -151,14 +178,20 @@ The development readers take two routes over one open handle (`pyarrow.memory_ma
 table's file. The speed study's `studies/speed_run.read_inputs`, through
 `tables.read_table(..., development=...)`, reads through
 `core.eval.holdout.read_development(handle, country, ...)`, which scans the handle with
-`pyarrow.parquet.read_table`. `countries/japan/models/v0/store.read_store_table` builds the same
+`pyarrow.parquet.read_table(..., pre_buffer=False)` (#510: each column chunk read on its own, so
+no coalesced read spans a row group the scan skips). A study may also open its own handle
+(`pyarrow.OSFile`, as `research.spread_scan` reads `final_odds`) and call `read_development` on
+it. `countries/japan/models/v0/store.read_store_table` builds the same
 predicate with `core.eval.holdout.file_development_filter` on the handle and scans a `ds.dataset`
-of the file's path on a one-file read-only filesystem served from that handle, so its read is a
-dataset scan with the predicate as its filter. Either way the predicate first narrows the
+of the file's path on a one-file read-only filesystem whose file is that handle (read by byte
+range, never as a buffer of the whole file), so its read is a dataset scan with the predicate as
+its filter, its rows in file order, and without pre-buffering (each column chunk read on its own,
+so no coalesced read spans a row group the scan skips). Either way the predicate first narrows the
 requested range to the file's own first and last race_date: from each row group's footer
 statistics, or, for a row group written without them, by one Acero plan over those row groups
-together (a scan of race_date, a projection and a min/max aggregate of the in-range days with a
-null count), so the file is scanned once for its bounds and only the two bounds and the count,
+together (a scan of race_date, without pre-buffering, a projection and a min/max aggregate of
+the in-range days with a null count), so the file is scanned once for its bounds and only the
+two bounds and the count,
 never a race_date column, reach Python. An open-ended read (`end=date.max`, as several callers
 pass) so asks the holdout rule only about the days the file can hold, and a range outside the
 file returns no row. The price-era guard of `read_store_table` checks the requested start,
@@ -174,7 +207,34 @@ narrower: Parquet prunes a row group only from its min/max statistics, so a row 
 both rows the scan needs and rows it excludes (a development and a holdout day, say 2026-12-02
 and 2026-12-03) is still read and decoded, and its excluded rows are dropped by the scan's
 filter before a table is built. A multi-day group after the holdout start is not necessarily
-such a group: 2026-12-03 and 12-04 are both holdout days. Every store table
+such a group: 2026-12-03 and 12-04 are both holdout days. The jravan builders write
+`final_odds`, `pool_votes`, `races` and `runners` with one row group per race day (#502:
+`jravan.records.write_days`, each group's race_date statistics one day with no null), so
+`read_development`, `read_table(..., development=...)` and `read_store_table` there skip every
+holdout day's group from the footer alone and read no byte of it (D14, #510); a store built
+before #502 (a group per year) reads as described above until it is rebuilt. The core store
+build (`core.store.build._write_tables`, "Build" below) writes the netkeiba `jra` store's
+`meetings`, `races`, `runners` and `win_sales` the same way, a row group per run of one race day
+in each table's sorted order (#510), so once rebuilt the same three readers skip every holdout
+day's group there byte-for-byte; every model study reads that store (`read_store_table`'s
+default source). A `jra` store built before #510 holds each table in one row group, so its
+holdout rows are still decoded and dropped by the scan's filter until it is rebuilt.
+#908 writes the frame's other sources the same way, a row group per race day: the JRDB tables
+`jrdb_pre_race`, `jrdb_post_race`, `jrdb_races` and `jrdb_meetings` (`jrdb.tables`, the last two
+#910) and `jrdb_workouts`
+(`handicap.workouts`) in the `jra` store, and the jravan `career_counts` (a group per day, not
+per month as before); so `read_store_table` there skips every holdout day's group too. The
+jravan `dividends`, which has no race_date, is written a row group per race day of its race_id
+order (each group's race_id statistics within one day), and its development read
+`jravan.dividends.read_dividends(race_dates, columns=...)` reads only the groups whose race_id
+statistics span a development day asked, so a holdout day's group is skipped from the footer as
+well.
+`horse_runs` (horse_id first), the jra store's `dividends` and the other undated tables keep
+groups mixing days (follow-up #678). One group per day costs footer size and read
+time (measured once for #510, pyarrow 25, on a synthetic jra store of 1,762 days: 741,183
+runners, 57,036 races, 4,738 meetings): the runners footer grows from 20 KB to 7.0 MB, races
+from 15 KB to 5.0 MB and meetings from 4 KB to 1.2 MB, and a price-era `read_store_table` of
+four runner columns from about 50 ms to about 330 ms. Every store table
 is Parquet; the other files under `$HORSETRACK_DATA_DIR` (the ingest manifest, JSONL logs, the
 raw page cache) have no row-group statistics and are not development reads. `LockedHoldout.open`
 remains the only way to holdout rows.
@@ -221,7 +281,13 @@ backfill can keep writing).
 - **Output**: the nine tables fed by `fixture` .. `horse` on every build, `horse_pedigree` and
   `win_sales` only when the manifest holds their pages (`schemas.SOURCE_TABLES`), never the JRDB
   tables; each
-  written to a tmp file and moved into place. `processed_dir(source)/_build.json` holds the
+  written to a tmp file and moved into place. A table whose declared sort leads with its day
+  (`race_id` or `race_date`) and that has a `race_date` column (`meetings`, `races`, `runners`,
+  `win_sales`) is written a row group per maximal run of one race day in its sorted row order
+  (#510: no re-sort, so a day whose rows came in several runs would span several groups; rows
+  without a day sit in groups of their own); each group's race_date statistics record its one
+  day with no null. `horse_runs` (horse_id first) and the tables without a day keep the
+  writer's default row groups (follow-up #678). `processed_dir(source)/_build.json` holds the
   summary's fields (page counts, failures, rows per table, enrichment stats, `snapshot_id`: sha1
   over the included pages' `(page_type, key, sha256)`) plus `built_utc`; a report goes to
   `reports_dir()/store-build-<source>.md`.
@@ -274,6 +340,10 @@ store's.
   source's: `meetings`, `races`, `runners`, `dividends`, `horses`, `horse_pedigree`. JRA venues
   only (JV-Data venue codes 01-10). Where JV-Data has no value the column is null, never a guess
   (e.g. `rating`, `gear_raw` and `brand_raw` on runners).
+- **Form tables** (#377): `form_races` and `form_runners` hold the NAR and overseas races and
+  runners of the export in the `races` and `runners` schemas, `jurisdiction` `nar` or `overseas`
+  and ids `<jurisdiction>:<YYYY-MM-DD>:<JV-Data venue code>:<NN>`. Horse form only: the jravan
+  `horse_runs` reads them (`win_odds` null) and no betting reader names them (D20).
 - **Jravan-only tables** are outside `schemas.TABLES`: `final_odds`, `pool_votes` (final odds and
   pool votes per combination), `jockeys`, `trainers` (the masters), `breeding_horses`, `produce`
   and `lineages` (bloodlines), and `workouts` (the HC and WC workouts, #229). Each is a Parquet file in `processed/jravan/` whose schema is
@@ -291,7 +361,12 @@ store's.
   jravan-only table is readable at t by accident. The dump of unmapped families
   (`interim/jravan/records/`) is not a store table and has no rule.
 - **Guards**: the holdout (D14) and D10 apply to a jravan read as to any other: `read_store_table`
-  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source.
+  drops holdout days and refuses a price read before 2014-06-07 (D10) whatever the source. D10 was amended
+  2026-11-29 (#804, owner decision 3d, full era term; `docs/problem-statement.md`): since #805 a read with
+  `full_era=True` may start before 2014-06-07 (holdout days still dropped), `price_era` and `with_era` give the
+  era term (`era_pre_reform`), and pre-2014 returns are measured at their own takeout
+  (`takeout.payout_rate`, from `research/pre_reform_takeout.py`'s rates). The default read still refuses, so
+  every family frozen under the original D10 reads exactly as frozen.
 
 ## Not here yet
 

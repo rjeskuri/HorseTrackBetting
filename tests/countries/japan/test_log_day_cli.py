@@ -35,7 +35,14 @@ Tier 2 (ticket #130, D3 as amended 2026-11-24: all JRA pools are in scope), with
   pools only; tier-2 rows carry the page's prices exactly, plus each pool's "__pool__" row.
 - snapshots, rows and failures on the health line count tier 1 only (the #25 meaning); the
   line ends ` tier2_skipped=N`, N being the venue's grid points (race x grid_min value) with no
-  tier-2 capture, each capture falling in one grid interval [post - g, post - next smaller g).
+  tier-2 capture in its grid interval [post - g, post - next smaller g). Since #801 (decision
+  3c) tier 2 keeps tier 1's grain, so an interval may hold several captures and a capture may
+  fall in none.
+- #801 (decision 3c): after tier2_skipped and before source=, the line carries
+  test_capture_priority.py's fields: `pool_gap_t20_s=<POOL>:<s>,...` (every pool logged: tier
+  1's asked and tier 2's), `tier2_t20=N` and `cards=<captured>/<due>`, each from the day's odds
+  log and card log. The pool totals are #802's single `pool_totals=<n>/<m>` between
+  max_gap_t20_s= and stopped= (test_health.py), not a field of #801's.
 - on a WIN5 day (a WIN5 link on the オッズ menu) one venue's log holds the WIN5 "__pool__" row.
 - only pages of tier 1 and of the configured tier-2 pools are asked for (the double serves those
   alone).
@@ -59,8 +66,12 @@ NAR (ticket #38), `log-day --sources jra,nar` (default: logger.yaml's `sources`)
   `nar.on_block.cooldown_min` (15), then NAR resumes once on a fresh Fetcher,
   `make_fetcher("nar", requests_per_second=<nar.on_block.resume_requests_per_second>)` (0.05:
   20 s between requests to nar.netkeiba.com); a second block stops NAR for the day as above, and
-  a restart that day sends NAR nothing. JRA never pauses and its make_fetcher is never given a
-  rate. Ruling: `make_fetcher(source="jra", *, requests_per_second=None)`; a rate replaces the
+  a restart that day sends NAR nothing. In these tests (one JRA venue, no JRA block) JRA never
+  pauses: its first make_fetcher is given no rate, and the only other one is the day's
+  venue_rates Fetcher (since #801 the owner's 2.5 req/s at every venue count, one venue too);
+  #387's three-venue rate and JRA back-off are the three-venue test below and
+  test_five_minute_floor.py's.
+  Ruling: `make_fetcher(source="jra", *, requests_per_second=None)`; a rate replaces the
   rate of every host of that source's http block, jitter and User-Agent unchanged.
 - An error escaping one source's day (a 500 on NAR's race list at discovery: a FetchError) stops
   that source only. The other source logs its day; its health lines and, unattended, its
@@ -106,8 +117,11 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 HEALTH = re.compile(
     r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) snapshots=(?P<snapshots>\d+) rows=(?P<rows>\d+)"
     r" failures=(?P<failures>\d+) wrong_meeting=(?P<wrong_meeting>\d+)"
-    r" max_gap_t20_s=(?P<gap>\S+) stopped=(?P<stopped>\S+)"
+    r" max_gap_t20_s=(?P<gap>\S+)"
+    r"(?: pool_totals=(?P<pool_n>\d+)/(?P<pool_m>\d+))?"  # pool-total coverage (#802)
+    r" stopped=(?P<stopped>\S+)"
     r"(?: tier2_skipped=(?P<tier2_skipped>\d+))?"  # with logger.yaml's tier2 on (#130)
+    r"(?P<extra>(?: (?!source=)[a-z0-9_]+=\S+)*)"  # #801's fields, in any order
     r"(?: source=(?P<source>[a-z]+))?$"  # the line's source, last (#38)
 )
 WIN5_SAT = dbl.Win5Day(
@@ -230,19 +244,24 @@ def snapshots_of(
 def grid_points_captured(times: list[datetime], post: datetime, grid: list[int]) -> int:
     """The grid points of a race (post) that `times` (its tier-2 captures) cover, from first
     principles: g's interval is [post - g, post - next smaller g), the last one up to the post.
-    Asserts every capture falls in one interval and no interval holds two."""
+    #801: tier 2 keeps tier 1's grain, so an interval may hold several captures and a capture may
+    fall in none; a point is covered by one capture or more."""
     values = sorted(grid, reverse=True)
-    hits = dict.fromkeys(values, 0)
+    covered = set()
     for t in times:
-        inside = []
         for i, g in enumerate(values):
             nxt = values[i + 1] if i + 1 < len(values) else 0
             if post - timedelta(minutes=g) <= t < post - timedelta(minutes=nxt):
-                inside.append(g)
-        assert inside, f"a tier-2 capture at {t.isoformat()} is off the grid (post {post})"
-        hits[inside[0]] += 1
-    assert all(n <= 1 for n in hits.values()), f"a grid point captured twice: {hits}"
-    return sum(hits.values())
+                covered.add(g)
+    return len(covered)
+
+
+def window_gap(times, post: datetime, within_min: int = 20) -> float:
+    """health.gaps_inside's metric from first principles: the longest gap inside [post -
+    within_min, post], both edges included (the whole window when nothing is inside)."""
+    start = post - timedelta(minutes=within_min)
+    edges = [start, *sorted(t for t in times if start <= t <= post), post]
+    return max((b - a).total_seconds() for a, b in zip(edges, edges[1:], strict=False))
 
 
 def longest_gap(times: list[datetime], post: datetime, within_min: int = 20) -> float:
@@ -414,6 +433,63 @@ def test_log_day_writes_one_health_line_per_venue(
             assert covered > 0, f"{venue} race {race.number}: tier 2 never captured"
             captured += covered
         assert int(line["tier2_skipped"]) == len(races) * len(grid) - captured, venue
+
+        # #801: every pool's largest gap inside T-20, the tier-2 captures there, the pool totals
+        # and the cards, from first principles (the odds log, the card log, the double's posts).
+        extra = dict(tok.split("=", 1) for tok in (line["extra"] or "").split())
+        logged = wanted_pools | tier2_pools
+        mine = [row for member in members for row in member if row["pool"] in logged]
+        seen: dict[tuple[str, str], set[datetime]] = {}
+        for row in mine:
+            at = datetime.fromisoformat(row["snapshot_utc"])
+            seen.setdefault((row["race_id"], row["pool"]), set()).add(at)
+        assert "pool_gap_t20_s" in extra, f"{venue}: no pool_gap_t20_s: {extra}"
+        gaps = dict(part.split(":", 1) for part in extra["pool_gap_t20_s"].split(","))
+        assert set(gaps) == logged, (venue, sorted(gaps))
+        for pool in logged:
+            worst = max(window_gap(seen.get((r.race_id, pool), ()), r.post_utc) for r in races)
+            assert float(gaps[pool]) == pytest.approx(worst, abs=1.0), (venue, pool)
+        window = timedelta(minutes=20)
+        inside = {
+            (rid, at)
+            for (rid, pool), times in seen.items()
+            if pool in tier2_pools
+            for at in times
+            if by_race[rid].post_utc - window <= at <= by_race[rid].post_utc
+        }
+        assert extra.get("tier2_t20") == str(len(inside)), (venue, extra.get("tier2_t20"))
+        captures = {(r["race_id"], r["pool"], r["snapshot_utc"]) for r in mine}
+        totals = {
+            (r["race_id"], r["pool"], r["snapshot_utc"])
+            for r in mine
+            if r.get("combination") == "__pool__"
+        }
+        # #802's single pool_totals field (before stopped=), not a second one among #801's
+        assert line["pool_m"] is not None, f"{venue}: no pool_totals=<n>/<m>"
+        assert "pool_totals" not in extra, (venue, extra)
+        assert f"{line['pool_n']}/{line['pool_m']}" == f"{len(totals)}/{len(captures)}", venue
+        cards = load_country_yaml("japan", "logger")["cards"]
+        within = timedelta(seconds=float(cards.get("within_s", 60)))
+        card_log = paths.odds_snapshot_path("jra", SAT.isoformat(), venue).with_name(
+            f"{venue}.cards.jsonl.gz"
+        )
+        card_races = [
+            row
+            for member in odds_log.iter_members(card_log)
+            for row in member
+            if row.get("table") == "races"
+        ]
+        covered = {
+            (row["race_id"], g)
+            for row in card_races
+            for g in cards["grid_min"]
+            if timedelta(0)
+            <= datetime.fromisoformat(row["snapshot_utc"])
+            - (by_race[row["race_id"]].post_utc - timedelta(minutes=g))
+            <= within
+        }
+        due = len(races) * len(cards["grid_min"])
+        assert extra.get("cards") == f"{len(covered)}/{due}", (venue, extra.get("cards"))
     for venue in {m.venue for m in meetings} - set(asked):
         assert not paths.odds_snapshot_path("jra", SAT.isoformat(), venue).exists()
 
@@ -429,6 +505,41 @@ def test_log_day_writes_one_health_line_per_venue(
             assert row["legs"] == win5.race_ids(SAT), row
             assert row["investment"] == win5.tickets * dbl.UNIT_STAKE, row
             assert row["carryover"] == win5.carryover_yen, row
+
+
+def test_the_health_line_counts_the_logged_boards_carrying_a_pool_total(
+    monkeypatch, data_dir, late_posts
+):
+    """Ticket #802: each venue line carries `pool_totals=<n>/<m>` (n of m captures, before
+    `stopped=`), counted from the day's odds log: m its boards, a distinct (race_id, snapshot_utc,
+    pool) of tier 1 or tier 2, the WIN5 row left out; n those holding a "__pool__" row. The double's
+    単勝・複勝, 馬連 and ワイド pages print no 発売票数 (as every page before the close), its 枠連
+    and tier-2 pages do: so 0 < n < m, and only a count of the logged pools themselves gives it."""
+    world = World({SAT: [Meeting("TOK", 1)]}, tier2=tier2_config()["pools"], win5={SAT: WIN5_SAT})
+    clock = Clock(datetime(2026, 11, 27, 21, 0, tzinfo=UTC))  # 06:00 in Tokyo on the race day
+
+    result, _ = run(monkeypatch, clock, world, "--date", SAT.isoformat(), "--venues", "TOK")
+
+    assert result.exit_code == 0, plain(result.output)
+    boards: set[tuple] = set()
+    with_total: set[tuple] = set()
+    win5_rows = 0
+    for row in odds_log.read_rows(paths.odds_snapshot_path("jra", SAT.isoformat(), "TOK")):
+        if row["race_id"] == f"jra:{SAT.isoformat()}:WIN5":
+            win5_rows += 1
+            continue
+        key = (row["race_id"], row["snapshot_utc"], row["pool"])
+        boards.add(key)
+        if row["combination"] == "__pool__":
+            with_total.add(key)
+    assert win5_rows, "a WIN5 day logged no WIN5 row: the case lost its WIN5 exclusion"
+    assert {pool for _, _, pool in with_total} == {"BRACKET_QUINELLA", *tier2_config()["pools"]}
+    assert 0 < len(with_total) < len(boards)
+    health, _ = read_health(SAT.isoformat())
+    [line] = health["TOK"]
+    assert line["pool_m"] is not None, "no `pool_totals=<n>/<m>` on the health line"
+    assert (int(line["pool_n"]), int(line["pool_m"])) == (len(with_total), len(boards))
+    assert line["source"] == "jra"
 
 
 @pytest.mark.parametrize(
@@ -466,6 +577,65 @@ def test_a_venue_that_logged_nothing_raises_an_alert_and_exit_2(
     assert all(venue in text for venue in empty)
 
 
+def test_a_three_venue_day_runs_jra_at_logger_yaml_s_three_venue_rate(
+    monkeypatch, data_dir, late_posts
+):
+    """#387: a day that logs three JRA venues runs at logger.yaml's `venue_rates` rate for three
+    venues (above jra.yaml's): once the venues are known, log-day sends JRA's requests through a
+    fresh Fetcher, make_fetcher("jra", requests_per_second=<that rate>), and from 09:30 nothing
+    goes through the first one."""
+    meetings = [Meeting("TOK", 1), Meeting("KYO", 1, nichi=3), Meeting("FKS", 1, 3, 1)]
+    world = World({SAT: meetings}, tier2=tier2_config()["pools"])
+    base = float(
+        load_country_yaml("japan", "jra")["http"]["hosts"][dbl.HOST]["requests_per_second"]
+    )
+    entries = [
+        e for e in load_country_yaml("japan", "logger").get("venue_rates") or []
+        if int(e["min_venues"]) <= len(meetings)
+    ]  # fmt: skip
+    assert entries, "logger.yaml has no venue_rates entry for three venues (#387)"
+    rate = float(max(entries, key=lambda e: int(e["min_venues"]))["requests_per_second"])
+    assert rate > base, f"three venues at {rate} requests a second, jra.yaml's {base}"
+
+    mod = importlib.import_module(MODULE)
+    clock = Clock(datetime(2026, 11, 27, 21, 0, tzinfo=UTC))  # 06:00 in Tokyo on the race day
+    site = dbl.JradbSite(dict(world.pages))
+    made: list[tuple[dict, list[datetime]]] = []  # each JRA Fetcher: its arguments, its requests
+
+    def make_fetcher(*a, **k):
+        source = k.get("source", a[0] if a else "jra")
+        assert source == "jra", f"make_fetcher for {source!r}"
+        fetcher = dbl.make_fetcher(site)
+        sent_at: list[datetime] = []
+        send = fetcher.request
+
+        def request(task):
+            sent_at.append(clock.now())
+            return send(task)
+
+        fetcher.request = request
+        made.append(({key: v for key, v in k.items() if key != "source"}, sent_at))
+        return fetcher
+
+    monkeypatch.setattr(mod, "utc_now", clock.now)
+    monkeypatch.setattr(mod, "sleep", clock.sleep)
+    monkeypatch.setattr(mod, "make_fetcher", make_fetcher)
+    from horsetrack.cli import app
+
+    result = CliRunner().invoke(app, ["japan", "log-day", "--date", SAT.isoformat()])
+    out = plain(result.output)
+    assert result.exit_code == 0, out
+    rates = [kwargs.get("requests_per_second") for kwargs, _ in made]
+    assert len(made) == 2 and rates[0] is None, f"JRA's Fetchers: {rates}"
+    assert rates[1] == pytest.approx(rate), f"JRA's Fetchers: {rates}, not one at {rate}"
+    w = datetime(2026, 11, 28, 0, 30, tzinfo=UTC)  # 09:30 in Tokyo
+    late = [t for t in made[0][1] if t >= w]
+    assert late == [], f"{len(late)} requests at jra.yaml's rate from 09:30"
+    assert any(t >= w for t in made[1][1]), "nothing sent at the three-venue rate from 09:30"
+    health, alerts = read_health(SAT.isoformat())
+    assert sorted(health) == sorted(m.venue for m in meetings) and alerts == [], (health, alerts)
+
+
 @pytest.mark.parametrize(
     "now, today",
     [
@@ -498,8 +668,9 @@ def test_the_default_date_is_today_in_tokyo(monkeypatch, data_dir, late_posts, n
 
 SOURCE_LINE = re.compile(
     r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) snapshots=(?P<snapshots>\d+) rows=(?P<rows>\d+)"
-    r" failures=\d+ wrong_meeting=\d+ max_gap_t20_s=\S+ stopped=(?P<stopped>\S+)"
-    r"(?: tier2_skipped=\d+)? source=(?P<source>[a-z]+)$"
+    r" failures=\d+ wrong_meeting=\d+ max_gap_t20_s=\S+(?: pool_totals=\d+/\d+)?"
+    r" stopped=(?P<stopped>\S+)(?: tier2_skipped=\d+)?(?: (?!source=)[a-z0-9_]+=\S+)*"
+    r" source=(?P<source>[a-z]+)$"
 )
 SOURCE_ALERT = re.compile(
     r"^ALERT (?P<date>\d{4}-\d{2}-\d{2}) (?P<venue>\S+) source=(?P<source>[a-z]+) (?P<reason>\S.*)$"
@@ -665,11 +836,20 @@ def marked_lines() -> list[list[str]]:
 
 
 def nar_fetchers(made: list) -> list[dict]:
-    """The keyword arguments of each make_fetcher call for NAR, in order; JRA's never had a rate."""
-    for source, kwargs in made:
-        if source == "jra":
-            assert kwargs.get("requests_per_second") is None, f"JRA's fetcher given {kwargs}"
-    assert [s for s, _ in made].count("jra") <= 1, made
+    """The keyword arguments of each make_fetcher call for NAR, in order. JRA's (no JRA block
+    here), if any: the first without a rate, then at most one at a logger.yaml venue_rates rate
+    (#387; #801: the owner's 2.5 applies to a one-venue day too); NAR's block never touches
+    JRA's."""
+    jra = [kwargs for source, kwargs in made if source == "jra"]
+    assert not jra or jra[0].get("requests_per_second") is None, f"JRA's fetchers: {jra}"
+    rates = [float(e["requests_per_second"])
+             for e in load_country_yaml("japan", "logger").get("venue_rates") or []]  # fmt: skip
+    assert len(jra) <= 2, f"JRA's fetchers: {jra}"
+    for kwargs in jra[1:]:
+        got = kwargs.get("requests_per_second")
+        assert got is not None and any(abs(float(got) - r) < 1e-9 for r in rates), (
+            f"JRA's fetcher given {kwargs}, not a venue_rates rate {rates}"
+        )
     return [kwargs for source, kwargs in made if source == "nar"]
 
 

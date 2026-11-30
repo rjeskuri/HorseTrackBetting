@@ -7,8 +7,10 @@ adds the tier-2 pools and WIN5 (ticket #130; `--pools` picks tier 1's only, brac
 them since #358), its `results` block the result-publication polls (ticket #225), kept in the odds
 log's `<VENUE>.results.json`, its `day_before` block the evening before the race date, from the
 day-before sales open (ticket #358: the JRA site's `sales_open` reads the オッズ menu; see
-`schedule`). Log records go to `logs_dir('japan')/log-day-<date>.log` (the earliest race date of
-the run's sources); the terminal gets a few lines. At the end one line per venue is appended to
+`schedule`), its `cards` block each race's 出馬表 on a grid of its own (ticket #426), every capture
+appended to the card log `<VENUE>.cards.jsonl.gz` beside the odds log. Log records go to
+`logs_dir('japan')/log-day-<date>.log` (the earliest race date of the run's sources); the
+terminal gets a few lines. At the end one line per venue is appended to
 `logs_dir('japan')/health.log` (see `health.py`), each ALERT also on stderr.
 
 The race date (#358): `--date D` is D for every source. Without it each source has its own: today
@@ -24,11 +26,13 @@ its own site, Fetcher (so its own per-host rate and circuit breaker), schedule
 (`schedule.run_sources`). NAR's snapshots go to `odds_snapshots/nar/<date>/<VENUE>.jsonl.gz`.
 `--venues` codes go to the source whose yaml lists them (jra.yaml, nar.yaml); a source none of
 whose venues is named sends nothing. Every health line ends ` source=<key>`, and an ALERT reads
-`ALERT <date> <venue> source=<key> <reasons>`. A block on one host stops that source only, after
+`ALERT <date> <venue> source=<key> <reasons>`. A block on one host touches that source only, after
 its schedule's `on_block` (NAR: a 15-minute pause, then once on a fresh Fetcher at
-`resume_requests_per_second`; see `schedule`). An error escaping one source's day stops that
-source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log their
-day and get their health lines and markers.
+`resume_requests_per_second`; JRA since #387: the back-off ladder, under which no block ends the
+day; see `schedule`). JRA's day runs on a fresh Fetcher at logger.yaml's `venue_rates` rate once
+its venues are known (#801: 2.5 at every venue count). An error escaping one source's day stops
+that source only: an `ERROR source=<key> ...` line on stderr at once, and the other sources log
+their day and get their health lines and markers.
 
 Exit codes: 0 clean, 2 with any ALERT, 1 on error (one `ERROR` line on stderr; a bad option is an
 error too, so 2 always means an alert). A failed source exits 1 even with alerts.
@@ -44,7 +48,9 @@ The start exits 0 at once, sending nothing and waiting for nothing, when another
 the lock, or when every source has nothing to do on its race date (above): that date's `stop`
 (that source's schedule) has passed, which for JRA happens only between today's stop and
 tomorrow's probe start; the block marker (`jra-block.txt` for JRA) has the date's line for the
-source's host; or the no-meeting marker `jra-no-meeting.txt` or the day-done marker
+source's host (under JRA's ladder, #387, only until the pause after its latest line is over;
+run_day then logs the day at the level the lines give); or the no-meeting marker
+`jra-no-meeting.txt` or the day-done marker
 `jra-day-done.txt` (`nar-...` for NAR) has a line for the date. A source with nothing to do is
 left out of a start that runs the others. The markers are read under the lock. Otherwise the day
 runs as above. Once a source's day is over, the start appends `<race date> at=<UTC instant>` to
@@ -52,9 +58,11 @@ its no-meeting marker when its one discovery found no venue (a blocked discovery
 the block line instead), or to its day-done marker when that discovery found a venue and every
 venue stopped as `ended`. A venue stopped by a block or by answers for another meeting leaves the
 day open, as does a run that raised or was terminated, so the next start resumes the day (a start
-in the night reads the オッズ menu once and resumes the day-before window). So after a block, on a
-day without racing, or once the day's run has finished, every later start for that race date
-sends nothing for that source. Only `--unattended` writes these markers: an attended log-day may
+in the night reads the オッズ menu once and resumes the day-before window). So after a block
+(NAR's; JRA's only during its pause), on a day without racing, or once the day's run has
+finished, every later start for that race date sends nothing for that source. A day with a
+block is no day without racing: no no-meeting line. Only `--unattended` writes these markers: an
+attended log-day may
 cover other venues, pools or another date, so it never marks a day for the agent.
 
 Seams, looked up at call time: `utc_now` (the only clock), `sleep` (the only wait) and
@@ -87,8 +95,10 @@ from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.jra.capture import (
     ODDS_POOLS,
     SOURCE,
+    CardCapture,
     MeetingCapture,
     Win5,
+    capture_cards,
     capture_meeting,
     capture_tier2,
     discover_venues,
@@ -100,7 +110,9 @@ from horsetrack.countries.japan.logger.health import health_lines
 from horsetrack.countries.japan.logger.schedule import (
     SOURCES,
     Source,
+    backs_off,
     blocked,
+    pause_end,
     run_sources,
     source_config,
 )
@@ -215,6 +227,9 @@ class JraSite:
             win5=self.win5,
         )  # fmt: skip
 
+    def capture_cards(self, venue: str, races: list[int]) -> CardCapture:
+        return capture_cards(self.fetcher, self.race_date, venue, races=races, now=self.now)
+
     def published_results(self, venue: str) -> set[int]:
         return published_results(self.fetcher, self.race_date, venue)
 
@@ -258,10 +273,15 @@ def _results_path(race_date: date, venue: str, source: str = SOURCE) -> Path:
     return _log_path(race_date, venue, source).with_name(f"{venue}.results.json")
 
 
+def _cards_path(race_date: date, venue: str, source: str = SOURCE) -> Path:
+    return _log_path(race_date, venue, source).with_name(f"{venue}.cards.jsonl.gz")
+
+
 @dataclass
 class OddsLogStore:
     """schedule.Store over the odds log: one gzip member per capture, post times in the sidecar,
-    first-seen result publication times in the results sidecar (ticket #225)."""
+    first-seen result publication times in the results sidecar (ticket #225), race-card captures
+    in the card log, one gzip member per capture (ticket #426)."""
 
     race_date: date
     now: Callable[[], datetime]
@@ -269,6 +289,13 @@ class OddsLogStore:
 
     def write(self, venue: str, capture: MeetingCapture) -> int:
         return odds_log.append_capture(_log_path(self.race_date, venue, self.source), capture.rows)
+
+    def write_cards(self, venue: str, capture: CardCapture) -> int:
+        """Append the capture's race and runner rows, each with its `table`, as one member of the
+        card log: earlier captures are never rewritten. Returns the rows written."""
+        rows = [{**r, "table": "races"} for r in capture.races]
+        rows += [{**r, "table": "racecard_runners"} for r in capture.runners]
+        return odds_log.append_capture(_cards_path(self.race_date, venue, self.source), rows)
 
     def write_post_times(self, venue: str, times: dict[int, datetime]) -> None:
         sidecar = _sidecar_path(self.race_date, venue, self.source)
@@ -292,16 +319,20 @@ class OddsLogStore:
 def _logged(
     race_date: date, venue: str, source: str = SOURCE
 ) -> tuple[list[dict[str, Any]], dict[str, datetime]]:
-    """The venue's capture instants per race, read back from the day's log (every run that day),
-    one member at a time; and its post times from the sidecar, as race_id -> post. Tier-2 rows
-    are left out: the gap metric is tier 1's."""
-    seen = {
-        (row.get("race_id"), row.get("snapshot_utc"))
-        for member in odds_log.iter_members(_log_path(race_date, venue, source))
-        for row in member
-        if row.get("pool") in ODDS_POOLS
-    }
-    rows = [{"race_id": race_id, "snapshot_utc": at} for race_id, at in seen]
+    """The venue's pool boards, read back from the day's log (every run that day) one member at a
+    time, as one row per distinct (race_id, snapshot_utc, pool, whether a "__pool__" row), tier 1
+    and tier 2 alike (health_lines times the gap on tier 1's, counts pool totals on all); and its
+    post times from the sidecar, as race_id -> post."""
+    total = odds_log.POOL_TOTAL
+    seen: set[tuple[Any, Any, Any, bool]] = set()
+    for member in odds_log.iter_members(_log_path(race_date, venue, source)):
+        for row in member:
+            is_total = row.get("combination") == total
+            seen.add((row.get("race_id"), row.get("snapshot_utc"), row.get("pool"), is_total))
+    rows = [
+        {"race_id": race_id, "snapshot_utc": at, "pool": pool, "combination": total if t else None}
+        for race_id, at, pool, t in seen
+    ]
     posts = odds_log.read_post_times(_sidecar_path(race_date, venue, source))
     prefix = f"{source}:{race_date.isoformat()}:{venue}"
     return rows, {f"{prefix}:{n:02d}": at for n, at in posts.items()}
@@ -385,7 +416,7 @@ def _default_date(key: str, schedule: dict[str, Any]) -> date:
         return today
     over = now >= _local(schedule["stop"], today)
     if not over:
-        over = _nothing_to_do(today, key, paths.logs_dir("japan")) is not None
+        over = _nothing_to_do(today, key, paths.logs_dir("japan"), schedule) is not None
     return today + timedelta(days=1) if over else today
 
 
@@ -492,20 +523,51 @@ def _plan(run: _SourceRun) -> list[str]:
             f" {_number(db['every_s'])} s, then the windows, until each race's T-{FINE_FROM_MIN}"
         ]
         last = max(config["windows"], key=lambda w: _local(w["from"], run.race_date))
+        grain = (  # #387: the hot grain and the floor, in the finest window's rounds
+            f"at least every {_number(hot['every_s'])} s (the others every"
+            f" {_number(hot['floor_s'])} s)" if hot.get("every_s") and hot.get("floor_s")
+            else "every round"
+        )  # fmt: skip
         fine = (
-            f"; from T-{FINE_FROM_MIN} (hot from T-{hot['within_min']}) each race every round,"
-            f" every {_number(last['every_s'])} s from {last['from']}"
+            f"; from T-{FINE_FROM_MIN} (hot from T-{hot['within_min']}) each race {grain},"
+            f" in rounds every {_number(last['every_s'])} s from {last['from']}"
         )
     tier2 = config.get("tier2")
+    grained = (tier2 or {}).get("grain") and hot.get("every_s") and hot.get("floor_s")
+    when = (  # #801: tier 2 at tier 1's grain
+        f"every {_number(hot['every_s'])} s from T-{hot['within_min']} to post, every"
+        f" {_number(hot['floor_s'])} s before" if grained
+        else f"at T-{',T-'.join(map(str, tier2['grid_min']))} min" if tier2 else ""
+    )  # fmt: skip
     tier2_line = (
-        [f"tier 2: {','.join(tier2['pools'])} at T-{',T-'.join(map(str, tier2['grid_min']))} min,"
-         " from what tier 1 leaves of each round"] if tier2 else []
+        [f"tier 2: {','.join(tier2['pools'])} {when}, from what tier 1 leaves of each round"]
+        if tier2 else []
+    )  # fmt: skip
+    cards = config.get("cards")
+    placed = (  # #387's grain: no tier-1 capture gives way to the cards
+        "from what tier 1, the results polls and tier 2 leave of each round"
+        if hot.get("every_s") is not None or hot.get("floor_s") is not None
+        else "after the hot races, results and tier 2, before spare full-cycle refreshes"
+    )
+    if cards and cards.get("within_s") is not None:  # #801
+        placed = (
+            f"each within {_number(cards['within_s'])} s of its point, from a"
+            f" {_number(100 * float(cards.get('reserve_share') or 0))}% reserve of the round"
+            " ahead of tier 2's refreshes outside the hot window"
+        )
+    cards_line = (
+        [f"race cards: each race's card at T-{',T-'.join(map(str, cards['grid_min']))} min,"
+         f" {placed}"] if cards else []
     )  # fmt: skip
     results = config.get("results")
     results_line = (
         [f"results: every {results['every_s']} s from first post to last post +"
          f" {results['until_min']} min, first sighting per race"] if results else []
     )  # fmt: skip
+    by_venues = "".join(  # #387: venue_rates
+        f"; {e['min_venues']}+ venues: {_number(float(e['requests_per_second']))} req/s"
+        for e in sorted(config.get("venue_rates") or [], key=lambda e: int(e["min_venues"]))
+    )
     return [
         f"time zone: {TIMEZONE} (window and stop times are local)",
         *day_before,
@@ -516,8 +578,9 @@ def _plan(run: _SourceRun) -> list[str]:
         f" a full cycle at most every {hot['all_every_s']} s{fine}",
         f"pools: {','.join(pools)}",
         *tier2_line,
+        *cards_line,
         *results_line,
-        f"rate: {_number(_rate(run.key, host))} req/s to {host}"
+        f"rate: {_number(_rate(run.key, host))} req/s to {host}{by_venues}"
         " (a round's budget is every_s x the rate)",
         f"venues: {given}",
     ]
@@ -616,7 +679,10 @@ def _run(runs: Sequence[_SourceRun], *, markers: bool = False) -> int:
             for venue in summary.venues:
                 rows_by_venue[venue], posts = _logged(day, venue, run.key)
                 post_times.update(posts)
-            lines += health_lines(summary, rows_by_venue, post_times, race_date=day, source=run.key)
+            # #801: every pool logged, tier 1's asked and tier 2's
+            pools = [*run.pools, *((run.config.get("tier2") or {}).get("pools") or [])]
+            lines += health_lines(summary, rows_by_venue, post_times, race_date=day,
+                                  source=run.key, pools=pools)  # fmt: skip
         health = logs / "health.log"
         with open(health, "a", encoding="utf-8") as fh:
             fh.write("".join(line + "\n" for line in lines))
@@ -642,9 +708,10 @@ def _run(runs: Sequence[_SourceRun], *, markers: bool = False) -> int:
 
 def _mark_day(race_date: date, source: str, summary, logs: Path, returned: datetime) -> None:
     """The unattended markers of one source whose venues were discovered, once its day is over."""
-    # No venue and no stop reason: discovery answered with none (a block stops the day as
-    # circuit_open, an error page raises).
-    if not summary.venues and not summary.stopped:
+    # No venue, no stop reason and no block: discovery answered with none (a block stops the
+    # day as circuit_open, or under #387's ladder is counted in summary.blocks; an error page
+    # raises).
+    if not summary.venues and not summary.stopped and not summary.blocks:
         no_meeting = _no_meeting_marker(logs, source)
         _mark(no_meeting, race_date, returned)
         typer.echo(f"no meeting on {race_date.isoformat()}: noted in {no_meeting}")
@@ -664,12 +731,20 @@ def _attended(runs: Sequence[_SourceRun]) -> int:
         return _run(runs)
 
 
-def _nothing_to_do(race_date: date, source: str, logs: Path) -> str | None:
+def _nothing_to_do(
+    race_date: date, source: str, logs: Path, schedule: dict[str, Any]
+) -> str | None:
     """Why an unattended start sends nothing for this source on its race date, read under the
-    lock; None when it has a day to log."""
-    host = _host(source)
-    if blocked(_block_marker(logs, source), host, race_date):
-        return f"{host} blocked on {race_date} ({_block_marker(logs, source).name})"
+    lock; None when it has a day to log. Under #387's ladder a block line holds a start only
+    until the pause after the latest one is over."""
+    host, marker = _host(source), _block_marker(logs, source)
+    on_block = schedule["on_block"]
+    if backs_off(on_block):
+        until = pause_end(marker, host, race_date, on_block)
+        if until is not None and utc_now() < until:
+            return f"{host} blocked on {race_date}, paused until {until} ({marker.name})"
+    elif blocked(marker, host, race_date):
+        return f"{host} blocked on {race_date} ({marker.name})"
     no_meeting, day_done = _no_meeting_marker(logs, source), _day_done_marker(logs, source)
     if _marked(no_meeting, race_date):
         return f"no meeting on {race_date} ({no_meeting.name})"
@@ -701,7 +776,7 @@ def _unattended(runs: Sequence[_SourceRun]) -> int:
             # Under the lock, so a marker the previous holder wrote before letting go is seen.
             todo = []
             for run in pending:
-                reason = _nothing_to_do(run.race_date, run.key, logs)
+                reason = _nothing_to_do(run.race_date, run.key, logs, run.config)
                 if reason is None:
                     todo.append(run)
                 else:

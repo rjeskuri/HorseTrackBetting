@@ -139,12 +139,18 @@ def odds_race_list(
     return page(list_header(day, meeting) + _table(rows, columns=2))
 
 
-def card_race_list(day: date, meeting: str, times: Mapping[int, str]) -> bytes:
+def card_race_list(
+    day: date,
+    meeting: str,
+    times: Mapping[int, str],
+    links: Mapping[int, str] | None = None,
+) -> bytes:
     """出馬表 race list: one row per race, its race-number image, its time cell as given
-    (a clock like 9時55分, or text such as 発走済) and a link to its card."""
+    (a clock like 9時55分, or text such as 発走済) and a link to its card: `links[n]`, the cname
+    of race n's card page (ticket #426), or an invented one when not given."""
     rows = []
     for race_no, time in times.items():
-        cname = f"pw01dde{race_no:02d}{day:%Y%m%d}/{race_no:02X}"
+        cname = (links or {}).get(race_no) or f"pw01dde{race_no:02d}{day:%Y%m%d}/{race_no:02X}"
         number = href_link(CARD_PATH, cname, f'<img alt="{race_no}レース" src="s.png">')
         rows.append(
             f'<tr><th class="race_num" scope="row">{number}</th><td class="time">{time}</td>'
@@ -206,9 +212,43 @@ def _refresh(state: str | None) -> str:
     return f'<div class="refresh_line"><div class="cell time"><strong>{state}</strong></div></div>'
 
 
-def _votes(votes: Sequence[tuple[str, int]]) -> str:
-    rows = "".join(f'<tr><th scope="row">{label}</th><td>{n:,}</td></tr>' for label, n in votes)
-    return f'<div id="votes"><table><tbody>{rows}</tbody></table></div>'
+# The last row of the real 発売票数 table: all pools' tickets together, not a pool (ticket #802).
+VOTES_TOTAL = "総票数合計"
+
+# A votes row (ticket #802): (label, tickets). Tickets print with thousands commas; text prints as
+# is (a cell that is not a number); None prints no `td`. A None label prints no `th`.
+VotesRow = tuple[str | None, int | str | None]
+
+
+def _votes_cell(n: int | str | None) -> str:
+    if n is None:
+        return ""
+    return f"<td>{n:,}</td>" if isinstance(n, int) else f"<td>{n}</td>"
+
+
+def _votes(votes: Sequence[VotesRow], *, grand_total: bool = True) -> str:
+    """The 発売票数 block in the real odds pages' layout (ticket #802): `div#votes`, a captioned
+    table, one row per pool printed (`th` label, `td` tickets), then the 総票数合計 row, the sum of
+    the tickets given, unless `votes` has that row or `grand_total` is off. Nothing at all when
+    `votes` is empty: before the close the real pages print no block. Structure only, every value
+    invented."""
+    if not votes:
+        return ""
+    rows = list(votes)
+    if grand_total and all(label != VOTES_TOTAL for label, _ in rows):
+        rows.append((VOTES_TOTAL, sum(n for _, n in rows if isinstance(n, int))))
+    body = "".join(
+        "<tr>"
+        + (f'<th scope="row">{label}</th>' if label is not None else "")
+        + f"{_votes_cell(n)}</tr>"
+        for label, n in rows
+    )
+    caption = (
+        '<caption class="simple title-s"><div class="inner"><div class="main">発売票数</div>'
+        "</div></caption>"
+    )
+    table = f'<table class="basic narrow auto">{caption}<tbody>{body}</tbody></table>'
+    return f'<div class="mt20" id="votes">{table}</div>'
 
 
 def win_place(
@@ -218,7 +258,7 @@ def win_place(
     runners: Mapping[int, tuple[Cell, Cell]],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """単勝・複勝 page: `runners[n] = (win cell, place cell)`; a place cell is (min, max), a win
     cell a number; either may be text (取消, 除外, or anything not a number)."""
@@ -240,7 +280,7 @@ def pairs(
     odds: Mapping[tuple[int, int], Cell],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """馬連 or ワイド page: one table per first horse (its `caption`), one row per second horse
     (`th`) with the price `td`. `odds[(first, second)]` is a number (馬連), a (min, max) range
@@ -266,7 +306,7 @@ def legs(
     odds: Mapping[tuple[int, ...], Cell],
     *,
     state: str | None,
-    votes: Sequence[tuple[str, int]] = (),
+    votes: Sequence[VotesRow] = (),
 ) -> bytes:
     """枠連, 馬単, 3連複 or 3連単 page (ticket #130), laid out like the 馬連 page: one table per
     leading combination, its `caption` the leading legs joined by '-' ("3" for a two-leg pool,
@@ -286,6 +326,144 @@ def legs(
         tables.append(f"<table><caption>{caption}</caption><tbody>{rows}</tbody></table>")
     body = f'<div id="odds_list">{"".join(tables)}</div>'
     return page(race_header(day, meeting, race_no) + _refresh(state) + body + _votes(votes))
+
+
+# ---------------------------------------------------------------- 枠連 and 3連単 as served (#800)
+
+# The 枠連 and 3連単 pages are not laid out as `legs` lays them out: the site prints no leading
+# combination in a 枠連 table's caption (only class wakuN and an image), and a 3連単 table's caption
+# says only 3着, its first two legs printed above it. Both builders follow the logged pages of
+# 2026-11-28 (structure only; every value invented). A cell is a number (printed bare, one decimal),
+# text (取消 / 除外 with class cancel, 票数なし with class zero, other text bare) or None: a blank
+# (&nbsp;) cell, which the site prints for a combination it does not sell.
+SiteCell = float | str | None
+
+
+def _site_cell(spec: SiteCell) -> str:
+    if spec is None:
+        return "<td>&nbsp;</td>"
+    if isinstance(spec, str):
+        cls = {"取消": "cancel", "除外": "cancel", "票数なし": "zero"}.get(spec)
+        return f'<td class="{cls}">{spec}</td>' if cls else f"<td>{spec}</td>"
+    return f"<td>{spec:.1f}</td>"
+
+
+def _site_votes(votes: Sequence[tuple[str, int]]) -> str:
+    """The 発売票数 block as the site prints it (a final board's; live boards print none)."""
+    if not votes:
+        return ""
+    rows = "".join(f'<tr><th scope="row">{label}</th><td>{n:,}</td></tr>' for label, n in votes)
+    caption = (
+        '<caption class="simple title-s"><div class="inner"><div class="main">発売票数</div>'
+        "</div></caption>"
+    )
+    table = f'<table class="basic narrow auto">{caption}<tbody>{rows}</tbody></table>'
+    return f'<div class="mt20" id="votes">{table}</div>'
+
+
+def bracket_quinella(
+    day: date,
+    meeting: str,
+    race_no: int,
+    odds: Mapping[tuple[int, int], SiteCell],
+    *,
+    state: str | None,
+    votes: Sequence[tuple[str, int]] = (),
+) -> bytes:
+    """枠連 page as the site serves it: `#odds_list` holds a heading and `ul.waku_list`, one `li`
+    per first bracket 1 to 8, each a `table.waku` whose caption has no text (class wakuN and an
+    image, alt 枠N + colour), then one row per second bracket from the first to 8 (`th`) with the
+    price `td`. Every one of the 36 cells is printed; `odds[(a, b)]` (a <= b) fills one, a pair
+    left out prints blank (a same-bracket pair of a one-runner bracket)."""
+    items = []
+    for a in range(1, 9):
+        alt = f"枠{a}{BRACKET_COLOURS[a - 1]}"
+        caption = f'<caption class="waku{a}"><img src="wk{a}.png" alt="{alt}"/></caption>'
+        rows = "".join(
+            f'<tr><th scope="row">{b}</th>{_site_cell(odds.get((a, b)))}</tr>' for b in range(a, 9)
+        )
+        items.append(
+            f'<li><table class="basic narrow-xy waku">{caption}<tbody>{rows}</tbody></table></li>'
+        )
+    body = (
+        '<div id="odds_list" class="mt25"><div class="contents_header"><h3>枠連オッズ</h3></div>'
+        f'<ul class="waku_list mt15">{"".join(items)}</ul></div>'
+    )
+    return page(race_header(day, meeting, race_no) + _refresh(state) + body + _site_votes(votes))
+
+
+def _p_line(place: int, number: int) -> str:
+    return (
+        f'<div class="p_line"><div class="inner"><div class="cap"><span>{place}着</span></div>'
+        f'<div class="num">{number}</div></div></div>'
+    )
+
+
+def tierce(
+    day: date,
+    meeting: str,
+    race_no: int,
+    runners: Sequence[int],
+    odds: Mapping[tuple[int, int, int], SiteCell],
+    *,
+    state: str | None,
+    votes: Sequence[tuple[str, int]] = (),
+) -> bytes:
+    """3連単 page as the site serves it: `#odds_list` holds a heading, the axis selector (three
+    selects listing every runner, no price), then one `div.tan3_unit` per first-place runner of
+    `runners` (its `h4` prints the number in `span.num` and a name), with one `li` per second-place
+    runner (all but the first, in two `ul.tan3_list` halves). A `li` prints its first two legs in
+    two `div.p_line` (1着 / 2着, `div.num`), then a `table.tan3` whose caption says only 3着, one
+    row per runner but the first (`th`) with the price `td`: the second-place runner's own row is
+    blank. `odds[(a, b, c)]` fills a cell; a triple left out prints blank."""
+    options = "".join(f'<option value="{n:02d}/00">{n} シケンバ{n}</option>' for n in runners)
+    selects = "".join(
+        f'<li><label><span>軸馬{k}着</span><span class="dropdown">'
+        f'<select name="juma{k}" id="juma{k}" class="dropdown-select">'
+        f'<option value="99/00" selected="selected">-</option>{options}</select>'
+        "</span></label></li>"
+        for k in (1, 2, 3)
+    )
+    axis = (
+        '<div class="axis_block tan3 mt15"><p>軸馬を選ぶ</p><div class="inner mt10">'
+        f'<div class="cell left"><ul class="jiku">{selects}</ul></div>'
+        '<div class="cell right"><div class="btn"><a href="#" class="btn-def blue">表示</a></div>'
+        '</div></div><input type="hidden" name="xW15" id="xW15" value="x"/></div>'
+    )
+    units = []
+    for a in runners:
+        items = []
+        for b in runners:
+            if b == a:
+                continue
+            rows = "".join(
+                f'<tr><th scope="row">{c}</th>'
+                f"{_site_cell(None if c == b else odds.get((a, b, c)))}</tr>"
+                for c in runners
+                if c != a
+            )
+            items.append(
+                f"<li>{_p_line(1, a)}{_p_line(2, b)}"
+                '<table class="basic narrow-xy tan3"><caption><div class="p_line">'
+                f'<span class="cap">3着</span></div></caption><tbody>{rows}</tbody></table></li>'
+            )
+        half = (len(items) + 1) // 2
+        lists = "".join(
+            f'<ul class="tan3_list mt15">{"".join(part)}</ul>'
+            for part in (items[:half], items[half:])
+            if part
+        )
+        head = (
+            f'<h4 class="sub_header lg"><span class="inner"><span class="num">{a}</span>'
+            f'<span class="name">シケンバ{a}</span></span><span class="btn_page_top">'
+            '<a href="#" class="btn-def btn-xs btn-narrow anchor_top">上へ</a></span></h4>'
+        )
+        units.append(f'<div class="tan3_unit mt30">{head}{lists}</div>')
+    body = (
+        '<div id="odds_list" class="mt25"><div class="contents_header"><h3>3連単オッズ</h3></div>'
+        f"{axis}{''.join(units)}</div>"
+    )
+    return page(race_header(day, meeting, race_no) + _refresh(state) + body + _site_votes(votes))
 
 
 def win5(
@@ -310,7 +488,7 @@ def win5(
         for i, (venue, race_no) in enumerate(races, start=1)
     )
     body = f'<div id="win5_list"><table><tbody>{rows}</tbody></table></div>'
-    votes = _votes([("WIN5", tickets)]) if tickets is not None else ""
+    votes = _votes([("WIN5", tickets)], grand_total=False) if tickets is not None else ""
     carry = ""
     if carryover_yen is not None:
         carry = (

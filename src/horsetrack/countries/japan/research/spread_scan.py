@@ -30,7 +30,7 @@ import re
 import tempfile
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date
 from functools import cache
 from pathlib import Path
@@ -51,9 +51,11 @@ from horsetrack.core.eval.registry import (
     Registry,
     RunRecord,
     _canonical,
+    _record_data,
     _sha256,
     _spec_hash,
     default_registry,
+    masked_row,
     summary_dir,
     write_summary,
 )
@@ -888,7 +890,7 @@ def _append(registry: Registry, records: list[RunRecord]) -> dict[str, str]:
     for record in records:
         key = f"{record.family_id}/{record.variant}"
         if record in registry.records(record.family_id):
-            ids[key] = _sha256(_canonical(asdict(record)))
+            ids[key] = _sha256(_canonical(_record_data(record)))
         else:
             ids[key] = registry.append(record)
     return ids
@@ -1032,8 +1034,9 @@ _INDEX_ENTRY = re.compile(r"- \[([^\]]+)\]\(\1\.md\)")  # a family's line in wri
 
 
 def _table_lines(text: str) -> Counter:
-    """A summary file's table lines (its header and one per run and metric), as a multiset."""
-    return Counter(line for line in text.splitlines() if line.startswith("|"))
+    """A summary file's table lines (its header and one per run and metric), as a multiset, a
+    licensed-source row written before #82 (its status shown) taken in its masked form."""
+    return Counter(masked_row(line) for line in text.splitlines() if line.startswith("|"))
 
 
 def write_committed_summary(registry: Registry) -> tuple[Path, list[str]]:

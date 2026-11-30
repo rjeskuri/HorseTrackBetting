@@ -36,7 +36,9 @@ Contract pinned here, module ``horsetrack.countries.japan.research.leaderboard_b
   a missing directory gives no candidate row.
 - ``horsetrack japan leaderboard [--public]``: from ``build_rows()``, writes
   ``<reports dir>/leaderboard-japan.md`` (``write_leaderboard``, public=False) and
-  ``leaderboard-japan.json`` (``to_json``); with ``--public`` also
+  ``leaderboard-japan.json`` (``to_json`` of the rows with ``shrunk_per_100`` set by ``shrink``
+  over all rows, the values the private markdown shows; owner 2026-11-29, the best-bets page
+  reads them); with ``--public`` also
   ``<env.repo_root()>/docs/leaderboard/japan.md`` (``write_leaderboard``, public=True), the path
   resolved through ``env.repo_root()`` when the command runs. Its stdout holds the counts of
   rows, measured, unmeasured and withheld rows, each once next to its label ('8 rows' or
@@ -67,6 +69,7 @@ from horsetrack.core.eval.leaderboard import (
     public_view,
     rank,
     render_markdown,
+    shrink,
 )
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import is_withheld
@@ -166,6 +169,12 @@ def legacy_rows(registry: Registry) -> list[LeaderboardRow]:
     from horsetrack.countries.japan.research.leaderboard_backfill import legacy_rows as rows
 
     return rows(registry)
+
+
+def legacy_rows_as_built(registry: Registry) -> list[LeaderboardRow]:
+    """#451's legacy rows as ``build_rows`` gives them with no depth table under the data dir:
+    each with its capacity reason (#491's ``with_capacity``), every other field as it is."""
+    return build().with_capacity(legacy_rows(registry), None)
 
 
 def snapshot_logs() -> dict[Path, bytes]:
@@ -468,7 +477,7 @@ def test_build_rows_lists_every_variant_and_every_candidate_cell(reg, tmp_path):
     }
     assert set(rows) == registry_ids | {TICKET_ID, QUINELLA_ID}
     # the registry's rows are #451's legacy rows as they are
-    legacy = {r.option_id: r for r in legacy_rows(reg)}
+    legacy = {r.option_id: r for r in legacy_rows_as_built(reg)}
     assert set(legacy) == registry_ids
     assert {i: rows[i] for i in legacy} == legacy
     # spot checks written out: the adapters, the legacy kinds and the convention all apply
@@ -707,7 +716,7 @@ def test_a_registry_row_wins_over_a_candidate_row_with_the_same_id(reg, tmp_path
     failed_id = f"{POOL_SCAN}/PLACE|class:open|band:2-5"
     kept_id = f"{POOL_SCAN}/WIN|class:open|band:10-20"
     assert set(rows) == {TICKET_ID, failed_id, kept_id}
-    legacy = {r.option_id: r for r in legacy_rows(reg)}
+    legacy = {r.option_id: r for r in legacy_rows_as_built(reg)}
     assert rows[TICKET_ID] == legacy[TICKET_ID]
     assert rows[TICKET_ID].return_per_100 == pytest.approx(91.0)
     assert (rows[TICKET_ID].n, rows[TICKET_ID].rule) == (1500, "flat Win bets")
@@ -821,7 +830,7 @@ def seed_precedence_registry(registry: Registry) -> None:
 
 
 def assert_registry_precedence(rows: dict[str, LeaderboardRow], registry: Registry) -> None:
-    legacy = {r.option_id: r for r in legacy_rows(registry)}
+    legacy = {r.option_id: r for r in legacy_rows_as_built(registry)}
     assert set(legacy) == PRECEDENCE_REGISTRY_IDS
     # every registry row is there as the registry gives it
     assert {i: rows.get(i) for i in legacy} == legacy
@@ -1218,6 +1227,39 @@ def test_the_command_writes_the_private_reports_under_the_data_dir(data, tmp_pat
     assert stdout_counts(out) == {"rows": 8, "measured": 5, "unmeasured": 3, "withheld": 2}
     assert_no_figure(out, SEEDED_FIGURES)
     assert_no_figure(err, SEEDED_FIGURES)
+
+
+def test_the_private_json_carries_the_shrunk_values_the_markdown_shows(
+    data, tmp_path, stand_in_repo
+):
+    """Owner 2026-11-29: the best-bets page keeps only rows with a shrunk return, so the private
+    JSON carries ``shrink`` over all rows, the same values as the private markdown's Shrunk."""
+    seed_command_data(data, tmp_path)
+    write_cells(  # a second QUINELLA row, so that pool shrinks too
+        data / "reports" / "candidate-cells",
+        "more.json",
+        [cell(QUINELLA_CELL, cell_id="QUINELLA|box:4-5-6|class:all", mean_return=0.52)],
+    )
+
+    result = invoke()
+
+    assert result.exit_code == 0, result.output
+    rows = from_json((data / "reports" / "leaderboard-japan.json").read_text(encoding="utf-8"))
+    got = {r.option_id: r.shrunk_per_100 for r in rows}
+    expected = {r.option_id: r.shrunk_per_100 for r in shrink(rows)}
+    assert got == expected
+    rankable = {TICKET_ID, f"{CONVENTION}/flat:all", QUINELLA_ID}
+    assert all(got[o] is not None for o in rankable), {o: got[o] for o in rankable}
+    assert got[EMPTY_ID] is None and got[f"{CONVENTION}/flat:failed"] is None
+    raw = {r.option_id: r.return_per_100 for r in rows}
+    assert any(got[o] != pytest.approx(raw[o]) for o in rankable), "nothing was shrunk"
+    shown = {
+        r["Option"]: r["Shrunk"]
+        for r in tables((data / "reports" / "leaderboard-japan.md").read_text(encoding="utf-8"))
+    }
+    for option, value in got.items():
+        if option in shown:
+            assert shown[option] == ("—" if value is None else f"{value:.2f}"), option
 
 
 def test_the_command_sends_its_diagnostics_to_stderr(data, tmp_path, stand_in_repo):

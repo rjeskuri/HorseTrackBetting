@@ -50,6 +50,7 @@ import sys
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -738,16 +739,51 @@ def test_run_fit_writes_its_three_files_under_the_data_dir_and_nothing_in_the_re
     assert run_case["new_in_repo"] == set()
 
 
-@pytest.fixture
-def small_store(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def small_store_template(tmp_path_factory):
+    """The small store, built and written once per module; its file is read-only and each test
+    gets its own copy (`small_store`)."""
     rng = np.random.default_rng(1231)
     runners, _ = build_store(
         rng, every_days=3, n_dh_first=10, n_dh_third=5, n_scratched=10, n_unpriced=5
     )
-    data = (tmp_path / "data").resolve()
+    data = (tmp_path_factory.mktemp("small-store") / "data").resolve()
     write_store(data, runners)
+    for path in data.rglob("*"):
+        if path.is_file():
+            path.chmod(0o444)
+    return data
+
+
+@pytest.fixture
+def small_store(small_store_template, tmp_path, monkeypatch):
+    data = (tmp_path / "data").resolve()
+    shutil.copytree(small_store_template, data, copy_function=shutil.copyfile)
     monkeypatch.setenv(DATA_VAR, str(data))
     return data
+
+
+UNREADABLE_STORE = b"not a parquet file: run_fit must refuse its out_dir before reading the store\n"
+
+
+@pytest.fixture
+def unread_store(tmp_path, monkeypatch):
+    """The refusal cases' store: `run_fit` refuses the out_dir before it reads anything, so no real
+    store is built. The runners file is not parquet (any read raises an error other than
+    `DataDirInsideRepo`), and in process the store reader is a spy that fails the test if called."""
+    data = (tmp_path / "data").resolve()
+    jra = data / "processed" / "jra"
+    jra.mkdir(parents=True)
+    (jra / "runners.parquet").write_bytes(UNREADABLE_STORE)
+    monkeypatch.setenv(DATA_VAR, str(data))
+    reads = []
+
+    def forbidden(*args, **kwargs):
+        reads.append((args, kwargs))
+        pytest.fail("run_fit read the store before refusing an out_dir inside the repo")
+
+    monkeypatch.setattr(calibration, "read_store_table", forbidden)
+    return SimpleNamespace(data=data, reads=reads)
 
 
 def test_run_fit_writes_to_out_dir_when_given(small_store, tmp_path):
@@ -789,7 +825,7 @@ def fresh_name_in_repo():
 
 
 @pytest.mark.parametrize("case", ["absolute", "relative", "dotdot", "symlink"])
-def test_run_fit_refuses_an_out_dir_inside_the_repo(small_store, tmp_path, monkeypatch, case):
+def test_run_fit_refuses_an_out_dir_inside_the_repo(unread_store, tmp_path, monkeypatch, case):
     root, name = fresh_name_in_repo()
     if case == "absolute":
         out_dir, target = root / name, root / name
@@ -807,13 +843,14 @@ def test_run_fit_refuses_an_out_dir_inside_the_repo(small_store, tmp_path, monke
     try:
         with pytest.raises(paths.DataDirInsideRepo):
             run_fit(out_dir)
+        assert unread_store.reads == []
         assert not target.exists()
         assert repo_outputs() - before == set()
     finally:
         shutil.rmtree(target, ignore_errors=True)
 
 
-def test_the_cli_refuses_an_out_inside_the_repo(small_store, tmp_path):
+def test_the_cli_refuses_an_out_inside_the_repo(unread_store, tmp_path):
     root, name = fresh_name_in_repo()
     target = root / name
     try:
@@ -826,13 +863,15 @@ def test_the_cli_refuses_an_out_inside_the_repo(small_store, tmp_path):
                 "--out",
                 str(target),
             ],
-            env={**os.environ, DATA_VAR: str(small_store)},
+            env={**os.environ, DATA_VAR: str(unread_store.data)},
             cwd=tmp_path,
             capture_output=True,
             text=True,
             timeout=170,
         )
         assert proc.returncode != 0, "the CLI wrote a fit inside the repo"
+        # the refusal, not a read of the unreadable store, is what stopped it
+        assert "DataDirInsideRepo" in proc.stderr, proc.stderr
         assert not target.exists()
     finally:
         shutil.rmtree(target, ignore_errors=True)

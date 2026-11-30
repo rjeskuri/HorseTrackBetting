@@ -119,9 +119,11 @@ import itertools
 import json
 import math
 import re
+import shutil
 from dataclasses import asdict, fields
 from datetime import date, timedelta
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -1226,9 +1228,11 @@ def _bounds_cells(text: str) -> dict[str, list[str]]:
 
 ARTIFACT_KINDS = (("e1-", ".json"), ("e1-", ".md"), ("breakage-", ".json"), ("breakage-", ".md"),
                   ("max-test-", ".json"))  # fmt: skip
+# "notes" is #88's optional RunRecord field (run metadata outside the variant identity; a record
+# without notes keeps its id). The guard pins #431's own change: the list stays exact and ordered.
 RUN_RECORD_FIELDS = ["hypothesis_id", "family_id", "variant", "ticket", "git_sha", "data_builds",
                      "sources", "fold_scheme", "components", "params", "metrics", "status",
-                     "holdout_open", "owner_signoff"]  # fmt: skip
+                     "holdout_open", "owner_signoff", "notes"]  # fmt: skip
 
 
 def test_two_data_builds_at_one_commit_keep_separate_report_artifacts(isolated, monkeypatch):
@@ -1989,6 +1993,65 @@ def _pf_score(reg, races, meta, folds=None, **kw):
     )  # fmt: skip
 
 
+@dataclasses.dataclass(frozen=True)
+class _PfBaseline:
+    races: tuple
+    meta: MappingProxyType
+    result: MappingProxyType
+    registry_dir: Path
+
+
+@pytest.fixture(scope="module")
+def pf_baseline(tmp_path_factory) -> _PfBaseline:
+    """One baseline run, shared by the tests that only read it: the base store loaded as `loaded`
+    loads it, scored once by `_pf_score` into a frozen `_pf_registry`, under the same guards as
+    `isolated` (data dir and summaries under tmp, the repo's Japan summary unchanged). Tests take
+    it through `pf_scored`, which hands each its own copies."""
+    root = tmp_path_factory.mktemp("pf-baseline")
+    data, summary, reg_dir = root / "data", root / "summary" / "japan", root / "registry"
+    for folder in (data, summary, reg_dir):
+        folder.mkdir(parents=True)
+    before = _snapshot(REPO_SUMMARY)
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("HORSETRACK_DATA_DIR", str(data))
+            mp.setattr(exacta_run, "summary_dir", lambda country: summary)
+            mp.setattr(registry_module, "summary_dir", lambda country: summary)
+            mp.setattr(exacta_run, "_git_sha", lambda: SHA)
+            _setup(data)
+            races, meta = exacta_run.load_races()
+            result = _pf_score(_pf_registry(reg_dir), races, meta)  # deep-copies races and meta
+    finally:
+        after = _snapshot(REPO_SUMMARY)
+        if after != before:
+            for name in set(after) - set(before):
+                (REPO_SUMMARY / name).unlink()
+            for name, raw in before.items():
+                (REPO_SUMMARY / name).write_bytes(raw)
+            pytest.fail("the baseline run wrote the repo's committed Japan summary (restored)")
+    return _PfBaseline(
+        tuple(copy.deepcopy(races)),
+        MappingProxyType(copy.deepcopy(meta)),
+        MappingProxyType(copy.deepcopy(result)),
+        reg_dir,
+    )
+
+
+@pytest.fixture
+def pf_scored(pf_baseline, tmp_path) -> tuple[list, dict, Registry, dict]:
+    """(races, meta, registry, result) of the shared baseline run, each the test's own: deep
+    copies of the races, meta and result, and a Registry over a copy of the baseline's files."""
+    reg_dir = tmp_path / "pf-registry"
+    shutil.copytree(pf_baseline.registry_dir, reg_dir)
+    reg = Registry(reg_dir / "japan.jsonl", holdout_log=reg_dir / "holdout_log.jsonl")
+    return (
+        copy.deepcopy(list(pf_baseline.races)),
+        copy.deepcopy(dict(pf_baseline.meta)),
+        reg,
+        copy.deepcopy(dict(pf_baseline.result)),
+    )
+
+
 def _ref_b3(race: dict, lambda2: float) -> dict[str, float]:
     """B3 return per unit staked on each category's box: 1 / (p_w |S|), from Harville by loops."""
     (winner, _, _), fav = race["exacta"][0], _ref_favourite(race["win_odds"])
@@ -2024,10 +2087,8 @@ def test_per_fold_fit_id_changes_with_any_window_lambda2_or_fit(loaded):
             assert exacta_run.per_fold_fit_id(folds) != base, (k, change)
 
 
-def test_score_per_fold_records_b3_at_each_races_fold_lambda2(loaded, tmp_path):
-    races, meta = loaded
-    reg = _pf_registry(tmp_path)
-    result = _pf_score(reg, races, meta)
+def test_score_per_fold_records_b3_at_each_races_fold_lambda2(pf_scored):
+    races, meta, reg, result = pf_scored
     scored = [r for r in races if _pf_lambda(r["race_date"]) is not None]
     assert len(scored) > 100 and len(scored) < len(races)  # a real subset: the others are out
 
@@ -2064,10 +2125,8 @@ def test_score_per_fold_records_b3_at_each_races_fold_lambda2(loaded, tmp_path):
     }
 
 
-def test_score_per_fold_records_c_at_each_races_fold_lambda2(loaded, tmp_path):
-    races, meta = loaded
-    reg = _pf_registry(tmp_path)
-    result = _pf_score(reg, races, meta)
+def test_score_per_fold_records_c_at_each_races_fold_lambda2(pf_scored):
+    races, meta, reg, result = pf_scored
     scored = [r for r in races if _pf_lambda(r["race_date"]) is not None]
     gains = [g for r in scored for g in _ref_log_score([r], _pf_lambda(r["race_date"]))]
     full = [g for r in scored for g in _ref_log_score([r], meta["lambda2_full_development"])]
@@ -2087,9 +2146,8 @@ def test_score_per_fold_records_c_at_each_races_fold_lambda2(loaded, tmp_path):
     assert row["mean"] == pytest.approx(sum(gains) / len(gains), rel=1e-9)
 
 
-def test_score_per_fold_reports_the_fold_lambdas_and_what_it_left_out(loaded, tmp_path):
-    races, meta = loaded
-    result = _pf_score(_pf_registry(tmp_path), races, meta)
+def test_score_per_fold_reports_the_fold_lambdas_and_what_it_left_out(pf_scored):
+    races, _meta, _reg, result = pf_scored
     assert [str(f["test_start"]) for f in result["fold_lambda2"]] == [
         "2025-04-01",
         "2025-05-01",

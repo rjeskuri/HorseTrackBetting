@@ -133,7 +133,7 @@ Code: `src/horsetrack/countries/japan/board/shadow_feed.py` (ticket #121), serve
 above is unchanged and stays free of probabilities and values; the shadow values travel only here.
 
 `build_shadow(race_date, *, venues=None, now=utc_now, models, flag_rules, n_draws=400, seed=0,
-cache=None) -> dict`
+cache=None, day_dir=None, member_inputs=None) -> dict`
 
 ```
 {race_date, generated_utc,
@@ -142,7 +142,9 @@ cache=None) -> dict`
           pools: {WIN:            {"7":   {value_mean, value_q05, value_q95, flags, ladder}},
                   PLACE:          {"7":   {value_at_low, value_at_high, flags, ladder}},
                   QUINELLA_PLACE: {"3,7": {value_at_low, value_at_high, flags, ladder}}},
-          p_model: {POOL: {combination: probability}} | null}],
+          p_model: {POOL: {combination: probability}} | null,
+          p_member: {"7": probability} | null,                     (only with a member, #717)
+          member: {segment, k, status, marked: ["7"]} | null}],    (only with a member, #717)
  win5: {race_date, capture_utc, investment, carryover, pool_ev} | null}
 ```
 
@@ -173,6 +175,7 @@ cache=None) -> dict`
   never become a race in `races`. The shadow page draws it as one line (`data-win5`) above the
   board; the plain feed and board page stay free of it.
 - `p_model` (ticket #506): see "Model probabilities" below.
+- `p_member` and `member` (ticket #717): see "The horse member" below.
 - No key names a stake, a bet, Kelly, an amount or a wager.
 
 ### Model probabilities
@@ -180,7 +183,9 @@ cache=None) -> dict`
 `p_model` (ticket #506): per race, `{pool: {combination: probability}}` of the board as of `now()`,
 keyed by the odds log's combination texts, so it joins the plain feed's rows (tier 1 and tier 2).
 Display only: it is not in `pools`, whose entries keep exactly their value fields, and it never
-reaches a value, a flag, the shadow log or `verify()`.
+reaches a value or a flag. The feed never writes it to the shadow log; shadow-day (#564) logs the
+same p_model, formed by the same code (`_p_model`, `_starters`) on its own decision board, with
+each shadow record (docs/specs/shadow-log.md, "Shadow-day records").
 
 - WIN: the calibrated Win model on the board's current WIN odds, `q = (1/O_WIN) / sum(1/O_WIN)`
   over the board's runners and `p = models.win.predict(q, board.context())` (not an average over
@@ -229,6 +234,36 @@ reaches a value, a flag, the shadow log or `verify()`.
 - Recompute: cached with the values (`cache`), recomputed only when the board (capture time, WIN
   figures, largest number, starters) or the model ids changed.
 
+### The horse member
+
+`p_member` and `member` (ticket #717): the leaderboard's horse member beside the market's Model p,
+which is the v0 calibrated market. The member is #438's debut/maiden combined member
+(`studies/debut_members.py`: u = ln q + sum w x over the standardised member columns, softmax
+within the race), fitted per segment, DEBUT or MAIDEN, on development days before the fit day
+(`models/v0/member.py`, `fit_member`; holdout days are never read). The v0 pointer names one fit
+and one k per segment (`"member": {"DEBUT": {"fit": file, "k": number}, "MAIDEN": {...}}`,
+models/v0/loader.py); k is the p/q threshold the leaderboard ranks best.
+
+- Keys: present on every race when the models carry a member, absent otherwise (the race keeps
+  #506's keys exactly).
+- Segment: the race's `race_class` on the meeting's stored card (`snapshot.card_race_classes`).
+  A race of another class, with a null class, without a card, or of a segment the pointer does not
+  name has `p_member` and `member` null.
+- Inputs: `member_inputs(race_id)` gives the race's race-day member inputs, `{horse number:
+  {member column: value}}` (#438's `feature_columns` names; a column left out or NaN is missing),
+  or None when the day has none for the race; left out, no race has inputs.
+- Figures: `p_member` is `{horse: P(win)}` over the runners on the board as of now (scratched
+  runners have no key), the fit's prediction at `q = (1/O_WIN) / sum(1/O_WIN)`, summing to 1; it
+  is q exactly where the member says nothing (every runner with the same inputs, or none).
+  `member` is `{"segment", "k", "status": null, "marked"}`, `marked` the horses (texts) whose
+  `p_member / q` is at least k.
+- No JRDB data: without that day's JRDB rows (no inputs for the race, or no runner with a
+  `workouts_jrdb__*` value) `p_member` is null and `member.status` is `no JRDB data` with
+  `marked` empty: no figure. A failed prediction is logged and shows `member failed` the same way.
+- Display only: no value, flag, `p_model`, the feed's `models` or the shadow log reads it.
+- Recompute: cached per race (`cache`), recomputed when the board (capture time, WIN figures), the
+  fit, k or the race's inputs changed.
+
 ### The shadow page
 
 `board/web/shadow.js` (#122, #506) draws one race at a time, with one section (`data-pool`) per
@@ -253,7 +288,16 @@ bet type whatever the plain feed holds, in this order: Win, Place, Quinella, Wid
   says `no price forecast`.
 - Capture age: each tier-2 section states its capture's age at now in whole minutes
   (`data-capture-age`), or that nothing is captured yet.
-- Never coloured or highlighted by value or probability.
+- Horse model % (#717): in a race whose shadow race has a `member`, the Win section adds a
+  `Horse model %` column (`data-col="horse-model"`) right after Model p: `p_member[horse]` as a
+  percent with one decimal, `-` without one. Each horse in `member.marked` carries one mark (an
+  element with `data-member-mark`, drawn as a triangle, its title `p/q ≥ k`), and the section head
+  names the segment and k. With `member.status` set the section says it (`no JRDB data`) and the
+  column shows no figure and no mark. Races without a member show no such column. The rows keep
+  the board's order.
+- Never coloured or highlighted by value or probability. The two exceptions are the owner's own
+  asks: the p/q mark above (#717) and the best-bets badges, the owner's selection rule ("Best
+  bets" below).
 
 ### The odds ladder
 
@@ -286,6 +330,20 @@ no value, flag, row order, shadow log record or `verify()`.
   log-normal drift (the mean would add `sigma^2 / 2`; the median is the forecast a reader can hold
   half above and half below), floored at 1.0 and rounded to two decimals. It is a forecast of the
   crowd's drift, not a value and not a signal.
+- Earlier projection (#627): an observed point (k > 0, and the final) also carries `projected`,
+  `{"odds": x, "observed": true, "projected": y | null}`: what the previous rung projected for
+  it. The previous rung of T-10 is T-20, of T-5 T-10, of T-2 T-5 and of the final T-2; T-20's is
+  the board at post - 30. `y = project(pool, O_j, tau_j, k)`, the projection above applied to the
+  latest row of the combination captured at or before the previous rung's cutoff (post - 30, 20,
+  10, 5, 2; among the rows available by `now`, the observed-checkpoint rule), `tau_j` the minutes
+  from that row's availability (`fetched_utc`, else `snapshot_utc`) to the post. Null when there
+  is no such row, it is unpriced, there is no post time or models, the pool has no cells, or a
+  cell the projection needs is missing. A point still ahead keeps exactly `{odds, observed}`.
+  Stateless: formed from the log alone (the cutoff rows are kept as the rows are read), so a
+  rebuild after a restart gives the same figures. Display only: no value, flag or shadow log
+  record reads it. The page shows it muted in parentheses after the real figure, `5.8 (≈6.4)`;
+  the real figure alone when it is null or absent, when the plain feed's reference replaces the
+  point, or, on a shadow race with a different schedule from `/feed`, for its observed Final.
 - Pools: the low figure throughout (Place and Wide). Projections exist for the nowcast's pools,
   WIN, PLACE and QUINELLA_PLACE; a pool the nowcast has no cells for, a nowcast without cells
   (a fake), no models or no post time gives null for every checkpoint ahead, the observed ones
@@ -303,6 +361,51 @@ every `min_rebuild_s`, whether or not a log changed (buckets and the stale flag 
 and its body and ETag change only when something other than `generated_utc` and
 `minutes_to_post` did, so the page's poll costs a 304 between captures; the page counts down to
 the post from `post_utc`. `board-serve` loads the models once at start with `load_shadow_models`.
+
+## Best bets
+
+Code: `src/horsetrack/countries/japan/board/best_bets.py`, its route in `board/server.py` and its
+tab and badges in `board/web/shadow.js`, ticket #714. The owner's selection rule (D19): nothing is
+adopted, and nothing here places or sizes a bet.
+
+`/best-bets?venue=<VENUE>` (token-gated like every path; 400 without one venue code) answers
+`build_best_bets` of the day for that venue as of the server's clock (`feed.utc_now`), rebuilt at
+most every `min_rebuild_s` per venue, gzip when asked, no ETag:
+`{race_date, venue, generated_utc, race: {race_id, race_no, post_utc} | null, checkpoint_min,
+frozen, board_capture_utc, note, best_bets: [...], unmatched: [...]}`.
+
+- Rows: the private leaderboard JSON (`leaderboard_build.PRIVATE_JSON` under the reports dir,
+  read at the first request and again when its size or mtime changes; [] without it). Eligible:
+  selection `predicted_final@T-k` at the current checkpoint k, or `decision_time`; a shrunk
+  return; n >= 100 (whatever its unit) and n_meetings >= 20; licensed rows included (the page is
+  token-gated and never in the repository). look_ahead, card_only and unknown rows never.
+- The race: the venue's first race whose post time (the post-time sidecar, so a delayed post
+  counts) is after now; null once the venue's last race has gone. The checkpoint is T-10 while
+  more than 5 min to the post, T-5 while more than 2, T-2 from post - 2 on.
+- The board: before post - 2 the board as of now (`frozen: false`, provisional); from post - 2
+  the latest row of each price captured at or before post - 2 among the rows available by now
+  (the ladder's observed rule; `frozen: true`, so a later capture changes nothing). It is
+  projected to the final with `models.nowcast` by `predicted_final.project_board`, tau the
+  minutes from the board's capture to the post. No capture yet or no nowcast: no best bets, with
+  `note` saying why.
+- Matching: a row whose rule is a `predicted_final.RULES` rule of its family (#713) is read with
+  that rule's picker on the projected board; every other row (another family, an unknown or an
+  unmeasured rule) is listed in `unmatched`, never dropped. A rule that buys nothing on the board
+  is in neither list. Each ticket (pool, combination as the feed writes it) appears once, under its
+  row of the highest shrunk return per 100 yen, the other rows buying it as `duplicates`
+  (shrunk descending); tickets are ranked by that shrunk return (`rank` 1..n). Each carries the
+  row's option_id, family_id, rule, `description` (the rule in plain English), shrunk_per_100,
+  return_per_100, CI, n, n_meetings and variants_searched, `horses` (number and card name; names
+  from the day's card log `<VENUE>.cards.jsonl.gz` when it has them, else null) and `highlight`:
+  `strong` at a shrunk return of 100 or more, `muted` below. Model p plays no part.
+
+The page: above the race, the selected venue's tab (`data-best-venue`; it follows the venue tabs,
+and the page polls `best-bets?venue=<that venue>` with the other feeds) lists the next race's best
+bets with their figures, the ticket's current odds from /feed and its Model p from /shadow-feed
+(`-` without one), the rule, the duplicates and the unmatched rows. On the race page the race's
+top three best bets each carry a rank badge in their row (`data-best-rank`, `data-highlight`
+`strong` or `muted`, by class, never an inline style), only for the payload of the race drawn,
+and the page states the selection rule beside them (`data-best-rule`).
 
 ## Access
 
