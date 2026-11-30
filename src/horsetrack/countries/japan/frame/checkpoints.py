@@ -15,6 +15,9 @@ stamp plus lag").
   non-post-close row of the whole day stamped at or before post - k min, so at t11 and t6 the board
   those rows make is `board.snapshot.history_checkpoint`. A `__pool__` row without an investment
   is no total and is skipped, as the board skips it. At one stamp the later row wins.
+- `is_scratch(status)`: true where a WIN or PLACE row's status_raw, stripped of padding, is one of
+  `SCRATCH_TEXTS`: 'SCR' (our logs) or JRA-VAN's '****' (cancelled after sale) and '----'
+  (cancelled before sale); '0000' (no votes) is no scratch (docs/specs/jravan.md).
 
 The history rows carry no fetch time, so stamps alone decide; availability is stamp + lag_s.
 """
@@ -26,13 +29,16 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from horsetrack.countries.japan.board.snapshot import BoardLag
+from horsetrack.countries.japan.board.snapshot import SCRATCHED, BoardLag
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 CHECKPOINTS = ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
 MINUTES = {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
 WINDOW_MIN = 60  # the window opens at post - 60 min
 MORNING_JST = timedelta(hours=7)  # the morning capture: the first at or after 07:00 JST
+# a WIN or PLACE status_raw (stripped) that scratches the runner: ours, and JRA-VAN's cancel texts
+# (docs/specs/jravan.md); '0000' (no votes) is not one
+SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 _KEY = ["race_id", "pool", "combination"]
 _ORDER = "__row_order__"
 
@@ -78,6 +84,13 @@ def checkpoint_rows(day: pd.DataFrame, *, checkpoint: str, lag: BoardLag) -> pd.
     )
     latest = ordered.drop_duplicates(_KEY, keep="last").sort_values(_ORDER)
     return latest.drop(columns=_ORDER)
+
+
+def is_scratch(status: pd.Series) -> pd.Series:
+    """True where a WIN or PLACE row's status_raw, stripped of padding, marks a scratch: 'SCR' (our
+    logs) or JRA-VAN's '****' (cancelled after sale) and '----' (cancelled before sale)."""
+    text = status.astype("string").str.strip()
+    return text.isin(SCRATCH_TEXTS).fillna(False).astype(bool)
 
 
 def _race_midnight_utc(race_ids: pd.Series) -> pd.Series:
