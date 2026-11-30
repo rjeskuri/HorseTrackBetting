@@ -139,8 +139,10 @@ def crowd_chances(pool: str, projected_board: RaceBoard, ordering: OrderingFit |
     """The crowd's chance of each combination on the projected board.
 
     Win, Quinella and Bracket quinella: the pool's own 1/odds normalised to sum 1. Place: the
-    ordering on the Win q (normalised 1/Win odds), the places paid for the board's runners;
-    the board's Place range never enters. No ordering, or under three runners: no Place chances.
+    ordering on the Win q (normalised 1/Win odds) of the runners still priced, the places paid
+    for the field at the start of sales (priced plus scratched: JRA fixes the places then, as
+    ``model_chances`` takes them); the board's Place range never enters. No ordering, or under
+    three runners priced: no Place chances.
     """
     _check_pool(pool)
     board = projected_board
@@ -151,7 +153,8 @@ def crowd_chances(pool: str, projected_board: RaceBoard, ordering: OrderingFit |
     q = _normalised_inverse({(h,): o for h, o in board.win.items()})
     if pool == WIN:
         return q
-    every = model_probabilities({c[0]: v for c, v in q.items()}, ordering, starters=board.starters)
+    drawn = len(set(board.win) | set(board.scratched))
+    every = model_probabilities({c[0]: v for c, v in q.items()}, ordering, starters=drawn)
     return {(int(h),): v for h, v in every.get(PLACE, {}).items()}
 
 

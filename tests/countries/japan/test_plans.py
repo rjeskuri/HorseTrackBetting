@@ -641,3 +641,66 @@ def test_model_place_takes_the_places_from_the_starters_at_the_start_of_sales():
 
     assert_close(eight, place_reference(p, (0.85, 0.7), 3), "8 drawn")
     assert_close(seven, place_reference(p, (0.85, 0.7), 2), "7 drawn")
+
+
+# ---------------------------------------------------------------------------------------------
+# Crowd Place on a board with scratched runners: places from the field at the start of sales
+# ---------------------------------------------------------------------------------------------
+
+DRAWN_WIN = {
+    1: 3.2, 2: 4.5, 3: 6.1, 4: 8.0, 5: 12.5, 6: 18.0, 7: 25.0, 8: 40.0, 9: 55.0, 10: 70.0
+}  # fmt: skip
+
+
+def scratched_board(drawn: int, scratched: frozenset[int]) -> RaceBoard:
+    """Horses 1..drawn at the start of sales, ``scratched`` out: priced runners are the rest."""
+    win = {h: DRAWN_WIN[h] for h in range(1, drawn + 1) if h not in scratched}
+    return dataclasses.replace(race_board(win), scratched=frozenset(scratched))
+
+
+# (drawn, scratched, places Place pays): JRA fixes the places at the start of sales
+SCRATCH_CASES = {
+    "8 drawn, 1 out": (8, frozenset({5}), 3),
+    "8 drawn, 2 out": (8, frozenset({2, 7}), 3),
+    "10 drawn, 3 out": (10, frozenset({1, 4, 9}), 3),
+    "5 drawn, 1 out": (5, frozenset({3}), 2),
+    "6 drawn, 2 out": (6, frozenset({1, 6}), 2),
+}
+
+
+@pytest.mark.parametrize("name", list(SCRATCH_CASES))
+def test_crowd_place_takes_the_places_from_the_field_at_the_start_of_sales(name):
+    drawn, out, places = SCRATCH_CASES[name]
+    board = scratched_board(drawn, out)
+    q = normalised_inverse(board.win)
+    for lambdas in ((0.85, 0.7), (1.0, 1.0)):
+        ordering = OrderingFit("discounted_harville", lambdas, "plans-test", 100)
+        got = crowd_chances(PLACE, board, ordering)
+        assert_close(got, place_reference(q, lambdas, places), (name, lambdas))
+        assert math.isclose(math.fsum(got.values()), places, rel_tol=REL), (name, lambdas)
+        assert not set(c[0] for c in got) & out, name
+
+
+@pytest.mark.parametrize("name", ["8 drawn, 1 out", "10 drawn, 3 out", "5 drawn, 1 out"])
+def test_place_upside_buys_nothing_when_the_model_is_the_crowd_on_a_scratched_board(name):
+    """Model = the crowd's own Win q, Place chances from the same field size: no k > 1 upside."""
+    drawn, out, _ = SCRATCH_CASES[name]
+    board = scratched_board(drawn, out)
+    brackets = {h: h for h in board.win}
+    ordering = OrderingFit("discounted_harville", (0.85, 0.7), "plans-test", 100)
+    q = normalised_inverse(board.win)
+    model = {
+        WIN: model_chances(WIN, q, ordering, starters=drawn, brackets=brackets),
+        PLACE: model_chances(PLACE, q, ordering, starters=drawn, brackets=brackets),
+    }
+    crowd = {PLACE: crowd_chances(PLACE, board, ordering)}
+    assert set(crowd[PLACE]) == set(model[PLACE]), name
+
+    def upside(k):
+        spec = PlanSpec(PLACE, None, k)
+        return build_plan(spec, model=model, crowd=crowd, starters=board.win, brackets=brackets)
+
+    for k in (1.1, 1.25, 1.5, 2.0):
+        assert upside(k) is None, (name, k, upside(k))
+    # equality counts: at k = 1 every runner is upside
+    assert combos(upside(1.0)) == {(h,) for h in board.win}, name
