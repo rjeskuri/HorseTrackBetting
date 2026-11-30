@@ -32,6 +32,7 @@ Every row is synthetic and written under tmp_path; nothing waits on a real clock
 # block is written in its final order and I001 is waived so lint passes before and after.
 from __future__ import annotations  # noqa: I001
 
+import dataclasses
 import math
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -42,8 +43,10 @@ from horsetrack.core import paths
 from horsetrack.countries.japan.board.flags import FlagRules, avoid_flags
 from horsetrack.countries.japan.board.shadow_feed import build_shadow
 from horsetrack.countries.japan.board.snapshot import board_at
+from horsetrack.countries.japan.models.v0.loader import EnsembleEntry
 
 # isort: split
+import ensemble_live_fakes as elf
 from shadow_fakes import (
     BANNED_KEY_WORDS,
     IDS,
@@ -375,3 +378,66 @@ def test_only_changed_races_are_recomputed():
     assert_race(got[tok1.race_id], day, tok1, now=now2, factor=1.11, tau=16, capture_at=new_at)
     assert all("stale" in e["flags"] for e in got[tok2.race_id]["pools"][WIN].values())
     assert not any("stale" in e["flags"] for e in got[tok1.race_id]["pools"][WIN].values())
+
+
+# ---------------------------------------------------------------- the ensemble (#814)
+
+
+def test_p_ensemble_is_display_only():
+    """`build_shadow(..., ensemble_inputs=)` with `models.ensemble` set (#814): each race gains
+    `p_ensemble` and `ensemble`, and nothing else of the feed changes: values, flags, ladders,
+    p_model and the feed's `models` are exactly those built without the ensemble (shadow-day logs
+    p_model, so its records are unchanged too). The inputs are ensemble_live_fakes' made-up
+    member inputs; KYO 5 has none (a status, no figure)."""
+    tok1, tok2, kyo5 = race("TOK", 1, 3.5), race("TOK", 2, 25.0, SIX), race("KYO", 5, 70.0)
+    day = SyntheticDay(DAY, [tok1, tok2, kyo5])
+    for r in (tok1, tok2, kyo5):
+        day.capture(r, T0 - timedelta(minutes=10), 1.0)
+        day.capture(r, T0 - timedelta(seconds=20), 1.03)
+    inputs = {
+        tok1.race_id: elf.synthetic_inputs(range(1, len(tok1.base) + 1), 6, seed=11),
+        tok2.race_id: elf.synthetic_inputs(range(1, len(tok2.base) + 1), 11, seed=12),
+        kyo5.race_id: None,
+    }
+    fit = elf.live_fit(5)
+    calls: list[str] = []
+
+    def provider(race_id: str):
+        calls.append(race_id)
+        return inputs.get(race_id)
+
+    plain = build(T0, fake_models())
+    with_ensemble = build(
+        T0,
+        dataclasses.replace(fake_models(), ensemble=EnsembleEntry(("board_flow_v1", "form_ae_v1"),
+                                                                  True, fit)),
+        ensemble_inputs=provider,
+    )  # fmt: skip
+
+    assert calls, "the feed never asked for the ensemble's inputs"
+    assert with_ensemble["models"] == plain["models"]
+    plain_races, ensemble_races = by_id(plain), by_id(with_ensemble)
+    assert set(plain_races) == set(ensemble_races) == {tok1.race_id, tok2.race_id, kyo5.race_id}
+    for race_id, plain_race in plain_races.items():
+        assert "p_ensemble" not in plain_race and "ensemble" not in plain_race, race_id
+        other = ensemble_races[race_id]
+        assert other["pools"] == plain_race["pools"], race_id  # values, flags and ladders
+        assert other["p_model"] == plain_race["p_model"], race_id
+        rest = {k: v for k, v in other.items() if k not in ("p_ensemble", "ensemble")}
+        assert rest == plain_race, race_id
+        head = other["ensemble"]
+        assert head["fit"] == fit["fit_id"] and head["provisional"] is True, (race_id, head)
+        assert list(head["members"]) == ["board_flow_v1", "form_ae_v1"], (race_id, head)
+    assert any(v["pools"][WIN] and v["p_model"] for v in plain_races.values())  # to compare
+    for r in (tok1, tok2):
+        got = ensemble_races[r.race_id]
+        p = got["p_ensemble"]
+        assert isinstance(p, dict) and set(p) == {str(h) for h in range(1, len(r.base) + 1)}, p
+        assert math.isclose(math.fsum(p.values()), 1.0, rel_tol=1e-9), r.race_id
+        assert got["ensemble"]["status"] is None, got["ensemble"]
+        assert p != got["p_model"]["WIN"], r.race_id  # its own figure, not the model's
+    missing = ensemble_races[kyo5.race_id]
+    assert missing["p_ensemble"] is None
+    assert isinstance(missing["ensemble"]["status"], str) and missing["ensemble"]["status"]
+    for key in all_keys(with_ensemble):
+        assert not any(word in key.lower() for word in BANNED_KEY_WORDS), key
