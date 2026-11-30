@@ -13,9 +13,10 @@
 
 Each block carries every column of its table but those the spine holds, as `<block>_<column>`
 with the table's type, null where the runner has no row (`has_<block>` 0, else 1). Its rule is
-`block_rule(<table>)`: 'pending' until #916 gives the tables rules, so `<block>_avail_utc` is all
-null; under an 'avail' rule it is `rules.avail_utc` of the row; a 'static' block has no avail
-column. TK and YS are read through `spec.read_year` (holdout days dropped), CS, which has no race
+`block_rule(<table>)`: 'avail' since #916 (TK and YS on created_utc, CS on renovated_on), so
+`<block>_avail_utc` is `rules.avail_utc` of the row (a table without a rule would be 'pending',
+its time all null; a 'static' block has no avail column). TK and YS are read through
+`spec.read_year` (holdout days dropped), CS, which has no race
 day, through `spec.read_undated`.
 """
 
