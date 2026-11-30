@@ -14,9 +14,11 @@ Contract pinned here (the coder follows it):
     - `pair` is 'a,b' with a < b for QUINELLA and 'x,y' with x <= y for BRACKET_QUINELLA, '1,1' a
       same-bracket pair.
     - `stamp_utc` (the row's snapshot_utc), `avail_utc` (stamp + lag_s), `age_s`, `odds` (null
-      when the QUINELLA pair names a runner scratched on that board, its WIN or PLACE row 'SCR';
-      bracket pairs keep their odds) and `pool_yen` (that pool's `__pool__` investment at that
-      capture).
+      when the QUINELLA pair names a runner scratched on that board: its WIN or PLACE row has no
+      odds and a status_raw of 'SCR' (the JRA page text) or, in the JRA-VAN day files, '****'
+      (cancelled after sale) or '----' (cancelled before sale), untrimmed text compared stripped;
+      '0000' (no votes) is not a scratch; bracket pairs keep their odds) and `pool_yen` (that
+      pool's `__pool__` investment at that capture).
     - Ruling (reversible, this test-author's): at a t<k> checkpoint `age_s` is
       ((post - k min) - stamp_utc) in seconds; at eve and morning it is not pinned.
     - The labels `y_final_odds` (jravan final_odds.odds), `y_final_votes` (pool_votes.votes),
@@ -49,7 +51,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -91,6 +93,7 @@ ALL_BLOCKS = [PAIRS, *SUMMARIES]
 PANEL_KEY = ("race_id", "pool", "pair", "checkpoint")
 LABELS = ("y_final_odds", "y_final_votes", "y_dividend", "y_refund")
 PANEL_COLUMNS = (*PANEL_KEY, "stamp_utc", "avail_utc", "age_s", "odds", "pool_yen", *LABELS)
+SCRATCH_TEXTS = frozenset({"SCR", "****", "----"})  # stripped; '0000' is no votes, not a scratch
 LAG_60 = BoardLag(lag_s=60, post_close_min=3)
 LAG_137 = BoardLag(lag_s=137, post_close_min=3)
 
@@ -125,9 +128,13 @@ class Board:
     brackets: tuple[int, ...]  # runners.bracket of each horse_no
     stamps: tuple[str, ...]  # every capture's snapshot_utc
     checkpoints: dict[str, str]  # checkpoint -> the stamp of its board (absent: no board)
-    scratched_from: tuple[tuple[int, str], ...] = ()  # (horse_no, first SCR stamp)
+    scratched_from: tuple[tuple[int, str], ...] = ()  # (horse_no, first marked stamp)
     unpriced: tuple[tuple[str, str, str], ...] = ()  # (pool, pair, stamp) with null odds
     overrides: dict[tuple[str, str, str], float] = field(default_factory=dict)
+    # the WIN and PLACE status_raw of a marked runner (null odds): 'SCR' (the JRA page text),
+    # '****' or '----' (JRA-VAN, cancelled after or before sale) scratch it; '0000' (no votes)
+    # does not
+    status_text: str = "SCR"
 
     @property
     def day(self) -> date:
@@ -150,8 +157,12 @@ class Board:
     def index(self, stamp: str) -> int:
         return self.stamps.index(stamp)
 
-    def scratched(self, horse_no: int, stamp: str) -> bool:
+    def marked(self, horse_no: int, stamp: str) -> bool:
+        """The runner's WIN and PLACE rows carry `status_text` (and no odds) at the stamp."""
         return any(h == horse_no and fs.utc(stamp) >= fs.utc(s) for h, s in self.scratched_from)
+
+    def scratched(self, horse_no: int, stamp: str) -> bool:
+        return self.status_text.strip() in SCRATCH_TEXTS and self.marked(horse_no, stamp)
 
     def qn_pairs(self) -> list[tuple[int, int]]:
         return [(a, b) for a in self.nos for b in self.nos if a < b]
@@ -389,9 +400,10 @@ def board_rows(board: Board) -> list[dict]:
             "is_refund": None,
         }
         for h in board.nos:
-            scr = board.scratched(h, text)
-            win = {"status_raw": "SCR"} if scr else {"odds": round(1.5 + 2.0 * h, 1)}
-            place = {"status_raw": "SCR"} if scr else {"odds": 1.2 + 0.1 * h, "odds_hi": 2.0}
+            scr = board.marked(h, text)
+            mark = {"status_raw": board.status_text}
+            win = mark if scr else {"odds": round(1.5 + 2.0 * h, 1)}
+            place = mark if scr else {"odds": 1.2 + 0.1 * h, "odds_hi": 2.0}
             rows.append(base | {"pool": "WIN", "combination": str(h)} | win)
             rows.append(base | {"pool": "PLACE", "combination": str(h)} | place)
         for pool, pairs in ((QN, board.qn_pairs()), (BQ, board.bq_pairs())):
@@ -767,6 +779,59 @@ def test_pairs_naming_a_scratched_runner_have_no_odds_but_bracket_pairs_stay(dat
                 assert got[(RA.race_id, 1)]["qn_t20_min_odds"] == pytest.approx(
                     round(3.0 + 1.5 + 7.5 + 0.4 * 7 * 2 + 0.11, 2)
                 )
+
+
+@pytest.mark.parametrize(
+    ("text", "scratches"),
+    [
+        ("****", True),  # JRA-VAN: cancelled after sale
+        ("----", True),  # JRA-VAN: cancelled before sale
+        (" ****", True),  # status_raw is untrimmed
+        ("0000", False),  # JRA-VAN: no votes, the runner still runs
+    ],
+)
+def test_jravan_cancel_texts_scratch_a_runner_and_no_votes_does_not(
+    data: Path, text: str, scratches: bool
+) -> None:
+    """TOK:11's horse 2 has null WIN and PLACE odds from 06:12Z with the JRA-VAN text `text`."""
+    board = replace(RA, status_text=text)
+    boards = (board, RB, RC)
+    assert board.scratched(2, board.checkpoints["t6"]) is scratches
+    world(data, LAG_60, boards)
+    build(2025)
+    rows = {tuple(r[k] for k in PANEL_KEY): r for r in rows_of(data, PAIRS, 2025)}
+    want = expected_panel(boards, LAG_60)
+    assert set(rows) == set(want)
+    for key, expected in want.items():
+        for name, value in expected.items():
+            assert same(rows[key][name], value), (text, key, name, rows[key][name], value)
+    for cp in CHECKPOINTS:
+        stamp = board.checkpoints[cp]
+        gone = scratches and cp in ("t20", "t11", "t6")
+        assert board.scratched(2, stamp) is gone, (text, cp)
+        # QN 1,2's stale day-file price: null once horse 2 is scratched, else the board's
+        stale = board.day_odds(QN, (1, 2), stamp)
+        assert stale is not None
+        got = rows[(board.race_id, QN, "1,2", cp)]["odds"]
+        assert missing(got) if gone else got == pytest.approx(stale), (text, cp, got)
+        # bracket 1 (horses 1 and 2) keeps its bracket pairs priced either way
+        for pair in board.bq_pairs():
+            row = rows[(board.race_id, BQ, pair_text(pair), cp)]
+            assert row["odds"] == pytest.approx(board.day_odds(BQ, pair, stamp)), (text, cp, pair)
+
+        got_summary = summary_rows(data, cp, 2025, boards)
+        expected = expected_summary(board, cp, LAG_60)
+        assert (expected[2] is None) is gone, (text, cp)
+        for h in board.nos:
+            check_summary(got_summary[(board.race_id, h)], expected[h], cp, (text, cp, h))
+        two = got_summary[(board.race_id, 2)]
+        if gone:
+            assert missing(two[f"qn_{cp}_share"]) and missing(two[f"bq_{cp}_rank"]), (text, cp)
+        else:  # '0000' or before the mark: horse 2 is a runner with a share of its own
+            assert two[f"qn_{cp}_share"] > 0, (text, cp)
+        live = [h for h in board.nos if not (gone and h == 2)]
+        shares = [got_summary[(board.race_id, h)][f"qn_{cp}_share"] for h in live]
+        assert sum(shares) == pytest.approx(2.0), (text, cp, shares)
 
 
 def test_same_bracket_pairs_are_keyed_x_x(data: Path) -> None:

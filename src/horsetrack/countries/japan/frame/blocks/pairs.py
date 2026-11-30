@@ -14,11 +14,11 @@
   (QUINELLA) or 'x,y' with x <= y (BRACKET_QUINELLA, '1,1' a same-bracket pair); a combination
   that is not two positive numbers (or a QUINELLA naming one horse twice) is dropped, counted
   `unreadable_pair`. `odds` is null when a QUINELLA pair names a runner scratched on that board
-  (its WIN or PLACE row 'SCR'); bracket pairs keep theirs. `pool_yen` is the pool's `__pool__`
-  investment on that board. `age_s` is ((post - k min) - stamp) in seconds at t<k>, null at eve
-  and morning. The labels `y_final_odds`, `y_final_votes`, `y_dividend` (null on a refund row or
-  without a paid row) and `y_refund` come from jravan final_odds, pool_votes and dividends by
-  (race_id, pool, pair).
+  (its WIN or PLACE status_raw, stripped, 'SCR', '****' or '----'; `SCRATCH_TEXTS`); bracket
+  pairs keep theirs. `pool_yen` is the pool's `__pool__` investment on that board. `age_s` is
+  ((post - k min) - stamp) in seconds at t<k>, null at eve and morning. The labels
+  `y_final_odds`, `y_final_votes`, `y_dividend` (null on a refund row or without a paid row) and
+  `y_refund` come from jravan final_odds, pool_votes and dividends by (race_id, pool, pair).
 - `pairs_<cp>`, a runners block per checkpoint, raw transforms of the race's board at cp: the qn
   share of h (sum of 1/odds over the priced QUINELLA pairs holding h, over that sum over every
   priced pair, so the shares sum to 2), its rank (1 for the largest, ties the lowest rank, over
@@ -64,6 +64,9 @@ QN, BQ = "QUINELLA", "BRACKET_QUINELLA"
 PAIR_POOLS = (QN, BQ)
 RUNNER_POOLS = ("WIN", "PLACE")
 KEY = ("race_id", "pool", "pair", "checkpoint")
+# a WIN or PLACE status_raw (stripped) that scratches the runner: ours, and JRA-VAN's cancel texts
+# (docs/specs/jravan.md); '0000' (no votes) is not one
+SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 DAY_DIR = "odds_timeseries"  # under processed/jravan
 _DAY_COLUMNS = [
     "race_id",
@@ -150,13 +153,20 @@ def _legs(pool: str, text: object) -> tuple[int, int] | None:
     return a, b
 
 
+def _scratch(status: pd.Series) -> pd.Series:
+    """True where a WIN or PLACE row's status_raw, stripped of padding, marks a scratch: 'SCR' (our
+    logs) or JRA-VAN's '****' (cancelled after sale) and '----' (cancelled before sale)."""
+    text = status.astype("string").str.strip()
+    return text.isin(SCRATCH_TEXTS).fillna(False).astype(bool)
+
+
 def _board(day: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...]:
     """The day's board at `cp`: its pair rows (with `a`, `b`), its scratched runners
     (race_id, horse_no) and each race's latest stamp (race_id, board_utc)."""
     rows = checkpoint_rows(day, checkpoint=cp, lag=lag)
     total = rows["combination"] == POOL_TOTAL
     horse = rows["pool"].isin(list(RUNNER_POOLS)) & ~total
-    scr = horse & rows["status_raw"].eq(SCRATCHED).fillna(False).astype(bool)
+    scr = horse & _scratch(rows["status_raw"])
     scratches = pd.DataFrame(
         {
             "race_id": rows.loc[scr, "race_id"].astype(object).to_numpy(),

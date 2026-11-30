@@ -333,8 +333,10 @@ is built.
     horse twice, is dropped (`unreadable_pair`).
   - `stamp_utc` (the row's stamp), `avail_utc` (stamp + lag_s), `age_s` (((post - k min) - stamp)
     in seconds at `t<k>`, null at eve and morning), `odds` (null where unpriced, and for a
-    QUINELLA pair naming a runner scratched on that board, its WIN or PLACE row `SCR`; bracket
-    pairs keep theirs) and `pool_yen` (the pool's `__pool__` investment on that board).
+    QUINELLA pair naming a runner scratched on that board, its WIN or PLACE `status_raw`, stripped
+    of padding, `SCR` (our logs) or JRA-VAN's `****` or `----` (cancelled after or before sale;
+    `0000`, no votes, is no scratch); bracket pairs keep theirs) and `pool_yen` (the pool's
+    `__pool__` investment on that board).
   - Labels by (race_id, pool, pair), the same on each checkpoint row: `y_final_odds`
     (final_odds), `y_final_votes` (pool_votes), `y_dividend` (dividends; null on a refund row or
     without a paid row) and `y_refund` (true on a refund row, false on a paid row, null without a
