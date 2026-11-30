@@ -9,8 +9,10 @@ Contract pinned here (the coder follows it):
 - `race_extra`: the keys, the mapping's `card` columns under their race_extras names,
   `race_extra_avail_utc` and `has_race_extra`. `race_extra_going`: the keys, the `going` columns
   and `weather`, `race_extra_going_avail_utc` and `has_race_extra_going`. Both take
-  `rule=block_rule('race_extras')`, which is `pending` (availability.yaml has no race_extras
-  entry and this ticket adds none): the avail column is all null.
+  `rule=block_rule('race_extras')`: 'avail' since #916 gave the table the owner's rule (epic
+  #892, 2026-11-30). `race_extra_avail_utc` is 00:00 JST of the race date (the card's rule) and
+  `race_extra_going_avail_utc` the later of that and the race's post_utc - 60 min (the weather and
+  going codes' gate), both null where the runner's race has no race_extras row.
 - `y_race_extra` (`rule == "label"`): the keys, `y_<column>` (kind `label`) for each `result`
   column, and `y_has_race_extra`. No result column is in a feature block, under any name.
 - `has_` / `y_has_` is 1 on a runner whose race has a race_extras row, else 0 with null values.
@@ -26,8 +28,10 @@ from __future__ import annotations
 
 import importlib
 import sys
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -161,6 +165,18 @@ def built() -> dict[str, pa.Table]:
     return tables
 
 
+def known_at(block: str, spine_row: dict, has: int) -> datetime | None:
+    """When the runner's race_extras values of `block` are known (#916): 00:00 JST of the race
+    date, the going block's no earlier than post_utc - 60 min; null without a row."""
+    if not has:
+        return None
+    midnight = datetime.combine(spine_row["race_date"], time(0), ZoneInfo("Asia/Tokyo"))
+    when = midnight.astimezone(timezone.utc)
+    if block == GOING:
+        when = max(when, spine_row["post_utc"] - timedelta(minutes=60))
+    return when
+
+
 def extras_by_race(root: Path) -> dict[str, dict[str, Any]]:
     return {r["race_id"]: r for r in pq.read_table(root / TABLE).to_pylist()}
 
@@ -213,17 +229,19 @@ def declared_family_matches(dtype: str, kind: pa.DataType) -> bool:
 
 
 def test_card_items_are_features_and_results_are_y_labels(data: Path, mapping) -> None:
-    assert block_rule("race_extras") == "pending"  # availability.yaml unchanged
+    assert block_rule("race_extras") == "avail"  # #916: the owner's rule is in availability.yaml
     for name in BLOCKS:
         block = block_of(name)
         assert block.panel == "runners" and "jravan" in block.sources, name
-    assert block_of(CARD).rule == block_of(GOING).rule == "pending"
+    assert block_of(CARD).rule == block_of(GOING).rule == "avail"
     assert block_of(LABEL).rule == "label"
 
     tables = built()
     values = value_columns(mapping)
     results = set(columns_of(mapping, "result"))
-    spine_keys = [(r["race_id"], r["horse_id"]) for r in fs.expected_spine(RACES, RUNNERS, YEAR)]
+    spine = fs.expected_spine(RACES, RUNNERS, YEAR)
+    spine_keys = [(r["race_id"], r["horse_id"]) for r in spine]
+    by_key = {(r["race_id"], r["horse_id"]): r for r in spine}
     extras = extras_by_race(data)
     assert KYO02 in extras and HSN03 not in extras
     for name, table in tables.items():
@@ -243,7 +261,32 @@ def test_card_items_are_features_and_results_are_y_labels(data: Path, mapping) -
                 want = extras[race][source] if race in extras else None
                 assert row[column] == want, (name, race, column, row[column], want)
             if name != LABEL:
-                assert row[f"{name}_avail_utc"] is None, (name, race)  # pending: no time yet
+                got = row[f"{name}_avail_utc"]
+                assert got == known_at(name, by_key[(race, row["horse_id"])], HAS[race]), (
+                    name, race, got
+                )  # fmt: skip
+
+    # by hand (zoneinfo): the card from 00:00 JST of the race date, the going codes from post - 60
+    # min of their race; HSN03 has no race_extras row, so no time. TOK01 (10:00 JST on 06-02, the
+    # card from 06-01 15:00 UTC) posts 01:00 UTC, TOK11 (15:40) 06:40 UTC, NAK05 (12:30 on 06-03,
+    # the card from 06-02 15:00 UTC) 03:30 UTC.
+    by_race = {
+        name: {r["race_id"]: r[f"{name}_avail_utc"] for r in fs.plain_rows(tables[name])}
+        for name in (CARD, GOING)
+    }
+    utc = timezone.utc
+    assert by_race[CARD] == {
+        TOK01: datetime(2012, 6, 1, 15, tzinfo=utc),
+        TOK11: datetime(2012, 6, 1, 15, tzinfo=utc),
+        NAK05: datetime(2012, 6, 2, 15, tzinfo=utc),
+        HSN03: None,
+    }
+    assert by_race[GOING] == {
+        TOK01: datetime(2012, 6, 2, 0, 0, tzinfo=utc),
+        TOK11: datetime(2012, 6, 2, 5, 40, tzinfo=utc),
+        NAK05: datetime(2012, 6, 3, 2, 30, tzinfo=utc),
+        HSN03: None,
+    }
 
     # the values themselves, worked out by hand
     registered = ras_column(mapping, "登録頭数")

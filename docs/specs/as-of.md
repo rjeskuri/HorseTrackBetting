@@ -280,6 +280,17 @@ checks the file against those answers.
 | `exclusions` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule; `published_date` gates nothing (the owner's answer on #405, 2026-11-28) | none |
 | `mining_predictions` (jravan) | `column` | `created_utc`, the kept DM or TM record's creation stamp, no fallback (rule C, the owner's answer on #406, 2026-11-28) | none |
 | `career_counts` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule (the owner's answer B on #407, 2026-11-28); the build drops a key whose kept version's データ作成年月日 is after its race date, or blank, and counts it in `created_after_race` | none |
+| `race_extras` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min for the card items; `ra_weather_code`, `ra_turf_going_code`, `ra_dirt_going_code` and `weather` null until the race's `post_utc` − 60 min (`via` races on `race_id`, as the runners' weights); the owner's answer on epic #892, 2026-11-30 (#911) | the 10 `result` items of `jravan/race_extras.yaml` (`ra_finishers`, `ra_jump_mile_time_raw`, `ra_first_3f_tenths`, `ra_first_4f_tenths`, `ra_last_3f_tenths`, `ra_last_4f_tenths`, `ra_corner_no`, `ra_corner_lap`, `ra_corner_order`, `ra_record_flag_code`) |
+| `runner_extras` (jravan) | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, the card's rule (the owner's answer on epic #892, 2026-11-30; #912) | the 23 `result` items of `jravan/runner_extras.yaml` (the `y_runner_extra` block) |
+| `horse_extras` (jravan) | `static` | always: the UM static items and HY's name meanings (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `owners` (jravan) | `current_value` with `in_view` | always: the BN owner master as exported, no history; look-ahead accepted as for the jockey and trainer masters (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `breeders` (jravan) | `current_value` with `in_view` | always: the BR breeder master as exported, no history; look-ahead accepted as for the jockey and trainer masters (the owner's answer on epic #892, 2026-11-30; #913) | none |
+| `sales` (jravan) | `column` | `available_utc`, the HOSN sale's own time (the owner's answer on epic #892, 2026-11-30; #914) | none |
+| `special_registrations` (jravan) | `column` | `created_utc`, the TK record's creation stamp, no fallback (rule C as `mining_predictions`; the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `schedule` (jravan) | `column` | `created_utc`, the YS record's creation stamp, no fallback (rule C as `mining_predictions`; the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `course_notes` (jravan) | `offset` | `renovated_on` (a date) 00:00 JST (`tz` Asia/Tokyo) + 0 min, whatever the row's `created_utc` (the owner's answer on epic #892, 2026-11-30; #915) | none |
+| `jrdb_races` | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, as the other JRDB files (BAC; the owner's answer on epic #892, 2026-11-30; #910) | none |
+| `jrdb_meetings` | `offset` | `race_date` 00:00 JST (`tz` Asia/Tokyo) + 0 min, as the other JRDB files (KAB; the owner's answer on epic #892, 2026-11-30; #910) | none |
 
 - Nothing else is banned. JRDB tables are inputs to private models only (D21: no JRDB-derived
   figure in the public repository).
