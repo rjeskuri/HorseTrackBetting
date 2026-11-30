@@ -4,7 +4,9 @@
 
 `scratch_times(panel)` dates each race-day scratch on the capture panel (`load_captures` of
 `frame.blocks.captures`, #899): the first capture of the race on which the runner's Win price is
-null and its WIN or PLACE status text is 'SCR', after a capture on which it was priced
+null and the panel marks it scratched (`scratched`: its WIN or PLACE status text, stripped, is
+'SCR', or JRA-VAN's '****' or '----'; `checkpoints.is_scratch`, #1020), after a capture on which
+it was priced
 (`scratch_utc`, that capture's stamp; `scratch_min_to_post`, its minutes to the post). The scratch
 happened between the capture before and that one. A null price without scratch text is unpriced,
 not scratched; scratch text with a stale price waits for the price to turn null; a runner null and
@@ -357,9 +359,9 @@ def frame_spec() -> dict:
         "features": list(FEATURES),
         "panel": "the frame's capture panel (load_captures), a capture readable at T-k when "
         "min_to_post >= k; runners not scratched on the latest readable capture",
-        "scratch_times": "the first capture with a null Win price and SCR text after a priced "
-        "one; known at T-k when scratch_min_to_post >= k; written to "
-        "features/japan/scratch_times/<year>.parquet",
+        "scratch_times": "the first capture with a null Win price and the panel's scratched flag "
+        "(status 'SCR', '****' or '----', checkpoints.is_scratch) after a priced one; known at "
+        "T-k when scratch_min_to_post >= k; written to features/japan/scratch_times/<year>.parquet",
         "late_scratch_min": LATE_MIN,
         "win_scratch_absorbed": "the latest known late scratch: Win shares over the priced "
         "unscratched runners, the scratch's capture minus the one before, over the scratched "
