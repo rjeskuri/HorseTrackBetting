@@ -20,6 +20,14 @@ a dumped family dated otherwise (the workouts) is counted from its file footers.
 an input that is a price, a pool or a dividend: its rows before 2014-06-07 enter no component
 (D10).
 
+## master_frame
+
+Layers C0, C1, C2, C3, C4, C5, C6; role `feature_at_t`; tickets #892.
+
+The master frame is not a store table, so it supplies no `{source, table, column}`. Its columns are approved by `feature_boundary.frame_features` from the frame's data dictionary (a feature or has column of an avail or static block); its y_ labels never are.
+
+- No table supplies this input: gap (#892)
+
 ## card_races
 
 Layers C0, C2, C3, C4; role `feature_at_t`; tickets #404.
