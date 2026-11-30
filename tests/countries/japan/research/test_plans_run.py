@@ -685,3 +685,143 @@ def test_holdout_days_are_dropped(study, rows):
         assert P.race_id("HELD") not in text
     report = Path(study.result.report_path).read_text()
     assert P.race_id("HELD") not in report
+
+
+# --------------------------------------------------------------------------- #835: v2 on stack v2
+#
+# Contract pinned below (ticket #835): ``V2``, the keywords that ``family_spec`` and
+# ``run_study`` take for the v2 plan family: ``family_spec(**V2)`` is the spec of
+# ``japan-plans-v2`` (the same ``PLAN_GRID`` and checkpoints as v1, the model ``stack_c4_v2``),
+# and ``run_study(..., **V2)`` refuses (``FamilyNotFrozen``) before it reads a race unless that
+# family is frozen with that spec, then reads member ``stack_c4_v2-t<k>`` of the export, records
+# under ``japan-plans-v2`` beside v1's family, and ``family_spec()`` / ``run_study`` without
+# ``V2`` stay v1 on ``stack_c4_v1``.
+
+V2_FAMILY = "japan-plans-v2"
+V2_STACK = "stack_c4_v2"
+
+
+def _relabel(frame: pd.DataFrame, old: str, new: str) -> pd.DataFrame:
+    rows = frame.loc[frame["member"].str.startswith(f"{old}-")].copy()
+    rows["member"] = rows["member"].str.replace(old, new, regex=False)
+    return rows
+
+
+def both_stacks_frame() -> pd.DataFrame:
+    """The export with both stacks: stack_c4_v2 the study's stack p (B2 at T-11 left out, as
+    P.NO_STACK_P), stack_c4_v1 the decoy's p on every race and checkpoint, the decoy too."""
+    base = P.oof_frame()
+    v2 = _relabel(base, P.STACK, V2_STACK)
+    v1 = _relabel(base, P.DECOY, P.STACK)
+    decoy = base.loc[base["member"].str.startswith(f"{P.DECOY}-")]
+    return pd.concat([v2, v1, decoy], ignore_index=True)
+
+
+def grid_of(spec: dict) -> set[tuple]:
+    entries = [
+        v for v in values(spec) if isinstance(v, dict) and {"pool", "cover_n", "k"} <= set(v)
+    ]
+    return {(v["pool"], v["cover_n"], k_of(v["k"])) for v in entries}
+
+
+def test_v2_plans_read_the_v2_stack(tmp_path):
+    """Wiring: japan-plans-v2 is frozen with its own spec (v1's grid on stack_c4_v2) before any
+    race is read, and scores every plan from stack_c4_v2's p, not v1's; v1 run on the same export
+    still reads stack_c4_v1, its records beside v2's."""
+    module = plans_run()
+    spec_v1, spec_v2 = module.family_spec(), module.family_spec(**module.V2)
+    assert json.loads(json.dumps(spec_v2)) == spec_v2, "the spec is plain JSON"
+    assert V2_FAMILY in values(spec_v2) and P.FAMILY not in values(spec_v2)
+    assert V2_STACK in json.dumps(spec_v2)
+    assert (
+        grid_of(spec_v2) == grid_of(spec_v1) == {(s.pool, s.cover_n, k_of(s.k)) for s in PLAN_GRID}
+    )
+    assert list(P.CHECKPOINTS) in values(spec_v2)
+
+    # premise: reading v1's rows (the decoy's p, B2 at T-11 too) gives another table
+    v1_table = P.ref_table(P.reading(p_on=lambda n, ck: (P.DECOY, n, ck)))
+    assert not P.same_table(v1_table, P.RIGHT)
+
+    root = tmp_path.resolve()
+    oof = both_stacks_frame()
+    read: list = []
+
+    def races():
+        read.append(True)
+        yield from P.study_races()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(P.DATA_VAR, str(root / "data"))
+        mp.setattr(holdout.LockedHoldout, "open", lambda *a, **k: pytest.fail("holdout opened"))
+        registry = frozen_registry(root)  # v1 frozen, v2 not yet
+        nowcasts, orderings = (
+            P.Spy(P.fold_nowcasts().nowcast_for),
+            P.Spy(P.ordering_folds().for_date),
+        )
+        with pytest.raises(module.FamilyNotFrozen):
+            module.run_study(
+                races=races(),
+                oof_p=oof,
+                nowcast_for=nowcasts,
+                ordering_for=orderings,
+                registry=registry,
+                out_dir=root / "data" / "reports" / "v2",
+                seed=P.SEED,
+                n_boot=P.N_BOOT,
+                **module.V2,
+            )
+        assert read == [] and nowcasts.asked == [] and orderings.asked == []
+        assert registry.records() == [] and P.files_under(root / "data" / "reports") == []
+
+        registry.freeze_family(V2_FAMILY, spec_v2)
+        result_v2 = module.run_study(
+            races=P.study_races(),
+            oof_p=oof,
+            nowcast_for=P.fold_nowcasts().nowcast_for,
+            ordering_for=P.ordering_folds().for_date,
+            registry=registry,
+            out_dir=root / "data" / "reports" / "v2",
+            seed=P.SEED,
+            n_boot=P.N_BOOT,
+            **module.V2,
+        )
+        result_v1 = run(
+            registry,
+            root / "data" / "reports" / "v1",
+            races=P.study_races(),
+            oof_p=oof,
+            nowcast_for=P.fold_nowcasts().nowcast_for,
+            ordering_for=P.ordering_folds().for_date,
+        )
+        board = legacy_rows(registry)
+
+    for result, expected, family in (
+        (result_v2, P.RIGHT, V2_FAMILY),
+        (result_v1, v1_table, P.FAMILY),
+    ):
+        got = rows_by_key(result.rows)
+        assert set(got) == expected_keys(), family
+        for spec in PLAN_GRID:
+            for ck in P.CHECKPOINTS:
+                key = P.key_of(spec, ck)
+                row = got[(*key, False)]
+                assert row["family_id"] == family, (family, key)
+                assert P.same(totals(row), expected[key]), (family, key, totals(row), expected[key])
+
+    records = {family: registry.records(family) for family in (V2_FAMILY, P.FAMILY)}
+    assert {r.family_id for r in registry.records()} == {V2_FAMILY, P.FAMILY}
+    for family, recs in records.items():
+        keys = [record_key(r) for r in recs]
+        assert len(keys) == len(set(keys)) == 2 * N_GRID * len(P.CHECKPOINTS), family
+        assert set(keys) == expected_keys(), family
+    for r in records[V2_FAMILY]:
+        assert V2_STACK in on_record(r), f"{r.variant} does not name stack_c4_v2"
+        assert is_licensed_record(r), r.variant
+    for r in records[P.FAMILY]:
+        assert V2_STACK not in on_record(r), f"v1's {r.variant} names stack_c4_v2"
+
+    # on the leaderboard beside v1's
+    on_board = {lb.family_id for lb in board}
+    assert {V2_FAMILY, P.FAMILY} <= on_board
+    v2_options = {lb.option_id for lb in board if lb.family_id == V2_FAMILY}
+    assert {f"{V2_FAMILY}/{r.variant}" for r in records[V2_FAMILY]} <= v2_options

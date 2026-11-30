@@ -29,6 +29,10 @@ under the lag file, the per-fold nowcasts (`nowcast_folds.load_folds`), #797's p
 fits (`load_ordering_folds`, never the in-sample fit behind current.json) and the stack's export
 numbered from the store's runners (`load_stack`). A run that breaks after the freeze, an input
 missing included, appends one failed record per checkpoint.
+
+#835's v2: `V2`, the keywords `family_spec`, `run_study`, `run_history` and `load_stack` take for
+`japan-plans-v2`, the same grid and checkpoints on the full stack `stack_c4_v2` (`ensemble.V2`),
+frozen and recorded under its own family beside v1's (`horsetrack japan plans-run freeze|run --v2`).
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -93,7 +97,11 @@ POOL_NAMES = {
     "QUINELLA": "Quinella",
     "BRACKET_QUINELLA": "Bracket quinella",
 }
-_MEMBERS = {f"{STACK}-t{k}": k for k in CHECKPOINTS}
+V2_LABEL = (
+    "v2: stack_c4_v2, every member with an out-of-fold export (a missing one is a failed record "
+    "of japan-ensemble-c4-v2)"
+)
+V2 = {"family_id": "japan-plans-v2", "stack": "stack_c4_v2", "ticket": 835, "label": V2_LABEL}
 READ_POOLS = (*pfi.POOLS, QUINELLA, BRACKET)  # #798's pools and the plans' pair pools
 ORDERING_MANIFESTS = "manifest-ordering_folds-*.json"  # ordering.run_folds' (#797)
 # each cover + upside plan against upside only at its k
@@ -104,6 +112,24 @@ PAIRINGS = tuple(
 
 class FamilyNotFrozen(pf.FamilyNotFrozen):
     """`FAMILY` is not frozen with `family_spec`: nothing was read or written."""
+
+
+@dataclass(frozen=True)
+class PlanFamily:
+    """Which plan family runs on which stack: v1 by default, `PlanFamily(**V2)` for #835."""
+
+    family_id: str = FAMILY
+    stack: str = STACK
+    ticket: int = TICKET
+    label: str = PROVISIONAL
+    members: dict[str, int] = field(init=False, compare=False)  # member name -> checkpoint
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "members", {f"{self.stack}-t{k}": k for k in CHECKPOINTS})
+
+    @property
+    def hypothesis_id(self) -> str:
+        return f"P{self.ticket}"
 
 
 def variant_id(spec: PlanSpec, k: int, *, placebo: bool = False) -> str:
@@ -131,15 +157,21 @@ def pairing_text(spec: PlanSpec) -> str:
 # --------------------------------------------------------------------------- the pre-registration
 
 
-def family_spec() -> dict[str, Any]:
-    """The plain-JSON spec `FAMILY` is frozen with before any scored read."""
+def family_spec(**names: Any) -> dict[str, Any]:
+    """The plain-JSON spec the family (`FAMILY`; `**V2`, #835's) is frozen with before any
+    scored read."""
+    return _spec(PlanFamily(**names))
+
+
+def _spec(fam: PlanFamily) -> dict[str, Any]:
+    family, stack = fam.family_id, fam.stack
     return {
-        "family_id": FAMILY,
+        "family_id": family,
         "study": STUDY,
-        "ticket": TICKET,
-        "hypothesis_id": HYPOTHESIS_ID,
+        "ticket": fam.ticket,
+        "hypothesis_id": fam.hypothesis_id,
         "sources": list(SOURCES),
-        "label": PROVISIONAL,
+        "label": fam.label,
         "hypothesis": "some plan of #815's grid, built at T-11 or T-6 from the stack's "
         "out-of-fold p and its fold's projected board, returns more than its stake at the real "
         "final dividends, and cover raises a plan's return over upside alone on the same races; "
@@ -153,9 +185,9 @@ def family_spec() -> dict[str, Any]:
         "checkpoints_min": list(CHECKPOINTS),
         "selection_labels": [pf.selection_label(k) for k in CHECKPOINTS],
         "model": {
-            "member": STACK,
-            "rows": f"member {STACK}-t<k> of the members' export (research/ensemble.py, "
-            f"features/japan/members/{STACK}-t<k>.parquet) at T-k, no other member and no other "
+            "member": stack,
+            "rows": f"member {stack}-t<k> of the members' export (research/ensemble.py, "
+            f"features/japan/members/{stack}-t<k>.parquet) at T-k, no other member and no other "
             "checkpoint, by race_id and horse_no: each row's horse_no the store runner's "
             "(processed/jravan/runners.parquet) of the same race_id and horse_id, a row without "
             "one left out",
@@ -220,24 +252,25 @@ def family_spec() -> dict[str, Any]:
         "failures": "a run that breaks after the freeze, an input missing included, appends one "
         "failed record per checkpoint (variant predicted_final@T-k, the error in its params)",
         "leaderboard": "one row per variant x checkpoint, the placebo's included: option "
-        f"'{FAMILY}/<variant>', selection predicted_final@T-k, note '{PROVISIONAL}', withheld "
+        f"'{family}/<variant>', selection predicted_final@T-k, note '{fam.label}', withheld "
         "(D21); one descriptive row per pairing, '<variant>/vs-upside-only', value the gain",
         "verdicts": "none: every variant x checkpoint is a ranked row (owner reframe, 2026-11-27)",
     }
 
 
-def _check_frozen(registry: Registry) -> None:
-    if registry.frozen_spec_hash(FAMILY) != _spec_hash(family_spec()):
+def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
+    if registry.frozen_spec_hash(fam.family_id) != _spec_hash(_spec(fam)):
+        flag = " --v2" if fam == PlanFamily(**V2) else ""
         raise FamilyNotFrozen(
-            f"{FAMILY} is not frozen with its spec: run `horsetrack japan plans-run freeze` "
-            "first; nothing was read"
+            f"{fam.family_id} is not frozen with its spec: run `horsetrack japan plans-run "
+            f"freeze{flag}` first; nothing was read"
         )
 
 
 # --------------------------------------------------------------------------- the stack's p
 
 
-def _stack_rows(oof_p: pd.DataFrame) -> dict[str, list[tuple]]:
+def _stack_rows(oof_p: pd.DataFrame, fam: PlanFamily) -> dict[str, list[tuple]]:
     """race_id -> (checkpoint, horse_no, p, member_train_end, member_fold) of the stack's rows."""
     missing = [c for c in ("race_id", "horse_no", "member") if c not in oof_p.columns]
     if missing or not {"p", "logp"} & set(oof_p.columns):
@@ -245,7 +278,7 @@ def _stack_rows(oof_p: pd.DataFrame) -> dict[str, list[tuple]]:
     lacking = [c for c in PROVENANCE if c not in oof_p.columns]
     if lacking:
         raise InvalidProvenance(f"the members' export has no column(s): {', '.join(lacking)}")
-    rows = oof_p.loc[oof_p["member"].isin(list(_MEMBERS)).to_numpy()]
+    rows = oof_p.loc[oof_p["member"].isin(list(fam.members)).to_numpy()]
     if rows.duplicated(["race_id", "horse_no", "member"]).any():
         raise ValueError("a (race_id, horse_no, member) of the stack occurs more than once")
     p = rows["p"] if "p" in rows.columns else np.exp(rows["logp"])
@@ -260,14 +293,14 @@ def _stack_rows(oof_p: pd.DataFrame) -> dict[str, list[tuple]]:
         rows["member_fold"].tolist(),
         strict=True,
     ):
-        out[race_id].append((_MEMBERS[member], int(horse), value, end, fold))
+        out[race_id].append((fam.members[member], int(horse), value, end, fold))
     return out
 
 
-def _check_out_of_fold(race: pf.RaceInput, rows: list[tuple]) -> None:
+def _check_out_of_fold(race: pf.RaceInput, rows: list[tuple], stack: str) -> None:
     day = pd.Timestamp(race.race_date)
     for k, horse, _, end, fold in rows:
-        where = f"{STACK}-t{k} on {race.race_id} horse {horse}"
+        where = f"{stack}-t{k} on {race.race_id} horse {horse}"
         if pd.isna(end) or pd.isna(fold) or not str(fold).strip():
             raise InvalidProvenance(f"{where} has no member_fold or member_train_end")
         if end >= day:
@@ -293,7 +326,9 @@ class StudyResult:
     counts: dict[str, int]
 
 
-def _row(spec: PlanSpec, k: int, placebo: bool, bets: list[tuple], **boot) -> dict[str, Any]:
+def _row(
+    fam: PlanFamily, spec: PlanSpec, k: int, placebo: bool, bets: list[tuple], **boot
+) -> dict[str, Any]:
     by_meeting: dict[str, list[float]] = {}
     for meeting, cost, ret, _ in bets:
         acc = by_meeting.setdefault(meeting, [0.0, 0.0])
@@ -301,9 +336,9 @@ def _row(spec: PlanSpec, k: int, placebo: bool, bets: list[tuple], **boot) -> di
     staked = float(sum(b[1] for b in bets))
     returned = float(sum(b[2] for b in bets))
     lo, hi = pf._bootstrap(by_meeting, **boot)
-    note = f"{PROVISIONAL}; {PLACEBO}" if placebo else PROVISIONAL
+    note = f"{fam.label}; {PLACEBO}" if placebo else fam.label
     return {
-        "family_id": FAMILY,
+        "family_id": fam.family_id,
         "variant": variant_id(spec, k, placebo=placebo),
         "pool": spec.pool,
         "cover_n": spec.cover_n,
@@ -355,14 +390,17 @@ def run_study(
     out_dir: Path | str,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
+    **names: Any,
 ) -> StudyResult:
     """Score every plan at T-11 and T-6 on the development races (module docstring); a race
-    `nowcast_for` or `ordering_for` raises KeyError for is not scored."""
-    _check_frozen(registry)
+    `nowcast_for` or `ordering_for` raises KeyError for is not scored. `**names`: the family
+    (`**V2` for #835's), v1 without."""
+    fam = PlanFamily(**names)
+    _check_frozen(registry, fam)
     out_dir = Path(out_dir)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository; write under the data dir")
-    stack = _stack_rows(oof_p)
+    stack = _stack_rows(oof_p, fam)
     level = pf._level()
     boot = {"seed": seed, "n_boot": n_boot, "level": level}
     bets: dict[tuple[PlanSpec, int, bool], list[tuple]] = defaultdict(list)
@@ -377,7 +415,7 @@ def run_study(
             counts["race: holdout day, dropped"] += 1
             continue
         own = stack.get(race.race_id, [])
-        _check_out_of_fold(race, own)
+        _check_out_of_fold(race, own, fam.stack)
         try:
             nowcast = nowcast_for(race.race_date)
         except KeyError:
@@ -429,7 +467,7 @@ def run_study(
                         paired[(cover, k)].append((race.meeting_id, b_cost, b_ret, a_cost, a_ret))
     counts["race: scored"] = len(scored)
     rows = [
-        _row(spec, k, placebo, bets.get((spec, k, placebo), []), **boot)
+        _row(fam, spec, k, placebo, bets.get((spec, k, placebo), []), **boot)
         for spec in PLAN_GRID
         for k in CHECKPOINTS
         for placebo in (False, True)
@@ -454,15 +492,15 @@ def run_study(
             )
     fits = {"nowcast": sorted(nowcast_fits), "ordering": sorted(ordering_fits)}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    digest = _spec_hash(family_spec())
+    digest = _spec_hash(_spec(fam))
     report_path = out_dir / f"plans-run-japan-{digest[:12]}-{stamp}.md"
-    text = _report(rows, pairings, counts, fits, digest, seed, n_boot)
+    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot)
     write_report(report_path, text, sources=SOURCES)
     builds = {
         "nowcast": f"nowcast-v0-folds@{_sha256(_canonical(fits['nowcast']))[:16]}",
         "ordering": f"ordering-folds@{_sha256(_canonical(fits['ordering']))[:16]}",
         "races": f"race-inputs@{_sha256(_canonical(sorted(scored)))[:16]}",
-        "model": f"{STACK}@{used_p.hexdigest()[:16]}",
+        "model": f"{fam.stack}@{used_p.hexdigest()[:16]}",
         pf.REPORT_BUILD: f"plans-run-report@{report_path.name}",
     }
     by_variant = {row["variant"]: row for row in rows}
@@ -471,7 +509,7 @@ def run_study(
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
     run_ids = {
         variant: registry.append(
-            _record(row, gains.get(variant), fits, builds, git_sha, level, notes)
+            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes)
         )
         for variant, row in by_variant.items()
     }
@@ -479,6 +517,7 @@ def run_study(
 
 
 def _record(
+    fam: PlanFamily,
     row: Mapping[str, Any],
     pairing: Mapping[str, Any] | None,
     fits: Mapping[str, list[str]],
@@ -514,8 +553,8 @@ def _record(
         "selection": row["selection"],
         "kind": row["kind"],
         "rule": row["rule"],
-        "note": f"{PROVISIONAL}; {PLACEBO}" if row["placebo"] else PROVISIONAL,
-        "model": f"{STACK}-t{row['checkpoint_min']}",
+        "note": f"{fam.label}; {PLACEBO}" if row["placebo"] else fam.label,
+        "model": f"{fam.stack}-t{row['checkpoint_min']}",
         "stake_yen": STAKE,
         "ci_level": level,
         "nowcast_fit_ids": list(fits["nowcast"]),
@@ -539,10 +578,10 @@ def _record(
                 )
             )
     return RunRecord(
-        hypothesis_id=HYPOTHESIS_ID,
-        family_id=FAMILY,
+        hypothesis_id=fam.hypothesis_id,
+        family_id=fam.family_id,
         variant=row["variant"],
-        ticket=TICKET,
+        ticket=fam.ticket,
         git_sha=git_sha,
         data_builds=dict(builds),
         sources=tuple(SOURCES),
@@ -552,7 +591,7 @@ def _record(
             "nowcast": "models.v0.nowcast_folds.FoldNowcasts.nowcast_for",
             "ordering": "models.v0.ordering.OrderingFolds.for_date",
             "plans": "betting.plans.build_plan",
-            "model": STACK,
+            "model": fam.stack,
         },
         params=params,
         metrics=tuple(metrics),
@@ -616,36 +655,37 @@ def _runners(race_ids: Iterable[str]) -> pd.DataFrame:
     )
 
 
-def load_stack() -> tuple[pd.DataFrame, int]:
-    """The stack's out-of-fold rows at T-11 and T-6 (`features/japan/members/stack_c4_v1-t<k>
-    .parquet`, `ensemble.stack`'s export: horse_id, no horse_no), each given the horse_no of the
-    store runner of the same race and horse_id (a horse_id recurs across races under other
-    numbers); and how many rows had no such runner (left out). FileNotFoundError without a
-    checkpoint's file."""
+def load_stack(stack: str = STACK) -> tuple[pd.DataFrame, int]:
+    """The stack's out-of-fold rows at T-11 and T-6 (`features/japan/members/<stack>-t<k>
+    .parquet`, `ensemble.stack`'s export: horse_id, no horse_no; `stack_c4_v1` by default), each
+    given the horse_no of the store runner of the same race and horse_id (a horse_id recurs across
+    races under other numbers); and how many rows had no such runner (left out).
+    FileNotFoundError without a checkpoint's file."""
     folder = paths.data_dir() / "features" / COUNTRY / "members"
-    files = [folder / f"{name}.parquet" for name in _MEMBERS]
+    members = PlanFamily(stack=stack).members
+    files = [folder / f"{name}.parquet" for name in members]
     for path in files:
         if not path.is_file():
             raise FileNotFoundError(
                 f"no {path.name} under {folder}: run `horsetrack japan ensemble stack` first"
             )
-    rows = read_members(files, list(_MEMBERS))
+    rows = read_members(files, list(members))
     runners = _runners(rows["race_id"])
     numbered = rows.merge(runners, on=["race_id", "horse_id"], how="inner", validate="many_to_one")
     return numbered, len(rows) - len(numbered)
 
 
-def _failed(registry: Registry, error: str) -> None:
+def _failed(registry: Registry, error: str, fam: PlanFamily) -> None:
     """One failed record per checkpoint of a run that broke after the freeze (#798's form)."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     for k in CHECKPOINTS:
         label = pf.selection_label(k)
         registry.append(
             RunRecord(
-                hypothesis_id=HYPOTHESIS_ID,
-                family_id=FAMILY,
+                hypothesis_id=fam.hypothesis_id,
+                family_id=fam.family_id,
                 variant=label,
-                ticket=TICKET,
+                ticket=fam.ticket,
                 git_sha=_git_sha() or "unknown",
                 data_builds={},
                 sources=tuple(SOURCES),
@@ -665,16 +705,19 @@ def run_history(
     out_dir: Path | str | None = None,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
+    **names: Any,
 ) -> tuple[StudyResult, dict[str, Any]]:
-    """The run of record over the local store (module docstring); returns the result and the
-    inputs' counts (day files, holdout days left out, the ordering manifest, unnumbered rows)."""
+    """The run of record over the local store (module docstring), of the family `**names` names
+    (v1 without, `**V2` for #835's); returns the result and the inputs' counts (day files,
+    holdout days left out, the ordering manifest, unnumbered rows)."""
     registry = default_registry(COUNTRY) if registry is None else registry
-    _check_frozen(registry)
+    fam = PlanFamily(**names)
+    _check_frozen(registry, fam)
     try:
         lag = load_board_lag()
         nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
         orderings, manifest_id = load_ordering_folds()
-        oof_p, unnumbered = load_stack()
+        oof_p, unnumbered = load_stack(fam.stack)
         files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
         result = run_study(
             races=(race for path in files for race in race_inputs(path, lag=lag)),
@@ -685,11 +728,12 @@ def run_history(
             out_dir=paths.reports_dir() if out_dir is None else out_dir,
             seed=seed,
             n_boot=n_boot,
+            **names,
         )
     except (FamilyNotFrozen, LicensedOutputInRepo):
         raise
     except Exception as exc:
-        _failed(registry, f"{type(exc).__name__}: {exc}")
+        _failed(registry, f"{type(exc).__name__}: {exc}", fam)
         raise
     inputs = {
         "day files": len(files),
@@ -707,14 +751,15 @@ def _bounds(lo: float | None, hi: float | None) -> str:
     return "—" if lo is None or hi is None else f"[{pf._num(lo)}, {pf._num(hi)}]"
 
 
-def _report(rows, pairings, counts, fits, digest, seed, n_boot) -> str:
+def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot) -> str:
     measured = [r for r in rows if r["return_per_100"] is not None]
     lines = [
-        f"# The plan family on history per walk-forward fold (Japan, #{TICKET}, {PROVISIONAL})",
+        f"# The plan family on history per walk-forward fold (Japan, #{fam.ticket}, {fam.label})",
         "",
         "Private: built on JRA-VAN (D21). Never commit this file.",
         "",
-        f"- family `{FAMILY}`, spec hash `{digest}`; fold scheme `{FOLD_SCHEME}`; "
+        f"- family `{fam.family_id}` on `{fam.stack}`, spec hash `{digest}`; "
+        f"fold scheme `{FOLD_SCHEME}`; "
         f"{len(fits['nowcast'])} nowcast and {len(fits['ordering'])} ordering fold fits (ids on "
         f"the records); seed {seed}, {n_boot} bootstrap replicates",
         *(f"- {name}: {value}" for name, value in sorted(counts.items())),
@@ -762,7 +807,7 @@ def _report(rows, pairings, counts, fits, digest, seed, n_boot) -> str:
         "## What this rules out",
         "",
         "Read the rows above against the null and their placebo twins; nothing is adopted or "
-        "rejected (D19). Provisional: the stack holds only the board and form members.",
+        f"rejected (D19). Label: {fam.label}.",
         "",
         "## Leaderboard rows",
         "",
@@ -780,20 +825,25 @@ plans_run_app = typer.Typer(
 )
 
 
+V2_OPTION = typer.Option(False, "--v2", help="#835: japan-plans-v2 on stack_c4_v2.")
+
+
 @plans_run_app.command("freeze")
-def freeze_command() -> None:
+def freeze_command(v2: bool = V2_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
-    typer.echo(f"frozen {FAMILY} {registry.freeze_family(FAMILY, family_spec())}")
+    names = V2 if v2 else {}
+    family = PlanFamily(**names).family_id
+    typer.echo(f"frozen {family} {registry.freeze_family(family, family_spec(**names))}")
 
 
 @plans_run_app.command("run")
-def run_command() -> None:
+def run_command(v2: bool = V2_OPTION) -> None:
     """Score every plan at T-11 and T-6 on the local store per walk-forward fold, recording one
     run per variant x checkpoint in the japan registry and writing the private report; `freeze`
     first. The seed and replicates are the spec's run of record."""
     try:
-        result, inputs = run_history()
+        result, inputs = run_history(**(V2 if v2 else {}))
     except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
