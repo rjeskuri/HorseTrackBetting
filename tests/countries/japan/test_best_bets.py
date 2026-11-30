@@ -67,11 +67,13 @@ from horsetrack.core import paths
 from horsetrack.core.eval.leaderboard import to_json
 from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board.snapshot import RaceBoard
+from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
 from horsetrack.countries.japan.research import predicted_final as pf
 
 # isort: split
 import best_bets_fakes as fx
 from decision_fakes import shipped_primary_min, use_primary_min
+from shadow_fakes import FakeWin, Race, SyntheticDay
 
 UTC = fx.UTC
 
@@ -655,3 +657,173 @@ def test_a_row_without_a_pool_is_listed_under_other():
 def test_a_day_without_a_next_race_has_no_pool_groups():
     fx.write_day()
     assert build("TOK", fx.jst(12, 0))["by_pool"] == []
+
+
+# --------------------------------------------------------------------------- plans (#820)
+#
+# `build_best_bets(..., ensemble_inputs=None)` adds `plans`: one entry per race of the venue whose
+# post is after now ({"race_no", "race_id", "post_utc", "checkpoint_min", "plan", "reason"}), the
+# race's plan from `plans_live.race_plan` on its own checkpoint board (T-11 while more than 6 min
+# out, T-6, the final minute; the T-6 rows from T-6 on) projected with `models.nowcast`, p from
+# the live ensemble on `ensemble_inputs(race_id, k)` (k the rows' checkpoint, 11 or 6; None: no
+# inputs), names from the card log. Entries with a plan run by the plan's shrunk_per_100
+# descending, then the entries without one (a reason each), by race number. A race already run is
+# not listed; a day with no race left has `plans` [].
+#
+# NAK on the fakes' day (posts JST): 1 at 9:50 (run by now), 2 at 10:10 (4 min out at 10:06:
+# T-6), 3 at 10:45, 4 at 11:20, 5 at 11:55 (no capture: no board), 6 at 12:30. Each captured race
+# is captured once at 9:30 on board B (2), A (3, 4) or C (6). Each steered ensemble picks one plan:
+# 2 buys WIN 7 at 1.5 x (T-6's k1.5 row, 130), 3 WIN 6 above 2 x (T-11's k2, 140), 6 WIN 2 and 5
+# between 1.1 and 1.5 x (T-11's k1.1, 110); 4 has no member inputs.
+
+PLAN_VENUE = "NAK"
+PLAN_POSTS = {1: fx.jst(9, 50), 2: fx.jst(10, 10), 3: fx.jst(10, 45), 4: fx.jst(11, 20),
+              5: fx.jst(11, 55), 6: fx.jst(12, 30)}  # fmt: skip
+PLAN_BOARDS = {1: "A", 2: "B", 3: "A", 4: "A", 6: "C"}
+PLAN_BOOSTS = {2: {7: 0.6}, 3: {6: 0.9}, 4: {6: 0.9}, 6: {2: 0.25, 5: 0.3}}
+PLAN_NOW = fx.jst(10, 6)
+PLAN_NAMES = {h: f"Synthetic Nakayama {h}" for h in range(1, 9)}
+
+
+def plan_rows() -> list:
+    rows = []
+    for k, values in ((11, (140.0, 125.0, 110.0)), (6, (150.0, 130.0, 90.0))):
+        for x, shrunk in zip((2.0, 1.5, 1.1), values, strict=True):
+            rows.append(fx.plan_row("WIN", None, x, shrunk, checkpoint=k, n=200 + int(shrunk)))
+        rows += fx.plan_distractors(k)[:6]  # placebo, pairing, thresholds, unmeasured, #713
+    return rows
+
+
+def write_plan_day() -> None:
+    races = {no: Race(fx.DAY, PLAN_VENUE, no, post.astimezone(UTC), fx.BASES["A"])
+             for no, post in PLAN_POSTS.items()}  # fmt: skip
+    day = SyntheticDay(fx.DAY, list(races.values()))
+    at = fx.jst(9, 30).astimezone(UTC)
+    for no, board in PLAN_BOARDS.items():
+        r = races[no]
+        day.capture(Race(fx.DAY, PLAN_VENUE, no, r.post, fx.BASES[board]), at, 1.0)
+    cards = paths.odds_snapshot_path("jra", fx.DAY.isoformat(), PLAN_VENUE).with_name(
+        f"{PLAN_VENUE}.cards.jsonl.gz"
+    )
+    stamp = fx.jst(8, 0).astimezone(UTC).isoformat()
+    rows = [
+        {"table": "racecard_runners", "race_id": fx.rid(PLAN_VENUE, no), "horse_no": h,
+         "horse_id": f"NAK{no}-H{h}", "horse_name": PLAN_NAMES[h], "snapshot_utc": stamp,
+         "fetched_utc": stamp}
+        for no in PLAN_POSTS
+        for h in PLAN_NAMES
+    ]  # fmt: skip
+    odds_log.append_capture(cards, rows)
+    fx.write_live_manifest(5)
+
+
+def plan_models(provisional: bool = True) -> ShadowModels:
+    return ShadowModels(
+        win=FakeWin(),
+        ordering=fx.HARVILLE,
+        nowcast=fx.make_nowcast(),
+        ids={"win": "win-a1", "ordering": fx.HARVILLE.fit_id, "nowcast": fx.FIT_ID},
+        ensemble=fx.ensemble_entry(provisional=provisional),
+    )
+
+
+def plan_inputs(race_id: str, checkpoint: int):
+    no = int(race_id.rsplit(":", 1)[1])
+    if race_id.split(":")[2] != PLAN_VENUE or no not in PLAN_BOOSTS or no == 4:
+        return None
+    return fx.steered_inputs(range(1, 9), checkpoint, PLAN_BOOSTS[no])
+
+
+def projected_odds(no: int) -> dict[int, float]:
+    return {h: fx.ref_project(o) for h, o in enumerate(fx.BASES[PLAN_BOARDS[no]], 1)}
+
+
+def expected_plan(no: int, checkpoint: int, rows) -> tuple:
+    """(row, tickets) by hand: the first WIN upside-only row at the checkpoint, by shrunk, whose
+    k is met by a runner (p from the steered ensemble on the projected board)."""
+    proj = projected_odds(no)
+    p = fx.reference_p(plan_inputs(fx.rid(PLAN_VENUE, no), checkpoint), fx.steered_fit(), proj)
+    ratios = fx.upside_ratios("WIN", p, win=proj)
+    for ratio in ratios.values():  # premise: no ratio on a k
+        assert all(abs(ratio - k) > 0.03 for k in (1.1, 1.5, 2.0)), (no, ratio)
+    candidates = [r for r in rows if r.option_id in {fx.plan_option("WIN", None, k, checkpoint)
+                                                     for k in (1.1, 1.5, 2.0)}]  # fmt: skip
+    for row in sorted(candidates, key=lambda r: -r.shrunk_per_100):
+        k = float(row.option_id.split("|k")[1].split("@")[0])
+        tickets = fx.ref_tickets("WIN", None, k, p, win=proj)
+        if tickets:
+            return row, tickets
+    raise AssertionError(f"premise: NAK {no} buys a plan")
+
+
+def test_plans_are_one_per_upcoming_race_ranked_by_shrunk_return():
+    """Every upcoming race of the venue once, its plan read at its own checkpoint, the races with
+    a plan ranked by the plan row's shrunk return per 100 yen (not by race number or post time),
+    then the races without one, each with its reason; the run race is not listed."""
+    write_plan_day()
+    rows = plan_rows() + fx.all_rows()
+    got = bb.build_best_bets(
+        fx.DAY,
+        venue=PLAN_VENUE,
+        leaderboard=rows,
+        models=plan_models(),
+        now=lambda: PLAN_NOW.astimezone(UTC),
+        ensemble_inputs=plan_inputs,
+    )
+    plans = got["plans"]
+    assert [e["race_no"] for e in plans] == [3, 2, 6, 4, 5], [e["race_no"] for e in plans]
+    stake = fx.flat_stake_shipped()
+    checkpoints = {2: 6, 3: 11, 6: 11, 4: 11, 5: 11}
+    for entry in plans:
+        no = entry["race_no"]
+        where = f"NAK {no}"
+        assert entry["race_id"] == fx.rid(PLAN_VENUE, no), where
+        assert datetime.fromisoformat(entry["post_utc"]) == PLAN_POSTS[no], where
+        assert entry["checkpoint_min"] == checkpoints[no], where
+        if no in (4, 5):
+            assert entry["plan"] is None, (where, entry["plan"])
+            assert isinstance(entry["reason"], str) and entry["reason"].strip(), (where, entry)
+            continue
+        assert entry.get("reason") is None, (where, entry.get("reason"))
+        row, tickets = expected_plan(no, 6 if no == 2 else 11, rows)
+        plan = entry["plan"]
+        assert plan["option_id"] == row.option_id, (where, plan["option_id"], row.option_id)
+        assert (plan["pool"], plan["cover_n"]) == ("WIN", None), where
+        assert math.isclose(plan["shrunk_per_100"], row.shrunk_per_100), where
+        assert math.isclose(plan["return_per_100"], row.return_per_100), where
+        assert math.isclose(plan["ci_lo"], row.ci_lo) and math.isclose(plan["ci_hi"], row.ci_hi)
+        assert (plan["n"], plan["n_meetings"]) == (row.n, row.n_meetings), where
+        assert plan["variants_searched"] == row.variants_searched, where
+        assert plan["provisional"] is True, where
+        keys = {(t["pool"], t["combination"]) for t in plan["tickets"]}
+        assert keys == tickets and len(plan["tickets"]) == len(tickets), (where, keys, tickets)
+        for t in plan["tickets"]:
+            names = [h["name"] for h in t["horses"]]
+            assert names == [PLAN_NAMES[int(h)] for h in t["combination"].split(",")], where
+        assert plan["cost_yen"] == len(tickets) * stake, (where, plan["cost_yen"])
+    shrunk = [e["plan"]["shrunk_per_100"] for e in plans if e["plan"] is not None]
+    assert shrunk == sorted(shrunk, reverse=True) == [140.0, 130.0, 110.0], shrunk
+    # the next race's best bets are still the payload's own
+    assert got["race"]["race_no"] == 2 and "best_bets" in got and "by_pool" in got
+
+    # the provisional flag follows the pointer
+    off = bb.build_best_bets(
+        fx.DAY,
+        venue=PLAN_VENUE,
+        leaderboard=rows,
+        models=plan_models(provisional=False),
+        now=lambda: PLAN_NOW.astimezone(UTC),
+        ensemble_inputs=plan_inputs,
+    )
+    assert [e["plan"]["provisional"] for e in off["plans"] if e["plan"]] == [False] * 3
+
+    # an hour on, races 2 and 3 have run: 6 is first, 4 and 5 still listed without a plan
+    later = bb.build_best_bets(fx.DAY, venue=PLAN_VENUE, leaderboard=rows, models=plan_models(),
+                               now=lambda: fx.jst(11, 6).astimezone(UTC),
+                               ensemble_inputs=plan_inputs)  # fmt: skip
+    assert [e["race_no"] for e in later["plans"]] == [6, 4, 5]
+    # after the last race there is no plan
+    done = bb.build_best_bets(fx.DAY, venue=PLAN_VENUE, leaderboard=rows, models=plan_models(),
+                              now=lambda: fx.jst(12, 40).astimezone(UTC),
+                              ensemble_inputs=plan_inputs)  # fmt: skip
+    assert done["race"] is None and done["plans"] == []
