@@ -29,16 +29,13 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from horsetrack.countries.japan.board.snapshot import SCRATCHED, BoardLag
+from horsetrack.countries.japan.board.snapshot import SCRATCH_TEXTS, BoardLag
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 CHECKPOINTS = ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
 MINUTES = {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
 WINDOW_MIN = 60  # the window opens at post - 60 min
 MORNING_JST = timedelta(hours=7)  # the morning capture: the first at or after 07:00 JST
-# a WIN or PLACE status_raw (stripped) that scratches the runner: ours, and JRA-VAN's cancel texts
-# (docs/specs/jravan.md); '0000' (no votes) is not one
-SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 _KEY = ["race_id", "pool", "combination"]
 _ORDER = "__row_order__"
 
