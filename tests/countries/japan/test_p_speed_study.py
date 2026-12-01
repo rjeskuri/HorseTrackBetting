@@ -55,7 +55,8 @@ p_speed`, imported as `ps`; the coder implements what these tests call.
 - `build_spec(*, scheme, bootstrap, grid=None) -> dict`: the family's pre-registered spec, plain
   JSON, `spec["grid"]` the grid as given (None: GRID) and not validated: a grid point the models
   refuse is a failed variant, not a refused spec. Any further parameter is an optional keyword.
-- `compute_study(runs, table, market, *, spec, scheme) -> studies.calibration.Study`: `market` is
+- `compute_study(runs, table, market, *, spec, scheme) -> (studies.calibration.Study, export)`
+  (the export, #753's out-of-fold member file, is pinned in test_p_speed_export.py): `market` is
   `studies.meta.store_frame`'s frame (priced starters with q, won, dead_heat, meeting_id). Holdout
   days are dropped from every input, the market's too. For every grid point of spec["grid"] (the
   product) and every method, variants whose params carry `drift_var_per_day`, `t_df` (None:
@@ -507,9 +508,10 @@ def studies(tmp_path_factory):
         spec = ps.build_spec(scheme=WEEKLY, bootstrap=BOOT, grid=TEST_GRID)
         w = late_world()
         dev, wrecked = syn.on_days(w, DEV), syn.poisoned(w, HELD)
-        clean = ps.compute_study(dev.runs, dev.table, dev.market, spec=spec, scheme=WEEKLY)
-        held = ps.compute_study(wrecked.runs, wrecked.table, wrecked.market, spec=spec,
-                                scheme=WEEKLY)  # fmt: skip
+        clean, _export = ps.compute_study(dev.runs, dev.table, dev.market, spec=spec,
+                                          scheme=WEEKLY)  # fmt: skip
+        held, _export = ps.compute_study(wrecked.runs, wrecked.table, wrecked.market, spec=spec,
+                                         scheme=WEEKLY)  # fmt: skip
     return spec, clean, held
 
 
@@ -621,6 +623,19 @@ def fake_study() -> Study:
     return study
 
 
+def stub_export() -> pd.DataFrame:
+    """A two-runner stand-in for compute_study's out-of-fold export (#753)."""
+    return pd.DataFrame(
+        {
+            "race_id": ["syn-20250125-TOK-01"] * 2,
+            "horse_id": ["syn-h001", "syn-h002"],
+            "race_date": pd.Timestamp("2025-01-25"),
+            "oof_fold": pd.Series(["2025-01-20"] * 2, dtype="string"),
+            "logp_pl:drift=0.004:t_df=none": np.log([0.3, 0.7]),
+        }
+    )
+
+
 def test_run_freezes_the_family_before_any_read_and_records_every_variant(tmp_path, monkeypatch):
     assert ps.TICKET == 347
     assert isinstance(ps.FAMILY_ID, str) and ps.FAMILY_ID.strip()
@@ -634,7 +649,7 @@ def test_run_freezes_the_family_before_any_read_and_records_every_variant(tmp_pa
 
     study = fake_study()
     monkeypatch.setattr(ps, "load_inputs", load_inputs)
-    monkeypatch.setattr(ps, "compute_study", lambda *args, **kwargs: study)
+    monkeypatch.setattr(ps, "compute_study", lambda *args, **kwargs: (study, stub_export()))
     written = []
     real_write = reports.write_report
 
