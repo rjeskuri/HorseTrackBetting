@@ -56,6 +56,12 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
   'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
   row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
+- every #1045 watch-list family ('japan-watch-confirm-*', one run per variant): one Win row
+  '<family>/<variant>', kind, rule text and selection (``predicted_final@T-k``, the decision
+  checkpoint) from its params, measured from its walk-forward 'return_per_100' (n in bets) and
+  'n_meetings', variants_searched the family's size plus the exploratory reads its spec counts;
+  a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
+  row '<family>/<variant>/vs-watch-only'.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -583,8 +589,8 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _measured(metric: FoldMetric | None, level: object) -> dict:
-    """A metric's value, bounds (both or none) and n in races, for a row's fields."""
+def _measured(metric: FoldMetric | None, level: object, unit: str = "races") -> dict:
+    """A metric's value, bounds (both or none) and n in `unit`, for a row's fields."""
     if metric is None:
         return {}
     ci = metric.lo is not None and metric.hi is not None
@@ -594,7 +600,7 @@ def _measured(metric: FoldMetric | None, level: object) -> dict:
         ci_hi=metric.hi if ci else None,
         ci_level=level if ci else None,
         n=metric.n,
-        n_unit="races",
+        n_unit=unit,
     )
 
 
@@ -649,6 +655,73 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
                 rule=pairing["rule"],
                 descriptive=True,  # a difference of two returns, not a return: never ranked
                 note=note if gain is not None else unmeasured("no paired race"),
+                **_measured(gain, level),
+                **common,
+            )
+        )
+    return rows
+
+
+# --------------------------------------------------------------------------- watch list (#1045)
+
+# research/watch_confirm.py's families, one record per variant.
+_WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
+_WATCH_CONFIRM_FOLD = "walk_forward"
+_WATCH_PAIRING_OPTION = "vs-watch-only"
+
+
+def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A watch-and-confirm record as its Win row '<family>/<variant>': kind, rule text
+    (params['description']), pool and selection from its params, measured from its walk-forward
+    'return_per_100' (n in bets) and 'n_meetings', unmeasured (no bet, or the error) without one;
+    variants_searched the family's size plus params['exploratory_variants'], the reads before the
+    freeze. With params['pairing'], the gain over watch-only on the races the watch bet as one
+    descriptive row '<family>/<variant>/vs-watch-only' from 'gain_per_100' (n in races). None
+    for a malformed record: the core's unmeasured row."""
+    params = record.params
+    selection, kind, rule = params.get("selection"), params.get("kind"), params.get("description")
+    explored = params.get("exploratory_variants")
+    if selection not in PREDICTED_FINAL_SELECTIONS or kind not in KINDS or not _text(rule):
+        return []
+    if isinstance(explored, bool) or not isinstance(explored, int) or explored < 0:
+        return []
+    pool = params.get("pool") if _text(params.get("pool")) else None
+    found = {m.metric: m for m in record.metrics if m.fold == _WATCH_CONFIRM_FOLD}
+    metric, level = found.get("return_per_100"), params.get("ci_level")
+    error = (record.notes or {}).get("error")
+    option = f"{record.family_id}/{record.variant}"
+    common = dict(
+        family_id=record.family_id,
+        ticket=record.ticket,
+        pool=pool,
+        segment="all",
+        selection=selection,
+        sources=tuple(record.sources),
+        variants_searched=size + explored,
+        status=record.status,
+    )
+    rows = [
+        LeaderboardRow(
+            option_id=option,
+            kind=kind,
+            rule=rule,
+            n_meetings=_whole(found.get("n_meetings")),
+            payout_rate=_pool_rate(pool),
+            note=None if metric is not None else (error if _text(error) else "no bet"),
+            **_measured(metric, level, unit="bets"),
+            **common,
+        )
+    ]
+    pairing = params.get("pairing")
+    if isinstance(pairing, Mapping) and _text(pairing.get("rule")):
+        gain = found.get("gain_per_100")
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{option}/{_WATCH_PAIRING_OPTION}",
+                kind="other",
+                rule=pairing["rule"],
+                descriptive=True,  # a difference of two returns, not a return: never ranked
+                note=None if gain is not None else "no paired race",
                 **_measured(gain, level),
                 **common,
             )
@@ -780,8 +853,8 @@ class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
-    gradient-boosting family and ``_plans_rows`` for every #816 plan family, each by its
-    prefix."""
+    gradient-boosting family, ``_plans_rows`` for every #816 plan family and
+    ``_watch_confirm_rows`` for every #1045 watch-list family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -798,6 +871,8 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
+        if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
+            return _watch_confirm_rows
         raise KeyError(family_id)
 
     def __iter__(self):
