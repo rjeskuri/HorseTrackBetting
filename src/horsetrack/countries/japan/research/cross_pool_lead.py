@@ -19,19 +19,21 @@ runners are the horses not scratched on the Win board read. The shares are
   Win share on the latest available capture stamped at or before it, and less w now;
 - `<pool>_board_age_s` (d - the board's stamp, seconds) and `<pool>_board_utc` (its stamp) per pool.
 
-The study reads rows (one per race x horse x checkpoint, 11 and 6) with the stack's out-of-fold p
-(`stack_c4_v2`, flat only, #1065) and these columns at T-6. The incumbent is #1045's watch and
-confirm: watched at T-11 at ratio p / q_proj >= k_w (k_w per fold by `watch_confirm.walk_forward_k`,
-objective mean), bet Win at T-6 when the projected move m > `move_c`. Each pack (Place, Quinella,
-bracket, the consensus) replaces that confirmation by an offset conditional logit (`models.meta`,
-offset ln q_proj at T-6) on r11 = ln(p11 / q_proj11), m, the pack's columns and each column x r11
-and x m, fitted per stack fold on the earlier folds' days up to that fold's member_train_end (the
-fold's embargo): a watched runner is bet when ln(p_pack / q6) > move_c. Each pack's placebo permutes
-its columns as one tuple within (Win board age band x Win odds band) strata (`placebo_permute`); C4
-fits every pack's columns together; the selector picks per fold, among the incumbent and the packs,
-the best return per ¥100 on the earlier folds' bets with at least n_min of them (else the
-incumbent). Every variant bets the common eligible race set (the races on both boards with a Win
-board at T-6), Win ¥100 at the final dividend after the ¥30,000 day cap (`betting.day_cap`).
+The study reads rows (one per race x horse x checkpoint, 11 and 6) with the frozen incumbent's
+out-of-fold stack p (#1045's watch and confirm at ridge 100, no quadratic: the flat member
+`stack_c4_v2_flat_r100q0-t<k>`, #1065, as #1068 reads it) and these columns at T-6. The incumbent
+is #1045's watch and confirm: watched at T-11 at ratio p / q_proj >= k_w (k_w per fold by
+`watch_confirm.walk_forward_k`, objective mean), bet Win at T-6 when the projected move
+m > `move_c`. Each pack (Place, Quinella, bracket, the consensus) replaces that confirmation
+by an offset conditional logit (`models.meta`, offset ln q_proj at T-6) on
+r11 = ln(p11 / q_proj11), m, the pack's columns and each column x r11 and x m, fitted per stack
+fold on the earlier folds' days up to that fold's member_train_end (the fold's embargo): a
+watched runner is bet when ln(p_pack / q6) > move_c. Each pack's placebo permutes its columns as
+one tuple within (Win board age band x Win odds band) strata (`placebo_permute`); C4 fits every
+pack's columns together; the selector picks per fold, among the incumbent and the packs, the best
+return per ¥100 on the earlier folds' bets with at least n_min of them (else the incumbent).
+Every variant bets the common eligible race set (the races on both boards with a Win board at
+T-6), Win ¥100 at the final dividend after the ¥30,000 day cap (`betting.day_cap`).
 `freshness_matched` compares each pack's kept bets with the incumbent's per Win-board age band.
 
 `run(rows, *, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it touches the rows
@@ -81,6 +83,7 @@ AGE_BANDS = (0.0, 60.0, 180.0, 600.0)  # seconds: the Win board's age at the dec
 ODDS_BANDS = (1.0, 3.0, 7.0, 15.0, 40.0)  # the Win odds on that board
 LAG_INTERVAL = (240.0, 900.0)  # seconds before d within which the lead Quinella board falls
 MOVE_C = 0.02
+INCUMBENT = "stack_c4_v2_flat_r100q0"  # #1045's flat grid member at ridge 100, no quadratic
 RIDGE = 10.0
 FOLD = mining.WALK_FORWARD
 FOLD_SCHEME = "walk_forward:member_fold"
@@ -474,7 +477,7 @@ class LeadSpec:
     ridge: float = RIDGE
     seed: int = TICKET
     n_boot: int = 1000
-    stack: str = field(default="stack_c4_v2")
+    stack: str = field(default=INCUMBENT)
 
     def __post_init__(self) -> None:
         packs = tuple(str(p) for p in self.packs)
@@ -520,6 +523,8 @@ def family_spec(spec: LeadSpec) -> dict:
         "hypothesis": HYPOTHESIS,
         "rows": f"flat races only (#1065), #1067's decision-time rows, the out-of-fold p of "
         f"{spec.stack} at T-11 and T-6, its member_fold and member_train_end",
+        "incumbent_member": f"features/japan/members/{spec.stack}-t<k>.parquet (#1045's "
+        "watch and confirm at ridge 100, no quadratic, flat only, #1065)",
         "availability": "every pool's board, Win included, is the latest by stamp_utc whose "
         "avail_utc is strictly before d = post - k min (a pair board, one race x pool x "
         "checkpoint, stamped and available at its rows' latest); <pool>_board_age_s = d - stamp, "
@@ -1065,9 +1070,9 @@ _BASE = (
 
 def real_rows(end: date | None, *, spec: LeadSpec, echo=print):
     """The study's rows from the local store: the v2 stack's frame, flat races only, without the
-    holdout days, joined to `spec.stack`'s out-of-fold p at T-11 and T-6 and to `lead_features`
-    built a year at a time (column-scoped captures and pair boards). Returns the rows, the jump
-    races left out and the sources."""
+    holdout days, joined to `spec.stack`'s (the incumbent's flat member) out-of-fold p at T-11
+    and T-6 and to `lead_features` built a year at a time (column-scoped captures and pair
+    boards). Returns the rows, the jump races left out and the sources."""
     from horsetrack.countries.japan.frame.blocks import pairs as pairs_blocks
     from horsetrack.countries.japan.frame.blocks.captures import load_captures
     from horsetrack.countries.japan.frame.load import load_pairs

@@ -16,7 +16,9 @@ sign or count of races or bets.
 - The owner's request of 2026-12-01 (run Astra's test 4 first) and the epic's shared protocol for #1068 to #1073:
   #1067's decision-time rows, flat races only (#1065), the ¥30,000 race-day cap (#1066, D19), the refreshed
   `stack_c4_v2`, quarterly walk-forward folds with their embargo, #1045's watch and confirm as the frozen
-  incumbent, 2N + 3 variants frozen before any scored read.
+  incumbent (its flat member at ridge 100, no quadratic, `stack_c4_v2_flat_r100q0-t<k>`, as #1068 reads it; the
+  incumbent, its watch list and r11 all read this member's out-of-fold p), 2N + 3 variants frozen before any
+  scored read.
 - D7 (the meeting bootstrap, one-sided), D14 (holdout days dropped by name, `LockedHoldout` never opened), D16 and
   D17 (rank, not adopt), D21.
 
