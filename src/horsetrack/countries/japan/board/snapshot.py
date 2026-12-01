@@ -39,6 +39,10 @@ from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 FINAL_TEXT = "最終オッズ"
 SCRATCHED = "SCR"
+# a WIN or PLACE status_raw (stripped of padding) that scratches the runner: our logger's 'SCR' and
+# JRA-VAN history's cancel marks, '****' (after sale) and '----' (before sale); '0000' (no votes) is
+# none. Defined here, not in frame.checkpoints, which imports this module.
+SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
 QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
 _PRICE_POOLS = (WIN, PLACE, WIDE)
@@ -162,8 +166,14 @@ def _is_final(row: dict[str, Any]) -> bool:
     return any(FINAL_TEXT in (row.get(field) or "") for field in ("page_state", "status_raw"))
 
 
+def _is_scratch_row(row: dict[str, Any]) -> bool:
+    """True where the row's status_raw, stripped of padding, is one of `SCRATCH_TEXTS`."""
+    status = row.get("status_raw")
+    return isinstance(status, str) and status.strip() in SCRATCH_TEXTS
+
+
 def _priced(row: dict[str, Any]) -> bool:
-    return row.get("odds") is not None and row.get("status_raw") != SCRATCHED
+    return row.get("odds") is not None and not _is_scratch_row(row)
 
 
 def _pool_rows_final(rows: Iterable[dict[str, Any]], pool: str) -> bool:
@@ -203,14 +213,14 @@ def _build(
     scratched = frozenset(
         runner
         for (pool, runner), (_, row) in prices.items()
-        if pool in (WIN, PLACE) and row.get("status_raw") == SCRATCHED
+        if pool in (WIN, PLACE) and _is_scratch_row(row)
     )
     win: dict[int, float] = {}
     place: dict[int, tuple[float, float | None]] = {}
     wide: dict[tuple[int, int], tuple[float, float | None]] = {}
     used: list[datetime] = []  # availability of the rows the board shows, SCR rows included
     for (pool, combination), (available, row) in prices.items():
-        if pool in (WIN, PLACE) and row.get("status_raw") == SCRATCHED:
+        if pool in (WIN, PLACE) and _is_scratch_row(row):
             used.append(available)
             continue
         if not _priced(row):

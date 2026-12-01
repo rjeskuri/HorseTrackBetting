@@ -11,11 +11,11 @@ holding the race's board at that checkpoint.
   and PLACE rows and the four pool totals are read (each (pool, combination) is taken on its own).
 - Per runner (the spine's horse_no): `stamp_utc`, the stamp of its WIN row used (its PLACE row's
   without one); `age_s`, the row's post_utc - that stamp in seconds; `win_odds`, `place_lo`,
-  `place_hi` (null where unpriced or scratched); `scratched` (the WIN or PLACE row used is 'SCR');
-  the race's `__pool__` investments of WIN, PLACE, BRACKET_QUINELLA and QUINELLA on that board;
-  `avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and pool-total rows used; and
-  `has_board_<cp>` (1 when the runner has a WIN or PLACE row at cp, else 0 with every other
-  column null). Counted: `rows_without_board_<cp>`.
+  `place_hi` (null where unpriced or scratched); `scratched` (the WIN or PLACE row used is 'SCR',
+  '****' or '----'); the race's `__pool__` investments of WIN, PLACE, BRACKET_QUINELLA and
+  QUINELLA on that board; `avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and
+  pool-total rows used; and `has_board_<cp>` (1 when the runner has a WIN or PLACE row at cp, else
+  0 with every other column null). Counted: `rows_without_board_<cp>`.
 """
 
 from __future__ import annotations
@@ -25,9 +25,14 @@ from datetime import timedelta
 import pandas as pd
 import pyarrow as pa
 
-from horsetrack.countries.japan.board.snapshot import SCRATCHED, BoardLag
+from horsetrack.countries.japan.board.snapshot import BoardLag
 from horsetrack.countries.japan.frame.blocks import captures
-from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS, MINUTES, checkpoint_rows
+from horsetrack.countries.japan.frame.checkpoints import (
+    CHECKPOINTS,
+    MINUTES,
+    checkpoint_rows,
+    is_scratch,
+)
 from horsetrack.countries.japan.frame.rules import block_rule
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, count
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
@@ -108,7 +113,7 @@ def _columns(cp: str) -> list[Column]:
         feature(
             "scratched",
             f"{_SOURCE}.status_raw (WIN, PLACE)",
-            "true where the WIN or PLACE row used is 'SCR'",
+            "true where the WIN or PLACE row used is 'SCR' (ours) or JRA-VAN's '****' or '----'",
         ),
         *pools,
         Column(
@@ -138,7 +143,7 @@ def _runner_rows(rows: pd.DataFrame, lag: BoardLag) -> pd.DataFrame:
     avail = used.groupby("race_id")["snapshot_utc"].max() + timedelta(seconds=lag.lag_s)
     horses = horses.assign(
         horse_no=pd.to_numeric(horses["combination"], errors="coerce"),
-        scr=horses["status_raw"].eq(SCRATCHED).fillna(False).astype(bool),
+        scr=is_scratch(horses["status_raw"]),
     )
     count("unreadable_horse_no", int(horses["horse_no"].isna().sum()))
     horses = horses.loc[horses["horse_no"].notna()].astype({"horse_no": "int64"})

@@ -1169,6 +1169,91 @@ def test_a_scratched_runner_drops_its_quinella_pairs():
         assert set(final.quinella) == {(1, 2), (1, 3), (2, 3)}
 
 
+def _marked_history(mark: str, pools: tuple[str, ...]) -> list[dict]:
+    """The history day plus PLACE rows; runner 3's WIN and PLACE rows stamped 6 minutes before
+    the post or later (6, 5 and 1.5) carry `mark` as status_raw with null odds in `pools` (JRA-VAN
+    history writes '****' or '----' where our logger writes 'SCR'); its earlier rows are priced."""
+    rows = history_rows()
+    for minutes in (12.0, 11.0, 6.0, 5.0, 1.5):
+        for runner in (1, 2, 3):
+            lo = _place_lo(runner, minutes)
+            place = h_row("PLACE", str(runner), lo, minutes)
+            rows.append(dict(place, odds_hi=round(lo + 1.0, 2)))
+    out = []
+    for r in rows:
+        late = r["snapshot_utc"] >= H_POST - timedelta(minutes=6)
+        if (
+            late
+            and r["pool"] in pools
+            and r["pool"] in ("WIN", "PLACE")
+            and r["combination"] == "3"
+        ):
+            r = dict(r, odds=None, odds_hi=None, status_raw=mark)
+        out.append(r)
+    return out
+
+
+def _place_lo(runner: int, minutes: float) -> float:
+    return round(1.0 + 0.5 * runner + 0.01 * minutes, 2)
+
+
+def _win_at(runner: int, minutes: float) -> float:
+    return round({1: 2.4, 2: 4.0, 3: 9.0}[runner] + 0.1 * minutes, 2)
+
+
+HISTORY_SCRATCH_MARKS = [
+    ("****", ("WIN", "PLACE")),
+    ("----", ("WIN", "PLACE")),
+    (" ****", ("WIN", "PLACE")),
+    ("---- ", ("WIN", "PLACE")),
+    ("****", ("WIN",)),
+    ("----", ("WIN",)),
+    (" ----  ", ("WIN",)),
+    ("****", ("PLACE",)),
+    ("----", ("PLACE",)),
+    ("  ****", ("PLACE",)),
+    ("SCR", ("WIN",)),  # our logger's text, on a history row: still a scratch
+    ("SCR", ("PLACE",)),
+]
+
+
+@pytest.mark.parametrize(("mark", "pools"), HISTORY_SCRATCH_MARKS)
+def test_a_history_board_lists_runners_marked_scratched_by_jravan(mark, pools):
+    """A JRA-VAN '****' (cancelled after sale) or '----' (cancelled before sale) in a WIN or PLACE
+    row is a scratch: the runner is in `scratched`, is priced in no pool and leaves its Quinella
+    pairs. Before the mark (T-11) it is priced and nothing is scratched."""
+    rows = _marked_history(mark, pools)
+    early = snapshot.history_checkpoint(rows, H_RACE, post_utc=H_POST, k=11, lag=H_LAG)
+    assert early.scratched == frozenset()
+    assert early.win == {r: _win_at(r, 11.0) for r in (1, 2, 3)}
+    assert early.place == {
+        r: (_place_lo(r, 11.0), round(_place_lo(r, 11.0) + 1.0, 2)) for r in (1, 2, 3)
+    }
+    assert early.quinella == history_pairs(H_QUINELLA, read_at=11)
+
+    late = snapshot.history_checkpoint(rows, H_RACE, post_utc=H_POST, k=6, lag=H_LAG)
+    assert late.scratched == frozenset({3}), (mark, pools)
+    assert late.win == {r: _win_at(r, 6.0) for r in (1, 2)}
+    assert late.place == {r: (_place_lo(r, 6.0), round(_place_lo(r, 6.0) + 1.0, 2)) for r in (1, 2)}
+    assert late.quinella == {(1, 2): 7.5}
+    assert late.bracket == history_pairs(H_BRACKET, read_at=6)  # bracket numbers, not horses
+
+
+@pytest.mark.parametrize("pools", [("WIN",), ("PLACE",), ("WIN", "PLACE")])
+def test_a_history_no_votes_row_is_not_a_scratch(pools):
+    """'0000' is no votes: the quote is unpriced but the runner is not scratched and keeps its
+    Quinella pairs."""
+    board = snapshot.history_checkpoint(
+        _marked_history("0000", pools), H_RACE, post_utc=H_POST, k=6, lag=H_LAG
+    )
+    assert board.scratched == frozenset()
+    assert board.quinella == history_pairs(H_QUINELLA, read_at=6)
+    if "WIN" in pools:
+        assert 3 not in board.win
+    else:
+        assert board.win[3] == _win_at(3, 6.0)
+
+
 # ---------------------------------------------------------------- post times
 
 
