@@ -56,8 +56,29 @@ earlier-fold fitting (the out-of-fold returns), or the placebo matches it.
 
 ## Variants tried
 
-The run on the local store is pending: no record of `japan-board-shape-v1` exists yet. When it runs, the nine
-variants' records, intervals and splits are named here by option id.
+Frozen and run on the local store on 2026-12-01 at git `10db694`: spec sha256 `c0118cdad110...` (frozen before any
+read), 9 records, all scored, no failed fold, no holdout day read. The stack ran on the 15 members with an export
+at both checkpoints; `debut_v1` and `jrdb_v1` had none and are named as missing in the private report. Scored
+folds (D9-eligible, both checkpoints): 2025-Q2 to 2026-Q4. Each variant's return per ¥100 with its one-sided
+meeting-bootstrap interval, its return by year and by fold, its concentration, its gain over the incumbent and
+the adjusted and unadjusted effects are in the records and in the private report
+`$HORSETRACK_DATA_DIR/reports/board-shape/japan-board-shape-v1-cbf36ab5c041d1c6.md`; the bet ledger is
+`reports/ledgers/japan-board-shape-v1-c0118cdad110.parquet`; the candidates' and the C4's out-of-fold members
+`features/japan/members/stack_c4_v2_flat_shape_<fav_share|entropy_norm|top2_gap|c4>-t<11|6>.parquet`.
+
+| variant | rule | split |
+|---|---|---|
+| `incumbent@T-6` | the stack alone (#1045's point) | walk-forward, 2025-Q2 to 2026-Q4 |
+| `candidate@T-6\|fav_share` | favourite's share as segment column | same |
+| `candidate@T-6\|entropy_norm` | normalised entropy | same |
+| `candidate@T-6\|top2_gap` | top-two gap | same |
+| `placebo@T-6\|fav_share` | permuted within field band | same |
+| `placebo@T-6\|entropy_norm` | permuted within field band | same |
+| `placebo@T-6\|top2_gap` | permuted within field band | same |
+| `selector@T-6` | per fold best of incumbent and candidates | same |
+| `c4@T-6` | every variable at once | same |
+
+Intervals withheld (D21).
 
 ## Alternatives rejected and why
 
@@ -70,13 +91,16 @@ variants' records, intervals and splits are named here by option id.
 
 ## What this rules out
 
-Pending the run.
+Measured in the records and the private report only (D21): which variables' candidates beat the incumbent and
+their own placebo beyond the interval, and whether the adjusted effect survives rank, odds and field size, are
+not stated here. Nothing is adopted or rejected; each variant ranks on the leaderboard.
 
 ## Leaderboard rows
 
 One Win row per variant, `japan-board-shape-v1/<variant>` (`incumbent@T-6`, `candidate@T-6|<variable>`,
 `placebo@T-6|<variable>`, `selector@T-6`, `c4@T-6`), selection `predicted_final@T-6`, read by
-`leaderboard_backfill` as a watch-list record; withheld (D21), listed by option id once the run exists.
+`leaderboard_backfill` as a watch-list record; withheld (D21), so listed here by option id only (the nine
+variants in the table above, each prefixed `japan-board-shape-v1/`).
 
 ## Follow-ups filed
 
