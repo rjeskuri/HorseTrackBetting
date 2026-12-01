@@ -14,7 +14,10 @@ favourite `unknown`: no value is guessed. The card's field_size is derived from 
 `segment_labels`, one row per race x checkpoint: `frame.load.load_frame` a year at a time on only
 the card's race_class, surface, distance_m and weight_type, card_going's going, the spine's venue
 and `board_t<k>_win_odds` of each checkpoint, then `frame.mask.mask_at` at post - k, so a card
-value or a board not yet available at the checkpoint labels `unknown`.
+value not yet available at the checkpoint labels `unknown`. The `board_t<k>` block is the T-k board
+by construction (the latest rows stamped at or before post - k, `board.snapshot.history_checkpoint`)
+and its avail_utc carries the JRA-VAN lag, so its Win prices are read unmasked: a race without a
+T-k board labels its field and favourite `unknown`.
 """
 
 from __future__ import annotations
@@ -137,8 +140,10 @@ def _when(value: object) -> datetime | None:
 def _year_rows(frame: pd.DataFrame, k: int, blocks: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The labels of each race of one year's frame at post - k, through `segment_labels`."""
     known = mask_at(frame, decision_times(frame, k), blocks=blocks)
-    odds = known[_win_column(k)]
-    priced = known.loc[odds.notna().to_numpy(), ["race_id", "horse_no"]].assign(odds=odds)
+    # board_t<k> is the T-k board by construction (rows stamped at or before post - k), its
+    # avail_utc stamp + lag_s: read unmasked, as the history code reads it (money_flow)
+    column = _win_column(k)
+    priced = frame.loc[frame[column].notna(), ["race_id", "horse_no", column]]
     boards: dict[str, dict[int, float]] = {}
     for race_id, horse, price in priced.itertuples(index=False, name=None):
         boards.setdefault(str(race_id), {})[int(horse)] = float(price)

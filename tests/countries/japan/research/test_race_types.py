@@ -33,6 +33,7 @@ label below is worked out by hand from the ticket's bands.
 
 from __future__ import annotations
 
+import json
 import math
 import sys
 from collections.abc import Mapping
@@ -45,11 +46,19 @@ import pyarrow.parquet as pq
 import pytest
 
 from horsetrack.core import config, paths
-from horsetrack.countries.japan.board.snapshot import FINAL_TEXT, RaceBoard, board_at, final_board
+from horsetrack.countries.japan.board.snapshot import (
+    FINAL_TEXT,
+    BoardLag,
+    RaceBoard,
+    board_at,
+    final_board,
+)
 from horsetrack.countries.japan.frame import blocks as frame_blocks
 from horsetrack.countries.japan.frame import load as frame_load
 from horsetrack.countries.japan.frame.blocks.spine import BLOCKS as SPINE_BLOCKS
+from horsetrack.countries.japan.frame.checkpoints import checkpoint_rows
 from horsetrack.countries.japan.frame.spec import Block, Column, block_file
+from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "frame"))
 import load_synth  # noqa: E402  (the frame tests' synthetic helpers: poison_column, garble)
@@ -718,3 +727,216 @@ def test_history_and_live_labels_come_from_the_same_segment_labels(frame, monkey
     t11 = tuple((i + 1, o) for i, o in enumerate(FRAME_RACES["R1"][3]))
     t6 = tuple((i + 1, o) for i, o in enumerate(FRAME_RACES["R1"][4]) if o is not None)
     assert wins == sorted([t11, t6])
+
+
+# --------------------------------------------------------------------------- the lagged T-k board
+#
+# On the real frame, `board_t<k>` is the T-k board by construction (the latest rows stamped at or
+# before post - k min, `board.snapshot.history_checkpoint`) and its `board_t<k>_avail_utc` is that
+# stamp + the JRA-VAN lag_s, mostly after post - k. Its field and favourite are the race's T-k
+# labels all the same; the card and the going are still known only by post - k. The board values
+# below are built by the board block's own code (`frame.checkpoints.checkpoint_rows` and
+# `frame.blocks.board._runner_rows`) from synthetic JRA-VAN rows under a made-up lag (D21).
+
+BOARD_LAG_S = 150  # made up: a realistic few minutes
+BOARD_LAG = BoardLag(lag_s=BOARD_LAG_S, post_close_min=2)
+# a card or a going released this long after post - k: known at post - k + lag, not at post - k
+LATE = {
+    # R2's going after post - 11 min (known by post - 6): going unknown at T-11 only
+    ("R2", "card_going"): timedelta(minutes=-11, seconds=60),
+    # R5's card after post - 6 min: its card labels unknown at both checkpoints
+    ("R5", "card"): timedelta(minutes=-6, seconds=30),
+    # R6's card after post - 11 min (known by post - 6): its card labels unknown at T-11 only
+    ("R6", "card"): timedelta(minutes=-11, seconds=30),
+}
+# seconds from the T-k board's stamp to post - k: 40 s (stamp + lag after post - k) except where the
+# last capture before post - k is older than the lag (stamp + lag at or before post - k)
+STAMP_BEFORE_S = {name: 40 for name in FRAME_RACES} | {"R1": 240, "R5": 240}
+
+
+def _jravan_day(year: int, k: int) -> pd.DataFrame:
+    """The year's synthetic JRA-VAN WIN rows and WIN pool totals around post - k: the T-k prices
+    stamped STAMP_BEFORE_S before post - k, older prices 3 min earlier and newer ones 50 s after
+    post - k (never on the T-k board)."""
+    rows = []
+    for name, (rid, _card, _going, t11, t6) in FRAME_RACES.items():
+        prices = t11 if k == 11 else t6
+        if _day(rid).year != year or prices is None:
+            continue
+        post = _post(rid)
+        at = post - timedelta(minutes=k)
+        last = at - timedelta(seconds=STAMP_BEFORE_S[name])
+        for stamp, shift in (
+            (last - timedelta(seconds=180), 0.5),
+            (last, 0.0),
+            (at + timedelta(seconds=50), -0.9),
+        ):
+            for h, odds in enumerate(prices, start=1):
+                rows.append(
+                    {
+                        "race_id": rid,
+                        "pool": "WIN",
+                        "combination": str(h),
+                        "snapshot_utc": stamp,
+                        "post_utc": post,
+                        "odds": None if odds is None else odds + shift,
+                        "odds_hi": None,
+                        "investment": None,
+                        "status_raw": None,
+                    }
+                )
+            rows.append(
+                {
+                    "race_id": rid,
+                    "pool": "WIN",
+                    "combination": POOL_TOTAL,
+                    "snapshot_utc": stamp,
+                    "post_utc": post,
+                    "odds": None,
+                    "odds_hi": None,
+                    "investment": 1_000_000.0,
+                    "status_raw": None,
+                }
+            )
+    day = pd.DataFrame(rows)
+    return day.astype(
+        {
+            "snapshot_utc": "datetime64[us, UTC]",
+            "post_utc": "datetime64[us, UTC]",
+            "odds": "float64",
+            "odds_hi": "float64",
+            "investment": "float64",
+            "status_raw": "object",
+        }
+    )
+
+
+def _block_board(year: int, k: int) -> dict[tuple[str, int], tuple[float | None, datetime]]:
+    """(race_id, horse_no) -> (win_odds, avail_utc) of the board block's T-k rows of the year."""
+    from horsetrack.countries.japan.frame.blocks import board as board_block
+
+    day = _jravan_day(year, k)
+    if day.empty:
+        return {}
+    rows = checkpoint_rows(day, checkpoint=f"t{k}", lag=BOARD_LAG)
+    built = board_block._runner_rows(rows, BOARD_LAG)
+    out = {}
+    for rid, h, odds, avail in built[["race_id", "horse_no", "win_odds", "avail_utc"]].itertuples(
+        index=False, name=None
+    ):
+        out[(str(rid), int(h))] = (
+            None if pd.isna(odds) else float(odds),
+            pd.Timestamp(avail).to_pydatetime(),
+        )
+    return out
+
+
+def _lagged_rows(year: int) -> list[dict]:
+    """`_runner_rows(year)` with the board block's own T-11 and T-6 values (avail = stamp + lag)
+    and the LATE card and going releases."""
+    names = {rid: name for name, (rid, *_) in FRAME_RACES.items()}
+    boards = {k: _block_board(year, k) for k in (11, 6)}
+    out = []
+    for row in _runner_rows(year):
+        row = dict(row)
+        post, key = row["post_utc"], (row["race_id"], row["horse_no"])
+        for k in (11, 6):
+            cp = f"t{k}"
+            got = boards[k].get(key)
+            if got is None:
+                continue
+            odds, avail = got
+            row[f"board_{cp}_win_odds"] = odds
+            row[f"board_{cp}_avail_utc"] = avail
+            row[f"has_board_{cp}"] = 1
+        name = names[row["race_id"]]
+        if (name, "card") in LATE:
+            row["card_avail_utc"] = post + LATE[(name, "card")]
+        if (name, "card_going") in LATE:
+            row["card_going_avail_utc"] = post + LATE[(name, "card_going")]
+        out.append(row)
+    return out
+
+
+@pytest.fixture
+def lagged_frame(frame: Path, empty_data_dir: Path) -> Path:
+    """`frame` with its card, card_going, board_t11 and board_t6 files rewritten from
+    `_lagged_rows` (the same poisoned columns), and the lag file in the data directory."""
+    for year in YEARS:
+        rows = _lagged_rows(year)
+        for name in ("card", "card_going", "board_t11", "board_t6"):
+            path = frame / block_file(FRAME_BLOCKS[name], year)
+            _write(path, FRAME_BLOCKS[name], rows)
+            for column in POISONED.get(name, ()):
+                load_synth.poison_column(path, column)
+    reports = empty_data_dir / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "jravan-board-lag.json").write_text(
+        json.dumps({"lag_s": BOARD_LAG_S, "post_close_min": BOARD_LAG.post_close_min}),
+        encoding="utf-8",
+    )
+    return frame
+
+
+def lagged_expected_rows(checkpoints=(11, 6)) -> set[tuple]:
+    """expected_rows with the LATE releases by hand: a card released after post - k labels its
+    class_group, surface, distance_band, handicap and debut_maiden unknown, a going after post - k
+    its going; the T-k board's field and favourite are the hand labels whatever the lag."""
+    card_unknown = {("R5", 11), ("R5", 6), ("R6", 11)}
+    going_unknown = {("R2", 11)}
+    out = set()
+    for name, (rid, *_) in FRAME_RACES.items():
+        cg, surface, dist, going, venue, handicap, dm = CARD_LABELS[name]
+        for k in checkpoints:
+            c, s, d, hc, m = (cg, surface, dist, handicap, dm)
+            if (name, k) in card_unknown:
+                c = s = d = hc = m = UNKNOWN
+            g = UNKNOWN if (name, k) in going_unknown else going
+            fb, fav = BOARD_LABELS[(name, k)]
+            out.add((rid, _day(rid), k, c, s, d, fb, fav, g, venue, hc, m))
+    return out
+
+
+def test_the_block_board_matches_the_hand_boards_and_lands_after_post_minus_k():
+    """The fixture's premise: the board block's T-k rows are FRAME_RACES' T-k prices, available
+    at their stamp + lag: after post - k for every race but R1 and R5 (each year has both)."""
+    after = set()
+    for year in YEARS:
+        for k in (11, 6):
+            got = _block_board(year, k)
+            for name, (rid, _card, _going, t11, t6) in FRAME_RACES.items():
+                prices = t11 if k == 11 else t6
+                if _day(rid).year != year or prices is None:
+                    continue
+                at = _post(rid) - timedelta(minutes=k)
+                stamp = at - timedelta(seconds=STAMP_BEFORE_S[name])
+                for h, odds in enumerate(prices, start=1):
+                    win, avail = got[(rid, h)]
+                    assert win == odds, (rid, k, h)
+                    assert avail == stamp + timedelta(seconds=BOARD_LAG_S), (rid, k, h)
+                    if avail > at:
+                        after.add((name, k))
+    assert after == {(n, k) for n in ("R2", "R3", "R6") for k in (11, 6)} | {("R4", 11)}
+
+
+@pytest.mark.parametrize("checkpoints", [(11, 6), (11,), (6,)], ids=["both", "t11", "t6"])
+def test_history_labels_read_the_tk_board_whose_avail_carries_the_lag(lagged_frame, checkpoints):
+    """The T-k board labels field_band and fav_band although its avail_utc is post - k + lag,
+    while a card or a going released after post - k still labels unknown at T-k."""
+    got = plain_rows(race_types().history_labels(list(YEARS), checkpoints=checkpoints))
+    want = lagged_expected_rows(checkpoints)
+
+    assert len(got) == len(set(got)) == len(FRAME_RACES) * len(checkpoints)
+    # per race x checkpoint, the labels that differ (a readable diff)
+    by_key = {(r[0], r[2]): dict(zip(SEGMENTS, r[3:], strict=True)) for r in got}
+    wanted = {(r[0], r[2]): dict(zip(SEGMENTS, r[3:], strict=True)) for r in want}
+    wrong = {
+        key: {
+            c: (by_key.get(key, {}).get(c), v)
+            for c, v in labels_.items()
+            if by_key.get(key, {}).get(c) != v
+        }
+        for key, labels_ in wanted.items()
+    }
+    assert {key: diff for key, diff in wrong.items() if diff} == {}, "(got, want) per label"
+    assert set(got) == want
