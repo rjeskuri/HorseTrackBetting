@@ -43,6 +43,9 @@ Rules (docs/specs/board-feed.md, "The shadow feed"):
   `ensemble_p`) on `ensemble_inputs(race_id)` at the board's q over the runners on the board, and
   `ensemble`, {"fit", "provisional", "members", "status": None}; without inputs, a member's live
   fit or a member input it has `p_ensemble` None and a status text. Display only, like p_member.
+  A race whose latest card capture (the venue's card log, the `races` row's `surface`) is a jump
+  has `p_ensemble` None and the status "ensemble: flat only", its inputs never asked for (#1051);
+  a race with no card log is not held back by it.
 - `cache`: a mapping the caller keeps between builds. A race's values are recomputed only when its
   board (capture time and figures) or its bucket changed, its p_model only when its board did, its
   p_member when its board or its member inputs did;
@@ -111,6 +114,9 @@ NO_JRDB = "no JRDB data"
 MEMBER_FAILED = "member failed"
 NO_INPUTS = "no member inputs"  # the ensemble's statuses (#814); MissingInput's text otherwise
 ENSEMBLE_FAILED = "ensemble failed"
+FLAT_ONLY = "ensemble: flat only"  # a jump race has no p_ensemble (owner 2026-12-01, #1051)
+JUMP = "jump"  # `jra.official_card._surface`'s value for a jump race
+_CARD_SUFFIX = ".cards.jsonl.gz"
 T20_PREVIOUS = 30  # the board whose projection T-20 shows (#627)
 
 
@@ -506,17 +512,60 @@ def _member(
 # ---------------------------------------------------------------- the ensemble (#814)
 
 
+class _Surfaces:
+    """The surface on the latest `races` row of each race in a venue's card log (the card's own
+    capture time wins), read on with a `LogTail` so a rebuild parses only the members appended."""
+
+    def __init__(self, path: Path) -> None:
+        self.tail = odds_log.LogTail(path)
+        self.found: dict[str, tuple[str, Any]] = {}
+
+    def update(self) -> None:
+        for row in self.tail.poll():
+            race_id = row.get("race_id")
+            if row.get("table") != "races" or not isinstance(race_id, str):
+                continue
+            at = str(row.get("snapshot_utc") or "")
+            if race_id not in self.found or at >= self.found[race_id][0]:
+                self.found[race_id] = (at, row.get("surface"))
+
+    def of(self, race_id: str) -> str | None:
+        surface = self.found.get(race_id, ("", None))[1]
+        return None if surface is None else str(surface)
+
+
+def _surface(
+    race_date: date, venue: str, race_id: str, day_dir: Path | None, cache: MutableMapping | None
+) -> str | None:
+    """The race's card surface, None without a card log or a surface on it; a card log that
+    cannot be read leaves the surface as far as it was read (the rule holds back nothing else)."""
+    slot = ("surfaces", race_date, day_dir, venue)
+    surfaces = cache.get(slot) if cache is not None else None
+    if surfaces is None:
+        surfaces = _Surfaces(snapshot.jra_day_dir(race_date, day_dir) / f"{venue}{_CARD_SUFFIX}")
+        if cache is not None:
+            cache[slot] = surfaces
+    try:
+        surfaces.update()
+    except Exception:  # the card adds the rule only: go on without the new members
+        log.exception("%s: card log failed; surface unknown", race_id)
+    return surfaces.of(race_id)
+
+
 def _ensemble(
-    board: RaceBoard, entry: Any, inputs: pd.DataFrame | None
+    board: RaceBoard, entry: Any, inputs: pd.DataFrame | None, *, surface: str | None = None
 ) -> tuple[dict[str, float] | None, dict[str, Any]]:
     """(p_ensemble, ensemble) of one race (docs/specs/board-feed.md, "The ensemble"): the live
-    stack's P(win) at the board's q over the runners on the board, or a status and no figure."""
+    stack's P(win) at the board's q over the runners on the board, or a status and no figure; a
+    jump race (`surface`) has the status FLAT_ONLY, whatever its inputs would give."""
     head = {
         "fit": entry.fit.get("fit_id"),
         "provisional": bool(entry.provisional),
         "members": list(entry.members),
         "status": None,
     }
+    if surface == JUMP:
+        return None, {**head, "status": FLAT_ONLY}
     runners = sorted(board.win)
     if inputs is None or not runners:
         return None, {**head, "status": NO_INPUTS}
@@ -790,12 +839,15 @@ def build_shadow(
                     race["p_member"], race["member"] = _member(board, segment, entry, inputs, cache)
             if ensemble is not None:
                 frame = None
-                if ensemble_inputs is not None:
+                surface = _surface(race_date, venue, race_id, day_dir, cache)
+                if ensemble_inputs is not None and surface != JUMP:
                     try:
                         frame = ensemble_inputs(race_id)
                     except Exception:  # shown as no inputs; asked again on the next build
                         log.exception("%s: ensemble inputs failed", race_id)
-                race["p_ensemble"], race["ensemble"] = _ensemble(board, ensemble, frame)
+                race["p_ensemble"], race["ensemble"] = _ensemble(
+                    board, ensemble, frame, surface=surface
+                )
             races.append(race)
     return {
         "race_date": race_date.isoformat(),
