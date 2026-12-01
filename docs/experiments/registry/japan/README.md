@@ -19,6 +19,7 @@ per family, each holding that family's runs.
 - [japan-431-exacta-ceiling-plain-harville](japan-431-exacta-ceiling-plain-harville.md)
 - [japan-431-exacta-ceiling-plain-harville-v2](japan-431-exacta-ceiling-plain-harville-v2.md)
 - [japan-431-exacta-ceiling-v2](japan-431-exacta-ceiling-v2.md)
+- [japan-absorption-interactions-v1](japan-absorption-interactions-v1.md)
 - [japan-beta-clustered-final-win](japan-beta-clustered-final-win.md)
 - [japan-board-vs-final-e2-e45-v1](japan-board-vs-final-e2-e45-v1.md)
 - [japan-board-vs-final-e2-e45-v2](japan-board-vs-final-e2-e45-v2.md)
