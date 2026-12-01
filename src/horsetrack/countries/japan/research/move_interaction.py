@@ -1,6 +1,7 @@
 """Does the T-11 -> T-6 move confirm the stack's flag, or is it momentum? (#1068, Astra's test 1;
-epic #1022; the shared protocol of #1068-#1073.) The family `japan-move-interaction-v2` (v1,
-its first run, is on the record: its eligibility rule left no common race).
+epic #1022; the shared protocol of #1068-#1073.) The family `japan-move-interaction-v3` (v1,
+its first run, left no common race; v2 trained without the protocol's embargo; both stay on the
+record).
 
 #1045 found that the stack's T-11 flags confirmed by the T-6 move outscored the watch alone, and
 that the crowd's move alone (`crowd_move`) did not. The hypothesis: the move validates a
@@ -18,6 +19,10 @@ runner on both boards with r11, ln_q_proj6 and three moves, each its own column:
 - projected: ln_q_proj(T-6) - ln_q_proj(T-11), which includes the nowcast's own correction;
 - unexpected: observed less a forecast of it from the features (OLS with an intercept, a missing
   feature at its training mean), the forecast for a fold fitted on the earlier folds' rows only.
+
+Every fold's forecast and stage train on the earlier folds' rows whose race day is at least the
+protocol's embargo (`config/folds.yaml`, 7 days) before the fold's start (`_train_rows`), so a
+member's member_train_end is never past the stack fold's train_end.
 
 The designs (`DESIGNS`), each over the incumbent's watch (ratio_11 >= k_w, the T-11 walk-forward k
 of `watch_confirm.walk_forward_k`): (a) `fixed_gate`, the incumbent's gate move > c (c = 0.02) on
@@ -72,7 +77,7 @@ from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 
 COUNTRY = "japan"
 TICKET = 1068
-FAMILY = "japan-move-interaction-v2"  # v1 (on the record) left no common race: `_defines_common`
+FAMILY = "japan-move-interaction-v3"  # v1: no common race (`_defines_common`); v2: no embargo
 DESIGNS = ("fixed_gate", "additive", "interaction")
 TERMS = {"additive": ("r11", "move"), "interaction": ("r11", "move", "r11:move")}
 MOVES = ("observed", "projected", "unexpected")
@@ -85,6 +90,8 @@ MOVE_C = 0.02  # the incumbent's confirmation, m > 0.02 (#1045; chosen after rea
 STAGE_RIDGE = 1.0
 HALF_LIVES = (2.0, 4.0)  # seasons; the recency variant's half-life, picked walk-forward
 REFORM = date(2014, 6, 7)  # the takeout reform (D10): the era term's pre / post split
+REFORM_TERM = "ln_q_proj6:post_reform"
+REFORM_FOLLOW_UP = 1100  # the era and recency variants on a history spanning the reform
 INCUMBENT = "stack_c4_v2_flat_r100q0"  # #1045's flat grid member at ridge 100, no quadratic
 FEATURES = ("ln_q_proj", *mf.FEATURES)  # the forecast's: the T-11 price and the form features
 EXPLORED = 873 + 380  # the protocol: #1045's variants read before c = 0.02 was frozen
@@ -113,6 +120,13 @@ EVIDENCE_AGAINST = (
 FamilyNotFrozen = wc.FamilyNotFrozen
 
 
+def _embargo_days() -> int:
+    """The protocol's embargo: config/folds.yaml's embargo_days, the stack folds' own."""
+    from horsetrack.core.eval.folds import load_country_scheme
+
+    return int(load_country_scheme(COUNTRY).embargo_days)
+
+
 # --------------------------------------------------------------------------- the spec
 
 
@@ -131,6 +145,7 @@ class MoveSpec:
     move_c: float = MOVE_C
     ridge: float = STAGE_RIDGE
     half_lives: tuple[float, ...] = HALF_LIVES
+    embargo_days: int = field(default_factory=_embargo_days)
     incumbent: str = INCUMBENT
     sources: tuple[str, ...] = field(default=("jravan", "jrdb"))
 
@@ -154,6 +169,9 @@ class MoveSpec:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        embargo = self.embargo_days
+        if isinstance(embargo, bool) or not isinstance(embargo, int) or embargo < 0:
+            raise ValueError(f"embargo_days must be a non-negative integer, got {embargo!r}")
         for name in ("move_c", "ridge"):
             if not math.isfinite(float(getattr(self, name))) or float(getattr(self, name)) < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
@@ -214,13 +232,18 @@ def family_spec(spec: MoveSpec) -> dict:
             "projected": "ln_q_proj(T-6) - ln_q_proj(T-11)",
             "unexpected": "observed less its forecast: OLS with an intercept on the features (read "
             "on the T-11 row, a missing value at the training mean), fitted per stack fold on the "
-            "earlier folds' runners on both boards; none in the first fold",
+            "training window's runners on both boards; none in the first fold",
             "counted": list(COUNTED_MOVES),
             "primary": PRIMARY,
             "descriptive": "projected",
         },
         "features": list(spec.features),
         "r11": "ln(p11 / q_proj11): the incumbent's T-11 log ratio",
+        "embargo_days": spec.embargo_days,
+        "training_window": "every fold's forecast and stage train on the earlier folds' rows "
+        f"whose race day is at most the fold's start less {max(spec.embargo_days, 1)} days "
+        "(config/folds.yaml's embargo, as the stack folds' D9 rule: never past a stack fold's "
+        "train_end); member_train_end the last such race day",
         "designs": list(spec.designs),
         "design_rules": {
             "fixed_gate": f"Win at T-6 on the watched runners with the move > {spec.move_c:g}; on "
@@ -228,8 +251,8 @@ def family_spec(spec: MoveSpec) -> dict:
             "additive": "conditional logit, offset ln q_proj6 (coefficient 1) + b_r r11 + b_m move",
             "interaction": "additive + b_x r11 x move, both main effects kept",
             "stage": "models.meta.fit_meta, form offset, ridge "
-            f"{spec.ridge:g} on every term, per stack fold on the earlier folds' starters of the "
-            "races with a watched runner (every runner of those races, so p_stage is over the "
+            f"{spec.ridge:g} on every term, per stack fold on the training window's starters of "
+            "the races with a watched runner (every runner of those races, so p_stage is over the "
             "field); Win at T-6 on the watched runners at p_stage / q_proj6 >= k, k the stage's "
             "own walk-forward k (k_grid, n_min, mean) over its earlier folds' bets",
         },
@@ -247,7 +270,10 @@ def family_spec(spec: MoveSpec) -> dict:
             "era_term": "the base design + ln_q_proj6 x post_reform (race_date >= "
             f"{REFORM.isoformat()}) + ln_q_proj6 x year (seasons since the reform, continuous): "
             "a race-constant era term enters a conditional logit only through a runner term, the "
-            "price's (as mining's era_pre_reform x ln_q_final)",
+            "price's (as mining's era_pre_reform x ln_q_final); a fold whose training rows "
+            "all lie on one side of the reform drops the post_reform term (it would only free the "
+            "price's slope) and the record marks the reform contrast unmeasured "
+            f"(reform_contrast, #{REFORM_FOLLOW_UP})",
             "recency": "the base design with each training race weighted 0.5 ** (age / h), age in "
             "seasons from the race to the fold's start, h of half_lives picked per fold by the "
             "earlier folds' out-of-fold log-likelihood per race (none without an earlier fold)",
@@ -267,9 +293,11 @@ def family_spec(spec: MoveSpec) -> dict:
         "own walk-forward k or pick in a fold abstaining there (no bet); a descriptive or era "
         "variant is scored on the common races it is available on; availability and abstentions "
         "reported apart",
-        "supersedes": "japan-move-interaction-v1 (#1068's first run, kept on the record): its "
-        "rule also required the placebos' and the selector's own walk-forward picks, which left "
-        "no common race",
+        "supersedes": "japan-move-interaction-v2 (kept on the record): its forecast and stages "
+        "trained up to the day before the fold, without the embargo, so its members' "
+        "member_train_end passed the stack folds' train_end; and japan-move-interaction-v1 "
+        "(kept): its rule also required the placebos' and the selector's own walk-forward picks, "
+        "which left no common race",
         "bets": f"Win {int(STAKE)} yen per bet settled at win_dividend, a runner scratched after "
         "the decision refunded (mining.win_payout)",
         "day_cap": f"betting.day_cap.cap_bets at {day_cap.CAP_YEN} yen per race day before "
@@ -289,7 +317,7 @@ def family_spec(spec: MoveSpec) -> dict:
         "members": "each stage's out-of-fold p_stage (the design records of the stage designs "
         "and C4) at features/japan/members/move_<design>_<move>_v1-t6.parquet and "
         "move_c4_v1-t6.parquet, member_fold the stack fold, member_train_end the last training "
-        "race day",
+        "race day (inside the training window)",
         "report": "private, write_report: variants, availability and abstentions, pairings, the "
         "stages' coefficients, the picks, stability by year and fold, payout concentration (the "
         "top 5 payouts' share; without them a sensitivity only)",
@@ -348,15 +376,41 @@ def _ln_share(board: pd.DataFrame) -> np.ndarray:
         return np.where(ok, np.log(np.where(ok, inverse, 1.0) / total[race]), np.nan)
 
 
-def _forecast(table: pd.DataFrame, features: Sequence[str]) -> np.ndarray:
+def _race_days(table: pd.DataFrame) -> np.ndarray | None:
+    """Each row's race day as datetime64 (NaT where missing), or None without a race_date."""
+    if "race_date" not in table.columns:
+        return None
+    days = pd.to_datetime(pd.Series(table["race_date"].to_numpy()))
+    return days.dt.normalize().to_numpy(dtype="datetime64[ns]")
+
+
+def _train_rows(
+    folds: np.ndarray, days: np.ndarray | None, fold: str, embargo_days: int
+) -> np.ndarray:
+    """The rows fold `fold` (its start, ISO) trains on: the earlier folds' rows on race days at
+    most the fold's start less the embargo (at least a day, as core.eval.folds.walk_forward), so
+    never past the stack fold's train_end; without race days, the earlier folds' rows."""
+    train = folds < fold
+    if days is not None:
+        gap = pd.Timedelta(days=max(int(embargo_days), 1))
+        train &= days <= np.datetime64(pd.Timestamp(fold) - gap, "ns")
+    return train
+
+
+def _forecast(
+    table: pd.DataFrame, features: Sequence[str], embargo_days: int | None = None
+) -> np.ndarray:
     """Per fold (member_fold, ISO order) the OLS forecast of the observed move from `features`,
-    fitted on the earlier folds' runners with an observed move; NaN in the first fold."""
+    fitted on the training window's runners (`_train_rows`) with an observed move; NaN in the
+    first fold."""
+    embargo = _embargo_days() if embargo_days is None else embargo_days
     folds = table["member_fold"].astype(str).to_numpy(dtype=object)
+    days = _race_days(table)
     x = table[list(features)].to_numpy(dtype=float)
     y = table["observed"].to_numpy(dtype=float)
     out = np.full(len(table), np.nan)
     for fold in sorted(set(folds)):
-        train = (folds < fold) & np.isfinite(y)
+        train = _train_rows(folds, days, fold, embargo) & np.isfinite(y)
         test = folds == fold
         if not train.any():
             continue
@@ -374,10 +428,12 @@ def _forecast(table: pd.DataFrame, features: Sequence[str]) -> np.ndarray:
     return out
 
 
-def move_table(rows: pd.DataFrame, *, features: Sequence[str]) -> pd.DataFrame:
+def move_table(
+    rows: pd.DataFrame, *, features: Sequence[str], embargo_days: int | None = None
+) -> pd.DataFrame:
     """One row per runner on both boards (module docstring): watch_confirm._paired's keys,
     outcome columns and ratios, r11, ln_q_proj11, ln_q_proj6, the features (T-11) and the three
-    moves."""
+    moves; `embargo_days` the forecast's (None: config/folds.yaml's)."""
     features = list(features)
     missing = [c for c in ("win_odds", *features) if c not in rows.columns]
     if missing:
@@ -410,7 +466,8 @@ def move_table(rows: pd.DataFrame, *, features: Sequence[str]) -> pd.DataFrame:
     with np.errstate(divide="ignore", invalid="ignore"):
         out["r11"] = np.log(out["ratio_11"].to_numpy(dtype=float))
     out["observed"] = out["share6"].to_numpy(dtype=float) - out["share11"].to_numpy(dtype=float)
-    out["unexpected"] = out["observed"].to_numpy(dtype=float) - _forecast(out, features)
+    forecast = _forecast(out, features, embargo_days)
+    out["unexpected"] = out["observed"].to_numpy(dtype=float) - forecast
     return out.drop(columns=["share11", "share6"])
 
 
@@ -494,6 +551,7 @@ class _FoldFit:
     n_races: int
     train_end: str | None
     error: str = ""
+    dropped: tuple[str, ...] = ()  # terms constant over the training rows, left out of the fit
 
 
 def _complete_races(race: np.ndarray, ok: np.ndarray) -> np.ndarray:
@@ -517,23 +575,32 @@ def _oof(
     extra: Sequence[str] = (),
     ridge: float = STAGE_RIDGE,
     half_life: float | None = None,
+    embargo_days: int | None = None,
 ) -> tuple[np.ndarray, list[_FoldFit]]:
-    """`oof_stage`'s p and each fold's fit (or its error)."""
+    """`oof_stage`'s p and each fold's fit (or its error). A fold whose training rows all lie on
+    one side of the reform leaves the post_reform term out of its fit (`_FoldFit.dropped`)."""
     frame, terms = _design_frame(table, design, move, extra)
     values = frame[terms + [meta.Q]].to_numpy(dtype=float)
     complete = _complete_races(frame["race_id"].to_numpy(), np.isfinite(values).all(axis=1))
     starter = mining.starters(table)
     folds = table["member_fold"].astype(str).to_numpy(dtype=object)
-    days = table["race_date"] if "race_date" in table.columns else None
-    spec = _meta_spec(terms, ridge)
+    days = _race_days(table)
+    embargo = _embargo_days() if embargo_days is None else embargo_days
+    post = None if REFORM_TERM not in terms else _years(table) >= 0
     p = np.full(len(table), np.nan)
     fits: list[_FoldFit] = []
     for i, fold in enumerate(sorted(set(folds))):
         test = (folds == fold) & complete
         if i == 0 or not test.any():
             continue
-        train = (folds < fold) & complete & starter
-        end = None if days is None or not train.any() else str(mining._as_day(days[train].max()))
+        train = _train_rows(folds, days, fold, embargo) & complete & starter
+        end = (
+            None if days is None or not train.any() else str(pd.Timestamp(days[train].max()).date())
+        )
+        dropped = ()
+        if post is not None and train.any() and len(np.unique(post[train])) < 2:
+            dropped = (REFORM_TERM,)
+        spec = _meta_spec([t for t in terms if t not in dropped], ridge)
         try:
             if not train.any():
                 raise ValueError("no earlier race to fit on")
@@ -541,9 +608,11 @@ def _oof(
             fit = meta.fit_meta(frame.loc[train], spec, weights=weights)
             p[test] = fit.predict(frame.loc[test], np.exp(values[test, -1]))
         except (ValueError, RuntimeError) as exc:  # a fold the stage cannot fit has no p
-            fits.append(_FoldFit(fold, {}, {}, 0, end, f"{type(exc).__name__}: {exc}"))
+            error = f"{type(exc).__name__}: {exc}"
+            fits.append(_FoldFit(fold, {}, {}, 0, end, error, dropped))
             continue
-        fits.append(_FoldFit(fold, fit.coef.to_dict(), fit.se.to_dict(), fit.n_races, end))
+        coef, se = fit.coef.to_dict(), fit.se.to_dict()
+        fits.append(_FoldFit(fold, coef, se, fit.n_races, end, dropped=dropped))
     return p, fits
 
 
@@ -555,11 +624,21 @@ def oof_stage(
     extra: Sequence[str] = (),
     ridge: float = STAGE_RIDGE,
     half_life: float | None = None,
+    embargo_days: int | None = None,
 ) -> np.ndarray:
-    """Per member_fold the stage fitted on the earlier folds' rows predicting that fold's rows:
+    """Per member_fold the stage fitted on the earlier folds' rows (on race days at most the
+    fold's start less `embargo_days`, None config/folds.yaml's) predicting that fold's rows:
     p_stage per row (each race summing to 1), NaN in the first fold, in a race with a missing
     term and in a fold the stage cannot fit."""
-    return _oof(table, design, move, extra=extra, ridge=ridge, half_life=half_life)[0]
+    return _oof(
+        table,
+        design,
+        move,
+        extra=extra,
+        ridge=ridge,
+        half_life=half_life,
+        embargo_days=embargo_days,
+    )[0]
 
 
 def stage_bets(table: pd.DataFrame, *, k) -> pd.DataFrame:
@@ -685,7 +764,11 @@ def _stage(
         p, fits, hl_picks = _recency_p(sub, design, move, spec, extra)
         params = params | {"half_life_picks": hl_picks}
     else:
-        p, fits = _oof(sub, design, move, extra=extra, ridge=spec.ridge)
+        p, fits = _oof(
+            sub, design, move, extra=extra, ridge=spec.ridge, embargo_days=spec.embargo_days
+        )
+    if REFORM_TERM in extra:
+        params = params | _reform_params(fits)
     sub = sub.assign(p_stage=p)
     eligible = np.isfinite(p) & (np.ones(len(sub), bool) if every_race else world.watched[scope])
     elig = sub.loc[eligible]
@@ -716,11 +799,34 @@ def _stage(
     )
 
 
+def _reform_params(fits: list[_FoldFit]) -> dict:
+    """The era term's record params: the folds whose training rows all lay on one side of the
+    reform (the post_reform term left out) and whether any fold measured the reform contrast."""
+    dropped = sorted(f.fold for f in fits if REFORM_TERM in f.dropped)
+    measured = any(REFORM_TERM in f.coef for f in fits if not f.error)
+    note = (
+        "measured"
+        if measured
+        else "unmeasured: the post-reform dummy is constant over every fold's training rows, so "
+        "the term was left out and only ln q_proj6 x year was fitted; not a reform-era test "
+        f"(#{REFORM_FOLLOW_UP})"
+    )
+    return {"reform_term_dropped_folds": dropped, "reform_contrast": note}
+
+
 def _recency_p(sub, design, move, spec, extra) -> tuple[np.ndarray, list[_FoldFit], dict]:
     """The recency variant's p: per fold the half-life with the best out-of-fold log-likelihood
     per race over the earlier folds (none, so no p, without an earlier fold)."""
     runs = {
-        h: _oof(sub, design, move, extra=extra, ridge=spec.ridge, half_life=h)
+        h: _oof(
+            sub,
+            design,
+            move,
+            extra=extra,
+            ridge=spec.ridge,
+            half_life=h,
+            embargo_days=spec.embargo_days,
+        )
         for h in spec.half_lives
     }
     folds = sub["member_fold"].astype(str).to_numpy(dtype=object)
@@ -879,7 +985,7 @@ def _describe(design: str, move: str, spec: MoveSpec) -> str:
 
 def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races, pd.DataFrame]:
     """Every variant's policy, the complete races and the move table."""
-    full = move_table(rows, features=spec.features)
+    full = move_table(rows, features=spec.features, embargo_days=spec.embargo_days)
     need = ["r11", "ratio_6", "ln_q_proj6", *MOVES]
     ok = np.isfinite(full[need].to_numpy(dtype=float)).all(axis=1)
     complete = _complete_races(full["race_id"].astype(str).to_numpy(dtype=object), ok)
@@ -954,7 +1060,7 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
         )
     )
     fake_rows = wc.placebo_full(rows, seed=spec.seed)
-    fake = move_table(fake_rows, features=spec.features)
+    fake = move_table(fake_rows, features=spec.features, embargo_days=spec.embargo_days)
     fake = fake.loc[fake["race_id"].isin(races.ids)].reset_index(drop=True)
     placebo = _world(fake_rows, fake, races, spec)
     for design in spec.designs:
@@ -1345,7 +1451,12 @@ def _report(spec, spec_hash, scored, pairings, table, counts) -> str:
                 lines.append(f"- {variant} {f.fold}: {f.error}")
                 continue
             terms = ", ".join(f"{t} {_fmt(c)} (se {_fmt(f.se.get(t))})" for t, c in f.coef.items())
-            lines.append(f"- {variant} {f.fold} ({f.n_races} races): {terms}")
+            left_out = f"; left out (constant): {', '.join(f.dropped)}" if f.dropped else ""
+            lines.append(
+                f"- {variant} {f.fold} ({f.n_races} races, to {f.train_end}): {terms}{left_out}"
+            )
+        if "reform_contrast" in s.policy.params:
+            lines.append(f"- {variant} reform contrast: {s.policy.params['reform_contrast']}")
     lines += ["", "## Picks per fold (k_w, k, the selector's, the half-life)", ""]
     for variant, s in scored.items():
         for name in ("k_w_picks", "k_picks", "selector_picks", "half_life_picks"):
