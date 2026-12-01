@@ -65,6 +65,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
   row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
   shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
+- every #1069 absorption-interactions family ('japan-absorption-interactions-*', one run per
+  variant): read as a #1045 watch-list record, its pairing row '<family>/<variant>/vs-incumbent'.
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -694,6 +696,10 @@ _coplacer_refine_rows = partial(
 _WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
 _WATCH_CONFIRM_FOLD = "walk_forward"
 _WATCH_PAIRING_OPTION = "vs-watch-only"
+# #1069: research/absorption_interactions.py's families, in #1045's record format, each candidate
+# paired with the incumbent (#1045's frozen watch-confirm) rather than with watch-only.
+_ABSORPTION_INTERACTIONS_PREFIX = "japan-absorption-interactions-"
+_INCUMBENT_PAIRING_OPTION = "vs-incumbent"
 # #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
 # model's T-6 ratio. Their rows keep their figures and are relabelled at read time (the registry is
 # append-only); the m > c-only placebo rows read only the crowd's move at T-6 and stay nulls.
@@ -755,9 +761,11 @@ def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     pairing = params.get("pairing")
     if isinstance(pairing, Mapping) and _text(pairing.get("rule")):
         gain = found.get("gain_per_100")
+        incumbent = record.family_id.startswith(_ABSORPTION_INTERACTIONS_PREFIX)
+        suffix = _INCUMBENT_PAIRING_OPTION if incumbent else _WATCH_PAIRING_OPTION
         rows.append(
             LeaderboardRow(
-                option_id=f"{option}/{_WATCH_PAIRING_OPTION}",
+                option_id=f"{option}/{suffix}",
                 kind="other",
                 rule=_watch_relabel(record, pairing["rule"]),
                 descriptive=True,  # a difference of two returns, not a return: never ranked
@@ -894,8 +902,9 @@ class _Adapters(Mapping):
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
     gradient-boosting family, ``_plans_rows`` for every #816 plan family,
-    ``_watch_confirm_rows`` for every #1045 watch-list family and ``_coplacer_refine_rows`` for
-    every #1028 co-placer refinement family, each by its prefix."""
+    ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions family
+    and ``_coplacer_refine_rows`` for every #1028 co-placer refinement family, each by its
+    prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -912,7 +921,9 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
-        if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_WATCH_CONFIRM_PREFIX, _ABSORPTION_INTERACTIONS_PREFIX)
+        ):
             return _watch_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
