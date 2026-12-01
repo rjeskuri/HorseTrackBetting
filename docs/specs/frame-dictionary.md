@@ -1783,7 +1783,7 @@ Panel runners, rule avail, sources jma, first year 2003.
 - **b**: the stamp of the runner's WIN row on the board (its PLACE row's without one)
 - **c**: seconds from the stamp to the scheduled post
 - **d**: null where unpriced or scratched
-- **e**: true where the WIN or PLACE row used is 'SCR'
+- **e**: true where the WIN or PLACE row used is 'SCR' (ours) or JRA-VAN's '****' or '----'
 - **f**: the race's pool total on the board; null where it has none
 - **g**: the latest stamp + lag_s among the race's WIN, PLACE and pool-total rows used
 - **h**: 1 when the runner has a WIN or PLACE row on the board, else 0
