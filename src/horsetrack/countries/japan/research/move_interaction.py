@@ -1,5 +1,6 @@
 """Does the T-11 -> T-6 move confirm the stack's flag, or is it momentum? (#1068, Astra's test 1;
-epic #1022; the shared protocol of #1068-#1073.) The family `japan-move-interaction-v1`.
+epic #1022; the shared protocol of #1068-#1073.) The family `japan-move-interaction-v2` (v1,
+its first run, is on the record: its eligibility rule left no common race).
 
 #1045 found that the stack's T-11 flags confirmed by the T-6 move outscored the watch alone, and
 that the crowd's move alone (`crowd_move`) did not. The hypothesis: the move validates a
@@ -34,7 +35,9 @@ of every race, ungated by the watch) and the owner's era and recency variants (`
 `run` refuses (`FamilyNotFrozen`) before it reads the rows unless the family is frozen with
 exactly `family_spec(spec)`; drops every holdout day's rows (the holdout is never opened); keeps
 the races where every runner on both boards has every column (the complete races); scores every
-variant on the common eligible races (every counted variant available there), each capped at the
+variant on the common eligible races (every real policy available there; a placebo or the
+selector without its own walk-forward pick abstains; a descriptive or era variant on the common
+races it is available on), each capped at the
 ¥30,000 race day (`betting.day_cap`) before settlement at the final dividend; appends one
 licensed record per variant (role, design, move, era and base in its params, every pairing's gain
 as a metric), exports each stage's out-of-fold p as a member under `features/japan/members/` and
@@ -69,7 +72,7 @@ from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 
 COUNTRY = "japan"
 TICKET = 1068
-FAMILY = "japan-move-interaction-v1"
+FAMILY = "japan-move-interaction-v2"  # v1 (on the record) left no common race: `_defines_common`
 DESIGNS = ("fixed_gate", "additive", "interaction")
 TERMS = {"additive": ("r11", "move"), "interaction": ("r11", "move", "r11:move")}
 MOVES = ("observed", "projected", "unexpected")
@@ -257,11 +260,16 @@ def family_spec(spec: MoveSpec) -> dict:
         "move_c": spec.move_c,
         "half_lives": list(spec.half_lives),
         "eligibility": "the complete races (every runner on both boards with r11, the ratios, "
-        "ln_q_proj6 and the three moves); the common eligible races are those where every "
-        "counted variant (candidates, placebos, the incumbent and watch-only, the selector, C4 "
-        "and the unexpected-move design rows) is available (its fold's k_w, k, pick and p "
-        "defined); every counted variant is scored there, the others on the common races they "
-        "are available on; availability and abstentions reported apart",
+        "ln_q_proj6 and the three moves); the common eligible races are those where every real "
+        "policy is available (the design records on both counted moves, the incumbent and "
+        "watch-only, C4: its fold's k_w, its stage's k and p defined); those, the placebos and "
+        "the selector are scored on every common race, a placebo or the selector without its "
+        "own walk-forward k or pick in a fold abstaining there (no bet); a descriptive or era "
+        "variant is scored on the common races it is available on; availability and abstentions "
+        "reported apart",
+        "supersedes": "japan-move-interaction-v1 (#1068's first run, kept on the record): its "
+        "rule also required the placebos' and the selector's own walk-forward picks, which left "
+        "no common race",
         "bets": f"Win {int(STAKE)} yen per bet settled at win_dividend, a runner scratched after "
         "the decision refunded (mining.win_payout)",
         "day_cap": f"betting.day_cap.cap_bets at {day_cap.CAP_YEN} yen per race day before "
@@ -986,11 +994,19 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
     return out, races, table
 
 
+def _defines_common(policy: _Policy) -> bool:
+    """Whether the variant's availability defines the common eligible races: the real policies,
+    the design records on both counted moves, the incumbent and watch-only, C4. (v1 also counted
+    the placebos and the selector, whose own walk-forward picks can be undefined for want of
+    earlier bets; that left no common race.)"""
+    return policy.role in ("design", "incumbent", "c4")
+
+
 def _on_common(policy: _Policy) -> bool:
-    """Whether the variant defines the common eligible races (scored on all of them): the design
-    records on both counted moves, the placebos, the incumbent and watch-only, the selector, C4;
-    a descriptive or era variant is scored on the common races it is available on."""
-    return policy.role in ("design", "placebo", "incumbent", "selector", "c4")
+    """Whether the variant is scored on every common race: the defining ones, the placebos and
+    the selector (abstaining where their own pick is undefined); a descriptive or era variant is
+    scored on the common races it is available on."""
+    return _defines_common(policy) or policy.role in ("placebo", "selector")
 
 
 def run(rows, *, spec: MoveSpec, registry: Registry, out_dir: Path | str) -> MoveResult:
@@ -1011,7 +1027,7 @@ def _run(rows, spec, registry, out_dir, spec_hash) -> MoveResult:
     dev = dev.loc[np.isin(dev["checkpoint"].to_numpy(), CHECKPOINTS)].reset_index(drop=True)
     level = mining._ci_level()
     policies, races, table = _policies(dev, spec)
-    defining = [p.avail for p in policies if _on_common(p)]
+    defining = [p.avail for p in policies if _defines_common(p)]
     common = np.logical_and.reduce(defining) if defining else races.by_fold({})
     scored = {}
     for policy in policies:
