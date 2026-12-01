@@ -22,6 +22,11 @@ DerSimonian-Laird:
 C is evaluated as 2 sum_{i<j} w_i w_j / sum(w) and Q around the pool's most precise row: the same
 quantities, free of the cancellation that zeroes C as written when one se is far below the rest.
 
+When tau^2 is 0 (Q <= k - 1) every row of the pool shrinks to mu exactly, so the shrunk value
+cannot order them: ``rank`` breaks that tie by the one-sided lower bound, and both texts report
+each pool's k, Q and tau^2 on a line of their own (``pool_heterogeneity``), saying "complete
+pooling" where tau^2 is 0. The public line is computed from the public rows alone.
+
 A pool of one keeps its raw return. A row without a pool or a positive se gets no shrunk value
 and ranks on its raw return. A descriptive row gets no shrunk value and is left out of its pool.
 
@@ -279,10 +284,21 @@ class RankedRow:
     row: LeaderboardRow
 
 
-def _dersimonian_laird(xs: list[float], variances: list[float]) -> list[float]:
+@dataclass(frozen=True)
+class PoolFit:
+    """One pool's DerSimonian-Laird fit: its k rows, Cochran's Q, tau^2 and the pooled mean mu at
+    that tau^2. A pool of one has Q 0, tau^2 0 and mu its own return."""
+
+    k: int
+    q: float
+    tau2: float
+    mu: float
+
+
+def _dersimonian_laird(xs: list[float], variances: list[float]) -> tuple[PoolFit, list[float]]:
     k = len(xs)
     if k == 1:
-        return list(xs)
+        return PoolFit(1, 0.0, 0.0, xs[0]), list(xs)
     w = [1.0 / v for v in variances]
     sw = sum(w)
     # The Context's formulas, arranged so that a pool mixing a near-exact row with ordinary ones
@@ -306,14 +322,13 @@ def _dersimonian_laird(xs: list[float], variances: list[float]) -> list[float]:
     mu = sum(x / (v + tau2) for x, v in zip(xs, variances, strict=True)) / sum(
         1.0 / (v + tau2) for v in variances
     )
-    return [mu + tau2 / (tau2 + v) * (x - mu) for x, v in zip(xs, variances, strict=True)]
+    shrunk = [mu + tau2 / (tau2 + v) * (x - mu) for x, v in zip(xs, variances, strict=True)]
+    return PoolFit(k, q, tau2, mu), shrunk
 
 
-def shrink(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
-    """Copies of ``rows``, in order, with ``shrunk_per_100`` set per pool (any incoming value is
-    ignored); descriptive rows, and rows without a return, a pool or a positive se, get None and
-    are left out of their pool's estimate."""
-    rows = list(rows)
+def _pools(rows: list[LeaderboardRow]) -> tuple[dict[str, list[int]], dict[int, float]]:
+    """Each pool's member indices and each member's variance: the rows ``shrink`` fits (measured,
+    not descriptive, with a pool and a positive se)."""
     pools: dict[str, list[int]] = {}
     variances: dict[int, float] = {}
     for i, row in enumerate(rows):
@@ -322,9 +337,31 @@ def shrink(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
         if rankable and se is not None and se > 0:
             pools.setdefault(row.pool, []).append(i)
             variances[i] = se * se
+    return pools, variances
+
+
+def pool_heterogeneity(rows: Iterable[LeaderboardRow]) -> dict[str, PoolFit]:
+    """Each pool's DerSimonian-Laird fit (k, Q, tau^2, mu) over exactly the rows ``shrink`` uses.
+    tau^2 0 means complete pooling: every shrunk value in the pool is mu."""
+    rows = list(rows)
+    pools, variances = _pools(rows)
+    return {
+        pool: _dersimonian_laird(
+            [rows[i].return_per_100 for i in members], [variances[i] for i in members]
+        )[0]
+        for pool, members in pools.items()
+    }
+
+
+def shrink(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
+    """Copies of ``rows``, in order, with ``shrunk_per_100`` set per pool (any incoming value is
+    ignored); descriptive rows, and rows without a return, a pool or a positive se, get None and
+    are left out of their pool's estimate."""
+    rows = list(rows)
+    pools, variances = _pools(rows)
     shrunk: list[float | None] = [None] * len(rows)
     for members in pools.values():
-        values = _dersimonian_laird(
+        _, values = _dersimonian_laird(
             [rows[i].return_per_100 for i in members], [variances[i] for i in members]
         )
         for i, value in zip(members, values, strict=True):
@@ -343,17 +380,38 @@ def _refuse_duplicates(rows: list[LeaderboardRow]) -> None:
         seen.add(row.option_id)
 
 
+def _lower_bound(row: LeaderboardRow) -> float | None:
+    """The row's one-sided lower bound: ``ci_lo``, else return - z * se at its ``ci_level``; None
+    when it has neither (an se without a level gives no bound: no default z is invented)."""
+    if row.ci_lo is not None:
+        return row.ci_lo
+    se = row.se()
+    if row.return_per_100 is None or row.ci_level is None or se is None:
+        return None
+    return row.return_per_100 - float(norm.ppf(row.ci_level)) * se
+
+
 def rank(rows: Iterable[LeaderboardRow]) -> list[RankedRow]:
-    """Measured rows by their shrunk value (else raw) descending, ties by raw return descending
-    then option id, ranked 1..k; then measured descriptive rows, unranked, by family id then
-    option id; then unmeasured rows (descriptive or not), unranked, by family id then option id.
-    The shrunk value on each row is used as it is: ``rank`` does not shrink."""
+    """Measured rows by their shrunk value (else raw) descending; rows with an equal value (exact
+    float equality: under complete pooling every shrunk value is the same mu) by their one-sided
+    lower bound descending (``ci_lo``, else return - z * se at the row's own ``ci_level``, z =
+    norm.ppf(ci_level); a row with no bound after one that has it), then by raw return
+    descending then option id, ranked 1..k; then measured descriptive rows, unranked, by family
+    id then option id; then unmeasured rows (descriptive or not), unranked, by family id then
+    option id. The shrunk value on each row is used as it is: ``rank`` does not shrink."""
     rows = list(rows)
     _refuse_duplicates(rows)
 
-    def key(row: LeaderboardRow) -> tuple[float, float, str]:
+    def key(row: LeaderboardRow) -> tuple[float, int, float, float, str]:
         value = row.shrunk_per_100 if row.shrunk_per_100 is not None else row.return_per_100
-        return (-value, -row.return_per_100, row.option_id)
+        bound = _lower_bound(row)
+        return (
+            -value,
+            0 if bound is not None else 1,
+            0.0 if bound is None else -bound,
+            -row.return_per_100,
+            row.option_id,
+        )
 
     def by_family(row: LeaderboardRow) -> tuple[str, str]:
         return (row.family_id, row.option_id)
@@ -472,6 +530,31 @@ def _table_line(cells: Iterable[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+_COMPLETE_POOLING = "complete pooling: every shrunk value is the pool mean"
+
+
+def _number(value: float) -> str:
+    """Q and tau^2 for the pooling line: 0 only when exactly 0, so a tiny tau^2 never reads as
+    complete pooling."""
+    if value == 0:
+        return "0"
+    return f"{value:.2f}" if value >= 0.01 else f"{value:.2e}"
+
+
+def _pool_lines(shown: list[LeaderboardRow]) -> list[str]:
+    """One line per pool of ``shown`` (k, Q, tau^2), outside the table, with the complete-pooling
+    sentence where tau^2 is 0 and the pool has more than one row."""
+    lines = []
+    for pool, fit in sorted(pool_heterogeneity(shown).items()):
+        line = f"- {pool}: k {fit.k}, Q {_number(fit.q)}, tau² {_number(fit.tau2)}"
+        if fit.k == 1:
+            line += "; one row, kept at its raw return"
+        elif fit.tau2 == 0:
+            line += f"; {_COMPLETE_POOLING}"
+        lines.append(line)
+    return lines
+
+
 def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool) -> str:
     """The leaderboard as Markdown: shrunk and ranked over every row, or, when ``public``, over
     the public view alone, with the withheld rows listed by option id and family only; the
@@ -514,6 +597,15 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
             "Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld "
             "(D21) and listed by option id below; every shrunk value and rank here is computed "
             "over the public rows alone.",
+            "",
+        ]
+    pool_lines = _pool_lines(shown)
+    if pool_lines:
+        lines += [
+            "Pooling per pool, over the rows shrunk here (k rows, Cochran's Q, DerSimonian-Laird "
+            "tau²):",
+            "",
+            *pool_lines,
             "",
         ]
     ordered = rank(shown)
