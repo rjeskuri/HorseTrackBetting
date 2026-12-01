@@ -68,11 +68,15 @@ from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
+from horsetrack.countries.japan.research.absorption_interactions import (
+    absorption_interactions_app,
+)
 from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
 from horsetrack.countries.japan.research.board_shape import board_shape_app
 from horsetrack.countries.japan.research.coplacer_refine import coplacer_refine_app
 from horsetrack.countries.japan.research.coverage import coverage_command
+from horsetrack.countries.japan.research.cross_pool_lead import cross_pool_lead_app
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
 from horsetrack.countries.japan.research.debut_mining import debut_app
 from horsetrack.countries.japan.research.draw_mining import draw_app
@@ -90,6 +94,7 @@ from horsetrack.countries.japan.research.leaderboard_build import leaderboard_co
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
 from horsetrack.countries.japan.research.money_flow import money_flow_app
+from horsetrack.countries.japan.research.move_interaction import move_interaction_app
 from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
@@ -156,8 +161,11 @@ japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
+japan.add_typer(move_interaction_app, name="move-interaction")
+japan.add_typer(absorption_interactions_app, name="absorption-interactions")
 japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
+japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
 japan.add_typer(board_lag_app, name="board-lag")

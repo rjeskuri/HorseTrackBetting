@@ -20,6 +20,11 @@ is the cluster sandwich sqrt(diag(H^-1 B H^-1)): H = I + diag(ridge), the bread 
 B = sum over clusters of g_c g_c^T, g_c the sum over the cluster's races of the unpenalised race
 score sum_i (w_i - p_i) x_i. A race with no winner adds nothing; there is no small-sample factor.
 
+`weights` (#1068; None, or one positive value per row, constant within a race) multiplies each
+race's term of the log-likelihood, its score and its information (recency-weighted training
+races); `loglik` is then the weighted log-likelihood and `se` from the weighted information. None
+is the unweighted fit above, unchanged.
+
 Memory: flat arrays sorted by race (np.add.reduceat over race segments); nothing is quadratic in
 the rows.
 """
@@ -58,6 +63,7 @@ class _Races:
     starts: np.ndarray
     sizes: np.ndarray
     cluster: np.ndarray | None  # each race's cluster code, in race order; None without `cluster`
+    weight: np.ndarray | None = None  # each race's weight, in race order; None unweighted (#1068)
 
 
 def _as_float(values, name: str, n: int) -> np.ndarray:
@@ -85,7 +91,19 @@ def _cluster_codes(cluster, codes: np.ndarray) -> np.ndarray:
     return low
 
 
-def _races(X, race_id, won, offset, cluster=None) -> _Races:
+def _race_weights(weights, codes: np.ndarray) -> np.ndarray:
+    """One weight per race code from one positive finite value per row, constant within a race."""
+    weights = _as_float(weights, "weights", len(codes))
+    if weights.ndim != 1 or not np.all(weights > 0):
+        raise ValueError("weights must be one positive finite value per row")
+    by_race = pd.Series(weights).groupby(codes)
+    low, high = by_race.min().to_numpy(), by_race.max().to_numpy()
+    if (low != high).any():
+        raise ValueError("a race's rows carry more than one weight")
+    return low
+
+
+def _races(X, race_id, won, offset, cluster=None, weights=None) -> _Races:
     race_id = np.asarray(race_id, dtype=object)
     n = len(race_id)
     if pd.isna(race_id).any():
@@ -106,6 +124,7 @@ def _races(X, race_id, won, offset, cluster=None) -> _Races:
 
     codes = pd.factorize(race_id)[0]
     race_cluster = None if cluster is None else _cluster_codes(cluster, codes)
+    race_weight = None if weights is None else _race_weights(weights, codes)
     winners = np.bincount(codes, weights=won)
     rows = np.flatnonzero(winners[codes] > 0)
     rows = rows[np.argsort(codes[rows], kind="stable")]
@@ -120,6 +139,7 @@ def _races(X, race_id, won, offset, cluster=None) -> _Races:
         starts=starts,
         sizes=np.diff(np.r_[starts, len(rows)]),
         cluster=None if race_cluster is None else race_cluster[race[starts]],
+        weight=None if race_weight is None else race_weight[race[starts]],
     )
 
 
@@ -129,10 +149,17 @@ def _evaluate(coef: np.ndarray, races: _Races) -> tuple[float, np.ndarray, np.nd
     top = np.maximum.reduceat(u, races.starts)
     e = np.exp(u - np.repeat(top, races.sizes))
     total = np.add.reduceat(e, races.starts)
-    loglik = float(races.w @ u - (np.log(total) + top).sum())
     p = e / np.repeat(total, races.sizes)
     xp = races.X * p[:, None]
     xbar = np.add.reduceat(xp, races.starts, axis=0)
+    if races.weight is not None:  # #1068: each race's terms times its weight
+        a, rows = races.weight, np.repeat(races.weight, races.sizes)
+        w = races.w * rows
+        loglik = float(w @ u - (a * (np.log(total) + top)).sum())
+        score = races.X.T @ w - (xbar * a[:, None]).sum(axis=0)
+        info = (xp * rows[:, None]).T @ races.X - (xbar * a[:, None]).T @ xbar
+        return loglik, score, info
+    loglik = float(races.w @ u - (np.log(total) + top).sum())
     score = races.X.T @ races.w - xbar.sum(axis=0)
     info = xp.T @ races.X - xbar.T @ xbar
     return loglik, score, info
@@ -166,18 +193,21 @@ def fit_conditional_logit(
     offset: np.ndarray | None = None,
     ridge: float | np.ndarray = 0.0,
     cluster: np.ndarray | None = None,
+    weights: np.ndarray | None = None,
 ) -> CLFit:
     """The (ridge-penalised) conditional-logit maximum likelihood of u = offset + X @ coef.
 
     `X` is (rows, k), `race_id` one label per row (rows need not be grouped by race), `won` a bool
     per row, `offset` None or one float per row and `cluster` None or one label per row, constant
-    within a race (it fills `se_cluster` and changes nothing else). Raises ValueError on missing
-    or non-finite X or offset, inputs of different lengths, a negative ridge, a missing cluster
-    label or a race with two, no race with a winner, or a design
-    the races cannot identify (singular information at ridge 0); RuntimeError when Newton does not
-    converge (no finite maximum, as when a column separates the winners perfectly).
+    within a race (it fills `se_cluster` and changes nothing else) and `weights` None or one
+    positive value per row, constant within a race (each race's weight, module docstring). Raises
+    ValueError on missing or non-finite X or offset, inputs of different lengths, a negative
+    ridge, a missing cluster label or a race with two, a weight that is not positive or differs
+    within a race, no race with a winner, or a design the races cannot identify (singular
+    information at ridge 0); RuntimeError when Newton does not converge (no finite maximum, as
+    when a column separates the winners perfectly).
     """
-    races = _races(X, race_id, won, offset, cluster)
+    races = _races(X, race_id, won, offset, cluster, weights)
     k = races.X.shape[1]
     penalty = _penalty(ridge, k)
 
