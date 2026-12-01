@@ -460,7 +460,7 @@ def _failed(registry: Registry, stage: str, error: str) -> None:
             variant=f"run:{stage}",
             ticket=TICKET,
             git_sha=mining._commit(),
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=mining.SOURCES,
             fold_scheme="none",
             components={"harness": "research/absorption_mining.py"},

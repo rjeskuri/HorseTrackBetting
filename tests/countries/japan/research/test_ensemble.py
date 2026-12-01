@@ -962,6 +962,206 @@ def test_flat_only_drops_jump_races_and_enters_the_spec_only_when_true(
             assert got["coef"][name] == pytest.approx(value, rel=1e-6, abs=1e-9), (cp, name)
 
 
+# --------------------------------------------------------------------------- #1067: late scratches
+#
+# The frame carries ``starter`` (bool, one of ``REQUIRED``): False for a runner on the T-k field
+# (priced on the T-k board) that was scratched after T-k, with won False and ln_q_final and
+# win_dividend NaN; the members predict it as one of the race's runners. The stack fits on the
+# starters (won, ln_q_final), a race with a late scratch staying in the fit, and predicts over the
+# decision rows at ln_q_proj; a bet on a late scratch is a refund (``mining.win_bets``), counted in
+# ``StackResult.table``'s ``n_refunds`` and the records' metric ``n_refunds``.
+
+Q_LATE = 0.08  # the late scratch's share of its race's projected board at T-k
+P_LATE = {S.BOARD: 0.30, S.FORM: 0.10}  # each member's chance for it: the board member likes it
+
+
+def late_world(world: S.World, every: int = 5) -> S.World:
+    """The world with one runner ``<race>-HX`` added to every `every`-th race at each checkpoint,
+    on the T-k field and scratched after it: starter False, won False, ln_q_final and
+    win_dividend NaN, ln_q_proj ln 0.08 with the race's other rows scaled by 0.92; each member's p
+    for it P_LATE, its other runners' p scaled to fill the rest."""
+    frame, members = world.frame, world.members
+    races = list(dict.fromkeys(frame["race_id"]))[::every]
+    hit = frame["race_id"].isin(races).to_numpy()
+    proj = frame["ln_q_proj"].to_numpy(dtype=float).copy()
+    proj[hit] = proj[hit] + math.log1p(-Q_LATE)
+    first = frame.loc[hit].drop_duplicates(["race_id", "checkpoint"])
+    n = len(first)
+    extra = first.assign(
+        horse_id=(first["race_id"].astype(str) + "-HX").to_numpy(),
+        won=np.zeros(n, dtype=bool),
+        ln_q_final=np.full(n, np.nan),
+        ln_q_proj=np.full(n, math.log(Q_LATE)),
+        win_dividend=np.full(n, np.nan),
+        starter=np.zeros(n, dtype=bool),
+    )
+    new_frame = pd.concat([frame.assign(ln_q_proj=proj), extra], ignore_index=True)
+
+    m_hit = members["race_id"].isin(races).to_numpy()
+    names = members["member"].astype(str)
+    logp = members["logp"].to_numpy(dtype=float).copy()
+    share = np.zeros(len(members))
+    for stem, p in P_LATE.items():
+        share[names.str.startswith(f"{stem}-t").to_numpy()] = p
+    logp[m_hit] = logp[m_hit] + np.log1p(-share[m_hit])
+    scaled = members.assign(logp=logp, p=np.exp(logp))
+    first_m = members.loc[m_hit].drop_duplicates(["race_id", "member"])
+    p_x = np.where(first_m["member"].astype(str).str.startswith(f"{S.BOARD}-t"), *P_LATE.values())
+    extra_m = first_m.assign(
+        horse_id=(first_m["race_id"].astype(str) + "-HX").to_numpy(), logp=np.log(p_x), p=p_x
+    )
+    return S.World(
+        frame=new_frame.sort_values(
+            ["race_id", "checkpoint", "horse_id"], kind="stable"
+        ).reset_index(drop=True),
+        members=pd.concat([scaled, extra_m], ignore_index=True),
+    )
+
+
+def late_race_ids(world: S.World) -> set[str]:
+    return set(world.frame.loc[~world.frame["starter"].to_numpy(dtype=bool), "race_id"])
+
+
+@pytest.fixture(scope="module")
+def world_late(world_board) -> S.World:
+    return late_world(world_board)
+
+
+@pytest.fixture(scope="module")
+def run_late(tmp_path_factory, world_late) -> Run:
+    return run_stack(tmp_path_factory.mktemp("t1067-late"), world_late)
+
+
+def _within_race(log_p: np.ndarray, race: pd.Series) -> np.ndarray:
+    """ln p less its race's mean: the p ratios within each race."""
+    return log_p - pd.Series(log_p).groupby(race.to_numpy()).transform("mean").to_numpy()
+
+
+def test_predictions_are_normalised_over_the_decision_time_field(run_board, run_late, world_late):
+    """A fifth of the races gain a runner scratched after T-k, in the training and the scored
+    quarters. The stack's fit reads the starters, so it is the base world's fit: p is unchanged
+    on every race without a late scratch. A scored race with one keeps it among its decision
+    rows: it has a p, the race's p sums to 1 over them, and its starters' p ratios are the base
+    world's."""
+    touched = late_race_ids(world_late)
+    days = world_late.frame.drop_duplicates("race_id").set_index("race_id")["race_date"]
+    assert {r for r in touched if days[r] < S.SCORED_FROM}, "premise: late scratches train"
+    scored_touched = {r for r in touched if days[r] >= S.SCORED_FROM}
+    assert scored_touched, "premise: late scratches are scored"
+
+    for cp in S.CHECKPOINTS:
+        base, late = exported(run_board, cp), exported(run_late, cp)
+        base = base.astype({"race_id": str, "horse_id": str})
+        late = late.astype({"race_id": str, "horse_id": str})
+
+        late_rows = late.loc[late["horse_id"].str.endswith("-HX")]
+        assert set(late_rows["race_id"]) == scored_touched, f"T-{cp}: the late scratches' p"
+        sums = late.groupby("race_id")["p"].sum().to_numpy(dtype=float)
+        np.testing.assert_allclose(sums, 1.0, atol=1e-9, err_msg=f"T-{cp}")
+
+        plain = base.loc[~base["race_id"].isin(touched)].merge(
+            late.loc[~late["race_id"].isin(touched)],
+            on=["race_id", "horse_id"],
+            suffixes=("_base", "_late"),
+            validate="1:1",
+        )
+        assert len(plain) == int((~base["race_id"].isin(touched)).sum()) > 0, cp
+        np.testing.assert_allclose(
+            plain["p_late"].to_numpy(float),
+            plain["p_base"].to_numpy(float),
+            rtol=1e-6,
+            atol=1e-9,
+            err_msg=f"T-{cp}: a late scratch elsewhere moved the fit",
+        )
+
+        starters = late.loc[late["race_id"].isin(touched) & ~late["horse_id"].str.endswith("-HX")]
+        pair = starters.merge(
+            base.loc[base["race_id"].isin(touched)],
+            on=["race_id", "horse_id"],
+            suffixes=("_late", "_base"),
+            validate="1:1",
+        )
+        assert len(pair) == int(base["race_id"].isin(touched).sum()) > 0, cp
+        np.testing.assert_allclose(
+            _within_race(np.log(pair["p_late"].to_numpy(float)), pair["race_id"]),
+            _within_race(np.log(pair["p_base"].to_numpy(float)), pair["race_id"]),
+            rtol=0,
+            atol=1e-6,
+            err_msg=f"T-{cp}: the starters' p ratios",
+        )
+
+
+def own_settle(rows: pd.DataFrame, k: float) -> tuple[int, int, float]:
+    """(bets, refunds, return per 100 yen) of Win 100 yen at p / exp(ln_q_proj) >= k: a winner
+    pays win_dividend, a late scratch (starter False) its stake back, any other runner 0."""
+    ratio = rows["p"].to_numpy(dtype=float) / np.exp(rows["ln_q_proj"].to_numpy(dtype=float))
+    bet = ratio >= k
+    n = int(bet.sum())
+    if n == 0:
+        return 0, 0, math.nan
+    refund = bet & ~rows["starter"].to_numpy(dtype=bool)
+    won = bet & rows["won"].to_numpy(dtype=bool)
+    paid = float(np.nansum(rows["win_dividend"].to_numpy(dtype=float)[won]))
+    return n, int(refund.sum()), 100.0 * (paid + 100.0 * int(refund.sum())) / (100.0 * n)
+
+
+def test_a_stack_bet_on_a_late_scratch_is_a_refund(run_late, world_late):
+    """Every (checkpoint, k) row of the stack settles its bets with a late scratch's stake
+    returned: n_bets, n_refunds and the return per 100 yen are the test's own settlement of the
+    export, in the table and in the records."""
+    table = run_late.result.table
+    assert "n_refunds" in table.columns, "the stack's table counts the refunds"
+    refunds = dict.fromkeys(S.CHECKPOINTS, 0)
+    for row in table.itertuples(index=False):
+        cp, k = int(row.checkpoint), float(row.k)
+        rows = S.at_checkpoint(world_late.frame, cp, exported(run_late, cp))
+        assert S.closest_ratio_gap(rows, k) > 1e-7, "no horse sits on the threshold"
+        n, refunded, per_100 = own_settle(rows, k)
+        assert row.status == "scored", (cp, k, row.error)
+        assert int(row.n_bets) == n and int(row.n_refunds) == refunded, (cp, k)
+        if n:
+            assert float(row.return_per_100) == pytest.approx(per_100, rel=1e-9), (cp, k)
+        refunds[cp] += refunded
+    assert all(v > 0 for v in refunds.values()), f"premise: late scratches are bet {refunds}"
+
+    by_key = {(int(r.checkpoint), float(r.k)): r for r in table.itertuples(index=False)}
+    for record in row_records(run_late.registry):
+        row = by_key[(int(record.params["checkpoint"]), float(record.params["k"]))]
+        if int(row.n_bets):
+            assert metric(record, "n_refunds") == float(row.n_refunds), record.variant
+
+
+def test_the_live_fit_keeps_the_races_of_late_scratches(tmp_path, world_board, world_late):
+    """The live fit reads the starters too: with late scratches added it fits the same races and
+    the same coefficients as the base world's."""
+
+    def live(root: Path, world: S.World) -> dict:
+        files = S.write_members(world.members, root / "inputs")
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv(paths.DATA_DIR_VAR, str(root / "data"))
+            _forbid_holdout(mp)
+            path = ensemble().fit_live(
+                files, frame=world.frame, spec=spec(), registry=new_registry(root)
+            )
+        return json.loads(Path(path).read_text(encoding="utf-8"))["checkpoints"]
+
+    base, late = live(tmp_path / "base", world_board), live(tmp_path / "late", world_late)
+    for cp in map(str, S.CHECKPOINTS):
+        assert late[cp]["n_races"] == base[cp]["n_races"], cp
+        assert set(late[cp]["coef"]) == set(base[cp]["coef"])
+        for name, value in base[cp]["coef"].items():
+            assert late[cp]["coef"][name] == pytest.approx(value, rel=1e-6, abs=1e-9), (cp, name)
+
+
+def test_the_stack_refuses_a_frame_without_the_starter_column(tmp_path, world_board):
+    """Without starter a frame cannot tell a late scratch from a loser: refused before any
+    record, member file or fit."""
+    frame = world_board.frame.drop(columns=["starter"])
+    with pytest.raises(ValueError, match="starter"):
+        run_with_frame(tmp_path, world_board, frame)
+    assert_refused(tmp_path, new_registry(tmp_path))
+
+
 # ======================================================================= #1065: the entry points
 #
 # Contract pinned below (ticket #1065; owner 2026-12-01, "get jumps out of the ensemble"):

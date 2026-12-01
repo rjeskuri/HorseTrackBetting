@@ -18,6 +18,19 @@ projected to the final by its own fold's nowcast (`nowcast_folds.load_folds("ful
 where a starter has no projected price (no board at T-k, no fold fit, a starter off the board) or
 whose winner has no WIN dividend keeps a null ln_q_proj and is never predicted.
 
+#1067 (decision-time rows; the frozen `frame_spec` text predates it and is not re-frozen): a row at
+T-k is a decision row, a runner of the race's field as known at T-k, i.e. a starter or a runner
+priced on the T-k board. A runner on the board that did not start (scratched after T-k, its card
+row from `mf.load_entries`, the jravan runners with no final odds, in a race with a run: a race
+with no result in the store yet has no outcome and no row) is a row with `starter` False,
+won 0, ln_q_final and win_dividend NaN; it is on its race day's card (so `weight_vs_standard_kg`'s
+standard is the morning card's) but never a run of anyone's form. ln_q_proj is normalised over
+the T-k decision rows, ln_q_final over the starters; a race whose T-k board prices a runner with
+no card row keeps a null ln_q_proj (`board_runners_without_card_t<k>`). Before PROJ_START there is
+no board and the rows are the starters. The counts, written beside the cached frame and in the
+frame report (both private), carry the incidence `late_scratch_races_t<k>_<year>` and
+`late_scratch_runners_t<k>_<year>`.
+
 `run` freezes the frame spec, builds the frame (cached under `features/japan/market_form/`, keyed
 by the spec and the inputs' stamps), discovers on the rows to 2019-12-31, freezes
 `confirmation_spec` on `<family>-confirmation`, confirms, and writes the member `form_ae_v1`
@@ -67,6 +80,7 @@ RUNS_START = date(1986, 1, 1)  # the jravan runners' first full year
 FRAME_START = date(1987, 1, 1)  # a full 365-day window of runs behind every row
 PROJ_START = date(2020, 1, 1)
 KEY = ["race_id", "horse_no"]
+FRAME_BUILD = "1067-decision-rows-run-races"  # in the cache key: an older cached frame is rebuilt
 BASE = ["race_id", "horse_id", "race_date", "meeting_id", "won", "era_pre_reform"]
 
 
@@ -108,11 +122,22 @@ def frame_spec() -> dict:
 # --------------------------------------------------------------------------- the frame
 
 
-def feature_rows(runs: pd.DataFrame, *, start: date, prior: float) -> pd.DataFrame:
-    """The runs on or after `start`, each race day's starters its card, with `FEATURES` (float32)
-    as of that day over every run in `runs`."""
+def feature_rows(
+    runs: pd.DataFrame, *, start: date, prior: float, entries: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """The runs on or after `start` and `entries` (`mf.load_entries` rows: card rows that are no
+    run, the runners scratched after a decision time, #1067), each race day's card those rows,
+    with `FEATURES` (float32) as of that day over every run in `runs` (an entry is no run) and
+    `starter` (True on a run)."""
     hist = mf.history(runs)
-    rows = runs.loc[runs["race_date"] >= pd.Timestamp(start)]
+    rows = runs.loc[runs["race_date"] >= pd.Timestamp(start)].assign(**{mining.STARTER: True})
+    if entries is not None and len(entries):
+        extra = entries.loc[entries["race_date"] >= pd.Timestamp(start)]
+        # an entry of a race with no run (no result in the store yet) has no outcome: no row
+        extra = extra.loc[extra["race_id"].isin(rows["race_id"].unique())]
+        extra = extra.assign(**{mining.STARTER: False})
+        shared = [c for c in rows.columns if c in extra.columns]
+        rows = pd.concat([rows[shared], extra[shared]], ignore_index=True)
     rows = rows.sort_values(["race_date", "race_id", "horse_no"], kind="stable")
     rows = rows.reset_index(drop=True)
     number = pd.to_numeric(rows["horse_no"], errors="coerce").fillna(-1).astype("int64")
@@ -170,24 +195,71 @@ def ln_q_proj(rows: pd.DataFrame) -> np.ndarray:
     return np.where(spoilt[race], np.nan, out)
 
 
+def board_at(proj: pd.DataFrame, k: int) -> pd.DataFrame:
+    """The runners priced on each race's projected T-k board: race_id, horse_no, odds_proj."""
+    return proj.loc[proj["checkpoint"] == k, [*KEY, "odds_proj"]].drop_duplicates(KEY)
+
+
+def off_card(board: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """The board's runners with no card row in a race that has some (#1067): their race's T-k
+    field is not known in full, so its ln_q_proj is null."""
+    known = pd.MultiIndex.from_frame(rows[KEY])
+    listed = board["race_id"].isin(rows["race_id"].unique()).to_numpy()
+    return board.loc[listed & ~pd.MultiIndex.from_frame(board[KEY]).isin(known)]
+
+
 def build_frame(rows: pd.DataFrame, proj: pd.DataFrame, paid: pd.DataFrame) -> pd.DataFrame:
-    """The mining frame from the feature rows and the projected boards (module docstring)."""
+    """The mining frame from the feature rows and the projected boards (module docstring): at
+    each checkpoint, the decision rows (the runners priced on the T-k board and the starters)."""
     rows = rows.merge(paid, on=KEY, how="left", validate="many_to_one")
-    keep = [*BASE, *mf.FEATURES]
+    keep = [*BASE, mining.STARTER, *mf.FEATURES]
     parts = []
     for k in CHECKPOINTS:
-        board = proj.loc[proj["checkpoint"] == k, [*KEY, "odds_proj"]].drop_duplicates(KEY)
+        board = board_at(proj, k)
         part = rows.merge(board, on=KEY, how="left", validate="many_to_one")
+        # the T-k field: a runner scratched after T-k is on the board; one scratched before is not
+        on_board = np.isfinite(part["odds_proj"].to_numpy(dtype=float))
+        part = part.loc[part[mining.STARTER].to_numpy(dtype=bool) | on_board]
+        spoilt = part["race_id"].isin(off_card(board, rows)["race_id"].unique()).to_numpy()
         parts.append(
             part[keep].assign(
                 checkpoint=k,
                 ln_q_final=np.log(part["q_final"].to_numpy(dtype=float)),
-                ln_q_proj=ln_q_proj(part),
+                ln_q_proj=np.where(spoilt, np.nan, ln_q_proj(part)),
                 win_dividend=part["win_dividend"].to_numpy(dtype=float),
             )
         )
         del part
     return pd.concat(parts, ignore_index=True)
+
+
+def late_scratch_counts(frame: pd.DataFrame) -> dict[str, int]:
+    """The incidence (#1067): per checkpoint k and race year y, the races and the runners on the
+    T-k field that did not start, `late_scratch_races_t<k>_<y>` and
+    `late_scratch_runners_t<k>_<y>`."""
+    late = frame.loc[~frame[mining.STARTER].to_numpy(dtype=bool)]
+    ks = late["checkpoint"].to_numpy(dtype="int64")
+    years = pd.to_datetime(late["race_date"]).dt.year.to_numpy(dtype="int64")
+    races = late["race_id"].to_numpy(dtype=object)
+    out = {}
+    for k, year in sorted(set(zip(ks.tolist(), years.tolist(), strict=True))):
+        at = (ks == k) & (years == year)
+        out[f"late_scratch_races_t{k}_{year}"] = len(set(races[at]))
+        out[f"late_scratch_runners_t{k}_{year}"] = int(at.sum())
+    return out
+
+
+def late_entries(proj: pd.DataFrame, end: date) -> pd.DataFrame | None:
+    """The card rows from PROJ_START to `end` that are no run (`mf.load_entries`) and are priced
+    on a projected T-k board: the runners scratched after a decision time (#1067); None without
+    a board."""
+    if proj.empty or end < PROJ_START:
+        return None
+    entries = mf.load_entries(PROJ_START, end)
+    number = pd.to_numeric(entries["horse_no"], errors="coerce").fillna(-1).astype("int64")
+    entries = entries.assign(horse_no=number.to_numpy())
+    on_board = proj[KEY].drop_duplicates().astype({"horse_no": "int64"})
+    return entries.merge(on_board, on=KEY, how="inner", validate="many_to_one")
 
 
 def _stamp(path: Path) -> list:
@@ -199,7 +271,7 @@ def _frame_key(files: list[Path]) -> str:
     folds = paths.data_dir() / "models" / COUNTRY / "v0" / "folds" / pf.V2_NOWCAST_VARIANT
     stamps = [_stamp(store / f"{n}.parquet") for n in ("runners", "races", "dividends")]
     stamps += [_stamp(folds / "manifest.json"), [len(files), str(files[-1]) if files else ""]]
-    body = json.dumps([_spec_hash(frame_spec()), stamps], sort_keys=True)
+    body = json.dumps([_spec_hash(frame_spec()), FRAME_BUILD, stamps], sort_keys=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
@@ -212,14 +284,16 @@ def load_frame(*, end: date, rebuild: bool = False) -> tuple[pd.DataFrame, dict]
     meta = cache.with_suffix(".json")
     if cache.exists() and meta.exists() and not rebuild:
         return pd.read_parquet(cache), json.loads(meta.read_text("utf-8"))
-    runs = mf.load_runs(RUNS_START, end)
-    rows = feature_rows(runs, start=FRAME_START, prior=PRIOR)
-    del runs
     proj, paid, counts = projected_boards(files, lag=load_board_lag(), folds=load_folds("full-era"))
+    runs = mf.load_runs(RUNS_START, end)
+    rows = feature_rows(runs, start=FRAME_START, prior=PRIOR, entries=late_entries(proj, end))
+    del runs
     frame = build_frame(rows, proj, paid)
+    starter = rows[mining.STARTER].to_numpy(dtype=bool)
     counts = dict(counts) | {
         "holdout_day_files_left_out": held,
-        "starters": len(rows),
+        "starters": int(starter.sum()),
+        "late_scratch_entries": int((~starter).sum()),
         "races": int(rows["race_id"].nunique()),
         "race_days": int(rows["race_date"].nunique()),
         **{
@@ -230,6 +304,11 @@ def load_frame(*, end: date, rebuild: bool = False) -> tuple[pd.DataFrame, dict]
             )
             for k in CHECKPOINTS
         },
+        **{
+            f"board_runners_without_card_t{k}": len(off_card(board_at(proj, k), rows))
+            for k in CHECKPOINTS
+        },
+        **late_scratch_counts(frame),
     }
     folder.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_name(f".{cache.name}.tmp")
@@ -264,7 +343,7 @@ def _failed(registry: Registry, stage: str, error: str) -> None:
             variant=f"run:{stage}",
             ticket=TICKET,
             git_sha=mining._commit(),
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=mining.SOURCES,
             fold_scheme="none",
             components={"harness": "research/market_form_run.py"},

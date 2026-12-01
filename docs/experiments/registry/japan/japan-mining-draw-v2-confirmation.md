@@ -9,18 +9,34 @@ built on a licensed source shows no values here.
 | E id | Variant | Status | Fold | Metric | Value | CI | n |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | P830 | placebo@T-11\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-11\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-11\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-11\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-11\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-11\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-11\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-11\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-6\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-6\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-6\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-6\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-6\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-6\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | placebo@T-6\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | placebo@T-6\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | real@T-11\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | real@T-11\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | real@T-11\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | real@T-11\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | real@T-11\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | real@T-11\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | real@T-11\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | real@T-11\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | real@T-6\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | real@T-6\|k1.1 | withheld (licensed source) | | | | | |
+| P830 | real@T-6\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | real@T-6\|k1.25 | withheld (licensed source) | | | | | |
 | P830 | real@T-6\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | real@T-6\|k1.5 | withheld (licensed source) | | | | | |
+| P830 | real@T-6\|k2.0 | withheld (licensed source) | | | | | |
 | P830 | real@T-6\|k2.0 | withheld (licensed source) | | | | | |

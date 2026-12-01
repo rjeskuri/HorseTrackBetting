@@ -4,420 +4,1056 @@ Written by `horsetrack.core.eval.leaderboard`; do not edit by hand.
 
 Rows rank by expected return per ¥100 staked at the final price, shrunk toward their pool's own mean (DerSimonian-Laird) or raw where a row has no standard error, highest first; rows with no measured return come last, unranked. Descriptive rows (a measurement that is not a return per ¥100 staked on a ticket, such as a pool-level value) are not ranked: they are left out of the shrinkage and shown with their value and bounds in their own section after the ranked table. Each CI bound is one-sided at the level shown.
 
-Variants searched in total: 8555 (each family's variants searched, its largest count across its rows, added over every family, withheld families included).
+Variants searched in total: 13078 (each family's variants searched, its largest count across its rows, added over every family, withheld families included).
 
 Capacity: in the row's pool, class group and odds band, the median stake at which our own money would eat the pool-depth study's share of each edge, from the final votes (a licensed source, so withheld (D21) in the public version); a row without one says why.
 
 Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld (D21) and listed by option id below; every shrunk value and rank here is computed over the public rows alone.
 
+Pooling per pool, over the rows shrunk here (k rows, Cochran's Q, DerSimonian-Laird tau²):
+
+- FORECAST: k 214, Q 27594.76, tau² 178.47
+- PLACE: k 246, Q 28988.07, tau² 31.17
+- QUINELLA: k 88, Q 72521.14, tau² 593.51
+- QUINELLA_PLACE: k 146, Q 19776.54, tau² 72.60
+- TIERCE: k 88, Q 17925.95, tau² 386.47
+- TRIO: k 88, Q 7996.98, tau² 141.78
+- WIN: k 129, Q 3022.78, tau² 18.87
+
 | Rank | Option | Kind | Pool | Segment | Selection | Return per ¥100 staked | CI | Shrunk | n | Variants searched | Sources | Capacity (median ¥ per edge) |
 | ---: | --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- |
-| 1 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 2] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 2 | look_ahead | 95.14 | 91.56 to 98.73 (95%) | 93.14 | 3023 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 2 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 2] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 2 | look_ahead | 95.77 | 91.59 to 100.08 (95%) | 93.01 | 2032 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 3 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 2] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 2 | look_ahead | 94.80 | 90.51 to 99.24 (95%) | 92.12 | 1918 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 4 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 2] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 2 | look_ahead | 93.96 | 90.35 to 97.64 (95%) | 92.10 | 2818 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 5 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 2–3] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 2–3 | look_ahead | 92.59 | 89.47 to 95.73 (95%) | 91.33 | 5599 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 6 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 2–3] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 2–3 | look_ahead | 92.51 | 89.39 to 95.65 (95%) | 91.26 | 6011 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 7 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 2–3] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 2–3 | look_ahead | 92.60 | 88.86 to 96.38 (95%) | 90.87 | 3803 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 8 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 2–3] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 2–3 | look_ahead | 92.26 | 88.65 to 96.05 (95%) | 90.63 | 4035 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 9 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:dh:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.24 | 87.90 to 94.59 (95%) | 90.01 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 10 | japan-c5-exotic-dividends/sp:place:norm:dh:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.24 | 87.90 to 94.59 (95%) | 90.01 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 11 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:dh:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.15 | 87.67 to 94.61 (95%) | 89.86 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 12 | japan-c5-exotic-dividends/sp:place:cal:dh:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.15 | 87.67 to 94.61 (95%) | 89.86 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 13 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:harv:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 14 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:hen:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 15 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:qc:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 16 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:harv:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 17 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:hen:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 18 | japan-c5-exotic-dividends/sp:place:cal:harv:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 19 | japan-c5-exotic-dividends/sp:place:cal:hen:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 20 | japan-c5-exotic-dividends/sp:place:cal:qc:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 21 | japan-c5-exotic-dividends/sp:place:norm:harv:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 22 | japan-c5-exotic-dividends/sp:place:norm:hen:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.85 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 23 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:qc:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 90.88 | 87.44 to 94.30 (95%) | 89.65 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 24 | japan-c5-exotic-dividends/sp:place:norm:qc:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 90.88 | 87.44 to 94.30 (95%) | 89.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 25 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 2–3] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 2–3 | look_ahead | 93.03 | 87.03 to 98.98 (95%) | 89.42 | 1976 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 26 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 2] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 2 | look_ahead | 93.83 | 87.02 to 100.68 (95%) | 89.24 | 991 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 27 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 2–3] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 2–3 | look_ahead | 92.57 | 86.77 to 98.73 (95%) | 89.11 | 1796 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 28 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 3] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 3 | look_ahead | 91.20 | 86.57 to 95.87 (95%) | 89.11 | 2781 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 29 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 4–5] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 4–5 | look_ahead | 90.78 | 85.79 to 95.82 (95%) | 88.56 | 3802 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 30 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 2] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 2 | look_ahead | 92.18 | 85.50 to 99.07 (95%) | 88.29 | 900 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 31 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 3] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 3 | look_ahead | 89.85 | 85.31 to 94.44 (95%) | 88.14 | 2988 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 32 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 3] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 3 | look_ahead | 90.36 | 84.81 to 96.03 (95%) | 87.89 | 1885 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 33 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 4–5] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 4–5 | look_ahead | 89.58 | 84.66 to 94.58 (95%) | 87.71 | 4026 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 34 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 3] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 3 | look_ahead | 92.96 | 84.51 to 101.85 (95%) | 87.48 | 896 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 35 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 3] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 3 | look_ahead | 92.21 | 83.84 to 100.72 (95%) | 87.26 | 985 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 36 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 3] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 3 | look_ahead | 88.69 | 83.29 to 94.10 (95%) | 86.84 | 2003 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 37 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 2] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 2 | look_ahead | 85.96 | 84.34 to 87.56 (95%) | 85.84 | 8384 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 38 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 2] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 2 | look_ahead | 85.91 | 84.32 to 87.50 (95%) | 85.79 | 8676 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 39 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 6–8] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 6–8 | look_ahead | 87.31 | 80.91 to 94.09 (95%) | 85.44 | 5684 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 40 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:dh:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 86.08 | 81.49 to 90.63 (95%) | 85.24 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 41 | japan-c5-exotic-dividends/sp:place:norm:dh:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 86.08 | 81.49 to 90.63 (95%) | 85.24 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 42 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:dh:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 43 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:harv:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 44 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:hen:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 45 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:qc:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 46 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:harv:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 47 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:hen:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 48 | japan-c5-exotic-dividends/sp:place:cal:dh:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 49 | japan-c5-exotic-dividends/sp:place:cal:harv:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 50 | japan-c5-exotic-dividends/sp:place:cal:hen:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 51 | japan-c5-exotic-dividends/sp:place:cal:qc:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 52 | japan-c5-exotic-dividends/sp:place:norm:harv:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 53 | japan-c5-exotic-dividends/sp:place:norm:hen:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 85.09 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 54 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 4–5] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 4–5 | look_ahead | 85.60 | 81.54 to 89.69 (95%) | 85.00 | 5594 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 55 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 2–3] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 2–3 | look_ahead | 85.02 | 83.74 to 86.30 (95%) | 84.96 | 16668 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 56 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:qc:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.58 | 80.91 to 90.27 (95%) | 84.84 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 57 | japan-c5-exotic-dividends/sp:place:norm:qc:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.58 | 80.91 to 90.27 (95%) | 84.84 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 58 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 2–3] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 2–3 | look_ahead | 84.83 | 83.58 to 86.07 (95%) | 84.77 | 17252 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 59 | japan-c5-exotic-dividends-per-ticket/place:norm:qc:none:tick:bound | model | PLACE | all | look_ahead | 84.64 | 83.97 to 85.32 (95%) | 84.63 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 60 | japan-c5-exotic-dividends/place:norm:qc:none:stat:bound | model | PLACE | all | look_ahead | 84.64 | 83.97 to 85.32 (95%) | 84.63 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 61 | japan-c5-exotic-dividends-per-ticket/place:cal:hen:none:tick:bound | model | PLACE | all | look_ahead | 84.59 | 83.91 to 85.26 (95%) | 84.57 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 62 | japan-c5-exotic-dividends/place:cal:hen:none:stat:bound | model | PLACE | all | look_ahead | 84.59 | 83.91 to 85.26 (95%) | 84.57 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 63 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 6–8] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 6–8 | look_ahead | 85.87 | 79.53 to 92.59 (95%) | 84.57 | 5845 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 64 | japan-c5-exotic-dividends-per-ticket/place:norm:dh:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.25 (95%) | 84.56 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 65 | japan-c5-exotic-dividends/place:norm:dh:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.25 (95%) | 84.56 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 66 | japan-c5-exotic-dividends-per-ticket/place:cal:harv:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.56 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 67 | japan-c5-exotic-dividends/place:cal:harv:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.56 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 68 | japan-c5-exotic-dividends-per-ticket/place:norm:hen:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.55 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 69 | japan-c5-exotic-dividends/place:norm:hen:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.55 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 70 | japan-c5-exotic-dividends-per-ticket/place:cal:dh:none:tick:bound | model | PLACE | all | look_ahead | 84.49 | 83.82 to 85.16 (95%) | 84.47 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 71 | japan-c5-exotic-dividends/place:cal:dh:none:stat:bound | model | PLACE | all | look_ahead | 84.49 | 83.82 to 85.16 (95%) | 84.47 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 72 | japan-c5-exotic-dividends-per-ticket/place:cal:qc:none:tick:bound | model | PLACE | all | look_ahead | 84.47 | 83.80 to 85.14 (95%) | 84.45 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 73 | japan-c5-exotic-dividends/place:cal:qc:none:stat:bound | model | PLACE | all | look_ahead | 84.47 | 83.80 to 85.14 (95%) | 84.45 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 74 | japan-c5-exotic-dividends-per-ticket/place:norm:harv:none:tick:bound | model | PLACE | all | look_ahead | 84.44 | 83.77 to 85.12 (95%) | 84.43 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 75 | japan-c5-exotic-dividends/place:norm:harv:none:stat:bound | model | PLACE | all | look_ahead | 84.44 | 83.77 to 85.12 (95%) | 84.43 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 76 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 4–5] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 4–5 | look_ahead | 84.80 | 80.81 to 88.82 (95%) | 84.36 | 5998 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 77 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 3] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 3 | look_ahead | 84.07 | 82.02 to 86.10 (95%) | 83.98 | 8284 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 78 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 3] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 3 | look_ahead | 83.73 | 81.73 to 85.71 (95%) | 83.66 | 8576 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 79 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 6–8] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 6–8 | look_ahead | 84.03 | 78.68 to 89.49 (95%) | 83.57 | 8369 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 80 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 6–8] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 6–8 | look_ahead | 82.15 | 76.94 to 87.37 (95%) | 82.25 | 8654 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 81 | japan-c5-exotic-dividends/sp:quinella:cal:dh:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 82 | japan-c5-exotic-dividends/sp:quinella:cal:harv:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 83 | japan-c5-exotic-dividends/sp:quinella:cal:hen:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 84 | japan-c5-exotic-dividends/sp:quinella:cal:qc:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 85 | japan-c5-exotic-dividends/sp:quinella:norm:dh:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 86 | japan-c5-exotic-dividends/sp:quinella:norm:harv:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 87 | japan-c5-exotic-dividends/sp:quinella:norm:hen:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 88 | japan-c5-exotic-dividends/sp:quinella:norm:qc:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 81.29 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 89 | japan-c5-exotic-dividends/quinella:norm:hen:none | model | QUINELLA | all | look_ahead | 81.19 | 78.99 to 83.44 (95%) | 81.29 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 90 | japan-c5-exotic-dividends/quinella:cal:qc:none | model | QUINELLA | all | look_ahead | 81.11 | 78.89 to 83.40 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 91 | japan-c5-exotic-dividends/quinella:norm:harv:none | model | QUINELLA | all | look_ahead | 81.11 | 78.90 to 83.36 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 92 | japan-c5-exotic-dividends/quinella:cal:harv:none | model | QUINELLA | all | look_ahead | 81.05 | 78.82 to 83.31 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 93 | japan-c5-exotic-dividends/quinella:norm:dh:none | model | QUINELLA | all | look_ahead | 81.05 | 78.83 to 83.31 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 94 | japan-c5-exotic-dividends/quinella:norm:qc:none | model | QUINELLA | all | look_ahead | 81.00 | 78.77 to 83.26 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 95 | japan-c5-exotic-dividends/quinella:cal:dh:none | model | QUINELLA | all | look_ahead | 80.95 | 78.72 to 83.21 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 96 | japan-c5-exotic-dividends/quinella:cal:hen:none | model | QUINELLA | all | look_ahead | 80.92 | 78.70 to 83.19 (95%) | 81.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 97 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 2] | rule | PLACE | all_fields\|fav > 2.0\|rank 2 | look_ahead | 81.04 | 80.27 to 81.81 (95%) | 81.05 | 31124 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 98 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 2] | rule | PLACE | 8_plus\|fav > 2.0\|rank 2 | look_ahead | 80.99 | 80.23 to 81.76 (95%) | 81.00 | 30852 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 99 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:dh:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 100 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:harv:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 101 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:hen:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 102 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:dh:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 103 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:hen:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 104 | japan-c5-exotic-dividends/sp:wide:cal:dh:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 105 | japan-c5-exotic-dividends/sp:wide:cal:harv:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 106 | japan-c5-exotic-dividends/sp:wide:cal:hen:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 107 | japan-c5-exotic-dividends/sp:wide:norm:dh:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 108 | japan-c5-exotic-dividends/sp:wide:norm:hen:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 109 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:dh:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 110 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:harv:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 111 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:hen:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 112 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:dh:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 113 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:hen:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 114 | japan-c5-exotic-dividends/sp:wide:cal:dh:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 115 | japan-c5-exotic-dividends/sp:wide:cal:harv:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 116 | japan-c5-exotic-dividends/sp:wide:cal:hen:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 117 | japan-c5-exotic-dividends/sp:wide:norm:dh:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 118 | japan-c5-exotic-dividends/sp:wide:norm:hen:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 119 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:qc:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 120 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:harv:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 121 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:qc:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 122 | japan-c5-exotic-dividends/sp:wide:cal:qc:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 123 | japan-c5-exotic-dividends/sp:wide:norm:harv:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 124 | japan-c5-exotic-dividends/sp:wide:norm:qc:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 80.37 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 125 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:qc:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 126 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:harv:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 127 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:qc:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 128 | japan-c5-exotic-dividends/sp:wide:cal:qc:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 129 | japan-c5-exotic-dividends/sp:wide:norm:harv:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 130 | japan-c5-exotic-dividends/sp:wide:norm:qc:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 80.37 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 131 | japan-c5-exotic-dividends-per-ticket/wide:cal:dh:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.36 | 79.01 to 81.71 (95%) | 80.33 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 132 | japan-c5-exotic-dividends/wide:cal:dh:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.36 | 79.01 to 81.71 (95%) | 80.33 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 133 | japan-c5-exotic-dividends-per-ticket/wide:norm:qc:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.32 | 78.96 to 81.66 (95%) | 80.32 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 134 | japan-c5-exotic-dividends/wide:norm:qc:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.32 | 78.96 to 81.66 (95%) | 80.32 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 135 | japan-c5-exotic-dividends-per-ticket/wide:norm:hen:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.26 | 78.89 to 81.60 (95%) | 80.31 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 136 | japan-c5-exotic-dividends/wide:norm:hen:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.26 | 78.89 to 81.60 (95%) | 80.31 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 137 | japan-c5-exotic-dividends-per-ticket/wide:norm:harv:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.22 | 78.87 to 81.58 (95%) | 80.30 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 138 | japan-c5-exotic-dividends/wide:norm:harv:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.22 | 78.87 to 81.58 (95%) | 80.30 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 139 | japan-c5-exotic-dividends-per-ticket/wide:cal:harv:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.20 | 78.84 to 81.55 (95%) | 80.29 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 140 | japan-c5-exotic-dividends/wide:cal:harv:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.20 | 78.84 to 81.55 (95%) | 80.29 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 141 | japan-c5-exotic-dividends-per-ticket/wide:cal:qc:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.19 | 78.84 to 81.53 (95%) | 80.29 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 142 | japan-c5-exotic-dividends/wide:cal:qc:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.19 | 78.84 to 81.53 (95%) | 80.29 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 143 | japan-c5-exotic-dividends-per-ticket/wide:norm:dh:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.18 | 78.83 to 81.53 (95%) | 80.29 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 144 | japan-c5-exotic-dividends/wide:norm:dh:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.18 | 78.83 to 81.53 (95%) | 80.29 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 145 | japan-c5-exotic-dividends-per-ticket/wide:cal:hen:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.17 | 78.82 to 81.51 (95%) | 80.28 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 146 | japan-c5-exotic-dividends/wide:cal:hen:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.17 | 78.82 to 81.51 (95%) | 80.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 147 | japan-c5-exotic-dividends-per-ticket/wide:cal:dh:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.16 | 78.80 to 81.51 (95%) | 80.28 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 148 | japan-c5-exotic-dividends/wide:cal:dh:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.16 | 78.80 to 81.51 (95%) | 80.28 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 149 | japan-c5-exotic-dividends-per-ticket/wide:norm:qc:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.11 | 78.75 to 81.46 (95%) | 80.27 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 150 | japan-c5-exotic-dividends/wide:norm:qc:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.11 | 78.75 to 81.46 (95%) | 80.27 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 151 | japan-c5-exotic-dividends-per-ticket/wide:norm:hen:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.05 | 78.68 to 81.41 (95%) | 80.25 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 152 | japan-c5-exotic-dividends/wide:norm:hen:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.05 | 78.68 to 81.41 (95%) | 80.25 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 153 | japan-c5-exotic-dividends-per-ticket/wide:norm:harv:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.02 | 78.66 to 81.38 (95%) | 80.24 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 154 | japan-c5-exotic-dividends/wide:norm:harv:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.02 | 78.66 to 81.38 (95%) | 80.24 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 155 | japan-c5-exotic-dividends-per-ticket/wide:cal:harv:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.00 | 78.63 to 81.35 (95%) | 80.24 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 156 | japan-c5-exotic-dividends/wide:cal:harv:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.00 | 78.63 to 81.35 (95%) | 80.24 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 157 | japan-c5-exotic-dividends-per-ticket/wide:cal:qc:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.99 | 78.62 to 81.33 (95%) | 80.23 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 158 | japan-c5-exotic-dividends/wide:cal:qc:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.99 | 78.62 to 81.33 (95%) | 80.23 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 159 | japan-c5-exotic-dividends-per-ticket/wide:norm:dh:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.98 | 78.62 to 81.33 (95%) | 80.23 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 160 | japan-c5-exotic-dividends/wide:norm:dh:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.98 | 78.62 to 81.33 (95%) | 80.23 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 161 | japan-c5-exotic-dividends-per-ticket/wide:cal:hen:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.97 | 78.61 to 81.31 (95%) | 80.23 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 162 | japan-c5-exotic-dividends/wide:cal:hen:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.97 | 78.61 to 81.31 (95%) | 80.23 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 163 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 6–8] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 6–8 | look_ahead | 77.10 | 68.18 to 86.41 (95%) | 80.05 | 2685 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 164 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank all others] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank all others | look_ahead | 79.44 | 75.51 to 83.51 (95%) | 80.01 | 22623 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 165 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 2–3] | rule | PLACE | all_fields\|fav > 2.0\|rank 2–3 | look_ahead | 79.76 | 79.22 to 80.30 (95%) | 79.77 | 61376 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 166 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank all others] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank all others | look_ahead | 79.10 | 75.26 to 83.14 (95%) | 79.73 | 23240 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 167 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 2–3] | rule | PLACE | 8_plus\|fav > 2.0\|rank 2–3 | look_ahead | 79.70 | 79.17 to 80.25 (95%) | 79.71 | 60843 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 168 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 4–5] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 4–5 | look_ahead | 79.43 | 77.64 to 81.28 (95%) | 79.57 | 16547 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 169 | japan-c5-exotic-dividends/sp:win:cal:-:none[super_premium] | model | WIN | super_premium | look_ahead | 85.17 | 75.00 to 95.94 (95%) | 79.51 | 290 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 170 | japan-c5-exotic-dividends/sp:win:norm:-:none[super_premium] | model | WIN | super_premium | look_ahead | 85.17 | 75.00 to 95.94 (95%) | 79.51 | 290 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 171 | japan-c5-exotic-dividends/win:cal:-:none | model | WIN | all | look_ahead | 79.43 | 78.19 to 80.67 (95%) | 79.51 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 172 | japan-c5-exotic-dividends/win:norm:-:none | model | WIN | all | look_ahead | 79.43 | 78.19 to 80.67 (95%) | 79.51 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 173 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 4–5] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 4–5 | look_ahead | 78.95 | 77.11 to 80.75 (95%) | 79.11 | 17123 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 174 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 6–8] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 6–8 | look_ahead | 74.42 | 65.79 to 83.51 (95%) | 78.72 | 2809 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 175 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 79.76 | 76.70 to 82.87 (95%) | 78.69 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 176 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 79.83 | 76.64 to 83.02 (95%) | 78.69 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 177 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 3] | rule | PLACE | all_fields\|fav > 2.0\|rank 3 | look_ahead | 78.44 | 77.53 to 79.37 (95%) | 78.49 | 30252 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 178 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 3] | rule | PLACE | 8_plus\|fav > 2.0\|rank 3 | look_ahead | 78.37 | 77.45 to 79.29 (95%) | 78.42 | 29991 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 179 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 6–8] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 6–8 | look_ahead | 77.76 | 75.34 to 80.12 (95%) | 78.12 | 24826 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 180 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 78.58 | 76.33 to 80.83 (95%) | 78.07 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 181 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 78.37 | 76.53 to 80.23 (95%) | 78.03 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 182 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank all others] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank all others | look_ahead | 77.28 | 73.92 to 80.67 (95%) | 78.02 | 32963 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 183 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 4–5] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 4–5 | look_ahead | 75.05 | 68.29 to 81.81 (95%) | 78.02 | 1972 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 184 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 78.30 | 76.39 to 80.20 (95%) | 77.95 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 185 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 78.37 | 76.16 to 80.60 (95%) | 77.90 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 186 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 78.24 | 76.33 to 80.13 (95%) | 77.89 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 187 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 78.13 | 76.31 to 79.96 (95%) | 77.81 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 188 | japan-c5-exotic-dividends/trio:cal:qc:none | model | TRIO | all | look_ahead | 78.26 | 75.01 to 81.56 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 189 | japan-c5-exotic-dividends/trio:cal:hen:none | model | TRIO | all | look_ahead | 78.00 | 74.77 to 81.23 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 190 | japan-c5-exotic-dividends/trio:cal:dh:none | model | TRIO | all | look_ahead | 77.96 | 74.74 to 81.20 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 191 | japan-c5-exotic-dividends/trio:cal:harv:none | model | TRIO | all | look_ahead | 77.91 | 74.69 to 81.14 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 192 | japan-c5-exotic-dividends/trio:norm:dh:none | model | TRIO | all | look_ahead | 77.85 | 74.61 to 81.11 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 193 | japan-c5-exotic-dividends/trio:norm:harv:none | model | TRIO | all | look_ahead | 77.82 | 74.59 to 81.08 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 194 | japan-c5-exotic-dividends/trio:norm:hen:none | model | TRIO | all | look_ahead | 77.80 | 74.58 to 81.04 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 195 | japan-c5-exotic-dividends/trio:norm:qc:none | model | TRIO | all | look_ahead | 77.76 | 74.52 to 81.01 (95%) | 77.81 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 196 | japan-c5-exotic-dividends/sp:trio:cal:dh:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 197 | japan-c5-exotic-dividends/sp:trio:cal:harv:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 198 | japan-c5-exotic-dividends/sp:trio:cal:hen:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 199 | japan-c5-exotic-dividends/sp:trio:cal:qc:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 200 | japan-c5-exotic-dividends/sp:trio:norm:dh:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 201 | japan-c5-exotic-dividends/sp:trio:norm:harv:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 202 | japan-c5-exotic-dividends/sp:trio:norm:hen:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 203 | japan-c5-exotic-dividends/sp:trio:norm:qc:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 77.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 204 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 4–5] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 4–5 | look_ahead | 74.61 | 68.12 to 81.69 (95%) | 77.77 | 1792 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 205 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank all others] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank all others | look_ahead | 76.99 | 73.74 to 80.31 (95%) | 77.74 | 34064 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 206 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 6–8] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 6–8 | look_ahead | 77.16 | 74.85 to 79.52 (95%) | 77.55 | 25297 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 207 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.59 | 75.79 to 79.34 (95%) | 77.32 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 208 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.84 | 75.30 to 80.44 (95%) | 77.27 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 209 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.79 | 75.24 to 80.39 (95%) | 77.23 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 210 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 77.86 | 75.02 to 80.69 (95%) | 77.19 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 211 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.43 | 75.60 to 79.22 (95%) | 77.16 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 212 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.64 | 75.17 to 80.16 (95%) | 77.13 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 213 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_trio:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 214 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.59 | 75.12 to 80.12 (95%) | 77.09 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 215 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 78.63 | 74.31 to 83.12 (95%) | 77.07 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 216 | japan-c5-exotic-dividends/exacta:cal:qc:none | model | FORECAST | all | look_ahead | 77.77 | 74.75 to 80.80 (95%) | 77.03 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 217 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|all | cell | FORECAST | all | look_ahead | 77.16 | 75.89 to 78.43 (95%) | 77.03 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 218 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 79.31 | 73.91 to 84.70 (95%) | 77.01 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 219 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 77.62 | 74.80 to 80.38 (95%) | 77.00 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 220 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 79.26 | 73.85 to 84.65 (95%) | 76.97 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 221 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 77.21 | 75.30 to 79.07 (95%) | 76.94 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 222 | japan-c5-exotic-dividends/exacta:cal:dh:none | model | FORECAST | all | look_ahead | 77.63 | 74.62 to 80.67 (95%) | 76.92 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 223 | japan-c5-exotic-dividends-per-ticket/place:norm:qc:none:tick:drop | model | PLACE | all | look_ahead | 76.82 | 75.96 to 77.69 (95%) | 76.88 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 224 | japan-c5-exotic-dividends/place:norm:qc:none:stat:drop | model | PLACE | all | look_ahead | 76.82 | 75.96 to 77.69 (95%) | 76.88 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 225 | japan-c5-exotic-dividends-per-ticket/place:cal:hen:none:tick:drop | model | PLACE | all | look_ahead | 76.76 | 75.90 to 77.62 (95%) | 76.82 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 226 | japan-c5-exotic-dividends/place:cal:hen:none:stat:drop | model | PLACE | all | look_ahead | 76.76 | 75.90 to 77.62 (95%) | 76.82 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 227 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|all | cell | FORECAST | all | look_ahead | 76.93 | 75.69 to 78.20 (95%) | 76.81 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 228 | japan-c5-exotic-dividends-per-ticket/place:norm:hen:none:tick:drop | model | PLACE | all | look_ahead | 76.75 | 75.88 to 77.61 (95%) | 76.81 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 229 | japan-c5-exotic-dividends/place:norm:hen:none:stat:drop | model | PLACE | all | look_ahead | 76.75 | 75.88 to 77.61 (95%) | 76.81 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 230 | japan-c5-exotic-dividends-per-ticket/place:cal:harv:none:tick:drop | model | PLACE | all | look_ahead | 76.74 | 75.88 to 77.60 (95%) | 76.80 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 231 | japan-c5-exotic-dividends/place:cal:harv:none:stat:drop | model | PLACE | all | look_ahead | 76.74 | 75.88 to 77.60 (95%) | 76.80 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 232 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.04 | 75.26 to 78.76 (95%) | 76.80 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 233 | japan-c5-exotic-dividends-per-ticket/place:norm:dh:none:tick:drop | model | PLACE | all | look_ahead | 76.74 | 75.87 to 77.61 (95%) | 76.80 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 234 | japan-c5-exotic-dividends/place:norm:dh:none:stat:drop | model | PLACE | all | look_ahead | 76.74 | 75.87 to 77.61 (95%) | 76.80 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 235 | japan-c5-exotic-dividends/exacta:norm:hen:none | model | FORECAST | all | look_ahead | 77.46 | 74.47 to 80.50 (95%) | 76.78 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 236 | japan-c5-exotic-dividends/exacta:cal:harv:none | model | FORECAST | all | look_ahead | 77.44 | 74.43 to 80.46 (95%) | 76.77 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 237 | japan-c5-exotic-dividends/exacta:cal:hen:none | model | FORECAST | all | look_ahead | 77.42 | 74.41 to 80.44 (95%) | 76.75 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 238 | japan-c5-exotic-dividends/exacta:norm:harv:none | model | FORECAST | all | look_ahead | 77.41 | 74.40 to 80.46 (95%) | 76.73 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 239 | japan-c5-exotic-dividends-per-ticket/place:cal:dh:none:tick:drop | model | PLACE | all | look_ahead | 76.65 | 75.79 to 77.51 (95%) | 76.71 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 240 | japan-c5-exotic-dividends/place:cal:dh:none:stat:drop | model | PLACE | all | look_ahead | 76.65 | 75.79 to 77.51 (95%) | 76.71 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 241 | japan-c5-exotic-dividends-per-ticket/place:cal:qc:none:tick:drop | model | PLACE | all | look_ahead | 76.62 | 75.75 to 77.48 (95%) | 76.68 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 242 | japan-c5-exotic-dividends/place:cal:qc:none:stat:drop | model | PLACE | all | look_ahead | 76.62 | 75.75 to 77.48 (95%) | 76.68 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 243 | japan-c5-exotic-dividends/exacta:norm:dh:none | model | FORECAST | all | look_ahead | 77.34 | 74.32 to 80.36 (95%) | 76.68 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 244 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 76.91 | 75.10 to 78.67 (95%) | 76.68 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 245 | japan-c5-exotic-dividends-per-ticket/place:norm:harv:none:tick:drop | model | PLACE | all | look_ahead | 76.57 | 75.71 to 77.44 (95%) | 76.63 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
-| 246 | japan-c5-exotic-dividends/place:norm:harv:none:stat:drop | model | PLACE | all | look_ahead | 76.57 | 75.71 to 77.44 (95%) | 76.63 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 247 | japan-c5-exotic-dividends/exacta:norm:qc:none | model | FORECAST | all | look_ahead | 77.27 | 74.26 to 80.31 (95%) | 76.61 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 248 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 76.84 | 75.01 to 78.66 (95%) | 76.60 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 249 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 77.86 | 73.64 to 82.29 (95%) | 76.55 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 250 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 77.00 | 74.47 to 79.56 (95%) | 76.55 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 251 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 76.78 | 74.94 to 78.61 (95%) | 76.55 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 252 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 76.75 | 74.86 to 78.60 (95%) | 76.51 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 253 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 76.92 | 74.39 to 79.47 (95%) | 76.48 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 254 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 76.52 | 74.75 to 78.31 (95%) | 76.32 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 255 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 4–5] | rule | PLACE | 8_plus\|fav > 2.0\|rank 4–5 | look_ahead | 76.23 | 75.45 to 77.02 (95%) | 76.28 | 60099 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 256 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 4–5] | rule | PLACE | all_fields\|fav > 2.0\|rank 4–5 | look_ahead | 76.20 | 75.42 to 76.98 (95%) | 76.25 | 60627 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 257 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank all others] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank all others | look_ahead | 72.57 | 66.72 to 78.87 (95%) | 76.04 | 10340 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 258 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank all others] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank all others | look_ahead | 72.45 | 66.74 to 78.66 (95%) | 75.87 | 10824 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 259 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.99 | 74.06 to 77.87 (95%) | 75.79 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 260 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 75.93 | 74.20 to 77.66 (95%) | 75.77 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 261 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.83 | 74.58 to 77.06 (95%) | 75.75 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 262 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 6–8] | rule | PLACE | 8_plus\|fav > 2.0\|rank 6–8 | look_ahead | 75.67 | 74.72 to 76.55 (95%) | 75.75 | 90208 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 263 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 77.66 | 71.46 to 83.77 (95%) | 75.67 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 264 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 6–8] | rule | PLACE | all_fields\|fav > 2.0\|rank 6–8 | look_ahead | 75.52 | 74.57 to 76.41 (95%) | 75.60 | 90649 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 265 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.75 | 73.81 to 77.63 (95%) | 75.56 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 266 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.81 | 73.16 to 78.49 (95%) | 75.47 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 267 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 9+] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 9+ | look_ahead | 59.84 | 48.12 to 72.72 (95%) | 75.42 | 4067 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 268 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 9+] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 9+ | look_ahead | 59.84 | 48.12 to 72.72 (95%) | 75.42 | 4067 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 269 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 75.46 | 74.16 to 76.75 (95%) | 75.38 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 270 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.69 | 73.07 to 78.34 (95%) | 75.37 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 271 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.42 | 74.22 to 76.61 (95%) | 75.36 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 272 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.82 | 72.60 to 79.09 (95%) | 75.33 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 273 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|all | cell | FORECAST | all | look_ahead | 75.36 | 74.38 to 76.34 (95%) | 75.32 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 274 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.78 | 72.56 to 79.06 (95%) | 75.30 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
-| 275 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.35 | 74.01 to 76.70 (95%) | 75.27 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 276 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|all | cell | FORECAST | all | look_ahead | 75.38 | 73.65 to 77.14 (95%) | 75.25 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 277 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|all | cell | FORECAST | all | look_ahead | 75.33 | 73.60 to 77.09 (95%) | 75.19 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 278 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 75.24 | 73.72 to 76.81 (95%) | 75.14 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 279 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.20 | 73.81 to 76.60 (95%) | 75.12 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 280 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 76.69 | 70.44 to 82.75 (95%) | 75.12 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 281 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 75.10 | 73.54 to 76.72 (95%) | 75.00 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 282 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 74.97 | 73.71 to 76.23 (95%) | 74.91 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 283 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.15 | 72.63 to 77.77 (95%) | 74.90 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 284 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 75.29 | 72.04 to 78.63 (95%) | 74.89 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
-| 285 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.07 | 72.56 to 77.68 (95%) | 74.83 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 286 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|all | cell | FORECAST | all | look_ahead | 74.75 | 73.82 to 75.70 (95%) | 74.72 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
-| 287 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 74.76 | 73.40 to 76.14 (95%) | 74.70 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 288 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 74.74 | 73.47 to 76.04 (95%) | 74.68 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
-| 289 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.96 | 72.04 to 77.90 (95%) | 74.68 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 290 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 74.58 | 73.25 to 75.93 (95%) | 74.53 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
-| 291 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.93 | 71.24 to 78.89 (95%) | 74.50 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
-| 292 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 83.80 | 66.70 to 102.90 (95%) | 74.46 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
-| 293 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 74.73 | 71.59 to 77.88 (95%) | 74.45 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 294 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 74.51 | 73.04 to 76.02 (95%) | 74.44 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
-| 295 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.73 | 71.54 to 78.06 (95%) | 74.43 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 296 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.68 | 71.50 to 78.02 (95%) | 74.39 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 297 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 74.38 | 72.88 to 75.93 (95%) | 74.32 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 298 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 75.25 | 69.13 to 81.46 (95%) | 74.30 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 299 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.49 | 71.56 to 77.46 (95%) | 74.27 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 300 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 75.18 | 69.03 to 81.40 (95%) | 74.25 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 301 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.45 | 71.53 to 77.43 (95%) | 74.24 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
-| 302 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 74.15 | 72.84 to 75.49 (95%) | 74.12 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 303 | japan-c5-exotic-dividends/sp:exacta:cal:dh:none[super_premium] | model | FORECAST | super_premium | look_ahead | 84.67 | 62.48 to 107.28 (95%) | 74.09 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 304 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 90.01 | 63.01 to 119.98 (95%) | 74.02 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 305 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 89.69 | 62.82 to 119.57 (95%) | 74.01 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 306 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 74.02 | 71.93 to 76.10 (95%) | 73.94 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 307 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.04 | 71.22 to 76.85 (95%) | 73.90 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
-| 308 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 74.23 | 69.53 to 79.09 (95%) | 73.86 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
-| 309 | japan-c5-exotic-dividends/sp:exacta:norm:harv:none[super_premium] | model | FORECAST | super_premium | look_ahead | 82.08 | 59.75 to 104.91 (95%) | 73.84 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 310 | japan-c5-exotic-dividends/sp:exacta:cal:harv:none[super_premium] | model | FORECAST | super_premium | look_ahead | 81.96 | 59.50 to 105.25 (95%) | 73.81 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 311 | japan-c5-exotic-dividends/sp:exacta:cal:hen:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 312 | japan-c5-exotic-dividends/sp:exacta:cal:qc:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 313 | japan-c5-exotic-dividends/sp:exacta:norm:dh:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 314 | japan-c5-exotic-dividends/sp:exacta:norm:hen:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 315 | japan-c5-exotic-dividends/sp:exacta:norm:qc:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 316 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 73.62 | 71.60 to 75.61 (95%) | 73.57 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
-| 317 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 73.39 | 71.00 to 75.83 (95%) | 73.35 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 318 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 167.26 | 70.24 to 315.23 (95%) | 73.34 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
-| 319 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 73.33 | 70.94 to 75.76 (95%) | 73.30 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
-| 320 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 75.03 | 46.60 to 105.94 (95%) | 73.14 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
-| 321 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 73.05 | 70.47 to 75.66 (95%) | 73.05 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 322 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 72.98 | 70.41 to 75.60 (95%) | 72.99 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
-| 323 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 72.96 | 68.46 to 77.73 (95%) | 72.98 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
-| 324 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.96 | 70.18 to 75.86 (95%) | 72.97 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 325 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 9+] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 9+ | look_ahead | 64.66 | 57.17 to 72.62 (95%) | 72.95 | 9334 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 326 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 9+] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 9+ | look_ahead | 64.66 | 57.17 to 72.62 (95%) | 72.95 | 9334 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 327 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank all others] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank all others | look_ahead | 72.43 | 71.08 to 73.79 (95%) | 72.69 | 103129 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 328 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 72.54 | 69.25 to 75.96 (95%) | 72.63 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
-| 329 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank all others] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank all others | look_ahead | 72.31 | 70.97 to 73.64 (95%) | 72.56 | 104760 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 330 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.34 | 69.63 to 75.17 (95%) | 72.43 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 331 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.22 | 68.37 to 76.13 (95%) | 72.40 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 332 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.19 | 68.36 to 76.11 (95%) | 72.39 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
-| 333 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 66.51 | 45.85 to 88.45 (95%) | 72.38 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 334 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 70.31 | 60.22 to 80.91 (95%) | 72.16 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
-| 335 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 70.71 | 62.71 to 79.51 (95%) | 72.07 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
-| 336 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|all | cell | FORECAST | all | look_ahead | 71.91 | 69.71 to 74.22 (95%) | 72.01 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
-| 337 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 63.33 | 43.69 to 84.20 (95%) | 71.98 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
-| 338 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank all others] | rule | PLACE | 8_plus\|fav > 2.0\|rank all others | look_ahead | 71.57 | 70.97 to 72.18 (95%) | 71.62 | 402830 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 339 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank all others] | rule | PLACE | all_fields\|fav > 2.0\|rank all others | look_ahead | 71.56 | 70.96 to 72.16 (95%) | 71.62 | 404332 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 340 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 70.19 | 65.66 to 74.84 (95%) | 71.03 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 341 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 68.81 | 61.79 to 76.45 (95%) | 70.99 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
-| 342 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 9+] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 9+ | look_ahead | 63.20 | 56.73 to 70.11 (95%) | 70.81 | 13401 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 343 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 9+] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 9+ | look_ahead | 63.20 | 56.73 to 70.11 (95%) | 70.81 | 13401 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 344 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 69.81 | 65.28 to 74.40 (95%) | 70.76 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
-| 345 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 63.56 | 53.72 to 73.83 (95%) | 69.89 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
-| 346 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 69.14 | 65.79 to 72.61 (95%) | 69.87 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
-| 347 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 69.12 | 65.72 to 72.62 (95%) | 69.87 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
-| 348 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 66.08 | 58.74 to 73.78 (95%) | 69.77 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
-| 349 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 68.70 | 65.54 to 71.95 (95%) | 69.44 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
-| 350 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 68.62 | 65.35 to 71.97 (95%) | 69.41 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 351 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 66.76 | 61.23 to 72.37 (95%) | 69.16 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
-| 352 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 65.45 | 60.57 to 70.62 (95%) | 67.99 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
-| 353 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 65.04 | 59.85 to 70.56 (95%) | 67.95 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
-| 354 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 65.15 | 60.35 to 70.33 (95%) | 67.77 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
-| 355 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 356 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 65.28 | 60.70 to 70.09 (95%) | 67.65 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 357 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 64.37 | 59.36 to 69.70 (95%) | 67.38 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
-| 358 | japan-c5-exotic-dividends/trifecta:cal:dh:none | model | TIERCE | all | look_ahead | 67.52 | 61.67 to 73.64 (95%) | 66.23 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 359 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 63.04 | 58.31 to 68.01 (95%) | 66.23 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 360 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 62.99 | 58.39 to 67.75 (95%) | 66.04 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
-| 361 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 9+] | rule | PLACE | 8_plus\|fav > 2.0\|rank 9+ | look_ahead | 65.59 | 64.31 to 66.90 (95%) | 66.00 | 191680 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 362 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 9+] | rule | PLACE | all_fields\|fav > 2.0\|rank 9+ | look_ahead | 65.59 | 64.31 to 66.90 (95%) | 66.00 | 191680 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 363 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|all | cell | FORECAST | all | look_ahead | 64.21 | 61.03 to 67.53 (95%) | 65.74 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
-| 364 | japan-c5-exotic-dividends/trifecta:norm:harv:none | model | TIERCE | all | look_ahead | 66.92 | 61.07 to 72.95 (95%) | 65.70 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 365 | japan-c5-exotic-dividends/trifecta:cal:qc:none | model | TIERCE | all | look_ahead | 66.78 | 60.97 to 72.76 (95%) | 65.59 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 366 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_box:final_look_ahead | rule | TIERCE | all | look_ahead | 65.58 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 367 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_trio:final_look_ahead | rule | TIERCE | all | look_ahead | 65.58 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 368 | japan-c5-exotic-dividends/trifecta:norm:dh:none | model | TIERCE | all | look_ahead | 66.74 | 60.93 to 72.74 (95%) | 65.54 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 369 | japan-c5-exotic-dividends/trifecta:cal:harv:none | model | TIERCE | all | look_ahead | 66.63 | 60.80 to 72.67 (95%) | 65.43 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 370 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 61.89 | 57.23 to 66.81 (95%) | 65.40 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
-| 371 | japan-c5-exotic-dividends/trifecta:cal:hen:none | model | TIERCE | all | look_ahead | 66.53 | 60.79 to 72.53 (95%) | 65.36 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 372 | japan-c5-exotic-dividends/trifecta:norm:qc:none | model | TIERCE | all | look_ahead | 66.52 | 60.66 to 72.51 (95%) | 65.33 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 373 | japan-c5-exotic-dividends/trifecta:norm:hen:none | model | TIERCE | all | look_ahead | 66.48 | 60.68 to 72.47 (95%) | 65.30 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 374 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 58.95 | 53.33 to 65.14 (95%) | 64.73 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
-| 375 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 9+] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 9+ | look_ahead | 62.27 | 59.52 to 65.06 (95%) | 64.31 | 45088 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 376 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 9+] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 9+ | look_ahead | 62.27 | 59.52 to 65.06 (95%) | 64.31 | 45088 bets | 6 | jra | no depth table yet (pool-depth run) |
-| 377 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 59.16 | 53.95 to 64.73 (95%) | 64.25 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
-| 378 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 62.50 | 59.55 to 65.67 (95%) | 64.16 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
-| 379 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 61.77 | 59.30 to 64.42 (95%) | 63.07 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 380 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 61.33 | 58.64 to 64.23 (95%) | 62.91 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
-| 381 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 59.05 | 55.77 to 62.60 (95%) | 61.69 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
-| 382 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 58.72 | 55.83 to 61.73 (95%) | 60.84 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
-| 383 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 55.74 | 51.40 to 60.11 (95%) | 60.49 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
-| 384 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_5:final_look_ahead/comparator | comparator | QUINELLA | all | card_only | 60.18 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 385 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_20:final_look_ahead | rule | QUINELLA | all | look_ahead | 60.15 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 386 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_10:final_look_ahead | rule | QUINELLA | all | look_ahead | 60.01 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 387 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_5:final_look_ahead | rule | QUINELLA | all | look_ahead | 59.93 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 388 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 57.70 | 54.96 to 60.50 (95%) | 59.74 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
-| 389 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 52.89 | 48.07 to 57.93 (95%) | 59.48 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
-| 390 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|all | cell | FORECAST | all | look_ahead | 58.35 | 56.45 to 60.34 (95%) | 59.38 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
-| 391 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 54.47 | 51.50 to 57.65 (95%) | 57.42 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
-| 392 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_100:final_look_ahead | rule | TRIO | all | look_ahead | 56.95 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 393 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_50:final_look_ahead | rule | TRIO | all | look_ahead | 56.94 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 394 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_20:final_look_ahead | rule | TRIO | all | look_ahead | 56.78 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 395 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 53.59 | 50.59 to 56.78 (95%) | 56.71 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
-| 396 | japan-family-l-exotic-pool-choice/L4:same_bracket_vs_quinellas:card_only/comparator | comparator | QUINELLA | all | card_only | 56.71 | — | — | 41168 races | 18 | jra | no depth table yet (pool-depth run) |
-| 397 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_20:final_look_ahead/comparator | comparator | TRIO | all | card_only | 53.50 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
-| 398 | japan-family-l-exotic-pool-choice/L4:same_bracket_vs_quinellas:card_only | rule | BRACKET_QUINELLA | all | card_only | 51.42 | — | — | 41168 races | 18 | jra | no depth table yet (pool-depth run) |
-| 399 | japan-c5-exotic-dividends/sp:trifecta:cal:dh:none[super_premium] | model | TIERCE | super_premium | look_ahead | 37.67 | 11.85 to 68.94 (95%) | 46.01 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 400 | japan-c5-exotic-dividends/sp:trifecta:cal:harv:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 401 | japan-c5-exotic-dividends/sp:trifecta:cal:hen:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 402 | japan-c5-exotic-dividends/sp:trifecta:cal:qc:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 403 | japan-c5-exotic-dividends/sp:trifecta:norm:dh:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 404 | japan-c5-exotic-dividends/sp:trifecta:norm:harv:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 405 | japan-c5-exotic-dividends/sp:trifecta:norm:hen:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
-| 406 | japan-c5-exotic-dividends/sp:trifecta:norm:qc:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 33.92 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 1 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | 120.00 | 120.00 to 120.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 2 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t:walk_forward/skipped | comparator | PLACE | l7_skipped | decision_time | 120.00 | 120.00 to 120.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 3 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/skipped | comparator | QUINELLA_PLACE | l7_skipped | decision_time | 116.67 | 116.67 to 116.67 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 4 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/skipped | comparator | QUINELLA_PLACE | l7_skipped | decision_time | 116.67 | 116.67 to 116.67 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 5 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | 119.38 | 115.56 to 124.29 (95%) | 112.18 | 16 races | 98 | jra | no depth table yet (pool-depth run) |
+| 6 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t:walk_forward/kept | rule | PLACE | l7_kept | decision_time | 119.38 | 115.56 to 124.29 (95%) | 112.18 | 16 races | 98 | jra | no depth table yet (pool-depth run) |
+| 7 | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:board_at_t | rule | PLACE | all | decision_time | 114.76 | 111.67 to 118.89 (95%) | 110.15 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 8 | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:board_at_t | rule | PLACE | all | decision_time | 114.76 | 111.67 to 118.89 (95%) | 110.15 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 9 | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:board_at_t | rule | PLACE | all | decision_time | 114.76 | 111.67 to 118.89 (95%) | 110.15 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 10 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t | rule | PLACE | all | decision_time | 114.76 | 111.67 to 118.89 (95%) | 110.15 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 11 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t:walk_forward | rule | PLACE | all | decision_time | 114.76 | 111.67 to 118.89 (95%) | 110.15 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 12 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t/kept | rule | QUINELLA | l7_kept | decision_time | 141.17 | 108.48 to 181.11 (95%) | 108.16 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 13 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/kept | rule | QUINELLA | l7_kept | decision_time | 141.17 | 108.48 to 181.11 (95%) | 108.16 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 14 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:board_at_t | rule | QUINELLA | all | decision_time | 139.21 | 107.78 to 181.11 (95%) | 106.74 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 15 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:board_at_t | rule | QUINELLA | all | decision_time | 139.21 | 107.78 to 181.11 (95%) | 106.74 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 16 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:board_at_t | rule | QUINELLA | all | decision_time | 139.21 | 107.78 to 181.11 (95%) | 106.74 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 17 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t | rule | QUINELLA | all | decision_time | 139.21 | 107.78 to 181.11 (95%) | 106.74 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 18 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward | rule | QUINELLA | all | decision_time | 139.21 | 107.78 to 181.11 (95%) | 106.74 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 19 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 134.44 | 99.44 to 181.11 (95%) | 100.58 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 20 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 134.44 | 99.44 to 181.11 (95%) | 100.58 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 21 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 134.44 | 99.44 to 181.11 (95%) | 100.58 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 22 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 134.44 | 99.44 to 181.11 (95%) | 100.58 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 23 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/comparator | comparator | QUINELLA | all | decision_time | 134.44 | 99.44 to 181.11 (95%) | 100.58 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 24 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 2] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 2 | look_ahead | 95.14 | 91.56 to 98.73 (95%) | 93.18 | 3023 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 25 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 2] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 2 | look_ahead | 95.77 | 91.59 to 100.08 (95%) | 93.05 | 2032 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 26 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 2] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 2 | look_ahead | 94.80 | 90.51 to 99.24 (95%) | 92.13 | 1918 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 27 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 2] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 2 | look_ahead | 93.96 | 90.35 to 97.64 (95%) | 92.10 | 2818 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 28 | japan-c5-exotic-dividends/sp:quinella:cal:dh:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 29 | japan-c5-exotic-dividends/sp:quinella:cal:harv:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 30 | japan-c5-exotic-dividends/sp:quinella:cal:hen:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 31 | japan-c5-exotic-dividends/sp:quinella:cal:qc:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 32 | japan-c5-exotic-dividends/sp:quinella:norm:dh:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 33 | japan-c5-exotic-dividends/sp:quinella:norm:harv:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 34 | japan-c5-exotic-dividends/sp:quinella:norm:hen:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 35 | japan-c5-exotic-dividends/sp:quinella:norm:qc:none[super_premium] | model | QUINELLA | super_premium | look_ahead | 96.03 | 78.65 to 114.21 (95%) | 91.41 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 36 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 2–3] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 2–3 | look_ahead | 92.59 | 89.47 to 95.73 (95%) | 91.31 | 5599 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 37 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 2–3] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 2–3 | look_ahead | 92.51 | 89.39 to 95.65 (95%) | 91.24 | 6011 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 38 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 2–3] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 2–3 | look_ahead | 92.60 | 88.86 to 96.38 (95%) | 90.83 | 3803 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 39 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 2–3] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 2–3 | look_ahead | 92.26 | 88.65 to 96.05 (95%) | 90.59 | 4035 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 40 | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:board_at_t | rule | PLACE | all | decision_time | 111.90 | 96.67 to 123.33 (95%) | 90.48 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 41 | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:board_at_t | rule | PLACE | all | decision_time | 111.90 | 96.67 to 123.33 (95%) | 90.48 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 42 | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:board_at_t | rule | PLACE | all | decision_time | 111.90 | 96.67 to 123.33 (95%) | 90.48 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 43 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t | rule | PLACE | all | decision_time | 111.90 | 96.67 to 123.33 (95%) | 90.48 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 44 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t:walk_forward | rule | PLACE | all | decision_time | 111.90 | 96.67 to 123.33 (95%) | 90.48 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 45 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:dh:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.24 | 87.90 to 94.59 (95%) | 89.96 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 46 | japan-c5-exotic-dividends/sp:place:norm:dh:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.24 | 87.90 to 94.59 (95%) | 89.96 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 47 | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 48 | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 49 | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 50 | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 51 | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 52 | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 53 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 54 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t:walk_forward/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 55 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 56 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t:walk_forward/comparator | comparator | PLACE | all | decision_time | 112.86 | 96.67 to 125.00 (95%) | 89.95 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 57 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 125.56 | 102.96 to 142.50 (95%) | 89.93 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 58 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 125.56 | 102.96 to 142.50 (95%) | 89.93 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 59 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 125.56 | 102.96 to 142.50 (95%) | 89.93 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 60 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 125.56 | 102.96 to 142.50 (95%) | 89.93 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 61 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward | rule | QUINELLA_PLACE | all | decision_time | 125.56 | 102.96 to 142.50 (95%) | 89.93 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 62 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:dh:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.15 | 87.67 to 94.61 (95%) | 89.80 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 63 | japan-c5-exotic-dividends/sp:place:cal:dh:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.15 | 87.67 to 94.61 (95%) | 89.80 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 64 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:harv:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 65 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:hen:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 66 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:qc:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 67 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:harv:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 68 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:hen:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 69 | japan-c5-exotic-dividends/sp:place:cal:harv:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 70 | japan-c5-exotic-dividends/sp:place:cal:hen:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 71 | japan-c5-exotic-dividends/sp:place:cal:qc:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 72 | japan-c5-exotic-dividends/sp:place:norm:harv:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 73 | japan-c5-exotic-dividends/sp:place:norm:hen:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 91.13 | 87.65 to 94.57 (95%) | 89.79 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 74 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | 112.50 | 96.67 to 125.45 (95%) | 89.63 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 75 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t:walk_forward/kept | rule | PLACE | l7_kept | decision_time | 112.50 | 96.67 to 125.45 (95%) | 89.63 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 76 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:qc:none:tick:bound[super_premium] | model | PLACE | super_premium | look_ahead | 90.88 | 87.44 to 94.30 (95%) | 89.59 | 443 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 77 | japan-c5-exotic-dividends/sp:place:norm:qc:none:stat:bound[super_premium] | model | PLACE | super_premium | look_ahead | 90.88 | 87.44 to 94.30 (95%) | 89.59 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 78 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 126.35 | 102.96 to 143.89 (95%) | 89.37 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 79 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 126.35 | 102.96 to 143.89 (95%) | 89.37 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 80 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 126.35 | 102.96 to 143.89 (95%) | 89.37 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 81 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 126.35 | 102.96 to 143.89 (95%) | 89.37 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 82 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/comparator | comparator | QUINELLA_PLACE | all | decision_time | 126.35 | 102.96 to 143.89 (95%) | 89.37 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 83 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 2–3] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 2–3 | look_ahead | 93.03 | 87.03 to 98.98 (95%) | 89.25 | 1976 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 84 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 2] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 2 | look_ahead | 93.83 | 87.02 to 100.68 (95%) | 89.02 | 991 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 85 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 3] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 3 | look_ahead | 91.20 | 86.57 to 95.87 (95%) | 88.98 | 2781 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 86 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 2–3] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 2–3 | look_ahead | 92.57 | 86.77 to 98.73 (95%) | 88.92 | 1796 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 87 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead:walk_forward | rule | PLACE | all | look_ahead | 88.83 | 88.26 to 89.40 (95%) | 88.80 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 88 | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 88.63 | 88.20 to 89.06 (95%) | 88.61 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 89 | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 88.63 | 88.20 to 89.06 (95%) | 88.61 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 90 | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 88.63 | 88.20 to 89.06 (95%) | 88.61 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 91 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 88.63 | 88.20 to 89.06 (95%) | 88.61 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 92 | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 88.63 | 88.20 to 89.06 (95%) | 88.61 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 93 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 4–5] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 4–5 | look_ahead | 90.78 | 85.79 to 95.82 (95%) | 88.38 | 3802 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 94 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/kept | rule | QUINELLA_PLACE | l7_kept | decision_time | 126.83 | 102.96 to 146.36 (95%) | 88.16 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 95 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/kept | rule | QUINELLA_PLACE | l7_kept | decision_time | 126.83 | 102.96 to 146.36 (95%) | 88.16 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 96 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 2] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 2 | look_ahead | 92.18 | 85.50 to 99.07 (95%) | 87.99 | 900 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 97 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 3] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 3 | look_ahead | 89.85 | 85.31 to 94.44 (95%) | 87.96 | 2988 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 98 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t/kept | rule | FORECAST | l7_kept | decision_time | 129.67 | 100.76 to 165.00 (95%) | 87.91 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 99 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/kept | rule | FORECAST | l7_kept | decision_time | 129.67 | 100.76 to 165.00 (95%) | 87.91 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 100 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 3] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 3 | look_ahead | 90.36 | 84.81 to 96.03 (95%) | 87.63 | 1885 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 101 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 4–5] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 4–5 | look_ahead | 89.58 | 84.66 to 94.58 (95%) | 87.49 | 4026 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 102 | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:board_at_t | rule | FORECAST | all | decision_time | 128.25 | 100.69 to 165.00 (95%) | 87.44 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 103 | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:board_at_t | rule | FORECAST | all | decision_time | 128.25 | 100.69 to 165.00 (95%) | 87.44 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 104 | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:board_at_t | rule | FORECAST | all | decision_time | 128.25 | 100.69 to 165.00 (95%) | 87.44 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 105 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t | rule | FORECAST | all | decision_time | 128.25 | 100.69 to 165.00 (95%) | 87.44 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 106 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward | rule | FORECAST | all | decision_time | 128.25 | 100.69 to 165.00 (95%) | 87.44 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 107 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 3] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 3 | look_ahead | 92.96 | 84.51 to 101.85 (95%) | 87.00 | 896 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 108 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 3] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 3 | look_ahead | 92.21 | 83.84 to 100.72 (95%) | 86.77 | 985 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 109 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 3] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 3 | look_ahead | 88.69 | 83.29 to 94.10 (95%) | 86.54 | 2003 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 110 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead:walk_forward/kept | rule | PLACE | l7_kept | look_ahead | 86.05 | 85.34 to 86.75 (95%) | 86.02 | 19110 races | 98 | jra | no depth table yet (pool-depth run) |
+| 111 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 2] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 2 | look_ahead | 85.96 | 84.34 to 87.56 (95%) | 85.79 | 8384 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 112 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | 85.79 | 85.27 to 86.32 (95%) | 85.77 | 34517 races | 98 | jra | no depth table yet (pool-depth run) |
+| 113 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 2] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 2 | look_ahead | 85.91 | 84.32 to 87.50 (95%) | 85.75 | 8676 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 114 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead:walk_forward | rule | PLACE | all | look_ahead | 85.75 | 85.08 to 86.41 (95%) | 85.72 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 115 | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 85.33 | 84.85 to 85.82 (95%) | 85.32 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 116 | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 85.33 | 84.85 to 85.82 (95%) | 85.32 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 117 | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 85.33 | 84.85 to 85.82 (95%) | 85.32 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 118 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 85.33 | 84.85 to 85.82 (95%) | 85.32 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 119 | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:final_look_ahead | rule | PLACE | all | look_ahead | 85.33 | 84.85 to 85.82 (95%) | 85.32 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 120 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:dh:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 86.08 | 81.49 to 90.63 (95%) | 84.94 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 121 | japan-c5-exotic-dividends/sp:place:norm:dh:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 86.08 | 81.49 to 90.63 (95%) | 84.94 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 122 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 6–8] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 6–8 | look_ahead | 87.31 | 80.91 to 94.09 (95%) | 84.93 | 5684 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 123 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 2–3] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 2–3 | look_ahead | 85.02 | 83.74 to 86.30 (95%) | 84.93 | 16668 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 124 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead:walk_forward/kept | rule | PLACE | l7_kept | look_ahead | 84.91 | 84.20 to 85.61 (95%) | 84.88 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 125 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:dh:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 126 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:harv:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 127 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:hen:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 128 | japan-c5-exotic-dividends-per-ticket/sp:place:cal:qc:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 129 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:harv:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 130 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:hen:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 131 | japan-c5-exotic-dividends/sp:place:cal:dh:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 132 | japan-c5-exotic-dividends/sp:place:cal:harv:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 133 | japan-c5-exotic-dividends/sp:place:cal:hen:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 134 | japan-c5-exotic-dividends/sp:place:cal:qc:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 135 | japan-c5-exotic-dividends/sp:place:norm:harv:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 136 | japan-c5-exotic-dividends/sp:place:norm:hen:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.94 | 81.20 to 90.62 (95%) | 84.77 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 137 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 2–3] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 2–3 | look_ahead | 84.83 | 83.58 to 86.07 (95%) | 84.74 | 17252 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 138 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 4–5] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 4–5 | look_ahead | 85.60 | 81.54 to 89.69 (95%) | 84.74 | 5594 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 139 | japan-c5-exotic-dividends-per-ticket/place:norm:qc:none:tick:bound | model | PLACE | all | look_ahead | 84.64 | 83.97 to 85.32 (95%) | 84.62 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 140 | japan-c5-exotic-dividends/place:norm:qc:none:stat:bound | model | PLACE | all | look_ahead | 84.64 | 83.97 to 85.32 (95%) | 84.62 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 141 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead:walk_forward/comparator | comparator | PLACE | all | look_ahead | 84.60 | 83.91 to 85.28 (95%) | 84.57 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 142 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead:walk_forward/comparator | comparator | PLACE | all | look_ahead | 84.60 | 83.91 to 85.28 (95%) | 84.57 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 143 | japan-c5-exotic-dividends-per-ticket/place:cal:hen:none:tick:bound | model | PLACE | all | look_ahead | 84.59 | 83.91 to 85.26 (95%) | 84.56 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 144 | japan-c5-exotic-dividends/place:cal:hen:none:stat:bound | model | PLACE | all | look_ahead | 84.59 | 83.91 to 85.26 (95%) | 84.56 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 145 | japan-c5-exotic-dividends-per-ticket/place:norm:dh:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.25 (95%) | 84.55 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 146 | japan-c5-exotic-dividends/place:norm:dh:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.25 (95%) | 84.55 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 147 | japan-c5-exotic-dividends-per-ticket/place:cal:harv:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.55 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 148 | japan-c5-exotic-dividends/place:cal:harv:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.55 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 149 | japan-c5-exotic-dividends-per-ticket/place:norm:hen:none:tick:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.54 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 150 | japan-c5-exotic-dividends/place:norm:hen:none:stat:bound | model | PLACE | all | look_ahead | 84.57 | 83.90 to 85.24 (95%) | 84.54 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 151 | japan-c5-exotic-dividends-per-ticket/sp:place:norm:qc:none:tick:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.58 | 80.91 to 90.27 (95%) | 84.50 | 342 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 152 | japan-c5-exotic-dividends/sp:place:norm:qc:none:stat:drop[super_premium] | model | PLACE | super_premium | look_ahead | 85.58 | 80.91 to 90.27 (95%) | 84.50 | 342 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 153 | japan-c5-exotic-dividends-per-ticket/place:cal:dh:none:tick:bound | model | PLACE | all | look_ahead | 84.49 | 83.82 to 85.16 (95%) | 84.47 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 154 | japan-c5-exotic-dividends/place:cal:dh:none:stat:bound | model | PLACE | all | look_ahead | 84.49 | 83.82 to 85.16 (95%) | 84.47 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 155 | japan-c5-exotic-dividends-per-ticket/place:cal:qc:none:tick:bound | model | PLACE | all | look_ahead | 84.47 | 83.80 to 85.14 (95%) | 84.45 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 156 | japan-c5-exotic-dividends/place:cal:qc:none:stat:bound | model | PLACE | all | look_ahead | 84.47 | 83.80 to 85.14 (95%) | 84.45 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 157 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | 84.45 | 83.93 to 84.96 (95%) | 84.43 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 158 | japan-c5-exotic-dividends-per-ticket/place:norm:harv:none:tick:bound | model | PLACE | all | look_ahead | 84.44 | 83.77 to 85.12 (95%) | 84.42 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 159 | japan-c5-exotic-dividends/place:norm:harv:none:stat:bound | model | PLACE | all | look_ahead | 84.44 | 83.77 to 85.12 (95%) | 84.42 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 160 | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 161 | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 162 | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 163 | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 164 | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 165 | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 166 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 167 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 168 | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 169 | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 84.10 | 83.60 to 84.60 (95%) | 84.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 170 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 4–5] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 4–5 | look_ahead | 84.80 | 80.81 to 88.82 (95%) | 84.08 | 5998 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 171 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 6–8] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 6–8 | look_ahead | 85.87 | 79.53 to 92.59 (95%) | 84.00 | 5845 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 172 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 3] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 3 | look_ahead | 84.07 | 82.02 to 86.10 (95%) | 83.89 | 8284 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 173 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 3] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 3 | look_ahead | 83.73 | 81.73 to 85.71 (95%) | 83.57 | 8576 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 174 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:dh:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 175 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:harv:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 176 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:hen:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 177 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:dh:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 178 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:hen:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 179 | japan-c5-exotic-dividends/sp:wide:cal:dh:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 180 | japan-c5-exotic-dividends/sp:wide:cal:harv:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 181 | japan-c5-exotic-dividends/sp:wide:cal:hen:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 182 | japan-c5-exotic-dividends/sp:wide:norm:dh:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 183 | japan-c5-exotic-dividends/sp:wide:norm:hen:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.95 | 79.62 to 103.98 (95%) | 83.38 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 184 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:dh:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 185 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:harv:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 186 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:hen:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 187 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:dh:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 188 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:hen:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 189 | japan-c5-exotic-dividends/sp:wide:cal:dh:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 190 | japan-c5-exotic-dividends/sp:wide:cal:harv:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 191 | japan-c5-exotic-dividends/sp:wide:cal:hen:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 192 | japan-c5-exotic-dividends/sp:wide:norm:dh:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 193 | japan-c5-exotic-dividends/sp:wide:norm:hen:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 91.81 | 79.42 to 103.92 (95%) | 83.24 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 194 | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:board_at_t/comparator | comparator | FORECAST | all | decision_time | 123.49 | 92.36 to 165.00 (95%) | 83.14 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 195 | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:board_at_t/comparator | comparator | FORECAST | all | decision_time | 123.49 | 92.36 to 165.00 (95%) | 83.14 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 196 | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:board_at_t/comparator | comparator | FORECAST | all | decision_time | 123.49 | 92.36 to 165.00 (95%) | 83.14 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 197 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t/comparator | comparator | FORECAST | all | decision_time | 123.49 | 92.36 to 165.00 (95%) | 83.14 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 198 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/comparator | comparator | FORECAST | all | decision_time | 123.49 | 92.36 to 165.00 (95%) | 83.14 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 199 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 6–8] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 6–8 | look_ahead | 84.03 | 78.68 to 89.49 (95%) | 83.08 | 8369 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 200 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:qc:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 201 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:harv:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 202 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:qc:none:tick:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 203 | japan-c5-exotic-dividends/sp:wide:cal:qc:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 204 | japan-c5-exotic-dividends/sp:wide:norm:harv:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 205 | japan-c5-exotic-dividends/sp:wide:norm:qc:none:stat:bound[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.96 | 78.66 to 103.21 (95%) | 82.74 | 395 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 206 | japan-c5-exotic-dividends-per-ticket/sp:wide:cal:qc:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 207 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:harv:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 208 | japan-c5-exotic-dividends-per-ticket/sp:wide:norm:qc:none:tick:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 209 | japan-c5-exotic-dividends/sp:wide:cal:qc:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 210 | japan-c5-exotic-dividends/sp:wide:norm:harv:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 211 | japan-c5-exotic-dividends/sp:wide:norm:qc:none:stat:drop[super_premium] | model | QUINELLA_PLACE | super_premium | look_ahead | 90.82 | 78.40 to 103.15 (95%) | 82.59 | 392 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 212 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead:walk_forward | rule | QUINELLA_PLACE | all | look_ahead | 81.95 | 80.94 to 82.97 (95%) | 81.90 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 213 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 6–8] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 6–8 | look_ahead | 82.15 | 76.94 to 87.37 (95%) | 81.71 | 8654 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 214 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 81.67 | 80.92 to 82.43 (95%) | 81.65 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 215 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 81.67 | 80.92 to 82.43 (95%) | 81.65 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 216 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 81.67 | 80.92 to 82.43 (95%) | 81.65 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 217 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 81.67 | 80.92 to 82.43 (95%) | 81.65 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 218 | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 81.67 | 80.92 to 82.43 (95%) | 81.65 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 219 | japan-c5-exotic-dividends/quinella:norm:hen:none | model | QUINELLA | all | look_ahead | 81.19 | 78.99 to 83.44 (95%) | 81.15 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 220 | japan-c5-exotic-dividends/quinella:cal:qc:none | model | QUINELLA | all | look_ahead | 81.11 | 78.89 to 83.40 (95%) | 81.07 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 221 | japan-c5-exotic-dividends/quinella:norm:harv:none | model | QUINELLA | all | look_ahead | 81.11 | 78.90 to 83.36 (95%) | 81.07 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 222 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 2] | rule | PLACE | all_fields\|fav > 2.0\|rank 2 | look_ahead | 81.04 | 80.27 to 81.81 (95%) | 81.03 | 31124 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 223 | japan-c5-exotic-dividends/quinella:cal:harv:none | model | QUINELLA | all | look_ahead | 81.05 | 78.82 to 83.31 (95%) | 81.01 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 224 | japan-c5-exotic-dividends/quinella:norm:dh:none | model | QUINELLA | all | look_ahead | 81.05 | 78.83 to 83.31 (95%) | 81.00 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 225 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 2] | rule | PLACE | 8_plus\|fav > 2.0\|rank 2 | look_ahead | 80.99 | 80.23 to 81.76 (95%) | 80.99 | 30852 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 226 | japan-c5-exotic-dividends/quinella:norm:qc:none | model | QUINELLA | all | look_ahead | 81.00 | 78.77 to 83.26 (95%) | 80.96 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 227 | japan-c5-exotic-dividends/quinella:cal:dh:none | model | QUINELLA | all | look_ahead | 80.95 | 78.72 to 83.21 (95%) | 80.91 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 228 | japan-c5-exotic-dividends/quinella:cal:hen:none | model | QUINELLA | all | look_ahead | 80.92 | 78.70 to 83.19 (95%) | 80.88 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 229 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead:walk_forward/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | 80.89 | 79.81 to 81.97 (95%) | 80.84 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 230 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead:walk_forward/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.73 | 79.69 to 81.81 (95%) | 80.68 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 231 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead:walk_forward | rule | WIN | all | look_ahead | 80.81 | 79.61 to 81.99 (95%) | 80.60 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 232 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:final_look_ahead | rule | QUINELLA | all | look_ahead | 80.57 | 79.48 to 81.64 (95%) | 80.56 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 233 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:final_look_ahead | rule | QUINELLA | all | look_ahead | 80.57 | 79.48 to 81.64 (95%) | 80.56 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 234 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:final_look_ahead | rule | QUINELLA | all | look_ahead | 80.57 | 79.48 to 81.64 (95%) | 80.56 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 235 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead | rule | QUINELLA | all | look_ahead | 80.57 | 79.48 to 81.64 (95%) | 80.56 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 236 | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:final_look_ahead | rule | QUINELLA | all | look_ahead | 80.57 | 79.48 to 81.64 (95%) | 80.56 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 237 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | 80.57 | 79.77 to 81.38 (95%) | 80.54 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 238 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | 92.00 | 0.00 to 153.33 (95%) | 80.49 | 5 races | 98 | jra | no depth table yet (pool-depth run) |
+| 239 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t:walk_forward/skipped | comparator | PLACE | l7_skipped | decision_time | 92.00 | 0.00 to 153.33 (95%) | 80.49 | 5 races | 98 | jra | no depth table yet (pool-depth run) |
+| 240 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.32 | 79.53 to 81.10 (95%) | 80.29 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 241 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.32 | 79.53 to 81.10 (95%) | 80.29 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 242 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.32 | 79.53 to 81.10 (95%) | 80.29 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 243 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.32 | 79.53 to 81.10 (95%) | 80.29 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 244 | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 80.32 | 79.53 to 81.10 (95%) | 80.29 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 245 | japan-c5-exotic-dividends-per-ticket/wide:cal:dh:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.36 | 79.01 to 81.71 (95%) | 80.28 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 246 | japan-c5-exotic-dividends/wide:cal:dh:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.36 | 79.01 to 81.71 (95%) | 80.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 247 | japan-c5-exotic-dividends-per-ticket/wide:norm:qc:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.32 | 78.96 to 81.66 (95%) | 80.24 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 248 | japan-c5-exotic-dividends/wide:norm:qc:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.32 | 78.96 to 81.66 (95%) | 80.24 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 249 | japan-c5-exotic-dividends-per-ticket/wide:norm:hen:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.26 | 78.89 to 81.60 (95%) | 80.18 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 250 | japan-c5-exotic-dividends/wide:norm:hen:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.26 | 78.89 to 81.60 (95%) | 80.18 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 251 | japan-c5-exotic-dividends-per-ticket/wide:norm:harv:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.22 | 78.87 to 81.58 (95%) | 80.15 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 252 | japan-c5-exotic-dividends/wide:norm:harv:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.22 | 78.87 to 81.58 (95%) | 80.15 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 253 | japan-c5-exotic-dividends-per-ticket/wide:cal:harv:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.20 | 78.84 to 81.55 (95%) | 80.13 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 254 | japan-c5-exotic-dividends/wide:cal:harv:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.20 | 78.84 to 81.55 (95%) | 80.13 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 255 | japan-c5-exotic-dividends-per-ticket/wide:cal:qc:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.19 | 78.84 to 81.53 (95%) | 80.12 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 256 | japan-c5-exotic-dividends/wide:cal:qc:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.19 | 78.84 to 81.53 (95%) | 80.12 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 257 | japan-c5-exotic-dividends-per-ticket/wide:norm:dh:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.18 | 78.83 to 81.53 (95%) | 80.11 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 258 | japan-c5-exotic-dividends/wide:norm:dh:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.18 | 78.83 to 81.53 (95%) | 80.11 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 259 | japan-c5-exotic-dividends-per-ticket/wide:cal:hen:none:tick:bound | model | QUINELLA_PLACE | all | look_ahead | 80.17 | 78.82 to 81.51 (95%) | 80.10 | 23871 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 260 | japan-c5-exotic-dividends/wide:cal:hen:none:stat:bound | model | QUINELLA_PLACE | all | look_ahead | 80.17 | 78.82 to 81.51 (95%) | 80.10 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 261 | japan-c5-exotic-dividends-per-ticket/wide:cal:dh:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.16 | 78.80 to 81.51 (95%) | 80.08 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 262 | japan-c5-exotic-dividends/wide:cal:dh:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.16 | 78.80 to 81.51 (95%) | 80.08 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 263 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead:walk_forward | rule | QUINELLA | all | look_ahead | 80.08 | 78.64 to 81.53 (95%) | 80.06 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 264 | japan-c5-exotic-dividends-per-ticket/wide:norm:qc:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.11 | 78.75 to 81.46 (95%) | 80.04 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 265 | japan-c5-exotic-dividends/wide:norm:qc:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.11 | 78.75 to 81.46 (95%) | 80.04 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 266 | japan-debut-prior-segments-final-win/segment:C3/debut | member | WIN | all | look_ahead | 80.00 | 80.00 to 80.00 (95%) | — | 3 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 267 | japan-c5-exotic-dividends-per-ticket/wide:norm:hen:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.05 | 78.68 to 81.41 (95%) | 79.98 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 268 | japan-c5-exotic-dividends/wide:norm:hen:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.05 | 78.68 to 81.41 (95%) | 79.98 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 269 | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:final_look_ahead | rule | WIN | all | look_ahead | 80.09 | 79.16 to 81.01 (95%) | 79.98 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 270 | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:final_look_ahead | rule | WIN | all | look_ahead | 80.09 | 79.16 to 81.01 (95%) | 79.98 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 271 | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:final_look_ahead | rule | WIN | all | look_ahead | 80.09 | 79.16 to 81.01 (95%) | 79.98 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 272 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead | rule | WIN | all | look_ahead | 80.09 | 79.16 to 81.01 (95%) | 79.98 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 273 | japan-family-l-floor-tail-favourite/L7:handicap:WIN:final_look_ahead | rule | WIN | all | look_ahead | 80.09 | 79.16 to 81.01 (95%) | 79.98 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 274 | japan-c5-exotic-dividends-per-ticket/wide:norm:harv:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.02 | 78.66 to 81.38 (95%) | 79.94 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 275 | japan-c5-exotic-dividends/wide:norm:harv:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.02 | 78.66 to 81.38 (95%) | 79.94 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 276 | japan-c5-exotic-dividends-per-ticket/wide:cal:harv:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 80.00 | 78.63 to 81.35 (95%) | 79.92 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 277 | japan-c5-exotic-dividends/wide:cal:harv:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 80.00 | 78.63 to 81.35 (95%) | 79.92 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 278 | japan-c5-exotic-dividends-per-ticket/wide:cal:qc:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.99 | 78.62 to 81.33 (95%) | 79.92 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 279 | japan-c5-exotic-dividends/wide:cal:qc:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.99 | 78.62 to 81.33 (95%) | 79.92 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 280 | japan-c5-exotic-dividends-per-ticket/wide:norm:dh:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.98 | 78.62 to 81.33 (95%) | 79.91 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 281 | japan-c5-exotic-dividends/wide:norm:dh:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.98 | 78.62 to 81.33 (95%) | 79.91 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 282 | japan-c5-exotic-dividends-per-ticket/wide:cal:hen:none:tick:drop | model | QUINELLA_PLACE | all | look_ahead | 79.97 | 78.61 to 81.31 (95%) | 79.89 | 23709 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 283 | japan-c5-exotic-dividends/wide:cal:hen:none:stat:drop | model | QUINELLA_PLACE | all | look_ahead | 79.97 | 78.61 to 81.31 (95%) | 79.89 | 23709 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 284 | japan-c4-meld-final-win/from2015:standalone:ix_trainer_debut | member | WIN | all | look_ahead | 83.58 | 78.27 to 88.92 (95%) | 79.81 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 285 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 2–3] | rule | PLACE | all_fields\|fav > 2.0\|rank 2–3 | look_ahead | 79.76 | 79.22 to 80.30 (95%) | 79.76 | 61376 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 286 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 2–3] | rule | PLACE | 8_plus\|fav > 2.0\|rank 2–3 | look_ahead | 79.70 | 79.17 to 80.25 (95%) | 79.70 | 60843 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 287 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:final_look_ahead | rule | PLACE | all | look_ahead | 79.68 | 79.36 to 80.00 (95%) | 79.68 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 288 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:final_look_ahead | rule | PLACE | all | look_ahead | 79.68 | 79.36 to 80.00 (95%) | 79.68 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 289 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:final_look_ahead | rule | PLACE | all | look_ahead | 79.68 | 79.36 to 80.00 (95%) | 79.68 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 290 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead | rule | PLACE | all | look_ahead | 79.68 | 79.36 to 80.00 (95%) | 79.68 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 291 | japan-family-l-floor-tail-favourite/L3:PLACE:above_51:final_look_ahead | rule | PLACE | all | look_ahead | 79.68 | 79.36 to 80.00 (95%) | 79.68 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 292 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead:walk_forward | rule | PLACE | all | look_ahead | 79.64 | 79.21 to 80.07 (95%) | 79.64 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 293 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 79.83 | 76.64 to 83.02 (95%) | 79.60 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 294 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank all others] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank all others | look_ahead | 79.44 | 75.51 to 83.51 (95%) | 79.58 | 22623 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 295 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 79.76 | 76.70 to 82.87 (95%) | 79.54 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 296 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead:walk_forward/kept | rule | WIN | l7_kept | look_ahead | 79.69 | 78.41 to 80.94 (95%) | 79.48 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 297 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 4–5] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 4–5 | look_ahead | 79.43 | 77.64 to 81.28 (95%) | 79.46 | 16547 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 298 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead:walk_forward/skipped | comparator | PLACE | l7_skipped | look_ahead | 79.30 | 75.84 to 82.83 (95%) | 79.43 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 299 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead/kept | rule | QUINELLA | l7_kept | look_ahead | 79.40 | 78.24 to 80.54 (95%) | 79.39 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 300 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:final_look_ahead | rule | WIN | all | look_ahead | 79.41 | 78.77 to 80.05 (95%) | 79.36 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 301 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:final_look_ahead | rule | WIN | all | look_ahead | 79.41 | 78.77 to 80.05 (95%) | 79.36 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 302 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:final_look_ahead | rule | WIN | all | look_ahead | 79.41 | 78.77 to 80.05 (95%) | 79.36 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 303 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead | rule | WIN | all | look_ahead | 79.41 | 78.77 to 80.05 (95%) | 79.36 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 304 | japan-family-l-floor-tail-favourite/L3:WIN:above_51:final_look_ahead | rule | WIN | all | look_ahead | 79.41 | 78.77 to 80.05 (95%) | 79.36 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 305 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank all others] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank all others | look_ahead | 79.10 | 75.26 to 83.14 (95%) | 79.29 | 23240 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 306 | japan-c4-meld-final-win/from2015:standalone:ix_trainer_x_track | member | WIN | all | look_ahead | 82.42 | 77.35 to 87.55 (95%) | 79.25 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 307 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead:walk_forward/comparator | comparator | WIN | all | look_ahead | 79.43 | 78.20 to 80.66 (95%) | 79.24 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 308 | japan-c5-exotic-dividends/win:cal:-:none | model | WIN | all | look_ahead | 79.43 | 78.19 to 80.67 (95%) | 79.24 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 309 | japan-c5-exotic-dividends/win:norm:-:none | model | WIN | all | look_ahead | 79.43 | 78.19 to 80.67 (95%) | 79.24 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 310 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead:walk_forward | rule | WIN | all | look_ahead | 79.09 | 78.22 to 79.95 (95%) | 79.00 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 311 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 4–5] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 4–5 | look_ahead | 78.95 | 77.11 to 80.75 (95%) | 79.00 | 17123 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 312 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead:walk_forward/kept | rule | QUINELLA | l7_kept | look_ahead | 78.91 | 77.39 to 80.44 (95%) | 78.89 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 313 | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 78.87 | 77.74 to 79.97 (95%) | 78.86 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 314 | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 78.87 | 77.74 to 79.97 (95%) | 78.86 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 315 | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 78.87 | 77.74 to 79.97 (95%) | 78.86 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 316 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 78.87 | 77.74 to 79.97 (95%) | 78.86 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 317 | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 78.87 | 77.74 to 79.97 (95%) | 78.86 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 318 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead:walk_forward/skipped | comparator | PLACE | l7_skipped | look_ahead | 78.76 | 76.84 to 80.71 (95%) | 78.83 | 4761 races | 98 | jra | no depth table yet (pool-depth run) |
+| 319 | japan-c4-meld-final-win/from2015:standalone:ix_horse_aptitude | member | WIN | all | look_ahead | 81.80 | 76.71 to 86.97 (95%) | 78.82 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 320 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead/kept | rule | WIN | l7_kept | look_ahead | 78.89 | 77.90 to 79.87 (95%) | 78.78 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 321 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 6–8] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 6–8 | look_ahead | 77.10 | 68.18 to 86.41 (95%) | 78.70 | 2685 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 322 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 79.31 | 73.91 to 84.70 (95%) | 78.69 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 323 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 79.26 | 73.85 to 84.65 (95%) | 78.64 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 324 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:final_look_ahead | rule | PLACE | all | look_ahead | 78.62 | 78.25 to 79.01 (95%) | 78.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 325 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:final_look_ahead | rule | PLACE | all | look_ahead | 78.62 | 78.25 to 79.01 (95%) | 78.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 326 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:final_look_ahead | rule | PLACE | all | look_ahead | 78.62 | 78.25 to 79.01 (95%) | 78.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 327 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead | rule | PLACE | all | look_ahead | 78.62 | 78.25 to 79.01 (95%) | 78.63 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 328 | japan-family-l-floor-tail-favourite/L3:PLACE:above_101:final_look_ahead | rule | PLACE | all | look_ahead | 78.62 | 78.25 to 79.01 (95%) | 78.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 329 | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 78.64 | 77.67 to 79.58 (95%) | 78.54 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 330 | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 78.64 | 77.67 to 79.58 (95%) | 78.54 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 331 | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 78.64 | 77.67 to 79.58 (95%) | 78.54 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 332 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 78.64 | 77.67 to 79.58 (95%) | 78.54 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 333 | japan-family-l-floor-tail-favourite/L7:handicap:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 78.64 | 77.67 to 79.58 (95%) | 78.54 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 334 | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | 78.40 | 75.94 to 80.91 (95%) | 78.53 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 335 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:final_look_ahead | rule | WIN | all | look_ahead | 78.60 | 77.78 to 79.41 (95%) | 78.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 336 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:final_look_ahead | rule | WIN | all | look_ahead | 78.60 | 77.78 to 79.41 (95%) | 78.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 337 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:final_look_ahead | rule | WIN | all | look_ahead | 78.60 | 77.78 to 79.41 (95%) | 78.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 338 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead | rule | WIN | all | look_ahead | 78.60 | 77.78 to 79.41 (95%) | 78.52 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 339 | japan-family-l-floor-tail-favourite/L3:WIN:above_101:final_look_ahead | rule | WIN | all | look_ahead | 78.60 | 77.78 to 79.41 (95%) | 78.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 340 | japan-c4-meld-final-win/from2015:standalone:ix_base | member | WIN | all | look_ahead | 81.29 | 76.36 to 86.53 (95%) | 78.52 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 341 | japan-c4-meld-final-win/from2015:standalone:ix_horse_x_jockey | member | WIN | all | look_ahead | 81.29 | 76.36 to 86.53 (95%) | 78.52 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 342 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead:walk_forward/comparator | comparator | QUINELLA | all | look_ahead | 78.52 | 77.04 to 80.04 (95%) | 78.50 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 343 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 78.58 | 76.33 to 80.83 (95%) | 78.47 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 344 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 3] | rule | PLACE | all_fields\|fav > 2.0\|rank 3 | look_ahead | 78.44 | 77.53 to 79.37 (95%) | 78.46 | 30252 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 345 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead:walk_forward | rule | TRIO | all | look_ahead | 78.90 | 75.84 to 82.03 (95%) | 78.41 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 346 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 3] | rule | PLACE | 8_plus\|fav > 2.0\|rank 3 | look_ahead | 78.37 | 77.45 to 79.29 (95%) | 78.39 | 29991 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 347 | japan-c4-meld-final-win/from2015:standalone:ix_transfer_step | member | WIN | all | look_ahead | 81.05 | 75.99 to 86.18 (95%) | 78.35 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 348 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead:walk_forward | rule | PLACE | all | look_ahead | 78.32 | 77.83 to 78.84 (95%) | 78.33 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 349 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 78.37 | 76.53 to 80.23 (95%) | 78.30 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 350 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 78.37 | 76.16 to 80.60 (95%) | 78.27 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 351 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 78.63 | 74.31 to 83.12 (95%) | 78.23 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 352 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 78.30 | 76.39 to 80.20 (95%) | 78.23 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 353 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:final_look_ahead | rule | TRIO | all | look_ahead | 78.45 | 76.24 to 80.73 (95%) | 78.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 354 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:final_look_ahead | rule | TRIO | all | look_ahead | 78.45 | 76.24 to 80.73 (95%) | 78.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 355 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:final_look_ahead | rule | TRIO | all | look_ahead | 78.45 | 76.24 to 80.73 (95%) | 78.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 356 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead | rule | TRIO | all | look_ahead | 78.45 | 76.24 to 80.73 (95%) | 78.19 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 357 | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:final_look_ahead | rule | TRIO | all | look_ahead | 78.45 | 76.24 to 80.73 (95%) | 78.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 358 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 78.24 | 76.33 to 80.13 (95%) | 78.17 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 359 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 78.13 | 76.31 to 79.96 (95%) | 78.06 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 360 | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:final_look_ahead | rule | FORECAST | all | look_ahead | 77.97 | 76.87 to 79.03 (95%) | 77.94 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 361 | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:final_look_ahead | rule | FORECAST | all | look_ahead | 77.97 | 76.87 to 79.03 (95%) | 77.94 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 362 | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:final_look_ahead | rule | FORECAST | all | look_ahead | 77.97 | 76.87 to 79.03 (95%) | 77.94 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 363 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead | rule | FORECAST | all | look_ahead | 77.97 | 76.87 to 79.03 (95%) | 77.94 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 364 | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:final_look_ahead | rule | FORECAST | all | look_ahead | 77.97 | 76.87 to 79.03 (95%) | 77.94 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 365 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 6–8] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 6–8 | look_ahead | 77.76 | 75.34 to 80.12 (95%) | 77.92 | 24826 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 366 | japan-c4-meld-final-win/from2015:meld:all minus ability | model | WIN | all | look_ahead | 80.91 | 75.26 to 86.73 (95%) | 77.82 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 367 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead:walk_forward | rule | WIN | all | look_ahead | 77.84 | 76.76 to 78.90 (95%) | 77.73 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 368 | japan-c5-exotic-dividends/trio:cal:qc:none | model | TRIO | all | look_ahead | 78.26 | 75.01 to 81.56 (95%) | 77.73 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 369 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.84 | 75.30 to 80.44 (95%) | 77.71 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 370 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 77.86 | 75.02 to 80.69 (95%) | 77.70 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 371 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.79 | 75.24 to 80.39 (95%) | 77.66 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 372 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank all others] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank all others | look_ahead | 77.28 | 73.92 to 80.67 (95%) | 77.64 | 32963 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 373 | japan-c5-exotic-dividends/exacta:cal:qc:none | model | FORECAST | all | look_ahead | 77.77 | 74.75 to 80.80 (95%) | 77.59 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 374 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 83.80 | 66.70 to 102.90 (95%) | 77.57 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
+| 375 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead:walk_forward | rule | FORECAST | all | look_ahead | 77.59 | 76.15 to 79.03 (95%) | 77.55 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 376 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.59 | 75.79 to 79.34 (95%) | 77.53 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 377 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.64 | 75.17 to 80.16 (95%) | 77.53 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 378 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 77.86 | 73.64 to 82.29 (95%) | 77.51 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 379 | japan-c5-exotic-dividends/trio:cal:hen:none | model | TRIO | all | look_ahead | 78.00 | 74.77 to 81.23 (95%) | 77.49 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 380 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead:walk_forward/comparator | comparator | TRIO | all | look_ahead | 78.00 | 74.78 to 81.30 (95%) | 77.48 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 381 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.59 | 75.12 to 80.12 (95%) | 77.48 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 382 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 77.62 | 74.80 to 80.38 (95%) | 77.47 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 383 | japan-c5-exotic-dividends/trio:cal:dh:none | model | TRIO | all | look_ahead | 77.96 | 74.74 to 81.20 (95%) | 77.46 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 384 | japan-c5-exotic-dividends/exacta:cal:dh:none | model | FORECAST | all | look_ahead | 77.63 | 74.62 to 80.67 (95%) | 77.45 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 385 | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | 77.34 | 75.91 to 78.76 (95%) | 77.41 | 8613 races | 98 | jra | no depth table yet (pool-depth run) |
+| 386 | japan-c5-exotic-dividends/trio:cal:harv:none | model | TRIO | all | look_ahead | 77.91 | 74.69 to 81.14 (95%) | 77.41 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 387 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank all others] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank all others | look_ahead | 76.99 | 73.74 to 80.31 (95%) | 77.37 | 34064 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 388 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 77.43 | 75.60 to 79.22 (95%) | 77.37 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 389 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 6–8] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 6–8 | look_ahead | 77.16 | 74.85 to 79.52 (95%) | 77.35 | 25297 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 390 | japan-c4-meld-final-win/from2020:market_only | comparator | WIN | all | look_ahead | 83.02 | 74.83 to 91.21 (95%) | 77.35 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 391 | japan-c5-exotic-dividends/trio:norm:dh:none | model | TRIO | all | look_ahead | 77.85 | 74.61 to 81.11 (95%) | 77.34 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 392 | japan-c5-exotic-dividends/trio:norm:harv:none | model | TRIO | all | look_ahead | 77.82 | 74.59 to 81.08 (95%) | 77.31 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 393 | japan-c5-exotic-dividends/trio:norm:hen:none | model | TRIO | all | look_ahead | 77.80 | 74.58 to 81.04 (95%) | 77.30 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 394 | japan-c5-exotic-dividends/exacta:norm:hen:none | model | FORECAST | all | look_ahead | 77.46 | 74.47 to 80.50 (95%) | 77.29 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 395 | japan-c5-exotic-dividends/exacta:cal:harv:none | model | FORECAST | all | look_ahead | 77.44 | 74.43 to 80.46 (95%) | 77.28 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 396 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 6–8] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 6–8 | look_ahead | 74.42 | 65.79 to 83.51 (95%) | 77.27 | 2809 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 397 | japan-c5-exotic-dividends/exacta:cal:hen:none | model | FORECAST | all | look_ahead | 77.42 | 74.41 to 80.44 (95%) | 77.26 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 398 | japan-c5-exotic-dividends/trio:norm:qc:none | model | TRIO | all | look_ahead | 77.76 | 74.52 to 81.01 (95%) | 77.25 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 399 | japan-c5-exotic-dividends/exacta:norm:harv:none | model | FORECAST | all | look_ahead | 77.41 | 74.40 to 80.46 (95%) | 77.24 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 400 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead:walk_forward/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | 78.02 | 72.73 to 83.56 (95%) | 77.24 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 401 | japan-c5-exotic-dividends/exacta:norm:dh:none | model | FORECAST | all | look_ahead | 77.34 | 74.32 to 80.36 (95%) | 77.17 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 402 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 77.21 | 75.30 to 79.07 (95%) | 77.15 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 403 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead:walk_forward/kept | rule | TRIO | l7_kept | look_ahead | 77.66 | 74.42 to 80.97 (95%) | 77.15 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 404 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|all | cell | FORECAST | all | look_ahead | 77.16 | 75.89 to 78.43 (95%) | 77.13 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 405 | japan-debut-prior-segments-final-win/segment:MAIDEN/seasoned | member | WIN | all | look_ahead | 89.55 | 77.46 to 102.40 (95%) | 77.11 | 798 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 406 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_trio:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 407 | japan-c5-exotic-dividends/exacta:norm:qc:none | model | FORECAST | all | look_ahead | 77.27 | 74.26 to 80.31 (95%) | 77.10 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 408 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 77.66 | 71.46 to 83.77 (95%) | 76.99 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 409 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 77.04 | 75.26 to 78.76 (95%) | 76.98 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 410 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|all | cell | FORECAST | all | look_ahead | 76.93 | 75.69 to 78.20 (95%) | 76.90 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 411 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 4–5] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 4–5 | look_ahead | 75.05 | 68.29 to 81.81 (95%) | 76.90 | 1972 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 412 | japan-c5-exotic-dividends/sp:win:cal:-:none[super_premium] | model | WIN | super_premium | look_ahead | 85.17 | 75.00 to 95.94 (95%) | 76.89 | 290 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 413 | japan-c5-exotic-dividends/sp:win:norm:-:none[super_premium] | model | WIN | super_premium | look_ahead | 85.17 | 75.00 to 95.94 (95%) | 76.89 | 290 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 414 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 77.00 | 74.47 to 79.56 (95%) | 76.89 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 415 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead/kept | rule | TRIO | l7_kept | look_ahead | 77.15 | 74.81 to 79.57 (95%) | 76.88 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 416 | japan-c5-exotic-dividends-per-ticket/place:norm:qc:none:tick:drop | model | PLACE | all | look_ahead | 76.82 | 75.96 to 77.69 (95%) | 76.85 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 417 | japan-c5-exotic-dividends/place:norm:qc:none:stat:drop | model | PLACE | all | look_ahead | 76.82 | 75.96 to 77.69 (95%) | 76.85 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 418 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 76.91 | 75.10 to 78.67 (95%) | 76.85 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 419 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | 74.78 to 79.56 (95%) | 76.84 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 420 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | 74.78 to 79.56 (95%) | 76.84 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 421 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | 74.78 to 79.56 (95%) | 76.84 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 422 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | 74.78 to 79.56 (95%) | 76.84 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 423 | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 77.11 | 74.78 to 79.56 (95%) | 76.84 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 424 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 76.92 | 74.39 to 79.47 (95%) | 76.81 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 425 | japan-c5-exotic-dividends-per-ticket/place:cal:hen:none:tick:drop | model | PLACE | all | look_ahead | 76.76 | 75.90 to 77.62 (95%) | 76.79 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 426 | japan-c5-exotic-dividends/place:cal:hen:none:stat:drop | model | PLACE | all | look_ahead | 76.76 | 75.90 to 77.62 (95%) | 76.79 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 427 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 76.84 | 75.01 to 78.66 (95%) | 76.78 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 428 | japan-c5-exotic-dividends-per-ticket/place:norm:hen:none:tick:drop | model | PLACE | all | look_ahead | 76.75 | 75.88 to 77.61 (95%) | 76.78 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 429 | japan-c5-exotic-dividends/place:norm:hen:none:stat:drop | model | PLACE | all | look_ahead | 76.75 | 75.88 to 77.61 (95%) | 76.78 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 430 | japan-c5-exotic-dividends-per-ticket/place:cal:harv:none:tick:drop | model | PLACE | all | look_ahead | 76.74 | 75.88 to 77.60 (95%) | 76.77 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 431 | japan-c5-exotic-dividends/place:cal:harv:none:stat:drop | model | PLACE | all | look_ahead | 76.74 | 75.88 to 77.60 (95%) | 76.77 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 432 | japan-c5-exotic-dividends-per-ticket/place:norm:dh:none:tick:drop | model | PLACE | all | look_ahead | 76.74 | 75.87 to 77.61 (95%) | 76.77 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 433 | japan-c5-exotic-dividends/place:norm:dh:none:stat:drop | model | PLACE | all | look_ahead | 76.74 | 75.87 to 77.61 (95%) | 76.77 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 434 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 76.78 | 74.94 to 78.61 (95%) | 76.72 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 435 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 76.75 | 74.86 to 78.60 (95%) | 76.69 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 436 | japan-c5-exotic-dividends-per-ticket/place:cal:dh:none:tick:drop | model | PLACE | all | look_ahead | 76.65 | 75.79 to 77.51 (95%) | 76.68 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 437 | japan-c5-exotic-dividends/place:cal:dh:none:stat:drop | model | PLACE | all | look_ahead | 76.65 | 75.79 to 77.51 (95%) | 76.68 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 438 | japan-c5-exotic-dividends-per-ticket/place:cal:qc:none:tick:drop | model | PLACE | all | look_ahead | 76.62 | 75.75 to 77.48 (95%) | 76.65 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 439 | japan-c5-exotic-dividends/place:cal:qc:none:stat:drop | model | PLACE | all | look_ahead | 76.62 | 75.75 to 77.48 (95%) | 76.65 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 440 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 4–5] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 4–5 | look_ahead | 74.61 | 68.12 to 81.69 (95%) | 76.63 | 1792 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 441 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead/kept | rule | FORECAST | l7_kept | look_ahead | 76.64 | 75.48 to 77.77 (95%) | 76.61 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 442 | japan-c5-exotic-dividends-per-ticket/place:norm:harv:none:tick:drop | model | PLACE | all | look_ahead | 76.57 | 75.71 to 77.44 (95%) | 76.60 | 18087 bets | 216 | jra | no depth table yet (pool-depth run) |
+| 443 | japan-c5-exotic-dividends/place:norm:harv:none:stat:drop | model | PLACE | all | look_ahead | 76.57 | 75.71 to 77.44 (95%) | 76.60 | 18087 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 444 | japan-debut-prior-segments-final-win/segment:C1/seasoned | member | WIN | all | look_ahead | 86.18 | 74.70 to 98.48 (95%) | 76.52 | 816 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 445 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 76.52 | 74.75 to 78.31 (95%) | 76.47 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 446 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 90.01 | 63.01 to 119.98 (95%) | 76.44 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 447 | japan-c5-exotic-dividends/sp:exacta:cal:dh:none[super_premium] | model | FORECAST | super_premium | look_ahead | 84.67 | 62.48 to 107.28 (95%) | 76.37 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 448 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 89.69 | 62.82 to 119.57 (95%) | 76.37 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 449 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 84.42 | 68.28 to 106.62 (95%) | 76.35 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 450 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 4–5] | rule | PLACE | 8_plus\|fav > 2.0\|rank 4–5 | look_ahead | 76.23 | 75.45 to 77.02 (95%) | 76.26 | 60099 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 451 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead:walk_forward/kept | rule | FORECAST | l7_kept | look_ahead | 76.27 | 74.75 to 77.79 (95%) | 76.23 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 452 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 4–5] | rule | PLACE | all_fields\|fav > 2.0\|rank 4–5 | look_ahead | 76.20 | 75.42 to 76.98 (95%) | 76.23 | 60627 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 453 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 76.13 | 75.61 to 76.66 (95%) | 76.13 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 454 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 76.13 | 75.61 to 76.66 (95%) | 76.13 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 455 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 76.13 | 75.61 to 76.66 (95%) | 76.13 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 456 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 76.13 | 75.61 to 76.66 (95%) | 76.13 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 457 | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 76.13 | 75.61 to 76.66 (95%) | 76.13 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 458 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 76.69 | 70.44 to 82.75 (95%) | 76.09 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 459 | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 76.11 | 74.98 to 77.21 (95%) | 76.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 460 | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 76.11 | 74.98 to 77.21 (95%) | 76.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 461 | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 76.11 | 74.98 to 77.21 (95%) | 76.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 462 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 76.11 | 74.98 to 77.21 (95%) | 76.09 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 463 | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 76.11 | 74.98 to 77.21 (95%) | 76.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 464 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.99 | 74.06 to 77.87 (95%) | 75.93 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 465 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 75.93 | 74.20 to 77.66 (95%) | 75.88 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 466 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | 76.14 | 72.38 to 80.01 (95%) | 75.85 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 467 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead:walk_forward/comparator | comparator | FORECAST | all | look_ahead | 75.88 | 74.41 to 77.40 (95%) | 75.85 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 468 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.83 | 74.58 to 77.06 (95%) | 75.81 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 469 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 6–8] | rule | PLACE | 8_plus\|fav > 2.0\|rank 6–8 | look_ahead | 75.67 | 74.72 to 76.55 (95%) | 75.71 | 90208 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 470 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.81 | 73.16 to 78.49 (95%) | 75.71 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 471 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead:walk_forward | rule | QUINELLA_PLACE | all | look_ahead | 75.71 | 75.03 to 76.42 (95%) | 75.70 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 472 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.75 | 73.81 to 77.63 (95%) | 75.69 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 473 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.82 | 72.60 to 79.09 (95%) | 75.66 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 474 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.78 | 72.56 to 79.06 (95%) | 75.62 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 475 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.69 | 73.07 to 78.34 (95%) | 75.59 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 476 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 6–8] | rule | PLACE | all_fields\|fav > 2.0\|rank 6–8 | look_ahead | 75.52 | 74.57 to 76.41 (95%) | 75.57 | 90649 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 477 | japan-c4-meld-final-win/from2020:standalone:rating | member | WIN | all | look_ahead | 88.42 | 72.80 to 105.04 (95%) | 75.56 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 478 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 81.83 | 65.48 to 103.62 (95%) | 75.47 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 479 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 81.83 | 65.48 to 103.62 (95%) | 75.47 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 480 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 81.83 | 65.48 to 103.62 (95%) | 75.47 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 481 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t:walk_forward | rule | QUINELLA_PLACE | all | decision_time | 81.83 | 65.48 to 103.62 (95%) | 75.47 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 482 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 75.46 | 74.16 to 76.75 (95%) | 75.44 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 483 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 75.42 | 74.22 to 76.61 (95%) | 75.40 | 7616 races | 84 | jra | no depth table yet (pool-depth run) |
+| 484 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|all | cell | FORECAST | all | look_ahead | 75.36 | 74.38 to 76.34 (95%) | 75.35 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 485 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|all | cell | FORECAST | all | look_ahead | 75.38 | 73.65 to 77.14 (95%) | 75.34 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 486 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 75.35 | 74.01 to 76.70 (95%) | 75.33 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 487 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|all | cell | FORECAST | all | look_ahead | 75.33 | 73.60 to 77.09 (95%) | 75.28 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 488 | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 84.76 | 67.78 to 97.50 (95%) | 75.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 489 | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 84.76 | 67.78 to 97.50 (95%) | 75.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 490 | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 84.76 | 67.78 to 97.50 (95%) | 75.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 491 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 84.76 | 67.78 to 97.50 (95%) | 75.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 492 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t:walk_forward/comparator | comparator | WIN | all | decision_time | 84.76 | 67.78 to 97.50 (95%) | 75.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 493 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 75.24 | 73.72 to 76.81 (95%) | 75.21 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 494 | japan-c4-meld-final-win/from2015:market_only | comparator | WIN | all | look_ahead | 75.71 | 72.20 to 79.21 (95%) | 75.19 | 3156 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 495 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.20 | 73.81 to 76.60 (95%) | 75.17 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 496 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 75.29 | 72.04 to 78.63 (95%) | 75.14 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
+| 497 | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:board_at_t | rule | WIN | all | decision_time | 89.52 | 67.78 to 105.83 (95%) | 75.07 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 498 | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:board_at_t | rule | WIN | all | decision_time | 89.52 | 67.78 to 105.83 (95%) | 75.07 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 499 | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:board_at_t | rule | WIN | all | decision_time | 89.52 | 67.78 to 105.83 (95%) | 75.07 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 500 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t | rule | WIN | all | decision_time | 89.52 | 67.78 to 105.83 (95%) | 75.07 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 501 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t:walk_forward | rule | WIN | all | decision_time | 89.52 | 67.78 to 105.83 (95%) | 75.07 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 502 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 75.10 | 73.54 to 76.72 (95%) | 75.06 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 503 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.15 | 72.63 to 77.77 (95%) | 75.06 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 504 | japan-c5-exotic-dividends/sp:exacta:norm:harv:none[super_premium] | model | FORECAST | super_premium | look_ahead | 82.08 | 59.75 to 104.91 (95%) | 75.04 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 505 | japan-c4-meld-final-win/from2020:standalone:ix_trainer_debut | member | WIN | all | look_ahead | 80.41 | 68.85 to 92.74 (95%) | 74.98 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 506 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 75.07 | 72.56 to 77.68 (95%) | 74.98 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 507 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t/kept | rule | WIN | l7_kept | decision_time | 89.00 | 67.78 to 106.36 (95%) | 74.96 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 508 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t:walk_forward/kept | rule | WIN | l7_kept | decision_time | 89.00 | 67.78 to 106.36 (95%) | 74.96 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 509 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 74.97 | 73.71 to 76.23 (95%) | 74.95 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 510 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank all others] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank all others | look_ahead | 72.57 | 66.72 to 78.87 (95%) | 74.93 | 10340 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 511 | japan-c5-exotic-dividends/sp:exacta:cal:harv:none[super_premium] | model | FORECAST | super_premium | look_ahead | 81.96 | 59.50 to 105.25 (95%) | 74.90 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 512 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.96 | 72.04 to 77.90 (95%) | 74.84 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 513 | japan-debut-prior-segments-final-win/segment:C2/seasoned | member | WIN | all | look_ahead | 81.00 | 68.09 to 94.85 (95%) | 74.80 | 418 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 514 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank all others] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank all others | look_ahead | 72.45 | 66.74 to 78.66 (95%) | 74.78 | 10824 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 515 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 75.25 | 69.13 to 81.46 (95%) | 74.75 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 516 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|all | cell | FORECAST | all | look_ahead | 74.75 | 73.82 to 75.70 (95%) | 74.74 | 23629 races | 84 | jra | no depth table yet (pool-depth run) |
+| 517 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.93 | 71.24 to 78.89 (95%) | 74.74 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
+| 518 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 74.76 | 73.40 to 76.14 (95%) | 74.73 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 519 | japan-c4-meld-final-win/from2020:standalone:ix_transfer_step | member | WIN | all | look_ahead | 79.35 | 67.96 to 91.60 (95%) | 74.72 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 520 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 74.74 | 73.47 to 76.04 (95%) | 74.72 | 11870 races | 84 | jra | no depth table yet (pool-depth run) |
+| 521 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 75.18 | 69.03 to 81.40 (95%) | 74.68 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 522 | japan-c4-meld-final-win/from2020:standalone:ix_horse_aptitude | member | WIN | all | look_ahead | 79.08 | 67.54 to 91.02 (95%) | 74.67 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 523 | japan-c4-meld-final-win/from2020:standalone:ix_base | member | WIN | all | look_ahead | 79.08 | 67.41 to 91.00 (95%) | 74.66 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 524 | japan-c4-meld-final-win/from2020:standalone:ix_horse_x_jockey | member | WIN | all | look_ahead | 79.08 | 67.41 to 91.00 (95%) | 74.66 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 525 | japan-c4-meld-final-win/from2020:standalone:ix_trainer_x_track | member | WIN | all | look_ahead | 79.01 | 67.51 to 90.97 (95%) | 74.65 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 526 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 74.73 | 71.59 to 77.88 (95%) | 74.60 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 527 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.73 | 71.54 to 78.06 (95%) | 74.59 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 528 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 74.58 | 73.25 to 75.93 (95%) | 74.56 | 10375 races | 84 | jra | no depth table yet (pool-depth run) |
+| 529 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.68 | 71.50 to 78.02 (95%) | 74.55 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 530 | japan-c4-meld-final-win/from2020:meld:all minus ability | model | WIN | all | look_ahead | 79.01 | 66.71 to 91.84 (95%) | 74.49 | 784 bets | 87 | jra | no depth table yet (pool-depth run) |
+| 531 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 74.51 | 73.04 to 76.02 (95%) | 74.48 | 11070 races | 84 | jra | no depth table yet (pool-depth run) |
+| 532 | japan-debut-prior-segments-final-win/segment:DEBUT/debut | member | WIN | all | look_ahead | 80.77 | 65.78 to 96.53 (95%) | 74.41 | 274 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 533 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.49 | 71.56 to 77.46 (95%) | 74.38 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 534 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 74.38 | 72.88 to 75.93 (95%) | 74.35 | 10559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 535 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 74.45 | 71.53 to 77.43 (95%) | 74.34 | 7939 races | 84 | jra | no depth table yet (pool-depth run) |
+| 536 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:board_at_t | rule | PLACE | all | decision_time | 65.93 | 56.70 to 78.23 (95%) | 74.26 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 537 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:board_at_t | rule | PLACE | all | decision_time | 65.93 | 56.70 to 78.23 (95%) | 74.26 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 538 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:board_at_t | rule | PLACE | all | decision_time | 65.93 | 56.70 to 78.23 (95%) | 74.26 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 539 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t | rule | PLACE | all | decision_time | 65.93 | 56.70 to 78.23 (95%) | 74.26 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 540 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t:walk_forward | rule | PLACE | all | decision_time | 65.93 | 56.70 to 78.23 (95%) | 74.26 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 541 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead:walk_forward/skipped | comparator | WIN | l7_skipped | look_ahead | 75.01 | 68.99 to 81.19 (95%) | 74.18 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 542 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 74.15 | 72.84 to 75.49 (95%) | 74.13 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 543 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead/skipped | comparator | WIN | l7_skipped | look_ahead | 74.48 | 70.11 to 78.97 (95%) | 74.08 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 544 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 74.02 | 71.93 to 76.10 (95%) | 73.97 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 545 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 74.23 | 69.53 to 79.09 (95%) | 73.97 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
+| 546 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 74.04 | 71.22 to 76.85 (95%) | 73.94 | 5449 races | 84 | jra | no depth table yet (pool-depth run) |
+| 547 | japan-c5-exotic-dividends/sp:exacta:cal:hen:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 548 | japan-c5-exotic-dividends/sp:exacta:cal:qc:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 549 | japan-c5-exotic-dividends/sp:exacta:norm:dh:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 550 | japan-c5-exotic-dividends/sp:exacta:norm:hen:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 551 | japan-c5-exotic-dividends/sp:exacta:norm:qc:none[super_premium] | model | FORECAST | super_premium | look_ahead | 79.37 | 56.85 to 102.57 (95%) | 73.65 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 552 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 73.62 | 71.60 to 75.61 (95%) | 73.57 | 2923 races | 84 | jra | no depth table yet (pool-depth run) |
+| 553 | japan-debut-prior-segments-final-win/segment:G1/seasoned | member | WIN | all | look_ahead | 188.08 | 94.81 to 303.81 (95%) | 73.57 | 26 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 554 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 73.42 | 72.58 to 74.27 (95%) | 73.42 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 555 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 73.42 | 72.58 to 74.27 (95%) | 73.42 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 556 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 73.42 | 72.58 to 74.27 (95%) | 73.42 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 557 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 73.42 | 72.58 to 74.27 (95%) | 73.42 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 558 | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_9_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 73.42 | 72.58 to 74.27 (95%) | 73.42 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 559 | japan-debut-prior-segments-final-win/segment:MAIDEN/debut | member | WIN | all | look_ahead | 75.49 | 58.27 to 94.34 (95%) | 73.37 | 428 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 560 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 73.39 | 71.00 to 75.83 (95%) | 73.33 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 561 | japan-debut-prior-segments-final-win/segment:OP/seasoned | member | WIN | all | look_ahead | 80.34 | 47.87 to 118.35 (95%) | 73.32 | 89 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 562 | japan-debut-prior-segments-final-win/segment:C3/seasoned | member | WIN | all | look_ahead | 76.91 | 53.00 to 105.05 (95%) | 73.30 | 207 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 563 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 73.33 | 70.94 to 75.76 (95%) | 73.27 | 12559 races | 84 | jra | no depth table yet (pool-depth run) |
+| 564 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 565 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 566 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 567 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 568 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 569 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 570 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 571 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 572 | japan-family-l-floor-tail-favourite/L3:PLACE:above_101:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 573 | japan-family-l-floor-tail-favourite/L3:PLACE:above_51:final_look_ahead/comparator | comparator | PLACE | all | look_ahead | 73.16 | 72.69 to 73.64 (95%) | 73.18 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 574 | japan-debut-prior-segments-final-win/segment:G1/debut | member | WIN | all | look_ahead | 275.00 | 0.00 to 550.00 (95%) | 73.17 | 4 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 575 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead:walk_forward/comparator | comparator | PLACE | all | look_ahead | 73.01 | 72.39 to 73.64 (95%) | 73.05 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 576 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead:walk_forward/comparator | comparator | PLACE | all | look_ahead | 73.01 | 72.39 to 73.64 (95%) | 73.05 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 577 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.3\|rank 9+] | rule | PLACE | 8_plus\|fav ≤ 1.3\|rank 9+ | look_ahead | 59.84 | 48.12 to 72.72 (95%) | 72.99 | 4067 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 578 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.3\|rank 9+] | rule | PLACE | all_fields\|fav ≤ 1.3\|rank 9+ | look_ahead | 59.84 | 48.12 to 72.72 (95%) | 72.99 | 4067 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 579 | japan-debut-prior-segments-final-win/segment:L/seasoned | member | WIN | all | look_ahead | 71.55 | 35.51 to 112.50 (95%) | 72.98 | 58 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 580 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 73.05 | 70.47 to 75.66 (95%) | 72.98 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 581 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 72.98 | 70.41 to 75.60 (95%) | 72.92 | 10978 races | 84 | jra | no depth table yet (pool-depth run) |
+| 582 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.96 | 70.18 to 75.86 (95%) | 72.88 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 583 | japan-debut-prior-segments-final-win/segment:C2/debut | member | WIN | all | look_ahead | 61.00 | 0.00 to 114.38 (95%) | 72.85 | 10 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 584 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 72.96 | 68.46 to 77.73 (95%) | 72.77 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
+| 585 | japan-debut-prior-segments-final-win/segment:G3/seasoned | member | WIN | all | look_ahead | 63.19 | 27.77 to 107.51 (95%) | 72.73 | 72 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 586 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 72.73 | 71.84 to 73.62 (95%) | 72.72 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 587 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 72.73 | 71.84 to 73.62 (95%) | 72.72 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 588 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 72.73 | 71.84 to 73.62 (95%) | 72.72 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 589 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 72.73 | 71.84 to 73.62 (95%) | 72.72 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 590 | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_9_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 72.73 | 71.84 to 73.62 (95%) | 72.72 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 591 | japan-debut-prior-segments-final-win/segment:C1/debut | member | WIN | all | look_ahead | 64.59 | 32.86 to 98.24 (95%) | 72.65 | 37 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 592 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank all others] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank all others | look_ahead | 72.43 | 71.08 to 73.79 (95%) | 72.60 | 103129 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 593 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead:walk_forward | rule | QUINELLA | all | look_ahead | 72.53 | 71.44 to 73.62 (95%) | 72.53 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 594 | japan-family-l-floor-tail-favourite-v2/L2:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 595 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 596 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 597 | japan-family-l-floor-tail-favourite-v3/L2:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 598 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 599 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 600 | japan-family-l-floor-tail-favourite-v4/L2:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 601 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 602 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 603 | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 604 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 605 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 606 | japan-family-l-floor-tail-favourite/L2:WIN:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 607 | japan-family-l-floor-tail-favourite/L3:WIN:above_101:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 608 | japan-family-l-floor-tail-favourite/L3:WIN:above_51:final_look_ahead/comparator | comparator | WIN | all | look_ahead | 72.47 | 71.40 to 73.55 (95%) | 72.48 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 609 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank all others] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank all others | look_ahead | 72.31 | 70.97 to 73.64 (95%) | 72.47 | 104760 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 610 | japan-family-l-floor-tail-favourite-v2/L2:WIN:final_look_ahead | rule | WIN | all | look_ahead | 72.45 | 71.38 to 73.53 (95%) | 72.46 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 611 | japan-family-l-floor-tail-favourite-v3/L2:WIN:final_look_ahead | rule | WIN | all | look_ahead | 72.45 | 71.38 to 73.53 (95%) | 72.46 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 612 | japan-family-l-floor-tail-favourite-v4/L2:WIN:final_look_ahead | rule | WIN | all | look_ahead | 72.45 | 71.38 to 73.53 (95%) | 72.46 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 613 | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead | rule | WIN | all | look_ahead | 72.45 | 71.38 to 73.53 (95%) | 72.46 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 614 | japan-family-l-floor-tail-favourite/L2:WIN:final_look_ahead | rule | WIN | all | look_ahead | 72.45 | 71.38 to 73.53 (95%) | 72.46 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 615 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 72.54 | 69.25 to 75.96 (95%) | 72.44 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
+| 616 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.34 | 69.63 to 75.17 (95%) | 72.28 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 617 | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead:walk_forward/comparator | comparator | WIN | all | look_ahead | 72.09 | 70.66 to 73.48 (95%) | 72.12 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 618 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead:walk_forward/comparator | comparator | WIN | all | look_ahead | 72.09 | 70.66 to 73.48 (95%) | 72.12 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 619 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead:walk_forward/comparator | comparator | WIN | all | look_ahead | 72.09 | 70.66 to 73.48 (95%) | 72.12 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 620 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead:walk_forward/skipped | comparator | TRIO | l7_skipped | look_ahead | 83.76 | 65.96 to 102.67 (95%) | 72.10 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 621 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.22 | 68.37 to 76.13 (95%) | 72.10 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 622 | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead:walk_forward | rule | WIN | all | look_ahead | 72.06 | 70.63 to 73.46 (95%) | 72.10 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 623 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 72.19 | 68.36 to 76.11 (95%) | 72.08 | 3820 races | 84 | jra | no depth table yet (pool-depth run) |
+| 624 | japan-debut-prior-segments-final-win/segment:G2/seasoned | member | WIN | all | look_ahead | 49.74 | 19.03 to 82.68 (95%) | 71.92 | 38 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 625 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|all | cell | FORECAST | all | look_ahead | 71.91 | 69.71 to 74.22 (95%) | 71.87 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
+| 626 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead:walk_forward | rule | FORECAST | all | look_ahead | 71.81 | 70.67 to 72.96 (95%) | 71.80 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 627 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead:walk_forward/skipped | comparator | QUINELLA | l7_skipped | look_ahead | 71.89 | 65.15 to 78.84 (95%) | 71.78 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 628 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead/skipped | comparator | TRIO | l7_skipped | look_ahead | 76.48 | 64.64 to 88.79 (95%) | 71.62 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 629 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank all others] | rule | PLACE | 8_plus\|fav > 2.0\|rank all others | look_ahead | 71.57 | 70.97 to 72.18 (95%) | 71.60 | 402830 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 630 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank all others] | rule | PLACE | all_fields\|fav > 2.0\|rank all others | look_ahead | 71.56 | 70.96 to 72.16 (95%) | 71.60 | 404332 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 631 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 167.26 | 70.24 to 315.23 (95%) | 71.46 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
+| 632 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.4–1.5\|rank 9+] | rule | PLACE | 8_plus\|fav 1.4–1.5\|rank 9+ | look_ahead | 64.66 | 57.17 to 72.62 (95%) | 71.15 | 9334 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 633 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.4–1.5\|rank 9+] | rule | PLACE | all_fields\|fav 1.4–1.5\|rank 9+ | look_ahead | 64.66 | 57.17 to 72.62 (95%) | 71.15 | 9334 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 634 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 75.03 | 46.60 to 105.94 (95%) | 70.73 | 189 races | 42 | jra | no depth table yet (pool-depth run) |
+| 635 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 70.60 | 69.43 to 71.79 (95%) | 70.57 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 636 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 70.60 | 69.43 to 71.79 (95%) | 70.57 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 637 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 70.60 | 69.43 to 71.79 (95%) | 70.57 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 638 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 70.60 | 69.43 to 71.79 (95%) | 70.57 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 639 | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_9_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 70.60 | 69.43 to 71.79 (95%) | 70.57 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 640 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 70.71 | 62.71 to 79.51 (95%) | 70.42 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
+| 641 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 70.31 | 69.30 to 71.35 (95%) | 70.28 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 642 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 70.31 | 69.30 to 71.35 (95%) | 70.28 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 643 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 70.31 | 69.30 to 71.35 (95%) | 70.28 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 644 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 70.31 | 69.30 to 71.35 (95%) | 70.28 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 645 | japan-family-l-floor-tail-favourite/L3:TRIO:rank_9_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 70.31 | 69.30 to 71.35 (95%) | 70.28 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 646 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 70.19 | 65.66 to 74.84 (95%) | 70.12 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 647 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead/skipped | comparator | QUINELLA | l7_skipped | look_ahead | 70.03 | 64.99 to 75.21 (95%) | 70.00 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 648 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|headline | cell | FORECAST | headline | look_ahead | 70.31 | 60.22 to 80.91 (95%) | 69.96 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
+| 649 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|class:open | cell | FORECAST | class:open | look_ahead | 69.81 | 65.28 to 74.40 (95%) | 69.75 | 2092 races | 84 | jra | no depth table yet (pool-depth run) |
+| 650 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:final_look_ahead | rule | TIERCE | all | look_ahead | 69.82 | 67.77 to 71.95 (95%) | 69.74 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 651 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:final_look_ahead | rule | TIERCE | all | look_ahead | 69.82 | 67.77 to 71.95 (95%) | 69.74 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 652 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:final_look_ahead | rule | TIERCE | all | look_ahead | 69.82 | 67.77 to 71.95 (95%) | 69.74 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 653 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead | rule | TIERCE | all | look_ahead | 69.82 | 67.77 to 71.95 (95%) | 69.74 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 654 | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:final_look_ahead | rule | TIERCE | all | look_ahead | 69.82 | 67.77 to 71.95 (95%) | 69.74 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 655 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead:walk_forward | rule | TIERCE | all | look_ahead | 69.63 | 68.19 to 71.12 (95%) | 69.59 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 656 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead:walk_forward | rule | TRIO | all | look_ahead | 69.58 | 68.30 to 70.90 (95%) | 69.53 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 657 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead:walk_forward | rule | TIERCE | all | look_ahead | 69.62 | 66.80 to 72.56 (95%) | 69.48 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 658 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 69.34 | 68.75 to 69.94 (95%) | 69.35 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 659 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 69.34 | 68.75 to 69.94 (95%) | 69.35 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 660 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 69.34 | 68.75 to 69.94 (95%) | 69.35 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 661 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 69.34 | 68.75 to 69.94 (95%) | 69.35 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 662 | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | rule | QUINELLA_PLACE | all | look_ahead | 69.34 | 68.75 to 69.94 (95%) | 69.35 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 663 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:board_at_t | rule | WIN | all | decision_time | 50.70 | 32.44 to 64.40 (95%) | 69.31 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 664 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:board_at_t | rule | WIN | all | decision_time | 50.70 | 32.44 to 64.40 (95%) | 69.31 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 665 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:board_at_t | rule | WIN | all | decision_time | 50.70 | 32.44 to 64.40 (95%) | 69.31 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 666 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t | rule | WIN | all | decision_time | 50.70 | 32.44 to 64.40 (95%) | 69.31 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 667 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t:walk_forward | rule | WIN | all | decision_time | 50.70 | 32.44 to 64.40 (95%) | 69.31 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 668 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead:walk_forward/skipped | comparator | FORECAST | l7_skipped | look_ahead | 69.33 | 62.67 to 76.21 (95%) | 69.25 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 669 | japan-coplacer-place-e15/step1:8_plus:raw[fav ≤ 1.5\|rank 9+] | rule | PLACE | 8_plus\|fav ≤ 1.5\|rank 9+ | look_ahead | 63.20 | 56.73 to 70.11 (95%) | 69.13 | 13401 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 670 | japan-coplacer-place-e15/step1:all_fields:raw[fav ≤ 1.5\|rank 9+] | rule | PLACE | all_fields\|fav ≤ 1.5\|rank 9+ | look_ahead | 63.20 | 56.73 to 70.11 (95%) | 69.13 | 13401 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 671 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 69.14 | 65.79 to 72.61 (95%) | 69.12 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
+| 672 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 69.12 | 65.72 to 72.62 (95%) | 69.10 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
+| 673 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|headline | cell | FORECAST | headline | look_ahead | 68.81 | 61.79 to 76.45 (95%) | 68.76 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
+| 674 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 68.70 | 65.54 to 71.95 (95%) | 68.70 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
+| 675 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_first\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 68.62 | 65.35 to 71.97 (95%) | 68.62 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 676 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead:walk_forward | rule | QUINELLA_PLACE | all | look_ahead | 68.34 | 67.56 to 69.14 (95%) | 68.36 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 677 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 68.25 | 67.18 to 69.33 (95%) | 68.25 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 678 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 68.25 | 67.18 to 69.33 (95%) | 68.25 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 679 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 68.25 | 67.18 to 69.33 (95%) | 68.25 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 680 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 68.25 | 67.18 to 69.33 (95%) | 68.25 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 681 | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_13_or_worse:final_look_ahead | rule | QUINELLA | all | look_ahead | 68.25 | 67.18 to 69.33 (95%) | 68.25 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 682 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:board_at_t/comparator | comparator | TRIO | all | decision_time | 89.05 | 55.56 to 114.17 (95%) | 68.16 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 683 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:board_at_t/comparator | comparator | TRIO | all | decision_time | 89.05 | 55.56 to 114.17 (95%) | 68.16 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 684 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:board_at_t/comparator | comparator | TRIO | all | decision_time | 89.05 | 55.56 to 114.17 (95%) | 68.16 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 685 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t/comparator | comparator | TRIO | all | decision_time | 89.05 | 55.56 to 114.17 (95%) | 68.16 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 686 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/comparator | comparator | TRIO | all | decision_time | 89.05 | 55.56 to 114.17 (95%) | 68.16 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 687 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 68.09 | 66.93 to 69.29 (95%) | 68.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 688 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 68.09 | 66.93 to 69.29 (95%) | 68.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 689 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 68.09 | 66.93 to 69.29 (95%) | 68.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 690 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 68.09 | 66.93 to 69.29 (95%) | 68.09 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 691 | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_13_or_worse:final_look_ahead | rule | FORECAST | all | look_ahead | 68.09 | 66.93 to 69.29 (95%) | 68.09 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 692 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead/kept | rule | TIERCE | l7_kept | look_ahead | 68.00 | 65.83 to 70.26 (95%) | 67.92 | 40676 races | 98 | jra | no depth table yet (pool-depth run) |
+| 693 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:board_at_t | rule | TRIO | all | decision_time | 93.81 | 55.56 to 122.50 (95%) | 67.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 694 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:board_at_t | rule | TRIO | all | decision_time | 93.81 | 55.56 to 122.50 (95%) | 67.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 695 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:board_at_t | rule | TRIO | all | decision_time | 93.81 | 55.56 to 122.50 (95%) | 67.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 696 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t | rule | TRIO | all | decision_time | 93.81 | 55.56 to 122.50 (95%) | 67.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 697 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t:walk_forward | rule | TRIO | all | decision_time | 93.81 | 55.56 to 122.50 (95%) | 67.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 698 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead:walk_forward/kept | rule | TIERCE | l7_kept | look_ahead | 67.84 | 64.86 to 70.94 (95%) | 67.69 | 22545 races | 98 | jra | no depth table yet (pool-depth run) |
+| 699 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 700 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | 65.52 to 69.88 (95%) | 67.59 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 701 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | 65.52 to 69.88 (95%) | 67.59 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 702 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | 65.52 to 69.88 (95%) | 67.59 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 703 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | 65.52 to 69.88 (95%) | 67.59 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 704 | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 67.67 | 65.52 to 69.88 (95%) | 67.59 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 705 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead:walk_forward/comparator | comparator | TIERCE | all | look_ahead | 67.71 | 64.75 to 70.75 (95%) | 67.56 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 706 | japan-131-exacta-category-v2/b2\|lambda2=full_development\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 66.51 | 45.85 to 88.45 (95%) | 67.41 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 707 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead/skipped | comparator | FORECAST | l7_skipped | look_ahead | 67.33 | 62.39 to 72.40 (95%) | 67.38 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 708 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t/kept | rule | TRIO | l7_kept | decision_time | 93.50 | 55.56 to 124.55 (95%) | 67.28 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 709 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/kept | rule | TRIO | l7_kept | decision_time | 93.50 | 55.56 to 124.55 (95%) | 67.28 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 710 | japan-c5-exotic-dividends/trifecta:cal:dh:none | model | TIERCE | all | look_ahead | 67.52 | 61.67 to 73.64 (95%) | 66.97 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 711 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:open | cell | FORECAST | class:open | look_ahead | 66.76 | 61.23 to 72.37 (95%) | 66.86 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
+| 712 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead:walk_forward | rule | QUINELLA | all | look_ahead | 66.65 | 65.31 to 68.03 (95%) | 66.66 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 713 | japan-family-l-floor-tail-favourite-v2/L2:WIN:board_at_t | rule | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 714 | japan-family-l-floor-tail-favourite-v2/L2:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 715 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 716 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 717 | japan-family-l-floor-tail-favourite-v3/L2:WIN:board_at_t | rule | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 718 | japan-family-l-floor-tail-favourite-v3/L2:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 719 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 720 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 721 | japan-family-l-floor-tail-favourite-v4/L2:WIN:board_at_t | rule | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 722 | japan-family-l-floor-tail-favourite-v4/L2:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 723 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 724 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 725 | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t | rule | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 726 | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 727 | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t:walk_forward | rule | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 728 | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t:walk_forward/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 729 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 730 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t:walk_forward/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 731 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 732 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t:walk_forward/comparator | comparator | WIN | all | decision_time | 41.54 | 25.36 to 53.67 (95%) | 66.64 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 733 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead:walk_forward | rule | FORECAST | all | look_ahead | 66.55 | 65.02 to 68.10 (95%) | 66.56 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 734 | japan-c5-exotic-dividends/trifecta:norm:harv:none | model | TIERCE | all | look_ahead | 66.92 | 61.07 to 72.95 (95%) | 66.40 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 735 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 66.08 | 58.74 to 73.78 (95%) | 66.32 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
+| 736 | japan-c5-exotic-dividends/trifecta:cal:qc:none | model | TIERCE | all | look_ahead | 66.78 | 60.97 to 72.76 (95%) | 66.27 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 737 | japan-c5-exotic-dividends/trifecta:norm:dh:none | model | TIERCE | all | look_ahead | 66.74 | 60.93 to 72.74 (95%) | 66.23 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 738 | japan-c5-exotic-dividends/trifecta:cal:harv:none | model | TIERCE | all | look_ahead | 66.63 | 60.80 to 72.67 (95%) | 66.12 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 739 | japan-c5-exotic-dividends/trifecta:cal:hen:none | model | TIERCE | all | look_ahead | 66.53 | 60.79 to 72.53 (95%) | 66.03 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 740 | japan-c5-exotic-dividends/trifecta:norm:qc:none | model | TIERCE | all | look_ahead | 66.52 | 60.66 to 72.51 (95%) | 66.02 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 741 | japan-c5-exotic-dividends/trifecta:norm:hen:none | model | TIERCE | all | look_ahead | 66.48 | 60.68 to 72.47 (95%) | 65.98 | 23871 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 742 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:board_at_t | rule | PLACE | all | decision_time | 56.40 | 49.97 to 64.96 (95%) | 65.96 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 743 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:board_at_t | rule | PLACE | all | decision_time | 56.40 | 49.97 to 64.96 (95%) | 65.96 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 744 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:board_at_t | rule | PLACE | all | decision_time | 56.40 | 49.97 to 64.96 (95%) | 65.96 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 745 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t | rule | PLACE | all | decision_time | 56.40 | 49.97 to 64.96 (95%) | 65.96 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 746 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t:walk_forward | rule | PLACE | all | decision_time | 56.40 | 49.97 to 64.96 (95%) | 65.96 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 747 | japan-coplacer-place-e15/step1:8_plus:raw[fav > 2.0\|rank 9+] | rule | PLACE | 8_plus\|fav > 2.0\|rank 9+ | look_ahead | 65.59 | 64.31 to 66.90 (95%) | 65.88 | 191680 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 748 | japan-coplacer-place-e15/step1:all_fields:raw[fav > 2.0\|rank 9+] | rule | PLACE | all_fields\|fav > 2.0\|rank 9+ | look_ahead | 65.59 | 64.31 to 66.90 (95%) | 65.88 | 191680 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 749 | japan-131-exacta-category-v2/b2\|lambda2=1.0\|fav_first\|fav_odds:ge5.0 | cell | FORECAST | fav_odds:ge5.0 | look_ahead | 63.33 | 43.69 to 84.20 (95%) | 65.65 | 189 races | 84 | jra | no depth table yet (pool-depth run) |
+| 750 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 65.45 | 60.57 to 70.62 (95%) | 65.60 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
+| 751 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_box:final_look_ahead | rule | TIERCE | all | look_ahead | 65.58 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 752 | japan-family-l-exotic-pool-choice/L4:market_order_trifecta_vs_trio:final_look_ahead | rule | TIERCE | all | look_ahead | 65.58 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 753 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 65.28 | 60.70 to 70.09 (95%) | 65.41 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 754 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 65.15 | 60.35 to 70.33 (95%) | 65.31 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
+| 755 | japan-c5-exotic-dividends/sp:trio:cal:dh:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 756 | japan-c5-exotic-dividends/sp:trio:cal:harv:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 757 | japan-c5-exotic-dividends/sp:trio:cal:hen:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 758 | japan-c5-exotic-dividends/sp:trio:cal:qc:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 759 | japan-c5-exotic-dividends/sp:trio:norm:dh:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 760 | japan-c5-exotic-dividends/sp:trio:norm:harv:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 761 | japan-c5-exotic-dividends/sp:trio:norm:hen:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 762 | japan-c5-exotic-dividends/sp:trio:norm:qc:none[super_premium] | model | TRIO | super_premium | look_ahead | 72.93 | 51.96 to 94.47 (95%) | 65.31 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 763 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 65.04 | 59.85 to 70.56 (95%) | 65.22 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
+| 764 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 65.12 | 63.77 to 66.54 (95%) | 65.10 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 765 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 65.12 | 63.77 to 66.54 (95%) | 65.10 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 766 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 65.12 | 63.77 to 66.54 (95%) | 65.10 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 767 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 65.12 | 63.77 to 66.54 (95%) | 65.10 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 768 | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_13_or_worse:final_look_ahead | rule | TIERCE | all | look_ahead | 65.12 | 63.77 to 66.54 (95%) | 65.10 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 769 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 64.37 | 59.36 to 69.70 (95%) | 64.58 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
+| 770 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:open | cell | FORECAST | class:open | look_ahead | 63.56 | 53.72 to 73.83 (95%) | 64.39 | 2092 races | 42 | jra | no depth table yet (pool-depth run) |
+| 771 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|all | cell | FORECAST | all | look_ahead | 64.21 | 61.03 to 67.53 (95%) | 64.30 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
+| 772 | japan-coplacer-place-e15/step1:8_plus:raw[fav 1.6–2.0\|rank 9+] | rule | PLACE | 8_plus\|fav 1.6–2.0\|rank 9+ | look_ahead | 62.27 | 59.52 to 65.06 (95%) | 63.78 | 45088 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 773 | japan-coplacer-place-e15/step1:all_fields:raw[fav 1.6–2.0\|rank 9+] | rule | PLACE | all_fields\|fav 1.6–2.0\|rank 9+ | look_ahead | 62.27 | 59.52 to 65.06 (95%) | 63.78 | 45088 bets | 6 | jra | no depth table yet (pool-depth run) |
+| 774 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 63.04 | 58.31 to 68.01 (95%) | 63.29 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 775 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 62.99 | 58.39 to 67.75 (95%) | 63.22 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
+| 776 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead:walk_forward/skipped | comparator | TIERCE | l7_skipped | look_ahead | 65.51 | 51.15 to 81.00 (95%) | 62.95 | 1326 races | 98 | jra | no depth table yet (pool-depth run) |
+| 777 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:3.0-4.9 | cell | FORECAST | fav_odds:3.0-4.9 | look_ahead | 62.50 | 59.55 to 65.67 (95%) | 62.62 | 7616 races | 42 | jra | no depth table yet (pool-depth run) |
+| 778 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead:walk_forward | rule | TIERCE | all | look_ahead | 62.65 | 60.88 to 64.44 (95%) | 62.61 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 779 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:board_at_t | rule | TIERCE | all | decision_time | 65.71 | 46.48 to 80.14 (95%) | 62.56 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 780 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:board_at_t | rule | TIERCE | all | decision_time | 65.71 | 46.48 to 80.14 (95%) | 62.56 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 781 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:board_at_t | rule | TIERCE | all | decision_time | 65.71 | 46.48 to 80.14 (95%) | 62.56 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 782 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t | rule | TIERCE | all | decision_time | 65.71 | 46.48 to 80.14 (95%) | 62.56 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 783 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward | rule | TIERCE | all | decision_time | 65.71 | 46.48 to 80.14 (95%) | 62.56 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 784 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 62.31 | 61.23 to 63.45 (95%) | 62.30 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 785 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 62.31 | 61.23 to 63.45 (95%) | 62.30 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 786 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 62.31 | 61.23 to 63.45 (95%) | 62.30 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 787 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 62.31 | 61.23 to 63.45 (95%) | 62.30 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 788 | japan-family-l-floor-tail-favourite/L3:TRIO:rank_13_or_worse:final_look_ahead | rule | TRIO | all | look_ahead | 62.31 | 61.23 to 63.45 (95%) | 62.30 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 789 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 61.89 | 57.23 to 66.81 (95%) | 62.19 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
+| 790 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead:walk_forward/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 62.01 | 61.15 to 62.89 (95%) | 62.05 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 791 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead:walk_forward/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 62.01 | 61.15 to 62.89 (95%) | 62.05 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 792 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 793 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 794 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 795 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 796 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 797 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 798 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 799 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 800 | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 801 | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA_PLACE | all | look_ahead | 61.89 | 61.26 to 62.55 (95%) | 61.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 802 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|popularity:rest | cell | FORECAST | popularity:rest | look_ahead | 61.77 | 59.30 to 64.42 (95%) | 61.86 | 12559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 803 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t/kept | rule | TIERCE | l7_kept | decision_time | 64.00 | 46.48 to 78.33 (95%) | 61.45 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 804 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/kept | rule | TIERCE | l7_kept | decision_time | 64.00 | 46.48 to 78.33 (95%) | 61.45 | 20 races | 98 | jra | no depth table yet (pool-depth run) |
+| 805 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:win1-3 | cell | FORECAST | class:win1-3 | look_ahead | 61.33 | 58.64 to 64.23 (95%) | 61.44 | 10978 races | 42 | jra | no depth table yet (pool-depth run) |
+| 806 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead/skipped | comparator | TIERCE | l7_skipped | look_ahead | 62.20 | 52.25 to 72.72 (95%) | 61.18 | 2454 races | 98 | jra | no depth table yet (pool-depth run) |
+| 807 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:board_at_t | rule | TRIO | all | decision_time | 62.41 | 42.76 to 89.44 (95%) | 60.31 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 808 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 809 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 810 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 811 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 812 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 813 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 814 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 815 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 816 | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_13_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 817 | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_9_or_worse:final_look_ahead/comparator | comparator | QUINELLA | all | look_ahead | 60.18 | 59.10 to 61.29 (95%) | 60.19 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 818 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_5:final_look_ahead/comparator | comparator | QUINELLA | all | card_only | 60.18 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 819 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_20:final_look_ahead | rule | QUINELLA | all | look_ahead | 60.15 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 820 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead:walk_forward | rule | TRIO | all | look_ahead | 60.07 | 58.66 to 61.51 (95%) | 60.06 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 821 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_10:final_look_ahead | rule | QUINELLA | all | look_ahead | 60.01 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 822 | japan-family-l-exotic-pool-choice/L1:QUINELLA:threshold_5:final_look_ahead | rule | QUINELLA | all | look_ahead | 59.93 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 823 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 824 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 825 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 826 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 827 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 828 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 829 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 830 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 831 | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_13_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 832 | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_9_or_worse:final_look_ahead/comparator | comparator | FORECAST | all | look_ahead | 59.89 | 58.70 to 61.13 (95%) | 59.92 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 833 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead:walk_forward/comparator | comparator | FORECAST | all | look_ahead | 59.87 | 58.29 to 61.47 (95%) | 59.91 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 834 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead:walk_forward/comparator | comparator | FORECAST | all | look_ahead | 59.87 | 58.29 to 61.47 (95%) | 59.91 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 835 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead:walk_forward/comparator | comparator | QUINELLA | all | look_ahead | 59.89 | 58.48 to 61.35 (95%) | 59.90 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 836 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead:walk_forward/comparator | comparator | QUINELLA | all | look_ahead | 59.89 | 58.48 to 61.35 (95%) | 59.90 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 837 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|fav_second\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 59.16 | 53.95 to 64.73 (95%) | 59.68 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
+| 838 | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:board_at_t/comparator | comparator | TIERCE | all | decision_time | 60.95 | 46.48 to 71.81 (95%) | 59.62 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 839 | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:board_at_t/comparator | comparator | TIERCE | all | decision_time | 60.95 | 46.48 to 71.81 (95%) | 59.62 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 840 | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:board_at_t/comparator | comparator | TIERCE | all | decision_time | 60.95 | 46.48 to 71.81 (95%) | 59.62 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 841 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t/comparator | comparator | TIERCE | all | decision_time | 60.95 | 46.48 to 71.81 (95%) | 59.62 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 842 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/comparator | comparator | TIERCE | all | decision_time | 60.95 | 46.48 to 71.81 (95%) | 59.62 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 843 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|headline | cell | FORECAST | headline | look_ahead | 58.95 | 53.33 to 65.14 (95%) | 59.58 | 2923 races | 42 | jra | no depth table yet (pool-depth run) |
+| 844 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:board_at_t | rule | TRIO | all | decision_time | 60.16 | 40.67 to 86.15 (95%) | 59.40 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 845 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:board_at_t | rule | TRIO | all | decision_time | 60.16 | 40.67 to 86.15 (95%) | 59.40 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 846 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t | rule | TRIO | all | decision_time | 60.16 | 40.67 to 86.15 (95%) | 59.40 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 847 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t:walk_forward | rule | TRIO | all | decision_time | 60.16 | 40.67 to 86.15 (95%) | 59.40 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 848 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:11-14 | cell | FORECAST | field:11-14 | look_ahead | 59.05 | 55.77 to 62.60 (95%) | 59.27 | 7939 races | 42 | jra | no depth table yet (pool-depth run) |
+| 849 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:15-18 | cell | FORECAST | field:15-18 | look_ahead | 58.72 | 55.83 to 61.73 (95%) | 58.89 | 11870 races | 42 | jra | no depth table yet (pool-depth run) |
+| 850 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|all | cell | FORECAST | all | look_ahead | 58.35 | 56.45 to 60.34 (95%) | 58.43 | 23629 races | 42 | jra | no depth table yet (pool-depth run) |
+| 851 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:2.0-2.9 | cell | FORECAST | fav_odds:2.0-2.9 | look_ahead | 57.70 | 54.96 to 60.50 (95%) | 57.87 | 10375 races | 42 | jra | no depth table yet (pool-depth run) |
+| 852 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_100:final_look_ahead | rule | TRIO | all | look_ahead | 56.95 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 853 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_50:final_look_ahead | rule | TRIO | all | look_ahead | 56.94 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 854 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_20:final_look_ahead | rule | TRIO | all | look_ahead | 56.78 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 855 | japan-family-l-exotic-pool-choice/L4:same_bracket_vs_quinellas:card_only/comparator | comparator | QUINELLA | all | card_only | 56.71 | — | — | 41168 races | 18 | jra | no depth table yet (pool-depth run) |
+| 856 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 857 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 858 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 859 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 860 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 861 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 862 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 863 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 864 | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_13_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 865 | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_9_or_worse:final_look_ahead/comparator | comparator | TIERCE | all | look_ahead | 56.64 | 55.13 to 58.25 (95%) | 56.63 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 866 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|field:5-10 | cell | FORECAST | field:5-10 | look_ahead | 55.74 | 51.40 to 60.11 (95%) | 56.21 | 3820 races | 42 | jra | no depth table yet (pool-depth run) |
+| 867 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead:walk_forward/comparator | comparator | TIERCE | all | look_ahead | 55.92 | 53.87 to 58.07 (95%) | 55.90 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 868 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead:walk_forward/comparator | comparator | TIERCE | all | look_ahead | 55.92 | 53.87 to 58.07 (95%) | 55.90 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 869 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|popularity:less | cell | FORECAST | popularity:less | look_ahead | 54.47 | 51.50 to 57.65 (95%) | 54.74 | 11070 races | 42 | jra | no depth table yet (pool-depth run) |
+| 870 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|class:maiden | cell | FORECAST | class:maiden | look_ahead | 53.59 | 50.59 to 56.78 (95%) | 53.88 | 10559 races | 42 | jra | no depth table yet (pool-depth run) |
+| 871 | japan-131-exacta-category-b1-v2/b1\|lambda2=full_development\|no_fav\|fav_odds:le1.9 | cell | FORECAST | fav_odds:le1.9 | look_ahead | 52.89 | 48.07 to 57.93 (95%) | 53.64 | 5449 races | 42 | jra | no depth table yet (pool-depth run) |
+| 872 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 873 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 874 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 875 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 876 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 877 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 878 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 879 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 98 | jra | no depth table yet (pool-depth run) |
+| 880 | japan-family-l-floor-tail-favourite/L3:TRIO:rank_13_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 881 | japan-family-l-floor-tail-favourite/L3:TRIO:rank_9_or_worse:final_look_ahead/comparator | comparator | TRIO | all | look_ahead | 53.50 | 52.31 to 54.73 (95%) | 53.52 | 43130 races | 50 | jra | no depth table yet (pool-depth run) |
+| 882 | japan-family-l-exotic-pool-choice/L1:TRIO:threshold_20:final_look_ahead/comparator | comparator | TRIO | all | card_only | 53.50 | — | — | 43130 races | 18 | jra | no depth table yet (pool-depth run) |
+| 883 | japan-family-l-floor-tail-favourite-v2/L2:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 884 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 885 | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 886 | japan-family-l-floor-tail-favourite-v3/L2:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 887 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 888 | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 889 | japan-family-l-floor-tail-favourite-v4/L2:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 890 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 891 | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 892 | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 893 | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t:walk_forward/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 894 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 895 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t:walk_forward/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 896 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 897 | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t:walk_forward/comparator | comparator | PLACE | all | decision_time | 46.37 | 42.41 to 51.65 (95%) | 53.23 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 898 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead:walk_forward/comparator | comparator | TRIO | all | look_ahead | 52.56 | 51.10 to 54.09 (95%) | 52.59 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 899 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead:walk_forward/comparator | comparator | TRIO | all | look_ahead | 52.56 | 51.10 to 54.09 (95%) | 52.59 | 23871 races | 98 | jra | no depth table yet (pool-depth run) |
+| 900 | japan-family-l-exotic-pool-choice/L4:same_bracket_vs_quinellas:card_only | rule | BRACKET_QUINELLA | all | card_only | 51.42 | — | — | 41168 races | 18 | jra | no depth table yet (pool-depth run) |
+| 901 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:board_at_t | rule | FORECAST | all | decision_time | 45.69 | 32.25 to 55.45 (95%) | 50.63 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 902 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 39.55 | 31.17 to 51.08 (95%) | 50.44 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 903 | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:board_at_t | rule | WIN | all | decision_time | 42.88 | 38.31 to 46.31 (95%) | 50.08 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 904 | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:board_at_t | rule | WIN | all | decision_time | 42.88 | 38.31 to 46.31 (95%) | 50.08 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 905 | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:board_at_t | rule | WIN | all | decision_time | 42.88 | 38.31 to 46.31 (95%) | 50.08 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 906 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t | rule | WIN | all | decision_time | 42.88 | 38.31 to 46.31 (95%) | 50.08 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 907 | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t:walk_forward | rule | WIN | all | decision_time | 42.88 | 38.31 to 46.31 (95%) | 50.08 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 908 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 49.32 | 41.10 to 55.29 (95%) | 49.88 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 909 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 38.24 | 30.05 to 49.16 (95%) | 48.96 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 910 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 38.24 | 30.05 to 49.16 (95%) | 48.96 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 911 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 38.24 | 30.05 to 49.16 (95%) | 48.96 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 912 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t:walk_forward | rule | QUINELLA_PLACE | all | decision_time | 38.24 | 30.05 to 49.16 (95%) | 48.96 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 913 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:board_at_t | rule | FORECAST | all | decision_time | 43.51 | 31.59 to 52.46 (95%) | 48.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 914 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:board_at_t | rule | FORECAST | all | decision_time | 43.51 | 31.59 to 52.46 (95%) | 48.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 915 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t | rule | FORECAST | all | decision_time | 43.51 | 31.59 to 52.46 (95%) | 48.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 916 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t:walk_forward | rule | FORECAST | all | decision_time | 43.51 | 31.59 to 52.46 (95%) | 48.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 917 | japan-family-l-floor-tail-favourite-v2/L2:PLACE:board_at_t | rule | PLACE | all | decision_time | 42.58 | 39.45 to 46.74 (95%) | 47.72 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 918 | japan-family-l-floor-tail-favourite-v3/L2:PLACE:board_at_t | rule | PLACE | all | decision_time | 42.58 | 39.45 to 46.74 (95%) | 47.72 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 919 | japan-family-l-floor-tail-favourite-v4/L2:PLACE:board_at_t | rule | PLACE | all | decision_time | 42.58 | 39.45 to 46.74 (95%) | 47.72 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 920 | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t | rule | PLACE | all | decision_time | 42.58 | 39.45 to 46.74 (95%) | 47.72 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 921 | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t:walk_forward | rule | PLACE | all | decision_time | 42.58 | 39.45 to 46.74 (95%) | 47.72 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 922 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:board_at_t | rule | TIERCE | all | decision_time | 47.48 | 45.04 to 50.83 (95%) | 47.50 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 923 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 46.92 | 39.43 to 52.53 (95%) | 47.46 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 924 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 46.92 | 39.43 to 52.53 (95%) | 47.46 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 925 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 46.92 | 39.43 to 52.53 (95%) | 47.46 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 926 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t:walk_forward | rule | QUINELLA | all | decision_time | 46.92 | 39.43 to 52.53 (95%) | 47.46 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 927 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:board_at_t | rule | TIERCE | all | decision_time | 45.34 | 42.26 to 49.45 (95%) | 45.41 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 928 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:board_at_t | rule | TIERCE | all | decision_time | 45.34 | 42.26 to 49.45 (95%) | 45.41 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 929 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t | rule | TIERCE | all | decision_time | 45.34 | 42.26 to 49.45 (95%) | 45.41 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 930 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t:walk_forward | rule | TIERCE | all | decision_time | 45.34 | 42.26 to 49.45 (95%) | 45.41 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 931 | japan-c5-exotic-dividends/sp:trifecta:cal:dh:none[super_premium] | model | TIERCE | super_premium | look_ahead | 37.67 | 11.85 to 68.94 (95%) | 43.48 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 932 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.98 | 23.50 to 36.51 (95%) | 36.61 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 933 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.98 | 23.50 to 36.51 (95%) | 36.61 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 934 | japan-family-l-floor-tail-favourite-v2/L2:QUINELLA_PLACE:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 29.19 | 24.16 to 35.91 (95%) | 35.59 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 935 | japan-family-l-floor-tail-favourite-v2/L2:QUINELLA_PLACE:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 29.08 | 24.16 to 35.64 (95%) | 35.25 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 936 | japan-family-l-floor-tail-favourite-v3/L2:QUINELLA_PLACE:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 937 | japan-family-l-floor-tail-favourite-v4/L2:QUINELLA_PLACE:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 938 | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 939 | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t:walk_forward/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 940 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 941 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 942 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 943 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 944 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 945 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t:walk_forward/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 946 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 947 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t:walk_forward/comparator | comparator | QUINELLA_PLACE | all | decision_time | 28.07 | 23.01 to 34.81 (95%) | 34.69 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 948 | japan-family-l-floor-tail-favourite-v3/L2:QUINELLA_PLACE:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 27.95 | 23.01 to 34.54 (95%) | 34.33 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 949 | japan-family-l-floor-tail-favourite-v4/L2:QUINELLA_PLACE:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 27.95 | 23.01 to 34.54 (95%) | 34.33 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 950 | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t | rule | QUINELLA_PLACE | all | decision_time | 27.95 | 23.01 to 34.54 (95%) | 34.33 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 951 | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t:walk_forward | rule | QUINELLA_PLACE | all | decision_time | 27.95 | 23.01 to 34.54 (95%) | 34.33 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 952 | japan-c5-exotic-dividends/sp:trifecta:cal:harv:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 953 | japan-c5-exotic-dividends/sp:trifecta:cal:hen:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 954 | japan-c5-exotic-dividends/sp:trifecta:cal:qc:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 955 | japan-c5-exotic-dividends/sp:trifecta:norm:dh:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 956 | japan-c5-exotic-dividends/sp:trifecta:norm:harv:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 957 | japan-c5-exotic-dividends/sp:trifecta:norm:hen:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 958 | japan-c5-exotic-dividends/sp:trifecta:norm:qc:none[super_premium] | model | TIERCE | super_premium | look_ahead | 22.71 | 6.73 to 41.16 (95%) | 28.94 | 443 bets | 479 | jra | no depth table yet (pool-depth run) |
+| 959 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:board_at_t | rule | TRIO | all | decision_time | 18.75 | 11.85 to 28.22 (95%) | 24.70 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 960 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:board_at_t | rule | TRIO | all | decision_time | 17.97 | 11.37 to 26.78 (95%) | 23.45 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 961 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:board_at_t | rule | TRIO | all | decision_time | 17.97 | 11.37 to 26.78 (95%) | 23.45 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 962 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t | rule | TRIO | all | decision_time | 17.97 | 11.37 to 26.78 (95%) | 23.45 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 963 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t:walk_forward | rule | TRIO | all | decision_time | 17.97 | 11.37 to 26.78 (95%) | 23.45 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 964 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 23.19 | 21.57 to 24.37 (95%) | 23.24 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 965 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:board_at_t | rule | FORECAST | all | decision_time | 21.55 | 17.78 to 24.30 (95%) | 22.56 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 966 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 22.04 | 20.40 to 23.27 (95%) | 22.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 967 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 22.04 | 20.40 to 23.27 (95%) | 22.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 968 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t | rule | QUINELLA | all | decision_time | 22.04 | 20.40 to 23.27 (95%) | 22.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 969 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t:walk_forward | rule | QUINELLA | all | decision_time | 22.04 | 20.40 to 23.27 (95%) | 22.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 970 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:board_at_t | rule | FORECAST | all | decision_time | 20.50 | 17.04 to 23.10 (95%) | 21.39 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 971 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:board_at_t | rule | FORECAST | all | decision_time | 20.50 | 17.04 to 23.10 (95%) | 21.39 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 972 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t | rule | FORECAST | all | decision_time | 20.50 | 17.04 to 23.10 (95%) | 21.39 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 973 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t:walk_forward | rule | FORECAST | all | decision_time | 20.50 | 17.04 to 23.10 (95%) | 21.39 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 974 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.89 | 16.90 to 18.61 (95%) | 17.91 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 975 | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.89 | 16.90 to 18.61 (95%) | 17.91 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 976 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.98 | 14.58 to 18.72 (95%) | 17.43 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 977 | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.98 | 14.58 to 18.72 (95%) | 17.43 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 978 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 979 | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 980 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 981 | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 982 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 983 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t:walk_forward/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 984 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 985 | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t:walk_forward/comparator | comparator | QUINELLA | all | decision_time | 17.05 | 15.80 to 18.00 (95%) | 17.09 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 986 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 987 | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 988 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 989 | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 990 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 991 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t:walk_forward/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 992 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 993 | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t:walk_forward/comparator | comparator | FORECAST | all | decision_time | 16.16 | 13.74 to 17.98 (95%) | 16.65 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 994 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.92 | 7.43 to 18.09 (95%) | 15.16 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 995 | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.92 | 7.43 to 18.09 (95%) | 15.16 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 996 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:board_at_t | rule | TIERCE | all | decision_time | 14.55 | 11.98 to 18.09 (95%) | 14.87 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 997 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:board_at_t | rule | TIERCE | all | decision_time | 13.82 | 11.31 to 17.17 (95%) | 14.12 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 998 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:board_at_t | rule | TIERCE | all | decision_time | 13.82 | 11.31 to 17.17 (95%) | 14.12 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 999 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t | rule | TIERCE | all | decision_time | 13.82 | 11.31 to 17.17 (95%) | 14.12 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1000 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t:walk_forward | rule | TIERCE | all | decision_time | 13.82 | 11.31 to 17.17 (95%) | 14.12 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1001 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1002 | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1003 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1004 | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1005 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1006 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t:walk_forward/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1007 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1008 | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t:walk_forward/comparator | comparator | TRIO | all | decision_time | 11.42 | 7.31 to 16.90 (95%) | 14.10 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1009 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 10.09 | 7.93 to 13.07 (95%) | 10.35 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1010 | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 10.09 | 7.93 to 13.07 (95%) | 10.35 | 19 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1011 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1012 | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1013 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1014 | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 50 | jra | no depth table yet (pool-depth run) |
+| 1015 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1016 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t:walk_forward/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1017 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1018 | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t:walk_forward/comparator | comparator | TIERCE | all | decision_time | 9.55 | 7.60 to 12.14 (95%) | 9.75 | 21 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1019 | japan-debut-prior-segments-final-win/segment:G2/debut | member | WIN | all | look_ahead | 0.00 | 0.00 to 0.00 (95%) | — | 2 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 1020 | japan-debut-prior-segments-final-win/segment:G3/debut | member | WIN | all | look_ahead | 0.00 | 0.00 to 0.00 (95%) | — | 3 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 1021 | japan-debut-prior-segments-final-win/segment:L/debut | member | WIN | all | look_ahead | 0.00 | 0.00 to 0.00 (95%) | — | 2 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 1022 | japan-debut-prior-segments-final-win/segment:OP/debut | member | WIN | all | look_ahead | 0.00 | 0.00 to 0.00 (95%) | — | 7 bets | 19 | jra | no depth table yet (pool-depth run) |
+| 1023 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t/skipped | comparator | FORECAST | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1024 | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/skipped | comparator | FORECAST | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1025 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t/skipped | comparator | QUINELLA | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1026 | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/skipped | comparator | QUINELLA | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1027 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t/skipped | comparator | TIERCE | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1028 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/skipped | comparator | TIERCE | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1029 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t/skipped | comparator | TRIO | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1030 | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/skipped | comparator | TRIO | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1031 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t/skipped | comparator | WIN | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
+| 1032 | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t:walk_forward/skipped | comparator | WIN | l7_skipped | decision_time | 0.00 | 0.00 to 0.00 (95%) | — | 1 races | 98 | jra | no depth table yet (pool-depth run) |
 | — | exacta-own-impact/payout-identity | other | — | all | unknown | — | — | — | — | 1 | jra | no depth table yet (pool-depth run) |
 | — | japan-131-exacta-breakage/breakage\|lambda2=1.0 | cell | — | all | unknown | — | — | — | — | 2 | jra | no depth table yet (pool-depth run) |
 | — | japan-131-exacta-breakage/breakage\|lambda2=full_development | cell | — | all | unknown | — | — | — | — | 2 | jra | no depth table yet (pool-depth run) |
@@ -797,37 +1433,37 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 | — | japan-c2-lineage-e37-netkeiba-v2/stage2:q:lineage_t0.3_d0 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
 | — | japan-c2-lineage-e37-netkeiba-v2/stage2:q:lineage_t0.3_d0.25 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
 | — | japan-c2-lineage-e37-netkeiba-v2/stage2:q:market_only | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:all | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:debut | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:first_distance | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:first_surface | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:all | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:debut | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:first_distance | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:first_surface | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:all | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:debut | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:first_distance | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:first_surface | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:all | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:debut | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:first_distance | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:first_surface | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:all | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:debut | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:first_distance | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:first_surface | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.1_d0 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.1_d0.25 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.3_d0 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.3_d0.25 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/selection:inner_fold | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:ability_netkeiba | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.1_d0 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.1_d0.25 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.3_d0 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.3_d0.25 | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
-| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:market_only | member | — | all | unknown | — | — | — | — | 31 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:all | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:debut | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:first_distance | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:ability_netkeiba:first_surface | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:all | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:debut | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:first_distance | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0.25:first_surface | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:all | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:debut | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:first_distance | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.1_d0:first_surface | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:all | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:debut | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:first_distance | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0.25:first_surface | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:all | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:debut | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:first_distance | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/e37:lineage_t0.3_d0:first_surface | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.1_d0 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.1_d0.25 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.3_d0 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/level1:lineage_t0.3_d0.25 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/selection:inner_fold | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:ability_netkeiba | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.1_d0 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.1_d0.25 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.3_d0 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:lineage_t0.3_d0.25 | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
+| — | japan-c2-lineage-e37-netkeiba-v3/stage2:q:market_only | member | — | all | unknown | — | — | — | — | 62 | jra | no depth table yet (pool-depth run) |
 | — | japan-c2-rating-final-win/correlation:ln_q | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
 | — | japan-c2-rating-final-win/meeting_clustered:stage2:q:rating | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
 | — | japan-c2-rating-final-win/member_alone:rating | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
@@ -849,6 +1485,23 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 | — | japan-c3-p-speed-final-win/pl:drift=0:t_df=5:standalone | other | — | all | unknown | — | — | — | — | 16 | jra | no depth table yet (pool-depth run) |
 | — | japan-c3-p-speed-final-win/pl:drift=0:t_df=none:marginal | other | — | all | unknown | — | — | — | — | 16 | jra | no depth table yet (pool-depth run) |
 | — | japan-c3-p-speed-final-win/pl:drift=0:t_df=none:standalone | other | — | all | unknown | — | — | — | — | 16 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/e41:reff | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_base | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_horse_aptitude | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_horse_x_jockey | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_trainer_debut | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_trainer_x_track | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2015:encompassing:ix_transfer_step | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_base | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_horse_aptitude | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_horse_x_jockey | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_trainer_debut | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_trainer_x_track | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:ix_transfer_step | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/from2020:encompassing:rating | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/not_run:competition | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/not_run:lineage | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
+| — | japan-c4-meld-final-win/not_run:p_speed | other | — | all | unknown | — | — | — | — | 87 | jra | no depth table yet (pool-depth run) |
 | — | japan-c4-meta-final-win/ceiling:calibrated_market | model | — | all | unknown | — | — | — | — | 38 | jra | no depth table yet (pool-depth run) |
 | — | japan-c4-meta-final-win/market:normalised | model | — | all | unknown | — | — | — | — | 38 | jra | no depth table yet (pool-depth run) |
 | — | japan-c5-exotic-dividends/e44:dh:cal | other | — | all | unknown | — | — | — | — | 479 | jra | no depth table yet (pool-depth run) |
@@ -1161,291 +1814,140 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 | — | japan-family-l-floor-tail-favourite/L2:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L2:QUINELLA_PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L2:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L2:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:FORECAST:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:PLACE:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:PLACE:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:PLACE:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:PLACE:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:QUINELLA:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:TIERCE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:TRIO:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:TRIO:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:TRIO:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:TRIO:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:WIN:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:WIN:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L3:WIN:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L3:WIN:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:flattest_quintile:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:final_look_ahead/kept | rule | FORECAST | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:FORECAST_top3_box:final_look_ahead/skipped | comparator | FORECAST | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:final_look_ahead/kept | rule | QUINELLA | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:QUINELLA_top3_box:final_look_ahead/skipped | comparator | QUINELLA | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:final_look_ahead/kept | rule | TIERCE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:TIERCE_top3_box:final_look_ahead/skipped | comparator | TIERCE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:final_look_ahead/kept | rule | TRIO | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:TRIO_top3_box:final_look_ahead/skipped | comparator | TRIO | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-family-l-floor-tail-favourite/L7:handicap:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite/L7:handicap:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L2:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L2:QUINELLA_PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L2:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L2:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:FORECAST:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:PLACE:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TIERCE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:TRIO:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L3:WIN:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L2:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L2:QUINELLA_PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L2:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L2:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:FORECAST:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:PLACE:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TIERCE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:TRIO:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L3:WIN:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L2:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L2:QUINELLA_PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L2:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L2:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:FORECAST:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:PLACE:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TIERCE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:TRIO:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L3:WIN:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:PLACE:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:QUINELLA_PLACE:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:WIN:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L2:WIN:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_13_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:FORECAST:rank_9_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_101:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:PLACE:above_51:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_13_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA:rank_9_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_13_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:QUINELLA_PLACE:rank_9_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_13_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TIERCE:rank_9_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_13_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:TRIO:rank_9_or_worse:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_101:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L3:WIN:above_51:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:flattest_quintile:PLACE:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:FORECAST_top3_box:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:PLACE:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:QUINELLA_top3_box:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TIERCE_top3_box:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:TRIO_top3_box:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:board_at_t:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
-| — | japan-family-l-floor-tail-favourite-v5/L7:handicap:WIN:final_look_ahead:walk_forward | other | — | all | unknown | — | — | — | — | 98 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:WIN:final_look_ahead/kept | rule | WIN | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite/L7:handicap:WIN:final_look_ahead/skipped | comparator | WIN | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:flattest_quintile:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:board_at_t/kept | rule | FORECAST | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:board_at_t/skipped | comparator | FORECAST | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:final_look_ahead/kept | rule | FORECAST | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:FORECAST_top3_box:final_look_ahead/skipped | comparator | FORECAST | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/kept | rule | QUINELLA_PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/skipped | comparator | QUINELLA_PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:board_at_t/kept | rule | QUINELLA | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:board_at_t/skipped | comparator | QUINELLA | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:final_look_ahead/kept | rule | QUINELLA | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:QUINELLA_top3_box:final_look_ahead/skipped | comparator | QUINELLA | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:board_at_t/kept | rule | TIERCE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:board_at_t/skipped | comparator | TIERCE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:final_look_ahead/kept | rule | TIERCE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TIERCE_top3_box:final_look_ahead/skipped | comparator | TIERCE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:board_at_t/kept | rule | TRIO | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:board_at_t/skipped | comparator | TRIO | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:final_look_ahead/kept | rule | TRIO | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:TRIO_top3_box:final_look_ahead/skipped | comparator | TRIO | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:board_at_t/kept | rule | WIN | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:board_at_t/skipped | comparator | WIN | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:final_look_ahead/kept | rule | WIN | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v2/L7:handicap:WIN:final_look_ahead/skipped | comparator | WIN | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:flattest_quintile:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:board_at_t/kept | rule | FORECAST | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:board_at_t/skipped | comparator | FORECAST | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:final_look_ahead/kept | rule | FORECAST | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:FORECAST_top3_box:final_look_ahead/skipped | comparator | FORECAST | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/kept | rule | QUINELLA_PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/skipped | comparator | QUINELLA_PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:board_at_t/kept | rule | QUINELLA | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:board_at_t/skipped | comparator | QUINELLA | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:final_look_ahead/kept | rule | QUINELLA | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:QUINELLA_top3_box:final_look_ahead/skipped | comparator | QUINELLA | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:board_at_t/kept | rule | TIERCE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:board_at_t/skipped | comparator | TIERCE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:final_look_ahead/kept | rule | TIERCE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TIERCE_top3_box:final_look_ahead/skipped | comparator | TIERCE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:board_at_t/kept | rule | TRIO | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:board_at_t/skipped | comparator | TRIO | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:final_look_ahead/kept | rule | TRIO | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:TRIO_top3_box:final_look_ahead/skipped | comparator | TRIO | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:board_at_t/kept | rule | WIN | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:board_at_t/skipped | comparator | WIN | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:final_look_ahead/kept | rule | WIN | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v3/L7:handicap:WIN:final_look_ahead/skipped | comparator | WIN | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:flattest_quintile:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:board_at_t/kept | rule | FORECAST | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:board_at_t/skipped | comparator | FORECAST | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:final_look_ahead/kept | rule | FORECAST | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:FORECAST_top3_box:final_look_ahead/skipped | comparator | FORECAST | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:board_at_t/kept | rule | PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:board_at_t/skipped | comparator | PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:final_look_ahead/kept | rule | PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:PLACE:final_look_ahead/skipped | comparator | PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/kept | rule | QUINELLA_PLACE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/skipped | comparator | QUINELLA_PLACE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/kept | rule | QUINELLA_PLACE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_PLACE_top3_box:final_look_ahead/skipped | comparator | QUINELLA_PLACE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:board_at_t/kept | rule | QUINELLA | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:board_at_t/skipped | comparator | QUINELLA | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:final_look_ahead/kept | rule | QUINELLA | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:QUINELLA_top3_box:final_look_ahead/skipped | comparator | QUINELLA | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:board_at_t/kept | rule | TIERCE | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:board_at_t/skipped | comparator | TIERCE | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:final_look_ahead/kept | rule | TIERCE | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TIERCE_top3_box:final_look_ahead/skipped | comparator | TIERCE | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:board_at_t/kept | rule | TRIO | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:board_at_t/skipped | comparator | TRIO | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:final_look_ahead/kept | rule | TRIO | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:TRIO_top3_box:final_look_ahead/skipped | comparator | TRIO | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:board_at_t/kept | rule | WIN | l7_kept | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:board_at_t/skipped | comparator | WIN | l7_skipped | decision_time | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:final_look_ahead/kept | rule | WIN | l7_kept | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
+| — | japan-family-l-floor-tail-favourite-v4/L7:handicap:WIN:final_look_ahead/skipped | comparator | WIN | l7_skipped | look_ahead | — | — | — | — | 50 | jra | no depth table yet (pool-depth run) |
 | — | japan-handicap-speed-96-final-win/interim_par:V1:handicap_alone | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
 | — | japan-handicap-speed-96-final-win/interim_par:V2:meld_over_market_v0 | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
 | — | japan-handicap-speed-96-final-win/swap:handicap_alone | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
@@ -1458,6 +1960,7 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 | — | japan-handicap-speed-96-final-win-v2/swap:meld_over_market_v0 | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
 | — | japan-handicap-speed-96-final-win-v2/v96:V1:handicap_alone | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
 | — | japan-handicap-speed-96-final-win-v2/v96:V2:meld_over_market_v0 | other | — | all | unknown | — | — | — | — | 6 | jra | no depth table yet (pool-depth run) |
+| — | japan-late-window-v1/v1 | other | — | all | unknown | — | — | — | — | 1 | jra | no depth table yet (pool-depth run) |
 | — | japan-same-day-bias-final-win/history_prior:pooled_coefficient | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
 | — | japan-same-day-bias-final-win/history_prior:walk_forward_delta_ll | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
 | — | japan-same-day-bias-final-win/posterior:pooled_coefficient | member | — | all | unknown | — | — | — | — | 5 | jra | no depth table yet (pool-depth run) |
@@ -1530,6 +2033,34 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 | — | japan-track-bias-null-diagnostic/obs_weights+one_race_groups | member | — | all | unknown | — | — | — | — | 20 | jra | no depth table yet (pool-depth run) |
 | — | japan-track-bias-null-diagnostic/one_race_groups | member | — | all | unknown | — | — | — | — | 20 | jra | no depth table yet (pool-depth run) |
 | — | japan-track-bias-null-diagnostic/one_race_groups+fitted_lam | member | — | all | unknown | — | — | — | — | 20 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2020-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2020-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2020-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2020-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2021-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2021-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2021-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2021-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2022-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2022-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2022-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2022-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2023-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2023-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2023-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2023-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2024-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2024-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2024-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2024-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2025-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2025-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2025-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2025-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2026-01-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2026-04-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2026-07-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
+| — | japan-v0-ordering-folds-v1/discounted_harville:fold=2026-10-01 | other | — | all | unknown | — | — | — | — | 28 | jra | no depth table yet (pool-depth run) |
 | — | japan-v0-win-residual/segments-13-ridge-100 | model | — | all | unknown | — | — | — | — | 1 | jra | no depth table yet (pool-depth run) |
 | — | japan/131-exacta-breakage/breakage\|lambda2=1.0 | cell | — | all | unknown | — | — | — | — | 2 | jra | no depth table yet (pool-depth run) |
 | — | japan/131-exacta-breakage/breakage\|lambda2=full_development | cell | — | all | unknown | — | — | — | — | 2 | jra | no depth table yet (pool-depth run) |
@@ -2084,6 +2615,887 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-431-exacta-ceiling-v2/no_fav|k=0.8|headline` (family `japan-431-exacta-ceiling-v2`)
 - `japan-431-exacta-ceiling-v2/no_fav|k=0.9|all` (family `japan-431-exacta-ceiling-v2`)
 - `japan-431-exacta-ceiling-v2/no_fav|k=0.9|headline` (family `japan-431-exacta-ceiling-v2`)
+- `japan-713-predicted-final-e131/e15:PLACE:ranks2-3:fav-le1.5@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e15:PLACE:ranks2-3:fav-le1.5@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e15:PLACE:ranks2-3:fav-le1.5@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.6|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.7|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.8|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:fav_second|cut=0.9|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.6|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.7|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.8|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|all@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|all@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|all@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|headline@T-10` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|headline@T-2` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-e131/e2:FORECAST:no_fav|cut=0.9|headline@T-5` (family `japan-713-predicted-final-e131`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_10@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_10@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_10@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_20@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_20@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_20@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_5@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_5@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:QUINELLA:threshold_5@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_100@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_100@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_100@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_20@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_20@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_20@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_50@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_50@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l1:TRIO:threshold_50@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-box@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-box@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-box@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-trifecta@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-trifecta@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TIERCE:market-order-trifecta@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TRIO:market-order-trio@T-10` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TRIO:market-order-trio@T-2` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-l82/l4:TRIO:market-order-trio@T-5` (family `japan-713-predicted-final-l82`)
+- `japan-713-predicted-final-n1/n1:FORECAST:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:10-20@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:10-20@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:10-20@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:100-300@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:100-300@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:100-300@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:20-50@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:20-50@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:20-50@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:300-1000@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:300-1000@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:300-1000@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:50-100@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:50-100@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:50-100@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:ge1000@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:ge1000@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:ge1000@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:lt10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:lt10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:band:lt10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:FORECAST:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.2-1.5@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.2-1.5@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.2-1.5@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.5-2@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.5-2@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:1.5-2@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:2-3@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:2-3@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:2-3@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:3-5@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:3-5@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:3-5@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:ge10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:ge10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:ge10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:lt1.2@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:lt1.2@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:band:lt1.2@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:PLACE:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:10-20@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:10-20@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:10-20@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:100-300@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:100-300@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:100-300@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:20-50@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:20-50@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:20-50@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:50-100@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:50-100@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:50-100@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:ge300@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:ge300@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:ge300@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:lt5@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:lt5@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:band:lt5@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:10-20@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:10-20@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:10-20@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:2-5@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:2-5@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:2-5@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:20-50@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:20-50@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:20-50@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:50-100@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:50-100@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:50-100@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:ge100@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:ge100@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:ge100@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:lt2@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:lt2@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:band:lt2@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:QUINELLA_PLACE:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:10-30@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:10-30@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:10-30@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:100-300@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:100-300@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:100-300@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:1000-3000@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:1000-3000@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:1000-3000@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:30-100@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:30-100@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:30-100@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:300-1000@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:300-1000@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:300-1000@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:ge3000@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:ge3000@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:ge3000@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:lt10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:lt10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:band:lt10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:TRIO:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:all@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:all@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:all@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:10-20@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:10-20@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:10-20@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:2-3@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:2-3@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:2-3@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:20-50@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:20-50@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:20-50@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:3-5@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:3-5@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:3-5@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:ge50@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:ge50@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:ge50@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:lt2@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:lt2@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:band:lt2@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:2.0-2.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:2.0-2.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:2.0-2.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:3.0-4.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:3.0-4.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:3.0-4.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:ge5.0@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:ge5.0@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:ge5.0@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:le1.9@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:le1.9@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:fav:le1.9@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:11-14@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:11-14@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:11-14@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:15-18@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:15-18@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:15-18@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:5-10@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:5-10@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:5-10@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:le4@T-10` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:le4@T-2` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n1/n1:WIN:field:le4@T-5` (family `japan-713-predicted-final-n1`)
+- `japan-713-predicted-final-n8/n8:bracket:1/2-3@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:bracket:1/2-3@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:bracket:1/2-3@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-3@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-3@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-3@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:1/2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-3/1@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-3/1@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-3/1@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-4/1@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-4/1@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-4/1@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-5/1@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-5/1@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:2-5/1@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-3@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-3@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-3@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:exacta:box1-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-3@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-3@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-3@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:1/2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box1-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box1-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box1-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:quinella:box2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-7@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-7@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:1/2-4/2-7@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:2-4/1/2-7@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:2-4/1/2-7@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trifecta:2-4/1/2-7@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1-2/1-4/2-6@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1-2/1-4/2-6@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1-2/1-4/2-6@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-6@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-6@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:1/2-6@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:trio:box1-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-3@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-3@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-3@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:1/2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box1-4@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box1-4@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box1-4@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box2-5@T-10` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box2-5@T-2` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-n8/n8:wide:box2-5@T-5` (family `japan-713-predicted-final-n8`)
+- `japan-713-predicted-final-v2-e131/e15:PLACE:ranks2-3:fav-le1.5@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e15:PLACE:ranks2-3:fav-le1.5@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.6|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.6|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.6|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.6|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.7|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.7|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.7|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.7|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.8|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.8|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.8|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.8|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.9|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.9|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.9|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:fav_second|cut=0.9|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.6|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.6|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.6|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.6|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.7|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.7|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.7|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.7|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.8|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.8|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.8|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.8|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.9|all@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.9|all@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.9|headline@T-11` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-e131/e2:FORECAST:no_fav|cut=0.9|headline@T-6` (family `japan-713-predicted-final-v2-e131`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_10@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_10@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_20@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_20@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_5@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:QUINELLA:threshold_5@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_100@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_100@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_20@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_20@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_50@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l1:TRIO:threshold_50@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TIERCE:market-order-box@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TIERCE:market-order-box@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TIERCE:market-order-trifecta@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TIERCE:market-order-trifecta@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TRIO:market-order-trio@T-11` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-l82/l4:TRIO:market-order-trio@T-6` (family `japan-713-predicted-final-v2-l82`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:10-20@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:10-20@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:100-300@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:100-300@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:20-50@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:20-50@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:300-1000@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:300-1000@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:50-100@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:50-100@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:ge1000@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:ge1000@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:lt10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:band:lt10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:FORECAST:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:1.2-1.5@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:1.2-1.5@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:1.5-2@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:1.5-2@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:2-3@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:2-3@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:3-5@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:3-5@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:ge10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:ge10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:lt1.2@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:band:lt1.2@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:PLACE:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:10-20@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:10-20@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:100-300@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:100-300@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:20-50@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:20-50@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:50-100@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:50-100@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:ge300@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:ge300@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:lt5@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:band:lt5@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:10-20@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:10-20@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:2-5@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:2-5@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:20-50@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:20-50@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:50-100@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:50-100@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:ge100@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:ge100@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:lt2@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:band:lt2@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:QUINELLA_PLACE:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:10-30@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:10-30@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:100-300@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:100-300@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:1000-3000@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:1000-3000@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:30-100@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:30-100@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:300-1000@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:300-1000@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:ge3000@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:ge3000@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:lt10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:band:lt10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:TRIO:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:all@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:all@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:10-20@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:10-20@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:2-3@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:2-3@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:20-50@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:20-50@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:3-5@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:3-5@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:ge50@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:ge50@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:lt2@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:band:lt2@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:2.0-2.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:2.0-2.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:3.0-4.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:3.0-4.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:ge5.0@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:ge5.0@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:le1.9@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:fav:le1.9@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:11-14@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:11-14@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:15-18@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:15-18@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:5-10@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:5-10@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:le4@T-11` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n1/n1:WIN:field:le4@T-6` (family `japan-713-predicted-final-v2-n1`)
+- `japan-713-predicted-final-v2-n8/n8:bracket:1/2-3@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:bracket:1/2-3@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-3@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-3@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:1/2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-3/1@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-3/1@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-4/1@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-4/1@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-5/1@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:2-5/1@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:box1-3@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:box1-3@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:box1-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:exacta:box1-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-3@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-3@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:1/2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:box1-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:box1-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:box2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:quinella:box2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:1/2-4/2-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:1/2-4/2-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:1/2-4/2-7@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:1/2-4/2-7@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:2-4/1/2-7@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trifecta:2-4/1/2-7@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1-2/1-4/2-6@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1-2/1-4/2-6@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1/2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1/2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1/2-6@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:1/2-6@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:box1-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:box1-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:box1-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:trio:box1-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-3@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-3@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:1/2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:box1-4@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:box1-4@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:box2-5@T-11` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-n8/n8:wide:box2-5@T-6` (family `japan-713-predicted-final-v2-n8`)
+- `japan-713-predicted-final-v2-x435/x435:offset:normalised:WIN:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:offset:normalised:WIN:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:pair:quinella:QUINELLA:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:pair:quinella:QUINELLA:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:pair:quinella:QUINELLA:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:pair:quinella:QUINELLA:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:FORECAST:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:FORECAST:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:FORECAST:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:FORECAST:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:QUINELLA:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:QUINELLA:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:QUINELLA:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:QUINELLA:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:WIN:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:WIN:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:WIN:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:calibrated:WIN:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:FORECAST:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:FORECAST:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:FORECAST:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:FORECAST:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:QUINELLA:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:QUINELLA:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:QUINELLA:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:QUINELLA:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:WIN:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:WIN:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:WIN:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross+fav:normalised:WIN:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:FORECAST:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:FORECAST:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:FORECAST:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:FORECAST:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:QUINELLA:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:QUINELLA:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:QUINELLA:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:QUINELLA:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:WIN:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:WIN:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:WIN:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:calibrated:WIN:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:FORECAST:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:FORECAST:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:FORECAST:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:FORECAST:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:QUINELLA:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:QUINELLA:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:QUINELLA:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:QUINELLA:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:WIN:top1@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:WIN:top1@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:WIN:value@T-11` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-v2-x435/x435:x_cross:normalised:WIN:value@T-6` (family `japan-713-predicted-final-v2-x435`)
+- `japan-713-predicted-final-x435/x435:offset:normalised:WIN:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:offset:normalised:WIN:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:offset:normalised:WIN:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:pair:quinella:QUINELLA:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:FORECAST:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:QUINELLA:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:calibrated:WIN:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:FORECAST:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:QUINELLA:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross+fav:normalised:WIN:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:FORECAST:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:QUINELLA:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:calibrated:WIN:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:FORECAST:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:QUINELLA:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:top1@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:top1@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:top1@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:value@T-10` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:value@T-2` (family `japan-713-predicted-final-x435`)
+- `japan-713-predicted-final-x435/x435:x_cross:normalised:WIN:value@T-5` (family `japan-713-predicted-final-x435`)
+- `japan-board-lag-v1/first-sighting-q75-ceil15` (family `japan-board-lag-v1`)
 - `japan-board-vs-final-e2-e45-v1/PLACE:fit=q_board` (family `japan-board-vs-final-e2-e45-v1`)
 - `japan-board-vs-final-e2-e45-v1/PLACE:fit=q_final` (family `japan-board-vs-final-e2-e45-v1`)
 - `japan-board-vs-final-e2-e45-v1/QUINELLA_PLACE:fit=q_board` (family `japan-board-vs-final-e2-e45-v1`)
@@ -2192,6 +3604,59 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-c2-competition-final-win/field_mean` (family `japan-c2-competition-final-win`)
 - `japan-c2-competition-final-win/field_x_rating` (family `japan-c2-competition-final-win`)
 - `japan-c2-competition-final-win/reff_by_bucket` (family `japan-c2-competition-final-win`)
+- `japan-c4-meld-final-win/from2015:ambiguity` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:correlations` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e41:ability:c[0.25]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e41:ability:c[1]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e41:ability:c[4]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e42:gates[debut,handicap]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e42:gates[debut]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:e42:gates[handicap]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:encompassing:ability` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ability` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_base` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_horse_aptitude` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_horse_x_jockey` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_trainer_debut` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_trainer_x_track` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:marginal:ix_transfer_step` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_base` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_horse_aptitude` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_horse_x_jockey` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_trainer_debut` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_trainer_x_track` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:meld:all minus ix_transfer_step` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2015:standalone:ability` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:ambiguity` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:correlations` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:ability:c[0.25]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:ability:c[1]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:ability:c[4]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:rating:c[0.25]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:rating:c[1]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e41:rating:c[4]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e42:gates[debut,handicap]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e42:gates[debut]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:e42:gates[handicap]` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:encompassing:ability` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ability` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_base` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_horse_aptitude` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_horse_x_jockey` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_trainer_debut` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_trainer_x_track` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:ix_transfer_step` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:marginal:rating` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_base` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_horse_aptitude` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_horse_x_jockey` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_trainer_debut` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_trainer_x_track` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus ix_transfer_step` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:meld:all minus rating` (family `japan-c4-meld-final-win`)
+- `japan-c4-meld-final-win/from2020:standalone:ability` (family `japan-c4-meld-final-win`)
 - `japan-c4-meta-final-win/ceiling:offset:cal:clogit_no_jrdb` (family `japan-c4-meta-final-win`)
 - `japan-c4-meta-final-win/ceiling:offset:cal:form` (family `japan-c4-meta-final-win`)
 - `japan-c4-meta-final-win/ceiling:offset:cal:lgbm_no_jrdb` (family `japan-c4-meta-final-win`)
@@ -2461,6 +3926,579 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-c5-exotic-dividends-per-ticket/wide:form:qc:loglin` (family `japan-c5-exotic-dividends-per-ticket`)
 - `japan-c5-exotic-dividends-per-ticket/wide:form:qc:none:tick:bound` (family `japan-c5-exotic-dividends-per-ticket`)
 - `japan-c5-exotic-dividends-per-ticket/wide:form:qc:none:tick:drop` (family `japan-c5-exotic-dividends-per-ticket`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2-3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.3|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2-3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.4|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.5|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2-3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.6|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2-3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav1.8|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2-3-4|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2-3-4|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2-3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2-3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks2|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks3|k-@10am` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-10am-v1/fav2|ranks3|k-@10am/vs-plain-e15` (family `japan-coplacer-refine-10am-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.3|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.4|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.5|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.6|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav1.8|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3-4|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2-3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks2|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k-@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k-@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k-@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k-@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.25@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1.25@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1@T-11/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/fav2|ranks3|k1@T-6/vs-plain-e15` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.3|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.4|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.5|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.6|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav1.8|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3-4|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2-3|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks2|k1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1.1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1.1@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1.25@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1.25@T-6` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1@T-11` (family `japan-coplacer-refine-v1`)
+- `japan-coplacer-refine-v1/placebo:fav2|ranks3|k1@T-6` (family `japan-coplacer-refine-v1`)
 - `japan-cross-pool-t2-trial/offset:calibrated/FORECAST/n5/all/claim q0-0.5` (family `japan-cross-pool-t2-trial`)
 - `japan-cross-pool-t2-trial/offset:calibrated/FORECAST/n5/all/claim q0.5-0.75` (family `japan-cross-pool-t2-trial`)
 - `japan-cross-pool-t2-trial/offset:calibrated/FORECAST/n5/all/claim q0.75-0.9` (family `japan-cross-pool-t2-trial`)
@@ -5384,8 +7422,342 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-debut-maiden-members-v2/member:workouts_jravan:MAIDEN` (family `japan-debut-maiden-members-v2`)
 - `japan-debut-maiden-members-v2/member:workouts_jrdb:DEBUT` (family `japan-debut-maiden-members-v2`)
 - `japan-debut-maiden-members-v2/member:workouts_jrdb:MAIDEN` (family `japan-debut-maiden-members-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge1.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge10.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-11|ridge100.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge1.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge10.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad0|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad0|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad0|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad0|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad1|k1.1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad1|k1.25` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad1|k1.5` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2@T-6|ridge100.0|quad1|k2.0` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2|missing-debut_v1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2/stack_c4_v2|missing-jrdb_v1` (family `japan-ensemble-c4-v2`)
+- `japan-ensemble-c4-v2-live/stack_c4_v2@T-11|live|to-2026-11-23` (family `japan-ensemble-c4-v2-live`)
+- `japan-ensemble-c4-v2-live/stack_c4_v2@T-6|live|to-2026-11-23` (family `japan-ensemble-c4-v2-live`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-board_absorption_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-board_crosspool_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-board_flow_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-draw_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-form_ae_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_input_d3_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_input_d3_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_input_d6_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_input_d6_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_offset_d3_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_offset_d3_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_offset_d6_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-gbm_offset_d6_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-layoff_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-11|without-same_day_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-board_absorption_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-board_crosspool_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-board_flow_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-draw_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-form_ae_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_input_d3_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_input_d3_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_input_d6_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_input_d6_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_offset_d3_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_offset_d3_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_offset_d6_lr0p05_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-gbm_offset_d6_lr0p1_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-layoff_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-c4-v2-loo/stack_c4_v2@T-6|without-same_day_v1` (family `japan-ensemble-c4-v2-loo`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p05|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d3_lr0p1|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p05|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/input_d6_lr0p1|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p05|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d3_lr0p1|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p05|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|placebo@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-11|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-11|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-11|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-11|k2.0` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-6|k1.1` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-6|k1.25` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-6|k1.5` (family `japan-ensemble-gbm-v1`)
+- `japan-ensemble-gbm-v1/offset_d6_lr0p1|real@T-6|k2.0` (family `japan-ensemble-gbm-v1`)
 - `japan-family-l-floor-tail-favourite/L2:plus10_100_vs_110:board_at_t` (family `japan-family-l-floor-tail-favourite`)
 - `japan-family-l-floor-tail-favourite/L2:plus10_100_vs_110:final_look_ahead` (family `japan-family-l-floor-tail-favourite`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L2:WIN:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L2:WIN:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L2:WIN:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L2:WIN:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_13_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_13_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_13_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_13_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_9_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_9_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_9_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:FORECAST:rank_9_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_101:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_101:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_101:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_101:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_51:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_51:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_51:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:PLACE:above_51:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_13_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_13_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_13_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_13_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_9_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_9_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_9_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA:rank_9_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_13_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:QUINELLA_PLACE:rank_9_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_13_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_13_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_13_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_13_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_9_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_9_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_9_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TIERCE:rank_9_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_13_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_13_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_13_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_13_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_9_or_worse:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_9_or_worse:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_9_or_worse:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:TRIO:rank_9_or_worse:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_101:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_101:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_101:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_101:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_51:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_51:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_51:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L3:WIN:above_51:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:flattest_quintile:PLACE:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:FORECAST_top3_box:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:PLACE:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_PLACE_top3_box:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:QUINELLA_top3_box:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TIERCE_top3_box:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:TRIO_top3_box:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t:walk_forward` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t:walk_forward/comparator` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t:walk_forward/kept` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
+- `japan-family-l-floor-tail-favourite-jravan-at-t-v1/L7:handicap:WIN:board_at_t:walk_forward/skipped` (family `japan-family-l-floor-tail-favourite-jravan-at-t-v1`)
 - `japan-family-l-floor-tail-favourite-v2/L2:plus10_100_vs_110:board_at_t` (family `japan-family-l-floor-tail-favourite-v2`)
 - `japan-family-l-floor-tail-favourite-v2/L2:plus10_100_vs_110:final_look_ahead` (family `japan-family-l-floor-tail-favourite-v2`)
 - `japan-family-l-floor-tail-favourite-v3/L2:plus10_100_vs_110:board_at_t` (family `japan-family-l-floor-tail-favourite-v3`)
@@ -5403,6 +7775,12 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-family-p-selection-v1/P4-r12-favourite` (family `japan-family-p-selection-v1`)
 - `japan-family-p-selection-v1/P4-venue` (family `japan-family-p-selection-v1`)
 - `japan-family-p-selection-v1/P6-concentrated-favourite` (family `japan-family-p-selection-v1`)
+- `japan-form-bands-net-t2-win/CB` (family `japan-form-bands-net-t2-win`)
+- `japan-form-bands-net-t2-win/CR` (family `japan-form-bands-net-t2-win`)
+- `japan-form-bands-net-t2-win/FB` (family `japan-form-bands-net-t2-win`)
+- `japan-form-bands-net-t2-win/FR` (family `japan-form-bands-net-t2-win`)
+- `japan-form-bands-net-t2-win/ZB` (family `japan-form-bands-net-t2-win`)
+- `japan-form-bands-net-t2-win/ZR` (family `japan-form-bands-net-t2-win`)
 - `japan-form-bands-t2-win/B1` (family `japan-form-bands-t2-win`)
 - `japan-form-bands-t2-win/B2` (family `japan-form-bands-t2-win`)
 - `japan-form-bands-t2-win/B3` (family `japan-form-bands-t2-win`)
@@ -5439,6 +7817,26 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-form-bands-t2-win-v3/R3` (family `japan-form-bands-t2-win-v3`)
 - `japan-form-bands-t2-win-v3/R4` (family `japan-form-bands-t2-win-v3`)
 - `japan-form-bands-t2-win-v3/RA` (family `japan-form-bands-t2-win-v3`)
+- `japan-jrdb-10am-e14-heavy-favourite-place-v2/place:at_floor:board_10am:lag=0` (family `japan-jrdb-10am-e14-heavy-favourite-place-v2`)
+- `japan-jrdb-10am-e14-heavy-favourite-place-v2/place:at_floor:board_10am:lag=10` (family `japan-jrdb-10am-e14-heavy-favourite-place-v2`)
+- `japan-jrdb-10am-e14-heavy-favourite-place-v2/place:at_floor:final_look_ahead:lag=0` (family `japan-jrdb-10am-e14-heavy-favourite-place-v2`)
+- `japan-jrdb-10am-e14-heavy-favourite-place-v2/place:at_floor:final_look_ahead:lag=10` (family `japan-jrdb-10am-e14-heavy-favourite-place-v2`)
+- `japan-jrdb-10am-e15-coplacer-place-v2/place:ranks_2_3:board_10am:lag=0` (family `japan-jrdb-10am-e15-coplacer-place-v2`)
+- `japan-jrdb-10am-e15-coplacer-place-v2/place:ranks_2_3:board_10am:lag=10` (family `japan-jrdb-10am-e15-coplacer-place-v2`)
+- `japan-late-path-jravan/e22:alpha_by_tau_vs_fixed_blend` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_final_w10_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_final_w20_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_final_w5_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_interim_w10_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_interim_w20_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:offset:late_change_to_interim_w5_vs_final` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_final_w10` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_final_w20` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_final_w5` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_interim_w10` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_interim_w20` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e23:paper_regression:late_change_to_interim_w5` (family `japan-late-path-jravan`)
+- `japan-late-path-jravan/e24:offset:ex_ante_vs_final` (family `japan-late-path-jravan`)
 - `japan-late-path-jravan-trial/e22:alpha_by_tau_vs_fixed_blend` (family `japan-late-path-jravan-trial`)
 - `japan-late-path-jravan-trial/e23:offset:late_change_to_final_w10_vs_final` (family `japan-late-path-jravan-trial`)
 - `japan-late-path-jravan-trial/e23:offset:late_change_to_final_w20_vs_final` (family `japan-late-path-jravan-trial`)
@@ -5455,6 +7853,992 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-late-path-jravan-trial/e23:paper_regression:late_change_to_interim_w20` (family `japan-late-path-jravan-trial`)
 - `japan-late-path-jravan-trial/e23:paper_regression:late_change_to_interim_w5` (family `japan-late-path-jravan-trial`)
 - `japan-late-path-jravan-trial/e24:offset:ex_ante_vs_final` (family `japan-late-path-jravan-trial`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-11|k1.1` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-11|k1.25` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-11|k1.5` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-11|k2.0` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-6|k1.1` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-6|k1.25` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-6|k1.5` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-confirmation/real@T-6|k2.0` (family `japan-mining-absorption-v1-confirmation`)
+- `japan-mining-absorption-v1-discovery/field_8_to_7@T-11` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/field_8_to_7@T-6` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/going_change@T-11` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/going_change@T-6` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/late_scratch@T-11` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/late_scratch@T-6` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/win_scratch_absorbed@T-11` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/win_scratch_absorbed@T-6` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/win_weight_move@T-11` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-discovery/win_weight_move@T-6` (family `japan-mining-absorption-v1-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/field_8_to_7@T-11` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/field_8_to_7@T-6` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/going_change@T-11` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/going_change@T-6` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/late_scratch@T-11` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/late_scratch@T-6` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/win_scratch_absorbed@T-11` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/win_scratch_absorbed@T-6` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/win_weight_move@T-11` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-absorption-v1-placebo-discovery/win_weight_move@T-6` (family `japan-mining-absorption-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-11|k1.1` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-11|k1.25` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-11|k1.5` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-11|k2.0` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-6|k1.1` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-6|k1.25` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-6|k1.5` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-confirmation/real@T-6|k2.0` (family `japan-mining-cross-pool-v1-confirmation`)
+- `japan-mining-cross-pool-v1-discovery/bq_implied@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/bq_implied@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/bq_minus_win@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/bq_minus_win@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/consensus@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/consensus@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/consensus_minus_win@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/consensus_minus_win@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_implied@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_implied@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_minus_win@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_minus_win@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_range_width@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/place_range_width@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_implied@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_implied@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead_gap@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead_gap@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead_unpriced@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_lead_unpriced@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_minus_win@T-11` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-discovery/qn_minus_win@T-6` (family `japan-mining-cross-pool-v1-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/bq_implied@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/bq_implied@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/bq_minus_win@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/bq_minus_win@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/consensus@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/consensus@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/consensus_minus_win@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/consensus_minus_win@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_implied@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_implied@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_minus_win@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_minus_win@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_range_width@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/place_range_width@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_implied@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_implied@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead_gap@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead_gap@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead_unpriced@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_lead_unpriced@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_minus_win@T-11` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-cross-pool-v1-placebo-discovery/qn_minus_win@T-6` (family `japan-mining-cross-pool-v1-placebo-discovery`)
+- `japan-mining-draw-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-11|k1.1` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-11|k1.25` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-11|k1.5` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-11|k2.0` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-6|k1.1` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-6|k1.25` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-6|k1.5` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-confirmation/real@T-6|k2.0` (family `japan-mining-draw-v1-confirmation`)
+- `japan-mining-draw-v1-discovery/draw_bias@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/draw_bias@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/draw_bias_x_move@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/draw_bias_x_move@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/field_size@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/field_size@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/field_size_x_move@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/field_size_x_move@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/late_move@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/late_move@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/sire_going_bias@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/sire_going_bias@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/sire_going_x_move@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/sire_going_x_move@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/wt_vs_field_kg@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/wt_vs_field_kg@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/wt_vs_field_x_move@T-11` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-discovery/wt_vs_field_x_move@T-6` (family `japan-mining-draw-v1-discovery`)
+- `japan-mining-draw-v1-frame/run:superseded` (family `japan-mining-draw-v1-frame`)
+- `japan-mining-draw-v1-placebo-discovery/draw_bias@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/draw_bias@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/draw_bias_x_move@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/draw_bias_x_move@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/field_size@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/field_size@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/field_size_x_move@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/field_size_x_move@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/late_move@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/late_move@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/sire_going_bias@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/sire_going_bias@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/sire_going_x_move@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/sire_going_x_move@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/wt_vs_field_kg@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/wt_vs_field_kg@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/wt_vs_field_x_move@T-11` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v1-placebo-discovery/wt_vs_field_x_move@T-6` (family `japan-mining-draw-v1-placebo-discovery`)
+- `japan-mining-draw-v2-confirmation/placebo@T-11|k1.1` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-11|k1.25` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-11|k1.5` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-11|k2.0` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-6|k1.1` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-6|k1.25` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-6|k1.5` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/placebo@T-6|k2.0` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-11|k1.1` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-11|k1.25` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-11|k1.5` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-11|k2.0` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-6|k1.1` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-6|k1.25` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-6|k1.5` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-confirmation/real@T-6|k2.0` (family `japan-mining-draw-v2-confirmation`)
+- `japan-mining-draw-v2-discovery/draw_bias@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/draw_bias@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/draw_bias_x_move@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/draw_bias_x_move@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/field_size@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/field_size@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/field_size_x_move@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/field_size_x_move@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/late_move@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/late_move@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/sire_going_bias@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/sire_going_bias@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/sire_going_x_move@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/sire_going_x_move@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/wt_vs_field_kg@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/wt_vs_field_kg@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/wt_vs_field_x_move@T-11` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-discovery/wt_vs_field_x_move@T-6` (family `japan-mining-draw-v2-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/draw_bias@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/draw_bias@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/draw_bias_x_move@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/draw_bias_x_move@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/field_size@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/field_size@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/field_size_x_move@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/field_size_x_move@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/late_move@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/late_move@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/sire_going_bias@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/sire_going_bias@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/sire_going_x_move@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/sire_going_x_move@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/wt_vs_field_kg@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/wt_vs_field_kg@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/wt_vs_field_x_move@T-11` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-draw-v2-placebo-discovery/wt_vs_field_x_move@T-6` (family `japan-mining-draw-v2-placebo-discovery`)
+- `japan-mining-jrdb-v1-discovery/base_odds_gap@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/base_odds_gap@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_fitness_change_code@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_fitness_change_code@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_fitness_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_fitness_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_workout_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/cyb_workout_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_dirt_top2_pct@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_dirt_top2_pct@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_top2_avg_distance@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_top2_avg_distance@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_turf_top2_pct@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_damsire_turf_top2_pct@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_draw_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_exchange_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_good_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_heavy_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_going_yielding_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_blinkers_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_distance_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_owner_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_track_distance_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jockey_trainer_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_jra_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_other_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_high_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_mid_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_pace_slow_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_rotation_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_season_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_dirt_top2_pct@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_dirt_top2_pct@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_top2_avg_distance@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_top2_avg_distance@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_turf_top2_pct@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_sire_turf_top2_pct@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_distance_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_surface_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_track_distance_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_trainer_owner_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_1st@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_1st@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_2nd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_2nd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_3rd@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_3rd@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_out@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kka_turn_out@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_days_since_stabled@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_days_since_stabled@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_grazing_farm_named@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_grazing_farm_named@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_grazing_farm_rank_code@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_grazing_farm_rank_code@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_idm@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_idm@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_info_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_info_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_longshot_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_longshot_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_pace_forecast_x_position@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_pace_forecast_x_position@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_pace_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_pace_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_position_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_position_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_stable_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_stable_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_total_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_total_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_training_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_training_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_upset_index@T-11` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-discovery/kyi_upset_index@T-6` (family `japan-mining-jrdb-v1-discovery`)
+- `japan-mining-jrdb-v1-frame/run:confirmation` (family `japan-mining-jrdb-v1-frame`)
+- `japan-mining-jrdb-v1-placebo-discovery/base_odds_gap@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/base_odds_gap@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_fitness_change_code@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_fitness_change_code@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_fitness_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_fitness_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_workout_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/cyb_workout_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_dirt_top2_pct@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_dirt_top2_pct@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_top2_avg_distance@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_top2_avg_distance@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_turf_top2_pct@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_damsire_turf_top2_pct@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_draw_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_exchange_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_good_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_heavy_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_going_yielding_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_blinkers_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_distance_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_owner_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_track_distance_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jockey_trainer_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_jra_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_other_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_high_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_mid_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_pace_slow_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_rotation_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_season_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_dirt_top2_pct@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_dirt_top2_pct@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_top2_avg_distance@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_top2_avg_distance@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_turf_top2_pct@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_sire_turf_top2_pct@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_distance_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_surface_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_track_distance_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_trainer_owner_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_1st@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_1st@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_2nd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_2nd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_3rd@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_3rd@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_out@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kka_turn_out@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_days_since_stabled@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_days_since_stabled@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_grazing_farm_named@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_grazing_farm_named@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_grazing_farm_rank_code@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_grazing_farm_rank_code@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_idm@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_idm@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_info_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_info_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_longshot_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_longshot_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_pace_forecast_x_position@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_pace_forecast_x_position@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_pace_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_pace_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_position_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_position_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_stable_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_stable_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_total_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_total_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_training_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_training_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_upset_index@T-11` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-jrdb-v1-placebo-discovery/kyi_upset_index@T-6` (family `japan-mining-jrdb-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-11|k1.1` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-11|k1.25` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-11|k1.5` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-11|k2.0` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-6|k1.1` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-6|k1.25` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-6|k1.5` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-confirmation/real@T-6|k2.0` (family `japan-mining-layoff-v1-confirmation`)
+- `japan-mining-layoff-v1-discovery/body_wt_vs_median_kg@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/body_wt_vs_median_kg@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/days_since_run@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/days_since_run@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/no_run_found@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/no_run_found@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/runs_since_layoff@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/runs_since_layoff@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/trainer_layoff_ae@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/trainer_layoff_ae@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/workouts_since_run@T-11` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-discovery/workouts_since_run@T-6` (family `japan-mining-layoff-v1-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/body_wt_vs_median_kg@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/body_wt_vs_median_kg@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/days_since_run@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/days_since_run@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/no_run_found@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/no_run_found@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/runs_since_layoff@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/runs_since_layoff@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/trainer_layoff_ae@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/trainer_layoff_ae@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/workouts_since_run@T-11` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-layoff-v1-placebo-discovery/workouts_since_run@T-6` (family `japan-mining-layoff-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-11|k1.1` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-11|k1.25` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-11|k1.5` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-11|k2.0` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-6|k1.1` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-6|k1.25` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-6|k1.5` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-confirmation/real@T-6|k2.0` (family `japan-mining-market-form-v1-confirmation`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_30@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_30@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_365@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_365@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_90@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_90@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_delta@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_ae_delta@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_changed@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/jockey_changed@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/new_trainer@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/new_trainer@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_30@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_30@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_365@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_365@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_90@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/pair_ae_90@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_30@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_30@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_365@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_365@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_90@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_ae_90@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_debut_ae@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_debut_ae@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_layoff_ae@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/trainer_layoff_ae@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/weight_vs_standard_kg@T-11` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-discovery/weight_vs_standard_kg@T-6` (family `japan-mining-market-form-v1-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_30@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_30@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_365@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_365@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_90@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_90@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_delta@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_ae_delta@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_changed@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/jockey_changed@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/new_trainer@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/new_trainer@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_30@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_30@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_365@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_365@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_90@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/pair_ae_90@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_30@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_30@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_365@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_365@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_90@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_ae_90@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_debut_ae@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_debut_ae@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_layoff_ae@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/trainer_layoff_ae@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/weight_vs_standard_kg@T-11` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-market-form-v1-placebo-discovery/weight_vs_standard_kg@T-6` (family `japan-mining-market-form-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-11|k1.1` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-11|k1.25` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-11|k1.5` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-11|k2.0` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-6|k1.1` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-6|k1.25` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-6|k1.5` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-confirmation/real@T-6|k2.0` (family `japan-mining-money-flow-v1-confirmation`)
+- `japan-mining-money-flow-v1-discovery/place_became_fav@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_became_fav@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_curvature_30@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_curvature_30@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_15@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_15@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_5@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_5@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_60@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_share_60@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_15@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_15@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_5@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_5@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_60@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_flow_stock_60@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_lost_fav@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_lost_fav@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_max_move_per_new_money@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_max_move_per_new_money@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_min_since_max_move@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_min_since_max_move@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_overnight_flow_share@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_overnight_flow_share@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_overnight_flow_stock@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_overnight_flow_stock@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_shortenings@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_shortenings@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_slope_30@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_slope_30@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_yen@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/place_yen@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_became_fav@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_became_fav@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_curvature_30@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_curvature_30@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_15@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_15@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_5@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_5@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_60@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_share_60@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_15@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_15@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_5@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_5@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_60@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_flow_stock_60@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_lost_fav@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_lost_fav@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_max_move_per_new_money@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_max_move_per_new_money@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_min_since_max_move@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_min_since_max_move@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_overnight_flow_share@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_overnight_flow_share@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_overnight_flow_stock@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_overnight_flow_stock@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_shortenings@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_shortenings@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_slope_30@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_slope_30@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_yen@T-11` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-discovery/win_yen@T-6` (family `japan-mining-money-flow-v1-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_became_fav@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_became_fav@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_curvature_30@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_curvature_30@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_15@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_15@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_5@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_5@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_60@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_share_60@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_15@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_15@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_5@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_5@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_60@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_flow_stock_60@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_lost_fav@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_lost_fav@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_max_move_per_new_money@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_max_move_per_new_money@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_min_since_max_move@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_min_since_max_move@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_overnight_flow_share@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_overnight_flow_share@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_overnight_flow_stock@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_overnight_flow_stock@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_shortenings@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_shortenings@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_slope_30@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_slope_30@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_yen@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/place_yen@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_became_fav@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_became_fav@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_curvature_30@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_curvature_30@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_15@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_15@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_5@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_5@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_60@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_share_60@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_15@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_15@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_5@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_5@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_60@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_flow_stock_60@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_lost_fav@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_lost_fav@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_max_move_per_new_money@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_max_move_per_new_money@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_min_since_max_move@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_min_since_max_move@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_overnight_flow_share@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_overnight_flow_share@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_overnight_flow_stock@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_overnight_flow_stock@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_shortenings@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_shortenings@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_slope_30@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_slope_30@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_yen@T-11` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-money-flow-v1-placebo-discovery/win_yen@T-6` (family `japan-mining-money-flow-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-11|k1.1` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-11|k1.25` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-11|k1.5` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-11|k2.0` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-6|k1.1` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-6|k1.25` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-6|k1.5` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/placebo@T-6|k2.0` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-11|k1.1` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-11|k1.25` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-11|k1.5` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-11|k2.0` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-6|k1.1` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-6|k1.25` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-6|k1.5` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-confirmation/real@T-6|k2.0` (family `japan-mining-same-day-v1-confirmation`)
+- `japan-mining-same-day-v1-discovery/draw_bias_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/draw_bias_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_ae_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_ae_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_ae_x_ln_q@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_ae_x_ln_q@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_q_shift@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_q_shift@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_win_rate_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_win_rate_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_wins_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/fav_wins_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_ae_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_ae_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_rides_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_rides_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_wins_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/jockey_wins_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/style_ae_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/style_ae_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/style_bias_today@T-11` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-discovery/style_bias_today@T-6` (family `japan-mining-same-day-v1-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/draw_bias_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/draw_bias_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_ae_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_ae_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_ae_x_ln_q@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_ae_x_ln_q@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_q_shift@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_q_shift@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_win_rate_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_win_rate_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_wins_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/fav_wins_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_ae_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_ae_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_rides_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_rides_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_wins_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/jockey_wins_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/style_ae_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/style_ae_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/style_bias_today@T-11` (family `japan-mining-same-day-v1-placebo-discovery`)
+- `japan-mining-same-day-v1-placebo-discovery/style_bias_today@T-6` (family `japan-mining-same-day-v1-placebo-discovery`)
 - `japan-n1-pool-scan/FORECAST/omega_full/from-2014-06-07` (family `japan-n1-pool-scan`)
 - `japan-n1-pool-scan/FORECAST/omega_full/from-2024-01-01` (family `japan-n1-pool-scan`)
 - `japan-n1-pool-scan/FORECAST/segment_effect/from-2014-06-07` (family `japan-n1-pool-scan`)
@@ -19679,9 +23063,1873 @@ Public version: rows built on JRDB or JRA-VAN, or marked licensed, are withheld 
 - `japan-n8-spread-scan-wide/spread-scan:t2:wide:box2-5:surface:jump` (family `japan-n8-spread-scan-wide`)
 - `japan-n8-spread-scan-wide/spread-scan:t2:wide:box2-5:surface:turf` (family `japan-n8-spread-scan-wide`)
 - `japan-n8-spread-scan-wide/t2` (family `japan-n8-spread-scan-wide`)
+- `japan-nowcast-t6-v1/band-cells:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/band-cells:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.05:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d3-lr0.1:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.05:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/hgb-d5-lr0.1:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2020Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2020Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2020Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2020Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2021Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2021Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2021Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2021Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2022Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2022Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2022Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2022Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2023Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2023Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2023Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2023Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2024Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2024Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2024Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2024Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2025Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2025Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2025Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2025Q4` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2026Q1` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2026Q2` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2026Q3` (family `japan-nowcast-t6-v1`)
+- `japan-nowcast-t6-v1/ridge:2026Q4` (family `japan-nowcast-t6-v1`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover2|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover3|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/BRACKET_QUINELLA|cover4|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover1|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/PLACE|cover2|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover2|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover3|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/QUINELLA|cover4|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover1|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.1@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.1@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.25@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.25@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.5@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k1.5@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k2@T-11/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/WIN|cover2|k2@T-6/vs-upside-only` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover3|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:BRACKET_QUINELLA|cover4|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover1|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:PLACE|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover3|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:QUINELLA|cover4|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover-|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover1|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k-@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k-@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.1@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.1@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.25@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.25@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.5@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k1.5@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k2@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/placebo:WIN|cover2|k2@T-6` (family `japan-plans-v2`)
+- `japan-plans-v2/predicted_final@T-11` (family `japan-plans-v2`)
+- `japan-plans-v2/predicted_final@T-6` (family `japan-plans-v2`)
 - `japan-pool-depth-coplacer-v2/co-placer` (family `japan-pool-depth-coplacer-v2`)
 - `japan-pool-depth-exotics-v1/depth` (family `japan-pool-depth-exotics-v1`)
 - `japan-pool-depth-v1/co-placer` (family `japan-pool-depth-v1`)
 - `japan-pool-depth-v1/depth` (family `japan-pool-depth-v1`)
 - `japan-pool-depth-v1/exacta-own-impact` (family `japan-pool-depth-v1`)
+- `japan-tyb-lag-v1/first-fetch-same-or-next-jst-day` (family `japan-tyb-lag-v1`)
 - `japan-v0-nowcast-drift/jravan-history-wide-logged` (family `japan-v0-nowcast-drift`)
+- `japan-v0-nowcast-folds-v1/full-era:2020Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2020Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2020Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2020Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2021Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2021Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2021Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2021Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2022Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2022Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2022Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2022Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2023Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2023Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2023Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2023Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2024Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2024Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2024Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2024Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2025Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2025Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2025Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2025Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2026Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2026Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2026Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/full-era:2026Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2020Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2020Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2020Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2020Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2021Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2021Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2021Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2021Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2022Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2022Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2022Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2022Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2023Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2023Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2023Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2023Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2024Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2024Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2024Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2024Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2025Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2025Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2025Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2025Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2026Q1` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2026Q2` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2026Q3` (family `japan-v0-nowcast-folds-v1`)
+- `japan-v0-nowcast-folds-v1/reform:2026Q4` (family `japan-v0-nowcast-folds-v1`)
+- `japan-watch-confirm-v1/crowd_move@T-6|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/crowd_move@T-6|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/crowd_move@T-6|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r100q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r10q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-11|r1q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r100q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r10q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q0|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.01` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.03` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.07` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.09` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.11` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.12` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.13` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.14` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.15` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.16` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.17` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.18` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.19` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.2` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.21` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.22` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.23` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.24` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.25` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.26` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.27` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.28` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.29` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/fixed_k@T-6|r1q1|k1.3` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r100q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r10q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/placebo@T-6|r1q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-11|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_lower@T-6|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-11|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/rank_mean@T-6|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q0|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q0|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q0|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q0|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q0|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q1|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q1|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q1|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q1|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r100q1|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q0|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q0|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q0|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q0|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q0|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q1|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q1|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q1|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q1|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r10q1|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q0|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q0|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q0|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q0|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q0|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q1|kw1.04` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q1|kw1.06` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q1|kw1.08` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q1|kw1.1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/t6_flags@T-6|r1q1|kwwf` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-11|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_lower@T-6|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-11|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r100q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r100q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r10q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r10q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r1q0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/walk_forward_mean@T-6|r1q1` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r100q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r10q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q0|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.04|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.06|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.08|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kw1.1|still/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0.02` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0.02/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0.05` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0.05/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still&m>0/vs-watch-only` (family `japan-watch-confirm-v1`)
+- `japan-watch-confirm-v1/watch_confirm@T-6|r1q1|kwwf|still/vs-watch-only` (family `japan-watch-confirm-v1`)

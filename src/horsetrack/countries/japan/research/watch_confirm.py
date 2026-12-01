@@ -15,7 +15,9 @@ written. A frame with a holdout day is refused.
 
 The rules read rows, one per race x horse x checkpoint with p, ln_q_proj, won and win_dividend;
 the ratio is p / exp(ln_q_proj), the move m = ln_q_proj(T-6) - ln_q_proj(T-11). Every bet is Win
-¥100 settled at win_dividend:
+¥100 settled at win_dividend; a bet on a runner scratched after its decision (`starter` False, a
+column the stack's frame carries since #1067; rows without it are every one a starter) is a
+refund, its stake returned (`mining.win_payout`), counted in n_refunds:
 
 - (a) `fixed_k`: every runner at ratio >= k, k on `WatchConfirmSpec.k_grid`, per point and T-k;
 - (b) `walk_forward_mean` / `walk_forward_lower`: per stack fold, the k of the grid with the best
@@ -35,9 +37,11 @@ columns settle. Every variant's bets are capped at the ¥30,000 race day before 
 ledger (`betting.day_cap`, #1066): decided at post - T-k (T-6 for the paired rules), a race's
 tickets by the higher ratio (T-6's for the paired rules, the move for `crowd_move`); the scored
 figures are the kept bets', the uncapped return, the days the cap bound and the bets dropped
-descriptive beside them (the table and the record's params, with `day_cap`). The walk-forward
-picks and the pairing with watch-only read the uncapped bets. `why_t6` is the descriptive table
-behind "why T-6 is not better", in the private report and never ranked.
+descriptive beside them (the table and the record's params, with `day_cap`). A bet on a runner
+scratched after its decision counts against the day cap at its decision time and is refunded at
+settlement (#1067). The walk-forward picks and the pairing with watch-only read the uncapped
+bets. `why_t6` is the descriptive table behind "why T-6 is not better", in the private report and
+never ranked.
 
 `run(member_files, *, frame, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it reads
 anything unless `spec.family_id` is frozen with exactly `family_spec(spec)`; drops every holdout
@@ -456,20 +460,30 @@ def _ratio(rows: pd.DataFrame) -> np.ndarray:
 
 
 def _paid(rows: pd.DataFrame) -> np.ndarray:
-    """Each row's return per 100 yen staked: its win_dividend when it won, else 0."""
-    won = rows["won"].to_numpy(dtype=bool)
-    dividend = rows["win_dividend"].to_numpy(dtype=float)
-    if (won & ~np.isfinite(dividend)).any():
-        raise ValueError("a winning bet has no win_dividend")
-    return np.where(won, dividend, 0.0)
+    """Each row's return per 100 yen staked (`mining.win_payout`): its win_dividend when it won,
+    the stake back (100) on a runner scratched after the decision (`starter` False, #1067), else
+    0."""
+    return mining.win_payout(rows)[0]
 
 
 def _bets(table: pd.DataFrame) -> pd.DataFrame:
-    """`table`'s rows as Win bets of `STAKE` yen, with stake and payout (mining.win_bets's)."""
-    return table.assign(stake=STAKE, payout=_paid(table) * STAKE / 100.0).reset_index(drop=True)
+    """`table`'s rows as Win bets of `STAKE` yen, with stake, payout and refund (as
+    mining.win_bets's)."""
+    paid, refund = mining.win_payout(table)
+    return table.assign(stake=STAKE, payout=paid * STAKE / 100.0, refund=refund).reset_index(
+        drop=True
+    )
 
 
-_CARRIED = ("meeting_id", "race_date", "won", "win_dividend", "member_fold", *day_cap.SPINE)
+_CARRIED = (
+    "meeting_id",
+    "race_date",
+    "won",
+    "win_dividend",
+    "member_fold",
+    mining.STARTER,
+    *day_cap.SPINE,
+)
 
 
 def _keys(table: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -745,7 +759,8 @@ def _label(ridge: float, quadratic: bool) -> str:
 @dataclass(frozen=True, eq=False)
 class _GridPoint:
     """One point at one checkpoint: its scored rows (race_id, horse_id, meeting_id, race_date,
-    checkpoint, ln_q_proj, won, win_dividend, p, member_fold), its export and its diagnostics."""
+    checkpoint, ln_q_proj, won, win_dividend, starter, p, member_fold), its export and its
+    diagnostics."""
 
     ridge: float
     quadratic: bool
@@ -767,6 +782,7 @@ _ROW_COLUMNS = (
     "ln_q_proj",
     "won",
     "win_dividend",
+    mining.STARTER,
 )
 
 
@@ -952,8 +968,8 @@ class _Variant:
 
 
 def _settle(bets: pd.DataFrame, *, n_boot: int, level: float, seed: int) -> dict:
-    """The bets' number and meetings, return per 100 yen and one-sided meeting-bootstrap bounds
-    (mining._settle's, on any set of bets)."""
+    """The bets' number, refunds and meetings, return per 100 yen and one-sided meeting-bootstrap
+    bounds (mining._settle's, on any set of bets)."""
     if bets.empty:
         return dict(mining._NO_BET)
     stake = bets["stake"].to_numpy(dtype=float)
@@ -966,8 +982,14 @@ def _settle(bets: pd.DataFrame, *, n_boot: int, level: float, seed: int) -> dict
         level=level,
         seed=seed,
     )
+    refund = (
+        bets["refund"].to_numpy(dtype=bool)
+        if "refund" in bets.columns
+        else np.zeros(len(bets), dtype=bool)
+    )
     return {
         "n_bets": len(bets),
+        "n_refunds": int(refund.sum()),
         "n_meetings": int(bets["meeting_id"].nunique()),
         "return_per_100": 100.0 * float(payout.sum()) / float(stake.sum()),
         "ci_lo": interval.lo,
@@ -1246,6 +1268,7 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
                     n,
                 ),
                 FoldMetric(FOLD, "n_meetings", float(s["n_meetings"]), None, None, n),
+                FoldMetric(FOLD, "n_refunds", float(s["n_refunds"]), None, None, n),
             ]
         if v.pairing is not None and v.pairing.gain is not None:
             metrics.append(
@@ -1280,7 +1303,7 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
             variant=v.variant,
             ticket=spec.ticket,
             git_sha=sha,
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=sources,
             fold_scheme=FOLD_SCHEME,
             components={
@@ -1305,7 +1328,7 @@ def _failed(registry: Registry, spec: WatchConfirmSpec, spec_hash: str, error: s
             variant="run",
             ticket=spec.ticket,
             git_sha=mining._commit(),
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=_sources(spec.stack),
             fold_scheme=FOLD_SCHEME,
             components={"harness": "research/watch_confirm.py"},
