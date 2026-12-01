@@ -793,6 +793,7 @@ def _report_head() -> str:
         "a y and a forecast: the late forecast (leave one day out), the random walk at k, and "
         "the T-6 forecast carried forward. With a handful of days this is descriptive.",
         "",
+        "",
     ])  # fmt: skip
 
 
