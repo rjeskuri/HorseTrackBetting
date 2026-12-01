@@ -119,6 +119,8 @@ METHOD = (
 )
 PLACEBO = "shuffle_within_race of the features, per checkpoint"
 STARTER = "starter"  # #1067: False for a runner on the T-k field scratched after T-k
+# #1067: the data build every walk-forward record on the decision rows names (a copy each time)
+DECISION_ROWS_BUILD = {"decision_rows": "#1067"}
 REQUIRED = ("race_id", "race_date", "meeting_id", "checkpoint", "won", "ln_q_final", STARTER)
 ERA = "era_pre_reform"
 _FIT_NAN = ("n_races", "n_rows", "coef", "se_cluster", "z", "p")  # NaN on a failed fit
@@ -942,7 +944,7 @@ def _confirmation_records(
             variant=_variant(row),
             ticket=spec.ticket,
             git_sha=sha,
-            data_builds={},
+            data_builds=dict(DECISION_ROWS_BUILD),
             sources=sources,
             fold_scheme=f"walk_forward:after-{spec.discovery_end.isoformat()}",
             components={"harness": "research/mining.py", "stage": CONFIRMATION},

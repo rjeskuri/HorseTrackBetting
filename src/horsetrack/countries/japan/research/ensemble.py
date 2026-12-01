@@ -514,7 +514,7 @@ def _record(
         variant=variant,
         ticket=spec.ticket,
         git_sha=sha,
-        data_builds={},
+        data_builds=dict(mining.DECISION_ROWS_BUILD),
         sources=SOURCES,
         fold_scheme=folds,
         components={"harness": "research/ensemble.py", "model": "models/meta.py"},

@@ -1088,7 +1088,7 @@ def _records(study, spec, spec_hash, sources, sha) -> Iterator[RunRecord]:
             variant=v.variant,
             ticket=spec.ticket,
             git_sha=sha,
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=sources,
             fold_scheme=FOLD_SCHEME,
             components={
@@ -1113,7 +1113,7 @@ def _failed(registry: Registry, spec: WatchConfirmSpec, spec_hash: str, error: s
             variant="run",
             ticket=spec.ticket,
             git_sha=mining._commit(),
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=_sources(spec.stack),
             fold_scheme=FOLD_SCHEME,
             components={"harness": "research/watch_confirm.py"},
