@@ -37,9 +37,11 @@ columns settle. Every variant's bets are capped at the ¥30,000 race day before 
 ledger (`betting.day_cap`, #1066): decided at post - T-k (T-6 for the paired rules), a race's
 tickets by the higher ratio (T-6's for the paired rules, the move for `crowd_move`); the scored
 figures are the kept bets', the uncapped return, the days the cap bound and the bets dropped
-descriptive beside them (the table and the record's params, with `day_cap`). The walk-forward
-picks and the pairing with watch-only read the uncapped bets. `why_t6` is the descriptive table
-behind "why T-6 is not better", in the private report and never ranked.
+descriptive beside them (the table and the record's params, with `day_cap`). A bet on a runner
+scratched after its decision counts against the day cap at its decision time and is refunded at
+settlement (#1067). The walk-forward picks and the pairing with watch-only read the uncapped
+bets. `why_t6` is the descriptive table behind "why T-6 is not better", in the private report and
+never ranked.
 
 `run(member_files, *, frame, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it reads
 anything unless `spec.family_id` is frozen with exactly `family_spec(spec)`; drops every holdout

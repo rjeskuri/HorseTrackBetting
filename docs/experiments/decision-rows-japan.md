@@ -98,7 +98,10 @@ source)`.
 
 At git `b6410c8` (the source fix `37c1b5a`, the build name `b8b063d`, races with no result `b6410c8`) on
 2026-12-01, development days only: no holdout day file or day read, `LockedHoldout` never opened, no
-`holdout_log.jsonl` written. One heavy job at a time, each a fresh process:
+`holdout_log.jsonl` written. The re-runs ran at `b6410c8`, before #1066's race-day cap and #1065's flat-only
+default reached this branch: their records carry no `day_cap` params, their returns are uncapped, and
+`stack_c4_v2`'s export is the all-race one (what #1065's `--no-flat-only` runs). One heavy job at a time, each a
+fresh process:
 
 1. `uv run horsetrack japan market-form run`: rebuilt #811's cached frame (new cache key from `FRAME_BUILD`), the
    frame report with the incidence counts, discovery, the confirmation and `form_ae_v1`; exit 0 in about 14
@@ -166,13 +169,20 @@ Built on JRA-VAN (and JRDB), they are listed by option id only, unranked (D21), 
 
 ## Follow-ups filed
 
-None filed by this PR. Candidates for the orchestrator:
+Filed as proposed tickets under epic #790:
 
-- Re-run the stack's downstream families on the refreshed `stack_c4_v2`, with its live fit when the owner moves the
-  pointer: `japan-plans-v2` (#835) and `japan-coplacer-refine-v1` (#1028) read only the stack's export, not the
+- #1087: re-run `japan-plans-v2` (#835) and `japan-coplacer-refine-v1` (#1028) on the decision-time
+  `stack_c4_v2`, with its live fit when the owner moves the pointer. They read only the stack's export, not the
   frames, and their rows still rest on the pre-fix stack.
-- `jrdb_v1`'s first confirmation run (`horsetrack japan mining jrdb confirm --last-year 2026`) on the fixed frame,
-  in a session long enough for its fits.
+- #1088: the bracket look-ahead in `predicted_final_inputs.py`, which leaves a runner with the final
+  `is_scratched` out of its bracket.
+- #1089: tests for the draw and same-day `declared_at` reads and for watch-confirm's refund path, and the
+  remaining edges below.
+- Already open: #1042, `jrdb_v1`'s first confirmation run (`horsetrack japan mining jrdb confirm --last-year
+  2026`) on the fixed frame, in a session long enough for its fits.
+
+The remaining edges, and what this PR already pinned:
+
 - `same_day_v1` predicts no race where a runner scratched after T-k has a null same-day feature (the family fills
   no nulls), and the v2 stack, which needs every member, drops those races.
 - From the source fix's audit: the layoff, debut and JRDB `fill_unknown` race means include runners scratched
