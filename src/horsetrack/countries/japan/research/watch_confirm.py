@@ -15,7 +15,9 @@ written. A frame with a holdout day is refused.
 
 The rules read rows, one per race x horse x checkpoint with p, ln_q_proj, won and win_dividend;
 the ratio is p / exp(ln_q_proj), the move m = ln_q_proj(T-6) - ln_q_proj(T-11). Every bet is Win
-¥100 settled at win_dividend:
+¥100 settled at win_dividend; a bet on a runner scratched after its decision (`starter` False, a
+column the stack's frame carries since #1067; rows without it are every one a starter) is a
+refund, its stake returned (`mining.win_payout`), counted in n_refunds:
 
 - (a) `fixed_k`: every runner at ratio >= k, k on `WatchConfirmSpec.k_grid`, per point and T-k;
 - (b) `walk_forward_mean` / `walk_forward_lower`: per stack fold, the k of the grid with the best
@@ -337,20 +339,22 @@ def _ratio(rows: pd.DataFrame) -> np.ndarray:
 
 
 def _paid(rows: pd.DataFrame) -> np.ndarray:
-    """Each row's return per 100 yen staked: its win_dividend when it won, else 0."""
-    won = rows["won"].to_numpy(dtype=bool)
-    dividend = rows["win_dividend"].to_numpy(dtype=float)
-    if (won & ~np.isfinite(dividend)).any():
-        raise ValueError("a winning bet has no win_dividend")
-    return np.where(won, dividend, 0.0)
+    """Each row's return per 100 yen staked (`mining.win_payout`): its win_dividend when it won,
+    the stake back (100) on a runner scratched after the decision (`starter` False, #1067), else
+    0."""
+    return mining.win_payout(rows)[0]
 
 
 def _bets(table: pd.DataFrame) -> pd.DataFrame:
-    """`table`'s rows as Win bets of `STAKE` yen, with stake and payout (mining.win_bets's)."""
-    return table.assign(stake=STAKE, payout=_paid(table) * STAKE / 100.0).reset_index(drop=True)
+    """`table`'s rows as Win bets of `STAKE` yen, with stake, payout and refund (as
+    mining.win_bets's)."""
+    paid, refund = mining.win_payout(table)
+    return table.assign(stake=STAKE, payout=paid * STAKE / 100.0, refund=refund).reset_index(
+        drop=True
+    )
 
 
-_CARRIED = ("meeting_id", "race_date", "won", "win_dividend", "member_fold")
+_CARRIED = ("meeting_id", "race_date", "won", "win_dividend", "member_fold", mining.STARTER)
 
 
 def _keys(table: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -579,7 +583,8 @@ def _label(ridge: float, quadratic: bool) -> str:
 @dataclass(frozen=True, eq=False)
 class _GridPoint:
     """One point at one checkpoint: its scored rows (race_id, horse_id, meeting_id, race_date,
-    checkpoint, ln_q_proj, won, win_dividend, p, member_fold), its export and its diagnostics."""
+    checkpoint, ln_q_proj, won, win_dividend, starter, p, member_fold), its export and its
+    diagnostics."""
 
     ridge: float
     quadratic: bool
@@ -601,6 +606,7 @@ _ROW_COLUMNS = (
     "ln_q_proj",
     "won",
     "win_dividend",
+    mining.STARTER,
 )
 
 
@@ -774,8 +780,8 @@ class _Variant:
 
 
 def _settle(bets: pd.DataFrame, *, n_boot: int, level: float, seed: int) -> dict:
-    """The bets' number and meetings, return per 100 yen and one-sided meeting-bootstrap bounds
-    (mining._settle's, on any set of bets)."""
+    """The bets' number, refunds and meetings, return per 100 yen and one-sided meeting-bootstrap
+    bounds (mining._settle's, on any set of bets)."""
     if bets.empty:
         return dict(mining._NO_BET)
     stake = bets["stake"].to_numpy(dtype=float)
@@ -788,8 +794,14 @@ def _settle(bets: pd.DataFrame, *, n_boot: int, level: float, seed: int) -> dict
         level=level,
         seed=seed,
     )
+    refund = (
+        bets["refund"].to_numpy(dtype=bool)
+        if "refund" in bets.columns
+        else np.zeros(len(bets), dtype=bool)
+    )
     return {
         "n_bets": len(bets),
+        "n_refunds": int(refund.sum()),
         "n_meetings": int(bets["meeting_id"].nunique()),
         "return_per_100": 100.0 * float(payout.sum()) / float(stake.sum()),
         "ci_lo": interval.lo,
@@ -1045,6 +1057,7 @@ def _records(study, spec, spec_hash, sources, sha) -> Iterator[RunRecord]:
                     n,
                 ),
                 FoldMetric(FOLD, "n_meetings", float(s["n_meetings"]), None, None, n),
+                FoldMetric(FOLD, "n_refunds", float(s["n_refunds"]), None, None, n),
             ]
         if v.pairing is not None and v.pairing.gain is not None:
             metrics.append(

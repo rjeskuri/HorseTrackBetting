@@ -5,7 +5,10 @@ The inputs are mining-harness members (`research/mining.py`'s export, `models.st
 format: race_id, horse_id, member, logp, p, member_fold, member_train_end), named `<stem>-t<k>`
 for each stem of `EnsembleSpec.members` and checkpoint k, and the harness frame (one row per
 race x horse x checkpoint: race_id, horse_id, race_date, meeting_id, checkpoint, won, ln_q_final,
-ln_q_proj, win_dividend, era_pre_reform).
+ln_q_proj, win_dividend, era_pre_reform, starter). #1067: a row at T-k is a decision row, `starter`
+False for a runner on the T-k field scratched after T-k; the stack fits on the starters (a race
+with a late scratch stays in the fit), predicts every decision row, and a bet on a late scratch is
+a refund (`mining.win_bets`), counted in the table's n_refunds and the records' metric n_refunds.
 
 `stack(member_files, *, frame, spec, registry, out_dir)`, per checkpoint:
 
@@ -253,9 +256,9 @@ def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
 @dataclass(frozen=True)
 class StackResult:
     """One row per (grid point, checkpoint, k): ridge, quadratic, checkpoint, k, member, n_bets,
-    return_per_100, ci_lo, ci_hi, log_loss_gain, n_meetings, n_races; the LOO table (checkpoint,
-    left_out, gain, gain_without, gain_delta); the exported member files, the report and the
-    missing members (stem -> reason)."""
+    n_refunds, return_per_100, ci_lo, ci_hi, log_loss_gain, n_meetings, n_races; the LOO table
+    (checkpoint, left_out, gain, gain_without, gain_delta); the exported member files, the report
+    and the missing members (stem -> reason)."""
 
     table: pd.DataFrame
     loo: pd.DataFrame
@@ -275,7 +278,7 @@ def _refuse(
         raise ValueError(f"the frame lacks the columns {missing}")
     if flat_only and "surface" not in frame.columns:
         raise ValueError("flat_only needs the frame's surface column; it has none")
-    for column in ("won", ERA):
+    for column in ("won", ERA, mining.STARTER):
         if frame[column].isna().any():
             raise ValueError(f"{column} has missing values; every row needs it")
     if frame.duplicated(["race_id", "horse_id", "checkpoint"]).any():
@@ -407,11 +410,16 @@ def _meta_spec(train: pd.DataFrame, members: Sequence[str], ridge: float, quadra
 
 
 def _fit(train: pd.DataFrame, members: Sequence[str], ridge: float, quadratic: bool):
-    """The offset meta-model on the training races priced in full at ln_q_final; with no member,
-    None (the crowd alone)."""
+    """The offset meta-model on the training races' starters, priced in full at ln_q_final (a
+    race with a runner scratched after T-k stays on its starters, #1067); with no member, None
+    (the crowd alone)."""
     if not members:
         return None
-    ok = _complete(train["race_id"].to_numpy(), np.isfinite(train["ln_q_final"].to_numpy(float)))
+    ok = mining._fit_rows(
+        pd.factorize(train["race_id"].to_numpy())[0],
+        np.isfinite(train["ln_q_final"].to_numpy(float)),
+        mining.starters(train),
+    )
     rows = train.loc[ok]
     return meta.fit_meta(rows, _meta_spec(rows, members, ridge, quadratic))
 
@@ -460,7 +468,9 @@ def _scored_rows(rows: pd.DataFrame, p: np.ndarray) -> pd.DataFrame:
     keep = np.isfinite(p)
     out = rows.loc[keep, ["race_id", "horse_id", "meeting_id", "won", "ln_q_final", "ln_q_proj"]]
     return out.assign(
-        p=p[keep], win_dividend=rows.loc[keep, "win_dividend"].to_numpy(float)
+        p=p[keep],
+        win_dividend=rows.loc[keep, "win_dividend"].to_numpy(float),
+        **{mining.STARTER: mining.starters(rows)[keep]},
     ).reset_index(drop=True)
 
 
@@ -556,6 +566,7 @@ def _row_records(table: pd.DataFrame, spec: EnsembleSpec, spec_hash: str, sha: s
                 metrics.append(
                     FoldMetric(FOLD, "n_meetings", float(r.n_meetings), None, None, n_bets)
                 )
+                metrics.append(mining.refund_metric(FOLD, r))
         notes = {"folds": str(r.folds)} | ({"error": str(r.error)} if r.status == "failed" else {})
         variant = (
             f"{spec.stack}@T-{cp}|ridge{float(r.ridge)!r}|quad{int(r.quadratic)}|k{float(r.k)!r}"
@@ -631,14 +642,15 @@ def _report(spec, table, loo, levels, ids, missing) -> str:
         lines.append(f"- T-{level.checkpoint} scored folds: {folds}")
     lines += [
         "",
-        "| ridge | quad | T-k | k | status | bets | return per ¥100 | lo | hi | LL gain |",
-        "|" + "---|" * 10,
+        "| ridge | quad | T-k | k | status | bets | refunds | return per ¥100 | lo | hi | "
+        "LL gain |",
+        "|" + "---|" * 11,
     ]
     for r in table.itertuples(index=False):
         lines.append(
             f"| {r.ridge:g} | {r.quadratic} | {int(r.checkpoint)} | {float(r.k):g} | {r.status} | "
-            f"{int(r.n_bets)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} | {_fmt(r.ci_hi)} | "
-            f"{_fmt(r.log_loss_gain)} |"
+            f"{int(r.n_bets)} | {int(r.n_refunds)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} "
+            f"| {_fmt(r.ci_hi)} | {_fmt(r.log_loss_gain)} |"
         )
     lines += [
         "",
@@ -725,7 +737,7 @@ def stack(
                 }
             )
         del data
-    order = ["ridge", "quadratic", "exported", "checkpoint", "k", "member", "n_bets"]
+    order = ["ridge", "quadratic", "exported", "checkpoint", "k", "member", "n_bets", "n_refunds"]
     order += ["return_per_100", "ci_lo", "ci_hi", "log_loss_gain", "n_meetings", "n_races"]
     order += ["status", "error", "folds"]
     table = pd.DataFrame(rows_out, columns=order)

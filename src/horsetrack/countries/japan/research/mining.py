@@ -3,18 +3,26 @@
 Discover on the early years, confirm walk-forward on the later ones; this module is the discovery
 half. The input frame holds one row per race x horse x checkpoint: race_id, horse_id, race_date
 (the local race day), meeting_id, checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per ¥100,
-null when the horse lost), era_pre_reform and the feature columns (float32 keeps it small).
+null when the horse lost), era_pre_reform, starter and the feature columns (float32 keeps it small).
+
+#1067: a row at T-k is a decision row, a runner of the race's field as known at T-k (priced on the
+T-k board, or a starter). `starter` (bool, never missing) is False for a runner on the T-k field
+scratched after T-k: won False, ln_q_final and win_dividend null, its features and ln_q_proj as at
+T-k. The fits' outcome is over the starters (won, ln_q_final on the starter rows; a race with a
+late scratch stays in the fit on its starters), the predictions over every decision row, and a
+bet on a late scratch is a refund (`win_bets`).
 
 `discover(frame, spec, *, registry, out_dir)`:
 
 - refuses (ValueError, before any fit, record or file) a frame with a row after
   `spec.discovery_end` or on a holdout day (`core.eval.holdout.is_holdout_day`), a missing
-  column or a missing won or era_pre_reform value, or a feature or checkpoint named twice; an
-  `out_dir` inside the repository is `LicensedOutputInRepo`, also before any fit;
+  column or a missing won, era_pre_reform or starter value, or a feature or checkpoint named
+  twice; an `out_dir` inside the repository is `LicensedOutputInRepo`, also before any fit;
 - freezes the spec on both families (`<family_id>-discovery`, `<family_id>-placebo-discovery`);
   a family frozen with another spec is `FamilyAlreadyFrozen`;
 - per checkpoint (one at a time) and feature, fits the conditional logit (`models.condlogit`) of
-  the standardised feature beside the offset ln_q_final, adding era_pre_reform x ln_q_final when
+  the standardised feature beside the offset ln_q_final on the starter rows (the placebo shuffles
+  among them), adding era_pre_reform x ln_q_final when
   any fitted row is pre-reform (D10 as amended), and takes the two-sided p of the feature's
   coefficient from its meeting-clustered sandwich standard error. A race where any runner lacks
   the feature is left out of that fit, so every fitted race keeps its whole field; a feature that
@@ -40,7 +48,8 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
 `confirm(frame, spec, discovery, *, registry, out_dir, n_boot)`:
 
 - refuses, before any fit, record or file: a frame with a holdout day, a missing column (ln_q_proj,
-  win_dividend and horse_id included) or a missing won or era_pre_reform value, a repeated
+  win_dividend, horse_id and starter included) or a missing won, era_pre_reform or starter value,
+  a repeated
   (race_id, horse_id, checkpoint), no race day after `discovery_end`, or a k grid that is empty,
   repeats a k or holds one that is not positive (ValueError); an `out_dir` inside the repository
   (`LicensedOutputInRepo`); and `<family_id>-confirmation` not frozen with exactly this spec
@@ -49,21 +58,23 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
   after `discovery_end`. Per checkpoint (one at a time), run ("real" on the survivors' features,
   "placebo" on them shuffled within race with `spec.seed`) and fold, it fits u = ln_q_final +
   beta . x on the checkpoint's survivors (standardised on the training rows; era_pre_reform x
-  ln_q_final when a fitted row is pre-reform) on the fold's training rows only, and predicts its
-  test rows with ln_q_proj in place of ln_q_final, p the softmax of u within race. A race where a
-  runner lacks a survivor's feature (or its price) is left out of that fit or prediction, as in
-  discovery; a fold whose fit fails predicts nothing, and the run goes on;
+  ln_q_final when a fitted row is pre-reform) on the fold's training starters only, and predicts
+  its test rows (every decision row) with ln_q_proj in place of ln_q_final, p the softmax of u
+  within race. A race where a runner lacks a survivor's feature (or its price) is left out of that
+  fit (a starter) or prediction (a decision row), as in discovery; a fold whose fit fails predicts
+  nothing, and the run goes on;
 - writes each member's out-of-fold rows to `features/japan/members/<member>.parquet` under the
   data directory, in `models.stacking.join_members`'s long format (race_id, horse_id, member,
   logp, p, member_fold, member_train_end); a member that predicts no race (no survivor at the
   checkpoint, a feature missing on every later race, every fit failed) has no file;
 - per k, bets Win 100 yen on every horse with p / exp(ln_q_proj) >= k (`win_bets`), settled at
-  win_dividend: the return per 100 yen with the meeting bootstrap of `core.eval.bootstrap` (D7),
-  beside the member's mean per-race log-loss gain over the final price (`core.eval.scoring.gain`)
-  as a diagnostic;
-- appends one record per (run, checkpoint, k) to `<family_id>-confirmation`, a member that cannot
-  predict being `failed` records at every k, and writes the private report through
-  `write_report`.
+  win_dividend (a bet on a late scratch is a refund, its stake returned, counted in the table's
+  n_refunds): the return per 100 yen with the meeting bootstrap of `core.eval.bootstrap` (D7),
+  beside the member's mean per-race log-loss gain over the final price (`core.eval.scoring.gain`,
+  on the starters, p renormalised over them) as a diagnostic;
+- appends one record per (run, checkpoint, k) to `<family_id>-confirmation` (a record with bets
+  carries the metric n_refunds), a member that cannot predict being `failed` records at every k,
+  and writes the private report through `write_report`.
 """
 
 from __future__ import annotations
@@ -107,7 +118,8 @@ METHOD = (
     "sandwich p, two-sided; Benjamini-Hochberg over every tested (feature, checkpoint)"
 )
 PLACEBO = "shuffle_within_race of the features, per checkpoint"
-REQUIRED = ("race_id", "race_date", "meeting_id", "checkpoint", "won", "ln_q_final")
+STARTER = "starter"  # #1067: False for a runner on the T-k field scratched after T-k
+REQUIRED = ("race_id", "race_date", "meeting_id", "checkpoint", "won", "ln_q_final", STARTER)
 ERA = "era_pre_reform"
 _FIT_NAN = ("n_races", "n_rows", "coef", "se_cluster", "z", "p")  # NaN on a failed fit
 
@@ -160,6 +172,14 @@ def _as_day(value) -> date:
     raise ValueError(f"race_date has a value that is not a race day: {value!r}")
 
 
+def starters(rows: pd.DataFrame) -> np.ndarray:
+    """Each row's `starter` flag as bools (#1067); every row a starter when the rows have no such
+    column (a caller's own bets, #1045's)."""
+    if STARTER not in rows.columns:
+        return np.ones(len(rows), dtype=bool)
+    return rows[STARTER].to_numpy(dtype=bool)
+
+
 def _refuse(frame: pd.DataFrame, spec: MiningSpec, out_dir: Path) -> None:
     """ValueError for a missing column, a row after discovery_end or a holdout day;
     LicensedOutputInRepo for an out_dir inside the repository. Nothing has been read or fitted."""
@@ -172,7 +192,7 @@ def _refuse(frame: pd.DataFrame, spec: MiningSpec, out_dir: Path) -> None:
         raise ValueError(f"the spec names a feature twice: {list(spec.features)}")
     if len(set(spec.checkpoints)) < len(spec.checkpoints):
         raise ValueError(f"the spec names a checkpoint twice: {list(spec.checkpoints)}")
-    for column in ("won", ERA):
+    for column in ("won", ERA, STARTER):
         if frame[column].isna().any():
             raise ValueError(f"{column} has missing values; every row needs it")
     days = sorted({_as_day(v) for v in pd.unique(frame["race_date"])})
@@ -248,7 +268,9 @@ def _run(frame: pd.DataFrame, spec: MiningSpec, *, placebo: bool) -> pd.DataFram
     rows = []
     features = list(spec.features)
     for cp in spec.checkpoints:
-        at = frame["checkpoint"].to_numpy() == cp
+        # the fit's outcome is over the starters (#1067): a late scratch's row leaves, its race
+        # stays on its starters
+        at = (frame["checkpoint"].to_numpy() == cp) & starters(frame)
         sub = frame.loc[at, [*REQUIRED, ERA, *features]]
         if placebo:
             sub = shuffle_within_race(sub, features, seed=spec.seed)
@@ -485,6 +507,7 @@ CONFIRM_REQUIRED = (
     "ln_q_proj",
     "win_dividend",
     ERA,
+    STARTER,
 )
 EXPORT = ("race_id", "horse_id", "member", "logp", "p", "member_fold", "member_train_end")
 CONFIRM_METHOD = (
@@ -511,9 +534,10 @@ class FamilyNotFrozen(ValueError):
 
 @dataclass(frozen=True)
 class Confirmation:
-    """One row per (run, checkpoint, k): run, checkpoint, k, member, n_bets, return_per_100, ci_lo,
-    ci_hi (NaN without a bet), log_loss_gain (NaN when the member could not predict), n_meetings,
-    n_races, status, error and folds; the member files written, by member; the report."""
+    """One row per (run, checkpoint, k): run, checkpoint, k, member, n_bets, n_refunds (#1067),
+    return_per_100, ci_lo, ci_hi (NaN without a bet), log_loss_gain (NaN when the member could
+    not predict), n_meetings, n_races, status, error and folds; the member files written, by
+    member; the report."""
 
     table: pd.DataFrame
     members: dict[str, Path]
@@ -575,7 +599,7 @@ def _refuse_confirmation(
     ks = [float(k) for k in spec.k_grid]
     if not ks or len(set(ks)) < len(ks) or not all(math.isfinite(k) and k > 0 for k in ks):
         raise ValueError(f"the k grid must be distinct positive numbers, got {spec.k_grid}")
-    for column in ("won", ERA):
+    for column in ("won", ERA, STARTER):
         if frame[column].isna().any():
             raise ValueError(f"{column} has missing values; every row needs it")
     if frame.duplicated(["race_id", "horse_id", "checkpoint"]).any():
@@ -617,6 +641,12 @@ def _complete(codes: np.ndarray, ok: np.ndarray) -> np.ndarray:
     """Rows of the races whose every row is ok."""
     bad = np.bincount(codes, weights=~ok) > 0
     return ~bad[codes]
+
+
+def _fit_rows(codes: np.ndarray, ok: np.ndarray, starter: np.ndarray) -> np.ndarray:
+    """The starters of the races whose every starter is ok: a fit's rows (#1067). A runner
+    scratched after T-k is no row of the fit and keeps no race out of it."""
+    return starter & _complete(codes, ok | ~starter)
 
 
 def _log_softmax(u: np.ndarray, race: np.ndarray) -> np.ndarray:
@@ -665,8 +695,8 @@ def _member(
     ln_q = sub["ln_q_final"].to_numpy(dtype=float)
     ln_proj = sub["ln_q_proj"].to_numpy(dtype=float)
     has_x = np.isfinite(x).all(axis=1)
-    fit_ok = _complete(codes, has_x & np.isfinite(ln_q))
-    predict_ok = _complete(codes, has_x & np.isfinite(ln_proj))
+    fit_ok = _fit_rows(codes, has_x & np.isfinite(ln_q), starters(sub))
+    predict_ok = _complete(codes, has_x & np.isfinite(ln_proj))  # every decision row
     parts, positions, notes = [], [], []
     for fold in folds:
         test = np.isin(days, fold.test_days) & predict_ok
@@ -703,37 +733,53 @@ def _member(
     return pd.concat(parts, ignore_index=True), np.concatenate(positions), notes
 
 
-def win_bets(rows: pd.DataFrame, *, k: float) -> pd.DataFrame:
-    """The rows with p / exp(ln_q_proj) >= k, each a Win bet of `STAKE` yen: `stake`, and `payout`
-    its win_dividend (per 100 yen) when it won, else 0."""
-    ratio = rows["p"].to_numpy(dtype=float) / np.exp(rows["ln_q_proj"].to_numpy(dtype=float))
-    bets = rows.loc[ratio >= k].reset_index(drop=True)
-    won = bets["won"].to_numpy(dtype=bool)
-    dividend = bets["win_dividend"].to_numpy(dtype=float)
+def win_payout(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """(the return per 100 yen staked on each row, whether it is a refund): a runner scratched
+    after the decision (`starter` False, #1067) returns the stake, 100; a winner its
+    win_dividend; any other runner 0. Rows without a `starter` column are every one a starter."""
+    refund = ~starters(rows)
+    won = rows["won"].to_numpy(dtype=bool) & ~refund
+    dividend = rows["win_dividend"].to_numpy(dtype=float)
     if (won & ~np.isfinite(dividend)).any():
         raise ValueError("a winning bet has no win_dividend")
-    return bets.assign(stake=STAKE, payout=np.where(won, dividend * STAKE / 100.0, 0.0))
+    return np.where(refund, 100.0, np.where(won, dividend, 0.0)), refund
+
+
+def win_bets(rows: pd.DataFrame, *, k: float) -> pd.DataFrame:
+    """The rows with p / exp(ln_q_proj) >= k, each a Win bet of `STAKE` yen: `stake`, `payout`
+    (`win_payout`'s return: the stake back on a runner scratched after the decision, its
+    win_dividend per 100 yen when it won, else 0) and `refund`."""
+    ratio = rows["p"].to_numpy(dtype=float) / np.exp(rows["ln_q_proj"].to_numpy(dtype=float))
+    bets = rows.loc[ratio >= k].reset_index(drop=True)
+    paid, refund = win_payout(bets)
+    return bets.assign(stake=STAKE, payout=paid * STAKE / 100.0, refund=refund)
 
 
 def _gain(rows: pd.DataFrame) -> float:
-    """The mean per-race log-loss gain of p over the final price, on the races priced in full."""
+    """The mean per-race log-loss gain of p over the final price, on the races priced in full.
+    The outcome is over the starters (#1067): a runner scratched after the decision leaves its
+    race, whose p is renormalised over the starters."""
+    rows = rows.loc[starters(rows)]
     codes = pd.factorize(rows["race_id"])[0]
     rows = rows.loc[_complete(codes, np.isfinite(rows["ln_q_final"].to_numpy(dtype=float)))]
+    p = rows["p"].to_numpy(dtype=float)
+    race = pd.factorize(rows["race_id"])[0]
+    p = pd.Series(p / np.bincount(race, weights=p)[race], index=rows.index)
     none = pd.Series(False, index=rows.index)
     final = pd.Series(np.exp(rows["ln_q_final"].to_numpy(dtype=float)), index=rows.index)
-    member = scoring.per_race_log_loss(rows["p"], rows["won"], rows["race_id"], none)
+    member = scoring.per_race_log_loss(p, rows["won"], rows["race_id"], none)
     crowd = scoring.per_race_log_loss(final, rows["won"], rows["race_id"], none)
     return float(scoring.gain(member.per_race, crowd.per_race).per_race.mean())
 
 
-_NO_BET = {"n_bets": 0, "n_meetings": 0} | dict.fromkeys(
+_NO_BET = {"n_bets": 0, "n_refunds": 0, "n_meetings": 0} | dict.fromkeys(
     ("return_per_100", "ci_lo", "ci_hi"), math.nan
 )
 
 
 def _settle(rows: pd.DataFrame, k: float, *, n_boot: int, level: float, seed: int) -> dict:
-    """The bets at k: their number and meetings, the return per 100 yen and its one-sided
-    meeting-bootstrap bounds (D7)."""
+    """The bets at k: their number, refunds (#1067) and meetings, the return per 100 yen (a
+    refund its stake returned) and its one-sided meeting-bootstrap bounds (D7)."""
     bets = win_bets(rows, k=k)
     if bets.empty:
         return dict(_NO_BET)
@@ -749,6 +795,7 @@ def _settle(rows: pd.DataFrame, k: float, *, n_boot: int, level: float, seed: in
     )
     return {
         "n_bets": len(bets),
+        "n_refunds": int(bets["refund"].sum()),
         "n_meetings": int(bets["meeting_id"].nunique()),
         "return_per_100": 100.0 * float(payout.sum()) / float(stake.sum()),
         "ci_lo": interval.lo,
@@ -804,6 +851,7 @@ def _confirm_rows(
             "ln_q_final": picked["ln_q_final"].to_numpy(dtype=float),
             "ln_q_proj": picked["ln_q_proj"].to_numpy(dtype=float),
             "win_dividend": picked["win_dividend"].to_numpy(dtype=float),
+            STARTER: starters(picked),
         }
     )
     scored = base | {"n_races": int(rows["race_id"].nunique()), "folds": "; ".join(notes)}
@@ -825,6 +873,12 @@ def _confirm_rows(
 
 def _variant(row) -> str:
     return f"{row.run}@T-{int(row.checkpoint)}|k{float(row.k)!r}"
+
+
+def refund_metric(fold: str, row) -> FoldMetric:
+    """The metric n_refunds of a table row with bets (#1067): its bets on a runner scratched
+    after the decision, each settled as its stake returned."""
+    return FoldMetric(fold, "n_refunds", float(row.n_refunds), None, None, int(row.n_bets))
 
 
 def _confirmation_records(
@@ -880,6 +934,7 @@ def _confirmation_records(
                     FoldMetric(
                         WALK_FORWARD, "n_meetings", float(row.n_meetings), None, None, n_bets
                     ),
+                    refund_metric(WALK_FORWARD, row),
                 ]
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",
@@ -915,14 +970,15 @@ def _confirmation_report(
         f"- scored folds: {', '.join(f'{f.name} (trained to {f.train_end})' for f in folds)}",
         f"- registry runs: {len(ids)}, failed {int((table['status'] == 'failed').sum())}",
         "",
-        "| run | T-k | k | member | status | bets | return per ¥100 | lo | hi | LL gain |",
-        "|" + "---|" * 10,
+        "| run | T-k | k | member | status | bets | refunds | return per ¥100 | lo | hi | "
+        "LL gain |",
+        "|" + "---|" * 11,
     ]
     for r in table.itertuples(index=False):
         lines.append(
             f"| {r.run} | {int(r.checkpoint)} | {float(r.k):g} | {r.member} | {r.status} | "
-            f"{int(r.n_bets)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} | {_fmt(r.ci_hi)} | "
-            f"{_fmt(r.log_loss_gain)} |"
+            f"{int(r.n_bets)} | {int(r.n_refunds)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} "
+            f"| {_fmt(r.ci_hi)} | {_fmt(r.log_loss_gain)} |"
         )
     members = table.drop_duplicates(["run", "checkpoint"])
     lines += ["", "## Members", ""]
@@ -986,8 +1042,8 @@ def confirm(
             if path is not None:
                 members[_member_name(spec, run, cp)] = path
         del sub
-    order = ["run", "checkpoint", "k", "member", "n_bets", "return_per_100", "ci_lo", "ci_hi"]
-    order += ["log_loss_gain", "n_meetings", "n_races", "status", "error", "folds"]
+    order = ["run", "checkpoint", "k", "member", "n_bets", "n_refunds", "return_per_100", "ci_lo"]
+    order += ["ci_hi", "log_loss_gain", "n_meetings", "n_races", "status", "error", "folds"]
     table = pd.DataFrame(rows, columns=order)
 
     records = list(

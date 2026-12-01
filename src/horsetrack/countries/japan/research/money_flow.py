@@ -30,9 +30,13 @@ now and P the pool total:
 `harness_frame(features, *, boards, labels, nowcasts)` adds what `mining.discover` and
 `mining.confirm` read: race_date, meeting_id, won and win_dividend from the labels (the y_price
 block's names), ln_q_final (the final Win prices normalised), ln_q_proj (the T-k Win board
-projected by its fold's nowcast, `FoldNowcasts.nowcast_for`; NaN where it refuses the day) and
-era_pre_reform (D10); a features row without a label or a final Win price (a runner scratched
-after T-k) is left out. `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; the command
+projected by its fold's nowcast, `FoldNowcasts.nowcast_for`, normalised over the T-k board; NaN
+where it refuses the day), era_pre_reform (D10) and starter (#1067). A features row is a decision
+row: a runner with a final Win price (a starter), or one priced on its T-k board that has none
+(scratched after T-k: kept with starter False, won False, ln_q_final and win_dividend NaN, its
+ln_q_proj and features as at T-k); ln_q_final is normalised over the starters. A features row
+without a label, or with neither a final price nor a T-k board price (scratched before T-k), is
+left out. `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; the command
 `horsetrack japan mining money-flow discover|freeze|confirm` runs it on the real frame a year at a
 time (the T-6-to-close move is a target, never a feature; nothing here places or sizes a bet).
 """
@@ -288,6 +292,7 @@ HARNESS_COLUMNS = (
     "ln_q_proj",
     "win_dividend",
     "era_pre_reform",
+    mining.STARTER,
     "horse_no",
 )
 
@@ -336,22 +341,26 @@ def _projected(boards: pd.DataFrame, days: pd.Series, nowcasts) -> np.ndarray:
 def harness_frame(
     features: pd.DataFrame, *, boards: pd.DataFrame, labels: pd.DataFrame, nowcasts
 ) -> pd.DataFrame:
-    """The mining harness's input frame: one row per `features` row with a label row (see the
-    module docstring), HARNESS_COLUMNS then the feature columns unchanged."""
+    """The mining harness's input frame: one row per `features` row with a label row that is a
+    decision row at its checkpoint (see the module docstring), HARNESS_COLUMNS then the feature
+    columns unchanged."""
     lab = labels.loc[:, list(LABEL_COLUMNS)].reset_index(drop=True)
+    final = lab["y_final_win_odds"].to_numpy(dtype=float)
     lab = lab.assign(
-        ln_q_final=_ln_normalised(
-            lab["y_final_win_odds"].to_numpy(dtype=float), [lab["race_id"].to_numpy()]
-        )
+        # the outcome is over the starters, the runners with a final Win price (#1067)
+        ln_q_final=_ln_normalised(final, [lab["race_id"].to_numpy()]),
+        starter=np.isfinite(final) & (final > 0),
     )
     day_of = lab.drop_duplicates("race_id").set_index("race_id")["race_date"]
     board = boards.loc[:, ["race_id", "horse_id", "checkpoint", "win_odds"]].reset_index(drop=True)
     board = board.loc[board["race_id"].isin(day_of.index)].reset_index(drop=True)
     proj = _projected(board, board["race_id"].map(day_of), nowcasts)
+    odds = board["win_odds"].to_numpy(dtype=float)
     board = board.assign(
         ln_q_proj=_ln_normalised(
             proj, [board["race_id"].to_numpy(), board["checkpoint"].to_numpy()]
-        )
+        ),
+        on_board=(np.isfinite(odds) & (odds > 0)).astype(float),
     )
     feature_columns = [c for c in features.columns if c not in KEYS]
     out = features.merge(
@@ -360,21 +369,25 @@ def harness_frame(
         how="inner",
         validate="many_to_one",
     )
-    # a runner on the T-k board without a final Win price (scratched after T-k) is not in the
-    # race the final prices and the result describe: the harness's offset needs ln_q_final
-    out = out.loc[np.isfinite(out["ln_q_final"].to_numpy(dtype=float))]
     out = out.merge(
-        board[["race_id", "horse_id", "checkpoint", "ln_q_proj"]],
+        board[["race_id", "horse_id", "checkpoint", "ln_q_proj", "on_board"]],
         on=["race_id", "horse_id", "checkpoint"],
         how="left",
         validate="one_to_one",
     )
+    # a decision row at T-k is a starter or a runner priced on the T-k board: one scratched after
+    # T-k stays (starter False, #1067), one scratched before T-k (on neither) is no row
+    starter = out[mining.STARTER].to_numpy(dtype=bool)
+    on_board = np.nan_to_num(out["on_board"].to_numpy(dtype=float), nan=0.0) > 0
+    out = out.loc[starter | on_board]
+    starter = out[mining.STARTER].to_numpy(dtype=bool)
     days = pd.to_datetime(pd.Series(out["race_date"]).astype(str))
     out = out.assign(
-        won=out["won"].astype(bool),
+        won=out["won"].to_numpy(dtype=bool) & starter,
         win_dividend=out["y_win_dividend"].astype("float64"),
         era_pre_reform=(days < pd.Timestamp(PRICE_ERA_START)).to_numpy(dtype=bool),
         ln_q_proj=out["ln_q_proj"].astype("float64"),
+        starter=starter,
     )
     return out.loc[:, [*HARNESS_COLUMNS, *feature_columns]].reset_index(drop=True)
 

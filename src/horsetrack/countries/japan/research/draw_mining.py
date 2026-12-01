@@ -35,7 +35,10 @@ the lineage of the pedigree block's sire where it names one, else the sire itsel
 frame a year at a time (card, board_t11 / board_t6 prices, capture panel and labels through
 `money_flow.labels_and_boards` and `money_flow.harness_frame`), every null feature filled with its
 race's mean over the runners that have one at the same checkpoint (0 when none has:
-`layoff_mining.fill_unknown`, called inside the checkpoint loop); the construction is frozen on
+`layoff_mining.fill_unknown`, called inside the checkpoint loop). #1067: the card's `is_scratched`
+is the store's final state, so `real_frame` reads it as known at T-k (`declared_at`: a runner
+priced on the T-k board is no declared scratch), and a runner scratched after T-k stays in the
+T-k field, its shares, weights and size; the construction is frozen on
 `<RUN_FAMILY>-frame` (`frame_spec`) before any row is read. The command
 `horsetrack japan mining draw discover|freeze|confirm` runs it on `RUN_FAMILY`
 (`japan-mining-draw-v2`). The first run, `FAMILY` (`japan-mining-draw-v1`), filled the T-11 nulls
@@ -450,6 +453,19 @@ def _card(rows: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def declared_at(card: pd.DataFrame, boards: pd.DataFrame, k: int) -> pd.DataFrame:
+    """`card` with `is_scratched` as known at T-k (#1067): the store's flag is the race's final
+    state, so a runner priced on its T-k Win board (`boards`: race_id, horse_id, checkpoint,
+    win_odds; scratched later, if at all) is no declared scratch at T-k, and one flagged and off
+    the board is. A late scratch thus stays in the T-k field and its shares."""
+    at = boards.loc[boards["checkpoint"].to_numpy() == k]
+    odds = pd.to_numeric(at["win_odds"], errors="coerce").to_numpy(dtype=float)
+    priced = at.loc[np.isfinite(odds) & (odds > 0), ["race_id", "horse_id"]].astype(str)
+    keys = card[["race_id", "horse_id"]].astype(str)
+    on_board = pd.MultiIndex.from_frame(keys).isin(pd.MultiIndex.from_frame(priced))
+    return card.assign(is_scratched=card["is_scratched"].to_numpy(dtype=bool) & ~on_board)
+
+
 def _development(rows: pd.DataFrame) -> pd.DataFrame:
     """`rows` without a runner lacking a horse id and without the holdout days (D14)."""
     rows = rows.loc[rows["horse_id"].notna()]
@@ -502,7 +518,7 @@ def real_frame(
         panel = load_captures([year], columns=list(CAPTURE_COLUMNS))
         feats = []
         for k in CHECKPOINTS:
-            base = _base(card, panel, k)
+            base = _base(declared_at(card, boards, k), panel, k)
             made = _finish(base, *history.lookup(base))
             made = made.assign(race_id=made["race_id"].astype(str))
             # the fill reads one checkpoint only: a T-6 capture is not known at T-11

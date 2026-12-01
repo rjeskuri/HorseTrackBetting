@@ -3,10 +3,11 @@ ensemble pointer test in tests/countries/japan/models/test_v0_loader.py).
 
 The frame is the mining harness's (`research/mining.py`'s CONFIRM_REQUIRED columns, no features):
 one row per race x horse x checkpoint (T-11, T-6) with race_id, horse_id, race_date, meeting_id,
-checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per 100 yen, NaN when the horse lost) and
-era_pre_reform. One meeting every 28 days from 2014-06-08 (the first Sunday after the takeout
-reform, so every row is post-reform, as the real members' rows are) to 2021-06-27, six races a
-meeting, 8 to 10 runners a race.
+checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per 100 yen, NaN when the horse lost),
+era_pre_reform and starter (#1067: True, every runner of these worlds started). One meeting
+every 28 days from 2014-06-08 (the first Sunday after the takeout reform, so every row is
+post-reform, as the real members' rows are) to 2021-06-27, six races a meeting, 8 to 10 runners a
+race.
 
 With config/folds.yaml (quarters, expanding, min_train 22, a 1-week embargo) the walk-forward folds
 of these days test 2020-Q1 to 2021-Q2, the first training on 2014-06-08 to 2019-12 (over 5.5
@@ -114,6 +115,7 @@ def make_world(
                             "ln_q_proj": proj,
                             "win_dividend": dividend,
                             "era_pre_reform": np.zeros(n, dtype=bool),
+                            "starter": np.ones(n, dtype=bool),  # #1067: every runner started
                         }
                     )
                 )
