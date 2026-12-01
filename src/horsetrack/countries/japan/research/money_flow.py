@@ -35,8 +35,9 @@ where it refuses the day), era_pre_reform (D10) and starter (#1067). A features 
 row: a runner with a final Win price (a starter), or one priced on its T-k board that has none
 (scratched after T-k: kept with starter False, won False, ln_q_final and win_dividend NaN, its
 ln_q_proj and features as at T-k); ln_q_final is normalised over the starters. A features row
-without a label, or with neither a final price nor a T-k board price (scratched before T-k), is
-left out. `mining_spec`, `FAMILY`, `MEMBER` and `confirm` pin the family; the command
+without a label, with neither a final price nor a T-k board price (scratched before T-k), or of a
+race with no starter (no result yet, so no outcome), is left out. `mining_spec`, `FAMILY`,
+`MEMBER` and `confirm` pin the family; the command
 `horsetrack japan mining money-flow discover|freeze|confirm` runs it on the real frame a year at a
 time (the T-6-to-close move is a target, never a feature; nothing here places or sizes a bet).
 """
@@ -376,10 +377,12 @@ def harness_frame(
         validate="one_to_one",
     )
     # a decision row at T-k is a starter or a runner priced on the T-k board: one scratched after
-    # T-k stays (starter False, #1067), one scratched before T-k (on neither) is no row
+    # T-k stays (starter False, #1067), one scratched before T-k (on neither) is no row; a race
+    # with no starter (no result yet) has no outcome and no row
     starter = out[mining.STARTER].to_numpy(dtype=bool)
     on_board = np.nan_to_num(out["on_board"].to_numpy(dtype=float), nan=0.0) > 0
-    out = out.loc[starter | on_board]
+    run = pd.Series(starter).groupby(out["race_id"].to_numpy()).transform("any").to_numpy(bool)
+    out = out.loc[starter | (on_board & run)]
     starter = out[mining.STARTER].to_numpy(dtype=bool)
     days = pd.to_datetime(pd.Series(out["race_date"]).astype(str))
     out = out.assign(

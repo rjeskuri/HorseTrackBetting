@@ -21,7 +21,8 @@ whose winner has no WIN dividend keeps a null ln_q_proj and is never predicted.
 #1067 (decision-time rows; the frozen `frame_spec` text predates it and is not re-frozen): a row at
 T-k is a decision row, a runner of the race's field as known at T-k, i.e. a starter or a runner
 priced on the T-k board. A runner on the board that did not start (scratched after T-k, its card
-row from `mf.load_entries`, the jravan runners with no final odds) is a row with `starter` False,
+row from `mf.load_entries`, the jravan runners with no final odds, in a race with a run: a race
+with no result in the store yet has no outcome and no row) is a row with `starter` False,
 won 0, ln_q_final and win_dividend NaN; it is on its race day's card (so `weight_vs_standard_kg`'s
 standard is the morning card's) but never a run of anyone's form. ln_q_proj is normalised over
 the T-k decision rows, ln_q_final over the starters; a race whose T-k board prices a runner with
@@ -79,7 +80,7 @@ RUNS_START = date(1986, 1, 1)  # the jravan runners' first full year
 FRAME_START = date(1987, 1, 1)  # a full 365-day window of runs behind every row
 PROJ_START = date(2020, 1, 1)
 KEY = ["race_id", "horse_no"]
-FRAME_BUILD = "1067-decision-rows"  # in the cache key: a frame cached before #1067 is rebuilt
+FRAME_BUILD = "1067-decision-rows-run-races"  # in the cache key: an older cached frame is rebuilt
 BASE = ["race_id", "horse_id", "race_date", "meeting_id", "won", "era_pre_reform"]
 
 
@@ -132,6 +133,8 @@ def feature_rows(
     rows = runs.loc[runs["race_date"] >= pd.Timestamp(start)].assign(**{mining.STARTER: True})
     if entries is not None and len(entries):
         extra = entries.loc[entries["race_date"] >= pd.Timestamp(start)]
+        # an entry of a race with no run (no result in the store yet) has no outcome: no row
+        extra = extra.loc[extra["race_id"].isin(rows["race_id"].unique())]
         extra = extra.assign(**{mining.STARTER: False})
         shared = [c for c in rows.columns if c in extra.columns]
         rows = pd.concat([rows[shared], extra[shared]], ignore_index=True)
