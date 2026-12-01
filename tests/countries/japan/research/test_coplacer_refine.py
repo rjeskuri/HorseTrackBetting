@@ -932,5 +932,7 @@ def test_the_commands_are_registered():
 
     result = CliRunner().invoke(app, ["japan", "coplacer-refine", "--help"])
     assert result.exit_code == 0, result.output
-    names = set(re.findall(r"(?m)^\W*([a-z][a-z0-9-]*)\s", result.output))
-    assert {"freeze", "run", "run-10am"} <= names, result.output
+    # Typer colours the help under CI (GITHUB_ACTIONS, FORCE_COLOR): read it without the escapes.
+    plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
+    names = set(re.findall(r"(?m)^\W*([a-z][a-z0-9-]*)\s", plain))
+    assert {"freeze", "run", "run-10am"} <= names, plain
