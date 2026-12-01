@@ -907,7 +907,9 @@ def test_flat_only_drops_jump_races_and_enters_the_spec_only_when_true(
     ref = run_with_frame(tmp_path / "ref", only, only.frame)
     for cp in S.CHECKPOINTS:
         got, want = exported(flat, cp), exported(ref, cp)
-        assert set(got["race_id"]) == flats & set(world_board.frame["race_id"]), cp
+        # the export holds the out-of-fold test rows only: the flat ones of the all-races export
+        assert set(got["race_id"]) == flats & set(exported(run_board, cp)["race_id"]), cp
+        assert set(got["race_id"]) == set(want["race_id"]), cp
         assert not (set(got["race_id"]) & jumps), cp
         both = got.merge(
             want, on=["race_id", "horse_id"], suffixes=("_got", "_want"), validate="1:1"
