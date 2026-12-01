@@ -32,11 +32,19 @@ meta. 08 §4 expects at most +0.0005 pseudo-R², plausibly 0.
   points; one HorseSpeed fit at a time. spec["predict_from"] limits the test windows a point is
   predicted on (PREDICT_FROM for the run: the normal points over D4's whole window, the
   Student-t points, whose fit is about twelve times slower, over the last three quarters).
+  It also returns the per-runner out-of-fold export for #98's meld (#753, `member_export`): from
+  the same fold loop and scale fits (no second HorseSpeed fit), race_id, horse_id, race_date,
+  oof_fold (the speed fold's test_start) and `logp_<method>:drift=<d>:t_df=none`, ln p_speed of
+  every normal point that fitted, over every scored fold's runners. The Student-t points' slow fit
+  stays out of the export.
 
 `run_study` freezes the family's spec before any store row is read, reads the JRA store (results
 from netkeiba; no JRDB, no JRA-VAN: nothing here is withheld under D21) column- and date-scoped
-with holdout days dropped by the scan, appends one registry record per variant, writes the report
-through `write_report` and then the committed registry summary. CLI: `python -m
+with holdout days dropped by the scan, writes the export under
+`$HORSETRACK_DATA_DIR/features/japan/` (named by the spec hash and a digest of the data builds),
+appends one registry record per variant (each citing the export's sha256 under
+data_builds[EXPORT]), writes the report through `write_report` and then the committed registry
+summary. CLI: `python -m
 horsetrack.countries.japan.studies.p_speed --run [--out DIR]`. Nothing is adopted (D16); the
 holdout is never opened.
 """
@@ -45,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import itertools
 import json
 import math
@@ -106,6 +115,8 @@ WINDOW_RATIONALE = (
 SPEED_T_DF = 5.0  # #96's race-level error: #305's primary
 DECISION_MIN = 0.0  # the ticket: each test race predicted at the off
 MEMBER = "p_speed"
+EXPORT = "p_speed_export"  # the data_builds entry naming the export and its sha256 (#753)
+EXPORT_KEYS = ["race_id", "horse_id", "race_date", "oof_fold"]
 CLUSTER = "meeting_id"
 STAGE2 = MetaSpec([MEMBER], quadratic=False, segment_cols=[], form="stage2", ridge=0.0)
 HENERY_GRID = np.arange(-HENERY_SPAN, HENERY_SPAN + HENERY_STEP / 2, HENERY_STEP)  # p_speed's
@@ -617,10 +628,34 @@ def _joined(predicted: pd.DataFrame, market: pd.DataFrame) -> tuple[pd.DataFrame
     return out, counts
 
 
+def _export_column(method: str, drift) -> str:
+    return f"logp_{method}:drift={drift:g}:t_df=none"
+
+
+def member_export(scored: dict) -> pd.DataFrame:
+    """The out-of-fold export (module doc) from `score_folds`' rows by (method, drift): race_id,
+    horse_id, race_date, oof_fold (the fold's test_start) and each one's ln p_speed."""
+    out = pd.DataFrame({k: pd.Series(dtype=object) for k in EXPORT_KEYS})
+    for i, ((method, drift), rows) in enumerate(scored.items()):
+        part = pd.DataFrame(
+            {
+                "race_id": rows["race_id"].to_numpy(dtype=object),
+                "horse_id": rows["horse_id"].to_numpy(dtype=object),
+                "race_date": pd.to_datetime(rows["race_date"]).to_numpy(),
+                "oof_fold": [pd.Timestamp(d).date().isoformat() for d in rows["test_start"]],
+                _export_column(method, drift): np.log(rows["p_speed"].to_numpy(dtype=float)),
+            }
+        )
+        out = part if i == 0 else out.merge(part, on=EXPORT_KEYS, how="outer", validate="1:1")
+    out["oof_fold"] = out["oof_fold"].astype("string")
+    return out.sort_values(["race_date", "race_id", "horse_id"], ignore_index=True)
+
+
 def compute_study(
     runs: pd.DataFrame, table: pd.DataFrame, market: pd.DataFrame, *, spec: dict, scheme: FoldScheme
-) -> Study:
-    """Every grid point x method's standalone and marginal variants (module doc); pure."""
+) -> tuple[Study, pd.DataFrame]:
+    """Every grid point x method's standalone and marginal variants, and the normal points'
+    out-of-fold export (`member_export`; module doc); pure."""
     n_in = {"runs": len(runs), "races": len(table), "market starters": len(market)}
     runs, table, market = _development(runs, table, market)
     study = Study(
@@ -650,6 +685,7 @@ def compute_study(
     except Exception as exc:  # D4 or the inputs failed: every variant is a failed record
         predictions = dict.fromkeys(points, exc)
     del runs, table
+    exported: dict = {}  # (method, drift) -> score_folds' rows, the normal points only (#753)
     for point in points:
         drift, t_df = point
         params = {"drift_var_per_day": float(drift), "t_df": None if t_df is None else float(t_df)}
@@ -670,8 +706,12 @@ def compute_study(
             components = {"study": "studies/p_speed.py", "model": "models/speed_horse.py"}
             components |= {"speed_model": "models/speed.py", "method": method}
 
-            def scored(rows=rows, method=method):
+            def scored(rows=rows, method=method, drift=drift, t_df=t_df):
                 out = score_folds(rows.get(), method=method)
+                if t_df is None:  # every scored runner, with D4's baseline or not
+                    exported[(method, drift)] = out[["race_id", "horse_id", "race_date"]].assign(
+                        test_start=out["test_start"], p_speed=out["p_speed"]
+                    )
                 return out.loc[out["p_cal"].notna()].reset_index(drop=True)
 
             outcome = meta_study._try(scored)
@@ -689,7 +729,7 @@ def compute_study(
                 study.attempt(variant, lambda o=outcome, c=compute, n=name: _tagged(o, c, spec, n))
             del outcome
         del rows
-    return study
+    return study, member_export(exported)
 
 
 def _window(spec: dict, t_df) -> str | None:
@@ -808,6 +848,14 @@ def load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     return runs, table, market
 
 
+def export_stem(spec_hash: str, builds: dict) -> str:
+    """The export's file stem: the spec hash and a digest of the data builds."""
+    digest = hashlib.sha256(
+        json.dumps(dict(builds), sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return f"p-speed-{COUNTRY}-{spec_hash[:12]}-{digest[:12]}"
+
+
 def _record(variant: Variant, git_sha: str, builds: dict[str, str]) -> RunRecord:
     return RunRecord(
         hypothesis_id=variant.hypothesis_id,
@@ -860,8 +908,9 @@ def render_report(study: Study, spec: dict, about: dict) -> str:
 
 
 def run_study(*, out_dir: Path | None = None, scheme: FoldScheme | None = None) -> dict:
-    """Freeze the spec, read the development store, run every variant, record each one, write
-    the report outside the tree and the committed registry summary."""
+    """Freeze the spec, read the development store, run every variant, write the export under
+    the data dir, record each variant (citing the export's sha256), write the report outside the
+    tree and the committed registry summary."""
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     scheme = load_country_scheme(COUNTRY) if scheme is None else scheme
     boot = {**calibration.bootstrap_settings(), "seed": BOOTSTRAP_SEED}
@@ -874,20 +923,30 @@ def run_study(*, out_dir: Path | None = None, scheme: FoldScheme | None = None) 
     runs, table, market = load_inputs()
     counts = {f"{name}:{k}": v for name, f in (("runs", runs), ("table", table), ("market", market))
               for k, v in f.attrs.get("counts", {}).items()}  # fmt: skip
-    study = compute_study(runs, table, market, spec=spec, scheme=scheme)
+    study, export = compute_study(runs, table, market, spec=spec, scheme=scheme)
     del runs, table, market
     study.counts |= counts
+
+    # The export first, under the data dir (never the repo): every record cites its sha256.
+    stem = export_stem(spec_hash, builds)
+    export_path = paths.data_dir() / "features" / COUNTRY / f"{stem}.parquet"
+    export_path.parent.mkdir(parents=True, exist_ok=True)
+    export.to_parquet(export_path, index=False)
+    del export
+    export_sha = hashlib.sha256(export_path.read_bytes()).hexdigest()
+    cited = f"features/{COUNTRY}/{export_path.name}@sha256:{export_sha}"
 
     existing = registry.records(FAMILY_ID)
     run_ids = {}
     for variant in study.variants:
-        record = _record(variant, git_sha, builds)
+        record = _record(variant, git_sha, builds | {EXPORT: cited})
         if record not in existing:
             run_ids[variant.name] = registry.append(record)
     about = {
         "family": f"`{FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "git": git_sha,
         "store": ", ".join(builds.values()),
+        "export": f"`{cited}`",
         "run ids": ", ".join(f"{k} `{v[:16]}`" for k, v in run_ids.items()) or "already recorded",
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -902,6 +961,7 @@ def run_study(*, out_dir: Path | None = None, scheme: FoldScheme | None = None) 
         "family_id": FAMILY_ID,
         "spec_hash": spec_hash,
         "report_path": str(report),
+        "export_path": str(export_path),
         "registry_path": str(registry.path),
         "run_ids": {k: v[:16] for k, v in run_ids.items()},
         "failed_variants": {v.name: v.error for v in study.variants if v.error},
