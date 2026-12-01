@@ -376,37 +376,68 @@ class Registry:
         """Add one run and return its id; ``RecordRefused`` (nothing written) when it breaks a
         rule, is already in the registry, or its family id cannot name its summary file: not a
         safe file stem as it is, ``README`` in any case, or the file (ignoring case) of another
-        family already in the registry."""
-        if not isinstance(record, RunRecord):
-            raise TypeError(f"append takes a RunRecord, got {type(record).__name__}")
-        problem = _problem(record) or _unnameable(record.family_id)
-        if problem is None and record.holdout_open is not None:
-            if record.holdout_open not in self._holdout_line_hashes():
-                problem = (
-                    f"holdout_open {record.holdout_open!r} is not the sha256 of a line of "
-                    f"{self._holdout_log}"
-                )
-        if problem is not None:
-            raise RecordRefused(problem)
-        if _licensed(record) and is_inside(self._path, env.repo_root()):
-            raise LicensedOutputInRepo(f"the registry {self._path} is inside the repository")
+        family already in the registry. ``append_many`` with this one record."""
+        return self.append_many([record])[0]
 
-        data = _record_data(record)
-        run_id = _sha256(_canonical(data))
+    def append_many(self, records: Iterable[RunRecord]) -> list[str]:
+        """Add the runs in order under one lock and one read of the chain and return their ids:
+        the lines, ids and checks of ``append`` on each record in turn, the records before it in
+        the batch counting as in the registry. All or nothing: the first record a rule that needs
+        no file refuses, else the first the chain refuses (a run already held or earlier in the
+        batch, a summary file taken), raises as ``append`` would and nothing is written. An empty
+        batch writes nothing and returns ``[]``."""
+        records = list(records)
+        if not records:
+            return []
+        checked = self._checked(records)
 
-        def entry(chain: _Chain) -> dict:
-            if run_id in chain.run_ids:
-                raise RecordRefused(f"run {run_id} is already in the registry")
-            name = record.family_id.casefold()
-            for other in {r.family_id for r in chain.runs} - {record.family_id}:
-                if (summary_stem(other) or "").casefold() == name:
+        def entries(chain: _Chain) -> list[dict]:
+            run_ids = set(chain.run_ids)
+            files: dict[str, set[str]] = {}  # each summary file name (casefolded) -> families
+            for family in {r.family_id for r in chain.runs}:
+                files.setdefault((summary_stem(family) or "").casefold(), set()).add(family)
+            out = []
+            for record, (run_id, data) in zip(records, checked, strict=True):
+                if run_id in run_ids:
+                    raise RecordRefused(f"run {run_id} is already in the registry")
+                name = record.family_id.casefold()
+                if others := files.get(name, set()) - {record.family_id}:
                     raise RecordRefused(
-                        f"family {record.family_id!r} would share its summary file with {other!r}"
+                        f"family {record.family_id!r} would share its summary file with "
+                        f"{sorted(others)[0]!r}"
                     )
-            return {"kind": "run", "run_id": run_id, "record": data}
+                run_ids.add(run_id)
+                files.setdefault(name, set()).add(record.family_id)
+                out.append({"kind": "run", "run_id": run_id, "record": data})
+            return out
 
-        self._append(entry)
-        return run_id
+        self._append(entries)
+        return [run_id for run_id, _ in checked]
+
+    def _checked(self, records: list[RunRecord]) -> list[tuple[str, dict]]:
+        """Each record's (run id, line data) once every rule that needs no chain holds; raises on
+        the first record that breaks one, before the file is opened."""
+        holdout_lines: set[str] | None = None
+        out = []
+        for record in records:
+            if not isinstance(record, RunRecord):
+                raise TypeError(f"append takes a RunRecord, got {type(record).__name__}")
+            problem = _problem(record) or _unnameable(record.family_id)
+            if problem is None and record.holdout_open is not None:
+                if holdout_lines is None:
+                    holdout_lines = self._holdout_line_hashes()
+                if record.holdout_open not in holdout_lines:
+                    problem = (
+                        f"holdout_open {record.holdout_open!r} is not the sha256 of a line of "
+                        f"{self._holdout_log}"
+                    )
+            if problem is not None:
+                raise RecordRefused(problem)
+            if _licensed(record) and is_inside(self._path, env.repo_root()):
+                raise LicensedOutputInRepo(f"the registry {self._path} is inside the repository")
+            data = _record_data(record)
+            out.append((_sha256(_canonical(data)), data))
+        return out
 
     def records(self, family_id: str | None = None) -> list[RunRecord]:
         """Every run in append order, or only the runs of ``family_id``."""
@@ -436,18 +467,20 @@ class Registry:
         if _spec_hash(stored) != spec_hash:
             raise RecordRefused("the spec would not read back to the same hash")
 
-        def entry(chain: _Chain) -> dict | None:
+        def entry(chain: _Chain) -> list[dict]:
             frozen = chain.freezes.get(family_id)
             if frozen == spec_hash:
-                return None
+                return []
             if frozen is not None:
                 raise FamilyAlreadyFrozen(f"family {family_id!r} is frozen with spec {frozen}")
-            return {
-                "kind": "freeze",
-                "family_id": family_id,
-                "spec": stored,
-                "spec_hash": spec_hash,
-            }
+            return [
+                {
+                    "kind": "freeze",
+                    "family_id": family_id,
+                    "spec": stored,
+                    "spec_hash": spec_hash,
+                }
+            ]
 
         self._append(entry)
         return spec_hash
@@ -481,21 +514,25 @@ class Registry:
                 fcntl.flock(handle, fcntl.LOCK_SH)
             return _parse(handle.read())
 
-    def _append(self, make_entry: Callable[[_Chain], dict | None]) -> None:
-        """Under an exclusive lock: verify the chain, then append ``make_entry``'s entry (when it
-        returns one) as one sealed line linked to the last."""
+    def _append(self, make_entries: Callable[[_Chain], list[dict]]) -> None:
+        """Under an exclusive lock: verify the chain, then append ``make_entries``'s entries (none
+        when it returns none) as sealed lines, each linked to the line before it, in one write."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with open(self._path, "a+b") as handle:
             if fcntl is not None:
                 fcntl.flock(handle, fcntl.LOCK_EX)
             handle.seek(0)
             chain = _parse(handle.read())
-            entry = make_entry(chain)
-            if entry is None:
+            entries = make_entries(chain)
+            if not entries:
                 return
-            entry = {**entry, "prev": chain.head, "utc": datetime.now(timezone.utc).isoformat()}
-            line = _canonical({**entry, "seal": _sha256(_canonical(entry))})
-            handle.write(line.encode("ascii") + b"\n")
+            head, lines = chain.head, []
+            for entry in entries:
+                entry = {**entry, "prev": head, "utc": datetime.now(timezone.utc).isoformat()}
+                line = _canonical({**entry, "seal": _sha256(_canonical(entry))}).encode("ascii")
+                lines.append(line + b"\n")
+                head = _sha256(line)
+            handle.write(b"".join(lines))
             handle.flush()
             os.fsync(handle.fileno())
 

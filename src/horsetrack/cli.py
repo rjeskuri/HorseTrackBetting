@@ -100,6 +100,7 @@ from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
+from horsetrack.countries.japan.research.race_type_search import race_types_app
 from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
 from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
@@ -167,6 +168,7 @@ japan.add_typer(absorption_interactions_app, name="absorption-interactions")
 japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
 japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
+japan.add_typer(race_types_app, name="race-types")
 japan.add_typer(hedge_app, name="hedge")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
