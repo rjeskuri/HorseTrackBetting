@@ -18,10 +18,12 @@ Harville ones at k), `pool_growth` (ln of the Win pool total at k over the one a
 an update) and each pool's page age.
 
 The family (2N + 3 variants, N = len(updates)): per update k an extension, the incumbent's T-6 bets
-re-confirmed at T-k (a bet with an update kept when m + innovation > c, a bet without one standing),
-and its matched placebo (the innovation permuted among the race's runners at k); the incumbent; one
-nested selector (per stack fold the extension with the best earlier-folds return); one combined C4
-(the latest fresh update of all and the cross-pool disagreement together). Every variant is scored
+re-confirmed at T-k (a bet with an update kept when m + innovation > c, the projected T-11 to T-6
+move plus the observed T-6 to T-k innovation, two distinct moves summed; a bet without one
+standing), and its matched placebo (the innovation permuted among the race's runners at k); the
+incumbent; one nested selector (per stack fold the extension with the best earlier-folds return);
+one combined C4 (the latest fresh update of all and the cross-pool disagreement together). Every
+variant is scored
 on the same logged development races (a T-6 Win board and the incumbent's rows at T-11 and T-6),
 never on the JRA-VAN history, capped at the ¥30,000 race day before settlement; each extension is
 paired with the incumbent. Coverage (`coverage`: races, meetings, updated races and their
@@ -79,6 +81,11 @@ ROLE_KIND = {
     "placebo": "comparator",
     "incumbent": "comparator",
 }
+# the protocol: #1045's rule variants and exploratory reads before c = 0.02 was frozen
+INHERITED = wc.rule_variants(wc.watch_spec()) + wc.EXPLORED
+INCUMBENT_SELECTION = f"predicted_final@T-{PRIOR:g}"
+UPDATE_SELECTION = "decision_time"  # the board at post - k beside the T-6 projection
+TOP = 5  # payout concentration: the top payouts' share
 HYPOTHESIS = (
     "late information at T-3 or T-2 (the Win share innovation since T-6, cross-pool disagreement, "
     "pool growth, each pool's age) improves the incumbent's already-flagged T-6 cohort on our own "
@@ -285,15 +292,18 @@ def family_spec(spec: ConfirmSpec) -> dict:
             "ages": "(post - k) - page clock of each pool's board at k, minutes; NaN without one",
         },
         "extension": "per update k: the incumbent's T-6 bets; a bet whose runner has an update and "
-        f"an innovation at k is kept when m + innovation > {spec.move_c:g} (the T-11 to T-k move), "
-        "else dropped; a bet without one stands (the T-6 decision)",
+        f"an innovation at k is kept when m + innovation > {spec.move_c:g}: m the projected "
+        "T-11 to T-6 move (ln q_proj6 - ln q_proj11) plus the observed T-6 to T-k Win share "
+        "innovation on the logged boards, two distinct moves summed (not one observed T-11 to "
+        "T-k move); else dropped; a bet without one stands (the T-6 decision)",
         "placebo": "per extension: the innovation permuted among the race's runners priced at k "
         "(numpy default_rng(seed + i), i the update's index), then the extension's rule",
         "selector": "per stack fold the extension with the best return per 100 yen over its "
         "earlier folds' uncapped bets on the compared races, among those with at least n_min "
         "of them (the first in update order on a tie); without one the T-6 decision stands",
         "c4": "the combined update: per bet the latest fresh update of all (the smallest k with "
-        f"an update and an innovation), kept when m + innovation > {spec.move_c:g} and the mean "
+        f"an update and an innovation), kept when m + innovation > {spec.move_c:g} (the projected "
+        "T-11 to T-6 move plus the observed T-6 to T-k innovation) and the mean "
         "of its measured cross-pool disagreements is not negative; without an update it stands",
         "compared_races": "the logged development races with a Win board at post - 6 and the "
         "incumbent's rows at T-11 and T-6; every variant scored on all of them",
@@ -321,10 +331,22 @@ def family_spec(spec: ConfirmSpec) -> dict:
             "n_boot": spec.n_boot,
             "seed": spec.seed,
         },
-        "variants": {"run": run, "rule": "2N + 3", "exploratory": 0, "searched": run},
+        "variants": {
+            "run": run,
+            "rule": "2N + 3",
+            "exploratory": INHERITED,
+            "exploratory_rule": "#1045's rule variants and exploratory reads, inherited with its "
+            "frozen incumbent",
+            "searched": run + INHERITED,
+        },
         "holdout": "is_holdout_day days dropped from the rows and the logs before any read; "
         "LockedHoldout never opened",
-        "report": "private, write_report: coverage, variants, pairings, the selector's picks",
+        "selection": f"the incumbent {INCUMBENT_SELECTION}; every other variant "
+        f"{UPDATE_SELECTION} (the board at post - k beside the T-6 projection)",
+        "report": "private, write_report: coverage, per k the incumbent cohort's bets with a fresh "
+        "update and those dropped, variants, pairings, the selector's picks, stability by year "
+        f"and stack fold, payout concentration (the top {TOP} payouts' share; the return without "
+        "them a sensitivity only)",
         "sources": list(spec.sources),
         "seed": spec.seed,
         "verdicts": "none: every variant is a ranked row (owner reframe, 2026-11-27)",
@@ -405,8 +427,9 @@ def _policies(cohort, inputs: dict[float, pd.DataFrame], spec: ConfirmSpec) -> l
     for i, k in enumerate(spec.updates):
         late = _late(cohort, inputs[k])
         rule = (
-            f"the incumbent's T-6 bets re-confirmed at T-{k:g}: kept when updated and m + "
-            f"innovation > {c:g}, standing without an update"
+            f"the incumbent's T-6 bets re-confirmed at T-{k:g}: kept when updated and the "
+            f"projected T-11 to T-6 move m plus the observed T-6 to T-{k:g} innovation > {c:g}, "
+            "standing without an update"
         )
         out.append(
             _Policy(f"extension|{_name(k)}", "extension", k, _reconfirm(cohort, late, c),
@@ -596,6 +619,7 @@ def _run(rows, races, spec, registry, out_dir, spec_hash) -> ConfirmResult:
     pairings = pd.DataFrame(
         out, columns=["variant", "against", "n_races", "gain", "gain_lo", "gain_hi"]
     )
+    fresh = _cohort_updates(cohort, inputs, extensions)
     by_k = {float(r.k): r for r in cover.itertuples()}
     extra = {"n_races": len(compared)}
     for policy in policies:
@@ -607,6 +631,7 @@ def _run(rows, races, spec, registry, out_dir, spec_hash) -> ConfirmResult:
                 "n_meetings": n_meet,
                 "availability": _clean(float(row.availability)),
                 "resolved": bool(n_up >= spec.min_updates and n_meet >= spec.min_meetings),
+                **fresh[policy.k],
             }
         policy.params |= extra
     sha = mining._commit()
@@ -632,10 +657,28 @@ def _run(rows, races, spec, registry, out_dir, spec_hash) -> ConfirmResult:
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{spec.family_id}-{stamp}.md",
-        _report(spec, spec_hash, cover, table, pairings, counts, wc._picks_param(picks), scored),
+        _report(
+            spec, spec_hash, cover, fresh, table, pairings, counts, wc._picks_param(picks), scored
+        ),
         sources=spec.sources,
     )
     return ConfirmResult(table, cover, pairings, report, counts)
+
+
+def _cohort_updates(cohort, inputs, extensions: list[_Policy]) -> dict[float, dict[str, int]]:
+    """Per update k, over the incumbent's uncapped T-6 bets on the compared races: the bets, those
+    with a fresh update (an innovation at k), those the extension dropped and those standing."""
+    out = {}
+    for policy in extensions:
+        fresh = _late(cohort, inputs[policy.k])[0]
+        dropped = int((~policy.keep).sum())
+        out[policy.k] = {
+            "n_cohort_bets": len(cohort),
+            "n_cohort_fresh": int(fresh.sum()),
+            "n_cohort_dropped": dropped,
+            "n_cohort_standing": int((~fresh).sum()),
+        }
+    return out
 
 
 def _clean(value):
@@ -663,7 +706,15 @@ def _record(s: _Scored, spec, spec_hash, sha, level, builds) -> RunRecord:
                        _clean(summary["ci_lo"]), _clean(summary["ci_hi"]), n),
             FoldMetric(FOLD, "n_meetings", float(summary["n_meetings"]), None, None, n),
         ]  # fmt: skip
+    pairings = []
     for against, gain, races in s.pairings:
+        pairings.append(
+            {
+                "against": against,
+                "rule": f"{p.variant} less {against} per ¥100 on the {races} compared logged "
+                "races (capped bets, one meeting bootstrap)",
+            }
+        )
         if gain.gain is not None:
             name = f"gain_per_100:{against}"
             metrics.append(FoldMetric(FOLD, name, float(gain.gain), gain.lo, gain.hi, races))
@@ -672,13 +723,14 @@ def _record(s: _Scored, spec, spec_hash, sha, level, builds) -> RunRecord:
             "role": p.role,
             "checkpoint": float(p.k),
             "kind": ROLE_KIND[p.role],
-            "selection": f"predicted_final@T-{p.k:g}",
+            "selection": INCUMBENT_SELECTION if p.role == "incumbent" else UPDATE_SELECTION,
             "pool": POOL,
             "stake_yen": int(STAKE),
             "ci_level": level,
             "incumbent_member": spec.incumbent,
+            "exploratory_variants": INHERITED,
             "spec_hash": spec_hash,
-            "pairings": [a for a, _, _ in s.pairings],
+            "pairings": pairings,
         }
         | p.params
         | mining.cap_params(summary)
@@ -743,7 +795,63 @@ def _num(value, digits: int = 2) -> str:
     return f"{number:.{digits}f}" if math.isfinite(number) else "—"
 
 
-def _report(spec, spec_hash, cover, table, pairings, counts, k_w, scored) -> str:
+def _by(kept: pd.DataFrame, key: np.ndarray) -> list[tuple[str, int, float]]:
+    """(key, bets, return per 100 yen) per key of `kept`'s bets, in key order."""
+    if kept.empty:
+        return []
+    frame = pd.DataFrame(
+        {
+            "key": key,
+            "stake": kept["stake"].to_numpy(float),
+            "payout": kept["payout"].to_numpy(float),
+        }
+    )
+    sums = frame.groupby("key", sort=True)[["stake", "payout"]].agg(["sum", "count"])
+    return [
+        (str(k), int(r[("stake", "count")]), 100.0 * r[("payout", "sum")] / r[("stake", "sum")])
+        for k, r in sums.iterrows()
+    ]
+
+
+def _concentration(kept: pd.DataFrame, top: int = TOP) -> tuple[float, float]:
+    """The top `top` payouts' share of the payout, and the return per 100 yen without them."""
+    if kept.empty:
+        return math.nan, math.nan
+    pay = np.sort(kept["payout"].to_numpy(dtype=float))[::-1]
+    total, stake = pay.sum(), kept["stake"].to_numpy(dtype=float).sum()
+    share = float(pay[:top].sum() / total) if total > 0 else math.nan
+    return share, 100.0 * float(pay[top:].sum()) / float(stake)
+
+
+def _stability(scored) -> list[str]:
+    lines = [
+        "",
+        "## Stability by year and by stack fold (return per ¥100, bets)",
+        "",
+    ]
+    for variant, s in scored.items():
+        if s.kept.empty:
+            lines.append(f"- {variant}: no bet")
+            continue
+        years = pd.to_datetime(pd.Series(s.kept["race_date"].to_numpy())).dt.year.astype(str)
+        folds = s.kept["member_fold"].astype(str).to_numpy(dtype=object)
+        by_year = ", ".join(f"{k}: {_num(v)} ({n})" for k, n, v in _by(s.kept, years.to_numpy()))
+        by_fold = ", ".join(f"{k}: {_num(v)} ({n})" for k, n, v in _by(s.kept, folds))
+        lines += [f"- {variant} by year: {by_year}", f"- {variant} by fold: {by_fold}"]
+    lines += [
+        "",
+        f"## Payout concentration (the top {TOP} payouts; without them a sensitivity only)",
+        "",
+        f"| variant | top-{TOP} share of payout | return without the top {TOP} |",
+        "| --- | --- | --- |",
+    ]
+    for variant, s in scored.items():
+        share, without = _concentration(s.kept)
+        lines.append(f"| {variant} | {_num(share, 3)} | {_num(without)} |")
+    return lines
+
+
+def _report(spec, spec_hash, cover, fresh, table, pairings, counts, k_w, scored) -> str:
     lines = [
         f"# Late confirm: the flag confirmed again at T-3 and T-2 (Japan, #{spec.ticket})",
         "",
@@ -772,6 +880,16 @@ def _report(spec, spec_hash, cover, table, pairings, counts, k_w, scored) -> str
         "",
         f"Resolved needs at least {spec.min_updates} updated races in {spec.min_meetings} "
         "meetings; fewer is an outcome (too few to resolve), never an error.",
+        "",
+        "## The incumbent's cohort at each update (uncapped T-6 bets on the compared races)",
+        "",
+        "| k | cohort bets | with a fresh update | dropped | standing (no update) |",
+        "| --- | --- | --- | --- | --- |",
+        *[
+            f"| T-{k:g} | {f['n_cohort_bets']} | {f['n_cohort_fresh']} | "
+            f"{f['n_cohort_dropped']} | {f['n_cohort_standing']} |"
+            for k, f in fresh.items()
+        ],
         "",
         "## Variants tried (every one a record; capped at the race day)",
         "",
@@ -806,6 +924,7 @@ def _report(spec, spec_hash, cover, table, pairings, counts, k_w, scored) -> str
             f"| {r.variant} | {r.against} | {r.n_races} | {_num(r.gain)} | {_num(r.gain_lo)} "
             f"| {_num(r.gain_hi)} |"
         )
+    lines += _stability(scored)
     lines += [
         "",
         "## Alternatives rejected and why",
