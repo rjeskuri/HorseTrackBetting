@@ -17,6 +17,7 @@ Rules (docs/specs/board-feed.md, "Plans"):
   chances from `plans.model_chances` on p with `models.ordering`, the crowd's from
   `plans.crowd_chances`, the board's Win runners the starters, the card's brackets.
 - The cost is the plan's tickets x betting.yaml's `flat_stake_yen`, read at every call.
+- A jump race has no plan, whatever the rows say: "flat only (owner 2026-12-01)" (#1051).
 - No plan: a reason instead (no eligible row, no ensemble in the pointer, no member inputs,
   `MissingInput`'s own text, or no candidate buying on the board).
 
@@ -51,6 +52,8 @@ from horsetrack.countries.japan.research import predicted_final as pf
 
 FAMILY_PREFIX = "japan-plans-"
 RULE_KIND = "rule"
+JUMP = "jump"  # `jra.official_card._surface`'s value for a jump race
+FLAT_ONLY = "flat only (owner 2026-12-01)"
 _VARIANT = re.compile(
     r"(?P<pool>[A-Z_]+)\|cover(?P<cover>-|[1-9]\d*)\|k(?P<k>-|\d+(?:\.\d+)?)@T-(?P<cp>\d+)"
 )
@@ -164,6 +167,8 @@ def race_plan(
 ) -> dict[str, Any]:
     """{"plan": {...}, "reason": None} or {"plan": None, "reason": <text>} for the race on its
     projected `board` (module docstring)."""
+    if race.surface == JUMP:
+        return _none(FLAT_ONLY)
     if board.post_utc is None:
         return _none("no post time")
     minutes = (board.post_utc - now) / timedelta(minutes=1)

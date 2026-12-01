@@ -680,3 +680,56 @@ def test_a_scratched_runner_has_no_key():
     race = races[race_id(*key)]
     assert str(out) not in (race["p_ensemble"] or {}), race["p_ensemble"]
     check_figure(race, key, fit)
+
+
+# --------------------------------------------------------------------------- flat only (#1051)
+
+FLAT_ONLY = "ensemble: flat only"
+
+
+def rewrite_cards(surfaces: dict[tuple[str, int], str]) -> None:
+    """TOK's card log again, every card capture of a race naming that race's surface on its
+    `races` row (the card log is where the feed reads a race's surface)."""
+    cards = log_path("TOK").with_name("TOK.cards.jsonl.gz")
+    cards.unlink()
+    ids = {key: {h: f"{key[0]}{key[1]}-H{h}" for h in range(1, FIELD[key] + 1)} for key in surfaces}
+    for version in (1, 2, 3):
+        rows = []
+        for key, surface in surfaces.items():
+            for row in card_rows(key, ids[key], CARD_AT[version], version):
+                rows.append({**row, "surface": surface} if row["table"] == "races" else row)
+        odds_log.append_capture(cards, rows)
+
+
+def test_jump_races_get_no_p_ensemble():
+    """Owner 2026-12-01, "get jumps out of the ensemble": a race whose card surface is a jump has
+    no p_ensemble on the feed and the status "ensemble: flat only", though its inputs and the live
+    fit would give it a figure; the fit's head (fit id, provisional, members) is still there. A
+    race on turf or dirt in the same build is exactly as without the rule, whichever race number
+    the jump is, and a race with no card log keeps its own status (the rule is the surface's)."""
+    setup_day()
+    fit = elf.live_fit(11)
+    tok1, tok2, kyo = (("TOK", 1), ("TOK", 2), ("KYO", 1))
+    base = feed(fit, ensemble_inputs=provider())
+    check_figure(base[race_id(*tok1)], tok1, fit)  # premises: with no jump both have figures
+    check_figure(base[race_id(*tok2)], tok2, fit)
+    assert base[race_id(*tok1)]["p_ensemble"] != base[race_id(*tok2)]["p_ensemble"]
+
+    for surfaces, jump, flat in (
+        ({tok1: "dirt", tok2: "jump"}, tok2, tok1),
+        ({tok1: "jump", tok2: "turf"}, tok1, tok2),
+    ):
+        rewrite_cards(surfaces)
+        races = feed(fit, ensemble_inputs=provider())
+        where = (surfaces, jump)
+        gone = races[race_id(*jump)]
+        assert "p_ensemble" in gone and gone["p_ensemble"] is None, (where, gone.get("p_ensemble"))
+        assert gone["ensemble"]["status"] == FLAT_ONLY, (where, gone["ensemble"])
+        check_head(gone["ensemble"], fit, where)
+        kept = races[race_id(*flat)]
+        check_figure(kept, flat, fit)
+        assert kept["p_ensemble"] == base[race_id(*flat)]["p_ensemble"], where
+        assert kept["ensemble"] == base[race_id(*flat)]["ensemble"], where
+        # KYO has no card log: its status is the no-inputs one, not flat-only
+        assert races[race_id(*kyo)]["ensemble"] == base[race_id(*kyo)]["ensemble"], where
+        assert races[race_id(*kyo)]["ensemble"]["status"] != FLAT_ONLY, where

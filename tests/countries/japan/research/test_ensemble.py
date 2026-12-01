@@ -791,3 +791,172 @@ def test_the_pointer_move_keeps_a_rollback_entry(tmp_path, world_board, before):
     assert {k: v for k, v in names.items() if k != "ensemble"} == {
         k: v for k, v in before.items() if k != "ensemble"
     }
+
+
+# =========================================================================== #1051: flat only
+#
+# Contract pinned below (ticket #1051; owner 2026-12-01, "get jumps out of the ensemble"), in
+# ``horsetrack.countries.japan.research.ensemble``:
+#
+# - ``stack(..., flat_only=False)`` and ``fit_live(..., flat_only=False)``: a keyword. False (the
+#   default) is v1's and v2's behaviour and their frozen spec bodies, byte for byte: the body has
+#   no ``flat_only`` key. True freezes the same body plus ``"flat_only": True`` and drops every
+#   race whose frame ``surface`` is "jump" (the jravan races.surface code) from the fit, the
+#   stack's rows, its exports and its records, as if the frame and the member files had never held
+#   it. True with a frame that has no ``surface`` column is a ValueError before any record.
+#
+# The golden hashes below are sha256 of the sorted, compact JSON of ``spec_body`` on main before
+# #1051 (the registry's own spec hash), so a change to a frozen body shows here.
+
+GOLDEN_BODY_HASH = {
+    "v1 default": "1f327e1cd3ca8c23ec938663b7e8e90d0237162260e0685663ff907b7c356f04",
+    "v1, one grid point": "eb33dba43d9ea543f1886965a4ba816337d19449d21f526876ccbf95ca633263",
+    "v2 default": "630130a24d87344446efe68e0b8be30c930893efdaf61b03a6fa632a7ec43a0d",
+}
+
+
+def body_hash(body: dict) -> str:
+    import hashlib
+
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def surface_of(race_id: str) -> str:
+    """Two races of each meeting's six are jumps; the rest alternate turf and dirt."""
+    number = int(race_id.rsplit("-R", 1)[1])
+    return "jump" if number in (1, 4) else ("turf" if number % 2 == 0 else "dirt")
+
+
+def with_surface(world: S.World) -> pd.DataFrame:
+    return world.frame.assign(surface=world.frame["race_id"].map(surface_of).astype(object))
+
+
+def flat_world(world: S.World) -> S.World:
+    """The same world without its jump races: frame and member rows."""
+    flat = {r for r in world.frame["race_id"].unique() if surface_of(r) != "jump"}
+    return S.World(
+        frame=world.frame.loc[world.frame["race_id"].isin(flat)].reset_index(drop=True),
+        members=world.members.loc[world.members["race_id"].isin(flat)].reset_index(drop=True),
+    )
+
+
+def run_with_frame(root: Path, world: S.World, frame: pd.DataFrame, **options) -> Run:
+    data_dir = root / "data"
+    files = S.write_members(world.members, root / "inputs")
+    registry = new_registry(root)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        result = ensemble().stack(
+            files, frame=frame, spec=spec(), registry=registry, out_dir=data_dir / "reports",
+            **options,
+        )  # fmt: skip
+    return Run(world, data_dir, registry, result, spec())
+
+
+def row_figures(registry: Registry) -> dict:
+    return {
+        (int(r.params["checkpoint"]), float(r.params["k"])): (
+            metric(r, "n_bets"),
+            metric(r, "return_per_100"),
+            metric(r, "log_loss_gain"),
+        )
+        for r in row_records(registry)
+    }
+
+
+def test_flat_only_drops_jump_races_and_enters_the_spec_only_when_true(
+    tmp_path, world_board, run_board
+):
+    module = ensemble()
+
+    # v1's and v2's frozen bodies are what they were
+    assert body_hash(module.spec_body(module.ensemble_spec())) == GOLDEN_BODY_HASH["v1 default"]
+    assert body_hash(module.spec_body(spec())) == GOLDEN_BODY_HASH["v1, one grid point"]
+    assert (
+        body_hash(module.spec_body(module.ensemble_spec(**module.V2)))
+        == (GOLDEN_BODY_HASH["v2 default"])
+    )
+    default_body = run_board.registry.frozen_spec(S.FAMILY)
+    assert default_body is not None and "flat_only" not in default_body
+    assert body_hash(default_body) == GOLDEN_BODY_HASH["v1, one grid point"]
+
+    full = with_surface(world_board)
+    jumps = {r for r in full["race_id"].unique() if surface_of(r) == "jump"}
+    flats = {r for r in full["race_id"].unique() if surface_of(r) != "jump"}
+    assert jumps and len(flats) > len(jumps), "premise: both kinds of race, mostly flat"
+    assert set(full["surface"]) == {"turf", "dirt", "jump"}
+
+    # flat_only left False, spelled out, on a frame that carries surface: jumps stay, body as before
+    kept = run_with_frame(tmp_path / "kept", world_board, full, flat_only=False)
+    assert kept.registry.frozen_spec(S.FAMILY) == default_body
+    kept_ids = set(exported(kept, 11)["race_id"])
+    assert jumps & kept_ids, "premise: without flat_only the stack scores the jump races"
+    assert kept_ids == set(exported(run_board, 11)["race_id"])
+
+    # flat_only=True: the body gains the flag and nothing else; no jump race anywhere
+    flat = run_with_frame(tmp_path / "flat", world_board, full, flat_only=True)
+    frozen = flat.registry.frozen_spec(S.FAMILY)
+    assert frozen is not None and frozen.get("flat_only") is True
+    assert {k: v for k, v in frozen.items() if k != "flat_only"} == default_body
+    assert body_hash(frozen) != GOLDEN_BODY_HASH["v1, one grid point"]
+
+    # the same stack as one that never saw a jump race: the filter changes nothing else
+    only = flat_world(world_board)
+    ref = run_with_frame(tmp_path / "ref", only, only.frame)
+    for cp in S.CHECKPOINTS:
+        got, want = exported(flat, cp), exported(ref, cp)
+        # the export holds the out-of-fold test rows only: the flat ones of the all-races export
+        assert set(got["race_id"]) == flats & set(exported(run_board, cp)["race_id"]), cp
+        assert set(got["race_id"]) == set(want["race_id"]), cp
+        assert not (set(got["race_id"]) & jumps), cp
+        both = got.merge(
+            want, on=["race_id", "horse_id"], suffixes=("_got", "_want"), validate="1:1"
+        )
+        assert len(both) == len(got) == len(want), cp
+        np.testing.assert_allclose(
+            both["p_got"].to_numpy(float), both["p_want"].to_numpy(float), rtol=1e-6, atol=1e-9
+        )
+    got_rows, want_rows = row_figures(flat.registry), row_figures(ref.registry)
+    assert got_rows.keys() == want_rows.keys() and got_rows
+    for key, figures in got_rows.items():
+        assert figures[0] == want_rows[key][0], key
+        for a, b in zip(figures[1:], want_rows[key][1:], strict=True):
+            assert (a is None and b is None) or a == pytest.approx(b, rel=1e-6, abs=1e-9), key
+    # and it is not the all-races stack: the jump races move the scores
+    assert got_rows != row_figures(run_board.registry)
+
+    # flat_only on a frame with no surface: refused before any record
+    bare = tmp_path / "bare"
+    with pytest.raises(ValueError, match="surface"):
+        run_with_frame(bare, world_board, world_board.frame, flat_only=True)
+    assert (
+        Registry(bare / "registry" / "japan.jsonl", holdout_log=bare / "holdout.jsonl").records()
+        == []
+    )
+
+    # the live fit drops them too, and says so in what it freezes
+    def live_fit(root: Path, the_world: S.World, frame: pd.DataFrame, **options) -> dict:
+        files = S.write_members(the_world.members, root / "inputs")
+        registry = new_registry(root)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv(paths.DATA_DIR_VAR, str(root / "data"))
+            _forbid_holdout(mp)
+            module.fit_live(files, frame=frame, spec=spec(), registry=registry, **options)
+        pointer = root / "data" / "models" / "japan" / "v0" / "current.json"
+        entry = json.loads(pointer.read_text(encoding="utf-8"))["ensemble"]
+        fit_file = pointer.parent / Path(entry["fit"]).name
+        return {"fit": json.loads(fit_file.read_text(encoding="utf-8")), "registry": registry}
+
+    live_flat = live_fit(tmp_path / "live-flat", world_board, full, flat_only=True)
+    live_ref = live_fit(tmp_path / "live-ref", only, only.frame)
+    live_all = live_fit(tmp_path / "live-all", world_board, full)
+    assert live_flat["registry"].frozen_spec(S.FAMILY).get("flat_only") is True
+    assert "flat_only" not in live_all["registry"].frozen_spec(S.FAMILY)
+    for cp in map(str, S.CHECKPOINTS):
+        got, want = live_flat["fit"]["checkpoints"][cp], live_ref["fit"]["checkpoints"][cp]
+        assert got["n_races"] == want["n_races"] < live_all["fit"]["checkpoints"][cp]["n_races"]
+        assert set(got["coef"]) == set(want["coef"])
+        for name, value in want["coef"].items():
+            assert got["coef"][name] == pytest.approx(value, rel=1e-6, abs=1e-9), (cp, name)
