@@ -52,6 +52,11 @@ surface "jump" are dropped before the members are joined, and the frozen body ca
 "flat_only": True; left False (the default) the body has no such key and is byte-for-byte what v1
 and v2 froze. The command does not pass it yet: the cached mining frame has no surface.
 
+#1026's `EnsembleSpec.absent` ("drop", the default, or "zero"), `stacking.join_members`' mode in
+`stack` and `fit_live`: under "zero" a race a member does not cover is kept with that member's
+logp 0.0. The frozen body and the live fit's JSON carry "absent" only when it is not "drop", so
+v1's and v2's bodies and every earlier fit file are unchanged; `board.ensemble_live` reads it.
+
 `horsetrack japan ensemble stack|fit-live [--v2]` runs both on the real frame (#811's cached mining
 frame) and the member files under the data directory. Nothing here places or sizes a bet.
 """
@@ -153,8 +158,11 @@ class EnsembleSpec:
     quadratic: tuple[bool, ...] = (False, True)
     seed: int = TICKET
     n_boot: int = 1000
+    absent: str = "drop"  # #1026: stacking.join_members' mode for a member not covering a race
 
     def __post_init__(self) -> None:
+        if not isinstance(self.absent, str) or self.absent not in stacking.ABSENT_MODES:
+            raise ValueError(f"absent must be one of {stacking.ABSENT_MODES}, got {self.absent!r}")
         if not self.members or len(set(self.members)) != len(self.members):
             raise ValueError(f"members must be distinct and at least one, got {self.members}")
         groups = dict(self.groups)
@@ -199,7 +207,8 @@ def ensemble_spec(**overrides) -> EnsembleSpec:
 
 def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
     """The spec as frozen on `spec.family_id` (plain JSON). `flat_only` (#1051) adds the key
-    "flat_only": True; left False the body has no such key, as v1 and v2 froze it."""
+    "flat_only": True and `spec.absent` other than "drop" (#1026) the key "absent"; left at their
+    defaults the body has neither key, as v1 and v2 froze it."""
     groups = dict(spec.groups)
     body = {
         "ticket": spec.ticket,
@@ -236,6 +245,8 @@ def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
     }
     if flat_only:
         body["flat_only"] = True
+    if spec.absent != "drop":
+        body["absent"] = spec.absent
     return body
 
 
@@ -359,7 +370,7 @@ def _levels(member_files, frame: pd.DataFrame, spec: EnsembleSpec) -> list[_Leve
         level1 = _level1(frame, cp)
         folds = walk_forward(level1["race_date"], scheme=scheme) if len(level1) else []
         level2 = stacking.join_members(
-            level1, folds, preds, members=[f"{m}-t{cp}" for m in spec.members]
+            level1, folds, preds, members=[f"{m}-t{cp}" for m in spec.members], absent=spec.absent
         )
         stacking.check_level2(level2, min_seasons=0.0)  # provenance, on every fold
         windows = stacking.fold_windows(level2)
@@ -791,7 +802,7 @@ def fit_live(
         preds = read_members(member_files, [f"{m}-t{cp}" for m in spec.members])
         level1 = _level1(frame, cp)
         level2 = stacking.join_members(
-            level1, [], preds, members=[f"{m}-t{cp}" for m in spec.members]
+            level1, [], preds, members=[f"{m}-t{cp}" for m in spec.members], absent=spec.absent
         )
         level2 = _all_rows_fold(level2)
         joined.append((cp, level2, stacking.check_level2(level2)[0]))
@@ -823,6 +834,8 @@ def fit_live(
         "member_fits": dict.fromkeys(spec.members),  # no member supplies a live fit yet
         "previous_ensemble": current.get("ensemble"),  # the rollback entry
     }
+    if spec.absent != "drop":  # read by board.ensemble_live.ensemble_p; absent for a drop fit
+        body["absent"] = spec.absent
     text = json.dumps(body, indent=2, sort_keys=True) + "\n"
     fit_id = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     body["fit_id"] = fit_id
@@ -929,6 +942,20 @@ def stack_command(
     for stem, reason in result.missing.items():
         typer.echo(f"missing {stem}: {reason}")
     typer.echo(f"{len(result.table)} rows; {len(result.loo)} leave-one-out; report {result.report}")
+
+
+@ensemble_app.command("export-level1")
+def export_level1_command() -> None:
+    """#1024: the meld's level-1 members as stack members `<stem>-t11` and `<stem>-t6`, and
+    their manifest, under features/japan/members."""
+    from horsetrack.countries.japan.research import member_exports
+
+    manifest = member_exports.export_level1()
+    for stem, entry in manifest["members"].items():
+        if entry["status"] == "written":
+            typer.echo(f"member {stem}: {entry['rows_written']} rows from {entry['file']}")
+        else:
+            typer.echo(f"missing {stem}: {entry['reason']}")
 
 
 @ensemble_app.command("fit-live")
