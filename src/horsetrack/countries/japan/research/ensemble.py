@@ -63,7 +63,10 @@ frame with each race's `surface` from the store's jravan `races` table, #1065) a
 under the data directory. They are flat only by default (#1065, `--flat-only/--no-flat-only`):
 the family `<family_id>-flat` (`flat_family`), frozen with the base family's body plus
 "flat_only": True, its export under the base family's member name (`stack_c4_v1`, `stack_c4_v2`,
-the stack plans-run reads); `--no-flat-only` runs the base family as frozen. Nothing here places
+the stack plans-run reads); `--no-flat-only` runs the base family as frozen. Each export carries
+who wrote it in its parquet schema metadata (`EXPORT_KEY`: the family and "flat_only";
+`write_export`, `export_provenance`), so a reader refuses the other run's export (plans-run's
+`load_stack`); an export without it predates #1065 and is never flat only. Nothing here places
 or sizes a bet.
 """
 
@@ -80,6 +83,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import typer
 
@@ -104,6 +108,7 @@ JUMP = "jump"  # the surface of a jump race (`jra.official_card._surface`, jrava
 FLAT = "-flat"  # #1065: the suffix of a flat-only family's id
 JUMP_NOTE = "jump_races_excluded"  # #1065: the notes key of the jump races a flat run left out
 CARD_SOURCE = "jravan"  # the store copy whose `races` table gives each race's surface (#811's)
+EXPORT_KEY = b"horsetrack.export"  # #1065: the export's schema metadata key naming who wrote it
 REQUIRED = mining.CONFIRM_REQUIRED
 EXPORT = mining.EXPORT
 FOLD = mining.WALK_FORWARD
@@ -516,6 +521,28 @@ def _export(rows: pd.DataFrame, p: np.ndarray, level: _Level, stack_name: str) -
     )
 
 
+def write_export(export: pd.DataFrame, path: Path, *, family_id: str, flat_only: bool) -> Path:
+    """`mining._write_member`'s atomic write of a member export, with who wrote it in the parquet
+    schema metadata (#1065, `EXPORT_KEY`): {"family_id": family_id, "flat_only": flat_only}."""
+    table = pa.Table.from_pandas(export, preserve_index=False)
+    mark = json.dumps({"family_id": family_id, "flat_only": bool(flat_only)}, sort_keys=True)
+    table = table.replace_schema_metadata(
+        {**(table.schema.metadata or {}), EXPORT_KEY: mark.encode("utf-8")}
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    pq.write_table(table, tmp)
+    tmp.replace(path)
+    return path
+
+
+def export_provenance(path: Path | str) -> dict | None:
+    """#1065: who wrote the export at `path`, {"family_id", "flat_only"} (`write_export`); None
+    for an export without the mark, written before #1065 and so never flat only."""
+    raw = (pq.read_schema(path).metadata or {}).get(EXPORT_KEY)
+    return None if raw is None else json.loads(raw)
+
+
 def _row(base: dict, rows: pd.DataFrame, k: float, spec: EnsembleSpec, gain: float) -> dict:
     out = base | {"k": float(k), "log_loss_gain": gain}
     try:
@@ -725,8 +752,11 @@ def stack(
             if i == 0:
                 full_gain = gain
                 name = f"{spec.stack}-t{cp}"
-                written[name] = mining._write_member(
-                    _export(data, p, level, spec.stack), _members_dir() / f"{name}.parquet"
+                written[name] = write_export(
+                    _export(data, p, level, spec.stack),
+                    _members_dir() / f"{name}.parquet",
+                    family_id=declared.family_id,
+                    flat_only=flat_only,
                 )
             base = {
                 "ridge": ridge,

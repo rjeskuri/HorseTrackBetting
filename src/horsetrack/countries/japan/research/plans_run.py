@@ -39,7 +39,11 @@ scores no race whose `RaceInput.surface` is "jump" (counted, and on every record
 `ensemble.JUMP_NOTE`) and its frozen spec carries "flat_only": true; left False, v1's and v2's
 specs are byte for byte as frozen. `freeze|run|ledger` are flat only by default, the families
 `<family_id>-flat` on the same stack member (`stack_c4_v1`, `stack_c4_v2`: `ensemble stack`'s
-flat-only export); `--no-flat-only` runs the base family.
+flat-only export); `--no-flat-only` runs the base family. Both stack runs write that one member,
+so `load_stack(flat_only=...)` reads the export's writer (`ensemble.export_provenance`) and
+refuses one that was not flat only as the family is (`StackExportMismatch`, a failed record
+after the freeze): a flat family never scores on a stack fitted on jump races, nor a historical
+family (or #1028's co-placer refinement, `load_stack`'s default) on a flat-only one.
 
 #1023's ledger: `run_study(ledger=...)` hands each scored race's settled tickets, one row per
 ticket in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
@@ -90,7 +94,13 @@ from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingF
 from horsetrack.countries.japan.research import bet_ledger, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
 from horsetrack.countries.japan.research import predicted_final_inputs as pfi
-from horsetrack.countries.japan.research.ensemble import FLAT, JUMP, JUMP_NOTE, read_members
+from horsetrack.countries.japan.research.ensemble import (
+    FLAT,
+    JUMP,
+    JUMP_NOTE,
+    export_provenance,
+    read_members,
+)
 from horsetrack.countries.japan.research.member_filter import paired_gain
 
 COUNTRY, TICKET, HYPOTHESIS_ID, STUDY = "japan", 816, "P816", "plans-run"
@@ -760,19 +770,36 @@ def _runners(race_ids: Iterable[str]) -> pd.DataFrame:
     )
 
 
-def load_stack(stack: str = STACK) -> tuple[pd.DataFrame, int]:
+class StackExportMismatch(ValueError):
+    """#1065: the stack's export on disk was written by a flat-only run and the family is not flat
+    only, or the other way round: nothing was scored."""
+
+
+def load_stack(stack: str = STACK, *, flat_only: bool = False) -> tuple[pd.DataFrame, int]:
     """The stack's out-of-fold rows at T-11 and T-6 (`features/japan/members/<stack>-t<k>
     .parquet`, `ensemble.stack`'s export: horse_id, no horse_no; `stack_c4_v1` by default), each
     given the horse_no of the store runner of the same race and horse_id (a horse_id recurs across
     races under other numbers); and how many rows had no such runner (left out).
-    FileNotFoundError without a checkpoint's file."""
+    FileNotFoundError without a checkpoint's file; `StackExportMismatch` (#1065) when a file's
+    writer (`ensemble.export_provenance`, unmarked: before #1065, never flat only) was not
+    `flat_only` as asked, so a flat family never reads a stack fitted on jump races nor the
+    historical families a flat-only stack."""
     folder = paths.data_dir() / "features" / COUNTRY / "members"
     members = PlanFamily(stack=stack).members
     files = [folder / f"{name}.parquet" for name in members]
+    command = "horsetrack japan ensemble stack" + (" --v2" if stack == V2["stack"] else "")
+    command += "" if flat_only else " --no-flat-only"
     for path in files:
         if not path.is_file():
-            raise FileNotFoundError(
-                f"no {path.name} under {folder}: run `horsetrack japan ensemble stack` first"
+            raise FileNotFoundError(f"no {path.name} under {folder}: run `{command}` first")
+        mark = export_provenance(path)
+        if bool(mark and mark.get("flat_only")) != flat_only:
+            writer = mark["family_id"] if mark else "a stack run before #1065"
+            raise StackExportMismatch(
+                f"{path.name} was written by {writer}, "
+                f"{'not ' if flat_only else ''}flat only; this family needs "
+                f"{'a' if flat_only else 'no'} flat-only stack: run `{command}` first; "
+                "nothing was scored"
             )
     rows = read_members(files, list(members))
     runners = _runners(rows["race_id"])
@@ -842,7 +869,7 @@ def _history_inputs(fam: PlanFamily) -> tuple[dict[str, Any], dict[str, Any]]:
     lag = load_board_lag()
     nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
     orderings, manifest_id = load_ordering_folds()
-    oof_p, unnumbered = load_stack(fam.stack)
+    oof_p, unnumbered = load_stack(fam.stack, flat_only=fam.flat_only)
     files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
     inputs = {
         "races": (race for path in files for race in race_inputs(path, lag=lag)),

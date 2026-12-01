@@ -48,9 +48,11 @@ bet.
 #1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `WatchConfirmSpec.flat_only`
 drops every jump race (frame `surface` "jump") after the holdout days and before the stack is
 joined, puts "flat_only": true on the frozen spec (the stack's hash then the flat body's) and the
-jump races left out on every record's notes (`ensemble.JUMP_NOTE`). Left False, the spec is
-#1045's byte for byte. The commands are flat only by default (`flat_watch_spec`,
-`japan-watch-confirm-v1-flat` on `japan-ensemble-c4-v2-flat`); `--no-flat-only` is #1045's family.
+jump races left out on every record's notes (`ensemble.JUMP_NOTE`), and writes its grid members
+under their own stems (`<stack>_flat_r<ridge>q<0|1>-t<k>`, `FLAT_STEM`), never over #1045's.
+Left False, the spec is #1045's byte for byte. The commands are flat only by default
+(`flat_watch_spec`, `japan-watch-confirm-v1-flat` on `japan-ensemble-c4-v2-flat`);
+`--no-flat-only` is #1045's family.
 """
 
 from __future__ import annotations
@@ -80,6 +82,7 @@ COUNTRY = "japan"
 TICKET = 1045
 FAMILY = "japan-watch-confirm-v1"
 FLAT_FAMILY = f"{FAMILY}{ensemble.FLAT}"  # #1065
+FLAT_STEM = "_flat"  # #1065: a flat-only run's grid members, `<stack>_flat_r<ridge>q<0|1>-t<k>`
 N_MIN = 150
 WATCH, CONFIRM = 11, 6
 CHECKPOINTS = (WATCH, CONFIRM)
@@ -256,6 +259,7 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
     stack = spec.stack
     level = mining._ci_level()
     run = rule_variants(spec)
+    grid_flat = FLAT_STEM if spec.flat_only else ""  # #1065: "" keeps #1045's text
     body = {
         "family_id": spec.family_id,
         "ticket": spec.ticket,
@@ -271,7 +275,8 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
             "folds": ensemble.FOLD_POLICY,
         },
         "points": [{"ridge": r, "quadratic": q} for r, q in spec.points],
-        "grid_members": f"features/japan/members/{stack.stack}_r<ridge>q<0|1>-t<k>.parquet, "
+        "grid_members": f"features/japan/members/{stack.stack}{grid_flat}_r<ridge>q<0|1>-t<k>"
+        ".parquet, "
         "the member format, member_fold and member_train_end the stack fold's; the stack's own "
         "member is untouched",
         "checkpoints": {"watch": WATCH, "confirm": CONFIRM},
@@ -587,8 +592,9 @@ def _development(frame: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return frame.loc[~frame["race_date"].isin(held).to_numpy()], len(held)
 
 
-def _stem(stack: str, ridge: float, quadratic: bool) -> str:
-    return f"{stack}_{_label(ridge, quadratic)}"
+def _stem(stack: str, ridge: float, quadratic: bool, flat: bool = False) -> str:
+    """The grid point's member stem; a flat-only run's (#1065) its own, `<stack>_flat_r..q..`."""
+    return f"{stack}{FLAT_STEM if flat else ''}_{_label(ridge, quadratic)}"
 
 
 def _label(ridge: float, quadratic: bool) -> str:
@@ -630,9 +636,12 @@ def _prepare(member_files, frame: pd.DataFrame, spec: ensemble.EnsembleSpec):
     return present, missing, ensemble._levels(member_files, frame, present)
 
 
-def _points(levels, spec: ensemble.EnsembleSpec, ridge: float, quadratic: bool):
-    """The point's out-of-fold p at each checkpoint, each written as its own member."""
-    stem = _stem(spec.stack, ridge, quadratic)
+def _points(
+    levels, spec: ensemble.EnsembleSpec, ridge: float, quadratic: bool, *, flat: bool = False
+):
+    """The point's out-of-fold p at each checkpoint, each written as its own member (`flat`: under
+    the flat-only stem, never over #1045's)."""
+    stem = _stem(spec.stack, ridge, quadratic, flat)
     for level in levels:
         cp = level.checkpoint
         data = ensemble._stems(level.level2, spec, cp)
@@ -1168,7 +1177,7 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
     diagnostics, why, crowd = [], [], None
     for ridge, quadratic in spec.points:
         by_cp = {}
-        for point in _points(levels, present, ridge, quadratic):
+        for point in _points(levels, present, ridge, quadratic, flat=spec.flat_only):
             by_cp[point.checkpoint] = point
             members[point.member] = point.path
             diagnostics.append(
