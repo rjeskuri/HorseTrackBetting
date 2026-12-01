@@ -103,13 +103,16 @@ cited by registry family and private report only (D21). Nothing is adopted or re
 
 `japan-plans-seg-debut-maiden-v1/<variant>` for every plan variant x checkpoint and its `placebo:` twin, and
 `<variant>/vs-upside-only` for each cover + upside pairing, read by `leaderboard_backfill` like every
-`japan-plans-*` family; withheld (D21), unranked here. The stack's rows stay in the registry, as v1's and v2's do.
+`japan-plans-*` family, each with segment `debut_maiden:yes` (the records' params['segment']) where v1's and
+v2's say `all`; withheld (D21), unranked here. /best (`board/plans_live.py`) offers such a row only for a debut
+or maiden race, built on the segment entry's fit, and only while current.json has that entry. The stack's rows
+stay in the registry, as v1's and v2's do.
 
 ## Follow-ups filed
 
-None filed by this pull request. Left open: the run of record (above), and the shadow feed and `/best` calling
-`entry_for` in place of the all-race entry, which needs each race's card labels there and the segment members'
-live inputs (`member_inputs_live` gives the board and form members' only).
+None filed by this pull request. Left open: the run of record (above), and the shadow feed and `/best`'s
+best bets calling `entry_for` in place of the all-race entry (#1074), which needs each race's card labels there
+and the segment members' live inputs (`member_inputs_live` gives the board and form members' only).
 
 ## Run
 

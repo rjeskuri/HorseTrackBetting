@@ -21,8 +21,12 @@ In ``horsetrack.countries.japan.research.ensemble``:
   T-k are kept only when their race's labels at k match every pair (a race without a labels row
   at k is out) before the members are joined, so the fit, the exported rows, the table, the
   records and the leave-one-out diagnostic hold only those races; a labels table without a
-  segment column is a ValueError before any record. (Without ``labels`` the run reads
-  ``history_labels`` itself; that path reads the master frame and is not exercised here.)
+  segment column is a ValueError before any record. Without ``labels`` the run reads
+  ``race_types.history_labels`` itself, looked up on the module when it runs. It asks only for the
+  years the master frame has, from ``frame.spec.FRAME_START``'s year on. The cached mining frame
+  starts in 1987, and the real ``history_labels`` raises FileNotFoundError for a year before the
+  master frame. A race with no labels row, such as any race before the master frame starts, is out
+  of the segment (review round 1). The tests stand in for ``history_labels`` with a fake.
 - ``fit_live(..., member_fits=None)``: ``member_fits`` maps a member stem to its live fit per
   checkpoint, {"11": {...}, "6": {...}} in the shape ``board.ensemble_live`` reads; the fit file's
   "member_fits" carries them. fit_live returns the fit file's path. For a segment spec it never
@@ -62,6 +66,7 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +79,7 @@ from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.registry import Registry, RunRecord, _spec_hash, is_licensed_record
 from horsetrack.countries.japan.betting.plans import PLAN_GRID
+from horsetrack.countries.japan.frame.spec import FRAME_START
 from horsetrack.countries.japan.research import race_types
 
 NAME = "debut_maiden"
@@ -469,6 +475,113 @@ def test_the_segment_stack_fits_and_scores_only_debut_and_maiden_races(tmp_path,
         run_stack(bare, frame, spec, files, labels=sw.labels.drop(columns=["debut_maiden"]))
     assert new_registry(bare).records() == []
     assert not list((bare / "data").rglob(f"{SEG_STACK}*"))
+
+
+# =========================================================================== labels not given
+#
+# Without `labels`, stack and fit_live read race_types.history_labels for the frame's years. The
+# master frame starts on frame.spec.FRAME_START (2003-10-04): it has no year file before that year,
+# and the real history_labels raises FileNotFoundError ("<frame dir>/runners/spine/1987.parquet is
+# missing") for such a year. The command's frame is #811's cached mining frame, from 1987. So the
+# frame here is the world's frame with one meeting copied onto days before the master frame
+# starts (and onto 2003-06-01, a year the master frame has but a day before its first). `Master`
+# stands in for history_labels: it gives the world's labels for the years asked, and raises as the
+# real one does for a year before FRAME_START's.
+
+EARLY_DAYS = (date(1987, 1, 4), date(1995, 6, 4), date(2002, 12, 1), date(2003, 6, 1))
+
+
+class Master:
+    """race_types.history_labels over a master frame holding `labels`' races, its first year
+    FRAME_START's; `asked` the years asked for, in order."""
+
+    def __init__(self, labels: pd.DataFrame) -> None:
+        self.labels = labels
+        self.asked: list[int] = []
+
+    def __call__(self, years, *, checkpoints=(11, 6)) -> pd.DataFrame:
+        wanted = sorted({int(y) for y in years})
+        self.asked += wanted
+        before = [y for y in wanted if y < FRAME_START.year]
+        if before:
+            raise FileNotFoundError(
+                f"<frame dir>/runners/spine/{before[0]}.parquet is missing (master frame from "
+                f"{FRAME_START.isoformat()})"
+            )
+        year = pd.to_datetime(self.labels["race_date"]).dt.year
+        cps = {int(k) for k in checkpoints}
+        keep = year.isin(wanted) & self.labels["checkpoint"].isin(sorted(cps))
+        return self.labels.loc[keep.to_numpy()].reset_index(drop=True)
+
+
+def early_frame(sw: SegWorld) -> pd.DataFrame:
+    """The world's frame after copies of its first meeting's races on each of EARLY_DAYS (new
+    meeting, race and horse ids, pre-reform era). No member and no labels row covers them."""
+    frame = sw.world.frame
+    meeting = str(frame["meeting_id"].iloc[0])
+    first = frame.loc[frame["meeting_id"].astype(str) == meeting]
+    copies = []
+    for i, day in enumerate(EARLY_DAYS):
+        name = f"E{i:02d}-{day.isoformat()}"
+        copies.append(
+            first.assign(
+                race_id=first["race_id"].astype(str).str.replace(meeting, name, regex=False),
+                horse_id=first["horse_id"].astype(str).str.replace(meeting, name, regex=False),
+                meeting_id=name,
+                race_date=[day] * len(first),
+                era_pre_reform=np.ones(len(first), dtype=bool),
+            )
+        )
+    return pd.concat([*copies, frame], ignore_index=True)
+
+
+def test_without_labels_the_run_labels_only_the_years_the_master_frame_has(tmp_path, sw):
+    """With labels None, stack and fit_live read history_labels only for years from
+    FRAME_START's on. They never ask for a year the master frame lacks, which raises
+    FileNotFoundError in the real reader. The races before the master frame starts have no labels
+    row, so they are out of the segment, though R00 to R02 of their meeting would be labelled
+    "yes". The export, the rows and the live fit are those of the same run given the world's
+    labels on the world's frame."""
+    frame = early_frame(sw)
+    early = set(frame["race_id"].astype(str)) - set(sw.world.frame["race_id"].astype(str))
+    assert len(early) == len(EARLY_DAYS) * S.RACES_PER_MEETING, "premise: the copied races"
+    assert any(label_of(r, 11) == "yes" for r in early), "premise: labelled, they would be in"
+    assert min(EARLY_DAYS) < FRAME_START, "premise: races before the master frame"
+    spec = seg_spec()
+    files = write_files(sw.members, tmp_path / "inputs")
+
+    master = Master(sw.labels)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(race_types, "history_labels", master)
+        seg = run_stack(tmp_path / "seg", frame, spec, files)
+        seg_fit = live_fit(tmp_path / "live-seg", frame, spec, files)
+    assert master.asked, "the run never read the labels"
+    lacking = sorted({y for y in master.asked if y < FRAME_START.year})
+    assert not lacking, f"asked for {lacking}, years before the master frame"
+
+    ref = run_stack(tmp_path / "ref", sw.world.frame, spec, files, labels=sw.labels)
+    ref_fit = live_fit(tmp_path / "live-ref", sw.world.frame, spec, files, labels=sw.labels)
+    for cp in S.CHECKPOINTS:
+        got = export(seg, cp)
+        assert not set(got["race_id"]) & early, f"T-{cp}: a race before the master frame"
+        assert set(got["race_id"]) == segment_races(sw, cp, scored=True), f"T-{cp}"
+        both = got.merge(
+            export(ref, cp), on=["race_id", "horse_id"], suffixes=("_seg", "_ref"), validate="1:1"
+        )
+        assert len(both) == len(got), f"T-{cp}"
+        np.testing.assert_allclose(
+            both["p_seg"].to_numpy(float), both["p_ref"].to_numpy(float), rtol=1e-6, atol=1e-9
+        )
+    got_rows, want_rows = row_figures(seg.registry), row_figures(ref.registry)
+    assert got_rows.keys() == want_rows.keys() and got_rows
+    for key, figures in got_rows.items():
+        assert all(close(a, b) for a, b in zip(figures, want_rows[key], strict=True)), key
+    for cp in map(str, S.CHECKPOINTS):
+        got, want = seg_fit["checkpoints"][cp], ref_fit["checkpoints"][cp]
+        assert got["n_races"] == want["n_races"] == len(segment_races(sw, int(cp))), cp
+        assert set(got["coef"]) == set(want["coef"]), cp
+        for name, value in want["coef"].items():
+            assert got["coef"][name] == pytest.approx(value, rel=1e-6, abs=1e-9), (cp, name)
 
 
 def test_spec_bodies_are_unchanged_without_a_segment(tmp_path):

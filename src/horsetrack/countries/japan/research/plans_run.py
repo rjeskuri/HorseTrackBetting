@@ -47,7 +47,9 @@ one with an `against` stack (here v2's `stack_c4_v2`, the pointer's all-race sta
 grid variant again from that stack's p (`<against>-t<k>`) on exactly the races the family scored
 at T-k, its return per 100 yen and the family's gain over it (one meeting bootstrap for both
 sides, `member_filter.paired_gain`) in `StudyResult.against` and on the variant's record
-(`gain_vs_against_per_100`). `horsetrack japan plans-run freeze|run --segment debut_maiden`.
+(`gain_vs_against_per_100`). Each variant's record carries the segment as params['segment']
+({column: value}), so its leaderboard rows name the race type and /best offers them only for a race
+in it (`board.plans_live`). `horsetrack japan plans-run freeze|run --segment debut_maiden`.
 """
 
 from __future__ import annotations
@@ -772,6 +774,8 @@ def _record(
         "nowcast_fit_ids": list(fits["nowcast"]),
         "ordering_fit_ids": list(fits["ordering"]),
     }
+    if fam.segment is not None:  # #1033: the leaderboard row's race type; v1's and v2's have none
+        params["segment"] = dict(fam.segment)
     if pairing is not None:
         params["pairing"] = {
             "against": variant_id(PlanSpec(spec.pool, None, spec.k), row["checkpoint_min"]),

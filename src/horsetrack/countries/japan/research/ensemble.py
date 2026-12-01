@@ -59,8 +59,10 @@ v1's and v2's bodies and every earlier fit file are unchanged; `board.ensemble_l
 
 #1033's segment stacks, `EnsembleSpec.segment` ((column, value) pairs of
 `race_types.SEGMENT_COLUMNS`, None by default): `stack` and `fit_live` take `labels` in
-`race_types.history_labels`' format (read from the master frame when None) and keep the frame's
-rows at T-k only for races labelled every pair at k, before the members are joined; labels without
+`race_types.history_labels`' format (read from the master frame when None, for the frame's years
+from `frame.spec.FRAME_START`'s on: the master frame has none earlier, so an earlier race has no
+labels row and is out) and keep the frame's rows at T-k only for races labelled every pair at k,
+before the members are joined; labels without
 a segment column are a ValueError before any record. The frozen body carries "segment" only when
 it is set. `SEGMENTS["debut_maiden"]` is `japan-ensemble-c4-seg-debut-maiden-v1`, exporting
 `stack_seg_debut_maiden_v1`: v2's members plus `comparables_v1` (#1013; `debut_v1` is already
@@ -95,6 +97,7 @@ from horsetrack.core.eval.folds import Fold, load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
+from horsetrack.countries.japan.frame.spec import FRAME_START
 from horsetrack.countries.japan.models import meta, stacking
 from horsetrack.countries.japan.research import ensemble_gbm, mining, race_types
 from horsetrack.countries.japan.studies.meta import D9_MIN_SEASONS
@@ -350,12 +353,14 @@ def _flat(frame: pd.DataFrame, flat_only: bool) -> pd.DataFrame:
 def _segment(frame: pd.DataFrame, spec: EnsembleSpec, labels: pd.DataFrame | None) -> pd.DataFrame:
     """The frame's rows at T-k of the races labelled every (column, value) of `spec.segment` at k
     (a race without a labels row at k is out); the frame as given without a segment. `labels` is
-    `race_types.history_labels`' format, read for the frame's years when None; ValueError when it
-    lacks a column the segment needs."""
+    `race_types.history_labels`' format, read when None for the frame's years the master frame has
+    (FRAME_START's on; an earlier race has no labels row, so it is out); ValueError when it lacks a
+    column the segment needs."""
     if spec.segment is None:
         return frame
     if labels is None:
         years = {mining._as_day(v).year for v in pd.unique(frame["race_date"])}
+        years = {y for y in years if y >= FRAME_START.year}
         labels = race_types.history_labels(years, checkpoints=spec.checkpoints)
     need = ["race_id", "checkpoint", *(column for column, _ in spec.segment)]
     lacking = [c for c in need if c not in labels.columns]
