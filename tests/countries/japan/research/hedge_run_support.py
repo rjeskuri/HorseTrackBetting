@@ -20,7 +20,9 @@ binds at the owner's limits and binds at the patched ones, where post-time order
 race-number order and the cover-first order within a race each place other tickets; every k
 moves some upside; some race fires E15 with no upside (the cover alone); a race without E15 has
 pairs above k (the upside alone must not bet it); the placebo and another stack move the picks;
-no model / crowd ratio sits on a k. Every price, dividend, fit and prediction is made up (D21).
+no model / crowd ratio sits on a k; the intra-day drawdown stepped ticket by ticket, instead of
+by settlement step (the placed tickets of one post time summed), moves the median or the worst on
+most records and on every hedge. Every price, dividend, fit and prediction is made up (D21).
 """
 
 from __future__ import annotations
@@ -711,13 +713,36 @@ ORDERS = {
 }
 
 
+def settlement_steps(placed: list[tuple]) -> list[float]:
+    """A day's settlement steps: its placed tickets' (post_time, P&L) summed per post time (every
+    ticket of a race, and every venue's race at that post, settles at once), in post-time order."""
+    by_post: dict = {}
+    for post, pnl in placed:
+        by_post[post] = by_post.get(post, 0.0) + pnl
+    return [by_post[post] for post in sorted(by_post)]
+
+
+STEPS = {
+    "settlement": settlement_steps,
+    # the wrong reading: one step per placed ticket, in the order placed
+    "ticket": lambda placed: [pnl for _, pnl in placed],
+}
+
+
 def ref_day_metrics(
-    rows: list[Mapping], stake: float, cap: float, *, order: str = "post"
+    rows: list[Mapping],
+    stake: float,
+    cap: float,
+    *,
+    order: str = "post",
+    steps: str = "settlement",
 ) -> RefMetrics:
     """The day metrics written out: `rows` (race_date, post_time, meeting_id, paid_per_100) in the
     order given; per day in post-time order (stable), a ticket that would take the day's stake
-    past the cap is skipped; then the totals, the daily P&L's sample SD, the drawdown of the
-    cumulative daily P&L from 0, the worst day, the intra-day drawdowns' median and worst."""
+    past the cap is skipped (the cap is ticket by ticket); then the totals, the daily P&L's sample
+    SD, the drawdown of the cumulative daily P&L from 0, the worst day, and the intra-day
+    drawdowns' median and worst, a day's drawdown taken over its settlement steps (the placed
+    tickets of one post time summed, `settlement_steps`), never ticket by ticket."""
     sort = ORDERS[order]
     out = RefMetrics([], [])
     per_day: dict[date, dict] = {}
@@ -725,7 +750,7 @@ def ref_day_metrics(
     for i in sorted(range(len(rows)), key=lambda i: sort(rows[i])):
         row = rows[i]
         day = per_day.setdefault(
-            row["race_date"], {"staked": 0.0, "returned": 0.0, "steps": [], "skipped": 0}
+            row["race_date"], {"staked": 0.0, "returned": 0.0, "placed": [], "skipped": 0}
         )
         if day["staked"] + stake > cap:
             day["skipped"] += 1
@@ -734,7 +759,7 @@ def ref_day_metrics(
         back = float(row["paid_per_100"]) * stake / 100.0
         day["staked"] += stake
         day["returned"] += back
-        day["steps"].append(back - stake)
+        day["placed"].append((pd.Timestamp(row["post_time"]), back - stake))
         acc = per_meeting.setdefault(row["meeting_id"], [0.0, 0.0])
         acc[0], acc[1] = acc[0] + stake, acc[1] + back
         out.placed.append(i)
@@ -746,9 +771,9 @@ def ref_day_metrics(
                 "staked_yen": v["staked"],
                 "returned_yen": v["returned"],
                 "pnl_yen": v["returned"] - v["staked"],
-                "n_tickets": len(v["steps"]),
+                "n_tickets": len(v["placed"]),
                 "n_skipped": v["skipped"],
-                "drawdown_yen": drawdown(v["steps"]),
+                "drawdown_yen": drawdown(STEPS[steps](v["placed"])),
             }
         )
     out.staked_yen = math.fsum(d["staked_yen"] for d in out.days)
@@ -795,6 +820,7 @@ def expected(
     stem: str = STACK,
     upside_first: bool = False,
     order: str = "post",
+    steps: str = "settlement",
 ) -> dict[tuple, Expected]:
     """key -> Expected for every measured record at `limits` = (flat stake, day cap); the
     keywords give the wrong readings the fixture tells apart."""
@@ -802,7 +828,7 @@ def expected(
     out = {}
     for key in MEASURED_KEYS:
         tickets = ref_tickets(key, names=names, stem=stem, upside_first=upside_first)
-        metrics = ref_day_metrics(ticket_rows(tickets), stake, cap, order=order)
+        metrics = ref_day_metrics(ticket_rows(tickets), stake, cap, order=order, steps=steps)
         out[key] = Expected(tickets, [tickets[i] for i in metrics.placed], metrics)
     return out
 
@@ -926,6 +952,17 @@ def _check_reference() -> None:
     for key, e in RIGHT.items():
         if e.tickets:
             assert e.metrics.n_meetings >= 2 and len(e.metrics.days) >= 2, key
+
+    # the intra-day drawdown runs over settlement steps (a post time's tickets summed): stepping
+    # ticket by ticket gives another median or worst on most records and on every hedge
+    by_ticket = expected(OWNER, steps="ticket")
+
+    def intra(m: RefMetrics) -> tuple:
+        return m.median_intraday_drawdown_yen, m.worst_intraday_drawdown_yen
+
+    differs = {k for k in MEASURED_KEYS if intra(by_ticket[k].metrics) != intra(RIGHT[k].metrics)}
+    assert len(differs) >= 30, len(differs)
+    assert {k for k in MEASURED_KEYS if k[0] == "hedge"} <= differs
 
 
 _check_reference()

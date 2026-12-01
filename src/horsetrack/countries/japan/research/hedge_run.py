@@ -138,7 +138,8 @@ def day_metrics(
     """Every candidate ticket of `bets` (race_date, post_time, meeting_id, paid_per_100) at the
     flat `stake_yen`, each race day's tickets in post-time order (a stable sort), a ticket that
     would take the day's stake past `cap_yen` skipped; the totals, D7's meeting bootstrap of the
-    return and the day metrics (module docstring)."""
+    return and the day metrics (module docstring). A day's drawdown runs over its settlement steps:
+    the placed tickets sharing a post time settle at once and form one step, their P&L summed."""
     stake, cap = float(stake_yen), float(cap_yen)
     if not (math.isfinite(stake) and stake > 0 and math.isfinite(cap) and cap >= 0):
         raise ValueError(
@@ -157,14 +158,18 @@ def day_metrics(
     by_meeting: dict[str, list[float]] = {}
     placed: list[int] = []
     for i in sorted(range(n), key=lambda i: (days[i], posts[i])):
-        day = per_day.setdefault(days[i], {"staked": 0.0, "returned": 0.0, "steps": [], "skip": 0})
+        day = per_day.setdefault(
+            days[i], {"staked": 0.0, "returned": 0.0, "steps": {}, "n": 0, "skip": 0}
+        )
         if day["staked"] + stake > cap:
             day["skip"] += 1
             continue
         back = paid[i] * stake / 100.0
         day["staked"] += stake
         day["returned"] += back
-        day["steps"].append(back - stake)
+        day["n"] += 1
+        # tickets come in post-time order, so the steps' insertion order is the settlement order
+        day["steps"][posts[i]] = day["steps"].get(posts[i], 0.0) + (back - stake)
         acc = by_meeting.setdefault(meetings[i], [0.0, 0.0])
         acc[0], acc[1] = acc[0] + stake, acc[1] + back
         placed.append(i)
@@ -175,9 +180,9 @@ def day_metrics(
             "staked_yen": v["staked"],
             "returned_yen": v["returned"],
             "pnl_yen": v["returned"] - v["staked"],
-            "n_tickets": len(v["steps"]),
+            "n_tickets": v["n"],
             "n_skipped": v["skip"],
-            "drawdown_yen": _drawdown(v["steps"]),
+            "drawdown_yen": _drawdown(v["steps"].values()),
         }
         for d, v in sorted(per_day.items())
     ]
@@ -364,8 +369,10 @@ def family_spec(stack: str) -> dict:
             "meetings",
             "level": pf._level(),
             "days": "per race day staked, returned, P&L, tickets placed and skipped and the "
-            "intra-day drawdown (the largest fall of the day's cumulative P&L over its placed "
-            "tickets in post-time order from its running peak, the peak from 0)",
+            "intra-day drawdown (the largest fall of the day's cumulative P&L over its settlement "
+            "steps in post-time order from its running peak, the peak from 0; a step is the day's "
+            "placed tickets sharing a post time, their P&L summed, so a race's cover and upside "
+            "and races at one post settle together; a skipped ticket is in no step)",
             "pnl_sd_yen": "the sample SD (ddof 1) of the daily P&L; none under two days",
             "max_drawdown_yen": "the largest fall of the cumulative daily P&L in date order from "
             "its running peak, the peak from 0",

@@ -65,8 +65,10 @@ freeze`, then `uv run horsetrack japan hedge run`. The Run section below is fill
 - **The day metrics** (`hedge_run.day_metrics`), per record over its placed tickets: the return per ¥100 with
   D7's one-sided meeting bootstrap; per race day the staked, returned and P&L; the sample SD of the daily P&L; the
   max drawdown of the cumulative daily P&L in date order from its running peak (the peak from 0); the worst day;
-  the median and the worst intra-day drawdown (the largest fall of a day's cumulative P&L over its tickets in
-  post-time order).
+  the median and the worst intra-day drawdown (the largest fall of a day's cumulative P&L over its settlement
+  steps in post-time order from its running peak, the peak from 0: the placed tickets sharing a post time settle
+  together and form one step, their P&L summed, so a race's cover and upside, and two venues' races at one post,
+  are one step; a skipped ticket is in none).
 - **Bet ledger.** Every placed ticket of every measured record in #1023's columns, privately at
   `$HORSETRACK_DATA_DIR/reports/ledgers/japan-hedge-same-race-v1-<spec_hash[:12]>.parquet`, for the race-type
   search (#1031, #1032) and the day-level hedge (#1030).

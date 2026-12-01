@@ -16,6 +16,11 @@ The day metrics
 - The cap: each race day (every venue together) takes its tickets in post-time order, a stable
   sort (tickets of one race keep their order in ``bets``); a ticket that would take the day's
   stake past ``cap_yen`` is skipped and counted, one that brings it exactly to the cap is placed.
+- The intra-day drawdown is over settlement steps, not tickets (review of PR #1076): a day's
+  placed tickets that share a post time settle together and form one step, their P&L summed (a
+  race's cover and upside, and two venues' races posted at the same time, are one step); the
+  steps run in post-time order, the running peak of the day's P&L starting at 0. A ticket the cap
+  skipped is in no step. The cap itself stays ticket by ticket, as above.
 - ``DayMetrics`` holds:
   - ``days``: a DataFrame, one row per race day with a ticket, in date order, columns
     ``race_date``, ``staked_yen``, ``returned_yen``, ``pnl_yen`` (returned less staked),
@@ -31,8 +36,8 @@ The day metrics
   - ``worst_day_yen``: the lowest daily P&L (signed), None without a day;
   - ``median_intraday_drawdown_yen``, ``worst_intraday_drawdown_yen``: the median
     (``statistics.median``) and the largest of the days' drawdowns, a day's drawdown being the
-    largest fall of its cumulative P&L over its placed tickets in post-time order from its running
-    peak, the peak starting at 0; None without a day.
+    largest fall of its cumulative P&L over its settlement steps in post-time order from its
+    running peak, the peak starting at 0; None without a day.
 
 The pre-registration
 - ``family_spec(stack: str) -> dict``: plain JSON, the same on every call, naming the stack (the
@@ -244,10 +249,13 @@ def same_metrics(got, want: H.RefMetrics, where) -> None:
 
 def test_day_metrics_match_hand_values():
     """Daily P&L of +2,000, -5,000 and +1,000 gives a max drawdown of 5,000 and a worst day of
-    -5,000; tickets returning -1,000, -1,000, +3,000, -1,000 in post-time order within a day give
+    -5,000; tickets returning -1,000, -1,000, +3,000, -1,000 at four post times within a day give
     an intra-day drawdown of 2,000 (handed over in another order, where they would give 3,000);
-    the drawdown runs from 0 before the first day; then a seeded table of days, venues, payouts
-    and stakes against the written-out reference."""
+    the drawdown runs from 0 before the first day. The intra-day drawdown steps once per post
+    time, not per ticket: one race whose cover pays 300 and 100 while its two upside tickets lose
+    falls 0 (ticket by ticket, 2,000), a race netting -1,500 falls 1,500 (2,000), two venues'
+    races at one post are one step, and a ticket the cap skips is in no step. Then a seeded table
+    of days, venues (two sharing posts), payouts and stakes against the written-out reference."""
     module = hr()
     d1, d2, d3 = date(2020, 2, 15), date(2020, 2, 16), date(2020, 2, 22)
     rows = [
@@ -286,6 +294,77 @@ def test_day_metrics_match_hand_values():
     assert got.worst_intraday_drawdown_yen == pytest.approx(2000.0)
     assert got.median_intraday_drawdown_yen == pytest.approx(2000.0)
     assert got.pnl_sd_yen is None and got.worst_day_yen == pytest.approx(0.0)
+    same_metrics(got, H.ref_day_metrics(within, 1000, 30000), "four posts")
+
+    # one race settles at once: its cover pays 300 and 100, its two upside tickets lose; the
+    # hedge's own offset is no fall (ticket by ticket: +2,000, 0, -1,000, -1,000 falls 2,000)
+    race = [
+        ticket(day, "01:00", "NAK", 300.0, 1),
+        ticket(day, "01:00", "NAK", 100.0, 1),
+        ticket(day, "01:00", "NAK", 0.0, 1),
+        ticket(day, "01:00", "NAK", 0.0, 1),
+    ]
+    got = module.day_metrics(frame(race), stake_yen=1000, cap_yen=30000)
+    assert [(d["pnl_yen"], d["drawdown_yen"]) for d in days_of(got)] == [(0.0, 0.0)]
+    assert got.worst_intraday_drawdown_yen == pytest.approx(0.0)
+    assert got.median_intraday_drawdown_yen == pytest.approx(0.0)
+    assert got.max_drawdown_yen == pytest.approx(0.0)
+    same_metrics(got, H.ref_day_metrics(race, 1000, 30000), "one race, net 0")
+
+    # one race netting -1,500 (cover 150 and 0, an upside lost) falls 1,500, not 2,000
+    race = [
+        ticket(day, "01:00", "NAK", 150.0, 1),
+        ticket(day, "01:00", "NAK", 0.0, 1),
+        ticket(day, "01:00", "NAK", 0.0, 1),
+    ]
+    got = module.day_metrics(frame(race), stake_yen=1000, cap_yen=30000)
+    assert [(d["pnl_yen"], d["drawdown_yen"]) for d in days_of(got)] == [(-1500.0, 1500.0)]
+    assert got.worst_intraday_drawdown_yen == pytest.approx(1500.0)
+    assert got.median_intraday_drawdown_yen == pytest.approx(1500.0)
+    assert got.max_drawdown_yen == pytest.approx(1500.0)
+    assert got.worst_day_yen == pytest.approx(-1500.0)
+    same_metrics(got, H.ref_day_metrics(race, 1000, 30000), "one race, net -1,500")
+
+    # two venues' races posted at 01:00 settle together (+2,000 and -2,000: one step of 0), then
+    # -1,000 at 01:30: the day falls 1,000 (by ticket 3,000; by venue and post 2,000 or 3,000)
+    both = [
+        ticket(day, "01:30", "NAK", 0.0, 2),
+        ticket(day, "01:00", "NAK", 300.0, 1),
+        ticket(day, "01:00", "HAN", 0.0, 1),
+        ticket(day, "01:00", "HAN", 0.0, 1),
+    ]
+    got = module.day_metrics(frame(both), stake_yen=1000, cap_yen=30000)
+    assert [(d["pnl_yen"], d["drawdown_yen"]) for d in days_of(got)] == [(-1000.0, 1000.0)]
+    assert got.worst_intraday_drawdown_yen == pytest.approx(1000.0)
+    same_metrics(got, H.ref_day_metrics(both, 1000, 30000), "two venues, one post")
+
+    # the cap is ticket by ticket and a skipped ticket is in no step: at 4,000 a day, 01:00 +2,000;
+    # 01:30's tickets -1,000, -1,000, +1,000 (the cap reached) and a fourth skipped; 02:00 skipped.
+    # Steps +2,000 and -1,000 fall 1,000 (by ticket 2,000; the skipped one in its step 2,000)
+    capped = [
+        ticket(day, "02:00", "NAK", 0.0, 2),
+        ticket(day, "01:30", "HAN", 0.0, 1),
+        ticket(day, "01:30", "HAN", 0.0, 1),
+        ticket(day, "01:30", "HAN", 200.0, 1),
+        ticket(day, "01:30", "HAN", 0.0, 1),
+        ticket(day, "01:00", "NAK", 300.0, 1),
+    ]
+    got = module.day_metrics(frame(capped), stake_yen=1000, cap_yen=4000)
+    assert (got.n_tickets, got.n_skipped) == (4, 2)
+    assert days_of(got) == [
+        {
+            "race_date": day,
+            "staked_yen": 4000.0,
+            "returned_yen": 5000.0,
+            "pnl_yen": 1000.0,
+            "n_tickets": 4,
+            "n_skipped": 2,
+            "drawdown_yen": 1000.0,
+        }
+    ]
+    assert got.worst_intraday_drawdown_yen == pytest.approx(1000.0)
+    assert got.max_drawdown_yen == pytest.approx(0.0)
+    same_metrics(got, H.ref_day_metrics(capped, 1000, 4000), "skipped in no step")
 
     # the cumulative drawdown starts from 0: -1,000, -2,000, +500 falls 3,000, not 2,000
     rows = [
@@ -303,7 +382,8 @@ def test_day_metrics_match_hand_values():
     assert got.return_per_100 == pytest.approx(125.0) and got.n_meetings == 1
     assert got.ci_lo is None and got.ci_hi is None, "one meeting has no bootstrap"
 
-    # a seeded table: days, venues and posts in any order, refunds and dividends, binding caps
+    # a seeded table: days, venues and posts in any order (TOK's and HAN's posts coincide), several
+    # tickets a race, refunds and dividends, binding caps
     rng = np.random.default_rng(1029)
     limits = ((1000, 30000), (1000, 5000), (300, 1500), (500, 2400), (200, 1000), (100, 30000))
     capped = 0
@@ -314,7 +394,7 @@ def test_day_metrics_match_hand_values():
             day = date(2021, 1, 2) + timedelta(days=7 * d + int(rng.integers(0, 2)))
             for v, venue in enumerate(("TOK", "KYO", "HAN")[: int(rng.integers(1, 4))]):
                 for no in range(1, int(rng.integers(2, 9))):
-                    hhmm = f"{1 + no // 2:02d}:{10 * v + 30 * (no % 2):02d}"
+                    hhmm = f"{1 + no // 2:02d}:{10 * (v % 2) + 30 * (no % 2):02d}"
                     for _ in range(int(rng.integers(1, 4))):
                         paid = float(rng.choice((0.0, 0.0, 0.0, 100.0, 140.0, 310.0, 1260.0)))
                         rows.append(ticket(day, hhmm, venue, paid, no))
