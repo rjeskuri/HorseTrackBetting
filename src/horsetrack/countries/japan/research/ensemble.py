@@ -46,6 +46,12 @@ and the fit file; the pointer's "ensemble" entry names the members fitted and is
 unless they cover the four groups. The fit file keeps the pointer's earlier "ensemble" entry as
 `previous_ensemble` (the rollback entry, null when there was none).
 
+#1051's `flat_only=True` on `stack` and `fit_live` (owner 2026-12-01, "get jumps out of the
+ensemble"): the frame needs a `surface` column (else ValueError before any record), its rows with
+surface "jump" are dropped before the members are joined, and the frozen body carries
+"flat_only": True; left False (the default) the body has no such key and is byte-for-byte what v1
+and v2 froze. The command does not pass it yet: the cached mining frame has no surface.
+
 `horsetrack japan ensemble stack|fit-live [--v2]` runs both on the real frame (#811's cached mining
 frame) and the member files under the data directory. Nothing here places or sizes a bet.
 """
@@ -83,6 +89,7 @@ SOURCES = mining.SOURCES  # the members are built on JRA-VAN boards (D21)
 ERA = mining.ERA
 INPUT_GROUPS = ("board", "form", "jrdb", "same-day")  # epic #790's four input groups
 GROUPS = (("board_flow_v1", "board"), ("form_ae_v1", "form"))
+JUMP = "jump"  # the surface of a jump race (`jra.official_card._surface`, jravan races.surface)
 REQUIRED = mining.CONFIRM_REQUIRED
 EXPORT = mining.EXPORT
 FOLD = mining.WALK_FORWARD
@@ -190,10 +197,11 @@ def ensemble_spec(**overrides) -> EnsembleSpec:
     return EnsembleSpec(**overrides)
 
 
-def spec_body(spec: EnsembleSpec) -> dict:
-    """The spec as frozen on `spec.family_id` (plain JSON)."""
+def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
+    """The spec as frozen on `spec.family_id` (plain JSON). `flat_only` (#1051) adds the key
+    "flat_only": True; left False the body has no such key, as v1 and v2 froze it."""
     groups = dict(spec.groups)
-    return {
+    body = {
         "ticket": spec.ticket,
         "stage": "stack",
         "members": list(spec.members),
@@ -226,6 +234,9 @@ def spec_body(spec: EnsembleSpec) -> dict:
         "missing_members": MISSING,
         "comparators": {"crowd": mining.COMPARATORS["crowd"]},
     }
+    if flat_only:
+        body["flat_only"] = True
+    return body
 
 
 @dataclass(frozen=True)
@@ -245,10 +256,14 @@ class StackResult:
 # --------------------------------------------------------------------------- inputs
 
 
-def _refuse(frame: pd.DataFrame, spec: EnsembleSpec, out_dir: Path | None) -> None:
+def _refuse(
+    frame: pd.DataFrame, spec: EnsembleSpec, out_dir: Path | None, flat_only: bool = False
+) -> None:
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise ValueError(f"the frame lacks the columns {missing}")
+    if flat_only and "surface" not in frame.columns:
+        raise ValueError("flat_only needs the frame's surface column; it has none")
     for column in ("won", ERA):
         if frame[column].isna().any():
             raise ValueError(f"{column} has missing values; every row needs it")
@@ -260,6 +275,13 @@ def _refuse(frame: pd.DataFrame, spec: EnsembleSpec, out_dir: Path | None) -> No
         raise ValueError(f"{len(held)} holdout days in the frame (first {held[0]}): refused")
     if out_dir is not None and is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository and built on {SOURCES}")
+
+
+def _flat(frame: pd.DataFrame, flat_only: bool) -> pd.DataFrame:
+    """The frame without its jump races (`surface` "jump") when `flat_only`, else as given."""
+    if not flat_only:
+        return frame
+    return frame.loc[frame["surface"].to_numpy() != JUMP].reset_index(drop=True)
 
 
 def read_members(member_files: Sequence[Path | str], names: Sequence[str]) -> pd.DataFrame:
@@ -633,14 +655,17 @@ def stack(
     spec: EnsembleSpec,
     registry: Registry,
     out_dir: Path | str,
+    flat_only: bool = False,
 ) -> StackResult:
-    """The out-of-fold stack of `spec.members` (see the module docstring)."""
+    """The out-of-fold stack of `spec.members` (see the module docstring); `flat_only` (#1051)
+    leaves every jump race (frame `surface` "jump") out and freezes "flat_only": True."""
     out_dir = Path(out_dir)
-    _refuse(frame, spec, out_dir)
+    _refuse(frame, spec, out_dir, flat_only)
+    frame = _flat(frame, flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     levels = _levels(member_files, frame, spec)
-    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared))
+    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared, flat_only=flat_only))
 
     rows_out: list[dict] = []
     loo_out: list[dict] = []
@@ -752,11 +777,13 @@ def fit_live(
     frame: pd.DataFrame,
     spec: EnsembleSpec,
     registry: Registry,
+    flat_only: bool = False,
 ) -> Path:
     """The first grid point fitted on every development row per checkpoint on the members
     present, its file and the pointer's "ensemble" entry (see the module docstring); returns the
-    fit file."""
-    _refuse(frame, spec, None)
+    fit file. `flat_only` (#1051): as for `stack`, every jump race left out."""
+    _refuse(frame, spec, None, flat_only)
+    frame = _flat(frame, flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     joined = []
@@ -773,7 +800,7 @@ def fit_live(
     current = json.loads(pointer.read_text(encoding="utf-8")) if pointer.exists() else {}
     if not isinstance(current, dict):
         raise ValueError(f"{pointer}: expected a JSON object naming the fit files")
-    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared))
+    spec_hash = registry.freeze_family(declared.family_id, spec_body(declared, flat_only=flat_only))
 
     ridge, quadratic = spec.grid()[0]
     fits = {}

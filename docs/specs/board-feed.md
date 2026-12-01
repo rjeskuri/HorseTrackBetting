@@ -318,7 +318,9 @@ each member's live fit, `member_fits[stem]["11" | "6"]` = `{"features", "mean", 
   `no live fit for <stem> at T-k` (what every race shows while `fit_live` writes the member fits
   null), `no <stem> input <column>` (the frame lacks a column the member reads), `missing <stem>
   inputs` (a runner on the board without a finite value of a feature the member reads, such as a
-  race without a card log), or `ensemble failed` (logged).
+  race without a card log), `ensemble: flat only` (the race's latest card capture names the surface
+  `jump`, owner 2026-12-01: its inputs are not asked for, the fit head stays; #1051), or
+  `ensemble failed` (logged).
 - Provisional: the stack is #812's provisional one, and `ensemble.provisional` travels with every
   figure so a reader never takes it for the finished C4. The shadow page does not draw it yet.
 - Display only: no value, flag, `p_model`, `p_member`, the feed's `models` or the shadow log reads
@@ -540,7 +542,8 @@ plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not en
 - The cost: the plan's tickets x `flat_stake_yen` of `countries/japan/config/betting.yaml`, read at
   every build (`bets.log.load_limits`).
 - Reasons (no plan): `no board captured yet`, `no nowcast: no predicted final board`, `no plan row
-  eligible at T-<k>`, `no ensemble in the model pointer`, `no member inputs for this race` (no
+  eligible at T-<k>`, `flat only (owner 2026-12-01)` (the race is a jump, checked first, #1051), `no
+  ensemble in the model pointer`, `no member inputs for this race` (no
   provider, or it gave None), `no member inputs: <text>` (the provider raised a ValueError, e.g.
   before T-k), `member inputs failed: <error>` (logged), `MissingInput`'s own text (e.g. `no live
   fit for <stem> at T-<k>`), or `no eligible plan buys on this board at T-<k>`.
