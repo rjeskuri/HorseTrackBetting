@@ -68,6 +68,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
 - every #1068 move-interaction family ('japan-move-interaction-*', one run per variant): its Win
   row as a watch-list record's, and one descriptive row '<family>/<variant>/vs:<against>' per
   entry of params['pairings'] from 'gain_per_100:<against>' (n in races).
+- every #1072 board-shape family ('japan-board-shape-*', one run per variant): read as a
+  watch-list record (no pairing row).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -695,6 +697,7 @@ _coplacer_refine_rows = partial(
 
 # research/watch_confirm.py's families, one record per variant.
 _WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
+_BOARD_SHAPE_PREFIX = "japan-board-shape-"  # research/board_shape.py (#1072), the same records
 _WATCH_CONFIRM_FOLD = "walk_forward"
 _WATCH_PAIRING_OPTION = "vs-watch-only"
 # #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
@@ -952,7 +955,9 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
-        if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_WATCH_CONFIRM_PREFIX, _BOARD_SHAPE_PREFIX)
+        ):
             return _watch_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_MOVE_INTERACTION_PREFIX):
             return _move_interaction_rows
