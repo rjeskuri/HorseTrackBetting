@@ -536,6 +536,15 @@ def _report(
     return "\n".join(lines) + "\n"
 
 
+def _append_family(registry: Registry, family: str, records: list[RunRecord]) -> list[str]:
+    """Each record's run id, the records the family does not hold yet appended in one batch: two
+    reads of the chain whatever the number of records (a rerun appends nothing)."""
+    keys = [mining._run_key(r) for r in records]
+    held = {mining._run_key(r) for r in registry.records(family)}
+    registry.append_many([r for r, key in zip(records, keys, strict=True) if key not in held])
+    return keys
+
+
 # --------------------------------------------------------------------------- the stage
 
 
@@ -568,7 +577,7 @@ def discover(
     ids: list[str] = []
     for stage, table in (("discovery", real), ("placebo-discovery", placebo)):
         records = list(_records(table, spec, families[stage], hashes[stage], sha))
-        ids += mining._append_all(registry, records)
+        ids += _append_family(registry, families[stage], records)
 
     kept = real[_kept(real) & ~real["placebo"]]
     survivors = [
@@ -619,6 +628,32 @@ def _years(days: Sequence[date]) -> list[int]:
     return sorted({d.year for d in days})
 
 
+def _refuse_unboarded(bets: pd.DataFrame) -> None:
+    """Stop (exit 1) before any label is built when a ledger row's checkpoint has no T-k board in
+    the master frame (`frame.checkpoints.MINUTES`, the board_t<k> blocks), naming each such
+    checkpoint with its families and options."""
+    from horsetrack.countries.japan.frame.checkpoints import MINUTES
+
+    boarded = set(MINUTES.values())
+    rows = bets[~bets["checkpoint"].astype(int).isin(boarded)]
+    if rows.empty:
+        return
+    lines = []
+    for k, group in rows.groupby(rows["checkpoint"].astype(int), sort=True):
+        families = ", ".join(sorted(set(group["family_id"].astype(str))))
+        options = ", ".join(sorted(set(group["option_id"].astype(str))))
+        lines.append(f"  T-{k}: family {families}; options {options}")
+    known = ", ".join(f"T-{k}" for k in sorted(boarded))
+    typer.echo(
+        f"stopped: ledger checkpoints with no frame board (the boarded ones are {known}):\n"
+        + "\n".join(lines)
+        + "\nleave those ledgers or options out with --ledgers or --options, or pass --labels "
+        "with labels at those checkpoints",
+        err=True,
+    )
+    raise typer.Exit(1)
+
+
 @race_types_app.command("discover")
 def discover_command(
     family: str = typer.Option(DEFAULT_FAMILY, help="The search family's id."),
@@ -658,6 +693,7 @@ def discover_command(
     if labels:
         known = pd.read_parquet(labels)
     else:
+        _refuse_unboarded(bets)
         days = [mining._as_day(v) for v in pd.unique(bets["race_date"])]
         checkpoints = sorted({int(k) for k in pd.unique(bets["checkpoint"])})
         known = race_types.history_labels(_years(days), checkpoints=checkpoints)

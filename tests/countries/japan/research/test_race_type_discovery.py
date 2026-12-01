@@ -988,3 +988,151 @@ def test_the_race_types_discover_command_is_registered(data_dir):
     assert "discover" in plain(group.output)
     command = CliRunner().invoke(app, ["japan", "race-types", "discover", "--help"])
     assert command.exit_code == 0, plain(command.output)
+
+
+# --------------------------------------------------------------------------- review round 1
+
+
+def test_discovery_reads_the_registry_a_fixed_number_of_times(registry, out_dir, monkeypatch):
+    """One batched write per family: the registry is parsed a fixed number of times whatever the
+    number of tested cells, and a rerun adds no record."""
+    from horsetrack.core.eval import registry as registry_module
+
+    bets, labels = small_ledgers()
+    configs = {
+        "singles": {"columns": ("class_group", "venue"), "crossings": False},
+        "crossed": {
+            "columns": ("class_group", "surface", "fav_band"),
+            "crossings": True,
+            "min_races": 10,
+            "min_meetings": 4,
+        },
+    }
+    calls = {"parse": 0}
+    real_parse = registry_module._parse
+
+    def counting_parse(data):
+        calls["parse"] += 1
+        return real_parse(data)
+
+    monkeypatch.setattr(registry_module, "_parse", counting_parse)
+    counts: dict[tuple[str, str], int] = {}
+    tested: dict[str, int] = {}
+    for name, overrides in configs.items():
+        target = other_registry(registry, f"reads-{name}")
+        family = f"japan-race-type-search-t1031-reads-{name}"
+        for attempt in ("first", "again"):
+            calls["parse"] = 0
+            result = discover(
+                bets,
+                labels,
+                small_spec(family, **overrides),
+                target,
+                out_dir.with_name(f"reads-{name}-{attempt}"),
+            )
+            counts[(name, attempt)] = calls["parse"]
+            tested[name] = result.tested
+            assert len(target.records(f"{family}-discovery")) == result.tested, (name, attempt)
+        target.verify()
+
+    assert tested["crossed"] >= tested["singles"] + 10, tested  # the premise: many more cells
+    for attempt in ("first", "again"):
+        assert counts[("singles", attempt)] == counts[("crossed", attempt)], counts
+    assert max(counts.values()) <= 10, counts
+
+
+BOARDED = (6, 11, 20, 30, 60)  # the frame's board_t<k> blocks (frame/checkpoints.MINUTES)
+UNBOARDED_FAMILY = "japan-synth-coplacer-refine-v1"
+
+
+def write_ledger_file(bets: pd.DataFrame, path: Path) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from horsetrack.countries.japan.research.bet_ledger import SCHEMA
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pandas(bets, schema=SCHEMA, preserve_index=False), path)
+
+
+@pytest.mark.parametrize("k", [2, 3, 45])
+def test_the_command_refuses_a_ledger_checkpoint_without_a_t_k_board(k, data_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    from horsetrack.cli import app
+    from horsetrack.countries.japan.research import race_types
+
+    assert k not in BOARDED
+    races = small_races_cached()
+    boarded = S.make_bets(
+        races, family_id=FAMILY, option_id=OPTION_A, multiple=lambda r: 0.8, hit=0.5, seed=3
+    )
+    unboarded = S.make_bets(
+        races,
+        family_id=UNBOARDED_FAMILY,
+        option_id=f"{UNBOARDED_FAMILY}/PLACE-pair-am",
+        multiple=lambda r: 0.8,
+        hit=0.5,
+        seed=5,
+        checkpoint=k,
+    )
+    ledgers = data_dir / "reports" / "ledgers"
+    write_ledger_file(boarded, ledgers / f"{FAMILY}-0123456789ab.parquet")
+    write_ledger_file(unboarded, ledgers / f"{UNBOARDED_FAMILY}-ba9876543210.parquet")
+
+    asked: list[list[int]] = []
+
+    def history_labels(years, *, checkpoints=(11, 6)):
+        ks = [int(c) for c in checkpoints]
+        asked.append(ks)
+        missing = [c for c in ks if c not in BOARDED]
+        if missing:  # as the real frame answers: no such board column
+            raise KeyError(f"no frame column ['board_t{missing[0]}_win_odds']")
+        return pd.concat([S.labels_of(races, c) for c in ks], ignore_index=True)
+
+    monkeypatch.setattr(race_types, "history_labels", history_labels)
+
+    def plain(result) -> str:
+        text = result.output + (getattr(result, "stderr", "") or "")
+        return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+
+    family = f"japan-race-type-search-t1031-unboarded-{k}"
+    refused = CliRunner().invoke(app, ["japan", "race-types", "discover", "--family", family])
+    text = plain(refused)
+
+    assert refused.exit_code != 0, text
+    assert isinstance(refused.exception, SystemExit), repr(refused.exception)
+    assert re.search(rf"(?<![0-9])T-{k}(?![0-9])|checkpoints?\W{{0,3}}{k}(?![0-9])", text), text
+    assert UNBOARDED_FAMILY in text, text  # the ledger: its family, option or file
+    assert any(flag in text for flag in ("--ledgers", "--options", "--labels")), text
+    assert all(k not in ks for ks in asked), asked
+    registry_file = data_dir / "registry" / "japan.jsonl"
+    if registry_file.exists():
+        held = Registry(registry_file, holdout_log=data_dir / "unused-holdout.jsonl")
+        assert held.records() == []
+        for stage in ("discovery", "placebo-discovery"):
+            assert held.frozen_spec_hash(f"{family}-{stage}") is None, stage
+    assert files_under(data_dir / "reports" / "race-types") == []
+
+    if k != 2:
+        return
+    # the control: --options keeps the boarded ledger only, and it runs
+    control = CliRunner().invoke(
+        app,
+        [
+            "japan",
+            "race-types",
+            "discover",
+            "--family",
+            f"{family}-control",
+            "--options",
+            OPTION_A,
+            "--min-races",
+            str(S.SMALL_MIN_RACES),
+            "--min-meetings",
+            str(S.SMALL_MIN_MEETINGS),
+        ],
+    )
+    assert control.exit_code == 0, plain(control)
+    assert all(k not in ks for ks in asked), asked
+    assert files_under(data_dir / "reports" / "race-types") != []
