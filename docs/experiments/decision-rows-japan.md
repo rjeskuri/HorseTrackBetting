@@ -181,5 +181,6 @@ None filed by this PR. Candidates for the orchestrator:
   any board's runners; `plans_run` and `predicted_final_inputs` leave a runner with the final `is_scratched` out of
   its bracket (a look-ahead); #1024's level-1 member exports are starters-only, so a stack using them with
   `absent="drop"` would drop every race with a late scratch.
-- A test that pins a race with no result yet (no starter) out of the decision rows, in `test_market_form_run.py`
-  and `test_money_flow.py` (b6410c8 has no test of its own).
+- Done in this PR: `c7fa73e`'s `test_a_race_with_no_result_yet_has_no_rows` (`test_market_form_run.py`) and
+  `test_a_race_with_no_result_yet_has_no_rows_in_the_harness_frame` (`test_money_flow.py`) pin a race with no
+  result yet (no starter) out of the decision rows (`b6410c8`).
