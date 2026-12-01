@@ -944,3 +944,78 @@ def test_the_bet_ledger_totals_equal_the_recorded_returns(run_root, world_late, 
             shutil.rmtree(target.parent)
     elsewhere = module.write_ledger(ledger.head(3), tmp_path / "ledgers" / "copy.parquet")
     pd.testing.assert_frame_equal(pd.read_parquet(elsewhere), ledger.head(3).reset_index(drop=True))
+
+
+# --------------------------------------------------------------------------- #1065: flat only
+#
+# Contract pinned below (ticket #1065; owner 2026-12-01, "get jumps out of the ensemble"):
+# #1045's family stays as frozen (``family_spec(watch_spec())`` byte for byte, the hash the
+# japan registry holds), and ``horsetrack japan watch-confirm freeze`` and ``run`` are flat only
+# by default: they freeze and run ``japan-watch-confirm-v1-flat`` (its frozen spec
+# ``"flat_only": true``) on ``ensemble._real_inputs(v2=True)``'s frame, which carries the card's
+# surface (the store's ``races`` table, as in test_ensemble.py). No jump race enters a grid
+# member, a scored variant or the bet ledger; a record of the run carries the number excluded
+# under a key naming jumps (the jump races, or their rows); #1045's family gets no record.
+
+FLAT_FAMILY = f"{W.FAMILY}-flat"
+GOLDEN_1045_HASH = "9c63938def5efee299755cb78c54820b3a514e060acc748e0c916c11cdad42eb"
+
+
+def test_watch_confirm_scores_flat_races_only(tmp_path):
+    from typer.testing import CliRunner
+
+    from horsetrack.core.eval.registry import _spec_hash, default_registry
+    from horsetrack.countries.japan.research import market_form_run
+
+    module = wc()
+    assert _spec_hash(module.family_spec(module.watch_spec())) == GOLDEN_1045_HASH
+
+    world = W.make_world(seed=1065, late=False)
+    data_dir = tmp_path / "data"
+    surfaces = S.write_card(data_dir, world.frame)
+    S.write_members(world.members, members_dir(data_dir))
+    jumps = {r for r, s in surfaces.items() if s == "jump"}
+    flats = {r for r, s in surfaces.items() if s != "jump"}
+    assert len(jumps) >= 40 and len(flats) > 3 * len(jumps), "premise: mostly flat, many jumps"
+    excluded = S.jump_counts(world.frame, surfaces)
+    frame = world.frame.copy()  # #811's cached frame: no surface
+
+    def load_frame(*, end, rebuild=False):
+        return frame.copy(), {}
+
+    runner = CliRunner()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        mp.setattr(market_form_run, "load_frame", load_frame)
+        for args in (["freeze"], ["run"]):
+            out = runner.invoke(module.watch_confirm_app, args)
+            assert out.exit_code == 0, f"{args}: {out.output}\n{out.exception!r}"
+        registry = default_registry("japan")
+
+    frozen = registry.frozen_spec(FLAT_FAMILY)
+    assert frozen is not None, f"{FLAT_FAMILY} is not frozen by the default freeze"
+    assert frozen.get("flat_only") is True
+    assert registry.frozen_spec_hash(W.FAMILY) is None, "the flat run froze #1045's family"
+    assert not [r for r in registry.records() if r.family_id == W.FAMILY]
+    records = [r for r in registry.records() if r.family_id == FLAT_FAMILY]
+    assert any(r.params.get("rule") == "fixed_k" for r in records), "no variant recorded"
+    assert S.recorded_jump_counts(records) & excluded, (
+        f"no record carries the jump races excluded ({sorted(excluded)})"
+    )
+
+    grid = [p for p in members_dir(data_dir).glob("*.parquet") if p.name.startswith(W.STACK)]
+    assert grid, "the run wrote no grid member"
+    exported: set[str] = set()
+    for path in grid:
+        exported |= set(pd.read_parquet(path, columns=["race_id"])["race_id"].astype(str))
+    assert not exported & jumps, f"{len(exported & jumps)} jump races in the grid members"
+    assert exported & flats, "premise: the grid members score flat races"
+
+    ledgers = sorted((data_dir / "reports" / "ledgers").glob("*.parquet"))
+    assert ledgers, "the run wrote no bet ledger"
+    bets = pd.concat([pd.read_parquet(p) for p in ledgers], ignore_index=True)
+    assert set(bets["family_id"].astype(str)) == {FLAT_FAMILY}
+    bet_races = set(bets["race_id"].astype(str))
+    assert not bet_races & jumps, f"{len(bet_races & jumps)} jump races bet in the ledger"
+    assert bet_races & flats, "premise: the ledger bets flat races"

@@ -825,3 +825,92 @@ def test_v2_plans_read_the_v2_stack(tmp_path):
     assert {V2_FAMILY, P.FAMILY} <= on_board
     v2_options = {lb.option_id for lb in board if lb.family_id == V2_FAMILY}
     assert {f"{V2_FAMILY}/{r.variant}" for r in records[V2_FAMILY]} <= v2_options
+
+
+# --------------------------------------------------------------------------- #1065: flat only
+#
+# Contract pinned below (ticket #1065; owner 2026-12-01, "get jumps out of the ensemble"): the
+# keywords ``family_spec`` and ``run_study`` take gain ``flat_only`` (default False: v1's and v2's
+# specs byte for byte, the hashes below). ``family_spec(family_id=<base>-flat, flat_only=True)``
+# is the flat family's spec, ``"flat_only": true``; ``horsetrack japan plans-run freeze`` is flat
+# only by default and freezes it as ``japan-plans-v1-provisional-flat`` (with ``--v2``,
+# ``japan-plans-v2-flat`` on ``family_spec(**V2, family_id=..., flat_only=True)``).
+# ``run_study(..., family_id=<base>-flat, flat_only=True)`` scores no race whose
+# ``RaceInput.surface`` is "jump", even with the stack's p for it in the export, and a record of
+# the run carries the number excluded under a key naming jumps.
+
+GOLDEN_PLANS_HASH = {
+    P.FAMILY: "313e40a354cdb779a4643e68144c9c4cce1764fa081a7f0dc20fa9a566982f2e",
+    V2_FAMILY: "1574d11c6532183a1c1a5a53822d45ed1991853ae6831c094888887e4cba9c62",
+}
+V1_FLAT_PLANS = f"{P.FAMILY}-flat"
+V2_FLAT_PLANS = f"{V2_FAMILY}-flat"
+JUMP_RACES = ("B1", "C1")
+
+
+def test_plans_run_flat_only_scores_no_jump_race(tmp_path):
+    import dataclasses
+
+    import ensemble_support as ES
+    from typer.testing import CliRunner
+
+    from horsetrack.core.eval.registry import default_registry
+
+    module = plans_run()
+    assert _spec_hash(module.family_spec()) == GOLDEN_PLANS_HASH[P.FAMILY]
+    assert _spec_hash(module.family_spec(**module.V2)) == GOLDEN_PLANS_HASH[V2_FAMILY]
+    flat_names = {"family_id": V1_FLAT_PLANS, "flat_only": True}
+    flat_spec = module.family_spec(**flat_names)
+    assert flat_spec.get("flat_only") is True
+    assert grid_of(flat_spec) == grid_of(module.family_spec())
+
+    # the reference: the study's table without the jump races, which is another table
+    flat_races = tuple(n for n in P.SCORED if n not in JUMP_RACES)
+    expected = P.ref_table(P.reading(races=flat_races))
+    assert not P.same_table(expected, P.RIGHT), "premise: the jump races move the totals"
+    jump_ids = {P.race_id(n) for n in JUMP_RACES}
+    races = [
+        dataclasses.replace(r, surface="jump") if r.race_id in jump_ids else r
+        for r in P.study_races()
+    ]
+
+    root = tmp_path.resolve()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(P.DATA_VAR, str(root / "data"))
+        mp.setattr(holdout.LockedHoldout, "open", lambda *a, **k: pytest.fail("holdout opened"))
+        runner = CliRunner()
+        for args in (["freeze"], ["freeze", "--v2"]):
+            out = runner.invoke(module.plans_run_app, args)
+            assert out.exit_code == 0, f"{args}: {out.output}\n{out.exception!r}"
+        registry = default_registry("japan")
+        assert registry.frozen_spec(V1_FLAT_PLANS) == flat_spec
+        assert registry.frozen_spec(V2_FLAT_PLANS).get("flat_only") is True
+        assert registry.frozen_spec_hash(P.FAMILY) is None, "the flat freeze froze v1's family"
+        assert registry.frozen_spec_hash(V2_FAMILY) is None, "the flat freeze froze v2's family"
+
+        result = module.run_study(
+            races=races,
+            oof_p=P.oof_frame(),
+            nowcast_for=P.fold_nowcasts().nowcast_for,
+            ordering_for=P.ordering_folds().for_date,
+            registry=registry,
+            out_dir=root / "data" / "reports",
+            seed=P.SEED,
+            n_boot=P.N_BOOT,
+            **flat_names,
+        )
+
+    got = rows_by_key(result.rows)
+    assert set(got) == expected_keys()
+    for spec in PLAN_GRID:
+        for ck in P.CHECKPOINTS:
+            key = P.key_of(spec, ck)
+            row = got[(*key, False)]
+            assert P.same(totals(row), expected[key]), (key, totals(row), expected[key])
+    records = registry.records(V1_FLAT_PLANS)
+    assert len(records) == 2 * N_GRID * len(P.CHECKPOINTS)
+    for r in records:
+        assert not [rid for rid in jump_ids if rid in on_record(r)], r.variant
+    assert ES.recorded_jump_counts(records) & {len(JUMP_RACES), 2 * len(JUMP_RACES)}, (
+        "no record carries the jump races excluded"
+    )

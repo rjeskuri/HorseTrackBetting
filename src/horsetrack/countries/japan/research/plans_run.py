@@ -34,6 +34,13 @@ missing included, appends one failed record per checkpoint.
 `japan-plans-v2`, the same grid and checkpoints on the full stack `stack_c4_v2` (`ensemble.V2`),
 frozen and recorded under its own family beside v1's (`horsetrack japan plans-run freeze|run --v2`).
 
+#1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `PlanFamily(flat_only=True)`
+scores no race whose `RaceInput.surface` is "jump" (counted, and on every record's notes as
+`ensemble.JUMP_NOTE`) and its frozen spec carries "flat_only": true; left False, v1's and v2's
+specs are byte for byte as frozen. `freeze|run|ledger` are flat only by default, the families
+`<family_id>-flat` on the same stack member (`stack_c4_v1`, `stack_c4_v2`: `ensemble stack`'s
+flat-only export); `--no-flat-only` runs the base family.
+
 #1023's ledger: `run_study(ledger=...)` hands each scored race's settled tickets, one row per
 ticket in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
 plans-run ledger --family <id>`) recomputes a frozen family's bets on `run_history`'s inputs with
@@ -83,7 +90,7 @@ from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingF
 from horsetrack.countries.japan.research import bet_ledger, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
 from horsetrack.countries.japan.research import predicted_final_inputs as pfi
-from horsetrack.countries.japan.research.ensemble import read_members
+from horsetrack.countries.japan.research.ensemble import FLAT, JUMP, JUMP_NOTE, read_members
 from horsetrack.countries.japan.research.member_filter import paired_gain
 
 COUNTRY, TICKET, HYPOTHESIS_ID, STUDY = "japan", 816, "P816", "plans-run"
@@ -97,6 +104,7 @@ DEFAULT_SEED, DEFAULT_N_BOOT = 20261130, 1000
 PROVISIONAL = "provisional: board and form members"
 PLACEBO = "placebo: the stack's p shuffled among the runners of each race"
 NO_BET = "no bet on the projected boards"
+JUMPS_DROPPED = "race: jump, dropped (flat only)"  # #1065
 POOL_NAMES = {
     "WIN": "Win",
     "PLACE": "Place",
@@ -128,6 +136,7 @@ class PlanFamily:
     stack: str = STACK
     ticket: int = TICKET
     label: str = PROVISIONAL
+    flat_only: bool = False  # #1065: no jump race scored
     members: dict[str, int] = field(init=False, compare=False)  # member name -> checkpoint
 
     def __post_init__(self) -> None:
@@ -171,7 +180,7 @@ def family_spec(**names: Any) -> dict[str, Any]:
 
 def _spec(fam: PlanFamily) -> dict[str, Any]:
     family, stack = fam.family_id, fam.stack
-    return {
+    body = {
         "family_id": family,
         "study": STUDY,
         "ticket": fam.ticket,
@@ -262,11 +271,15 @@ def _spec(fam: PlanFamily) -> dict[str, Any]:
         "(D21); one descriptive row per pairing, '<variant>/vs-upside-only', value the gain",
         "verdicts": "none: every variant x checkpoint is a ranked row (owner reframe, 2026-11-27)",
     }
+    if fam.flat_only:  # #1065; absent otherwise, so v1's and v2's specs are unchanged
+        body["flat_only"] = True
+    return body
 
 
 def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
     if registry.frozen_spec_hash(fam.family_id) != _spec_hash(_spec(fam)):
-        flag = " --v2" if fam == PlanFamily(**V2) else ""
+        flag = " --v2" if fam.stack == V2["stack"] else ""
+        flag += "" if fam.flat_only else " --no-flat-only"
         raise FamilyNotFrozen(
             f"{fam.family_id} is not frozen with its spec: run `horsetrack japan plans-run "
             f"freeze{flag}` first; nothing was read"
@@ -496,6 +509,8 @@ def run_study(
     gains = {p["variant"]: p for p in pairings}
     git_sha = _git_sha() or "unknown"
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
+    if fam.flat_only:
+        notes[JUMP_NOTE] = str(counts[JUMPS_DROPPED])
     run_ids = {
         variant: registry.append(
             _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes)
@@ -541,6 +556,9 @@ def _score(
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
+            continue
+        if fam.flat_only and race.surface == JUMP:
+            counts[JUMPS_DROPPED] += 1
             continue
         own = stack.get(race.race_id, [])
         _check_out_of_fold(race, own, fam.stack)
@@ -841,7 +859,18 @@ def _history_inputs(fam: PlanFamily) -> tuple[dict[str, Any], dict[str, Any]]:
     return inputs, counts
 
 
-FAMILIES = {FAMILY: {}, V2["family_id"]: V2}  # family id -> the PlanFamily keywords
+def flat_names(names: Mapping[str, Any]) -> dict[str, Any]:
+    """#1065: the PlanFamily keywords of `names`' flat-only family, `<family_id>-flat`."""
+    family_id = names.get("family_id", FAMILY)
+    return {**names, "family_id": f"{family_id}{FLAT}", "flat_only": True}
+
+
+FAMILIES = {  # family id -> the PlanFamily keywords
+    FAMILY: {},
+    V2["family_id"]: V2,
+    f"{FAMILY}{FLAT}": flat_names({}),
+    f"{V2['family_id']}{FLAT}": flat_names(V2),
+}
 
 
 def write_family_ledger(
@@ -946,24 +975,35 @@ plans_run_app = typer.Typer(
 
 
 V2_OPTION = typer.Option(False, "--v2", help="#835: japan-plans-v2 on stack_c4_v2.")
+FLAT_OPTION = typer.Option(
+    True,
+    "--flat-only/--no-flat-only",
+    help="#1065: the family <family_id>-flat, every jump race left out (default); "
+    "--no-flat-only runs the base family.",
+)
+
+
+def _names(v2: bool, flat_only: bool) -> dict[str, Any]:
+    names = dict(V2) if v2 else {}
+    return flat_names(names) if flat_only else names
 
 
 @plans_run_app.command("freeze")
-def freeze_command(v2: bool = V2_OPTION) -> None:
+def freeze_command(v2: bool = V2_OPTION, flat_only: bool = FLAT_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
-    names = V2 if v2 else {}
+    names = _names(v2, flat_only)
     family = PlanFamily(**names).family_id
     typer.echo(f"frozen {family} {registry.freeze_family(family, family_spec(**names))}")
 
 
 @plans_run_app.command("run")
-def run_command(v2: bool = V2_OPTION) -> None:
+def run_command(v2: bool = V2_OPTION, flat_only: bool = FLAT_OPTION) -> None:
     """Score every plan at T-11 and T-6 on the local store per walk-forward fold, recording one
     run per variant x checkpoint in the japan registry and writing the private report; `freeze`
     first. The seed and replicates are the spec's run of record."""
     try:
-        result, inputs = run_history(**(V2 if v2 else {}))
+        result, inputs = run_history(**_names(v2, flat_only))
     except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None

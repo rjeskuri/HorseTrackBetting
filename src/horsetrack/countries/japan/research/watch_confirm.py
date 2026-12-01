@@ -42,7 +42,15 @@ ledger (#1023's columns) under `$HORSETRACK_DATA_DIR/reports/ledgers/`. `leaderb
 reads each record as one `predicted_final@T-<decision checkpoint>` Win row.
 
 `horsetrack japan watch-confirm freeze|run` runs it on the v2 stack's members and frame
-(`ensemble._real_inputs(v2=True)`). Nothing here places or sizes a bet.
+(`ensemble._real_inputs(v2=True)`, each race's card surface on it). Nothing here places or sizes a
+bet.
+
+#1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `WatchConfirmSpec.flat_only`
+drops every jump race (frame `surface` "jump") after the holdout days and before the stack is
+joined, puts "flat_only": true on the frozen spec (the stack's hash then the flat body's) and the
+jump races left out on every record's notes (`ensemble.JUMP_NOTE`). Left False, the spec is
+#1045's byte for byte. The commands are flat only by default (`flat_watch_spec`,
+`japan-watch-confirm-v1-flat` on `japan-ensemble-c4-v2-flat`); `--no-flat-only` is #1045's family.
 """
 
 from __future__ import annotations
@@ -71,6 +79,7 @@ from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 COUNTRY = "japan"
 TICKET = 1045
 FAMILY = "japan-watch-confirm-v1"
+FLAT_FAMILY = f"{FAMILY}{ensemble.FLAT}"  # #1065
 N_MIN = 150
 WATCH, CONFIRM = 11, 6
 CHECKPOINTS = (WATCH, CONFIRM)
@@ -185,6 +194,7 @@ class WatchConfirmSpec:
     move_c: tuple[float, ...] = MOVE_C
     seed: int = TICKET
     n_boot: int = 1000
+    flat_only: bool = False  # #1065: every jump race left out
 
     def __post_init__(self) -> None:
         raw = self.stack.grid() if self.points is None else self.points
@@ -210,6 +220,12 @@ class WatchConfirmSpec:
 def watch_spec(**overrides) -> WatchConfirmSpec:
     """The family's default spec; `overrides` replace its fields."""
     return WatchConfirmSpec(**overrides)
+
+
+def flat_watch_spec() -> WatchConfirmSpec:
+    """#1065: the flat-only family `FLAT_FAMILY` on the v2 stack's flat family."""
+    stack = ensemble.flat_family(ensemble.ensemble_spec(**ensemble.V2))
+    return watch_spec(family_id=FLAT_FAMILY, stack=stack, flat_only=True)
 
 
 def _confirms(spec: WatchConfirmSpec) -> list[tuple[str, float | None, bool]]:
@@ -240,14 +256,14 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
     stack = spec.stack
     level = mining._ci_level()
     run = rule_variants(spec)
-    return {
+    body = {
         "family_id": spec.family_id,
         "ticket": spec.ticket,
         "hypothesis": HYPOTHESIS,
         "stack": {
             "family_id": stack.family_id,
             "member": stack.stack,
-            "spec_hash": _spec_hash(ensemble.spec_body(stack)),
+            "spec_hash": _spec_hash(ensemble.spec_body(stack, flat_only=spec.flat_only)),
             "members": list(stack.members),
             "present": "the members with an export at every checkpoint "
             "(ensemble.present_members), as the stack itself; a missing one is in the report",
@@ -312,6 +328,9 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
         "per pairing '<variant>/vs-watch-only'",
         "verdicts": "none: every variant is a ranked row (owner reframe, 2026-11-27)",
     }
+    if spec.flat_only:  # #1065; absent otherwise, so #1045's spec is unchanged
+        body["flat_only"] = True
+    return body
 
 
 def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
@@ -324,7 +343,7 @@ def _check_frozen(registry: Registry, spec: WatchConfirmSpec) -> str:
     if held is None or held != _spec_hash(family_spec(spec)):
         raise FamilyNotFrozen(
             f"{spec.family_id} is not frozen with this spec: run `horsetrack japan watch-confirm "
-            "freeze` first; nothing was read"
+            f"freeze{'' if spec.flat_only else ' --no-flat-only'}` first; nothing was read"
         )
     return held
 
@@ -1125,6 +1144,8 @@ def run(
     spec_hash = _check_frozen(registry, spec)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository (D21)")
+    if spec.flat_only and "surface" not in frame.columns:
+        raise ValueError("flat_only needs the frame's surface column; it has none")
     ledger = _Ledger(
         paths.reports_dir() / "ledgers" / f"{spec.family_id}-{spec_hash[:12]}.parquet",
         spec.family_id,
@@ -1139,6 +1160,7 @@ def run(
 
 def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> WatchResult:
     dev, held = _development(frame)
+    dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
     study = _Study(spec, ledger, mining._ci_level())
@@ -1168,12 +1190,13 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
 
     sha = mining._commit()
     records = list(_records(study, spec, spec_hash, _sources(present), sha))
-    ids = mining._append_all(registry, records)
+    ids = mining._append_all(registry, ensemble.noting_jumps(records, n_jumps))
     path = ledger.close()
     table = _table(study)
     why_table = pd.DataFrame(why)
     counts = {
         "holdout days dropped": held,
+        **({} if n_jumps is None else {"jump races dropped (flat only)": n_jumps}),
         "members stacked": len(present.members),
         "members missing": len(missing),
         "grid members written": len(members),
@@ -1305,12 +1328,21 @@ watch_confirm_app = typer.Typer(
 )
 
 
+FLAT_OPTION = typer.Option(
+    True,
+    "--flat-only/--no-flat-only",
+    help=f"#1065: {FLAT_FAMILY}, every jump race left out (default); --no-flat-only is #1045's "
+    f"{FAMILY}.",
+)
+
+
 @watch_confirm_app.command("freeze")
-def freeze_command() -> None:
+def freeze_command(flat_only: bool = FLAT_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
-    typer.echo(f"frozen {FAMILY} {freeze(default_registry(COUNTRY), watch_spec())}")
+    spec = flat_watch_spec() if flat_only else watch_spec()
+    typer.echo(f"frozen {spec.family_id} {freeze(default_registry(COUNTRY), spec)}")
 
 
 @watch_confirm_app.command("run")
@@ -1318,12 +1350,14 @@ def run_command(
     end: str = typer.Option(
         "", help="Last race day of the stack's frame (YYYY-MM-DD); default today."
     ),
+    flat_only: bool = FLAT_OPTION,
 ) -> None:
     """Refit the v2 stack's grid out of fold, score every rule, comparator and placebo, record
     one run per variant and write the private report and bet ledger; `freeze` first."""
     from horsetrack.core.eval.registry import default_registry
 
-    registry, spec = default_registry(COUNTRY), watch_spec()
+    registry = default_registry(COUNTRY)
+    spec = flat_watch_spec() if flat_only else watch_spec()
     try:
         _check_frozen(registry, spec)
     except FamilyNotFrozen as exc:
