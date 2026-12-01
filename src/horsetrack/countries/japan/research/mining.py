@@ -67,11 +67,16 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
   data directory, in `models.stacking.join_members`'s long format (race_id, horse_id, member,
   logp, p, member_fold, member_train_end); a member that predicts no race (no survivor at the
   checkpoint, a feature missing on every later race, every fit failed) has no file;
-- per k, bets Win 100 yen on every horse with p / exp(ln_q_proj) >= k (`win_bets`), settled at
+- per k, bets Win 100 yen on every horse with p / exp(ln_q_proj) >= k (`win_bets`), capped at
+  the ¥30,000 race day (`betting.day_cap`, #1066: decided at post - checkpoint, ordered by the
+  frame's post_utc, venue, race_no and horse_no when it has them; a bet on a runner scratched
+  after the decision is placed then and counts against the day like any other), settled at
   win_dividend (a bet on a late scratch is a refund, its stake returned, counted in the table's
-  n_refunds): the return per 100 yen with the meeting bootstrap of `core.eval.bootstrap` (D7),
-  beside the member's mean per-race log-loss gain over the final price (`core.eval.scoring.gain`,
-  on the starters, p renormalised over them) as a diagnostic;
+  n_refunds over the kept bets): the return per 100 yen of the kept bets with the meeting
+  bootstrap of `core.eval.bootstrap` (D7), the uncapped return (a refund its stake there too),
+  the days the cap bound and the bets it dropped beside it (descriptive, on the table and the
+  record's params with `day_cap`), and the member's mean per-race log-loss gain over the final
+  price (`core.eval.scoring.gain`, on the starters, p renormalised over them) as a diagnostic;
 - appends one record per (run, checkpoint, k) to `<family_id>-confirmation` (a record with bets
   carries the metric n_refunds), a member that cannot predict being `failed` records at every k,
   and writes the private report through `write_report`.
@@ -107,6 +112,7 @@ from horsetrack.core.eval.registry import (
     _spec_hash,
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
+from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.models.condlogit import fit_conditional_logit
 
 COUNTRY = "japan"
@@ -777,14 +783,62 @@ def _gain(rows: pd.DataFrame) -> float:
 _NO_BET = {"n_bets": 0, "n_refunds": 0, "n_meetings": 0} | dict.fromkeys(
     ("return_per_100", "ci_lo", "ci_hi"), math.nan
 )
+# the day cap's descriptive figures (#1066): the uncapped return, the days it bound, the drops
+CAP_FIGURES = day_cap.FIGURES
+NO_CAP = {"return_per_100_uncapped": math.nan, "cap_days_bound": 0, "cap_tickets_dropped": 0}
+CAP_ORDER = ("race_date", *day_cap.SPINE)  # the columns the cap orders a day's bets by
 
 
-def _settle(rows: pd.DataFrame, k: float, *, n_boot: int, level: float, seed: int) -> dict:
+def per_100(bets: pd.DataFrame) -> float:
+    """100 x paid / staked over `bets` (stake, payout); NaN without a bet."""
+    stake = float(bets["stake"].to_numpy(dtype=float).sum()) if len(bets) else 0.0
+    return 100.0 * float(bets["payout"].to_numpy(dtype=float).sum()) / stake if stake else math.nan
+
+
+def cap_figures(bets: pd.DataFrame, capped: day_cap.Capped) -> dict:
+    """`CAP_FIGURES` of `bets` (uncapped) and their capped version, as plain values."""
+    return {
+        "return_per_100_uncapped": per_100(bets),
+        "cap_days_bound": int(capped.days_bound),
+        "cap_tickets_dropped": int(capped.tickets_dropped),
+    }
+
+
+def cap_params(row) -> dict:
+    """A record's day-cap params: `day_cap` and `CAP_FIGURES` (None for a NaN)."""
+    uncapped = float(row["return_per_100_uncapped"])
+    return {
+        "day_cap": day_cap.CAP_YEN,
+        "return_per_100_uncapped": uncapped if math.isfinite(uncapped) else None,
+        "cap_days_bound": int(row["cap_days_bound"]),
+        "cap_tickets_dropped": int(row["cap_tickets_dropped"]),
+    }
+
+
+def _settle(
+    rows: pd.DataFrame,
+    k: float,
+    *,
+    n_boot: int,
+    level: float,
+    seed: int,
+    checkpoint: int | None = None,
+) -> dict:
     """The bets at k: their number, refunds (#1067) and meetings, the return per 100 yen (a
-    refund its stake returned) and its one-sided meeting-bootstrap bounds (D7)."""
+    refund its stake returned) and its one-sided meeting-bootstrap bounds (D7). With
+    `checkpoint`, the bets are first capped per race day (`betting.day_cap.cap_bets`, decided at
+    post - checkpoint, the higher ratio first within a race; a bet on a runner scratched after
+    the decision counts against the day like any other): the figures, n_refunds included, are
+    the kept bets', beside `CAP_FIGURES`."""
     bets = win_bets(rows, k=k)
+    cap = {}
+    if checkpoint is not None:
+        ratio = bets["p"].to_numpy(dtype=float) / np.exp(bets["ln_q_proj"].to_numpy(dtype=float))
+        capped = day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio)
+        cap = cap_figures(bets, capped)
+        bets = capped.bets.reset_index(drop=True)
     if bets.empty:
-        return dict(_NO_BET)
+        return dict(_NO_BET) | cap
     stake = bets["stake"].to_numpy(dtype=float)
     payout = bets["payout"].to_numpy(dtype=float)
     index = pd.RangeIndex(len(bets))
@@ -802,7 +856,7 @@ def _settle(rows: pd.DataFrame, k: float, *, n_boot: int, level: float, seed: in
         "return_per_100": 100.0 * float(payout.sum()) / float(stake.sum()),
         "ci_lo": interval.lo,
         "ci_hi": interval.hi,
-    }
+    } | cap
 
 
 def _write_member(preds: pd.DataFrame, path: Path) -> Path:
@@ -830,7 +884,7 @@ def _confirm_rows(
     member could not predict)."""
     name = _member_name(spec, run, checkpoint)
     base = {"run": run, "checkpoint": int(checkpoint), "member": name}
-    failed = base | _NO_BET | {"log_loss_gain": math.nan, "n_races": 0, "status": "failed"}
+    failed = base | _NO_BET | NO_CAP | {"log_loss_gain": math.nan, "n_races": 0, "status": "failed"}
     if not features:
         reason = f"no survivors at T-{checkpoint}"
         return [failed | {"k": float(k), "error": reason, "folds": ""} for k in spec.k_grid], None
@@ -854,6 +908,7 @@ def _confirm_rows(
             "ln_q_proj": picked["ln_q_proj"].to_numpy(dtype=float),
             "win_dividend": picked["win_dividend"].to_numpy(dtype=float),
             STARTER: starters(picked),
+            **{c: picked[c].array for c in CAP_ORDER if c in picked.columns},
         }
     )
     scored = base | {"n_races": int(rows["race_id"].nunique()), "folds": "; ".join(notes)}
@@ -865,10 +920,13 @@ def _confirm_rows(
     for k in spec.k_grid:
         row = scored | {"k": float(k), "log_loss_gain": gain}
         try:
-            row |= _settle(rows, float(k), n_boot=n_boot, level=level, seed=spec.seed)
+            row |= _settle(
+                rows, float(k), n_boot=n_boot, level=level, seed=spec.seed, checkpoint=checkpoint
+            )
             row |= {"status": "scored", "error": ""}
         except Exception as exc:  # a k that cannot be settled is a failed record
-            row |= dict(_NO_BET) | {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+            error = f"{type(exc).__name__}: {exc}"
+            row |= dict(_NO_BET) | NO_CAP | {"status": "failed", "error": error}
         out.append(row)
     return out, path
 
@@ -907,7 +965,7 @@ def _confirmation_records(
             "ci_level": level,
             "variants_searched": int(discovery.tested),
             "spec_hash": spec_hash,
-        }
+        } | cap_params(row._asdict())
         if row.run == "placebo":
             params["shuffle_seed"] = int(spec.seed)
         metrics: list[FoldMetric] = []
@@ -971,16 +1029,19 @@ def _confirmation_report(
         f"- survivors: {survivors or 'none'} (of {discovery.tested} tested in discovery)",
         f"- scored folds: {', '.join(f'{f.name} (trained to {f.train_end})' for f in folds)}",
         f"- registry runs: {len(ids)}, failed {int((table['status'] == 'failed').sum())}",
+        f"- day cap: {day_cap.CAP_YEN} yen per race day (D19); the bets and returns are the "
+        "capped ones, the uncapped return descriptive",
         "",
         "| run | T-k | k | member | status | bets | refunds | return per ¥100 | lo | hi | "
-        "LL gain |",
-        "|" + "---|" * 11,
+        "LL gain | uncapped | days capped | dropped |",
+        "|" + "---|" * 14,
     ]
     for r in table.itertuples(index=False):
         lines.append(
             f"| {r.run} | {int(r.checkpoint)} | {float(r.k):g} | {r.member} | {r.status} | "
             f"{int(r.n_bets)} | {int(r.n_refunds)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} "
-            f"| {_fmt(r.ci_hi)} | {_fmt(r.log_loss_gain)} |"
+            f"| {_fmt(r.ci_hi)} | {_fmt(r.log_loss_gain)} | {_fmt(r.return_per_100_uncapped)} | "
+            f"{int(r.cap_days_bound)} | {int(r.cap_tickets_dropped)} |"
         )
     members = table.drop_duplicates(["run", "checkpoint"])
     lines += ["", "## Members", ""]
@@ -1021,6 +1082,7 @@ def confirm(
     days = _row_days(frame["race_date"])
     folds = _scored_folds(days, spec)
     columns = list(dict.fromkeys((*CONFIRM_REQUIRED, *(s.feature for s in discovery.survivors))))
+    columns += [c for c in day_cap.SPINE if c in frame.columns and c not in columns]
     rows: list[dict] = []
     members: dict[str, Path] = {}
     for cp in spec.checkpoints:
@@ -1046,6 +1108,7 @@ def confirm(
         del sub
     order = ["run", "checkpoint", "k", "member", "n_bets", "n_refunds", "return_per_100", "ci_lo"]
     order += ["ci_hi", "log_loss_gain", "n_meetings", "n_races", "status", "error", "folds"]
+    order += list(CAP_FIGURES)
     table = pd.DataFrame(rows, columns=order)
 
     records = list(
