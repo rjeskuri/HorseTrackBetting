@@ -87,12 +87,14 @@ from horsetrack.countries.japan.research.exacta_impact import exacta_impact_comm
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
 from horsetrack.countries.japan.research.jrdb_mining import jrdb_app as jrdb_mining_app
+from horsetrack.countries.japan.research.late_panel import late_panel_app
 from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.layoff_mining import layoff_app
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
 from horsetrack.countries.japan.research.money_flow import money_flow_app
+from horsetrack.countries.japan.research.move_interaction import move_interaction_app
 from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
@@ -160,12 +162,14 @@ japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
+japan.add_typer(move_interaction_app, name="move-interaction")
 japan.add_typer(absorption_interactions_app, name="absorption-interactions")
 japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
 japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
 japan.add_typer(race_types_app, name="race-types")
 japan.add_typer(late_window_app, name="late-window")
+japan.add_typer(late_panel_app, name="late-panel")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")

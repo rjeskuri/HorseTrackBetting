@@ -143,9 +143,17 @@ class MetaFit:
         return _softmax(u, codes)
 
 
-def fit_meta(frame: pd.DataFrame, spec: MetaSpec, *, cluster_col: str | None = None) -> MetaFit:
+def fit_meta(
+    frame: pd.DataFrame,
+    spec: MetaSpec,
+    *,
+    cluster_col: str | None = None,
+    weights: np.ndarray | None = None,
+) -> MetaFit:
     """The meta-model's conditional-logit maximum likelihood on `frame` (see the module doc).
-    A `cluster_col` the frame lacks is a KeyError; one that splits a race a ValueError."""
+    A `cluster_col` the frame lacks is a KeyError; one that splits a race a ValueError. `weights`
+    (one positive value per row, constant within a race) weights each race's likelihood term
+    (`condlogit`, #1068); None is the unweighted fit."""
     if not isinstance(spec, MetaSpec):
         raise TypeError(f"spec must be a MetaSpec, got {type(spec).__name__}")
     if cluster_col is not None and cluster_col not in frame.columns:
@@ -161,6 +169,7 @@ def fit_meta(frame: pd.DataFrame, spec: MetaSpec, *, cluster_col: str | None = N
         offset=ln_q if spec.form == "offset" else None,
         ridge=penalty,
         cluster=None if cluster_col is None else frame[cluster_col].to_numpy(dtype=object),
+        weights=weights,
     )
     return MetaFit(
         spec=spec,
