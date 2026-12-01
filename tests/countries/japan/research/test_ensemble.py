@@ -960,3 +960,147 @@ def test_flat_only_drops_jump_races_and_enters_the_spec_only_when_true(
         assert set(got["coef"]) == set(want["coef"])
         for name, value in want["coef"].items():
             assert got["coef"][name] == pytest.approx(value, rel=1e-6, abs=1e-9), (cp, name)
+
+
+# ======================================================================= #1065: the entry points
+#
+# Contract pinned below (ticket #1065; owner 2026-12-01, "get jumps out of the ensemble"):
+#
+# - ``_real_inputs(end, v2=False)`` (``horsetrack japan ensemble stack|fit-live``' inputs) returns
+#   the frame with a ``surface`` column carried from the card, the store's ``races`` table
+#   (``processed/jravan/races.parquet``, the table #811's runs read their surface from), by
+#   race_id. Its other inputs are as before: #811's cached mining frame
+#   (``market_form_run.load_frame``, faked here: it has no surface) and the member files under
+#   ``features/japan/members``.
+# - ``horsetrack japan ensemble stack`` and ``fit-live`` take ``--flat-only/--no-flat-only``, on by
+#   default. On, they run the family ``<family_id>-flat`` (``japan-ensemble-c4-v1-flat``, with
+#   ``--v2`` ``japan-ensemble-c4-v2-flat``), frozen with ``"flat_only": true`` and the members,
+#   checkpoints and grids of its base family; no jump race (card surface "jump") enters a fit, an
+#   export or a scored row; and a record of the run carries the number excluded under a key naming
+#   jumps (the jump races, or their rows). The base families v1 and v2 are never frozen by a flat
+#   run. ``--no-flat-only`` runs the base family with its frozen body byte for byte.
+
+V1_FLAT = f"{S.FAMILY}-flat"
+V2_BASE = "japan-ensemble-c4-v2"
+V2_FLAT = f"{V2_BASE}-flat"
+
+
+def _fake_cached_frame(frame: pd.DataFrame):
+    """#811's cached mining frame as `market_form_run.load_frame` returns it: no surface."""
+    assert "surface" not in frame.columns
+
+    def load_frame(*, end, rebuild=False):
+        return frame.copy(), {}
+
+    return load_frame
+
+
+def _cli(app, args: list[str]):
+    from typer.testing import CliRunner
+
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, f"{args}: exit {result.exit_code}\n{result.output}\n" + repr(
+        result.exception
+    )
+    return result
+
+
+def _live_fit(data_dir: Path) -> dict:
+    pointer = data_dir / "models" / "japan" / "v0" / "current.json"
+    entry = json.loads(pointer.read_text(encoding="utf-8"))["ensemble"]
+    return json.loads((pointer.parent / Path(entry["fit"]).name).read_text(encoding="utf-8"))
+
+
+def test_real_inputs_carry_surface_and_flat_only_drops_jumps_in_fit_and_score(
+    tmp_path, world_board
+):
+    module = ensemble()
+    from horsetrack.core.eval.registry import default_registry
+    from horsetrack.countries.japan.research import market_form_run
+
+    # the frozen v1 and v2 bodies stay byte for byte what they were
+    assert body_hash(module.spec_body(module.ensemble_spec())) == GOLDEN_BODY_HASH["v1 default"]
+    assert (
+        body_hash(module.spec_body(module.ensemble_spec(**module.V2)))
+        == GOLDEN_BODY_HASH["v2 default"]
+    )
+    v1_body = module.spec_body(module.ensemble_spec())
+
+    data_dir = tmp_path / "data"
+    frame = world_board.frame
+    surfaces = S.write_card(data_dir, frame)
+    S.write_members(world_board.members, members_dir(data_dir))
+    jumps = {r for r, s in surfaces.items() if s == "jump"}
+    flats = {r for r, s in surfaces.items() if s != "jump"}
+    assert len(jumps) >= 50 and len(flats) > 3 * len(jumps), "premise: mostly flat, many jumps"
+    assert set(surfaces.values()) == {"turf", "dirt", "jump"}
+    excluded = S.jump_counts(frame, surfaces)
+    n_flat = len(flats)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        mp.setattr(market_form_run, "load_frame", _fake_cached_frame(frame))
+
+        # _real_inputs carries the card's surface onto every row it keeps, every flat row kept
+        for v2 in (False, True):
+            got = module._real_inputs(None, v2=v2)[0]
+            assert "surface" in got.columns, f"v2={v2}: _real_inputs drops surface"
+            ids = got["race_id"].astype(str)
+            assert (got["surface"].astype(str).to_numpy() == ids.map(surfaces).to_numpy()).all()
+            kept = got.loc[ids.isin(flats).to_numpy()]
+            assert len(kept) == int(frame["race_id"].isin(flats).sum()), f"v2={v2}: flat rows lost"
+
+        # the stack command, flat only by default: the -flat family, no jump race anywhere
+        _cli(module.ensemble_app, ["stack"])
+        registry = default_registry("japan")
+        frozen = registry.frozen_spec(V1_FLAT)
+        assert frozen is not None, f"{V1_FLAT} is not frozen by the default stack run"
+        assert frozen.get("flat_only") is True
+        for key in ("members", "checkpoints", "k_grid", "grid", "input_groups"):
+            assert frozen[key] == v1_body[key], key
+        assert registry.frozen_spec_hash(S.FAMILY) is None, "a flat run froze the v1 family"
+        exports = [p for p in members_dir(data_dir).glob("*.parquet") if "stack_c4" in p.name]
+        assert exports, "the stack wrote no export"
+        scored: set[str] = set()
+        for path in exports:
+            scored |= set(pd.read_parquet(path, columns=["race_id"])["race_id"].astype(str))
+        assert not scored & jumps, f"{len(scored & jumps)} jump races in the stack's export"
+        assert scored & flats, "premise: the stack scored flat races"
+        stack_records = [r for r in registry.records() if r.family_id.startswith(V1_FLAT)]
+        assert any("k" in r.params for r in stack_records), "no scored row recorded"
+        assert not [r for r in registry.records() if r.family_id == S.FAMILY]
+        assert S.recorded_jump_counts(stack_records) & excluded, (
+            f"no stack record carries the jump races excluded ({sorted(excluded)})"
+        )
+
+        # fit-live, flat only by default: every flat race and no jump race in the fit
+        _cli(module.ensemble_app, ["fit-live"])
+        fit = _live_fit(data_dir)
+        assert fit["family_id"] == V1_FLAT
+        for cp in map(str, S.CHECKPOINTS):
+            assert fit["checkpoints"][cp]["n_races"] == n_flat, cp
+        registry = default_registry("japan")
+        live = [r for r in registry.records() if r.family_id.startswith(V1_FLAT)]
+        live = [r for r in live if r.family_id.endswith("-live")]
+        assert live, "fit-live recorded nothing under the -flat family"
+        assert S.recorded_jump_counts(live) & excluded, "no live record carries the count"
+
+        # v2's commands too: the v2 -flat family, its base family untouched
+        _cli(module.ensemble_app, ["fit-live", "--v2"])
+        fit = _live_fit(data_dir)
+        registry = default_registry("japan")
+        assert fit["family_id"] == V2_FLAT
+        assert registry.frozen_spec(V2_FLAT).get("flat_only") is True
+        assert registry.frozen_spec_hash(V2_BASE) is None, "a flat run froze the v2 family"
+        for cp in map(str, S.CHECKPOINTS):
+            assert fit["checkpoints"][cp]["n_races"] == n_flat, cp
+
+        # --no-flat-only: the historical v1 family, its body as frozen, every race
+        _cli(module.ensemble_app, ["fit-live", "--no-flat-only"])
+        fit = _live_fit(data_dir)
+        registry = default_registry("japan")
+        assert fit["family_id"] == S.FAMILY
+        assert registry.frozen_spec_hash(S.FAMILY) == GOLDEN_BODY_HASH["v1 default"]
+        for cp in map(str, S.CHECKPOINTS):
+            assert fit["checkpoints"][cp]["n_races"] == len(surfaces), cp

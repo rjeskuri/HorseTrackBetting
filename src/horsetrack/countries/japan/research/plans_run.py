@@ -34,6 +34,17 @@ missing included, appends one failed record per checkpoint.
 `japan-plans-v2`, the same grid and checkpoints on the full stack `stack_c4_v2` (`ensemble.V2`),
 frozen and recorded under its own family beside v1's (`horsetrack japan plans-run freeze|run --v2`).
 
+#1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `PlanFamily(flat_only=True)`
+scores no race whose `RaceInput.surface` is "jump" (counted, and on every record's notes as
+`ensemble.JUMP_NOTE`) and its frozen spec carries "flat_only": true; left False, v1's and v2's
+specs are byte for byte as frozen. `freeze|run|ledger` are flat only by default, the families
+`<family_id>-flat` on the same stack member (`stack_c4_v1`, `stack_c4_v2`: `ensemble stack`'s
+flat-only export); `--no-flat-only` runs the base family. Both stack runs write that one member,
+so `load_stack(flat_only=...)` reads the export's writer (`ensemble.export_provenance`) and
+refuses one that was not flat only as the family is (`StackExportMismatch`, a failed record
+after the freeze): a flat family never scores on a stack fitted on jump races, nor a historical
+family (or #1028's co-placer refinement, `load_stack`'s default) on a flat-only one.
+
 #1066's day cap: per variant, a race day's tickets (the races of a day come together) are capped
 at ¥30,000 over every venue before they are scored or written (`betting.day_cap`: decided at the
 T-k board's post_utc - k, then venue and race number from the race_id, a race's tickets by model /
@@ -58,7 +69,9 @@ at T-k, its return per 100 yen and the family's gain over it (one meeting bootst
 sides, `member_filter.paired_gain`) in `StudyResult.against` and on the variant's record
 (`gain_vs_against_per_100`). Each variant's record carries the segment as params['segment']
 ({column: value}), so its leaderboard rows name the race type and /best offers them only for a race
-in it (`board.plans_live`). `horsetrack japan plans-run freeze|run --segment debut_maiden`.
+in it (`board.plans_live`). `horsetrack japan plans-run freeze|run --segment debut_maiden`. Flat
+only by default as above (#1065): `japan-plans-seg-debut-maiden-v1-flat`, its stack and its
+against stack read flat only.
 """
 
 from __future__ import annotations
@@ -104,7 +117,13 @@ from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingF
 from horsetrack.countries.japan.research import bet_ledger, ensemble, race_types, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
 from horsetrack.countries.japan.research import predicted_final_inputs as pfi
-from horsetrack.countries.japan.research.ensemble import read_members
+from horsetrack.countries.japan.research.ensemble import (
+    FLAT,
+    JUMP,
+    JUMP_NOTE,
+    export_provenance,
+    read_members,
+)
 from horsetrack.countries.japan.research.member_filter import paired_gain
 
 COUNTRY, TICKET, HYPOTHESIS_ID, STUDY = "japan", 816, "P816", "plans-run"
@@ -118,6 +137,7 @@ DEFAULT_SEED, DEFAULT_N_BOOT = 20261130, 1000
 PROVISIONAL = "provisional: board and form members"
 PLACEBO = "placebo: the stack's p shuffled among the runners of each race"
 NO_BET = "no bet on the projected boards"
+JUMPS_DROPPED = "race: jump, dropped (flat only)"  # #1065
 POOL_NAMES = {
     "WIN": "Win",
     "PLACE": "Place",
@@ -164,6 +184,7 @@ class PlanFamily:
     label: str = PROVISIONAL
     against: str | None = None  # #1033: the stack each variant is paired with on the same races
     segment: tuple[tuple[str, str], ...] | None = None  # #1033: race_types' (column, value) pairs
+    flat_only: bool = False  # #1065: no jump race scored
     members: dict[str, int] = field(init=False, compare=False)  # member name -> checkpoint
 
     def __post_init__(self) -> None:
@@ -320,15 +341,16 @@ def _spec(fam: PlanFamily) -> dict[str, Any]:
             "for both sides over the meetings where either bet (member_filter.paired_gain); on "
             "the variant's record as gain_vs_against_per_100; placebo twins are not paired",
         }
+    if fam.flat_only:  # #1065; absent otherwise, so v1's, v2's and #1033's specs are unchanged
+        spec["flat_only"] = True
     return spec
 
 
 def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
     if registry.frozen_spec_hash(fam.family_id) != _spec_hash(_spec(fam)):
-        flags = {PlanFamily(**V2): " --v2"} | {
-            PlanFamily(**names): f" --segment {name}" for name, names in SEGMENTS.items()
-        }
-        flag = flags.get(fam, "")
+        named = [(V2, " --v2"), *((names, f" --segment {n}") for n, names in SEGMENTS.items())]
+        flags = {PlanFamily(**k): flag for names, flag in named for k in (names, flat_names(names))}
+        flag = flags.get(fam, "") + ("" if fam.flat_only else " --no-flat-only")
         raise FamilyNotFrozen(
             f"{fam.family_id} is not frozen with its spec: run `horsetrack japan plans-run "
             f"freeze{flag}` first; nothing was read"
@@ -639,6 +661,8 @@ def run_study(
     versus = {v["variant"]: v for v in against}
     git_sha = _git_sha() or "unknown"
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
+    if fam.flat_only:
+        notes[JUMP_NOTE] = str(counts[JUMPS_DROPPED])
     run_ids = {
         variant: registry.append(
             _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes, versus)
@@ -756,6 +780,9 @@ def _score(
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
+            continue
+        if fam.flat_only and race.surface == JUMP:
+            counts[JUMPS_DROPPED] += 1
             continue
         if race.race_date != day:
             if day is not None:
@@ -1000,19 +1027,39 @@ def _runners(race_ids: Iterable[str]) -> pd.DataFrame:
     )
 
 
-def load_stack(stack: str = STACK) -> tuple[pd.DataFrame, int]:
+class StackExportMismatch(ValueError):
+    """#1065: the stack's export on disk was written by a flat-only run and the family is not flat
+    only, or the other way round: nothing was scored."""
+
+
+def load_stack(stack: str = STACK, *, flat_only: bool = False) -> tuple[pd.DataFrame, int]:
     """The stack's out-of-fold rows at T-11 and T-6 (`features/japan/members/<stack>-t<k>
     .parquet`, `ensemble.stack`'s export: horse_id, no horse_no; `stack_c4_v1` by default), each
     given the horse_no of the store runner of the same race and horse_id (a horse_id recurs across
     races under other numbers); and how many rows had no such runner (left out).
-    FileNotFoundError without a checkpoint's file."""
+    FileNotFoundError without a checkpoint's file; `StackExportMismatch` (#1065) when a file's
+    writer (`ensemble.export_provenance`, unmarked: before #1065, never flat only) was not
+    `flat_only` as asked, so a flat family never reads a stack fitted on jump races nor the
+    historical families a flat-only stack."""
     folder = paths.data_dir() / "features" / COUNTRY / "members"
     members = PlanFamily(stack=stack).members
     files = [folder / f"{name}.parquet" for name in members]
+    flags = {V2["stack"]: " --v2"} | {
+        names["stack"]: f" --segment {name}" for name, names in SEGMENTS.items()
+    }
+    command = "horsetrack japan ensemble stack" + flags.get(stack, "")
+    command += "" if flat_only else " --no-flat-only"
     for path in files:
         if not path.is_file():
-            raise FileNotFoundError(
-                f"no {path.name} under {folder}: run `horsetrack japan ensemble stack` first"
+            raise FileNotFoundError(f"no {path.name} under {folder}: run `{command}` first")
+        mark = export_provenance(path)
+        if bool(mark and mark.get("flat_only")) != flat_only:
+            writer = mark["family_id"] if mark else "a stack run before #1065"
+            raise StackExportMismatch(
+                f"{path.name} was written by {writer}, "
+                f"{'not ' if flat_only else ''}flat only; this family needs "
+                f"{'a' if flat_only else 'no'} flat-only stack: run `{command}` first; "
+                "nothing was scored"
             )
     rows = read_members(files, list(members))
     runners = _runners(rows["race_id"])
@@ -1082,10 +1129,10 @@ def _history_inputs(fam: PlanFamily, *, against: bool = True) -> tuple[dict, dic
     lag = load_board_lag()
     nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
     orderings, manifest_id = load_ordering_folds()
-    oof_p, unnumbered = load_stack(fam.stack)
+    oof_p, unnumbered = load_stack(fam.stack, flat_only=fam.flat_only)
     extra = {}
     if against and fam.against is not None:
-        rival, left_out = load_stack(fam.against)
+        rival, left_out = load_stack(fam.against, flat_only=fam.flat_only)
         oof_p = pd.concat([oof_p, rival], ignore_index=True)
         extra[f"{fam.against} rows without a store runner, left out"] = left_out
     files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
@@ -1105,10 +1152,20 @@ def _history_inputs(fam: PlanFamily, *, against: bool = True) -> tuple[dict, dic
     return inputs, counts
 
 
-FAMILIES = {  # family id -> the PlanFamily keywords
+def flat_names(names: Mapping[str, Any]) -> dict[str, Any]:
+    """#1065: the PlanFamily keywords of `names`' flat-only family, `<family_id>-flat`."""
+    family_id = names.get("family_id", FAMILY)
+    return {**names, "family_id": f"{family_id}{FLAT}", "flat_only": True}
+
+
+_BASE_FAMILIES = {  # family id -> the PlanFamily keywords, before #1065's flat-only twins
     FAMILY: {},
     V2["family_id"]: V2,
     **{names["family_id"]: names for names in SEGMENTS.values()},
+}
+FAMILIES = {  # family id -> the PlanFamily keywords
+    **_BASE_FAMILIES,
+    **{f"{family}{FLAT}": flat_names(names) for family, names in _BASE_FAMILIES.items()},
 }
 
 
@@ -1245,32 +1302,44 @@ V2_OPTION = typer.Option(False, "--v2", help="#835: japan-plans-v2 on stack_c4_v
 SEGMENT_OPTION = typer.Option(
     "", "--segment", help="#1033: a segment family of plans_run.SEGMENTS, e.g. debut_maiden."
 )
+FLAT_OPTION = typer.Option(
+    True,
+    "--flat-only/--no-flat-only",
+    help="#1065: the family <family_id>-flat, every jump race left out (default); "
+    "--no-flat-only runs the base family.",
+)
 
 
-def _names(v2: bool, segment: str) -> dict[str, Any]:
-    """The PlanFamily keywords of v1, #835's v2 or a #1033 segment's family."""
+def _names(v2: bool, segment: str, flat_only: bool = False) -> dict[str, Any]:
+    """The PlanFamily keywords of v1, #835's v2 or a #1033 segment's family; with `flat_only`
+    (#1065) its flat-only family's."""
     if segment and v2:
         raise typer.BadParameter("--v2 and --segment name different families: give one")
     if segment and segment not in SEGMENTS:
         raise typer.BadParameter(f"no segment {segment!r} (have {', '.join(SEGMENTS)})")
-    return SEGMENTS[segment] if segment else V2 if v2 else {}
+    names = SEGMENTS[segment] if segment else V2 if v2 else {}
+    return flat_names(names) if flat_only else dict(names)
 
 
 @plans_run_app.command("freeze")
-def freeze_command(v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION) -> None:
+def freeze_command(
+    v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION, flat_only: bool = FLAT_OPTION
+) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
-    names = _names(v2, segment)
+    names = _names(v2, segment, flat_only)
     family = PlanFamily(**names).family_id
     typer.echo(f"frozen {family} {registry.freeze_family(family, family_spec(**names))}")
 
 
 @plans_run_app.command("run")
-def run_command(v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION) -> None:
+def run_command(
+    v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION, flat_only: bool = FLAT_OPTION
+) -> None:
     """Score every plan at T-11 and T-6 on the local store per walk-forward fold, recording one
     run per variant x checkpoint in the japan registry and writing the private report; `freeze`
     first. The seed and replicates are the spec's run of record."""
-    names = _names(v2, segment)
+    names = _names(v2, segment, flat_only)
     try:
         result, inputs = run_history(**names)
     except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:

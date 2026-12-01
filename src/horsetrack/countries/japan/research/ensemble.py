@@ -50,7 +50,8 @@ unless they cover the four groups. The fit file keeps the pointer's earlier "ens
 ensemble"): the frame needs a `surface` column (else ValueError before any record), its rows with
 surface "jump" are dropped before the members are joined, and the frozen body carries
 "flat_only": True; left False (the default) the body has no such key and is byte-for-byte what v1
-and v2 froze. The command does not pass it yet: the cached mining frame has no surface.
+and v2 froze. With it, every record carries the jump races left out on its notes
+("jump_races_excluded", #1065).
 
 #1026's `EnsembleSpec.absent` ("drop", the default, or "zero"), `stacking.join_members`' mode in
 `stack` and `fit_live`: under "zero" a race a member does not cover is kept with that member's
@@ -72,8 +73,15 @@ every member fitted has a live fit at every checkpoint (`member_fits`, stem -> {
 ...}, written to the fit file's "member_fits"), else its records name them under "no_live_fit".
 
 `horsetrack japan ensemble stack|fit-live [--v2 | --segment <name>]` runs both on the real frame
-(#811's cached mining frame) and the member files under the data directory. Nothing here places or
-sizes a bet.
+(#811's cached mining frame with each race's `surface` from the store's jravan `races` table,
+#1065) and the member files under the data directory. They are flat only by default (#1065,
+`--flat-only/--no-flat-only`): the family `<family_id>-flat` (`flat_family`; a segment's too),
+frozen with the base family's body plus "flat_only": True, its export under the base family's
+member name (`stack_c4_v1`, `stack_c4_v2`, `stack_seg_debut_maiden_v1`, the stacks plans-run
+reads); `--no-flat-only` runs the base family as frozen. Each export carries who wrote it in its
+parquet schema metadata (`EXPORT_KEY`: the family and "flat_only"; `write_export`,
+`export_provenance`), so a reader refuses the other run's export (plans-run's `load_stack`); an
+export without it predates #1065 and is never flat only. Nothing here places or sizes a bet.
 """
 
 from __future__ import annotations
@@ -89,6 +97,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import typer
 
@@ -112,6 +121,10 @@ ERA = mining.ERA
 INPUT_GROUPS = ("board", "form", "jrdb", "same-day")  # epic #790's four input groups
 GROUPS = (("board_flow_v1", "board"), ("form_ae_v1", "form"))
 JUMP = "jump"  # the surface of a jump race (`jra.official_card._surface`, jravan races.surface)
+FLAT = "-flat"  # #1065: the suffix of a flat-only family's id
+JUMP_NOTE = "jump_races_excluded"  # #1065: the notes key of the jump races a flat run left out
+CARD_SOURCE = "jravan"  # the store copy whose `races` table gives each race's surface (#811's)
+EXPORT_KEY = b"horsetrack.export"  # #1065: the export's schema metadata key naming who wrote it
 REQUIRED = mining.CONFIRM_REQUIRED
 EXPORT = mining.EXPORT
 FOLD = mining.WALK_FORWARD
@@ -249,6 +262,11 @@ def ensemble_spec(**overrides) -> EnsembleSpec:
     return EnsembleSpec(**overrides)
 
 
+def flat_family(spec: EnsembleSpec) -> EnsembleSpec:
+    """#1065: the flat-only family of `spec`, `<family_id>-flat`, every other field the same."""
+    return dataclasses.replace(spec, family_id=f"{spec.family_id}{FLAT}")
+
+
 def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
     """The spec as frozen on `spec.family_id` (plain JSON). `flat_only` (#1051) adds the key
     "flat_only": True, `spec.absent` other than "drop" (#1026) the key "absent" and a
@@ -344,11 +362,27 @@ def _refuse(
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository and built on {SOURCES}")
 
 
-def _flat(frame: pd.DataFrame, flat_only: bool) -> pd.DataFrame:
-    """The frame without its jump races (`surface` "jump") when `flat_only`, else as given."""
+def _flat(frame: pd.DataFrame, flat_only: bool) -> tuple[pd.DataFrame, int | None]:
+    """The frame without its jump races (`surface` "jump") and how many races that left out when
+    `flat_only`, else the frame as given and None."""
     if not flat_only:
-        return frame
-    return frame.loc[frame["surface"].to_numpy() != JUMP].reset_index(drop=True)
+        return frame, None
+    if "surface" not in frame.columns:
+        raise ValueError("flat_only needs the frame's surface column; it has none")
+    jump = frame["surface"].to_numpy() == JUMP
+    n_jumps = int(frame.loc[jump, "race_id"].nunique())
+    return frame.loc[~jump].reset_index(drop=True), n_jumps
+
+
+def noting_jumps(records: Sequence[RunRecord], n_jumps: int | None) -> list[RunRecord]:
+    """#1065: the records with the jump races a flat run left out on their notes (`JUMP_NOTE`);
+    as given when `n_jumps` is None (not flat only)."""
+    if n_jumps is None:
+        return list(records)
+    return [
+        dataclasses.replace(r, notes=dict(r.notes or {}) | {JUMP_NOTE: str(n_jumps)})
+        for r in records
+    ]
 
 
 def _segment(frame: pd.DataFrame, spec: EnsembleSpec, labels: pd.DataFrame | None) -> pd.DataFrame:
@@ -574,6 +608,28 @@ def _export(rows: pd.DataFrame, p: np.ndarray, level: _Level, stack_name: str) -
     )
 
 
+def write_export(export: pd.DataFrame, path: Path, *, family_id: str, flat_only: bool) -> Path:
+    """`mining._write_member`'s atomic write of a member export, with who wrote it in the parquet
+    schema metadata (#1065, `EXPORT_KEY`): {"family_id": family_id, "flat_only": flat_only}."""
+    table = pa.Table.from_pandas(export, preserve_index=False)
+    mark = json.dumps({"family_id": family_id, "flat_only": bool(flat_only)}, sort_keys=True)
+    table = table.replace_schema_metadata(
+        {**(table.schema.metadata or {}), EXPORT_KEY: mark.encode("utf-8")}
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    pq.write_table(table, tmp)
+    tmp.replace(path)
+    return path
+
+
+def export_provenance(path: Path | str) -> dict | None:
+    """#1065: who wrote the export at `path`, {"family_id", "flat_only"} (`write_export`); None
+    for an export without the mark, written before #1065 and so never flat only."""
+    raw = (pq.read_schema(path).metadata or {}).get(EXPORT_KEY)
+    return None if raw is None else json.loads(raw)
+
+
 def _row(base: dict, rows: pd.DataFrame, k: float, spec: EnsembleSpec, gain: float) -> dict:
     out = base | {"k": float(k), "log_loss_gain": gain}
     try:
@@ -767,7 +823,7 @@ def stack(
     `spec.segment` (#1033) keeps only its races at each checkpoint by `labels`."""
     out_dir = Path(out_dir)
     _refuse(frame, spec, out_dir, flat_only)
-    frame = _flat(_segment(frame, spec, labels), flat_only)
+    frame, n_jumps = _flat(_segment(frame, spec, labels), flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     levels = _levels(member_files, frame, spec)
@@ -790,8 +846,11 @@ def stack(
             if i == 0:
                 full_gain = gain
                 name = f"{spec.stack}-t{cp}"
-                written[name] = mining._write_member(
-                    _export(data, p, level, spec.stack), _members_dir() / f"{name}.parquet"
+                written[name] = write_export(
+                    _export(data, p, level, spec.stack),
+                    _members_dir() / f"{name}.parquet",
+                    family_id=declared.family_id,
+                    flat_only=flat_only,
                 )
             base = {
                 "ridge": ridge,
@@ -830,8 +889,9 @@ def stack(
     sha = mining._commit()
     records = list(_row_records(table, spec, spec_hash, sha))
     records += list(_missing_records(declared, missing, spec_hash, sha))
-    ids = mining._append_all(registry, records)
-    ids += mining._append_all(registry, list(_loo_records(loo, spec, spec_hash, sha)))
+    ids = mining._append_all(registry, noting_jumps(records, n_jumps))
+    loo_records = noting_jumps(list(_loo_records(loo, spec, spec_hash, sha)), n_jumps)
+    ids += mining._append_all(registry, loo_records)
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{spec.family_id}-{stamp}.md",
@@ -893,7 +953,7 @@ def fit_live(
     (#1051) and `labels` (#1033): as for `stack`. `member_fits`: each member's live fit per
     checkpoint, written to the fit file."""
     _refuse(frame, spec, None, flat_only)
-    frame = _flat(_segment(frame, spec, labels), flat_only)
+    frame, n_jumps = _flat(_segment(frame, spec, labels), flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     joined = []
@@ -1001,11 +1061,32 @@ def fit_live(
                 folds="live:every-development-row",
             )
         )
-    mining._append_all(registry, records)
+    mining._append_all(registry, noting_jumps(records, n_jumps))
     return target
 
 
 # --------------------------------------------------------------------------- the command
+
+
+def _with_surface(frame: pd.DataFrame) -> pd.DataFrame:
+    """#1065: the frame with each race's `surface` from the card, the store's `races` table of
+    `CARD_SOURCE` over the frame's race days, by race_id ("" for a race the card lacks)."""
+    from horsetrack.countries.japan.models.v0.store import read_store_table
+
+    if frame.empty:
+        return frame.assign(surface=pd.Series([], dtype=object))
+    days = [mining._as_day(v) for v in pd.unique(frame["race_date"])]
+    card = read_store_table(
+        "races",
+        columns=["race_id", "surface"],
+        start=min(days),
+        end=max(days),
+        touches_price=False,
+        source=CARD_SOURCE,
+    ).to_pandas()
+    card = card.drop_duplicates("race_id").astype({"race_id": str})
+    surface = frame["race_id"].astype(str).map(card.set_index("race_id")["surface"])
+    return frame.assign(surface=surface.fillna("").astype(object).to_numpy())
 
 
 def _command_spec(v2: bool, segment: str) -> EnsembleSpec:
@@ -1018,14 +1099,14 @@ def _command_spec(v2: bool, segment: str) -> EnsembleSpec:
 
 
 def _real_inputs(end: date | None, v2: bool = False, segment: str = ""):
-    """#811's cached mining frame (the harness columns), the members' files under the data
-    directory (`<stem>.parquet` and `<stem>-t<k>.parquet` per member stem, never a placebo's) and
-    the spec, v1's, #835's v2 or a #1033 segment's."""
+    """#811's cached mining frame (the harness columns and, #1065, each race's card `surface`),
+    the members' files under the data directory (`<stem>.parquet` and `<stem>-t<k>.parquet` per
+    member stem, never a placebo's) and the spec, v1's, #835's v2 or a #1033 segment's."""
     from horsetrack.countries.japan.research import market_form_run
 
     spec = _command_spec(v2, segment)
     frame, _ = market_form_run.load_frame(end=end or date.today())
-    frame = frame.loc[:, _carried(frame)]
+    frame = _with_surface(frame.loc[:, _carried(frame)])
     folder = _members_dir()
     files = sorted(
         {
@@ -1042,6 +1123,12 @@ V2_OPTION = typer.Option(False, "--v2", help="#835: japan-ensemble-c4-v2, every 
 SEGMENT_OPTION = typer.Option(
     "", "--segment", help="#1033: a segment stack of ensemble.SEGMENTS, e.g. debut_maiden."
 )
+FLAT_OPTION = typer.Option(
+    True,
+    "--flat-only/--no-flat-only",
+    help="#1065: leave every jump race out, as the family <family_id>-flat (default); "
+    "--no-flat-only runs the base family as frozen.",
+)
 
 
 ensemble_app = typer.Typer(
@@ -1054,6 +1141,7 @@ def stack_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
     v2: bool = V2_OPTION,
     segment: str = SEGMENT_OPTION,
+    flat_only: bool = FLAT_OPTION,
 ) -> None:
     """Freeze the family, stack the members walk-forward, export stack_c4_v1 (v2: stack_c4_v2; a
     segment: its own stack on its races), record the rows, the missing members and the
@@ -1064,9 +1152,10 @@ def stack_command(
     result = stack(
         files,
         frame=frame,
-        spec=spec,
+        spec=flat_family(spec) if flat_only else spec,
         registry=default_registry(COUNTRY),
         out_dir=paths.reports_dir() / "ensemble",
+        flat_only=flat_only,
     )
     for name, path in result.members.items():
         typer.echo(f"member {name}: {path}")
@@ -1094,13 +1183,20 @@ def fit_live_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
     v2: bool = V2_OPTION,
     segment: str = SEGMENT_OPTION,
+    flat_only: bool = FLAT_OPTION,
 ) -> None:
     """Fit the stack on every development row and point current.json's "ensemble" entry at it (a
     segment: its "ensemble_segments" entry, only when every member has a live fit)."""
     from horsetrack.core.eval.registry import default_registry
 
     frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2, segment)
-    path = fit_live(files, frame=frame, spec=spec, registry=default_registry(COUNTRY))
+    path = fit_live(
+        files,
+        frame=frame,
+        spec=flat_family(spec) if flat_only else spec,
+        registry=default_registry(COUNTRY),
+        flat_only=flat_only,
+    )
     body = json.loads(path.read_text(encoding="utf-8"))
     typer.echo(
         f"ensemble fit {path} (members: {', '.join(body['members'])}; missing: "

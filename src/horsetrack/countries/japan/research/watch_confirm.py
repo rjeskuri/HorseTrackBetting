@@ -53,7 +53,18 @@ race with one permutation at T-11 and T-6, and `run_placebo` scores every (d) va
 own family `PLACEBO_FAMILY` (`placebo_family_spec`, `freeze_placebo`; refused unless frozen).
 
 `horsetrack japan watch-confirm freeze|run [--placebo]` runs it on the v2 stack's members and
-frame (`ensemble._real_inputs(v2=True)`). Nothing here places or sizes a bet.
+frame (`ensemble._real_inputs(v2=True)`, each race's card surface on it). Nothing here places or
+sizes a bet.
+
+#1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `WatchConfirmSpec.flat_only`
+drops every jump race (frame `surface` "jump") after the holdout days and before the stack is
+joined, puts "flat_only": true on the frozen spec (the stack's hash then the flat body's) and the
+jump races left out on every record's notes (`ensemble.JUMP_NOTE`), and writes its grid members
+under their own stems (`<stack>_flat_r<ridge>q<0|1>-t<k>`, `FLAT_STEM`), never over #1045's.
+Its placebo family (#1064) is `PLACEBO_FAMILY` + `ensemble.FLAT` on the same flat races
+(`placebo_family_id`). Left False, both specs are #1045's and #1064's byte for byte. The commands
+are flat only by default (`flat_watch_spec`, `japan-watch-confirm-v1-flat` on
+`japan-ensemble-c4-v2-flat`); `--no-flat-only` is #1045's family and #1064's placebo.
 """
 
 from __future__ import annotations
@@ -83,6 +94,8 @@ from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 COUNTRY = "japan"
 TICKET = 1045
 FAMILY = "japan-watch-confirm-v1"
+FLAT_FAMILY = f"{FAMILY}{ensemble.FLAT}"  # #1065
+FLAT_STEM = "_flat"  # #1065: a flat-only run's grid members, `<stack>_flat_r<ridge>q<0|1>-t<k>`
 N_MIN = 150
 WATCH, CONFIRM = 11, 6
 CHECKPOINTS = (WATCH, CONFIRM)
@@ -203,6 +216,7 @@ class WatchConfirmSpec:
     move_c: tuple[float, ...] = MOVE_C
     seed: int = TICKET
     n_boot: int = 1000
+    flat_only: bool = False  # #1065: every jump race left out
 
     def __post_init__(self) -> None:
         raw = self.stack.grid() if self.points is None else self.points
@@ -228,6 +242,12 @@ class WatchConfirmSpec:
 def watch_spec(**overrides) -> WatchConfirmSpec:
     """The family's default spec; `overrides` replace its fields."""
     return WatchConfirmSpec(**overrides)
+
+
+def flat_watch_spec() -> WatchConfirmSpec:
+    """#1065: the flat-only family `FLAT_FAMILY` on the v2 stack's flat family."""
+    stack = ensemble.flat_family(ensemble.ensemble_spec(**ensemble.V2))
+    return watch_spec(family_id=FLAT_FAMILY, stack=stack, flat_only=True)
 
 
 def _confirms(spec: WatchConfirmSpec) -> list[tuple[str, float | None, bool]]:
@@ -258,14 +278,15 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
     stack = spec.stack
     level = mining._ci_level()
     run = rule_variants(spec)
-    return {
+    grid_flat = FLAT_STEM if spec.flat_only else ""  # #1065: "" keeps #1045's text
+    body = {
         "family_id": spec.family_id,
         "ticket": spec.ticket,
         "hypothesis": HYPOTHESIS,
         "stack": {
             "family_id": stack.family_id,
             "member": stack.stack,
-            "spec_hash": _spec_hash(ensemble.spec_body(stack)),
+            "spec_hash": _spec_hash(ensemble.spec_body(stack, flat_only=spec.flat_only)),
             "members": list(stack.members),
             "present": "the members with an export at every checkpoint "
             "(ensemble.present_members), as the stack itself; a missing one is in the report",
@@ -273,7 +294,8 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
             "folds": ensemble.FOLD_POLICY,
         },
         "points": [{"ridge": r, "quadratic": q} for r, q in spec.points],
-        "grid_members": f"features/japan/members/{stack.stack}_r<ridge>q<0|1>-t<k>.parquet, "
+        "grid_members": f"features/japan/members/{stack.stack}{grid_flat}_r<ridge>q<0|1>-t<k>"
+        ".parquet, "
         "the member format, member_fold and member_train_end the stack fold's; the stack's own "
         "member is untouched",
         "checkpoints": {"watch": WATCH, "confirm": CONFIRM},
@@ -330,6 +352,9 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
         "per pairing '<variant>/vs-watch-only'",
         "verdicts": "none: every variant is a ranked row (owner reframe, 2026-11-27)",
     }
+    if spec.flat_only:  # #1065; absent otherwise, so #1045's spec is unchanged
+        body["flat_only"] = True
+    return body
 
 
 def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
@@ -339,18 +364,24 @@ def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
 
 def _check_frozen(registry: Registry, spec: WatchConfirmSpec, *, placebo: bool = False) -> str:
     family, body = (
-        (PLACEBO_FAMILY, placebo_family_spec(spec))
+        (placebo_family_id(spec), placebo_family_spec(spec))
         if placebo
         else (spec.family_id, family_spec(spec))
     )
     held = registry.frozen_spec_hash(family)
     if held is None or held != _spec_hash(body):
-        flag = " --placebo" if placebo else ""
+        flag = (" --placebo" if placebo else "") + ("" if spec.flat_only else " --no-flat-only")
         raise FamilyNotFrozen(
             f"{family} is not frozen with this spec: run `horsetrack japan watch-confirm "
             f"freeze{flag}` first; nothing was read"
         )
     return held
+
+
+def placebo_family_id(spec: WatchConfirmSpec) -> str:
+    """The placebo family of `spec` (#1064): `PLACEBO_FAMILY`, or `PLACEBO_FAMILY` + `-flat` for
+    a flat-only spec (#1065), never #1045's placebo."""
+    return f"{PLACEBO_FAMILY}{ensemble.FLAT if spec.flat_only else ''}"
 
 
 def placebo_variants(spec: WatchConfirmSpec) -> int:
@@ -364,8 +395,9 @@ def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
     every (d) variant on the same stack, points and grids, frozen before any scored read."""
     body = family_spec(spec)
     run = placebo_variants(spec)
-    return {
-        "family_id": PLACEBO_FAMILY,
+    pid = placebo_family_id(spec)
+    placebo = {
+        "family_id": pid,
         "ticket": PLACEBO_TICKET,
         "hypothesis": "with the stack's residual against the crowd permuted within each race, "
         "one permutation at T-11 and T-6, no watch-and-confirm variant returns more than the "
@@ -402,15 +434,18 @@ def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
         "reports/ledgers/<family_id>-<spec_hash[:12]>.parquet under the data directory",
         "holdout": body["holdout"],
         "variants": {"run": run, "exploratory": 0, "searched": run},
-        "leaderboard": f"one comparator Win row per variant '{PLACEBO_FAMILY}/<variant>', "
+        "leaderboard": f"one comparator Win row per variant '{pid}/<variant>', "
         "withheld (D21); one descriptive row per pairing '<variant>/vs-watch-only'",
         "verdicts": body["verdicts"],
     }
+    if spec.flat_only:  # #1065; absent otherwise, so #1064's spec is unchanged
+        placebo["flat_only"] = True
+    return placebo
 
 
 def freeze_placebo(registry: Registry, spec: WatchConfirmSpec) -> str:
-    """Freeze `placebo_family_spec(spec)` on `PLACEBO_FAMILY`; returns the spec hash."""
-    return registry.freeze_family(PLACEBO_FAMILY, placebo_family_spec(spec))
+    """Freeze `placebo_family_spec(spec)` on `placebo_family_id(spec)`; returns the spec hash."""
+    return registry.freeze_family(placebo_family_id(spec), placebo_family_spec(spec))
 
 
 # --------------------------------------------------------------------------- the rules
@@ -698,8 +733,9 @@ def _development(frame: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return frame.loc[~frame["race_date"].isin(held).to_numpy()], len(held)
 
 
-def _stem(stack: str, ridge: float, quadratic: bool) -> str:
-    return f"{stack}_{_label(ridge, quadratic)}"
+def _stem(stack: str, ridge: float, quadratic: bool, flat: bool = False) -> str:
+    """The grid point's member stem; a flat-only run's (#1065) its own, `<stack>_flat_r..q..`."""
+    return f"{stack}{FLAT_STEM if flat else ''}_{_label(ridge, quadratic)}"
 
 
 def _label(ridge: float, quadratic: bool) -> str:
@@ -741,9 +777,18 @@ def _prepare(member_files, frame: pd.DataFrame, spec: ensemble.EnsembleSpec):
     return present, missing, ensemble._levels(member_files, frame, present)
 
 
-def _points(levels, spec: ensemble.EnsembleSpec, ridge: float, quadratic: bool, write=True):
-    """The point's out-of-fold p at each checkpoint, each written as its own member (`write`)."""
-    stem = _stem(spec.stack, ridge, quadratic)
+def _points(
+    levels,
+    spec: ensemble.EnsembleSpec,
+    ridge: float,
+    quadratic: bool,
+    write=True,
+    *,
+    flat: bool = False,
+):
+    """The point's out-of-fold p at each checkpoint, each written as its own member (`write`;
+    `flat`: under the flat-only stem, never over #1045's)."""
+    stem = _stem(spec.stack, ridge, quadratic, flat)
     for level in levels:
         cp = level.checkpoint
         data = ensemble._stems(level.level2, spec, cp)
@@ -1285,6 +1330,8 @@ def run(
     spec_hash = _check_frozen(registry, spec)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository (D21)")
+    if spec.flat_only and "surface" not in frame.columns:
+        raise ValueError("flat_only needs the frame's surface column; it has none")
     ledger = _Ledger(
         paths.reports_dir() / "ledgers" / f"{spec.family_id}-{spec_hash[:12]}.parquet",
         spec.family_id,
@@ -1299,6 +1346,7 @@ def run(
 
 def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> WatchResult:
     dev, held = _development(frame)
+    dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
     study = _Study(spec, ledger, mining._ci_level())
@@ -1306,7 +1354,7 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
     diagnostics, why, crowd = [], [], None
     for ridge, quadratic in spec.points:
         by_cp = {}
-        for point in _points(levels, present, ridge, quadratic):
+        for point in _points(levels, present, ridge, quadratic, flat=spec.flat_only):
             by_cp[point.checkpoint] = point
             members[point.member] = point.path
             diagnostics.append(
@@ -1328,12 +1376,13 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
 
     sha = mining._commit()
     records = list(_records(study, spec, spec_hash, _sources(present), sha))
-    ids = mining._append_all(registry, records)
+    ids = mining._append_all(registry, ensemble.noting_jumps(records, n_jumps))
     path = ledger.close()
     table = _table(study)
     why_table = pd.DataFrame(why)
     counts = {
         "holdout days dropped": held,
+        **({} if n_jumps is None else {"jump races dropped (flat only)": n_jumps}),
         "members stacked": len(present.members),
         "members missing": len(missing),
         "grid members written": len(members),
@@ -1382,7 +1431,7 @@ def _table(study: _Study) -> pd.DataFrame:
 
 def _placebo_spec(spec: WatchConfirmSpec) -> WatchConfirmSpec:
     """#1045's spec under the placebo family's id and ticket (its records, ledger and report)."""
-    return replace(spec, family_id=PLACEBO_FAMILY, ticket=PLACEBO_TICKET)
+    return replace(spec, family_id=placebo_family_id(spec), ticket=PLACEBO_TICKET)
 
 
 def run_placebo(
@@ -1397,15 +1446,18 @@ def run_placebo(
     reads anything unless the family is frozen with exactly `placebo_family_spec(spec)`; drops
     the holdout days; refits each grid point out of fold (the grid member files untouched),
     applies `placebo_full` to its T-11 and T-6 rows (seed `spec.seed`) and then every (d)
-    variant; one licensed record per variant, the private report and the bet ledger."""
+    variant; one licensed record per variant, the private report and the bet ledger. A flat-only
+    `spec` (#1065) runs `placebo_family_id(spec)` on its flat races, the jumps on the notes."""
     out_dir = Path(out_dir)
     spec_hash = _check_frozen(registry, spec, placebo=True)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository (D21)")
+    if spec.flat_only and "surface" not in frame.columns:
+        raise ValueError("flat_only needs the frame's surface column; it has none")
     pspec = _placebo_spec(spec)
     ledger = _Ledger(
-        paths.reports_dir() / "ledgers" / f"{PLACEBO_FAMILY}-{spec_hash[:12]}.parquet",
-        PLACEBO_FAMILY,
+        paths.reports_dir() / "ledgers" / f"{pspec.family_id}-{spec_hash[:12]}.parquet",
+        pspec.family_id,
     )
     try:
         return _run_placebo(member_files, frame, pspec, registry, out_dir, spec_hash, ledger)
@@ -1417,12 +1469,14 @@ def run_placebo(
 
 def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> WatchResult:
     dev, held = _development(frame)
+    dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
     study = _Study(spec, ledger, mining._ci_level())
     diagnostics = []
     for ridge, quadratic in spec.points:
-        by_cp = {p.checkpoint: p for p in _points(levels, present, ridge, quadratic, write=False)}
+        points = _points(levels, present, ridge, quadratic, write=False, flat=spec.flat_only)
+        by_cp = {p.checkpoint: p for p in points}
         label = _label(ridge, quadratic)
         for cp, point in by_cp.items():
             diagnostics.append(
@@ -1455,11 +1509,13 @@ def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger
 
     sha = mining._commit()
     sources = _sources(present)
-    ids = mining._append_all(registry, list(_records(study, spec, spec_hash, sources, sha, 0)))
+    records = list(_records(study, spec, spec_hash, sources, sha, 0))
+    ids = mining._append_all(registry, ensemble.noting_jumps(records, n_jumps))
     path = ledger.close()
     table = _table(study)
     counts = {
         "holdout days dropped": held,
+        **({} if n_jumps is None else {"jump races dropped (flat only)": n_jumps}),
         "members stacked": len(present.members),
         "members missing": len(missing),
         "variants": len(study.variants),
@@ -1470,7 +1526,7 @@ def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger
     }
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
-        out_dir / f"{PLACEBO_FAMILY}-{stamp}.md",
+        out_dir / f"{spec.family_id}-{stamp}.md",
         _report(
             spec,
             spec_hash,
@@ -1596,21 +1652,31 @@ watch_confirm_app = typer.Typer(
 )
 
 
+FLAT_OPTION = typer.Option(
+    True,
+    "--flat-only/--no-flat-only",
+    help=f"#1065: {FLAT_FAMILY}, every jump race left out (default); --no-flat-only is #1045's "
+    f"{FAMILY}.",
+)
 _PLACEBO_OPTION = typer.Option(
-    False, "--placebo", help=f"The full-model placebo family {PLACEBO_FAMILY} (#1064) instead."
+    False,
+    "--placebo",
+    help=f"The full-model placebo family {PLACEBO_FAMILY} (#1064) instead; flat only, "
+    f"{PLACEBO_FAMILY}{ensemble.FLAT}.",
 )
 
 
 @watch_confirm_app.command("freeze")
-def freeze_command(placebo: bool = _PLACEBO_OPTION) -> None:
+def freeze_command(placebo: bool = _PLACEBO_OPTION, flat_only: bool = FLAT_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
-    registry, spec = default_registry(COUNTRY), watch_spec()
+    registry = default_registry(COUNTRY)
+    spec = flat_watch_spec() if flat_only else watch_spec()
     if placebo:
-        typer.echo(f"frozen {PLACEBO_FAMILY} {freeze_placebo(registry, spec)}")
+        typer.echo(f"frozen {placebo_family_id(spec)} {freeze_placebo(registry, spec)}")
         return
-    typer.echo(f"frozen {FAMILY} {freeze(registry, spec)}")
+    typer.echo(f"frozen {spec.family_id} {freeze(registry, spec)}")
 
 
 @watch_confirm_app.command("run")
@@ -1619,13 +1685,15 @@ def run_command(
         "", help="Last race day of the stack's frame (YYYY-MM-DD); default today."
     ),
     placebo: bool = _PLACEBO_OPTION,
+    flat_only: bool = FLAT_OPTION,
 ) -> None:
     """Refit the v2 stack's grid out of fold, score every rule, comparator and placebo (or, with
     --placebo, every watch-and-confirm variant on the full-model placebo), record one run per
     variant and write the private report and bet ledger; `freeze` first."""
     from horsetrack.core.eval.registry import default_registry
 
-    registry, spec = default_registry(COUNTRY), watch_spec()
+    registry = default_registry(COUNTRY)
+    spec = flat_watch_spec() if flat_only else watch_spec()
     try:
         _check_frozen(registry, spec, placebo=placebo)
     except FamilyNotFrozen as exc:
