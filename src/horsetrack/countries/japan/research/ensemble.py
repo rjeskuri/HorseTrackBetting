@@ -931,6 +931,20 @@ def stack_command(
     typer.echo(f"{len(result.table)} rows; {len(result.loo)} leave-one-out; report {result.report}")
 
 
+@ensemble_app.command("export-level1")
+def export_level1_command() -> None:
+    """#1024: the meld's level-1 members as stack members `<stem>-t11` and `<stem>-t6`, and
+    their manifest, under features/japan/members."""
+    from horsetrack.countries.japan.research import member_exports
+
+    manifest = member_exports.export_level1()
+    for stem, entry in manifest["members"].items():
+        if entry["status"] == "written":
+            typer.echo(f"member {stem}: {entry['rows_written']} rows from {entry['file']}")
+        else:
+            typer.echo(f"missing {stem}: {entry['reason']}")
+
+
 @ensemble_app.command("fit-live")
 def fit_live_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
