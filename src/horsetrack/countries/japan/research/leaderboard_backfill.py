@@ -55,7 +55,9 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   included): one row '<family>/<variant>', kind, rule and note from its params, selection
   ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
   'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
-  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
+  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked). Segment
+  'all', or for a #1033 segment family's record its params['segment'] {column: value} as
+  'column:value' joined by '&' (as Family P's), on every row of the record.
 - every #1045 watch-list family ('japan-watch-confirm-*', one run per variant): one Win row
   '<family>/<variant>', kind, rule text and selection (``predicted_final@T-k``, the decision
   checkpoint) from its params, measured from its walk-forward 'return_per_100' (n in bets) and
@@ -634,11 +636,13 @@ def _plans_rows(
     level = params.get("ci_level")
     found = _development(record)
     option = f"{record.family_id}/{record.variant}"
+    segment = params.get("segment")  # #1033: a segment family's race type, {column: value}
+    named = isinstance(segment, Mapping) and segment
     common = dict(
         family_id=record.family_id,
         ticket=record.ticket,
         pool=pool,
-        segment="all",
+        segment="&".join(f"{k}:{v}" for k, v in segment.items()) if named else "all",
         selection=selection,
         sources=tuple(record.sources),
         variants_searched=size,
