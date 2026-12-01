@@ -49,6 +49,20 @@ family (or #1028's co-placer refinement, `load_stack`'s default) on a flat-only 
 ticket in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
 plans-run ledger --family <id>`) recomputes a frozen family's bets on `run_history`'s inputs with
 the run of record's seed and writes its private ledger, appending no record and writing no report.
+
+#1033's segment families: `SEGMENTS["debut_maiden"]`, the keywords of
+`japan-plans-seg-debut-maiden-v1` on the segment stack `stack_seg_debut_maiden_v1`
+(`ensemble.SEGMENTS`). A family with a `segment` scores a race at T-k only when
+`race_types.segment_labels` of its card (race_class, surface) and its T-k board labels every pair;
+one with an `against` stack (here v2's `stack_c4_v2`, the pointer's all-race stack) builds every
+grid variant again from that stack's p (`<against>-t<k>`) on exactly the races the family scored
+at T-k, its return per 100 yen and the family's gain over it (one meeting bootstrap for both
+sides, `member_filter.paired_gain`) in `StudyResult.against` and on the variant's record
+(`gain_vs_against_per_100`). Each variant's record carries the segment as params['segment']
+({column: value}), so its leaderboard rows name the race type and /best offers them only for a race
+in it (`board.plans_live`). `horsetrack japan plans-run freeze|run --segment debut_maiden`. Flat
+only by default as above (#1065): `japan-plans-seg-debut-maiden-v1-flat`, its stack and its
+against stack read flat only.
 """
 
 from __future__ import annotations
@@ -91,7 +105,7 @@ from horsetrack.countries.japan.models.stacking import PROVENANCE, InvalidProven
 from horsetrack.countries.japan.models.v0.nowcast import NowcastV0
 from horsetrack.countries.japan.models.v0.nowcast_folds import load_folds
 from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingFolds
-from horsetrack.countries.japan.research import bet_ledger, spread_scan
+from horsetrack.countries.japan.research import bet_ledger, ensemble, race_types, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
 from horsetrack.countries.japan.research import predicted_final_inputs as pfi
 from horsetrack.countries.japan.research.ensemble import (
@@ -126,6 +140,18 @@ V2_LABEL = (
     "of japan-ensemble-c4-v2)"
 )
 V2 = {"family_id": "japan-plans-v2", "stack": "stack_c4_v2", "ticket": 835, "label": V2_LABEL}
+# #1033: a segment stack's plans on its races, each variant paired with the all-race stack's
+SEGMENTS = {
+    "debut_maiden": {
+        "family_id": "japan-plans-seg-debut-maiden-v1",
+        "stack": ensemble.SEGMENTS["debut_maiden"]["stack"],
+        "ticket": 1033,
+        "label": "segment: debut and maiden races on stack_seg_debut_maiden_v1, each variant "
+        f"paired with {ensemble.V2['stack']}'s on the same races",
+        "against": ensemble.V2["stack"],
+        "segment": ensemble.SEGMENTS["debut_maiden"]["segment"],
+    }
+}
 READ_POOLS = (*pfi.POOLS, QUINELLA, BRACKET)  # #798's pools and the plans' pair pools
 ORDERING_MANIFESTS = "manifest-ordering_folds-*.json"  # ordering.run_folds' (#797)
 # each cover + upside plan against upside only at its k
@@ -140,12 +166,15 @@ class FamilyNotFrozen(pf.FamilyNotFrozen):
 
 @dataclass(frozen=True)
 class PlanFamily:
-    """Which plan family runs on which stack: v1 by default, `PlanFamily(**V2)` for #835."""
+    """Which plan family runs on which stack: v1 by default, `PlanFamily(**V2)` for #835,
+    `PlanFamily(**SEGMENTS[name])` for a #1033 segment (its races and its all-race stack)."""
 
     family_id: str = FAMILY
     stack: str = STACK
     ticket: int = TICKET
     label: str = PROVISIONAL
+    against: str | None = None  # #1033: the stack each variant is paired with on the same races
+    segment: tuple[tuple[str, str], ...] | None = None  # #1033: race_types' (column, value) pairs
     flat_only: bool = False  # #1065: no jump race scored
     members: dict[str, int] = field(init=False, compare=False)  # member name -> checkpoint
 
@@ -190,7 +219,7 @@ def family_spec(**names: Any) -> dict[str, Any]:
 
 def _spec(fam: PlanFamily) -> dict[str, Any]:
     family, stack = fam.family_id, fam.stack
-    body = {
+    spec = {
         "family_id": family,
         "study": STUDY,
         "ticket": fam.ticket,
@@ -281,15 +310,38 @@ def _spec(fam: PlanFamily) -> dict[str, Any]:
         "(D21); one descriptive row per pairing, '<variant>/vs-upside-only', value the gain",
         "verdicts": "none: every variant x checkpoint is a ranked row (owner reframe, 2026-11-27)",
     }
-    if fam.flat_only:  # #1065; absent otherwise, so v1's and v2's specs are unchanged
-        body["flat_only"] = True
-    return body
+    if fam.segment is not None:  # #1033; v1's and v2's specs have no such key
+        bands = race_types.bands()
+        spec["segment"] = {
+            "labels": [list(pair) for pair in fam.segment],
+            "rule": "a race is scored at T-k only when research/race_types.py segment_labels of "
+            "its card (race_class, surface) and its T-k board labels every (column, value) above; "
+            "the other races are not scored there",
+            "bands": {
+                "class_group": dict(bands["class_group"]),
+                "debut_maiden": list(bands["debut_maiden"]),
+            },
+        }
+    if fam.against is not None:
+        spec["against"] = {
+            "member": f"{fam.against}-t<k>",
+            "rule": "every grid variant at T-k built as above from member "
+            f"{fam.against}-t<k>'s p on exactly the races this family scored at T-k (a race "
+            "without that p there has no bet on that side); this family's return per 100 yen "
+            "less that plan's, each over its own bets on those races, with one meeting bootstrap "
+            "for both sides over the meetings where either bet (member_filter.paired_gain); on "
+            "the variant's record as gain_vs_against_per_100; placebo twins are not paired",
+        }
+    if fam.flat_only:  # #1065; absent otherwise, so v1's, v2's and #1033's specs are unchanged
+        spec["flat_only"] = True
+    return spec
 
 
 def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
     if registry.frozen_spec_hash(fam.family_id) != _spec_hash(_spec(fam)):
-        flag = " --v2" if fam.stack == V2["stack"] else ""
-        flag += "" if fam.flat_only else " --no-flat-only"
+        named = [(V2, " --v2"), *((names, f" --segment {n}") for n, names in SEGMENTS.items())]
+        flags = {PlanFamily(**k): flag for names, flag in named for k in (names, flat_names(names))}
+        flag = flags.get(fam, "") + ("" if fam.flat_only else " --no-flat-only")
         raise FamilyNotFrozen(
             f"{fam.family_id} is not frozen with its spec: run `horsetrack japan plans-run "
             f"freeze{flag}` first; nothing was read"
@@ -353,6 +405,8 @@ class StudyResult:
     report_path: Path
     run_ids: dict[str, str]
     counts: dict[str, int]
+    # #1033: per (variant, checkpoint), the same plan on the against stack on the same races
+    against: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _row(
@@ -466,6 +520,7 @@ def run_study(
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository; write under the data dir")
     stack = _stack_rows(oof_p, fam)
+    rival = None if fam.against is None else _stack_rows(oof_p, PlanFamily(stack=fam.against))
     level = pf._level()
     boot = {"seed": seed, "n_boot": n_boot, "level": level}
     got = _score(
@@ -476,6 +531,7 @@ def run_study(
         ordering_for=ordering_for,
         seed=seed,
         ledger=ledger,
+        against=rival,
     )
     bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
     rows = [
@@ -502,11 +558,12 @@ def run_study(
                     "gain_hi": gain.hi,
                 }
             )
+    against = [] if fam.against is None else _against(fam, got.versus, boot)
     fits = {"nowcast": sorted(got.nowcast_fits), "ordering": sorted(got.ordering_fits)}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     digest = _spec_hash(_spec(fam))
     report_path = out_dir / f"plans-run-japan-{digest[:12]}-{stamp}.md"
-    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot)
+    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against)
     write_report(report_path, text, sources=SOURCES)
     builds = {
         "nowcast": f"nowcast-v0-folds@{_sha256(_canonical(fits['nowcast']))[:16]}",
@@ -517,17 +574,45 @@ def run_study(
     }
     by_variant = {row["variant"]: row for row in rows}
     gains = {p["variant"]: p for p in pairings}
+    versus = {v["variant"]: v for v in against}
     git_sha = _git_sha() or "unknown"
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
     if fam.flat_only:
         notes[JUMP_NOTE] = str(counts[JUMPS_DROPPED])
     run_ids = {
         variant: registry.append(
-            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes)
+            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes, versus)
         )
         for variant, row in by_variant.items()
     }
-    return StudyResult(rows, pairings, report_path, run_ids, dict(counts))
+    return StudyResult(rows, pairings, report_path, run_ids, dict(counts), against)
+
+
+def _against(fam: PlanFamily, versus: Mapping, boot: Mapping) -> list[dict[str, Any]]:
+    """Per grid variant x checkpoint, the against stack's plan on the races the family scored:
+    its return per 100 yen and the family's gain over it (`member_filter.paired_gain`)."""
+    out = []
+    for spec in PLAN_GRID:
+        for k in CHECKPOINTS:
+            races = versus.get((spec, k), [])
+            staked, returned = sum(r[1] for r in races), sum(r[2] for r in races)
+            gain = paired_gain(races, **boot)
+            out.append(
+                {
+                    "variant": variant_id(spec, k),
+                    "pool": spec.pool,
+                    "cover_n": spec.cover_n,
+                    "k": spec.k,
+                    "checkpoint_min": k,
+                    "stack": fam.against,
+                    "n_races": len(races),
+                    "against_return_per_100": 100.0 * returned / staked if staked > 0 else None,
+                    "gain": gain.gain,
+                    "gain_lo": gain.lo,
+                    "gain_hi": gain.hi,
+                }
+            )
+    return out
 
 
 @dataclass
@@ -541,11 +626,38 @@ class _Scored:
     paired: dict[tuple[PlanSpec, int], list[tuple]] = field(
         default_factory=lambda: defaultdict(list)
     )
+    # #1033: (meeting, against staked, against returned, staked, returned) per race either bet
+    versus: dict[tuple[PlanSpec, int], list[tuple]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
     counts: Counter = field(default_factory=Counter)
     scored: set[str] = field(default_factory=set)
     nowcast_fits: set[str] = field(default_factory=set)
     ordering_fits: set[str] = field(default_factory=set)
     used_p: Any = field(default_factory=hashlib.sha256)
+
+
+def _p_at(rows: list[tuple], k: int, board) -> dict[int, float]:
+    """A stack's p at T-k of the runners on the board, finite and positive."""
+    return {
+        h: v for kk, h, v, _, _ in rows if kk == k and h in board.win and math.isfinite(v) and v > 0
+    }
+
+
+def _settle_p(model_p: Mapping[int, float], *, ordering, drawn, race, crowd, runners, paid):
+    """Every grid plan of the race built from `model_p` and settled (`_settled`)."""
+    model = {
+        pool: plans.model_chances(pool, model_p, ordering, starters=drawn, brackets=race.brackets)
+        for pool in plans.POOLS
+    }
+    return _settled(model, crowd, runners=runners, race=race, paid=paid)
+
+
+def _in_segment(race: pf.RaceInput, board, segment) -> bool:
+    """Whether the race's card (race_class, surface) and T-k board are labelled every pair."""
+    card = {"race_class": race.race_class, "surface": race.surface}
+    labels = race_types.segment_labels(card, board)
+    return all(labels.get(column) == value for column, value in segment)
 
 
 def _score(
@@ -557,9 +669,11 @@ def _score(
     ordering_for: Callable[[date], OrderingFit],
     seed: int,
     ledger: Callable[[pd.DataFrame], Any] | None = None,
+    against: Mapping[str, list[tuple]] | None = None,
 ) -> _Scored:
     """Every plan settled on every race at T-11 and T-6 (module docstring), each scored race's
-    tickets handed to `ledger` when given."""
+    tickets handed to `ledger` when given; with `against` (the against stack's rows), each plan
+    built from them too on the races scored."""
     got = _Scored()
     bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
     nowcast_fits, ordering_fits, used_p = got.nowcast_fits, got.ordering_fits, got.used_p
@@ -572,6 +686,8 @@ def _score(
             continue
         own = stack.get(race.race_id, [])
         _check_out_of_fold(race, own, fam.stack)
+        rival = [] if against is None else against.get(race.race_id, [])
+        _check_out_of_fold(race, rival, str(fam.against))
         try:
             nowcast = nowcast_for(race.race_date)
         except KeyError:
@@ -589,12 +705,11 @@ def _score(
             if board is None:
                 counts[f"race: no board at T-{k}"] += 1
                 continue
+            if fam.segment is not None and not _in_segment(race, board, fam.segment):
+                counts[f"race: not in the segment at T-{k}"] += 1
+                continue
             runners = sorted(int(h) for h in board.win)
-            p = {
-                h: v
-                for kk, h, v, _, _ in own
-                if kk == k and h in board.win and math.isfinite(v) and v > 0
-            }
+            p = _p_at(own, k, board)
             if not p:
                 counts[f"race: no stack p at T-{k}"] += 1
                 continue
@@ -608,14 +723,23 @@ def _score(
             projected = pf.project_board(board, nowcast=nowcast, checkpoint_min=k)
             crowd = {pool: plans.crowd_chances(pool, projected, ordering) for pool in plans.POOLS}
             twin = _shuffled(p, seed=seed, race_id=race.race_id, k=k)
+            given = {"ordering": ordering, "drawn": drawn, "race": race, "crowd": crowd}
+            given |= {"runners": runners, "paid": paid}
+            theirs: dict = {}
+            if against is not None:  # the against stack's plans on the race the family scores
+                rival_p = _p_at(rival, k, board)
+                if rival_p:
+                    theirs = _settle_p(rival_p, **given)
+                else:
+                    counts[f"race: no {fam.against} p at T-{k}"] += 1
             for placebo, model_p in ((False, p), (True, twin)):
-                model = {
-                    pool: plans.model_chances(
-                        pool, model_p, ordering, starters=drawn, brackets=race.brackets
-                    )
-                    for pool in plans.POOLS
-                }
-                settled = _settled(model, crowd, runners=runners, race=race, paid=paid)
+                settled = _settle_p(model_p, **given)
+                if against is not None and not placebo:
+                    for spec in PLAN_GRID:
+                        a, b = theirs.get(spec), settled.get(spec)
+                        if a is not None or b is not None:
+                            a, b = (a or (0.0, 0.0))[:2], (b or (0.0, 0.0))[:2]
+                            got.versus[(spec, k)].append((race.meeting_id, *a, *b))
                 for spec, (cost, ret, n_tickets, _) in settled.items():
                     bets[(spec, k, placebo)].append((race.meeting_id, cost, ret, n_tickets))
                 if ledger is not None:
@@ -640,8 +764,10 @@ def _record(
     git_sha: str,
     level: float,
     notes: dict[str, str],
+    versus: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> RunRecord:
     n = row["n_bets"]
+    vs = (versus or {}).get(row["variant"])  # #1033: the against stack's plan, same races
     metrics = []
     if row["return_per_100"] is not None:
         metrics = [
@@ -675,6 +801,8 @@ def _record(
         "nowcast_fit_ids": list(fits["nowcast"]),
         "ordering_fit_ids": list(fits["ordering"]),
     }
+    if fam.segment is not None:  # #1033: the leaderboard row's race type; v1's and v2's have none
+        params["segment"] = dict(fam.segment)
     if pairing is not None:
         params["pairing"] = {
             "against": variant_id(PlanSpec(spec.pool, None, spec.k), row["checkpoint_min"]),
@@ -690,6 +818,24 @@ def _record(
                     pairing["gain_lo"],
                     pairing["gain_hi"],
                     pairing["n_races"],
+                )
+            )
+    if vs is not None:
+        params["against"] = {
+            "member": f"{vs['stack']}-t{row['checkpoint_min']}",
+            "races": "the races this family scored at the checkpoint",
+            "n_races": vs["n_races"],
+            "return_per_100": vs["against_return_per_100"],
+        }
+        if vs["gain"] is not None:
+            metrics.append(
+                FoldMetric(
+                    pf.DEVELOPMENT,
+                    "gain_vs_against_per_100",
+                    vs["gain"],
+                    vs["gain_lo"],
+                    vs["gain_hi"],
+                    vs["n_races"],
                 )
             )
     return RunRecord(
@@ -787,7 +933,10 @@ def load_stack(stack: str = STACK, *, flat_only: bool = False) -> tuple[pd.DataF
     folder = paths.data_dir() / "features" / COUNTRY / "members"
     members = PlanFamily(stack=stack).members
     files = [folder / f"{name}.parquet" for name in members]
-    command = "horsetrack japan ensemble stack" + (" --v2" if stack == V2["stack"] else "")
+    flags = {V2["stack"]: " --v2"} | {
+        names["stack"]: f" --segment {name}" for name, names in SEGMENTS.items()
+    }
+    command = "horsetrack japan ensemble stack" + flags.get(stack, "")
     command += "" if flat_only else " --no-flat-only"
     for path in files:
         if not path.is_file():
@@ -863,13 +1012,18 @@ def run_history(
     return result, inputs_counts
 
 
-def _history_inputs(fam: PlanFamily) -> tuple[dict[str, Any], dict[str, Any]]:
-    """`run_study`'s races, stack rows, nowcasts and ordering fits from the local store (module
-    docstring), and the inputs' counts."""
+def _history_inputs(fam: PlanFamily, *, against: bool = True) -> tuple[dict, dict[str, Any]]:
+    """`run_study`'s races, stack rows (the against stack's too, with `against`), nowcasts and
+    ordering fits from the local store (module docstring), and the inputs' counts."""
     lag = load_board_lag()
     nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
     orderings, manifest_id = load_ordering_folds()
     oof_p, unnumbered = load_stack(fam.stack, flat_only=fam.flat_only)
+    extra = {}
+    if against and fam.against is not None:
+        rival, left_out = load_stack(fam.against, flat_only=fam.flat_only)
+        oof_p = pd.concat([oof_p, rival], ignore_index=True)
+        extra[f"{fam.against} rows without a store runner, left out"] = left_out
     files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
     inputs = {
         "races": (race for path in files for race in race_inputs(path, lag=lag)),
@@ -882,6 +1036,7 @@ def _history_inputs(fam: PlanFamily) -> tuple[dict[str, Any], dict[str, Any]]:
         "holdout days left out": held,
         "ordering folds manifest": manifest_id,
         "stack rows without a store runner, left out": unnumbered,
+        **extra,
     }
     return inputs, counts
 
@@ -892,11 +1047,14 @@ def flat_names(names: Mapping[str, Any]) -> dict[str, Any]:
     return {**names, "family_id": f"{family_id}{FLAT}", "flat_only": True}
 
 
-FAMILIES = {  # family id -> the PlanFamily keywords
+_BASE_FAMILIES = {  # family id -> the PlanFamily keywords, before #1065's flat-only twins
     FAMILY: {},
     V2["family_id"]: V2,
-    f"{FAMILY}{FLAT}": flat_names({}),
-    f"{V2['family_id']}{FLAT}": flat_names(V2),
+    **{names["family_id"]: names for names in SEGMENTS.values()},
+}
+FAMILIES = {  # family id -> the PlanFamily keywords
+    **_BASE_FAMILIES,
+    **{f"{family}{FLAT}": flat_names(names) for family, names in _BASE_FAMILIES.items()},
 }
 
 
@@ -912,7 +1070,7 @@ def write_family_ledger(
     registry = default_registry(COUNTRY) if registry is None else registry
     fam = PlanFamily(**FAMILIES[family_id])
     _check_frozen(registry, fam)
-    inputs, _ = _history_inputs(fam)
+    inputs, _ = _history_inputs(fam, against=False)  # the family's own tickets only
     stack = _stack_rows(inputs.pop("oof_p"), fam)
     spec_hash = _spec_hash(_spec(fam))
     with bet_ledger.open_ledger(family_id=fam.family_id, spec_hash=spec_hash) as writer:
@@ -927,8 +1085,29 @@ def _bounds(lo: float | None, hi: float | None) -> str:
     return "—" if lo is None or hi is None else f"[{pf._num(lo)}, {pf._num(hi)}]"
 
 
-def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot) -> str:
+def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against=()) -> str:
     measured = [r for r in rows if r["return_per_100"] is not None]
+    versus = []
+    if against:
+        versus = [
+            "",
+            f"## Against the all-race stack `{fam.against}`",
+            "",
+            "Each variant less the same plan built from the all-race stack's p, on the races this "
+            "family scored at the checkpoint, with one meeting bootstrap for both sides.",
+            "",
+            "| Variant | Races | Against per 100 | Gain per 100 | Gain CI |",
+            "| --- | --- | --- | --- | --- |",
+            *(
+                f"| `{v['variant']}` | {v['n_races']} | {pf._num(v['against_return_per_100'])} | "
+                f"{pf._num(v['gain'])} | {_bounds(v['gain_lo'], v['gain_hi'])} |"
+                for v in against
+            ),
+        ]
+    segment = []
+    if fam.segment is not None:
+        pairs = ", ".join(f"{c} {v}" for c, v in fam.segment)
+        segment = [f"- segment: only the races labelled {pairs} at T-k (race_types.segment_labels)"]
     lines = [
         f"# The plan family on history per walk-forward fold (Japan, #{fam.ticket}, {fam.label})",
         "",
@@ -938,6 +1117,7 @@ def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot) -> str:
         f"fold scheme `{FOLD_SCHEME}`; "
         f"{len(fits['nowcast'])} nowcast and {len(fits['ordering'])} ordering fold fits (ids on "
         f"the records); seed {seed}, {n_boot} bootstrap replicates",
+        *segment,
         *(f"- {name}: {value}" for name, value in sorted(counts.items())),
         "",
         "## Hypothesis",
@@ -974,6 +1154,7 @@ def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot) -> str:
             f"{_bounds(p['gain_lo'], p['gain_hi'])} |"
             for p in pairings
         ),
+        *versus,
         "",
         "## Alternatives rejected and why",
         "",
@@ -1002,6 +1183,9 @@ plans_run_app = typer.Typer(
 
 
 V2_OPTION = typer.Option(False, "--v2", help="#835: japan-plans-v2 on stack_c4_v2.")
+SEGMENT_OPTION = typer.Option(
+    "", "--segment", help="#1033: a segment family of plans_run.SEGMENTS, e.g. debut_maiden."
+)
 FLAT_OPTION = typer.Option(
     True,
     "--flat-only/--no-flat-only",
@@ -1010,27 +1194,38 @@ FLAT_OPTION = typer.Option(
 )
 
 
-def _names(v2: bool, flat_only: bool) -> dict[str, Any]:
-    names = dict(V2) if v2 else {}
-    return flat_names(names) if flat_only else names
+def _names(v2: bool, segment: str, flat_only: bool = False) -> dict[str, Any]:
+    """The PlanFamily keywords of v1, #835's v2 or a #1033 segment's family; with `flat_only`
+    (#1065) its flat-only family's."""
+    if segment and v2:
+        raise typer.BadParameter("--v2 and --segment name different families: give one")
+    if segment and segment not in SEGMENTS:
+        raise typer.BadParameter(f"no segment {segment!r} (have {', '.join(SEGMENTS)})")
+    names = SEGMENTS[segment] if segment else V2 if v2 else {}
+    return flat_names(names) if flat_only else dict(names)
 
 
 @plans_run_app.command("freeze")
-def freeze_command(v2: bool = V2_OPTION, flat_only: bool = FLAT_OPTION) -> None:
+def freeze_command(
+    v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION, flat_only: bool = FLAT_OPTION
+) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     registry = default_registry(COUNTRY)
-    names = _names(v2, flat_only)
+    names = _names(v2, segment, flat_only)
     family = PlanFamily(**names).family_id
     typer.echo(f"frozen {family} {registry.freeze_family(family, family_spec(**names))}")
 
 
 @plans_run_app.command("run")
-def run_command(v2: bool = V2_OPTION, flat_only: bool = FLAT_OPTION) -> None:
+def run_command(
+    v2: bool = V2_OPTION, segment: str = SEGMENT_OPTION, flat_only: bool = FLAT_OPTION
+) -> None:
     """Score every plan at T-11 and T-6 on the local store per walk-forward fold, recording one
     run per variant x checkpoint in the japan registry and writing the private report; `freeze`
     first. The seed and replicates are the spec's run of record."""
+    names = _names(v2, segment, flat_only)
     try:
-        result, inputs = run_history(**_names(v2, flat_only))
+        result, inputs = run_history(**names)
     except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
