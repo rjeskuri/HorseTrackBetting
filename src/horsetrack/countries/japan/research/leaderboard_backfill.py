@@ -55,13 +55,16 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   included): one row '<family>/<variant>', kind, rule and note from its params, selection
   ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
   'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
-  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
+  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked). Segment
+  'all', or for a #1033 segment family's record its params['segment'] {column: value} as
+  'column:value' joined by '&' (as Family P's), on every row of the record.
 - every #1045 watch-list family ('japan-watch-confirm-*', one run per variant): one Win row
   '<family>/<variant>', kind, rule text and selection (``predicted_final@T-k``, the decision
   checkpoint) from its params, measured from its walk-forward 'return_per_100' (n in bets) and
   'n_meetings', variants_searched the family's size plus the exploratory reads its spec counts;
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
-  row '<family>/<variant>/vs-watch-only'.
+  row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
+  shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -633,11 +636,13 @@ def _plans_rows(
     level = params.get("ci_level")
     found = _development(record)
     option = f"{record.family_id}/{record.variant}"
+    segment = params.get("segment")  # #1033: a segment family's race type, {column: value}
+    named = isinstance(segment, Mapping) and segment
     common = dict(
         family_id=record.family_id,
         ticket=record.ticket,
         pool=pool,
-        segment="all",
+        segment="&".join(f"{k}:{v}" for k, v in segment.items()) if named else "all",
         selection=selection,
         sources=tuple(record.sources),
         variants_searched=size,
@@ -689,6 +694,20 @@ _coplacer_refine_rows = partial(
 _WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
 _WATCH_CONFIRM_FOLD = "walk_forward"
 _WATCH_PAIRING_OPTION = "vs-watch-only"
+# #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
+# model's T-6 ratio. Their rows keep their figures and are relabelled at read time (the registry is
+# append-only); the m > c-only placebo rows read only the crowd's move at T-6 and stay nulls.
+_V1_STILL_ESTIMAND = (
+    "estimand: randomised T-11 watch, then the real T-6 selection (#1064; not a null): "
+)
+
+
+def _watch_relabel(record: RunRecord, text: str) -> str:
+    """`text` (a row's rule) with the v1 still-flagged placebo's estimand named first."""
+    params = record.params
+    if params.get("rule") == "placebo" and params.get("still_flagged") is True:
+        return _V1_STILL_ESTIMAND + text
+    return text
 
 
 def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
@@ -725,7 +744,7 @@ def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
         LeaderboardRow(
             option_id=option,
             kind=kind,
-            rule=rule,
+            rule=_watch_relabel(record, rule),
             n_meetings=_whole(found.get("n_meetings")),
             payout_rate=_pool_rate(pool),
             note=None if metric is not None else (error if _text(error) else "no bet"),
@@ -740,7 +759,7 @@ def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
             LeaderboardRow(
                 option_id=f"{option}/{_WATCH_PAIRING_OPTION}",
                 kind="other",
-                rule=pairing["rule"],
+                rule=_watch_relabel(record, pairing["rule"]),
                 descriptive=True,  # a difference of two returns, not a return: never ranked
                 note=None if gain is not None else "no paired race",
                 **_measured(gain, level),
