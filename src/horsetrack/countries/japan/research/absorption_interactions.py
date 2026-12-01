@@ -848,12 +848,15 @@ def _report(spec, spec_hash, present, missing, table, kept, candidates, counts, 
 
 
 def real_events(years: Iterable[int]) -> pd.DataFrame:
-    """#829's events at T-6 from the capture panel and the frame's going, a year at a time."""
+    """#829's events at T-6 from the capture panel and the frame's going, a year at a time; a
+    year before the frame's start (FRAME_START, the panel's first year) has no capture, so none
+    of its runners has an event known (#811's mining frame reaches back before it)."""
     from horsetrack.countries.japan.frame.blocks.captures import load_captures
     from horsetrack.countries.japan.frame.load import load_frame
+    from horsetrack.countries.japan.frame.spec import FRAME_START
 
     parts = []
-    for year in sorted(set(years)):
+    for year in sorted(y for y in set(years) if y >= FRAME_START.year):
         panel = load_captures([year], columns=list(am.PANEL_COLUMNS))
         going = am.going_table(load_frame([year], columns=list(am._GOING_FRAME_COLUMNS)))
         feats = am.absorption_features(
