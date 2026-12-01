@@ -193,3 +193,57 @@ not nulls. Their estimand is **a randomised T-11 watch, then the real T-6 select
 - **Not run in this PR.** The run on the local store waits on #1067. The tests are synthetic only, so no figure
   exists yet and none would be committed (D21). When it runs, the leaderboard reads each #1045 `watch_confirm` row
   against its `placebo_full` twin rather than v1's still-flagged placebo.
+
+## #1077: the full-model placebo run on the local store
+
+Ticket #1077 (epic #1022). #1064's pre-registered `japan-watch-confirm-placebo-v1` (the non-flat family, the
+twin of #1045's `japan-watch-confirm-v1`) run on the local store now that #1067's decision-time boards have
+landed and `stack_c4_v2` is refreshed. No source changed. Every figure is built on JRA-VAN, so none is printed
+here (D21); counts and design numbers only.
+
+- **Hypothesis, variants, alternatives rejected, what it rules out:** as in #1064's section; the run adds no
+  variant and no exploratory read. The variants are #1045's 210 (6 points x 5 k_w x 7 confirmations).
+- **Stack refresh.** The run read the members #1067 re-exported under `features/japan/members/` (50
+  `japan-ensemble-c4-v2` records of 2026-12-01 with `data_builds` `decision_rows` = `#1067`). Members stacked: 15;
+  missing: 2 (`debut_v1`, `jrdb_v1`, no out-of-fold export, #835's), as in the section above.
+
+### Run
+
+At git `7b7083c` on 2026-12-01, development days only (0 holdout days in the stack's frame, none read;
+`LockedHoldout` never opened):
+
+1. `uv run horsetrack japan watch-confirm freeze --placebo --no-flat-only`: spec hash `0a5332887e1e...`, frozen at
+   12:46 UTC, before any scored read; the freeze record's time precedes all 210 run records (12:47 to 12:56 UTC).
+2. `uv run horsetrack japan watch-confirm run --placebo --no-flat-only`: exit 0 in about 10 minutes. 210 variants
+   measured, 0 failed, 210 records. Private outputs under `$HORSETRACK_DATA_DIR`: the report
+   `reports/watch-confirm/japan-watch-confirm-placebo-v1-9ce723f957b6ecfb.md` and the ledger
+   `reports/ledgers/japan-watch-confirm-placebo-v1-0a5332887e1e.parquet`, whose rows carry `placebo` True.
+3. `uv run horsetrack japan leaderboard`: the private `reports/leaderboard-japan.md` and `.json` regenerated; the
+   family gives 210 comparator Win rows and 210 descriptive pairing rows, all licensed (withheld), each with 210
+   variants searched.
+4. The committed summary `docs/experiments/registry/japan/japan-watch-confirm-placebo-v1.md` by `write_summary`
+   (`studies.ability.write_committed_summary` restricted to the family), every run withheld, and its index line.
+5. `uv run horsetrack japan leaderboard --public`: the public `docs/leaderboard/japan.md` regenerated; its
+   'Withheld (D21)' section now lists the family's 420 option ids (210 comparator rows and 210 `vs-watch-only`
+   pairing rows) beside #1045's, with no figures.
+
+### Leaderboard rows
+
+`leaderboard_backfill` reads each record as a comparator Win row `japan-watch-confirm-placebo-v1/placebo_full@T-6|r<ridge>q<0|1>|kw<k_w|wf>|<m>c|still|still&m>c>`
+(selection `predicted_final@T-6`) and one descriptive pairing row `<option>/vs-watch-only`. Each #1045
+`watch_confirm@T-6|...` row now has its `placebo_full` twin on the same point, k_w and confirmation. All 420 rows are
+withheld (JRA-VAN source, D21): the public `docs/leaderboard/japan.md` lists them by option id only, in its
+'Withheld (D21)' section beside #1045's rows, with no figures; their figures are only in the private
+`reports/leaderboard-japan.md`.
+
+### Caveat
+
+#1045's `japan-watch-confirm-v1` rows were scored on the members as they stood before #1067. This placebo was scored
+on the refreshed members (decision-time boards, late scratches settled as refunds). The pairing of a #1045
+`watch_confirm` row with its `placebo_full` twin across the two families is therefore not on identical inputs. A
+re-run of #1045 on the refreshed stack is not part of this ticket.
+
+### Follow-ups filed
+
+None filed by this PR. Candidate: re-run `japan-watch-confirm-v1` on the refreshed stack (as `-v2`) so each pair
+shares inputs.
