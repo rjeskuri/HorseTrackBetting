@@ -26,6 +26,16 @@ freeze one failed 'run' record), writes a private report through `write_report` 
 ledger (#1023) of every placed ticket. `leaderboard_backfill` reads each record as one return row
 and each measured record's day metrics as descriptive rows '<option>/<metric>'.
 
+#1065, flat only (owner 2026-12-01, "get jumps out of the ensemble"): `freeze` fixes in the spec
+whether the live fit it freezes on is flat only (`live_flat_only`: its family's frozen spec has
+"flat_only": true, `ensemble.flat_family`'s `-flat` family), adding "flat_only": true only then, so
+the spec of a stack that is not flat is unchanged. The run reads the export through
+`plans_run.load_stack(flat_only=<the frozen flag>)`: a flat hedge never reads a stack fitted on
+jump races, nor the other way round (`StackExportMismatch`, one failed 'run' record), wherever the
+pointer has moved since. A flat hedge scores no race on surface "jump": counted
+(`plans_run.JUMPS_DROPPED`) and on every record's notes (`ensemble.JUMP_NOTE`), the cover, the
+upside alone and the placebo on the same races as the hedge.
+
 `horsetrack japan hedge freeze|run`. Nothing here places or sizes a bet.
 """
 
@@ -67,6 +77,7 @@ from horsetrack.countries.japan.models.v0.nowcast import NowcastV0
 from horsetrack.countries.japan.models.v0.ordering import OrderingFit
 from horsetrack.countries.japan.research import bet_ledger, coplacer_refine, plans_run, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
+from horsetrack.countries.japan.research.ensemble import FLAT, JUMP, JUMP_NOTE
 
 COUNTRY, TICKET, HYPOTHESIS_ID, STUDY = "japan", 1029, "P1029", "hedge"
 FAMILY = "japan-hedge-same-race-v1"
@@ -278,10 +289,12 @@ VARIANTS: tuple[Variant, ...] = tuple(
 # --------------------------------------------------------------------------- the pre-registration
 
 
-def family_spec(stack: str) -> dict:
+def family_spec(stack: str, *, flat_only: bool = False) -> dict:
     """The family's plain-JSON spec on the stack whose member stem is `stack` (its export's
-    members `<stack>-t11` and `<stack>-t6`), frozen before any scored read. The flat stake and the
-    cap are not in it: betting.yaml is read at every run."""
+    members `<stack>-t11` and `<stack>-t6`), frozen before any scored read; `flat_only` (#1065)
+    adds "flat_only": true and how a flat run reads the stack and leaves jump races out, else the
+    spec is as before #1065. The flat stake and the cap are not in it: betting.yaml is read at
+    every run."""
     if not isinstance(stack, str) or not stack.strip() or "/" in stack:
         raise ValueError(f"the stack must be a member stem, got {stack!r}")
     spec = {
@@ -396,22 +409,53 @@ def family_spec(stack: str) -> dict:
     }
     spec["folds"] = asdict(load_country_scheme(COUNTRY))
     spec["fold_scheme"] = FOLD_SCHEME
+    if flat_only:  # #1065; absent otherwise, so the spec of a stack that is not flat is unchanged
+        spec["flat_only"] = True
+        spec["stack"]["read"] = (
+            "plans_run.load_stack(flat_only=True): features/japan/members/<member>-t<k>.parquet "
+            "numbered from processed/jravan/runners.parquet; only <member>-t<k> at T-k; an "
+            "export not marked flat only by its writer (ensemble.export_provenance) is refused "
+            "(StackExportMismatch, a failed record 'run'), wherever the pointer has moved since"
+        )
+        spec["jumps"] = (
+            "a race on surface 'jump' is not scored: counted (plans_run.JUMPS_DROPPED) and on "
+            "every record's notes (ensemble.JUMP_NOTE); the cover, the upside alone and the "
+            "placebo on the same races as the hedge"
+        )
     return json.loads(json.dumps(spec))  # tuples to lists: what the registry stores
 
 
+def live_flat_only(registry: Registry) -> bool:
+    """#1065: whether the live fit current.json's "ensemble" entry names is flat only: its
+    family's frozen spec in `registry` has "flat_only": true (`ensemble.spec_body`); a family not
+    frozen there, by its id's suffix `ensemble.FLAT` (`ensemble.flat_family`)."""
+    pointer = coplacer_refine.current_pointer()
+    entry = json.loads(pointer.read_text(encoding="utf-8"))["ensemble"]
+    fit = json.loads((pointer.parent / Path(entry["fit"]).name).read_text(encoding="utf-8"))
+    family = fit.get("family_id") if isinstance(fit, dict) else None
+    if not isinstance(family, str) or not family.strip():
+        raise ValueError(f"the live fit {entry['fit']} names no family_id")
+    frozen = registry.frozen_spec(family)
+    return frozen.get("flat_only") is True if frozen is not None else family.endswith(FLAT)
+
+
 def freeze(registry: Registry) -> str:
-    """Freeze the family on the stack whose live fit current.json's "ensemble" entry names."""
-    return registry.freeze_family(FAMILY, family_spec(coplacer_refine.live_stack()))
+    """Freeze the family on the stack whose live fit current.json's "ensemble" entry names, flat
+    only when that fit is (`live_flat_only`)."""
+    stack = coplacer_refine.live_stack()  # checks the pointer, its entry and the fit's member
+    spec = family_spec(stack, flat_only=live_flat_only(registry))
+    return registry.freeze_family(FAMILY, spec)
 
 
-def frozen_stack(registry: Registry) -> str:
-    """The stack the family's frozen spec names; FamilyNotFrozen unless it is frozen with exactly
-    `family_spec` of that stack."""
+def frozen_stack(registry: Registry) -> tuple[str, bool]:
+    """The stack the family's frozen spec names and whether it is flat only (#1065);
+    FamilyNotFrozen unless it is frozen with exactly `family_spec` of that stack and flag."""
     spec = registry.frozen_spec(FAMILY)
     named = spec.get("stack") if isinstance(spec, dict) else None
     stack = named.get("member") if isinstance(named, dict) else None
+    flat = isinstance(spec, dict) and spec.get("flat_only") is True
     try:
-        same = registry.frozen_spec_hash(FAMILY) == _spec_hash(family_spec(stack))
+        same = registry.frozen_spec_hash(FAMILY) == _spec_hash(family_spec(stack, flat_only=flat))
     except ValueError:
         same = False
     if not same:
@@ -419,7 +463,7 @@ def frozen_stack(registry: Registry) -> str:
             f"{FAMILY} is not frozen with its spec: run `horsetrack japan hedge freeze` first; "
             "nothing was read"
         )
-    return stack
+    return stack, flat
 
 
 # --------------------------------------------------------------------------- the scoring
@@ -465,12 +509,16 @@ def _score(
     nowcast_for: Callable[[date], NowcastV0],
     ordering_for: Callable[[date], OrderingFit],
     seed: int,
+    flat_only: bool = False,
 ) -> _Tally:
     tally = _Tally()
     counts = tally.counts
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
+            continue
+        if flat_only and race.surface == JUMP:  # #1065, before any variant: all on the same races
+            counts[plans_run.JUMPS_DROPPED] += 1
             continue
         own = stack.get(race.race_id, [])
         plans_run._check_out_of_fold(race, own, stem)
@@ -676,7 +724,7 @@ def run_study(
     n_boot: int = DEFAULT_N_BOOT,
 ) -> StudyResult:
     """Score every variant at T-11 and T-6 on #798's races (module docstring)."""
-    stem = frozen_stack(registry)
+    stem, flat = frozen_stack(registry)
     out_dir = coplacer_refine._refuse_repo(out_dir)
     spec_hash = registry.frozen_spec_hash(FAMILY)
     try:
@@ -686,7 +734,13 @@ def run_study(
         stake, cap = limits.flat_stake_yen, limits.day_cap_yen
         rows = plans_run._stack_rows(stack, plans_run.PlanFamily(stack=stem))
         tally = _score(
-            races, rows, stem, nowcast_for=nowcast_for, ordering_for=ordering_for, seed=seed
+            races,
+            rows,
+            stem,
+            nowcast_for=nowcast_for,
+            ordering_for=ordering_for,
+            seed=seed,
+            flat_only=flat,
         )
         with bet_ledger.open_ledger(family_id=FAMILY, spec_hash=spec_hash) as writer:
             boot = {"seed": seed, "n_boot": n_boot}
@@ -709,6 +763,7 @@ def run_study(
                 cap=cap,
                 seed=seed,
                 n_boot=n_boot,
+                flat_only=flat,
             )
     except (FamilyNotFrozen, LicensedOutputInRepo):
         raise
@@ -719,12 +774,26 @@ def run_study(
 
 
 def _finish(
-    tally, results, stem, spec_hash, registry, out_dir, writer, *, stake, cap, seed, n_boot
+    tally,
+    results,
+    stem,
+    spec_hash,
+    registry,
+    out_dir,
+    writer,
+    *,
+    stake,
+    cap,
+    seed,
+    n_boot,
+    flat_only,
 ):
     fits = {"nowcast": sorted(tally.nowcast_fits), "ordering": sorted(tally.ordering_fits)}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     report_path = out_dir / f"{FAMILY}-{spec_hash[:12]}-{stamp}.md"
     counts = {**dict(tally.counts), "ledger tickets": writer.rows}
+    if flat_only:  # #1065: a flat run reports its jump races left out, none included
+        counts[plans_run.JUMPS_DROPPED] = tally.counts[plans_run.JUMPS_DROPPED]
     text = _report(stem, results, counts, fits, spec_hash, seed, n_boot, writer.path, stake, cap)
     write_report(report_path, text, sources=SOURCES)
     builds = {
@@ -735,6 +804,8 @@ def _finish(
         pf.REPORT_BUILD: f"hedge-report@{report_path.name}",
     }
     notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}
+    if flat_only:  # #1065, as plans_run notes its flat families
+        notes[JUMP_NOTE] = str(tally.counts[plans_run.JUMPS_DROPPED])
     run_ids = {}
     for row in results:
         k = row["variant"].checkpoint
@@ -773,20 +844,21 @@ def run_history(
     n_boot: int = DEFAULT_N_BOOT,
 ) -> tuple[StudyResult, dict[str, Any]]:
     """The run of record on the local store: #798's day files with the Quinella rows, the
-    per-fold nowcasts, #797's per-fold ordering fits and the frozen stack's export."""
+    per-fold nowcasts, #797's per-fold ordering fits and the frozen stack's export, read as flat
+    only as the frozen spec says (#1065)."""
     from horsetrack.countries.japan.board.snapshot import load_board_lag
     from horsetrack.countries.japan.models.v0.nowcast_folds import load_folds
     from horsetrack.countries.japan.research import predicted_final_inputs as pfi
 
     registry = default_registry(COUNTRY) if registry is None else registry
-    stem = frozen_stack(registry)
+    stem, flat = frozen_stack(registry)
     out_dir = paths.reports_dir() / STUDY if out_dir is None else out_dir
     coplacer_refine._refuse_repo(out_dir)
     try:
         lag = load_board_lag()
         nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
         orderings, manifest = plans_run.load_ordering_folds()
-        stack, unnumbered = plans_run.load_stack(stem)
+        stack, unnumbered = plans_run.load_stack(stem, flat_only=flat)
         files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
     except Exception as exc:
         _failed(registry, f"{type(exc).__name__}: {exc}")

@@ -34,6 +34,13 @@ freeze`, then `uv run horsetrack japan hedge run`. The Run section below is fill
   `japan-hedge-same-race-v1` before the run reads a race. `<stack>` is the member of the live fit current.json's
   "ensemble" entry names at freeze; the spec names it and the run reads only `<stack>-t<k>` at T-k, wherever the
   pointer has moved since. The run refuses (`FamilyNotFrozen`) unless the family is frozen with exactly that spec.
+- **Flat only (#1065).** Since the owner's 2026-12-01 rule that jump races are out of the ensemble, `ensemble
+  stack --v2` and `fit-live --v2` run the family `japan-ensemble-c4-v2-flat` by default. `freeze` fixes in the spec
+  whether the live fit it freezes on is flat only (its family's frozen spec has "flat_only": true) and adds
+  "flat_only": true only then. The run reads the export with `plans_run.load_stack(flat_only=<that flag>)`, so a
+  flat hedge never reads a stack fitted on jump races (`StackExportMismatch`, a failed record 'run'). A flat hedge
+  scores no race on surface "jump" and counts them on every record's notes (`ensemble.JUMP_NOTE`); the cover, the
+  upside alone and the placebo leave out the same races.
 - **The grid** (`betting.hedge.HEDGE_GRID`): the upside pool in {Quinella, Wide, Forecast} x k in {1.1, 1.25,
   1.5, 2.0}: 12 hedges. #815's `PLAN_GRID` and `plans.POOLS` are unchanged, and #816's and #835's plan families
   keep their spec hashes.

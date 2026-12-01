@@ -27,7 +27,9 @@ most records and on every hedge. Every price, dividend, fit and prediction is ma
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
+import json
 import math
 import statistics
 from collections.abc import Iterable, Mapping
@@ -981,3 +983,82 @@ def files_under(folder):
 
 def write_pointer(data, *, stack: str, family: str, fit_id: str):
     return C.write_pointer(data, stack=stack, family=family, fit_id=fit_id)
+
+
+# --------------------------------------------------------------------------- #1065, stack on disk
+#
+# Since #1065, `ensemble stack --v2` and `fit-live --v2` are flat only by default: the family
+# `japan-ensemble-c4-v2-flat` (`ensemble.flat_family`, frozen with "flat_only": true) fits on no
+# jump race, keeps the member stem STACK, marks its export flat (`ensemble.write_export`) and is the
+# family of the live fit the pointer names. `--no-flat-only` runs `japan-ensemble-c4-v2` as v2 froze
+# it. The hedge's run of record reads the export from disk (`plans_run.load_stack`).
+
+FLAT_FAMILY = f"{STACK_FAMILY}-flat"
+FLAT_RACES = ("N1", "H1", "B1", "A1", "C2")  # the flat run's races, handed in this order
+JUMP_RACES = ("H1", "A1")  # surface "jump", with the stack's p in the export
+FLAT_KEPT = tuple(n for n in FLAT_RACES if n not in JUMP_RACES)
+assert FLAT_KEPT == POINTER_RACES
+# the jump races would be bet: leaving them out moves the ledger
+assert all(any(e.placed for e in expected(OWNER, names=(n,)).values()) for n in JUMP_RACES)
+
+
+def write_live_fit(data, registry, *, flat_only: bool, fit_id: str):
+    """current.json's "ensemble" entry naming a live fit of v2's stack STACK as `ensemble fit-live
+    --v2` leaves it: `japan-ensemble-c4-v2-flat` (frozen in `registry` with "flat_only": true) when
+    `flat_only`, else `japan-ensemble-c4-v2` as v2 froze it; the fit file names the family, the
+    member STACK and the family's spec hash."""
+    from horsetrack.countries.japan.research import ensemble
+
+    spec = ensemble.ensemble_spec(**ensemble.V2)
+    spec = ensemble.flat_family(spec) if flat_only else spec
+    assert spec.family_id == (FLAT_FAMILY if flat_only else STACK_FAMILY) and spec.stack == STACK
+    body = ensemble.spec_body(spec, flat_only=flat_only)
+    spec_hash = registry.freeze_family(spec.family_id, body)
+    pointer = write_pointer(data, stack=STACK, family=spec.family_id, fit_id=fit_id)
+    path = pointer.parent / f"ensemble-{fit_id}.json"
+    fit = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**fit, "spec_hash": spec_hash}), encoding="utf-8")
+    return pointer
+
+
+def write_stack_export(data, *, flat_only: bool | None, names: Iterable[str]) -> None:
+    """STACK's export as `ensemble stack --v2` writes it, `features/japan/members/<STACK>-t<k>
+    .parquet` (the export's columns, no horse_no): marked by `japan-ensemble-c4-v2-flat` as flat
+    when `flat_only`, by `japan-ensemble-c4-v2` as not flat when False, unmarked (written before
+    #1065) when None; and the store's runners (`processed/jravan/runners.parquet`) it is numbered
+    from."""
+    from horsetrack.countries.japan.research import ensemble
+
+    names = tuple(names)
+    frame = stack_frame(names, stems=(STACK,))
+    folder = data / "features" / "japan" / "members"
+    folder.mkdir(parents=True, exist_ok=True)
+    for ck in CHECKPOINTS:
+        member = f"{STACK}-t{ck}"
+        rows = frame.loc[frame["member"] == member, list(ensemble.EXPORT)].reset_index(drop=True)
+        path = folder / f"{member}.parquet"
+        if flat_only is None:
+            rows.to_parquet(path, index=False)
+        else:
+            family = FLAT_FAMILY if flat_only else STACK_FAMILY
+            ensemble.write_export(rows, path, family_id=family, flat_only=flat_only)
+    runners = [
+        {"race_id": race_id(n), "horse_id": f"{race_id(n)}-H{h:02d}", "horse_no": int(h)}
+        for n in names
+        for h in drawn(n)
+    ]
+    store = data / "processed" / "jravan"
+    store.mkdir(parents=True, exist_ok=True)
+    table = pd.DataFrame(runners).astype({"horse_no": "int64"})
+    table.to_parquet(store / "runners.parquet", index=False)
+
+
+def flat_races(names: Iterable[str] = FLAT_RACES, jumps: Iterable[str] = JUMP_RACES) -> list:
+    """The races as #798's reader gives them, the `jumps` on surface "jump"."""
+    from horsetrack.countries.japan.research import ensemble
+
+    jumps = set(jumps)
+    return [
+        dataclasses.replace(make_race(n), surface=ensemble.JUMP) if n in jumps else make_race(n)
+        for n in names
+    ]

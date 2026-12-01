@@ -107,6 +107,17 @@ The run
   stake the flat stake, paid its return in yen, placebo True on the placebo's tickets.
 - A private report under ``out_dir`` through ``write_report``.
 - ``horsetrack japan hedge`` has the commands freeze and run.
+- #1065, flat only (review of PR #1076): ``run_history(*, registry, out_dir, seed, n_boot)`` reads
+  the frozen stack's export from ``$HORSETRACK_DATA_DIR/features/japan/members/<stem>-t<k>.parquet``
+  through ``plans_run.load_stack``, as flat only as the stack the pointer named at ``freeze``: a
+  live fit of a flat family (``japan-ensemble-c4-v2-flat``, its export marked flat by
+  ``ensemble.write_export``) is read and scored, never refused; a race on surface "jump" is not
+  scored and every record of the run carries the number left out under a key naming jumps (as
+  ``plans_run`` notes it); an export not as flat as the frozen stack, though the pointer has
+  moved to it since, is refused (``plans_run.StackExportMismatch``, one failed record, nothing
+  scored); a live fit that is not flat still reads its export that is not flat (marked or not).
+  The other inputs of ``run_history`` (the lag file, the nowcast and ordering folds, the day
+  files and their races) are stubbed with this module's synthetic ones.
 
 All data is synthetic (``hedge_run_support``, whose reference re-derives every ticket and day
 metric and checks at import that each wrong reading gives another table); registries are temp
@@ -935,3 +946,173 @@ def test_the_commands_are_registered():
     plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
     names = set(re.findall(r"(?m)^\W*([a-z][a-z0-9-]*)\s", plain))
     assert {"freeze", "run"} <= names, plain
+
+
+# --------------------------------------------------------------------------- #1065: flat only
+
+
+def _stub_history_inputs(mp, data: Path, races: list) -> None:
+    """`run_history`'s inputs other than the stack's export, which it reads from disk: no lag file,
+    this module's nowcast and ordering folds, and one day file per race (never opened: #798's
+    reader is stubbed to give that race)."""
+    from horsetrack.countries.japan.board import snapshot
+    from horsetrack.countries.japan.models.v0 import nowcast_folds
+    from horsetrack.countries.japan.research import plans_run
+    from horsetrack.countries.japan.research import predicted_final_inputs as pfi
+
+    by_file = {
+        data / "processed" / "jravan" / "odds_timeseries" / f"{race.race_id}.parquet": race
+        for race in races
+    }
+    mp.setattr(snapshot, "load_board_lag", lambda *a, **k: None)
+    mp.setattr(nowcast_folds, "load_folds", lambda *a, **k: H.fold_nowcasts())
+    mp.setattr(plans_run, "load_ordering_folds", lambda *a, **k: (H.ordering_folds(), "synthetic"))
+    mp.setattr(pfi, "v2_day_files", lambda *a, **k: (list(by_file), 0))
+    mp.setattr(plans_run, "race_inputs", lambda path, *a, **k: iter([by_file[Path(path)]]))
+
+
+def _jump_counts(record) -> set[int]:
+    """Every whole number the record carries under a key naming jumps ("jump" in the key, any
+    case): in its params, notes, components or data_builds, or a metric's name."""
+    found: set[int] = set()
+
+    def take(value) -> None:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return
+        if np.isfinite(number) and number == int(number):
+            found.add(int(number))
+
+    for mapping in (record.params, record.notes, record.components, record.data_builds):
+        for key, value in (mapping or {}).items():
+            if "jump" in str(key).lower():
+                take(value)
+    for m in record.metrics:
+        if "jump" in str(m.metric).lower():
+            take(m.value)
+    return found
+
+
+@dataclass
+class History:
+    run: Run | None  # None when run_history raised
+    error: BaseException | None  # what run_history raised, None when it ran
+    records: list  # every record of FAMILY, a failed 'run' one included
+    opened: list
+
+
+def _history(root: Path, *, flat: bool | None, races: list, export_names) -> History:
+    """`freeze` on the live fit the pointer names (flat or not; None: not flat, its export
+    unmarked), then `run_history` on the export written from disk."""
+    from horsetrack.core.eval.registry import default_registry
+
+    data = root / "data"
+    out_dir = data / "reports" / "hedge"
+    opened: list = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(H.DATA_VAR, str(data))
+        _forbid_holdout(mp, opened)
+        registry = default_registry("japan")
+        H.write_live_fit(data, registry, flat_only=bool(flat), fit_id="1065aaaaaaaa")
+        H.write_stack_export(data, flat_only=flat, names=export_names)
+        hr().freeze(registry)
+        _stub_history_inputs(mp, data, races)
+        error = None
+        try:
+            hr().run_history(registry=registry, out_dir=out_dir, seed=H.SEED, n_boot=H.N_BOOT)
+        except Exception as exc:  # recorded for the tests to name
+            error = exc
+        run = None if error is not None else collect(registry, data, out_dir)
+    return History(run, error, registry.records(H.FAMILY), opened)
+
+
+@pytest.fixture(scope="module")
+def flat_history(tmp_path_factory) -> History:
+    """The run of record after `ensemble stack --v2` and `fit-live --v2` (flat only by default):
+    the pointer names `japan-ensemble-c4-v2-flat`'s live fit of stack_c4_v2, whose export is marked
+    flat; two of the races handed in are jump races the export has p for."""
+    root = tmp_path_factory.mktemp("hedge-flat").resolve()
+    return _history(root, flat=True, races=H.flat_races(), export_names=H.FLAT_RACES)
+
+
+def _same_ledger(run: Run, names, *, leave_out=()) -> None:
+    want = H.expected(H.OWNER, names=names)
+    stake = float(H.OWNER[0])
+    assert any(want[key].placed for key in H.MEASURED_KEYS), "premise: the reference bets"
+    for key in H.MEASURED_KEYS:
+        got = {t for t in ledger_of(run, key) if t[0] not in leave_out}
+        assert got == want_ledger(want[key].placed, stake), key
+        record = next(r for r in run.records if record_key(r) == key)
+        assert record.status == "scored" or not want[key].placed, (key, record.status)
+
+
+def test_run_reads_the_flat_stack_the_pointer_names(flat_history):
+    """With the pointer on a flat family's live fit and its export marked flat, as `ensemble stack`
+    and `fit-live` leave them by default, `freeze` then `run_history` read that export and score:
+    no StackExportMismatch, no failed 'run' record, one record per variant and checkpoint, every
+    flat race's tickets as the reference places them (the owner's limits never bind the cap, so
+    each race's tickets stand alone)."""
+    h = flat_history
+    assert h.error is None, f"run_history on the flat stack the pointer names raised {h.error!r}"
+    assert not [r.params for r in h.records if "role" not in r.params], "a failed 'run' record"
+    assert len(h.run.records) == len(H.KEYS)
+    assert h.opened == []
+    _same_ledger(h.run, H.FLAT_KEPT, leave_out=H.JUMP_RACES)
+
+
+def test_a_flat_run_scores_no_jump_race_and_counts_them(flat_history):
+    """A flat hedge bets no race on surface "jump", though the export has the stack's p for it,
+    and every record of the run carries the jump races it left out (2: per race, or 4: per race
+    and checkpoint) under a key naming jumps, as plans_run's flat families note them."""
+    h = flat_history
+    assert h.error is None, f"run_history on the flat stack the pointer names raised {h.error!r}"
+    jump_ids = {H.race_id(n) for n in H.JUMP_RACES}
+    bet = set(h.run.ledger["race_id"].astype(str))
+    assert bet and not bet & jump_ids, sorted(bet & jump_ids)
+    assert h.run.records
+    n = len(H.JUMP_RACES)
+    for record in h.run.records:
+        assert _jump_counts(record) & {n, 2 * n}, (record.variant, record.params, record.notes)
+
+
+def test_a_flat_hedge_refuses_a_stack_fitted_on_jump_races(tmp_path, monkeypatch):
+    """Frozen on the flat stack the pointer named, the hedge never reads a stack fitted on jump
+    races: after `ensemble stack --v2 --no-flat-only` and `fit-live --v2 --no-flat-only` (the
+    pointer and the export both moved to v2 as frozen, not flat), the run is refused with
+    StackExportMismatch, one failed record and nothing scored or in the ledger."""
+    from horsetrack.core.eval.registry import default_registry
+    from horsetrack.countries.japan.research import plans_run
+
+    data = tmp_path / "data"
+    out_dir = data / "reports" / "hedge"
+    monkeypatch.setenv(H.DATA_VAR, str(data))
+    _forbid_holdout(monkeypatch, [])
+    registry = default_registry("japan")
+    H.write_live_fit(data, registry, flat_only=True, fit_id="1065bbbbbbbb")
+    H.write_stack_export(data, flat_only=True, names=H.POINTER_RACES)
+    hr().freeze(registry)
+    H.write_live_fit(data, registry, flat_only=False, fit_id="1065cccccccc")
+    H.write_stack_export(data, flat_only=False, names=H.POINTER_RACES)
+    _stub_history_inputs(monkeypatch, data, [H.make_race(n) for n in H.POINTER_RACES])
+    with pytest.raises(plans_run.StackExportMismatch):
+        hr().run_history(registry=registry, out_dir=out_dir, seed=H.SEED, n_boot=H.N_BOOT)
+    records = registry.records(H.FAMILY)
+    assert records and all(r.status == "failed" for r in records), [r.status for r in records]
+    assert not [r for r in records if "role" in r.params], "a variant was recorded"
+    ledgers = data / "reports" / "ledgers"
+    assert H.files_under(ledgers) == [] and H.files_under(out_dir) == []
+
+
+@pytest.mark.parametrize("mark", ("not-flat", "unmarked"))
+def test_a_live_stack_that_is_not_flat_still_runs(mark, tmp_path):
+    """No regression for a stack that is not flat: the pointer on `japan-ensemble-c4-v2`'s live fit
+    (`--no-flat-only`) and its export marked not flat, or unmarked (written before #1065), are
+    read and scored as the reference places the tickets."""
+    flat = False if mark == "not-flat" else None
+    races = [H.make_race(n) for n in H.POINTER_RACES]
+    h = _history(tmp_path.resolve(), flat=flat, races=races, export_names=H.POINTER_RACES)
+    assert h.error is None, f"run_history on a stack that is not flat raised {h.error!r}"
+    assert not [r.params for r in h.records if "role" not in r.params], "a failed 'run' record"
+    assert len(h.run.records) == len(H.KEYS)
+    _same_ledger(h.run, H.POINTER_RACES)
