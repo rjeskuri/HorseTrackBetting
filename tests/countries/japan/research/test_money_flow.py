@@ -73,7 +73,8 @@ The harness frame (outline step 2):
   Win price (scratched after T-k) is kept, with ``starter`` False (bool; True for every runner
   with a final Win price), won False, ln_q_final and win_dividend NaN, and its ln_q_proj and
   features as known at T-k; ln_q_final is normalised over the race's starters only. Making only
-  that change to a runner's label leaves every row's ln_q_proj and features unchanged.
+  that change to a runner's label leaves every row's ln_q_proj and features unchanged. A race
+  with no starter (no result in the store yet) has no outcome and no row.
 
 Every value is made up (D21); the data directory is a temp directory.
 """
@@ -1243,6 +1244,87 @@ def test_a_scratch_after_t_k_changes_no_decision_time_value_of_the_harness_frame
     # the outcome does move: horse 1 is no longer in the starters' final prices
     moved = np.abs(a["ln_q_final"].to_numpy(float) - b["ln_q_final"].to_numpy(float))
     assert np.nanmin(moved) > 0.05
+
+
+UNSETTLED_RACE = (
+    # a later race of RS's day on its T-11 and T-6 boards, with features rows and a label row per
+    # runner, but no result yet: no final Win price, no winner, no dividend
+    "RU",
+    date(2020, 2, 2),
+    "M-S",
+    {1: (None, 2.4, 2.3), 2: (None, 3.0, 3.1), 3: (None, 5.0, 4.8), 4: (None, 11.0, 12.0)},
+)
+
+
+def _unsettled_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(features, boards, labels) of UNSETTLED_RACE, in `_late_inputs`' shape."""
+    race, day, meeting, horses = UNSETTLED_RACE
+    rng = np.random.default_rng(10670)
+    labels, boards, feats = [], [], []
+    for h, prices in horses.items():
+        hid = f"{race}-H{h}"
+        labels.append(
+            {
+                "race_id": race,
+                "horse_id": hid,
+                "race_date": day,
+                "meeting_id": meeting,
+                "won": False,
+                "y_final_win_odds": np.nan,
+                "y_win_dividend": np.nan,
+            }
+        )
+        for k, i in CP_COLUMN.items():
+            boards.append(
+                {"race_id": race, "horse_id": hid, "checkpoint": k, "win_odds": prices[i]}
+            )
+            row = {"race_id": race, "horse_no": h, "horse_id": hid, "checkpoint": k}
+            row.update(zip(FEATURE_COLUMNS, rng.normal(size=len(FEATURE_COLUMNS)), strict=True))
+            feats.append(row)
+    features_frame = pd.DataFrame(feats).astype({"horse_no": "int64", "checkpoint": "int64"})
+    features_frame = features_frame.astype(dict.fromkeys(FEATURE_COLUMNS, "float32"))
+    boards_frame = pd.DataFrame(boards).astype({"checkpoint": "int64", "win_odds": "float32"})
+    labels_frame = pd.DataFrame(labels).astype(
+        {"won": "bool", "y_final_win_odds": "float64", "y_win_dividend": "float64"}
+    )
+    return features_frame, boards_frame, labels_frame
+
+
+def test_a_race_with_no_result_yet_has_no_rows_in_the_harness_frame():
+    """A race on its T-k boards, with features and label rows but no final Win price for any
+    runner (no result in the store yet), has no outcome and no row at any checkpoint. The settled
+    races beside it keep every decision row, their late scratches (starter False) included, with
+    the values they have without it."""
+    settled, unsettled = _late_inputs(scratched=True), _unsettled_inputs()
+    features_frame, boards_frame, labels_frame = (
+        pd.concat([a, b], ignore_index=True) for a, b in zip(settled, unsettled, strict=True)
+    )
+    got = money_flow.harness_frame(
+        features_frame.sample(frac=1.0, random_state=3).reset_index(drop=True),
+        boards=boards_frame,
+        labels=labels_frame,
+        nowcasts=Folds(),
+    )
+    got = got.assign(checkpoint=got["checkpoint"].astype(int)).set_index(
+        ["race_id", "horse_id", "checkpoint"]
+    )
+    late = sorted(
+        (race, f"{race}-H1", k)
+        for race, spec in LATE_RACES.items()
+        for k in CP_COLUMN
+        if k >= spec[5]
+    )
+    assert set(late) <= set(got.index), "the settled races' late scratches are decision rows"
+    assert not got.loc[late, "starter"].astype(bool).any()
+    assert UNSETTLED_RACE[0] not in set(got.index.get_level_values("race_id")), "no result: no row"
+
+    base = _late_frame(scratched=True)
+    assert set(got.index) == set(base.index)
+    keys = sorted(base.index)
+    for c in ("starter", "won", "ln_q_final", "ln_q_proj", "win_dividend", *FEATURE_COLUMNS):
+        np.testing.assert_allclose(
+            got.loc[keys, c].to_numpy(float), base.loc[keys, c].to_numpy(float), atol=1e-12
+        )
 
 
 # --------------------------------------------------------------------------- the command

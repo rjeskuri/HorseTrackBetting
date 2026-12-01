@@ -14,7 +14,8 @@ nowcast is read.
   starter missing from the board keeps its race's ln_q_proj null, as before). A runner scratched
   after T-k is a decision row at T-k: ``starter`` False, won false, ln_q_final and win_dividend
   NaN. A runner scratched before T-k (not on its board) is no row at T-k. ``starter`` (bool) is a
-  column of the frame, True on every runner with a final Win price.
+  column of the frame, True on every runner with a final Win price. A race none of whose runners
+  has a result (on its boards, no result in the store yet) has no outcome and no row.
 - ln_q_proj at T-k: ln of 1/odds_proj normalised over the race's decision rows at T-k.
   ln_q_final: ln of 1/win_odds normalised over the race's starters.
 - A race day's features are those of its card as known that morning: a late scratch changes none
@@ -74,6 +75,7 @@ class Race:
     race_id: str
     runners: tuple[Runner, ...]
     dividend: tuple[int, float] | None = None  # (winner's horse_no, WIN yen per 100)
+    settled: bool = True  # False: no result in the store yet (no runner flagged scratched)
 
     @property
     def day(self) -> date:
@@ -103,7 +105,7 @@ def write_store(data: Path, races: list[Race]) -> None:
                 | dict(
                     horse_id=r.horse, horse_no=r.no, jockey_code=r.jockey, trainer_code=r.trainer,
                     actual_wt_kg=r.wt, win_odds=r.final, finish_pos=r.pos,
-                    is_scratched=r.final is None,
+                    is_scratched=r.final is None and race.settled,
                 )
             )  # fmt: skip
     root = data / "processed" / "jravan"
@@ -382,3 +384,60 @@ def test_late_scratches_are_counted_privately_by_year_and_checkpoint(tmp_path):
     for (cp, year), (races, runners) in INCIDENCE_COUNTS.items():
         assert stored.get(f"late_scratch_races_t{cp}_{year}", 0) == races, (cp, year)
         assert stored.get(f"late_scratch_runners_t{cp}_{year}", 0) == runners, (cp, year)
+
+
+# --------------------------------------------------------------------------- no result yet
+
+
+def _unsettled(race_id: str, board) -> Race:
+    """A race of (horse_no, T-11 odds, T-6 odds) runners, each on its boards, whose result is not
+    in the store yet: no final odds, no finish, no scratch flag and no WIN dividend."""
+    tag = race_id.replace(":", "-")
+    runners = tuple(
+        Runner(no, f"{tag}-X{no}", f"{tag}-J{no}", "T1", 56.0, None, None, t11=t11, t6=t6)
+        for no, t11, t6 in board
+    )
+    return Race(race_id, runners, settled=False)
+
+
+# runner 1 of the settled race scratches after T-6: it is on both boards
+SETTLED = _race(
+    "jra:2020-03-01:NAK:01",
+    [(1, None, 2.0, 2.1), (2, 3.0, 3.2, 3.1), (3, 5.0, 5.5, 5.2), (4, 8.0, 7.0, 7.5)],
+    winner=2,
+    dividend=300.0,
+)
+UNSETTLED = [
+    # a later race of the settled race's day, and a race day of its own, logged before results
+    _unsettled("jra:2020-03-01:NAK:02", [(1, 2.6, 2.5), (2, 3.9, 4.0), (3, 6.4, 6.2)]),
+    _unsettled("jra:2021-03-07:NAK:01", [(1, 1.8, 1.9), (2, 4.4, 4.3), (3, 7.5, 7.2)]),
+]
+
+
+def test_a_race_with_no_result_yet_has_no_rows(tmp_path):
+    """A race whose runners are priced on its T-k boards but none of which has a result (its day
+    logged before the results reach the store) has no outcome: no row at any checkpoint, and no
+    late scratch in the counts. The settled race beside it keeps its whole T-k field, its runner
+    scratched after T-6 a row with starter False."""
+    frame, counts, _ = build(tmp_path, [SETTLED, *UNSETTLED])
+
+    horses = {r.no: r.horse for r in SETTLED.runners}
+    for cp in (11, 6):
+        got = rows_at(frame, SETTLED.race_id, cp)
+        assert set(got.index) == set(horses.values()), f"T-{cp}: the late scratch is a row"
+        late = got.loc[horses[1]]
+        assert not bool(late["starter"]) and not bool(late["won"]), cp
+        assert math.isnan(float(late["ln_q_final"])), cp
+        want = ln_shares({r.no: getattr(r, f"t{cp}") for r in SETTLED.runners})
+        for no, horse in horses.items():
+            assert float(got.loc[horse, "ln_q_proj"]) == pytest.approx(want[no], abs=1e-9), cp
+
+    for race in UNSETTLED:
+        assert race.race_id not in set(frame["race_id"].astype(str)), race.race_id
+
+    # the incidence is the settled race's one late scratch at each checkpoint
+    for cp in (11, 6):
+        assert counts.get(f"late_scratch_races_t{cp}_2020", 0) == 1, (cp, counts)
+        assert counts.get(f"late_scratch_runners_t{cp}_2020", 0) == 1, (cp, counts)
+        assert counts.get(f"late_scratch_races_t{cp}_2021", 0) == 0, (cp, counts)
+        assert counts.get(f"late_scratch_runners_t{cp}_2021", 0) == 0, (cp, counts)
