@@ -65,7 +65,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
@@ -252,12 +252,17 @@ def _distance_band(distance: float | None) -> str:
 
 
 def _post_hour(value: object) -> float:
-    """The post's JST hour (hour + minutes / 60); a naive time is JST; NaN unreadable."""
+    """The post's JST hour (hour + minutes / 60) from an ISO time stamp or the store's "HH:MM"
+    local time; a naive time is JST; NaN unreadable."""
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value)
         except ValueError:
-            return math.nan
+            try:
+                clock = time.fromisoformat(value.strip())
+            except ValueError:
+                return math.nan
+            return clock.hour + clock.minute / 60.0
     if not isinstance(value, datetime) or pd.isna(value):
         return math.nan
     local = value.replace(tzinfo=JST) if value.tzinfo is None else value.astimezone(JST)
