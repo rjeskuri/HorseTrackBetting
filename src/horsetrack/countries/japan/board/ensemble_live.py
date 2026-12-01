@@ -28,7 +28,10 @@ shadow log, and nothing places or sizes a bet.
   sum beta (x - mean) / std. The stack is `models.meta`'s MetaFit of `fit["checkpoints"][str(k)]`
   at q over those logp, every `era_pre_reform` segment 0 (live days are post-reform, D10).
   `MissingInput` (a ValueError, its text the status the feed shows) when the stack or a member
-  has no live fit at k, or a horse of q_proj lacks a finite input a member reads.
+  has no live fit at k, or a horse of q_proj lacks a finite input a member reads. A fit made with
+  absent "zero" (#1026, the fit JSON's top-level "absent") reads a member with a live fit but no
+  input for any runner (every feature NaN or not in the inputs) as logp 0.0 on each, as the
+  history's `stacking.join_members(..., absent="zero")` does; input for part of the race raises.
 """
 
 from __future__ import annotations
@@ -233,10 +236,18 @@ def _checkpoint(inputs: pd.DataFrame) -> int:
     return int(values[0])
 
 
-def _member_logp(name: str, member: Mapping, rows: pd.DataFrame, ln_q: np.ndarray) -> np.ndarray:
-    """A member's log P(win) over `rows` as `mining._member` predicts, era_pre_reform 0."""
+def _member_logp(
+    name: str, member: Mapping, rows: pd.DataFrame, ln_q: np.ndarray, *, zero: bool = False
+) -> np.ndarray:
+    """A member's log P(win) over `rows` as `mining._member` predicts, era_pre_reform 0; with
+    `zero`, 0.0 on every row when the member has no input for any of them."""
     features = list(member["features"])
     missing = [f for f in features if f not in rows.columns]
+    if zero and features:
+        have = [f for f in features if f in rows.columns]
+        given = rows[have].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        if np.isnan(given).all():
+            return np.zeros(len(rows), dtype=float)
     if missing:
         raise MissingInput(f"no {name} input {missing[0]}")
     x = rows[features].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
@@ -271,12 +282,13 @@ def ensemble_p(
         raise ValueError("the inputs hold a horse twice")
     rows = inputs.assign(horse_no=numbers).set_index("horse_no").reindex(horses)
     member_fits = fit.get("member_fits") or {}
+    zero = fit.get("absent", "drop") == "zero"  # #1026: written by research.ensemble.fit_live
     frame = pd.DataFrame({"race_id": ["live"] * len(horses)})
     for name in spec.members:
         member = (member_fits.get(name) or {}).get(str(k))
         if not isinstance(member, Mapping):
             raise MissingInput(f"no live fit for {name} at T-{k}")
-        frame[name] = _member_logp(name, member, rows, ln_q)
+        frame[name] = _member_logp(name, member, rows, ln_q, zero=zero)
     for column in spec.segment_cols:
         if column not in LIVE_SEGMENTS:
             raise ValueError(f"no live value for the segment column {column!r}")
