@@ -8,8 +8,12 @@ D17, D19): every variant is a registry record; no holdout is opened and no stake
 report gives the pre-registration and where each result lives once it is run, never a return, interval, share,
 sign or count of races or bets.
 
-**Status: pre-registered; results pending the local run** (`horsetrack japan cross-pool-lead freeze`, then
-`horsetrack japan cross-pool-lead run`). No record of the family exists yet.
+**Status: run** (single run) on the local store on 2026-12-01 at git `8b08a49`: `horsetrack japan cross-pool-lead
+freeze`, spec sha256 `5947ac0cc603885fb1f2f32299adcf09a748229caf0ca18f1c9b9674d8a0ebe0` (frozen before any scored
+read), then `horsetrack japan cross-pool-lead run`: 11 records in the registry family `japan-cross-pool-lead-v1`, all
+scored, none failed, no holdout day read (`LockedHoldout` never opened), D9 folds 2025-Q2 to 2026-Q4. The private
+report is `reports/cross-pool-lead/japan-cross-pool-lead-v1-db09c46480824fb3.md` under `$HORSETRACK_DATA_DIR`; the
+committed registry summary `docs/experiments/registry/japan/japan-cross-pool-lead-v1.md` lists every run, withheld.
 
 ## Owner decisions used
 
@@ -56,8 +60,10 @@ leading signal is already on the available Win board.
 
 ## Variants tried
 
-Pending the local run: 4 packs, 4 placebos, the incumbent, the selector and C4 (11), frozen on the spec before
-any scored read. Figures will stay in the private report under `$HORSETRACK_DATA_DIR/reports/cross-pool-lead/`.
+4 packs (`pack:place`, `pack:quinella`, `pack:bracket`, `pack:consensus`), 4 placebos (`placebo:<pack>`), the
+incumbent, the selector and C4: 11 variants, frozen on the spec before any scored read, each a registry record and
+each scored. Their returns, one-sided meeting-bootstrap bounds, the freshness-matched tables by Win board age band,
+the stability by fold and by year and the payout concentration are in the private report (D21).
 
 ## Alternatives rejected and why
 
@@ -71,13 +77,15 @@ any scored read. Figures will stay in the private report under `$HORSETRACK_DATA
 
 ## What this rules out
 
-Pending the local run.
+The answer is in the private report, against the null (no pack beats the incumbent once the Win board's freshness
+is matched); its direction is withheld here with the figures (D21). It is one run on one frozen spec over the
+folds above: nothing is adopted (D16) and nothing follows for staking.
 
 ## Leaderboard rows
 
-Pending the local run: one Win row per variant `japan-cross-pool-lead-v1/<variant>`, withheld (D21), once the
-leaderboard backfill reads the family.
+None yet: one Win row per variant `japan-cross-pool-lead-v1/<variant>`, withheld (D21), once the leaderboard backfill
+reads the family (#1097).
 
 ## Follow-ups filed
 
-- None yet. The leaderboard backfill does not read this family's records yet; a follow-up adds its adapter.
+- #1097: put #1071's cross-pool lead records on the leaderboard and export its packs as members.

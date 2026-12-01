@@ -46,6 +46,7 @@ per family, each holding that family's runs.
 - [japan-coplacer-place-e15](japan-coplacer-place-e15.md)
 - [japan-coplacer-refine-10am-v1](japan-coplacer-refine-10am-v1.md)
 - [japan-coplacer-refine-v1](japan-coplacer-refine-v1.md)
+- [japan-cross-pool-lead-v1](japan-cross-pool-lead-v1.md)
 - [japan-cross-pool-t2-trial](japan-cross-pool-t2-trial.md)
 - [japan-cross-pool-t2-v1](japan-cross-pool-t2-v1.md)
 - [japan-cross-pool-t2-v2](japan-cross-pool-t2-v2.md)
