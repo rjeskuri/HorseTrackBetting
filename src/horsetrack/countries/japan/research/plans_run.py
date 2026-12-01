@@ -45,8 +45,17 @@ refuses one that was not flat only as the family is (`StackExportMismatch`, a fa
 after the freeze): a flat family never scores on a stack fitted on jump races, nor a historical
 family (or #1028's co-placer refinement, `load_stack`'s default) on a flat-only one.
 
-#1023's ledger: `run_study(ledger=...)` hands each scored race's settled tickets, one row per
-ticket in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
+#1066's day cap: per variant, a race day's tickets (the races of a day come together) are capped
+at ¥30,000 over every venue before they are scored or written (`betting.day_cap`: decided at the
+T-k board's post_utc - k, then venue and race number from the race_id, a race's tickets by model /
+crowd chance, then the combination's first number); `return_per_100` and its counts are the kept
+tickets', `return_per_100_uncapped`, `cap_days_bound` and `cap_tickets_dropped` descriptive
+beside them, on the row and the record's params with `day_cap`. A #1033 segment family is capped
+the same way over the races it scores. The pairings and the against comparison (below) stay
+uncapped: both are paired per race, which capping each side apart would break.
+
+#1023's ledger: `run_study(ledger=...)` hands each race day's kept tickets, one row per ticket
+in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
 plans-run ledger --family <id>`) recomputes a frozen family's bets on `run_history`'s inputs with
 the run of record's seed and writes its private ledger, appending no record and writing no report.
 
@@ -97,7 +106,7 @@ from horsetrack.core.eval.registry import (
     default_registry,
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
-from horsetrack.countries.japan.betting import plans
+from horsetrack.countries.japan.betting import day_cap, plans
 from horsetrack.countries.japan.betting.formations import TicketSet
 from horsetrack.countries.japan.betting.plans import PLAN_GRID, PlanSpec
 from horsetrack.countries.japan.board.snapshot import BRACKET, QUINELLA, BoardLag, load_board_lag
@@ -409,8 +418,25 @@ class StudyResult:
     against: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _cap(got: _Scored, key: tuple[PlanSpec, int, bool]) -> dict[str, Any]:
+    """A variant's `day_cap.FIGURES`: its uncapped return per 100 yen (None without a ticket),
+    the race days the cap bound and the tickets it dropped."""
+    staked, returned = got.uncapped.get(key, (0.0, 0.0))
+    return {
+        "return_per_100_uncapped": 100.0 * returned / staked if staked > 0 else None,
+        "cap_days_bound": int(got.days_bound[key]),
+        "cap_tickets_dropped": int(got.dropped[key]),
+    }
+
+
 def _row(
-    fam: PlanFamily, spec: PlanSpec, k: int, placebo: bool, bets: list[tuple], **boot
+    fam: PlanFamily,
+    spec: PlanSpec,
+    k: int,
+    placebo: bool,
+    bets: list[tuple],
+    cap: Mapping[str, Any],
+    **boot,
 ) -> dict[str, Any]:
     by_meeting: dict[str, list[float]] = {}
     for meeting, cost, ret, _ in bets:
@@ -440,6 +466,7 @@ def _row(
         "return_per_100": 100.0 * returned / staked if staked > 0 else None,
         "ci_lo": lo,
         "ci_hi": hi,
+        **cap,
     }
 
 
@@ -463,37 +490,85 @@ def _settled(
     return out
 
 
-def _ledger_rows(
-    fam: PlanFamily,
+# One settled ticket of a race day, before the day cap: the day cap's order and its settlement.
+_TICKET = (
+    "race_id",
+    "meeting_id",
+    "post_utc",
+    "venue",
+    "race_no",
+    "ratio",
+    "horse_no",
+    "combination",
+    "stake",
+    "paid",
+)
+
+
+def _venue_race(race_id: str) -> tuple[str | None, int | None]:
+    """The venue code and race number of 'jra:<day>:<venue>:<no>'; (None, None) otherwise."""
+    parts = race_id.split(":")
+    if len(parts) == 4 and parts[3].isdigit():
+        return parts[2], int(parts[3])
+    return None, None
+
+
+def _tickets(
     race: pf.RaceInput,
-    k: int,
-    placebo: bool,
+    post_utc: datetime | None,
     settled: Mapping[PlanSpec, tuple],
+    model: Mapping[str, Mapping],
+    crowd: Mapping[str, Mapping],
     paid: spread_scan.Paid,
-) -> list[tuple]:
-    """One `bet_ledger.LEDGER_COLUMNS` row per ticket of `settled`, each settled alone as
-    `spread_scan._settle` settles the set (a refund pays the stake back)."""
-    rows = []
+) -> Iterator[tuple[PlanSpec, tuple]]:
+    """Each plan's tickets as `_TICKET` rows, each settled alone as `spread_scan._settle` settles
+    the set (a refund pays the stake back); its ratio model / crowd chance (NaN without both),
+    its horse_no the combination's first number."""
+    venue, race_no = _venue_race(race.race_id)
     for spec, (_, _, _, tickets) in settled.items():
-        option = f"{fam.family_id}/{variant_id(spec, k, placebo=placebo)}"
         for combo in tickets.combinations:
             one = spread_scan._settle(TicketSet(tickets.pool, (combo,)), paid)
-            rows.append(
-                (
-                    fam.family_id,
-                    option,
-                    race.race_id,
-                    race.race_date,
-                    race.meeting_id,
-                    k,
-                    tickets.pool,
-                    ",".join(str(int(h)) for h in combo),
-                    float(one.cost),
-                    float(one.ret),
-                    placebo,
-                )
-            )
-    return rows
+            m, c = model[spec.pool].get(combo), crowd[spec.pool].get(combo)
+            ratio = m / c if m is not None and c is not None and c > 0 else math.nan
+            text = ",".join(str(int(h)) for h in combo)
+            head = (race.race_id, race.meeting_id, post_utc, venue, race_no, ratio)
+            yield spec, (*head, int(combo[0]), text, float(one.cost), float(one.ret))
+
+
+def _close_day(
+    got: _Scored,
+    fam: PlanFamily,
+    day: date,
+    buffer: Mapping[tuple[PlanSpec, int, bool], list[tuple]],
+    ledger: Callable[[pd.DataFrame], Any] | None,
+) -> None:
+    """One race day's tickets per variant capped at the race-day cap (`betting.day_cap`, decided
+    at post - k), the kept ones gathered per race into `got.bets` and handed to `ledger`."""
+    rows = []
+    for (spec, k, placebo), tickets in buffer.items():
+        key = (spec, k, placebo)
+        staked = sum(t[8] for t in tickets)
+        acc = got.uncapped[key]
+        acc[0], acc[1] = acc[0] + staked, acc[1] + sum(t[9] for t in tickets)
+        if staked > day_cap.CAP_YEN:  # under the cap nothing is dropped: skip the frame
+            frame = pd.DataFrame(tickets, columns=list(_TICKET)).assign(race_date=day)
+            capped = day_cap.cap_bets(frame, checkpoint=k, ratio=frame["ratio"])
+            got.dropped[key] += capped.tickets_dropped
+            got.days_bound[key] += capped.days_bound
+            tickets = [tickets[i] for i in capped.bets.index]
+        races: dict[str, list] = {}
+        for t in tickets:
+            acc = races.setdefault(t[0], [t[1], 0.0, 0.0, 0])
+            acc[1], acc[2], acc[3] = acc[1] + t[8], acc[2] + t[9], acc[3] + 1
+        got.bets[key].extend(tuple(v) for v in races.values())
+        if ledger is not None:
+            option = f"{fam.family_id}/{variant_id(spec, k, placebo=placebo)}"
+            rows += [
+                (fam.family_id, option, t[0], day, t[1], k, spec.pool, t[7], t[8], t[9], placebo)
+                for t in tickets
+            ]
+    if rows:
+        ledger(pd.DataFrame(rows, columns=list(bet_ledger.LEDGER_COLUMNS)))
 
 
 def run_study(
@@ -511,7 +586,8 @@ def run_study(
 ) -> StudyResult:
     """Score every plan at T-11 and T-6 on the development races (module docstring); a race
     `nowcast_for` or `ordering_for` raises KeyError for is not scored. `ledger`, when given, is
-    handed each scored race's settled tickets as a frame of `bet_ledger.LEDGER_COLUMNS`; the rows,
+    handed each race day's tickets kept by the day cap as a frame of `bet_ledger.LEDGER_COLUMNS`;
+    the races of a day must come together (ValueError otherwise); the rows,
     report and records are the same without it. `**names`: the family (`**V2` for #835's), v1
     without."""
     fam = PlanFamily(**names)
@@ -535,7 +611,15 @@ def run_study(
     )
     bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
     rows = [
-        _row(fam, spec, k, placebo, bets.get((spec, k, placebo), []), **boot)
+        _row(
+            fam,
+            spec,
+            k,
+            placebo,
+            bets.get((spec, k, placebo), []),
+            _cap(got, (spec, k, placebo)),
+            **boot,
+        )
         for spec in PLAN_GRID
         for k in CHECKPOINTS
         for placebo in (False, True)
@@ -617,12 +701,19 @@ def _against(fam: PlanFamily, versus: Mapping, boot: Mapping) -> list[dict[str, 
 
 @dataclass
 class _Scored:
-    """What `_score` gathers over the races: each (plan, k, placebo)'s bets, each pairing's races,
-    the counts, the scored races, the fits used and the hash of the stack's p read."""
+    """What `_score` gathers over the races: each (plan, k, placebo)'s bets kept by the day cap
+    (meeting, staked, returned, tickets per race), its uncapped staked and returned, its tickets
+    dropped and days the cap bound; each pairing's races (uncapped), the counts, the scored races,
+    the fits used and the hash of the stack's p read."""
 
     bets: dict[tuple[PlanSpec, int, bool], list[tuple]] = field(
         default_factory=lambda: defaultdict(list)
     )
+    uncapped: dict[tuple[PlanSpec, int, bool], list[float]] = field(
+        default_factory=lambda: defaultdict(lambda: [0.0, 0.0])
+    )
+    dropped: Counter = field(default_factory=Counter)
+    days_bound: Counter = field(default_factory=Counter)
     paired: dict[tuple[PlanSpec, int], list[tuple]] = field(
         default_factory=lambda: defaultdict(list)
     )
@@ -644,12 +735,17 @@ def _p_at(rows: list[tuple], k: int, board) -> dict[int, float]:
     }
 
 
-def _settle_p(model_p: Mapping[int, float], *, ordering, drawn, race, crowd, runners, paid):
-    """Every grid plan of the race built from `model_p` and settled (`_settled`)."""
-    model = {
+def _model_chances(model_p: Mapping[int, float], *, ordering, drawn, race) -> dict[str, Mapping]:
+    """Each pool's model chances of the race built from `model_p`."""
+    return {
         pool: plans.model_chances(pool, model_p, ordering, starters=drawn, brackets=race.brackets)
         for pool in plans.POOLS
     }
+
+
+def _settle_p(model_p: Mapping[int, float], *, ordering, drawn, race, crowd, runners, paid):
+    """Every grid plan of the race built from `model_p` and settled (`_settled`)."""
+    model = _model_chances(model_p, ordering=ordering, drawn=drawn, race=race)
     return _settled(model, crowd, runners=runners, race=race, paid=paid)
 
 
@@ -671,12 +767,16 @@ def _score(
     ledger: Callable[[pd.DataFrame], Any] | None = None,
     against: Mapping[str, list[tuple]] | None = None,
 ) -> _Scored:
-    """Every plan settled on every race at T-11 and T-6 (module docstring), each scored race's
-    tickets handed to `ledger` when given; with `against` (the against stack's rows), each plan
-    built from them too on the races scored."""
+    """Every plan settled on every race at T-11 and T-6 (module docstring), capped per race day
+    and variant once the day's races are read (the races of a day come together, else
+    ValueError), each day's kept tickets handed to `ledger` when given; with `against` (the
+    against stack's rows), each plan built from them too on the races scored (uncapped, as the
+    pairings)."""
     got = _Scored()
-    bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
+    paired, counts, scored = got.paired, got.counts, got.scored
     nowcast_fits, ordering_fits, used_p = got.nowcast_fits, got.ordering_fits, got.used_p
+    day, closed = None, set()
+    buffer: dict[tuple[PlanSpec, int, bool], list[tuple]] = defaultdict(list)
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
@@ -684,6 +784,17 @@ def _score(
         if fam.flat_only and race.surface == JUMP:
             counts[JUMPS_DROPPED] += 1
             continue
+        if race.race_date != day:
+            if day is not None:
+                _close_day(got, fam, day, buffer, ledger)
+                closed.add(day)
+                buffer.clear()
+            if race.race_date in closed:
+                raise ValueError(
+                    f"{race.race_id}: its race day {race.race_date} came apart from its other "
+                    "races; the day cap needs each day's races together"
+                )
+            day = race.race_date
         own = stack.get(race.race_id, [])
         _check_out_of_fold(race, own, fam.stack)
         rival = [] if against is None else against.get(race.race_id, [])
@@ -699,7 +810,6 @@ def _score(
             counts["race: no ordering fit for its fold, not scored"] += 1
             continue
         paid = spread_scan._paid(race.paid.loc[race.paid["race_id"].to_numpy() == race.race_id])
-        tickets: list[tuple] = []
         for k in CHECKPOINTS:
             board = race.boards.get(k)
             if board is None:
@@ -733,24 +843,23 @@ def _score(
                 else:
                     counts[f"race: no {fam.against} p at T-{k}"] += 1
             for placebo, model_p in ((False, p), (True, twin)):
-                settled = _settle_p(model_p, **given)
+                model = _model_chances(model_p, ordering=ordering, drawn=drawn, race=race)
+                settled = _settled(model, crowd, runners=runners, race=race, paid=paid)
                 if against is not None and not placebo:
                     for spec in PLAN_GRID:
                         a, b = theirs.get(spec), settled.get(spec)
                         if a is not None or b is not None:
                             a, b = (a or (0.0, 0.0))[:2], (b or (0.0, 0.0))[:2]
                             got.versus[(spec, k)].append((race.meeting_id, *a, *b))
-                for spec, (cost, ret, n_tickets, _) in settled.items():
-                    bets[(spec, k, placebo)].append((race.meeting_id, cost, ret, n_tickets))
-                if ledger is not None:
-                    tickets.extend(_ledger_rows(fam, race, k, placebo, settled, paid))
+                for spec, ticket in _tickets(race, board.post_utc, settled, model, crowd, paid):
+                    buffer[(spec, k, placebo)].append(ticket)
                 for cover, upside in () if placebo else PAIRINGS:
                     if upside in settled:  # cover + upside holds upside only's tickets
                         a_cost, a_ret = settled[cover][:2]
                         b_cost, b_ret = settled[upside][:2]
                         paired[(cover, k)].append((race.meeting_id, b_cost, b_ret, a_cost, a_ret))
-        if tickets:
-            ledger(pd.DataFrame(tickets, columns=list(bet_ledger.LEDGER_COLUMNS)))
+    if day is not None:
+        _close_day(got, fam, day, buffer, ledger)
     counts["race: scored"] = len(scored)
     return got
 
@@ -800,6 +909,8 @@ def _record(
         "ci_level": level,
         "nowcast_fit_ids": list(fits["nowcast"]),
         "ordering_fit_ids": list(fits["ordering"]),
+        "day_cap": day_cap.CAP_YEN,
+        **{name: row[name] for name in day_cap.FIGURES},
     }
     if fam.segment is not None:  # #1033: the leaderboard row's race type; v1's and v2's have none
         params["segment"] = dict(fam.segment)
@@ -1131,14 +1242,19 @@ def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against=())
         "",
         f"{len(PLAN_GRID)} plans x {len(CHECKPOINTS)} checkpoints, each with its placebo twin "
         f"(the stack's p shuffled within the race) = {len(rows)} rows, {len(measured)} with a "
-        "bet; every row, failures included:",
+        f"bet; every row, failures included. The figures are the tickets kept by the "
+        f"{day_cap.CAP_YEN} yen race-day cap (D19, per variant over every venue in decision-time "
+        "order); the uncapped return, the days the cap bound and the tickets it dropped are "
+        "descriptive:",
         "",
-        "| Variant | Bets | Tickets | Meetings | Staked | Returned | Per 100 | CI |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Variant | Bets | Tickets | Meetings | Staked | Returned | Per 100 | CI | Uncapped | "
+        "Days capped | Dropped |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         *(
             f"| `{r['variant']}` | {r['n_bets']} | {r['n_tickets']} | {r['n_meetings']} | "
             f"{r['staked_yen']:.0f} | {r['returned_yen']:.0f} | {pf._num(r['return_per_100'])} | "
-            f"{_bounds(r['ci_lo'], r['ci_hi'])} |"
+            f"{_bounds(r['ci_lo'], r['ci_hi'])} | {pf._num(r['return_per_100_uncapped'])} | "
+            f"{r['cap_days_bound']} | {r['cap_tickets_dropped']} |"
             for r in rows
         ),
         "",

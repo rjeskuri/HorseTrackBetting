@@ -31,8 +31,13 @@ the ratio is p / exp(ln_q_proj), the move m = ln_q_proj(T-6) - ln_q_proj(T-11). 
   race at T-11, then every (d) variant) and `t6_flags` (T-6 ratio >= k_w alone).
 
 A rule reads only the rows at T-11 and T-6 and only p, ln_q_proj and the keys there; the outcome
-columns settle. `why_t6` is the descriptive table behind "why T-6 is not better", in the private
-report and never ranked.
+columns settle. Every variant's bets are capped at the ¥30,000 race day before settlement and the
+ledger (`betting.day_cap`, #1066): decided at post - T-k (T-6 for the paired rules), a race's
+tickets by the higher ratio (T-6's for the paired rules, the move for `crowd_move`); the scored
+figures are the kept bets', the uncapped return, the days the cap bound and the bets dropped
+descriptive beside them (the table and the record's params, with `day_cap`). The walk-forward
+picks and the pairing with watch-only read the uncapped bets. `why_t6` is the descriptive table
+behind "why T-6 is not better", in the private report and never ranked.
 
 `run(member_files, *, frame, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it reads
 anything unless `spec.family_id` is frozen with exactly `family_spec(spec)`; drops every holdout
@@ -82,6 +87,7 @@ from horsetrack.core.eval.bootstrap import paired_bootstrap
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec_hash
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
+from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.research import ensemble, mining
 from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 
@@ -463,7 +469,7 @@ def _bets(table: pd.DataFrame) -> pd.DataFrame:
     return table.assign(stake=STAKE, payout=_paid(table) * STAKE / 100.0).reset_index(drop=True)
 
 
-_CARRIED = ("meeting_id", "race_date", "won", "win_dividend", "member_fold")
+_CARRIED = ("meeting_id", "race_date", "won", "win_dividend", "member_fold", *day_cap.SPINE)
 
 
 def _keys(table: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -793,7 +799,8 @@ def _points(
         if write:
             path = mining._write_member(export, path)
         keep = np.isfinite(p)
-        rows = data.loc[keep, list(_ROW_COLUMNS)].assign(
+        spine = [c for c in day_cap.SPINE if c in data.columns]  # the day cap's order (#1066)
+        rows = data.loc[keep, [*_ROW_COLUMNS, *spine]].assign(
             p=p[keep], member_fold=export["member_fold"].astype(str).to_numpy(dtype=object)
         )
         gain = ensemble._gain(ensemble._scored_rows(data, p))
@@ -989,22 +996,29 @@ class _Study:
         self.spec, self.ledger, self.level = spec, ledger, level
         self.variants: list[_Variant] = []
 
-    def add(self, variant: str, rule: str, checkpoint: int, params: dict, make) -> pd.DataFrame:
-        """Settle `make()`'s bets as one variant; a failure is a failed variant (the run goes
-        on). Returns the bets (empty on a failure)."""
+    def add(
+        self, variant: str, rule: str, checkpoint: int, params: dict, make, by: str = "p"
+    ) -> pd.DataFrame:
+        """Settle `make()`'s bets as one variant, capped per race day first (decided at post -
+        `checkpoint`, a race's tickets by the higher `by`: the ratio p / q_proj for "p", else that
+        column); a failure is a failed variant (the run goes on). Returns the uncapped bets
+        (empty on a failure), which the descriptive pairing reads."""
         spec = self.spec
         try:
             bets = make()
-            summary = _settle(bets, n_boot=spec.n_boot, level=self.level, seed=spec.seed)
+            ratio = _ratio(bets) if by == "p" else bets[by].to_numpy(dtype=float)
+            capped = day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio)
+            kept = capped.bets.reset_index(drop=True)
+            summary = _settle(kept, n_boot=spec.n_boot, level=self.level, seed=spec.seed)
+            summary |= mining.cap_figures(bets, capped)
         except Exception as exc:  # a variant that cannot be settled is a failed record
             error = f"{type(exc).__name__}: {exc}"
-            self.variants.append(
-                _Variant(variant, rule, checkpoint, params, dict(mining._NO_BET), error=error)
-            )
+            failed = dict(mining._NO_BET) | mining.NO_CAP
+            self.variants.append(_Variant(variant, rule, checkpoint, params, failed, error=error))
             return pd.DataFrame(columns=["race_id", "meeting_id", "stake", "payout"])
         self.variants.append(_Variant(variant, rule, checkpoint, params, summary))
         option = f"{spec.family_id}/{variant}"
-        self.ledger.add(option, bets, checkpoint, placebo=rule in PLACEBO_RULES)
+        self.ledger.add(option, kept, checkpoint, placebo=rule in PLACEBO_RULES)
         return bets
 
     def pair(self, watch: pd.DataFrame, bets: pd.DataFrame) -> None:
@@ -1078,6 +1092,7 @@ def _watch_variants(study, spec, rule, both, picks, kw, label, base, members) ->
             lambda both=both, k_w=k_w, c=c, still=still: _bets(
                 both.loc[_confirmed(both, k_w, c, still)]
             ),
+            by="ratio_6",
         )
         study.pair(watch, bets)
 
@@ -1185,6 +1200,7 @@ def _point_rules(
                 f"T-6 p / q_proj >= {_kw_text(kw)} (no T-11 watch)",
             },
             lambda k_w=k_w: _bets(real.loc[real["ratio_6"].to_numpy(dtype=float) >= k_w]),
+            by="ratio_6",
         )
         if kw != "wf":
             why.append({"point": label} | _why(real, float(kw)))
@@ -1203,6 +1219,7 @@ def _crowd_rules(study: _Study, spec: WatchConfirmSpec, both: pd.DataFrame) -> N
                 f"than {c:g} from T-11 to T-6 (no model)",
             },
             lambda c=c: _bets(both.loc[both["m"].to_numpy(dtype=float) > c]),
+            by="m",  # no model: a race's tickets by the larger move
         )
 
 
@@ -1241,18 +1258,22 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
                     v.paired_races,
                 )
             )
-        params = {
-            "rule": v.rule,
-            "checkpoint": int(v.checkpoint),
-            "kind": RULE_KINDS[v.rule],
-            "selection": f"predicted_final@T-{int(v.checkpoint)}",
-            "pool": POOL,
-            "stake_yen": int(STAKE),
-            "ci_level": level,
-            "stack": spec.stack.stack,
-            "exploratory_variants": explored,
-            "spec_hash": spec_hash,
-        } | v.params
+        params = (
+            {
+                "rule": v.rule,
+                "checkpoint": int(v.checkpoint),
+                "kind": RULE_KINDS[v.rule],
+                "selection": f"predicted_final@T-{int(v.checkpoint)}",
+                "pool": POOL,
+                "stake_yen": int(STAKE),
+                "ci_level": level,
+                "stack": spec.stack.stack,
+                "exploratory_variants": explored,
+                "spec_hash": spec_hash,
+            }
+            | v.params
+            | mining.cap_params(v.summary)
+        )
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",
             family_id=spec.family_id,
@@ -1576,17 +1597,22 @@ def _report(
         "",
         "## Every variant",
         "",
-        "Return per ¥100 at win_dividend with its one-sided meeting-bootstrap bounds; the gain is "
-        "the confirmation less watch-only on the races the watch bet.",
+        "Return per ¥100 at win_dividend with its one-sided meeting-bootstrap bounds, on the bets "
+        f"kept by the {day_cap.CAP_YEN} yen race-day cap (D19; the uncapped return, the days the "
+        "cap bound and the tickets it dropped beside it, descriptive); the gain is the "
+        "confirmation less watch-only on the races the watch bet, uncapped (descriptive).",
         "",
-        "| variant | status | bets | meetings | return | lo | hi | gain | lo | hi | races |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| variant | status | bets | meetings | return | lo | hi | gain | lo | hi | races | "
+        "uncapped | days capped | dropped |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in table.itertuples(index=False):
         lines.append(
             f"| {r.variant.replace('|', '/')} | {r.status} | {int(r.n_bets)} | "
             f"{int(r.n_meetings)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} | {_fmt(r.ci_hi)} | "
-            f"{_fmt(r.gain)} | {_fmt(r.gain_lo)} | {_fmt(r.gain_hi)} | {int(r.paired_races)} |"
+            f"{_fmt(r.gain)} | {_fmt(r.gain_lo)} | {_fmt(r.gain_hi)} | {int(r.paired_races)} | "
+            f"{_fmt(r.return_per_100_uncapped)} | {int(r.cap_days_bound)} | "
+            f"{int(r.cap_tickets_dropped)} |"
         )
     picked = table.loc[table["picks"].notna()]
     if len(picked):
