@@ -70,6 +70,7 @@ from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
+from horsetrack.countries.japan.research.board_shape import board_shape_app
 from horsetrack.countries.japan.research.coplacer_refine import coplacer_refine_app
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.cross_pool_lead import cross_pool_lead_app
@@ -155,6 +156,7 @@ japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
+japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
 japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
 japan.add_typer(late_window_app, name="late-window")

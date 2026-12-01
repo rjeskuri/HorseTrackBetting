@@ -65,6 +65,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
   row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
   shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
+- every #1072 board-shape family ('japan-board-shape-*', one run per variant): read as a
+  watch-list record (no pairing row).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -692,6 +694,7 @@ _coplacer_refine_rows = partial(
 
 # research/watch_confirm.py's families, one record per variant.
 _WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
+_BOARD_SHAPE_PREFIX = "japan-board-shape-"  # research/board_shape.py (#1072), the same records
 _WATCH_CONFIRM_FOLD = "walk_forward"
 _WATCH_PAIRING_OPTION = "vs-watch-only"
 # #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
@@ -912,7 +915,9 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
-        if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_WATCH_CONFIRM_PREFIX, _BOARD_SHAPE_PREFIX)
+        ):
             return _watch_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
