@@ -33,6 +33,11 @@ missing included, appends one failed record per checkpoint.
 #835's v2: `V2`, the keywords `family_spec`, `run_study`, `run_history` and `load_stack` take for
 `japan-plans-v2`, the same grid and checkpoints on the full stack `stack_c4_v2` (`ensemble.V2`),
 frozen and recorded under its own family beside v1's (`horsetrack japan plans-run freeze|run --v2`).
+
+#1023's ledger: `run_study(ledger=...)` hands each scored race's settled tickets, one row per
+ticket in `bet_ledger.LEDGER_COLUMNS`, to the callable; `write_family_ledger` (`horsetrack japan
+plans-run ledger --family <id>`) recomputes a frozen family's bets on `run_history`'s inputs with
+the run of record's seed and writes its private ledger, appending no record and writing no report.
 """
 
 from __future__ import annotations
@@ -68,15 +73,16 @@ from horsetrack.core.eval.registry import (
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.betting import plans
+from horsetrack.countries.japan.betting.formations import TicketSet
 from horsetrack.countries.japan.betting.plans import PLAN_GRID, PlanSpec
 from horsetrack.countries.japan.board.snapshot import BRACKET, QUINELLA, BoardLag, load_board_lag
 from horsetrack.countries.japan.models.stacking import PROVENANCE, InvalidProvenance
 from horsetrack.countries.japan.models.v0.nowcast import NowcastV0
 from horsetrack.countries.japan.models.v0.nowcast_folds import load_folds
 from horsetrack.countries.japan.models.v0.ordering import OrderingFit, OrderingFolds
+from horsetrack.countries.japan.research import bet_ledger, spread_scan
 from horsetrack.countries.japan.research import predicted_final as pf
 from horsetrack.countries.japan.research import predicted_final_inputs as pfi
-from horsetrack.countries.japan.research import spread_scan
 from horsetrack.countries.japan.research.ensemble import read_members
 from horsetrack.countries.japan.research.member_filter import paired_gain
 
@@ -367,8 +373,8 @@ def _settled(
     runners: list[int],
     race: pf.RaceInput,
     paid: spread_scan.Paid,
-) -> dict[PlanSpec, tuple[float, float, int]]:
-    """Each grid plan with a ticket and its pool paid: (staked, returned, tickets)."""
+) -> dict[PlanSpec, tuple[float, float, int, TicketSet]]:
+    """Each grid plan with a ticket and its pool paid: (staked, returned, tickets, the set)."""
     out = {}
     for spec in PLAN_GRID:
         tickets = plans.build_plan(
@@ -376,8 +382,41 @@ def _settled(
         )
         if tickets is not None and tickets.pool in paid:
             got = spread_scan._settle(tickets, paid)
-            out[spec] = (float(got.cost), float(got.ret), tickets.n_tickets)
+            out[spec] = (float(got.cost), float(got.ret), tickets.n_tickets, tickets)
     return out
+
+
+def _ledger_rows(
+    fam: PlanFamily,
+    race: pf.RaceInput,
+    k: int,
+    placebo: bool,
+    settled: Mapping[PlanSpec, tuple],
+    paid: spread_scan.Paid,
+) -> list[tuple]:
+    """One `bet_ledger.LEDGER_COLUMNS` row per ticket of `settled`, each settled alone as
+    `spread_scan._settle` settles the set (a refund pays the stake back)."""
+    rows = []
+    for spec, (_, _, _, tickets) in settled.items():
+        option = f"{fam.family_id}/{variant_id(spec, k, placebo=placebo)}"
+        for combo in tickets.combinations:
+            one = spread_scan._settle(TicketSet(tickets.pool, (combo,)), paid)
+            rows.append(
+                (
+                    fam.family_id,
+                    option,
+                    race.race_id,
+                    race.race_date,
+                    race.meeting_id,
+                    k,
+                    tickets.pool,
+                    ",".join(str(int(h)) for h in combo),
+                    float(one.cost),
+                    float(one.ret),
+                    placebo,
+                )
+            )
+    return rows
 
 
 def run_study(
@@ -390,11 +429,14 @@ def run_study(
     out_dir: Path | str,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
+    ledger: Callable[[pd.DataFrame], Any] | None = None,
     **names: Any,
 ) -> StudyResult:
     """Score every plan at T-11 and T-6 on the development races (module docstring); a race
-    `nowcast_for` or `ordering_for` raises KeyError for is not scored. `**names`: the family
-    (`**V2` for #835's), v1 without."""
+    `nowcast_for` or `ordering_for` raises KeyError for is not scored. `ledger`, when given, is
+    handed each scored race's settled tickets as a frame of `bet_ledger.LEDGER_COLUMNS`; the rows,
+    report and records are the same without it. `**names`: the family (`**V2` for #835's), v1
+    without."""
     fam = PlanFamily(**names)
     _check_frozen(registry, fam)
     out_dir = Path(out_dir)
@@ -403,13 +445,99 @@ def run_study(
     stack = _stack_rows(oof_p, fam)
     level = pf._level()
     boot = {"seed": seed, "n_boot": n_boot, "level": level}
-    bets: dict[tuple[PlanSpec, int, bool], list[tuple]] = defaultdict(list)
-    paired: dict[tuple[PlanSpec, int], list[tuple]] = defaultdict(list)
-    counts: Counter = Counter()
-    scored: set[str] = set()
-    nowcast_fits: set[str] = set()
-    ordering_fits: set[str] = set()
-    used_p = hashlib.sha256()
+    got = _score(
+        races,
+        stack,
+        fam,
+        nowcast_for=nowcast_for,
+        ordering_for=ordering_for,
+        seed=seed,
+        ledger=ledger,
+    )
+    bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
+    rows = [
+        _row(fam, spec, k, placebo, bets.get((spec, k, placebo), []), **boot)
+        for spec in PLAN_GRID
+        for k in CHECKPOINTS
+        for placebo in (False, True)
+    ]
+    pairings = []
+    for cover, _ in PAIRINGS:
+        for k in CHECKPOINTS:
+            races_paired = paired.get((cover, k), [])
+            gain = paired_gain(races_paired, **boot)
+            pairings.append(
+                {
+                    "variant": variant_id(cover, k),
+                    "pool": cover.pool,
+                    "cover_n": cover.cover_n,
+                    "k": cover.k,
+                    "checkpoint_min": k,
+                    "n_races": len(races_paired),
+                    "gain": gain.gain,
+                    "gain_lo": gain.lo,
+                    "gain_hi": gain.hi,
+                }
+            )
+    fits = {"nowcast": sorted(got.nowcast_fits), "ordering": sorted(got.ordering_fits)}
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    digest = _spec_hash(_spec(fam))
+    report_path = out_dir / f"plans-run-japan-{digest[:12]}-{stamp}.md"
+    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot)
+    write_report(report_path, text, sources=SOURCES)
+    builds = {
+        "nowcast": f"nowcast-v0-folds@{_sha256(_canonical(fits['nowcast']))[:16]}",
+        "ordering": f"ordering-folds@{_sha256(_canonical(fits['ordering']))[:16]}",
+        "races": f"race-inputs@{_sha256(_canonical(sorted(scored)))[:16]}",
+        "model": f"{fam.stack}@{got.used_p.hexdigest()[:16]}",
+        pf.REPORT_BUILD: f"plans-run-report@{report_path.name}",
+    }
+    by_variant = {row["variant"]: row for row in rows}
+    gains = {p["variant"]: p for p in pairings}
+    git_sha = _git_sha() or "unknown"
+    notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
+    run_ids = {
+        variant: registry.append(
+            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes)
+        )
+        for variant, row in by_variant.items()
+    }
+    return StudyResult(rows, pairings, report_path, run_ids, dict(counts))
+
+
+@dataclass
+class _Scored:
+    """What `_score` gathers over the races: each (plan, k, placebo)'s bets, each pairing's races,
+    the counts, the scored races, the fits used and the hash of the stack's p read."""
+
+    bets: dict[tuple[PlanSpec, int, bool], list[tuple]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    paired: dict[tuple[PlanSpec, int], list[tuple]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    counts: Counter = field(default_factory=Counter)
+    scored: set[str] = field(default_factory=set)
+    nowcast_fits: set[str] = field(default_factory=set)
+    ordering_fits: set[str] = field(default_factory=set)
+    used_p: Any = field(default_factory=hashlib.sha256)
+
+
+def _score(
+    races: Iterable[pf.RaceInput],
+    stack: Mapping[str, list[tuple]],
+    fam: PlanFamily,
+    *,
+    nowcast_for: Callable[[date], NowcastV0],
+    ordering_for: Callable[[date], OrderingFit],
+    seed: int,
+    ledger: Callable[[pd.DataFrame], Any] | None = None,
+) -> _Scored:
+    """Every plan settled on every race at T-11 and T-6 (module docstring), each scored race's
+    tickets handed to `ledger` when given."""
+    got = _Scored()
+    bets, paired, counts, scored = got.bets, got.paired, got.counts, got.scored
+    nowcast_fits, ordering_fits, used_p = got.nowcast_fits, got.ordering_fits, got.used_p
     for race in races:
         if is_holdout_day(COUNTRY, race.race_date):
             counts["race: holdout day, dropped"] += 1
@@ -427,6 +555,7 @@ def run_study(
             counts["race: no ordering fit for its fold, not scored"] += 1
             continue
         paid = spread_scan._paid(race.paid.loc[race.paid["race_id"].to_numpy() == race.race_id])
+        tickets: list[tuple] = []
         for k in CHECKPOINTS:
             board = race.boards.get(k)
             if board is None:
@@ -459,61 +588,19 @@ def run_study(
                     for pool in plans.POOLS
                 }
                 settled = _settled(model, crowd, runners=runners, race=race, paid=paid)
-                for spec, (cost, ret, n_tickets) in settled.items():
+                for spec, (cost, ret, n_tickets, _) in settled.items():
                     bets[(spec, k, placebo)].append((race.meeting_id, cost, ret, n_tickets))
+                if ledger is not None:
+                    tickets.extend(_ledger_rows(fam, race, k, placebo, settled, paid))
                 for cover, upside in () if placebo else PAIRINGS:
                     if upside in settled:  # cover + upside holds upside only's tickets
-                        (a_cost, a_ret, _), (b_cost, b_ret, _) = settled[cover], settled[upside]
+                        a_cost, a_ret = settled[cover][:2]
+                        b_cost, b_ret = settled[upside][:2]
                         paired[(cover, k)].append((race.meeting_id, b_cost, b_ret, a_cost, a_ret))
+        if tickets:
+            ledger(pd.DataFrame(tickets, columns=list(bet_ledger.LEDGER_COLUMNS)))
     counts["race: scored"] = len(scored)
-    rows = [
-        _row(fam, spec, k, placebo, bets.get((spec, k, placebo), []), **boot)
-        for spec in PLAN_GRID
-        for k in CHECKPOINTS
-        for placebo in (False, True)
-    ]
-    pairings = []
-    for cover, _ in PAIRINGS:
-        for k in CHECKPOINTS:
-            races_paired = paired.get((cover, k), [])
-            gain = paired_gain(races_paired, **boot)
-            pairings.append(
-                {
-                    "variant": variant_id(cover, k),
-                    "pool": cover.pool,
-                    "cover_n": cover.cover_n,
-                    "k": cover.k,
-                    "checkpoint_min": k,
-                    "n_races": len(races_paired),
-                    "gain": gain.gain,
-                    "gain_lo": gain.lo,
-                    "gain_hi": gain.hi,
-                }
-            )
-    fits = {"nowcast": sorted(nowcast_fits), "ordering": sorted(ordering_fits)}
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    digest = _spec_hash(_spec(fam))
-    report_path = out_dir / f"plans-run-japan-{digest[:12]}-{stamp}.md"
-    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot)
-    write_report(report_path, text, sources=SOURCES)
-    builds = {
-        "nowcast": f"nowcast-v0-folds@{_sha256(_canonical(fits['nowcast']))[:16]}",
-        "ordering": f"ordering-folds@{_sha256(_canonical(fits['ordering']))[:16]}",
-        "races": f"race-inputs@{_sha256(_canonical(sorted(scored)))[:16]}",
-        "model": f"{fam.stack}@{used_p.hexdigest()[:16]}",
-        pf.REPORT_BUILD: f"plans-run-report@{report_path.name}",
-    }
-    by_variant = {row["variant"]: row for row in rows}
-    gains = {p["variant"]: p for p in pairings}
-    git_sha = _git_sha() or "unknown"
-    notes = {"run_utc": stamp, "seed": str(seed), "n_boot": str(n_boot)}  # run, not variant
-    run_ids = {
-        variant: registry.append(
-            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes)
-        )
-        for variant, row in by_variant.items()
-    }
-    return StudyResult(rows, pairings, report_path, run_ids, dict(counts))
+    return got
 
 
 def _record(
@@ -714,16 +801,9 @@ def run_history(
     fam = PlanFamily(**names)
     _check_frozen(registry, fam)
     try:
-        lag = load_board_lag()
-        nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
-        orderings, manifest_id = load_ordering_folds()
-        oof_p, unnumbered = load_stack(fam.stack)
-        files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
+        inputs, inputs_counts = _history_inputs(fam)
         result = run_study(
-            races=(race for path in files for race in race_inputs(path, lag=lag)),
-            oof_p=oof_p,
-            nowcast_for=nowcasts.nowcast_for,
-            ordering_for=orderings.for_date,
+            **inputs,
             registry=registry,
             out_dir=paths.reports_dir() if out_dir is None else out_dir,
             seed=seed,
@@ -735,13 +815,53 @@ def run_history(
     except Exception as exc:
         _failed(registry, f"{type(exc).__name__}: {exc}", fam)
         raise
+    return result, inputs_counts
+
+
+def _history_inputs(fam: PlanFamily) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`run_study`'s races, stack rows, nowcasts and ordering fits from the local store (module
+    docstring), and the inputs' counts."""
+    lag = load_board_lag()
+    nowcasts = load_folds(pf.V2_NOWCAST_VARIANT)
+    orderings, manifest_id = load_ordering_folds()
+    oof_p, unnumbered = load_stack(fam.stack)
+    files, held = pfi.v2_day_files(min(fold.test_start for fold in nowcasts.folds))
     inputs = {
+        "races": (race for path in files for race in race_inputs(path, lag=lag)),
+        "oof_p": oof_p,
+        "nowcast_for": nowcasts.nowcast_for,
+        "ordering_for": orderings.for_date,
+    }
+    counts = {
         "day files": len(files),
         "holdout days left out": held,
         "ordering folds manifest": manifest_id,
         "stack rows without a store runner, left out": unnumbered,
     }
-    return result, inputs
+    return inputs, counts
+
+
+FAMILIES = {FAMILY: {}, V2["family_id"]: V2}  # family id -> the PlanFamily keywords
+
+
+def write_family_ledger(
+    family_id: str, *, registry: Registry | None = None, seed: int = DEFAULT_SEED
+) -> tuple[Path, int]:
+    """Recompute a frozen plan family's bets on `run_history`'s inputs with the run of record's
+    seed and write its ledger (`bet_ledger.write_ledger`'s default path, the spec hash of its
+    `family_spec`); returns the path and its rows. No registry record and no report is written.
+    ValueError for an unknown family, `FamilyNotFrozen` before anything is read."""
+    if family_id not in FAMILIES:
+        raise ValueError(f"no plan family {family_id!r} (have {', '.join(FAMILIES)})")
+    registry = default_registry(COUNTRY) if registry is None else registry
+    fam = PlanFamily(**FAMILIES[family_id])
+    _check_frozen(registry, fam)
+    inputs, _ = _history_inputs(fam)
+    stack = _stack_rows(inputs.pop("oof_p"), fam)
+    spec_hash = _spec_hash(_spec(fam))
+    with bet_ledger.open_ledger(family_id=fam.family_id, spec_hash=spec_hash) as writer:
+        _score(inputs.pop("races"), stack, fam, **inputs, seed=seed, ledger=writer.add)
+    return writer.path, writer.rows
 
 
 # --------------------------------------------------------------------------- the report
@@ -850,3 +970,17 @@ def run_command(v2: bool = V2_OPTION) -> None:
     for name, value in sorted({**inputs, **result.counts}.items()):
         typer.echo(f"{name}: {value}")
     typer.echo(f"records={len(result.run_ids)} report={result.report_path}")
+
+
+@plans_run_app.command("ledger")
+def ledger_command(
+    family: str = typer.Option(..., "--family", help="The frozen plan family's id."),
+) -> None:
+    """Recompute a frozen plan family's bets on the local store and write its private ledger
+    under $HORSETRACK_DATA_DIR/reports/ledgers (#1023); no registry record is appended."""
+    try:
+        path, rows = write_family_ledger(family)
+    except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:
+        typer.echo(f"stopped: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"tickets={rows} ledger={path}")
