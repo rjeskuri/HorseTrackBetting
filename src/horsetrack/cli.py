@@ -66,11 +66,14 @@ from horsetrack.countries.japan.logger.log_day import log_day
 from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
+from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_mining import absorption_app
 from horsetrack.countries.japan.research.board_lag import board_lag_app
+from horsetrack.countries.japan.research.board_shape import board_shape_app
 from horsetrack.countries.japan.research.coplacer_refine import coplacer_refine_app
 from horsetrack.countries.japan.research.coverage import coverage_command
+from horsetrack.countries.japan.research.cross_pool_lead import cross_pool_lead_app
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
 from horsetrack.countries.japan.research.debut_mining import debut_app
 from horsetrack.countries.japan.research.draw_mining import draw_app
@@ -133,6 +136,7 @@ japan.add_typer(pool_depth_app, name="pool-depth")
 japan.command("nowcast-study")(nowcast_study_command)
 japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
+japan.add_typer(nowcast_t6_app, name="nowcast-t6")
 japan.command("ordering-fit")(ordering_fit_command)
 japan.command("ability-study")(ability_study_command)
 japan.command("selection-run")(selection_run_command)
@@ -153,7 +157,9 @@ japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
+japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
+japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
 japan.add_typer(hedge_app, name="hedge")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(board_lag_app, name="board-lag")

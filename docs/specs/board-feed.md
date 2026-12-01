@@ -530,11 +530,18 @@ plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not en
   checkpoint), kind `rule` (the placebo twins are comparators), not descriptive (the
   `/vs-upside-only` pairing rows), with a shrunk return, n >= 100 and n_meetings >= 20. The option
   id's variant `<pool>|cover<n>|k<k>@T-<k>` gives the plan's (pool, cover_n, k).
+- Segment rows (#1033): a row whose segment is not `all` (a segment plan family's, e.g.
+  `debut_maiden:yes` for `japan-plans-seg-debut-maiden-v1`) is a candidate only for a race whose
+  `race_types.segment_labels` (the card's class and surface, the projected board) match every
+  `column:value` pair, and only when the pointer's `ensemble_segments` has the entry of those
+  pairs; its p is that entry's fit, the stack it was scored on. Every other race never gets it, and
+  an `all` row reads the `ensemble` entry.
 - The cover rule: a cover + upside variant is a candidate only when its shrunk return is strictly
-  above that of the eligible upside-only row of the same pool, k and checkpoint, whether or not
-  that row buys on the board.
+  above that of the eligible upside-only row of the same segment, pool, k and checkpoint, whether
+  or not that row buys on the board.
 - The plan: p is `ensemble_live.ensemble_p` on the race's member inputs (`member_inputs_live` at
-  the rows' checkpoint, 11 or 6), at q the projected board's 1/Win odds over its Win runners. The
+  the rows' checkpoint, 11 or 6) with the row's entry's fit, at q the projected board's 1/Win odds
+  over its Win runners; a candidate whose p raises `MissingInput` is passed over. The
   candidates are read by shrunk return descending (option id on a tie) and the first whose
   `betting.plans.build_plan` buys something is the plan: model chances `plans.model_chances` on p
   with `models.ordering`, crowd chances `plans.crowd_chances` on the projected board, the board's
@@ -545,8 +552,9 @@ plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not en
   eligible at T-<k>`, `flat only (owner 2026-12-01)` (the race is a jump, checked first, #1051), `no
   ensemble in the model pointer`, `no member inputs for this race` (no
   provider, or it gave None), `no member inputs: <text>` (the provider raised a ValueError, e.g.
-  before T-k), `member inputs failed: <error>` (logged), `MissingInput`'s own text (e.g. `no live
-  fit for <stem> at T-<k>`), or `no eligible plan buys on this board at T-<k>`.
+  before T-k), `member inputs failed: <error>` (logged), `MissingInput`'s own text when no
+  candidate bought and one raised it (e.g. `no live fit for <stem> at T-<k>`), or `no eligible
+  plan buys on this board at T-<k>`.
 - The server passes `member_inputs_live` on the live day folder; with a `day_dir` (a replay) it
   passes none, so every race says `no member inputs for this race`. The server keeps each race's
   inputs per checkpoint until one of the venue's files in the day folder (odds log, card log, post

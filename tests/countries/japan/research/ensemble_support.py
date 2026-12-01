@@ -3,10 +3,11 @@ ensemble pointer test in tests/countries/japan/models/test_v0_loader.py).
 
 The frame is the mining harness's (`research/mining.py`'s CONFIRM_REQUIRED columns, no features):
 one row per race x horse x checkpoint (T-11, T-6) with race_id, horse_id, race_date, meeting_id,
-checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per 100 yen, NaN when the horse lost) and
-era_pre_reform. One meeting every 28 days from 2014-06-08 (the first Sunday after the takeout
-reform, so every row is post-reform, as the real members' rows are) to 2021-06-27, six races a
-meeting, 8 to 10 runners a race.
+checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per 100 yen, NaN when the horse lost),
+era_pre_reform and starter (#1067: True, every runner of these worlds started). One meeting
+every 28 days from 2014-06-08 (the first Sunday after the takeout reform, so every row is
+post-reform, as the real members' rows are) to 2021-06-27, six races a meeting, 8 to 10 runners a
+race.
 
 With config/folds.yaml (quarters, expanding, min_train 22, a 1-week embargo) the walk-forward folds
 of these days test 2020-Q1 to 2021-Q2, the first training on 2014-06-08 to 2019-12 (over 5.5
@@ -114,6 +115,7 @@ def make_world(
                             "ln_q_proj": proj,
                             "win_dividend": dividend,
                             "era_pre_reform": np.zeros(n, dtype=bool),
+                            "starter": np.ones(n, dtype=bool),  # #1067: every runner started
                         }
                     )
                 )
@@ -209,3 +211,84 @@ def mean_gain(rows: pd.DataFrame) -> float:
         none,
     )
     return float(scoring.gain(member.per_race, final.per_race).per_race.mean())
+
+
+# --------------------------------------------------------------------------- #1065: the card
+
+
+CARD_SOURCES = ("jravan", "jra")  # the store copies under processed/ that hold a races card
+
+
+def card_surface(race_id: str) -> str:
+    """The synthetic card's surface of a world race ("M<mmm>-<day>-R<rr>"): "jump" when
+    (3 * meeting + race) % 5 == 0 (none to two a meeting), else turf on even and dirt on odd
+    races."""
+    meeting = int(race_id.split("-", 1)[0][1:])
+    number = int(race_id.rsplit("-R", 1)[1])
+    if (3 * meeting + number) % 5 == 0:
+        return "jump"
+    return "turf" if number % 2 == 0 else "dirt"
+
+
+def write_card(data_dir: Path, frame: pd.DataFrame) -> dict[str, str]:
+    """The world's races card (race_id, race_date, meeting_id, venue, race_no, race_class,
+    distance_m, surface) as the store's `races` table, `processed/<source>/races.parquet` for each
+    of `CARD_SOURCES`; returns race_id -> surface."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    races = frame.drop_duplicates("race_id").sort_values("race_id").reset_index(drop=True)
+    ids = races["race_id"].astype(str).tolist()
+    surfaces = [card_surface(r) for r in ids]
+    table = pa.table(
+        {
+            "race_id": pa.array(ids, pa.string()),
+            "race_date": pa.array(
+                [pd.Timestamp(d).date() for d in races["race_date"]], pa.date32()
+            ),
+            "meeting_id": pa.array(races["meeting_id"].astype(str).tolist(), pa.string()),
+            "venue": pa.array(["TOK"] * len(ids), pa.string()),
+            "race_no": pa.array([int(r.rsplit("-R", 1)[1]) + 1 for r in ids], pa.int64()),
+            "race_class": pa.array(["C1"] * len(ids), pa.string()),
+            "distance_m": pa.array([3000 if s == "jump" else 1600 for s in surfaces], pa.int64()),
+            "surface": pa.array(surfaces, pa.string()),
+        }
+    )
+    for source in CARD_SOURCES:
+        folder = data_dir / "processed" / source
+        folder.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, folder / "races.parquet")
+    return dict(zip(ids, surfaces, strict=True))
+
+
+def jump_counts(frame: pd.DataFrame, surfaces: dict[str, str]) -> set[int]:
+    """The counts of the frame's jump races a run may record as excluded: the races, the rows over
+    every checkpoint, or the rows at one checkpoint (each checkpoint holds every race)."""
+    jump = frame["race_id"].astype(str).map(surfaces).to_numpy() == "jump"
+    rows = frame.loc[jump]
+    per_cp = {int(n) for n in rows.groupby("checkpoint").size()}
+    return {int(rows["race_id"].nunique()), len(rows), *per_cp}
+
+
+def recorded_jump_counts(records) -> set[int]:
+    """Every integer a record carries under a key naming jumps ("jump" in the key, any case): in
+    its params, notes, components or data_builds, or a metric's name."""
+    found: set[int] = set()
+
+    def take(value) -> None:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return
+        if math.isfinite(number) and number == int(number):
+            found.add(int(number))
+
+    for record in records:
+        for mapping in (record.params, record.notes, record.components, record.data_builds):
+            for key, value in (mapping or {}).items():
+                if "jump" in str(key).lower():
+                    take(value)
+        for m in record.metrics:
+            if "jump" in str(m.metric).lower():
+                take(m.value)
+    return found

@@ -10,6 +10,8 @@ trainer of each run), never from the jockey or trainer masters' current values.
   and `full_era=True` (D10 as amended: the era term `era_pre_reform`, `with_era`); a runner without
   final odds (scratched) is not a run; holdout days are dropped by the reader (D14). meeting_id
   falls back to the race id's `jra:<date>:<venue>` where the store has none.
+- `load_entries(start, end)` (#1067): the other card rows of the jravan `runners` (no final odds,
+  or scratched), never a run: the card data of a runner scratched after a decision time.
 - `ae_table(runs, *, subject, as_of, window_days, prior, by=())`: per subject ("jockey",
   "trainer" or "pair") and `by` split, the runs with `as_of - window_days <= race_date < as_of`
   that are not on a holdout day (results count from the next day): n_runs, wins, expected (the
@@ -79,30 +81,68 @@ _SPAN = np.int64(1 << 17)  # day numbers from _EPOCH stay below this (to 2258)
 # --------------------------------------------------------------------------- runs
 
 
-def load_runs(start: date, end: date) -> pd.DataFrame:
-    """The development runs with `start <= race_date <= end` (module docstring)."""
-    scope = dict(start=start, end=end, source=SOURCE, full_era=True)
+def _runners(start: date, end: date) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """The jravan runners with `start <= race_date <= end`, their final Win odds and whether
+    each is a run (final odds, not scratched)."""
     runners = read_store_table(
-        "runners", columns=RUNNER_COLUMNS, touches_price=True, **scope
-    ).to_pandas()
-    races = read_store_table(
-        "races", columns=RACE_COLUMNS, touches_price=False, **scope
+        "runners",
+        columns=RUNNER_COLUMNS,
+        touches_price=True,
+        start=start,
+        end=end,
+        source=SOURCE,
+        full_era=True,
     ).to_pandas()
     odds = pd.to_numeric(runners["win_odds"], errors="coerce").to_numpy(dtype=float)
     starter = np.isfinite(odds) & (odds > 0) & ~runners["is_scratched"].eq(True).to_numpy()
+    return runners, odds, starter
+
+
+def _meeting(rows: pd.DataFrame) -> pd.Series:
+    fallback = rows["race_id"].str.rsplit(":", n=1).str[0]
+    return rows["meeting_id"].where(rows["meeting_id"].notna(), fallback)
+
+
+def load_runs(start: date, end: date) -> pd.DataFrame:
+    """The development runs with `start <= race_date <= end` (module docstring)."""
+    runners, odds, starter = _runners(start, end)
+    races = read_store_table(
+        "races",
+        columns=RACE_COLUMNS,
+        touches_price=False,
+        start=start,
+        end=end,
+        source=SOURCE,
+        full_era=True,
+    ).to_pandas()
     runs = runners.loc[starter].reset_index(drop=True)
     inverse = pd.Series(1.0 / odds[starter])
     total = inverse.groupby(runs["race_id"].to_numpy()).transform("sum")
     runs = runs.merge(races.drop_duplicates("race_id"), on="race_id", how="left")
-    fallback = runs["race_id"].str.rsplit(":", n=1).str[0]
     runs = runs.assign(
         race_date=pd.to_datetime(runs["race_date"]),
-        meeting_id=runs["meeting_id"].where(runs["meeting_id"].notna(), fallback),
+        meeting_id=_meeting(runs),
         won=runs["finish_pos"].eq(1).astype("int8"),
         q_final=(inverse / total).to_numpy(),
     )
     runs = with_era(runs)
     return runs.drop(columns=["win_odds", "finish_pos", "is_scratched"])
+
+
+def load_entries(start: date, end: date) -> pd.DataFrame:
+    """The development card rows with `start <= race_date <= end` that are not runs (no final Win
+    odds, or scratched; #1067): race_id, race_date, meeting_id, horse_id, horse_no, jockey_code,
+    trainer_code, actual_wt_kg and era_pre_reform, won 0 and q_final NaN. They are no run of
+    anyone's form; a runner scratched after a decision time is still on that time's card."""
+    runners, _, starter = _runners(start, end)
+    rows = runners.loc[~starter].reset_index(drop=True)
+    rows = rows.assign(
+        race_date=pd.to_datetime(rows["race_date"]),
+        meeting_id=_meeting(rows),
+        won=np.zeros(len(rows), dtype="int8"),
+        q_final=np.full(len(rows), np.nan),
+    )
+    return with_era(rows).drop(columns=["win_odds", "finish_pos", "is_scratched"])
 
 
 def _day_numbers(values) -> np.ndarray:

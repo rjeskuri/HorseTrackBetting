@@ -55,7 +55,9 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   included): one row '<family>/<variant>', kind, rule and note from its params, selection
   ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
   'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
-  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
+  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked). Segment
+  'all', or for a #1033 segment family's record its params['segment'] {column: value} as
+  'column:value' joined by '&' (as Family P's), on every row of the record.
 - every #1045 watch-list family ('japan-watch-confirm-*', one run per variant): one Win row
   '<family>/<variant>', kind, rule text and selection (``predicted_final@T-k``, the decision
   checkpoint) from its params, measured from its walk-forward 'return_per_100' (n in bets) and
@@ -63,6 +65,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
   row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
   shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
+- every #1072 board-shape family ('japan-board-shape-*', one run per variant): read as a
+  watch-list record (no pairing row).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -639,11 +643,13 @@ def _plans_rows(
     level = params.get("ci_level")
     found = _development(record)
     option = f"{record.family_id}/{record.variant}"
+    segment = params.get("segment")  # #1033: a segment family's race type, {column: value}
+    named = isinstance(segment, Mapping) and segment
     common = dict(
         family_id=record.family_id,
         ticket=record.ticket,
         pool=pool,
-        segment="all",
+        segment="&".join(f"{k}:{v}" for k, v in segment.items()) if named else "all",
         selection=selection,
         sources=tuple(record.sources),
         variants_searched=size,
@@ -739,6 +745,7 @@ def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
 
 # research/watch_confirm.py's families, one record per variant.
 _WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
+_BOARD_SHAPE_PREFIX = "japan-board-shape-"  # research/board_shape.py (#1072), the same records
 _WATCH_CONFIRM_FOLD = "walk_forward"
 _WATCH_PAIRING_OPTION = "vs-watch-only"
 # #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
@@ -960,7 +967,9 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
-        if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_WATCH_CONFIRM_PREFIX, _BOARD_SHAPE_PREFIX)
+        ):
             return _watch_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows

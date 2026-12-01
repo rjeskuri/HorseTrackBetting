@@ -7,9 +7,12 @@ mining harness (`research/mining.py`), whose frame, folds, bets and records it s
 
 The input frame is `mining.confirm`'s: one row per race x horse x checkpoint with race_id,
 horse_id, race_date, meeting_id, checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per ¥100,
-null when the horse lost), era_pre_reform and the feature columns. A missing feature value is
-the model's to handle (the histogram trees route NaN); a race where a runner lacks its price is
-left out of that fit (ln_q_final) or prediction (ln_q_proj).
+null when the horse lost), era_pre_reform, starter and the feature columns. A missing feature value
+is the model's to handle (the histogram trees route NaN); a race where a runner lacks its price is
+left out of that fit (ln_q_final) or prediction (ln_q_proj). #1067: a runner on the T-k field
+scratched after T-k (`starter` False) is predicted with its race but never fitted, validated or
+binned (the fit reads the starters, a race with a late scratch staying in it); a bet on it is a
+refund (`mining.win_bets`), counted in the table's n_refunds.
 
 Two forms, each over the frozen grid max_depth x learning_rate at `max_iter` iterations:
 
@@ -44,12 +47,12 @@ Two forms, each over the frozen grid max_depth x learning_rate at `max_iter` ite
 
 `joined_frame(flow, form)` is the real input: the outer join on (race_id, horse_id, checkpoint)
 of the board-flow harness frame (`money_flow.harness_frame`) and the market-form mining frame
-(`market_form_run.build_frame`), each family's features its own (NaN where it lacks the starter),
-the prices from the form side where it has the row, else the flow side, and one meeting id per
-meeting (the flow side's 'date:venue' mapped to the form side's store id through the races both
-carry). A repeated key, a won or race day the two disagree on, or a holdout day is a ValueError.
-The command `horsetrack japan ensemble-gbm freeze|run` freezes `family_spec` and runs the family
-on the real frame from the master frame's first day (`FRAME`).
+(`market_form_run.build_frame`), each family's features its own (NaN where it lacks the row),
+the prices and `starter` from the form side where it has the row, else the flow side, and one
+meeting id per meeting (the flow side's 'date:venue' mapped to the form side's store id through
+the races both carry). A repeated key, a won or race day the two disagree on, or a holdout day is
+a ValueError. The command `horsetrack japan ensemble-gbm freeze|run` freezes `family_spec` and
+runs the family on the real frame from the master frame's first day (`FRAME`).
 """
 
 from __future__ import annotations
@@ -259,7 +262,7 @@ def _refuse(frame: pd.DataFrame, spec: GbmSpec, out_dir: Path, n_boot: int) -> N
         raise ValueError(f"the k grid must be distinct positive numbers, got {spec.k_grid}")
     if isinstance(spec.max_iter, bool) or not isinstance(spec.max_iter, int) or spec.max_iter < 1:
         raise ValueError(f"max_iter must be a positive integer, got {spec.max_iter!r}")
-    for column in ("won", ERA):
+    for column in ("won", ERA, mining.STARTER):
         if frame[column].isna().any():
             raise ValueError(f"{column} has missing values; every row needs it")
     if frame.duplicated(["race_id", "horse_id", "checkpoint"]).any():
@@ -366,7 +369,9 @@ def _member(
     won = sub["won"].to_numpy(dtype=bool)
     ln_q = sub["ln_q_final"].to_numpy(dtype=float)
     ln_proj = sub["ln_q_proj"].to_numpy(dtype=float)
-    fit_ok = mining._complete(codes, np.isfinite(ln_q))
+    # the starters fit and validate (a late scratch is not in X, nor in the binning; #1067), every
+    # decision row is predicted
+    fit_ok = mining._fit_rows(codes, np.isfinite(ln_q), mining.starters(sub))
     predict_ok = mining._complete(codes, np.isfinite(ln_proj))
     parts, positions, notes = [], [], []
     for fold in folds:
@@ -449,6 +454,7 @@ def _member_rows(
             "ln_q_final": picked["ln_q_final"].to_numpy(dtype=float),
             "ln_q_proj": picked["ln_q_proj"].to_numpy(dtype=float),
             "win_dividend": picked["win_dividend"].to_numpy(dtype=float),
+            mining.STARTER: mining.starters(picked),
         }
     )
     scored = base | {"n_races": int(rows["race_id"].nunique()), "folds": "; ".join(notes)}
@@ -523,6 +529,7 @@ def _records(
                         n_bets,
                     ),
                     FoldMetric(FOLD, "n_meetings", float(row.n_meetings), None, None, n_bets),
+                    mining.refund_metric(FOLD, row),
                 ]
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",
@@ -530,7 +537,7 @@ def _records(
             variant=_variant_id(row),
             ticket=spec.ticket,
             git_sha=sha,
-            data_builds={},
+            data_builds=dict(mining.DECISION_ROWS_BUILD),
             sources=SOURCES,
             fold_scheme=f"walk_forward:after-{spec.scored_after.isoformat()}",
             components={"harness": "research/ensemble_gbm.py", "model": "HistGradientBoosting"},
@@ -556,12 +563,12 @@ def _report(spec: GbmSpec, table: pd.DataFrame, folds: list[mining._Fold], ids) 
         f"- scored folds: {', '.join(f'{f.name} (trained to {f.train_end})' for f in folds)}",
         f"- registry runs: {len(ids)}, failed {int((table['status'] == 'failed').sum())}",
         "",
-        "| member | k | status | bets | return per ¥100 | lo | hi | LL gain |",
-        "|" + "---|" * 8,
+        "| member | k | status | bets | refunds | return per ¥100 | lo | hi | LL gain |",
+        "|" + "---|" * 9,
     ]
     for r in table.itertuples(index=False):
         lines.append(
-            f"| {r.member} | {float(r.k):g} | {r.status} | {int(r.n_bets)} | "
+            f"| {r.member} | {float(r.k):g} | {r.status} | {int(r.n_bets)} | {int(r.n_refunds)} | "
             f"{fmt(r.return_per_100)} | {fmt(r.ci_lo)} | {fmt(r.ci_hi)} | {fmt(r.log_loss_gain)} |"
         )
     members = table.drop_duplicates(["member"])
@@ -627,8 +634,8 @@ def run(
             del sub
         del real
     order = ["variant", "form", "max_depth", "learning_rate", "run", "checkpoint", "k", "member"]
-    order += ["n_bets", "return_per_100", "ci_lo", "ci_hi", "log_loss_gain", "n_meetings"]
-    order += ["n_races", "status", "error", "folds"]
+    order += ["n_bets", "n_refunds", "return_per_100", "ci_lo", "ci_hi", "log_loss_gain"]
+    order += ["n_meetings", "n_races", "status", "error", "folds"]
     table = pd.DataFrame(rows, columns=order)
 
     records = list(
@@ -647,7 +654,16 @@ def run(
 # --------------------------------------------------------------------------- the joined frame
 
 KEY = ["race_id", "horse_id", "checkpoint"]
-_SHARED = ("race_date", "meeting_id", "won", "ln_q_final", "ln_q_proj", "win_dividend", ERA)
+_SHARED = (
+    "race_date",
+    "meeting_id",
+    "won",
+    "ln_q_final",
+    "ln_q_proj",
+    "win_dividend",
+    ERA,
+    mining.STARTER,
+)
 
 
 def _side(frame: pd.DataFrame, features: tuple[str, ...], name: str) -> pd.DataFrame:
@@ -657,7 +673,8 @@ def _side(frame: pd.DataFrame, features: tuple[str, ...], name: str) -> pd.DataF
     if missing:
         raise ValueError(f"the {name} frame lacks the columns {missing}")
     out = frame.loc[:, list(dict.fromkeys((*REQUIRED, *features)))].reset_index(drop=True)
-    for column in ("race_id", "horse_id", "checkpoint", "race_date", "meeting_id", "won", ERA):
+    plain = ("race_id", "horse_id", "checkpoint", "race_date", "meeting_id", "won", ERA)
+    for column in (*plain, mining.STARTER):
         if out[column].isna().any():
             raise ValueError(f"the {name} frame has missing {column} values")
     out = out.assign(
@@ -667,7 +684,7 @@ def _side(frame: pd.DataFrame, features: tuple[str, ...], name: str) -> pd.DataF
         race_date=mining._row_days(out["race_date"]).astype("datetime64[ns]"),
         meeting_id=out["meeting_id"].astype(str),
         won=out["won"].astype(bool),
-        **{ERA: out[ERA].astype(bool)},
+        **{ERA: out[ERA].astype(bool), mining.STARTER: out[mining.STARTER].astype(bool)},
     )
     if out.duplicated(KEY).any():
         raise ValueError(f"the {name} frame repeats a (race_id, horse_id, checkpoint)")
@@ -735,7 +752,7 @@ def _join(flow: pd.DataFrame, form: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         ln_q_final=columns["ln_q_final"].astype("float64"),
         ln_q_proj=columns["ln_q_proj"].astype("float64"),
         win_dividend=columns["win_dividend"].astype("float64"),
-        **{ERA: columns[ERA].astype(bool)},
+        **{ERA: columns[ERA].astype(bool), mining.STARTER: columns[mining.STARTER].astype(bool)},
     )
     out = out.loc[:, [*REQUIRED, *feature_union()]]
     out = out.sort_values(KEY, kind="stable").reset_index(drop=True)
@@ -790,7 +807,7 @@ def _failed(registry: Registry, stage: str, error: str) -> None:
         variant=f"run:{stage}",
         ticket=TICKET,
         git_sha=mining._commit(),
-        data_builds={},
+        data_builds=dict(mining.DECISION_ROWS_BUILD),
         sources=SOURCES,
         fold_scheme="none",
         components={"harness": "research/ensemble_gbm.py"},
