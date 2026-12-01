@@ -532,7 +532,8 @@ every year from 2003): each runner's WIN and PLACE board at that checkpoint.
     PLACE row's without one), and `board_<cp>_age_s` (float64), the row's post_utc - that stamp
     in seconds;
   - `board_<cp>_win_odds`, `_place_lo`, `_place_hi` (float32, null where unpriced or scratched)
-    and `board_<cp>_scratched` (bool, true where the WIN or PLACE row used is `SCR`);
+    and `board_<cp>_scratched` (bool, true where the WIN or PLACE row used is `SCR` (our logs) or JRA-VAN's `****`
+    (cancelled after sale) or `----` (before sale), padding stripped; `0000`, no votes, is no scratch);
   - `board_<cp>_win_pool_yen`, `_place_pool_yen`, `_bracket_pool_yen`, `_quinella_pool_yen`
     (float64): the race's `__pool__` investment of WIN, PLACE, BRACKET_QUINELLA and QUINELLA on
     that board, each the pool's own latest total, null where there is none;

@@ -32,6 +32,11 @@ shadow log, and nothing places or sizes a bet.
   absent "zero" (#1026, the fit JSON's top-level "absent") reads a member with a live fit but no
   input for any runner (every feature NaN or not in the inputs) as logp 0.0 on each, as the
   history's `stacking.join_members(..., absent="zero")` does; input for part of the race raises.
+- `entry_for(models, labels)` (#1033): the live entry whose fit `ensemble_p` reads for one race,
+  `labels` its `research.race_types.segment_labels` at the checkpoint (or None): the first entry
+  of `models.ensemble_segments` whose every (column, value) pair the labels match (the debut and
+  maiden stack for a race labelled debut_maiden "yes"), else the all-race `models.ensemble`
+  (None without one, and for `models` None).
 """
 
 from __future__ import annotations
@@ -227,6 +232,17 @@ def member_inputs_live(
 
 
 # ---------------------------------------------------------------- the stack
+
+
+def entry_for(models: Any, labels: Mapping[str, str] | None) -> Any:
+    """The segment entry whose pairs `labels` all match, else the all-race entry (docstring)."""
+    if models is None:
+        return None
+    for entry in (getattr(models, "ensemble_segments", None) or {}).values():
+        pairs = getattr(entry, "segment", ())
+        if labels and pairs and all(labels.get(column) == value for column, value in pairs):
+            return entry
+    return models.ensemble
 
 
 def _checkpoint(inputs: pd.DataFrame) -> int:
