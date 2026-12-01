@@ -62,6 +62,10 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   'n_meetings', variants_searched the family's size plus the exploratory reads its spec counts;
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
   row '<family>/<variant>/vs-watch-only'.
+- every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
+  checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
+  the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
+  row '<family>/<variant>/vs-plain-e15'.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -604,14 +608,21 @@ def _measured(metric: FoldMetric | None, level: object, unit: str = "races") -> 
     )
 
 
-def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+def _plans_rows(
+    record: RunRecord,
+    size: int,
+    *,
+    selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS,
+    pairing_option: str = _PAIRING_OPTION,
+) -> list[LeaderboardRow]:
     """A plan record as its row, '<family>/<variant>', kind, rule and note from its params,
     measured from its development 'return_per_100' and 'n_meetings', unmeasured (no bet) without
     one; with params['pairing'], the cover + upside gain over upside only as one descriptive row,
-    '<family>/<variant>/vs-upside-only', from 'gain_per_100'. None for a malformed record."""
+    '<family>/<variant>/vs-upside-only' (`pairing_option`), from 'gain_per_100'. None for a
+    malformed record or a selection not in `selections`."""
     params = record.params
     selection, kind, rule = params.get("selection"), params.get("kind"), params.get("rule")
-    if selection not in PREDICTED_FINAL_SELECTIONS or kind not in KINDS or not _text(rule):
+    if selection not in selections or kind not in KINDS or not _text(rule):
         return []
     pool = params.get("pool") if _text(params.get("pool")) else None
     note = params.get("note") if _text(params.get("note")) else None
@@ -650,7 +661,7 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
         gain = found.get("gain_per_100")
         rows.append(
             LeaderboardRow(
-                option_id=f"{option}/{_PAIRING_OPTION}",
+                option_id=f"{option}/{pairing_option}",
                 kind="other",
                 rule=pairing["rule"],
                 descriptive=True,  # a difference of two returns, not a return: never ranked
@@ -660,6 +671,16 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
             )
         )
     return rows
+
+
+# #1028's co-placer refinement families, one record per variant (x checkpoint) and placebo twin,
+# read as plan records: the 10am family's selection is decision_time, a pairing is vs plain E15.
+_COPLACER_REFINE_PREFIX = "japan-coplacer-refine-"
+_coplacer_refine_rows = partial(
+    _plans_rows,
+    selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time"),
+    pairing_option="vs-plain-e15",
+)
 
 
 # --------------------------------------------------------------------------- watch list (#1045)
@@ -853,8 +874,9 @@ class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
-    gradient-boosting family, ``_plans_rows`` for every #816 plan family and
-    ``_watch_confirm_rows`` for every #1045 watch-list family, each by its prefix."""
+    gradient-boosting family, ``_plans_rows`` for every #816 plan family,
+    ``_watch_confirm_rows`` for every #1045 watch-list family and ``_coplacer_refine_rows`` for
+    every #1028 co-placer refinement family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -873,6 +895,8 @@ class _Adapters(Mapping):
             return _plans_rows
         if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
             return _watch_confirm_rows
+        if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
+            return _coplacer_refine_rows
         raise KeyError(family_id)
 
     def __iter__(self):
