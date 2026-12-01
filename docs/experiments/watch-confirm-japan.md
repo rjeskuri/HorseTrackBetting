@@ -162,3 +162,34 @@ None filed by this PR. Candidates for the orchestrator:
 
 - Re-run the family on stack v3 once #1027 lands, as `japan-watch-confirm-v2` (the ticket's follow-up).
 - #1031 and #1032 read the bet ledger to score these rules by race type.
+
+## #1064: the placebo repaired, and v1's placebo rows relabelled
+
+Ticket #1064 (epic #1022). v1's placebo (`shuffled_p`) permutes only the T-11 p. The "still" and "still & m > c"
+confirmations then test the real model's T-6 ratio, so those placebo variants keep the real T-6 selection and are
+not nulls. Their estimand is **a randomised T-11 watch, then the real T-6 selection**.
+
+- **Relabelled, not deleted.** Every `japan-watch-confirm-v1` `placebo` record with `still_flagged` (four of the
+  seven confirmations per k_w, "still" and each "still & m > c": 120 of the 210 placebo variants) keeps its record, figures and
+  option id. `leaderboard_backfill` puts the estimand before its rule text and before its `vs-watch-only` pairing's
+  text when it reads the record, so the registry is never rewritten. The "m > c" placebo variants read only the
+  crowd's move at T-6, which the T-11 shuffle leaves alone. They stay valid nulls of the T-11 watch and keep their
+  label.
+- **The repaired placebo, `placebo_full`.** Per race, one permutation of its runners (numpy `default_rng(seed)`,
+  races and runners in sorted order) moves the model's residual ln(p / q_proj) across the runners. The same
+  permutation applies at T-11 and at T-6. Each checkpoint's p is exp(ln_q_proj + the permuted residual),
+  renormalised per race x checkpoint. A runner on one board only keeps its residual. The placebo's T-6 flag is
+  therefore another runner's, never the real model's, and the crowd's boards (ln_q_proj, so m) are untouched.
+- **Its own family, `japan-watch-confirm-placebo-v1`.** It is pre-registered with `placebo_family_spec`, which names
+  #1045's family and spec hash, the stack, the points and the grids. It is frozen with `horsetrack japan
+  watch-confirm freeze --placebo` before any scored read, and `run --placebo` refuses (`FamilyNotFrozen`)
+  otherwise. Its variants are #1045's watch-and-confirm variants: points x (watch_k and the walk-forward k_w) x
+  confirmations, 6 x 5 x 7 = 210 on the default spec. The walk-forward k_w is picked on the placebo's T-11 rows.
+  Each variant is paired with the placebo's watch-only on the same races. The grid is refitted out of fold as in
+  v1, and #1045's grid member files are neither read nor rewritten. Every variant is one licensed record (rule
+  `placebo_full`, kind `comparator`, selection `predicted_final@T-6`). It is read as a comparator Win row
+  `japan-watch-confirm-placebo-v1/<variant>` with its `vs-watch-only` pairing row. Its bets go to its own private
+  ledger (`placebo` True), and it adds no exploratory reads.
+- **Not run in this PR.** The run on the local store waits on #1067. The tests are synthetic only, so no figure
+  exists yet and none would be committed (D21). When it runs, the leaderboard reads each #1045 `watch_confirm` row
+  against its `placebo_full` twin rather than v1's still-flagged placebo.
