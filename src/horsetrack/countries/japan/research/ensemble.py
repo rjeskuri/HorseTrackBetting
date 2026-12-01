@@ -82,6 +82,7 @@ from horsetrack.core.eval.folds import Fold, load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
+from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.models import meta, stacking
 from horsetrack.countries.japan.research import ensemble_gbm, mining
 from horsetrack.countries.japan.studies.meta import D9_MIN_SEASONS
@@ -348,8 +349,13 @@ class _Level:
     windows: list[stacking.FoldWindow]
 
 
+def _carried(frame: pd.DataFrame) -> list[str]:
+    """`REQUIRED` and the spine columns the day cap orders by, when the frame has them (#1066)."""
+    return [*REQUIRED, *(c for c in day_cap.SPINE if c in frame.columns and c not in REQUIRED)]
+
+
 def _level1(frame: pd.DataFrame, checkpoint: int) -> pd.DataFrame:
-    rows = frame.loc[frame["checkpoint"].to_numpy() == checkpoint, list(REQUIRED)]
+    rows = frame.loc[frame["checkpoint"].to_numpy() == checkpoint, _carried(frame)]
     return rows.assign(
         race_id=rows["race_id"].astype(str), horse_id=rows["horse_id"].astype(str)
     ).reset_index(drop=True)
@@ -898,7 +904,7 @@ def _real_inputs(end: date | None, v2: bool = False):
     from horsetrack.countries.japan.research import market_form_run
 
     frame, _ = market_form_run.load_frame(end=end or date.today())
-    frame = frame.loc[:, list(REQUIRED)]
+    frame = frame.loc[:, _carried(frame)]
     spec = ensemble_spec(**V2) if v2 else ensemble_spec()
     folder = _members_dir()
     files = sorted(
