@@ -41,6 +41,7 @@ is worked out by hand there (`ref_tickets`), from p read by `ensemble_live_fakes
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import math
 import shutil
@@ -473,3 +474,45 @@ def test_provisional_follows_the_ensemble_pointer():
         row = rows[0]
         check_plan(got, row, tickets_by_hand("strong", "WIN", None, 2.0), provisional=flag,
                    stake=fx.flat_stake_shipped(), where=f"provisional {flag}")  # fmt: skip
+
+
+# --------------------------------------------------------------------------- flat only (#1051)
+
+FLAT_ONLY = "flat only (owner 2026-12-01)"
+
+
+def test_jump_races_get_no_ensemble_plan():
+    """Owner 2026-12-01, "get jumps out of the ensemble": a race whose card surface is a jump has
+    no plan, whatever the rows and the ensemble would say, and the reason is "flat only (owner
+    2026-12-01)". The same race on turf or dirt, with the same rows, board and inputs, has its
+    plan as before, so the surface alone is the difference; no other surface is held back."""
+    cases = (
+        ("strong", 11, 11),
+        ("two", 11, 11),
+        ("mid", 6, 6),
+        ("mid", 6, "final"),
+    )
+    for scenario, checkpoint, when in cases:
+        rows = ladder() + ladder(6, win11=125.0) + fx.plan_distractors(checkpoint)
+        where = (scenario, checkpoint, when)
+        flat = []
+        for surface in ("turf", "dirt", "jump"):
+            got = pl.race_plan(
+                dataclasses.replace(card(), surface=surface),
+                rows=rows,
+                board=board(),
+                now=at(when),
+                models=models(),
+                inputs=inputs(scenario, checkpoint),
+                names=dict(NAMES),
+            )
+            if surface == "jump":
+                assert got == {"plan": None, "reason": FLAT_ONLY}, (where, got)
+            else:
+                assert got["plan"] is not None and got["reason"] is None, (where, surface, got)
+                flat.append(got)
+        assert flat[0] == flat[1], where  # turf and dirt agree: the plan is the surface's alone
+
+    # a flat race that has no ensemble keeps its own reason: flat-only is not every gap's text
+    got = plan_for(ladder(), "strong", models=models(ensemble=None))
+    assert got["plan"] is None and got["reason"] and got["reason"] != FLAT_ONLY
