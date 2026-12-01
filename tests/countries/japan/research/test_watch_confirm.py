@@ -1,0 +1,946 @@
+"""Ticket #1045: the stack's Win watch list, pre-registered (`research/watch_confirm.py`).
+
+Contract pinned here (the coder implements what these tests call), in
+``horsetrack.countries.japan.research.watch_confirm``:
+
+Constants and the spec
+- ``FAMILY == "japan-watch-confirm-v1"``, ``N_MIN == 150``, an exception class ``FamilyNotFrozen``
+  and ``LEDGER_COLUMNS == ("family_id", "option_id", "race_id", "race_date", "meeting_id",
+  "checkpoint", "pool", "combination", "stake", "paid", "placebo")`` (#1023's list; stake and paid
+  in yen).
+- ``watch_spec(**overrides) -> WatchConfirmSpec``, a frozen dataclass with (at least) the fields
+  ``family_id`` (default ``FAMILY``), ``stack`` (an ``ensemble.EnsembleSpec``, default
+  ``ensemble.ensemble_spec(**ensemble.V2)``, the family ``japan-ensemble-c4-v2``), ``points`` (the
+  (ridge, quadratic) grid points, default ``stack.grid()``), ``k_grid`` (the fixed-k curve,
+  default 1.00 to 1.30 in steps of 0.01), ``n_min`` (default ``N_MIN``), ``watch_k`` (default
+  (1.04, 1.06, 1.08, 1.10)), ``move_c`` (default (0.0, 0.02, 0.05)), ``seed`` and ``n_boot``. The
+  tests override ``stack`` (the v2 spec on the synthetic board and form members), ``points``,
+  ``k_grid``, ``n_min``, ``watch_k``, ``move_c``, ``seed`` and ``n_boot``.
+- ``family_spec(spec) -> dict``: the plain-JSON spec frozen on ``spec.family_id``; it names the
+  stack family and holds ``"exploratory_reads"``: a non-empty list of mappings, each with an int
+  ``"variants"`` >= 1 (the searched variants of the 2026-12-01 exploratory read; the same list
+  whatever the overrides).
+- ``freeze(registry, spec) -> str``: freezes ``family_spec(spec)`` on ``spec.family_id``.
+
+The rules' input ("rows"): a long DataFrame, one row per race x horse x checkpoint, with race_id,
+horse_id, meeting_id, race_date, checkpoint (11 the watch, 6 the confirmation), p (the stack's
+out-of-fold p there), ln_q_proj (the crowd's projected share there), won and win_dividend (yen per
+100, NaN for a loser). The ratio is p / exp(ln_q_proj); the move of a runner is
+m = ln_q_proj(T-6) - ln_q_proj(T-11). Rows of other checkpoints and other columns (ln_q_final
+included) may be present; a rule never reads them, and ln_q_final may be absent.
+
+A rule returns its bets: a DataFrame, one row per Win bet, with race_id, horse_id, stake (100 yen)
+and payout (yen: win_dividend * stake / 100 when the horse won, else 0).
+
+- ``watch_confirm_bets(rows, *, k_w, c=None, still_flagged=False)``: the runners watched at T-11
+  (ratio >= k_w) that, at T-6, moved m > c (when ``c`` is not None) and are still flagged (T-6
+  ratio >= k_w, when ``still_flagged``); with neither condition, the watch alone (watch-only).
+- ``crowd_move_bets(rows, *, c)``: every runner with m > c, whatever its p (the interaction
+  comparator).
+- ``shuffled_p(rows, *, seed)``: the rows with p at T-11 permuted among the runners of each race
+  (seeded, deterministic); every key, row and other column unchanged (the placebo's input).
+- ``walk_forward_k(rows, *, ks, n_min=N_MIN, objective="mean", n_boot=..., seed=...)``: ``rows`` at
+  one checkpoint with ``member_fold`` (the stack fold's label, the ISO date of its test start, so
+  folds sort as strings). Returns a DataFrame, one row per fold: ``member_fold`` and ``k``, the k
+  of ``ks`` with the highest return per 100 yen (objective "mean") or one-sided meeting-bootstrap
+  lower bound (objective "lower") over the earlier folds' bets (ratio >= k), among the ks with at
+  least ``n_min`` bets there; NaN (no bet) when none qualifies, the first fold always.
+- ``why_t6(rows, *, k) -> dict``: "falling_share_t11_flags" (the share of runners with T-11 ratio
+  >= k whose m < 0), "falling_share_t6_flags" (the same of T-6 ratio >= k), "falling_share_all"
+  (the share of every runner with m < 0), "t6_flags_rising" and "t6_flags_falling" (the T-6 flags
+  with m > 0 and m < 0, counts) and "ratio_corr" (Pearson correlation of the T-11 and T-6 ratios
+  over the runners at both).
+- ``oof_grid(member_files, *, frame, spec, points) -> DataFrame``: ``spec`` the stack's
+  ``EnsembleSpec``, ``points`` (ridge, quadratic) pairs, ``frame`` the mining harness frame
+  (ensemble.py's). Through ``ensemble._levels`` and ``ensemble._oof``, per point and checkpoint
+  the stack's out-of-fold p on the D9-eligible folds: one row per scored race x horse x checkpoint
+  x point with race_id, horse_id, checkpoint, ridge, quadratic, member (the point's member name
+  ``<stack>_r<ridge>q<0|1>-t<k>``), p, member_fold and member_train_end. Each member is written in
+  the member format to ``$HORSETRACK_DATA_DIR/features/japan/members/<member>.parquet``; the
+  stack's own member (``<stack>-t<k>``) is not written.
+- ``run(member_files, *, frame, spec, registry, out_dir)``: refuses with ``FamilyNotFrozen``,
+  before it reads a member file and with nothing recorded or written, unless ``spec.family_id``
+  is frozen with exactly ``family_spec(spec)``; drops every holdout day's rows (never opens the
+  holdout); runs ``oof_grid`` on ``spec.points`` and every rule; appends one licensed record per
+  variant to ``spec.family_id``; writes the private report through ``write_report`` under
+  ``out_dir`` and the bet ledger. Returns a result with ``report`` and ``ledger`` (paths).
+- ``write_ledger(ledger, path) -> Path``: writes the ledger parquet; ``LicensedOutputInRepo`` for
+  a path inside the repository. The run's ledger is
+  ``$HORSETRACK_DATA_DIR/reports/ledgers/<family_id>-<spec_hash[:12]>.parquet`` (spec_hash the
+  family's frozen hash), one row per bet of every variant: option_id the variant's leaderboard
+  option ``<family_id>/<variant>``, checkpoint its decision checkpoint, pool "WIN", combination the
+  horse_id bet, stake 100, paid the payout, placebo True on the placebo's bets only.
+
+Records (one per variant, ``(family_id, variant)`` unique), their params:
+- "rule", one of ``RULE_KINDS`` below; "checkpoint", the decision checkpoint (11 or 6; always 6
+  for "watch_confirm", "crowd_move", "placebo" and "t6_flags", both for the others);
+- "fixed_k": also "ridge", "quadratic", "k" and "member" (the grid member read);
+- "walk_forward_mean" and "walk_forward_lower": also "ridge", "quadratic", "member" and "picks"
+  (a mapping from each fold's member_fold to the k picked, None for no bet).
+Other records of the family (one per exploratory variant, say, if that is how the count is kept)
+carry another "rule" or none; the tests read only the rules above.
+Each record gives one leaderboard row ``<family_id>/<variant>`` (``leaderboard_backfill.
+legacy_rows``: through ``params['leaderboard']``'s convention or an adapter): kind per
+``RULE_KINDS``, licensed; a variant with bets is measured, pool "WIN", n in bets, selection
+``predicted_final@T-<its decision checkpoint>``; every row's variants_searched counts the rule
+variants run plus the exploratory reads.
+
+All data is synthetic (watch_confirm_support, ensemble_support); registries are temp files and
+the data directory a temp directory.
+"""
+
+from __future__ import annotations  # noqa: I001 (the support modules sort as third-party)
+
+import json
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import ensemble_support as S
+import watch_confirm_support as W
+from horsetrack.core import paths
+from horsetrack.core.eval import holdout as holdout_module
+from horsetrack.core.eval.folds import load_country_scheme, walk_forward
+from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.core.eval.registry import Registry, RunRecord, is_licensed_record
+from horsetrack.core.eval.reports import LicensedOutputInRepo
+from horsetrack.countries.japan.research import ensemble as E
+from horsetrack.countries.japan.research.leaderboard_backfill import legacy_rows
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+RULE_KINDS = {
+    "fixed_k": "rule",
+    "walk_forward_mean": "rule",
+    "walk_forward_lower": "rule",
+    "rank": "rule",
+    "watch_confirm": "rule",
+    "crowd_move": "comparator",
+    "placebo": "comparator",
+    "t6_flags": "comparator",
+}
+T6_RULES = ("watch_confirm", "crowd_move", "placebo", "t6_flags")
+BOTH_CHECKPOINTS = ("fixed_k", "walk_forward_mean", "walk_forward_lower", "rank")
+# the synthetic run's grids: two points, a short curve with a k no runner reaches
+POINTS = ((1.0, False), (100.0, False))
+K_GRID = (1.0, 1.1, 1.25, 1.5, 50.0)
+N_MIN = 10
+
+
+def wc():
+    # imported here so each test fails on its own while the module does not exist
+    from horsetrack.countries.japan.research import watch_confirm as module
+
+    return module
+
+
+def v2_stack():
+    """The v2 stack spec on the synthetic world's two members."""
+    return E.ensemble_spec(**{**E.V2, "members": (S.BOARD, S.FORM)})
+
+
+def small_spec(**overrides):
+    fields = dict(
+        stack=v2_stack(),
+        points=POINTS,
+        k_grid=K_GRID,
+        n_min=N_MIN,
+        watch_k=(1.05, 1.1),
+        move_c=(0.0, 0.02),
+        n_boot=50,
+        seed=1045,
+    )
+    return wc().watch_spec(**(fields | overrides))
+
+
+def _forbid_holdout(mp: pytest.MonkeyPatch) -> None:
+    def never(*args, **kwargs):
+        raise AssertionError("LockedHoldout.open was called: the study never opens it")
+
+    mp.setattr(holdout_module.LockedHoldout, "open", never)
+
+
+def new_registry(root: Path) -> Registry:
+    path = root / "registry" / "japan.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return Registry(path, holdout_log=root / "holdout.jsonl")
+
+
+def members_dir(data_dir: Path) -> Path:
+    return data_dir / "features" / "japan" / "members"
+
+
+def family_records(registry: Registry) -> list[RunRecord]:
+    return [r for r in registry.records() if r.family_id == W.FAMILY]
+
+
+def by_rule(registry: Registry, rule: str) -> list[RunRecord]:
+    return [r for r in family_records(registry) if r.params.get("rule") == rule]
+
+
+def family_rows(registry: Registry) -> dict:
+    return {row.option_id: row for row in legacy_rows(registry) if row.family_id == W.FAMILY}
+
+
+def option(record: RunRecord) -> str:
+    return f"{record.family_id}/{record.variant}"
+
+
+def keys(bets: pd.DataFrame) -> set[tuple[str, str]]:
+    return set(zip(bets["race_id"].astype(str), bets["horse_id"].astype(str), strict=True))
+
+
+def grid_rows(data_dir: Path, frame: pd.DataFrame, member: str, checkpoint: int) -> pd.DataFrame:
+    """The frame's rows at `checkpoint` with the grid member's p and member_fold."""
+    export = S.read_export(members_dir(data_dir), member)
+    assert len(export), f"no rows of the grid member {member} under {members_dir(data_dir)}"
+    rows = S.at_checkpoint(frame, checkpoint, export)
+    folds = export[["race_id", "horse_id", "member_fold"]].astype(str)
+    return rows.merge(folds, on=["race_id", "horse_id"], how="left", validate="one_to_one")
+
+
+@dataclass(frozen=True)
+class Run:
+    world: S.World
+    data_dir: Path
+    registry: Registry
+    spec: object
+    result: object
+
+
+@pytest.fixture(scope="module")
+def world_plain() -> S.World:
+    return W.make_world(seed=2045, late=False)
+
+
+@pytest.fixture(scope="module")
+def world_late() -> S.World:
+    return W.make_world(seed=1045)
+
+
+@pytest.fixture(scope="module")
+def run_root(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("t1045-run")
+
+
+_RUNS: dict[Path, Run] = {}
+
+
+def shared_run(root: Path, world: S.World) -> Run:
+    """The synthetic run (frozen, then run on the late world), made once per module inside the
+    first test that needs it, so a missing module fails that test rather than a fixture; a run
+    that raised is tried afresh in its own folder by the next test."""
+    if root in _RUNS:
+        return _RUNS[root]
+    attempt = root / f"attempt-{sum(1 for _ in root.iterdir())}"
+    data_dir = attempt / "data"
+    files = S.write_members(world.members, attempt / "inputs")
+    registry = new_registry(attempt)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        module = wc()
+        the_spec = small_spec()
+        module.freeze(registry, the_spec)
+        result = module.run(
+            files,
+            frame=world.frame,
+            spec=the_spec,
+            registry=registry,
+            out_dir=data_dir / "reports",
+        )
+    _RUNS[root] = Run(world, data_dir, registry, the_spec, result)
+    return _RUNS[root]
+
+
+# --------------------------------------------------------------------------- the grid of stacks
+
+
+def _grid(root: Path, files: list[Path], frame: pd.DataFrame, points) -> pd.DataFrame:
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(root))
+        _forbid_holdout(mp)
+        out = wc().oof_grid(files, frame=frame, spec=v2_stack(), points=points)
+    return out.assign(race_id=out["race_id"].astype(str), horse_id=out["horse_id"].astype(str))
+
+
+def _point(table: pd.DataFrame, ridge: float, quadratic: bool, checkpoint: int) -> pd.DataFrame:
+    hit = (
+        np.isclose(table["ridge"].to_numpy(dtype=float), ridge)
+        & (table["quadratic"].to_numpy(dtype=bool) == quadratic)
+        & (table["checkpoint"].to_numpy(dtype=np.int64) == checkpoint)
+    )
+    return table.loc[hit].sort_values(["race_id", "horse_id"]).reset_index(drop=True)
+
+
+def test_grid_points_are_refit_out_of_fold(tmp_path, world_plain):
+    """Each (ridge, quadratic) point is the stack refitted walk-forward: on fold f its p does not
+    change when every outcome after f's training window (won, ln_q_final, win_dividend, fold f's
+    own test rows included) and the projections after the next fold change, while the next fold,
+    trained on the changed outcomes, moves. Every point is its own fit, covers every race of the
+    D9-eligible folds (2020-Q1 on) with a distribution per race, and is written privately as its
+    own member; the stack's member itself is not."""
+    frame = world_plain.frame
+    files = S.write_members(world_plain.members, tmp_path / "inputs")
+    t11 = frame.loc[frame["checkpoint"] == 11].drop_duplicates("race_id")
+    folds = [
+        f
+        for f in walk_forward(t11["race_date"], scheme=load_country_scheme("japan"))
+        if f.test_start >= S.SCORED_FROM
+    ]
+    assert len(folds) >= 4, "premise: the world has the scored quarters 2020-Q1 on"
+    fold, after = folds[2], folds[3]
+    changed = W.redraw_outcomes(frame, after=fold.train_end, proj_after=after.test_end)
+    early = np.array([d <= fold.train_end for d in frame["race_date"]])
+    pd.testing.assert_frame_equal(frame.loc[early], changed.loc[early])
+    assert (frame.loc[~early, "won"].to_numpy() != changed.loc[~early, "won"].to_numpy()).any()
+
+    points = [(1.0, False), (10.0, True)]
+    base = _grid(tmp_path / "a", files, frame, points)
+    moved = _grid(tmp_path / "b", files, changed, points)
+    days = W.race_dates(frame)
+    scored = {r for r, d in days.items() if d >= S.SCORED_FROM}
+    for ridge, quadratic in points:
+        for cp in S.CHECKPOINTS:
+            a, b = _point(base, ridge, quadratic, cp), _point(moved, ridge, quadratic, cp)
+            where = f"ridge {ridge}, quadratic {quadratic}, T-{cp}"
+            assert len(a) and set(a["race_id"]) == scored, f"{where}: coverage"
+            assert keys(a) == keys(b), where
+            p = a["p"].to_numpy(dtype=float)
+            assert np.all(np.isfinite(p) & (p > 0) & (p < 1)), where
+            np.testing.assert_allclose(a.groupby("race_id")["p"].sum(), 1.0, atol=1e-9)
+            day = a["race_id"].map(days)
+            upto = np.array([d <= fold.test_end for d in day])
+            nxt = np.array([after.test_start <= d <= after.test_end for d in day])
+            assert upto.any() and nxt.any(), "premise: rows on fold f and the next fold"
+            np.testing.assert_allclose(
+                a.loc[upto, "p"].to_numpy(float),
+                b.loc[upto, "p"].to_numpy(float),
+                rtol=0,
+                atol=1e-12,
+                err_msg=f"{where}: fold {fold.test_start} read rows after its training window",
+            )
+            gap = np.abs(a.loc[nxt, "p"].to_numpy(float) - b.loc[nxt, "p"].to_numpy(float))
+            assert gap.max() > 1e-6, f"{where}: the next fold is not refitted on its training rows"
+
+            # written privately as its own member, out of fold
+            names = set(a["member"].astype(str))
+            assert len(names) == 1, f"{where}: one member per point and checkpoint"
+            name = names.pop()
+            assert name.startswith(f"{E.V2['stack']}_r") and name.endswith(
+                f"q{int(quadratic)}-t{cp}"
+            )
+            export = S.read_export(members_dir(tmp_path / "a"), name)
+            assert set(S.EXPORT) <= set(export.columns)
+            mine = export.assign(race_id=export["race_id"].astype(str)).sort_values(
+                ["race_id", "horse_id"]
+            )
+            assert keys(mine) == keys(a), f"{where}: the file holds other rows"
+            np.testing.assert_allclose(mine["p"].to_numpy(float), p, atol=1e-12)
+            trained = pd.to_datetime(mine["member_train_end"]).dt.normalize().to_numpy()
+            race_day = pd.to_datetime(mine["race_id"].map(days).map(pd.Timestamp)).to_numpy()
+            assert (trained < race_day).all(), f"{where}: an exported row is in-sample"
+    names = set(base["member"].astype(str))
+    assert len(names) == len(points) * len(S.CHECKPOINTS), "a member per point and checkpoint"
+    for cp in S.CHECKPOINTS:
+        assert not len(S.read_export(members_dir(tmp_path / "a"), f"{E.V2['stack']}-t{cp}")), (
+            "the grid rewrote the stack's own member"
+        )
+        one, two = _point(base, *points[0], cp), _point(base, *points[1], cp)
+        assert keys(one) == keys(two)
+        diff = np.abs(one["p"].to_numpy(float) - two["p"].to_numpy(float))
+        assert diff.max() > 1e-4, f"T-{cp}: the two grid points gave the same p"
+
+
+# --------------------------------------------------------------------------- (a) the k curve
+
+
+def test_the_k_curve_has_one_row_per_grid_k(run_root, world_late):
+    """The fixed-k curve is on the record: the pre-registered grid is k = 1.00 to 1.30 in steps
+    of 0.01 at every (ridge, quadratic) point of the v2 stack, and a run records one variant per
+    (point, checkpoint, k) of its grid, each a leaderboard row whose return per 100 yen and bets
+    are the Win bets at p / exp(ln_q_proj) >= k on that point's out-of-fold p, settled at
+    win_dividend (a k no runner reaches is an unmeasured row)."""
+    module = wc()
+    default = module.watch_spec()
+    np.testing.assert_allclose(
+        [float(k) for k in default.k_grid], [1.0 + i / 100 for i in range(31)], atol=1e-9
+    )
+    assert default.stack.family_id == W.STACK_FAMILY
+    assert [(float(r), bool(q)) for r, q in default.points] == E.ensemble_spec(**E.V2).grid()
+
+    run = shared_run(run_root, world_late)
+    records = by_rule(run.registry, "fixed_k")
+    got = sorted(
+        (
+            float(r.params["ridge"]),
+            bool(r.params["quadratic"]),
+            int(r.params["checkpoint"]),
+            float(r.params["k"]),
+        )
+        for r in records
+    )
+    want = sorted((r, q, cp, float(k)) for r, q in POINTS for cp in S.CHECKPOINTS for k in K_GRID)
+    assert got == want, "one fixed-k variant per (point, checkpoint, k)"
+    assert len({r.variant for r in records}) == len(records)
+
+    rows = family_rows(run.registry)
+    with_bets = set()
+    for r in records:
+        cp, k = int(r.params["checkpoint"]), float(r.params["k"])
+        row = rows.get(option(r))
+        assert row is not None, f"{r.variant} is not a leaderboard row"
+        scored = grid_rows(run.data_dir, run.world.frame, str(r.params["member"]), cp)
+        assert S.closest_ratio_gap(scored, k) > 1e-9, "premise: no ratio sits on k"
+        n, ret = W.own_return(scored, k)
+        if n == 0:
+            assert row.return_per_100 is None, f"{r.variant}: a k without a bet is unmeasured"
+            continue
+        with_bets.add(k)
+        assert row.return_per_100 == pytest.approx(ret, rel=1e-9), r.variant
+        assert row.n == n and row.n_unit == "bets", r.variant
+        assert row.selection == f"predicted_final@T-{cp}", r.variant
+    assert len(with_bets) >= 3, "premise: the curve bets at three ks or more"
+    assert 50.0 not in with_bets
+
+
+# --------------------------------------------------------------------------- (b) walk-forward k
+
+
+def _picks(table: pd.DataFrame) -> dict[str, float | None]:
+    out = {}
+    for fold, k in zip(table["member_fold"].astype(str), table["k"], strict=True):
+        out[fold] = None if k is None or pd.isna(k) else float(k)
+    return out
+
+
+def test_walk_forward_k_uses_only_earlier_folds(run_root, world_late):
+    """Each fold's k is the k with the best return per 100 yen over the earlier folds' bets,
+    among the ks with at least n_min bets there; the first fold has none (no bet). Drawing the
+    outcomes of the third fold on again leaves the first three picks unchanged (both objectives)
+    and moves a later one. A run records each walk-forward variant's picks per fold and settles
+    each fold at its own pick."""
+    module = wc()
+    assert module.N_MIN == 150
+    base = W.wf_rows(seed=W.WF_SEED)
+    redrawn = W.wf_rows(seed=W.WF_SEED, bands=W.WF_PERTURBED_BANDS, redraw_from=2, redraw_seed=99)
+    first_three = list(W.WF_FOLDS[:3])
+    pd.testing.assert_frame_equal(
+        base.loc[base["member_fold"].isin(W.WF_FOLDS[:2])],
+        redrawn.loc[redrawn["member_fold"].isin(W.WF_FOLDS[:2])],
+    )
+
+    for name, rows in (("base", base), ("redrawn", redrawn)):
+        for n_min in (W.WF_N_MIN, 1):
+            want = W.own_picks(rows, W.WF_KS, n_min)
+            assert W.own_pick_margin(rows, W.WF_KS, n_min) > 1e-6, "premise: no tie"
+            got = _picks(module.walk_forward_k(rows, ks=W.WF_KS, n_min=n_min, objective="mean"))
+            assert set(got) == set(W.WF_FOLDS), name
+            for fold in W.WF_FOLDS:
+                assert (got[fold] is None) == (want[fold] is None), (name, n_min, fold)
+                if want[fold] is not None:
+                    assert got[fold] == pytest.approx(want[fold]), (name, n_min, fold)
+        none = _picks(module.walk_forward_k(rows, ks=W.WF_KS, n_min=10**6, objective="mean"))
+        assert all(k is None for k in none.values()), "no k qualifies: no bet in any fold"
+
+    # premises: the picks follow the data, n_min binds, and a leaky pick would be caught
+    honest = W.own_picks(base, W.WF_KS, W.WF_N_MIN)
+    assert len({k for k in honest.values() if k is not None}) >= 2
+    assert honest != W.own_picks(base, W.WF_KS, W.WF_N_MIN, unconstrained=True)
+    assert honest != W.own_picks(redrawn, W.WF_KS, W.WF_N_MIN), "the redraw moves a later pick"
+
+    for objective in ("mean", "lower"):
+        a = _picks(
+            module.walk_forward_k(
+                base, ks=W.WF_KS, n_min=W.WF_N_MIN, objective=objective, n_boot=200, seed=5
+            )
+        )
+        b = _picks(
+            module.walk_forward_k(
+                redrawn, ks=W.WF_KS, n_min=W.WF_N_MIN, objective=objective, n_boot=200, seed=5
+            )
+        )
+        assert a[W.WF_FOLDS[0]] is None and b[W.WF_FOLDS[0]] is None, objective
+        for fold in first_three:
+            assert a[fold] == b[fold], f"{objective}: fold {fold} read its own or a later fold"
+        for fold, k in a.items():
+            if k is not None:
+                earlier = base.loc[base["member_fold"].astype(str).to_numpy() < fold]
+                assert k in W.WF_KS and W.own_return(earlier, k)[0] >= W.WF_N_MIN, objective
+
+    # the run: each walk-forward variant records its picks and settles each fold at its pick
+    run = shared_run(run_root, world_late)
+    rows = family_rows(run.registry)
+    for rule in ("walk_forward_mean", "walk_forward_lower"):
+        assert by_rule(run.registry, rule), f"no {rule} record"
+    measured = 0
+    for r in by_rule(run.registry, "walk_forward_mean"):
+        cp = int(r.params["checkpoint"])
+        scored = grid_rows(run.data_dir, run.world.frame, str(r.params["member"]), cp)
+        want = W.own_picks(scored, K_GRID, N_MIN)
+        assert W.own_pick_margin(scored, K_GRID, N_MIN) > 1e-9, "premise: no tie"
+        got = {str(f): (None if k is None else float(k)) for f, k in r.params["picks"].items()}
+        assert set(got) == set(want), r.variant
+        first = min(want)
+        assert got[first] is None, f"{r.variant}: the first fold has no earlier fold to pick on"
+        for fold in want:
+            assert (got[fold] is None) == (want[fold] is None), (r.variant, fold)
+            if want[fold] is not None:
+                assert got[fold] == pytest.approx(want[fold]), (r.variant, fold)
+        n, ret = W.own_walk_forward(scored, want)
+        row = rows[option(r)]
+        if n:
+            measured += 1
+            assert row.return_per_100 == pytest.approx(ret, rel=1e-9), r.variant
+            assert row.n == n, r.variant
+        else:
+            assert row.return_per_100 is None, r.variant
+    assert measured >= 2, "premise: walk-forward k bets in the synthetic run"
+
+
+# --------------------------------------------------------------------------- (d) watch and confirm
+
+# (k_w, c, still_flagged) -> the runners bet in the hand-built races (see watch_confirm_support)
+HAND_VARIANTS = {
+    "k_w 1.10, m > 0": (1.10, 0.0, False, {"A", "F", "H"}),
+    "k_w 1.04, m > 0": (1.04, 0.0, False, {"A", "F", "H"}),
+    "k_w 1.10, m > 0.02": (1.10, 0.02, False, {"A", "F", "H"}),
+    "k_w 1.10, m > 0.035": (1.10, 0.035, False, {"A", "F"}),
+    "k_w 1.10, m > 0.06": (1.10, 0.06, False, set()),
+    "k_w 1.00 watches C": (1.00, 0.0, False, {"A", "C", "F", "H"}),
+    "k_w 1.13": (1.13, 0.0, False, {"F"}),
+    "still flagged": (1.10, None, True, {"A", "B", "H"}),
+    "still flagged and m > 0": (1.10, 0.0, True, {"A", "H"}),
+    "watch only": (1.10, None, False, {"A", "B", "F", "G", "H"}),
+}
+PAYOUTS = {"A": 480.0, "H": 350.0}  # the winners' dividends per 100 yen
+
+
+def _check_bets(bets: pd.DataFrame, want: set[str], where: str) -> None:
+    assert W.letters(keys(bets)) == want, where
+    assert len(bets) == len(want), f"{where}: a runner bet twice"
+    assert (bets["stake"].to_numpy(dtype=float) == 100.0).all(), where
+    for horse, paid in zip(
+        bets["horse_id"].astype(str), bets["payout"].to_numpy(dtype=float), strict=True
+    ):
+        letter = horse.rsplit("-", 1)[1]
+        assert paid == pytest.approx(PAYOUTS.get(letter, 0.0)), f"{where}: {letter} paid {paid}"
+
+
+def test_watch_confirm_bets_only_watched_runners_whose_share_rose(world_plain):
+    """The ticket's race: A (ratio 1.12 at T-11, m +0.05) is bet, B (1.12, m -0.03) is not, C
+    (1.02, m +0.10) is not, at every pre-registered watch threshold; with a second race F/G/H,
+    each (k_w, c, still flagged) variant bets exactly the runners worked out by hand, at 100 yen,
+    paid at win_dividend. Over the synthetic world, every variant of a grid bets exactly the
+    runners the definition gives."""
+    module = wc()
+    hand = W.hand_built()
+    for name, (k_w, c, still, want) in HAND_VARIANTS.items():
+        bets = module.watch_confirm_bets(hand, k_w=k_w, c=c, still_flagged=still)
+        _check_bets(bets, want, name)
+
+    default = module.watch_spec()
+    np.testing.assert_allclose([float(k) for k in default.watch_k], [1.04, 1.06, 1.08, 1.10])
+    np.testing.assert_allclose([float(x) for x in default.move_c], [0.0, 0.02, 0.05])
+    race_one = hand.loc[hand["race_id"] == "HB-R1"]
+    for watch in default.watch_k:  # the ticket's A/B/C at every pre-registered watch threshold
+        one = module.watch_confirm_bets(race_one, k_w=float(watch), c=0.0)
+        assert W.letters(keys(one)) == {"A"}, f"k_w {watch}"
+
+    # broad: the synthetic world's runners with the board member's p
+    races = sorted(set(world_plain.frame["race_id"].astype(str)))[:400]
+    rows = W.rows_with_p(world_plain, S.BOARD, races=races)
+    sizes = set()
+    for grid_k in (1.0, 1.1, 1.5):
+        for grid_c in (None, -0.05, 0.0, 0.05):
+            for flag in (False, True):
+                expect = W.own_watch_confirm(rows, k_w=grid_k, c=grid_c, still_flagged=flag)
+                got = module.watch_confirm_bets(rows, k_w=grid_k, c=grid_c, still_flagged=flag)
+                where = f"world: k_w {grid_k}, c {grid_c}, still flagged {flag}"
+                assert keys(got) == expect, where
+                assert len(got) == len(expect), where
+                paid = float(got["payout"].to_numpy(dtype=float).sum())
+                assert paid == pytest.approx(W.own_payout(rows, expect)), where
+                sizes.add(len(expect))
+    assert len(sizes) >= 10 and min(sizes) > 0, "premise: the grid's variants bet different sets"
+
+
+def _late_swapped(full: pd.DataFrame, *, use_final: bool) -> pd.DataFrame:
+    """The hand-built rows with the T-6 board replaced by the T-2 board (or by the final odds):
+    what a rule reading after T-6 would see as its confirmation."""
+    t11 = full.loc[full["checkpoint"] == 11]
+    if use_final:
+        late = full.loc[full["checkpoint"] == 6].assign(ln_q_proj=lambda t: t["ln_q_final"])
+    else:
+        late = full.loc[full["checkpoint"] == 2].assign(checkpoint=6)
+    return pd.concat([t11, late], ignore_index=True)
+
+
+CROWD_CASES = {0.0: {"A", "C", "F", "H"}, 0.035: {"A", "C", "F"}, 0.06: {"C"}, 0.2: set()}
+
+
+def test_the_confirmation_never_reads_after_t6():
+    """The bet is decided at T-6: with a board after T-6 (T-2) and the final odds (ln_q_final)
+    that move every runner the other way, every watch-and-confirm variant and the crowd-move rule
+    bet exactly what they bet with neither present (no T-2 rows, no ln_q_final column). The
+    settlement still reads the dividends: a richer win_dividend pays more."""
+    module = wc()
+    full = W.hand_built(with_late=True)
+    cut = W.hand_built()
+    assert set(full["checkpoint"]) == {11, 6, 2} and "ln_q_final" in full.columns
+    assert set(cut["checkpoint"]) == {11, 6} and "ln_q_final" not in cut.columns
+    for use_final in (False, True):  # premise: reading after T-6 would change the bets
+        swapped = _late_swapped(full, use_final=use_final)
+        assert W.own_watch_confirm(swapped, k_w=1.10, c=0.0, still_flagged=False) != (
+            W.own_watch_confirm(cut, k_w=1.10, c=0.0, still_flagged=False)
+        )
+        assert W.own_crowd_move(swapped, c=0.0) != W.own_crowd_move(cut, c=0.0)
+
+    for name, (k_w, c, still, want) in HAND_VARIANTS.items():
+        with_late = module.watch_confirm_bets(full, k_w=k_w, c=c, still_flagged=still)
+        without = module.watch_confirm_bets(cut, k_w=k_w, c=c, still_flagged=still)
+        _check_bets(with_late, want, f"{name}, with the T-2 board and final odds")
+        _check_bets(without, want, f"{name}, without them")
+    for c, want in CROWD_CASES.items():
+        _check_bets(module.crowd_move_bets(full, c=c), want, f"crowd move {c}, with late boards")
+        _check_bets(module.crowd_move_bets(cut, c=c), want, f"crowd move {c}, without")
+
+    richer = cut.copy()
+    a_rows = richer["horse_id"] == W.horse_id("HB-R1", "A")
+    richer.loc[a_rows, "win_dividend"] = 960.0
+    bets = module.watch_confirm_bets(richer, k_w=1.10, c=0.0)
+    paid = dict(
+        zip(bets["horse_id"].astype(str), bets["payout"].to_numpy(dtype=float), strict=True)
+    )
+    assert paid[W.horse_id("HB-R1", "A")] == pytest.approx(960.0)
+    assert paid[W.horse_id("HB-R2", "H")] == pytest.approx(350.0)
+
+
+# --------------------------------------------------------------------------- (e) comparators
+
+
+def test_crowd_move_comparator_bets_every_runner_whose_share_rose(world_plain):
+    """The interaction comparator bets every runner whose projected share rose by more than c
+    from T-11 to T-6, with no watch flag: C (ratio 1.02, never watched) is bet, and reshuffling p
+    within each race changes nothing. Over the synthetic world it bets exactly the runners with
+    m > c at every c."""
+    module = wc()
+    hand = W.hand_built()
+    reversed_p = hand.assign(
+        p=hand.groupby(["race_id", "checkpoint"])["p"].transform(lambda s: s.to_numpy()[::-1])
+    )
+    assert not np.allclose(reversed_p["p"], hand["p"]), "premise: p reordered"
+    for c, want in CROWD_CASES.items():
+        _check_bets(module.crowd_move_bets(hand, c=c), want, f"c {c}")
+        _check_bets(module.crowd_move_bets(reversed_p, c=c), want, f"c {c}, p reordered")
+
+    races = sorted(set(world_plain.frame["race_id"].astype(str)))[:400]
+    rows = W.rows_with_p(world_plain, S.BOARD, races=races)
+    runners = len(W.paired_boards(rows))
+    for c in (-0.1, 0.0, 0.02, 0.05, 0.2):
+        expect = W.own_crowd_move(rows, c=c)
+        assert 0 < len(expect) < runners, f"premise: c {c} splits the runners"
+        got = module.crowd_move_bets(rows, c=c)
+        assert keys(got) == expect and len(got) == len(expect), f"c {c}"
+        paid = float(got["payout"].to_numpy(dtype=float).sum())
+        assert paid == pytest.approx(W.own_payout(rows, expect)), f"c {c}"
+
+
+def test_placebo_shuffles_p_within_race_at_t11(world_plain):
+    """The placebo's p: at T-11 each race's p values are permuted among its own runners (the same
+    values, other horses), seeded and deterministic, with every key and every other column
+    unchanged; the shuffled rows then go through the same confirmation."""
+    module = wc()
+    races = sorted(set(world_plain.frame["race_id"].astype(str)))[:300]
+    rows = W.rows_with_p(world_plain, S.BOARD, races=races)
+    key = ["race_id", "horse_id", "checkpoint"]
+    out = module.shuffled_p(rows, seed=7)
+    again = module.shuffled_p(rows, seed=7)
+    other = module.shuffled_p(rows, seed=8)
+    for table in (out, again, other):
+        assert len(table) == len(rows)
+        assert set(map(tuple, table[key].astype(str).to_numpy())) == set(
+            map(tuple, rows[key].astype(str).to_numpy())
+        )
+
+    both = rows.merge(out, on=key, suffixes=("", "_s"), validate="one_to_one")
+    for column in ("ln_q_proj", "won", "win_dividend", "meeting_id"):
+        np.testing.assert_array_equal(
+            both[column].to_numpy(), both[f"{column}_s"].to_numpy(), err_msg=column
+        )
+    t11 = both.loc[both["checkpoint"] == 11]
+    moved = 0
+    for race, group in t11.groupby("race_id"):
+        np.testing.assert_allclose(
+            np.sort(group["p"].to_numpy(float)),
+            np.sort(group["p_s"].to_numpy(float)),
+            err_msg=f"{race}: the shuffle is not within the race",
+        )
+        moved += int(not np.allclose(group["p"].to_numpy(float), group["p_s"].to_numpy(float)))
+    assert moved >= 0.9 * len(races), f"only {moved} of {len(races)} races shuffled"
+
+    def t11_p(table: pd.DataFrame) -> pd.Series:
+        at = table.loc[table["checkpoint"] == 11]
+        return at.set_index(["race_id", "horse_id"])["p"].sort_index()
+
+    np.testing.assert_array_equal(t11_p(out).to_numpy(), t11_p(again).to_numpy())
+    differ = (t11_p(out) - t11_p(other)).abs().groupby(level=0).max()
+    assert (differ > 1e-12).sum() >= 0.5 * len(races), "the seed does not change the shuffle"
+
+    bets = module.watch_confirm_bets(out, k_w=1.1, c=0.0)
+    assert keys(bets) == W.own_watch_confirm(out, k_w=1.1, c=0.0, still_flagged=False)
+    assert keys(bets) != W.own_watch_confirm(rows, k_w=1.1, c=0.0, still_flagged=False)
+
+
+# --------------------------------------------------------------------------- why T-6 is not better
+
+WHY_T6 = {
+    1.10: {
+        "falling_share_t11_flags": 2 / 5,
+        "falling_share_t6_flags": 1 / 4,
+        "falling_share_all": 4 / 8,
+        "t6_flags_rising": 3,
+        "t6_flags_falling": 1,
+    },
+    1.14: {
+        "falling_share_t11_flags": 1 / 2,
+        "falling_share_t6_flags": 0.0,
+        "falling_share_all": 4 / 8,
+        "t6_flags_rising": 1,
+        "t6_flags_falling": 0,
+    },
+}
+
+
+def test_the_why_t6_table_splits_flags_by_the_move(world_plain):
+    """The descriptive table behind 'why T-6 is not better': the share of the T-11 flags, of the
+    T-6 flags and of every runner whose projected share fell, the T-6 flags split by the sign of
+    the move, and the correlation of the T-11 and T-6 ratios (hand-built races, then the world)."""
+    module = wc()
+    hand = W.hand_built()
+    paired = W.paired_boards(hand)
+    corr = float(np.corrcoef(paired["ratio_11"], paired["ratio_6"])[0, 1])
+    for k, figures in WHY_T6.items():
+        table = module.why_t6(hand, k=k)
+        for name, value in figures.items():
+            assert table[name] == pytest.approx(value), (k, name)
+        assert table["ratio_corr"] == pytest.approx(corr, rel=1e-9), k
+
+    races = sorted(set(world_plain.frame["race_id"].astype(str)))[:400]
+    rows = W.rows_with_p(world_plain, S.BOARD, races=races)
+    both = W.paired_boards(rows)
+    world = module.why_t6(rows, k=1.2)
+    t11, t6 = both["ratio_11"] >= 1.2, both["ratio_6"] >= 1.2
+    falling = both["m"] < 0
+    assert world["falling_share_t11_flags"] == pytest.approx(falling[t11].mean())
+    assert world["falling_share_t6_flags"] == pytest.approx(falling[t6].mean())
+    assert world["falling_share_all"] == pytest.approx(falling.mean())
+    assert world["t6_flags_rising"] == int((t6 & (both["m"] > 0)).sum())
+    assert world["t6_flags_falling"] == int((t6 & falling).sum())
+    corr = float(np.corrcoef(both["ratio_11"], both["ratio_6"])[0, 1])
+    assert world["ratio_corr"] == pytest.approx(corr, rel=1e-9)
+
+
+# --------------------------------------------------------------------------- records and rows
+
+
+def test_every_rule_comparator_and_placebo_is_a_leaderboard_row(run_root, world_late):
+    """Every rule (fixed k, both walk-forward objectives, rank, watch and confirm), comparator
+    (crowd move, T-6 flags alone) and the placebo is a licensed record and a leaderboard row
+    '<family>/<variant>' of its kind; a variant with bets is a Win row in bets labelled with its
+    decision time: T-11 or T-6 for the rules read at one checkpoint, T-6 for the confirmation and
+    its comparators. A report is written privately."""
+    run = shared_run(run_root, world_late)
+    records = family_records(run.registry)
+    assert records, "nothing recorded"
+    assert len({r.variant for r in records}) == len(records), "a variant recorded twice"
+    by_name = {rule: by_rule(run.registry, rule) for rule in RULE_KINDS}
+    for rule, recs in by_name.items():
+        assert recs, f"no {rule} record"
+    for rule in BOTH_CHECKPOINTS:
+        assert {int(r.params["checkpoint"]) for r in by_name[rule]} == {11, 6}, rule
+    rows = family_rows(run.registry)
+    for rule, recs in by_name.items():
+        measured = 0
+        for r in recs:
+            cp = int(r.params["checkpoint"])
+            if rule in T6_RULES:
+                assert cp == 6, f"{r.variant}: decided at T-6"
+            assert is_licensed_record(r), r.variant
+            row = rows.get(option(r))
+            assert row is not None, f"{r.variant} is not a leaderboard row"
+            assert row.kind == RULE_KINDS[rule], r.variant
+            assert row.licensed, r.variant
+            if row.return_per_100 is not None:
+                measured += 1
+                assert row.selection == f"predicted_final@T-{cp}", r.variant
+                assert row.pool == "WIN" and row.n_unit == "bets", r.variant
+        assert measured, f"premise: some {rule} variant bets in the synthetic run"
+
+    report = Path(run.result.report)
+    assert report.is_file()
+    assert report.resolve().is_relative_to((run.data_dir / "reports").resolve())
+
+
+def test_exploratory_reads_count_in_the_variant_count(run_root, world_late):
+    """Honest search accounting: the frozen spec names the v2 stack and lists the exploratory
+    read's variants (at least ridge 1, 10 and 100 x T-11 and T-6 x k 1.00 to 1.30 by 0.01), and
+    every leaderboard row of the family counts the rule variants run plus those reads."""
+    module = wc()
+    default = module.family_spec(module.watch_spec())
+    reads = default["exploratory_reads"]
+    assert isinstance(reads, list) and reads, "no exploratory read on the spec"
+    counts = []
+    for read in reads:
+        assert isinstance(read, dict), read
+        n = read["variants"]
+        assert isinstance(n, int) and not isinstance(n, bool) and n >= 1, read
+        counts.append(n)
+    explored = sum(counts)
+    assert explored >= 3 * 2 * 31, f"{explored} variants: the read covered 3 x 2 x 31 at least"
+    assert W.STACK_FAMILY in json.dumps(default)
+
+    run = shared_run(run_root, world_late)
+    frozen = run.registry.frozen_spec(W.FAMILY)
+    assert frozen is not None, f"{W.FAMILY} is not frozen"
+    assert frozen["exploratory_reads"] == reads == module.family_spec(run.spec)["exploratory_reads"]
+
+    ran = len(
+        {r.variant for r in family_records(run.registry) if r.params.get("rule") in RULE_KINDS}
+    )
+    rows = family_rows(run.registry)
+    assert ran and rows
+    for row in rows.values():
+        assert row.variants_searched >= ran + explored, (
+            f"{row.option_id}: {row.variants_searched} searched, not {ran} run + {explored} read"
+        )
+
+
+# --------------------------------------------------------------------------- pre-registration, D14
+
+
+REFUSALS = ("never frozen", "frozen with another spec", "no member file read before the check")
+
+
+@pytest.mark.parametrize("case", REFUSALS)
+def test_run_refuses_before_the_family_is_frozen(case, tmp_path, world_plain):
+    """Pre-registration: `run` refuses with FamilyNotFrozen unless the family is frozen with
+    exactly this spec, before it opens a member file, with no record appended and no file written
+    (no grid member, ledger or report)."""
+    module = wc()
+    files = S.write_members(world_plain.members, tmp_path / "inputs")
+    registry = new_registry(tmp_path)
+    if case == "frozen with another spec":
+        registry.freeze_family(W.FAMILY, module.family_spec(small_spec(k_grid=(1.0, 1.2))))
+    if case == "no member file read before the check":
+        files = [tmp_path / "absent" / f"{S.BOARD}-t11.parquet"]
+    data_dir = tmp_path / "data"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        with pytest.raises(module.FamilyNotFrozen):
+            module.run(
+                files,
+                frame=world_plain.frame,
+                spec=small_spec(),
+                registry=registry,
+                out_dir=data_dir / "reports",
+            )
+    assert registry.records() == [], "a refused run appended a record"
+    written = [p for p in data_dir.rglob("*") if p.is_file()] if data_dir.exists() else []
+    assert written == [], f"a refused run wrote {written}"
+
+
+def test_holdout_days_are_dropped(run_root, world_late):
+    """D14: the frame holds two days Japan's holdout marks (and three development days around
+    them, from the holdout's start on); the run reads the development days and drops the holdout
+    days, so no grid member, ledger row or report names a holdout race, and the holdout is never
+    opened (LockedHoldout.open raises in the run)."""
+    for day in W.LATE_HOLDOUT:
+        assert is_holdout_day("japan", day), f"premise: {day} is a holdout day"
+    for day in W.LATE_DEV:
+        assert not is_holdout_day("japan", day), f"premise: {day} is a development day"
+    run = shared_run(run_root, world_late)
+    days = W.race_dates(run.world.frame)
+    held = {r for r, d in days.items() if d in W.LATE_HOLDOUT}
+    late = {r for r, d in days.items() if d in W.LATE_DEV}
+    assert held and late, "premise: the frame holds holdout and late development races"
+
+    exported: set[str] = set()
+    folder = members_dir(run.data_dir)
+    files = sorted(folder.rglob("*.parquet")) if folder.exists() else []
+    assert files, "the run wrote no grid member"
+    for path in files:
+        exported |= set(pd.read_parquet(path, columns=["race_id"])["race_id"].astype(str))
+    assert not exported & held, "a grid member holds a holdout race"
+    assert exported & late, "premise: the late development races are read"
+
+    ledger = pd.read_parquet(run.result.ledger)
+    assert not set(ledger["race_id"].astype(str)) & held, "the ledger bets a holdout race"
+    report = Path(run.result.report).read_text(encoding="utf-8")
+    assert not [r for r in held if r in report], "the report names a holdout race"
+
+
+# --------------------------------------------------------------------------- the bet ledger
+
+
+def test_the_bet_ledger_totals_equal_the_recorded_returns(run_root, world_late, tmp_path):
+    """The ledger (#1023's columns) holds every bet of every variant, privately at
+    reports/ledgers/<family>-<spec_hash[:12]>.parquet: per leaderboard row, its bets are the row's
+    n and their paid over stake is its return per 100 yen; a fixed-k variant's bets are the test's
+    own; the placebo's bets alone are marked. Its writer refuses a path inside the repository."""
+    module = wc()
+    assert tuple(module.LEDGER_COLUMNS) == W.LEDGER
+    run = shared_run(run_root, world_late)
+    spec_hash = run.registry.frozen_spec_hash(W.FAMILY)
+    assert spec_hash
+    expected = run.data_dir / "reports" / "ledgers" / f"{W.FAMILY}-{spec_hash[:12]}.parquet"
+    assert Path(run.result.ledger).resolve() == expected.resolve()
+    ledger = pd.read_parquet(expected)
+    assert list(ledger.columns) == list(W.LEDGER)
+    assert len(ledger) and (ledger["family_id"].astype(str) == W.FAMILY).all()
+
+    rows = family_rows(run.registry)
+    options = ledger["option_id"].astype(str)
+    assert set(options) <= set(rows), "a ledger bet under an option with no leaderboard row"
+    checked = 0
+    for r in family_records(run.registry):
+        rule = r.params.get("rule")
+        if rule not in RULE_KINDS:
+            continue
+        row = rows[option(r)]
+        sub = ledger.loc[(options == option(r)).to_numpy()]
+        if row.return_per_100 is None:
+            assert sub.empty, f"{r.variant}: bets in the ledger, none on the row"
+            continue
+        checked += 1
+        assert len(sub) == row.n, r.variant
+        stake = sub["stake"].to_numpy(dtype=float)
+        paid = sub["paid"].to_numpy(dtype=float)
+        assert (stake == 100.0).all(), r.variant
+        assert 100.0 * paid.sum() / stake.sum() == pytest.approx(row.return_per_100, rel=1e-9)
+        assert (sub["pool"].astype(str) == "WIN").all(), r.variant
+        assert (sub["checkpoint"].astype(int) == int(r.params["checkpoint"])).all(), r.variant
+        assert (sub["placebo"].astype(bool) == (rule == "placebo")).all(), r.variant
+        if rule == "fixed_k":
+            cp, k = int(r.params["checkpoint"]), float(r.params["k"])
+            scored = grid_rows(run.data_dir, run.world.frame, str(r.params["member"]), cp)
+            mine = scored.loc[W.ratio(scored) >= k]
+            assert set(
+                zip(sub["race_id"].astype(str), sub["combination"].astype(str), strict=True)
+            ) == keys(mine), r.variant
+    assert checked >= len(RULE_KINDS), "premise: every rule bets somewhere"
+
+    target = REPO_ROOT / "reports-must-not-exist" / "ledger.parquet"
+    try:
+        with pytest.raises(LicensedOutputInRepo):
+            module.write_ledger(ledger.head(3), target)
+        assert not target.exists()
+    finally:
+        if target.parent.exists():
+            shutil.rmtree(target.parent)
+    elsewhere = module.write_ledger(ledger.head(3), tmp_path / "ledgers" / "copy.parquet")
+    pd.testing.assert_frame_equal(pd.read_parquet(elsewhere), ledger.head(3).reset_index(drop=True))
