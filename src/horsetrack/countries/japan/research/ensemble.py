@@ -57,8 +57,21 @@ and v2 froze. The command does not pass it yet: the cached mining frame has no s
 logp 0.0. The frozen body and the live fit's JSON carry "absent" only when it is not "drop", so
 v1's and v2's bodies and every earlier fit file are unchanged; `board.ensemble_live` reads it.
 
-`horsetrack japan ensemble stack|fit-live [--v2]` runs both on the real frame (#811's cached mining
-frame) and the member files under the data directory. Nothing here places or sizes a bet.
+#1033's segment stacks, `EnsembleSpec.segment` ((column, value) pairs of
+`race_types.SEGMENT_COLUMNS`, None by default): `stack` and `fit_live` take `labels` in
+`race_types.history_labels`' format (read from the master frame when None) and keep the frame's
+rows at T-k only for races labelled every pair at k, before the members are joined; labels without
+a segment column are a ValueError before any record. The frozen body carries "segment" only when
+it is set. `SEGMENTS["debut_maiden"]` is `japan-ensemble-c4-seg-debut-maiden-v1`, exporting
+`stack_seg_debut_maiden_v1`: v2's members plus `comparables_v1` (#1013; `debut_v1` is already
+one), absent "zero". A segment's `fit_live` leaves the "ensemble" entry alone: it sets
+current.json's "ensemble_segments" -> {<name>: {segment, members, fit, provisional}} only when
+every member fitted has a live fit at every checkpoint (`member_fits`, stem -> {"11": ..., "6":
+...}, written to the fit file's "member_fits"), else its records name them under "no_live_fit".
+
+`horsetrack japan ensemble stack|fit-live [--v2 | --segment <name>]` runs both on the real frame
+(#811's cached mining frame) and the member files under the data directory. Nothing here places or
+sizes a bet.
 """
 
 from __future__ import annotations
@@ -67,7 +80,7 @@ import dataclasses
 import hashlib
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -83,7 +96,7 @@ from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.models import meta, stacking
-from horsetrack.countries.japan.research import ensemble_gbm, mining
+from horsetrack.countries.japan.research import ensemble_gbm, mining, race_types
 from horsetrack.countries.japan.studies.meta import D9_MIN_SEASONS
 
 COUNTRY = "japan"
@@ -141,6 +154,20 @@ V2 = {
     "groups": V2_GROUPS,
     "seed": 835,
 }
+# #1033: a race type with its own members gets its own stack, on the races labelled with it at the
+# checkpoint; debut and maiden races: v2's members plus the comparables member (#1013, form)
+SEGMENTS = {
+    "debut_maiden": {
+        "family_id": "japan-ensemble-c4-seg-debut-maiden-v1",
+        "ticket": 1033,
+        "stack": "stack_seg_debut_maiden_v1",
+        "members": tuple(dict.fromkeys((*V2["members"], "debut_v1", "comparables_v1"))),
+        "groups": (*V2_GROUPS, ("comparables_v1", "form")),
+        "segment": (("debut_maiden", race_types.YES),),
+        "absent": "zero",
+        "seed": 1033,
+    }
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -159,10 +186,23 @@ class EnsembleSpec:
     seed: int = TICKET
     n_boot: int = 1000
     absent: str = "drop"  # #1026: stacking.join_members' mode for a member not covering a race
+    segment: tuple[tuple[str, str], ...] | None = None  # #1033: race_types' (column, value) pairs
 
     def __post_init__(self) -> None:
         if not isinstance(self.absent, str) or self.absent not in stacking.ABSENT_MODES:
             raise ValueError(f"absent must be one of {stacking.ABSENT_MODES}, got {self.absent!r}")
+        if self.segment is not None:
+            pairs = tuple(tuple(p) for p in self.segment)
+            known = all(
+                len(p) == 2 and p[0] in race_types.SEGMENT_COLUMNS and isinstance(p[1], str)
+                for p in pairs
+            )
+            if not pairs or not known or len({p[0] for p in pairs}) != len(pairs):
+                raise ValueError(
+                    "segment must be distinct (column, value) pairs of "
+                    f"{race_types.SEGMENT_COLUMNS}, got {self.segment!r}"
+                )
+            object.__setattr__(self, "segment", pairs)
         if not self.members or len(set(self.members)) != len(self.members):
             raise ValueError(f"members must be distinct and at least one, got {self.members}")
         groups = dict(self.groups)
@@ -207,8 +247,9 @@ def ensemble_spec(**overrides) -> EnsembleSpec:
 
 def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
     """The spec as frozen on `spec.family_id` (plain JSON). `flat_only` (#1051) adds the key
-    "flat_only": True and `spec.absent` other than "drop" (#1026) the key "absent"; left at their
-    defaults the body has neither key, as v1 and v2 froze it."""
+    "flat_only": True, `spec.absent` other than "drop" (#1026) the key "absent" and a
+    `spec.segment` (#1033) the key "segment"; left at their defaults the body has none of them, as
+    v1 and v2 froze it."""
     groups = dict(spec.groups)
     body = {
         "ticket": spec.ticket,
@@ -247,7 +288,18 @@ def spec_body(spec: EnsembleSpec, *, flat_only: bool = False) -> dict:
         body["flat_only"] = True
     if spec.absent != "drop":
         body["absent"] = spec.absent
+    if spec.segment is not None:
+        body["segment"] = [list(pair) for pair in spec.segment]
     return body
+
+
+def segment_name(segment: Sequence[Sequence[str]]) -> str:
+    """The `SEGMENTS` name of a segment, else its pairs as 'column=value' joined by '+'."""
+    pairs = tuple(tuple(p) for p in segment)
+    for name, overrides in SEGMENTS.items():
+        if overrides["segment"] == pairs:
+            return name
+    return "+".join(f"{column}={value}" for column, value in pairs)
 
 
 @dataclass(frozen=True)
@@ -293,6 +345,31 @@ def _flat(frame: pd.DataFrame, flat_only: bool) -> pd.DataFrame:
     if not flat_only:
         return frame
     return frame.loc[frame["surface"].to_numpy() != JUMP].reset_index(drop=True)
+
+
+def _segment(frame: pd.DataFrame, spec: EnsembleSpec, labels: pd.DataFrame | None) -> pd.DataFrame:
+    """The frame's rows at T-k of the races labelled every (column, value) of `spec.segment` at k
+    (a race without a labels row at k is out); the frame as given without a segment. `labels` is
+    `race_types.history_labels`' format, read for the frame's years when None; ValueError when it
+    lacks a column the segment needs."""
+    if spec.segment is None:
+        return frame
+    if labels is None:
+        years = {mining._as_day(v).year for v in pd.unique(frame["race_date"])}
+        labels = race_types.history_labels(years, checkpoints=spec.checkpoints)
+    need = ["race_id", "checkpoint", *(column for column, _ in spec.segment)]
+    lacking = [c for c in need if c not in labels.columns]
+    if lacking:
+        raise ValueError(f"the labels lack the columns {lacking}; the segment needs {need}")
+    ok = np.ones(len(labels), dtype=bool)
+    for column, value in spec.segment:
+        ok &= np.asarray(labels[column].to_numpy(dtype=object) == value, dtype=bool)
+    cps = labels["checkpoint"].to_numpy(dtype="int64")
+    keep = pd.MultiIndex.from_arrays([labels["race_id"].astype(str).to_numpy()[ok], cps[ok]])
+    rows = pd.MultiIndex.from_arrays(
+        [frame["race_id"].astype(str).to_numpy(), frame["checkpoint"].to_numpy(dtype="int64")]
+    )
+    return frame.loc[rows.isin(keep)].reset_index(drop=True)
 
 
 def read_members(member_files: Sequence[Path | str], names: Sequence[str]) -> pd.DataFrame:
@@ -625,6 +702,11 @@ def _report(spec, table, loo, levels, ids, missing) -> str:
         f"- grid: {spec.grid()} (the first is the exported member {spec.stack})",
         f"- registry runs: {len(ids)}",
     ]
+    if spec.segment is not None:
+        lines.append(
+            f"- segment {segment_name(spec.segment)}: only the races labelled "
+            f"{', '.join(f'{c} {v}' for c, v in spec.segment)} at the checkpoint (race_types)"
+        )
     lines += [f"- missing member {stem}: {reason}" for stem, reason in missing.items()]
     for level in levels:
         folds = ", ".join(f"{w.test_start} ({w.years:.2f} seasons)" for w in level.windows)
@@ -667,12 +749,14 @@ def stack(
     registry: Registry,
     out_dir: Path | str,
     flat_only: bool = False,
+    labels: pd.DataFrame | None = None,
 ) -> StackResult:
     """The out-of-fold stack of `spec.members` (see the module docstring); `flat_only` (#1051)
-    leaves every jump race (frame `surface` "jump") out and freezes "flat_only": True."""
+    leaves every jump race (frame `surface` "jump") out and freezes "flat_only": True; a
+    `spec.segment` (#1033) keeps only its races at each checkpoint by `labels`."""
     out_dir = Path(out_dir)
     _refuse(frame, spec, out_dir, flat_only)
-    frame = _flat(frame, flat_only)
+    frame = _flat(_segment(frame, spec, labels), flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     levels = _levels(member_files, frame, spec)
@@ -789,12 +873,16 @@ def fit_live(
     spec: EnsembleSpec,
     registry: Registry,
     flat_only: bool = False,
+    labels: pd.DataFrame | None = None,
+    member_fits: Mapping[str, Mapping] | None = None,
 ) -> Path:
     """The first grid point fitted on every development row per checkpoint on the members
-    present, its file and the pointer's "ensemble" entry (see the module docstring); returns the
-    fit file. `flat_only` (#1051): as for `stack`, every jump race left out."""
+    present, its file and the pointer's "ensemble" entry, or for a `spec.segment` its
+    "ensemble_segments" entry (see the module docstring); returns the fit file. `flat_only`
+    (#1051) and `labels` (#1033): as for `stack`. `member_fits`: each member's live fit per
+    checkpoint, written to the fit file."""
     _refuse(frame, spec, None, flat_only)
-    frame = _flat(frame, flat_only)
+    frame = _flat(_segment(frame, spec, labels), flat_only)
     declared = spec
     spec, missing = present_members(member_files, declared)
     joined = []
@@ -811,6 +899,18 @@ def fit_live(
     current = json.loads(pointer.read_text(encoding="utf-8")) if pointer.exists() else {}
     if not isinstance(current, dict):
         raise ValueError(f"{pointer}: expected a JSON object naming the fit files")
+    name = None if spec.segment is None else segment_name(spec.segment)
+    segments = current.get("ensemble_segments") or {}
+    if not isinstance(segments, dict):
+        raise ValueError(f"{pointer}: 'ensemble_segments' must map a segment to its entry")
+    given = member_fits or {}
+    live = {m: dict(given[m]) if isinstance(given.get(m), Mapping) else None for m in spec.members}
+    no_live_fit = [
+        m
+        for m in spec.members
+        if live[m] is None
+        or not all(isinstance(live[m].get(str(cp)), Mapping) for cp in spec.checkpoints)
+    ]
     spec_hash = registry.freeze_family(declared.family_id, spec_body(declared, flat_only=flat_only))
 
     ridge, quadratic = spec.grid()[0]
@@ -831,11 +931,15 @@ def fit_live(
         "quadratic": quadratic,
         "predict_price": "ln_q_proj",
         "checkpoints": fits,
-        "member_fits": dict.fromkeys(spec.members),  # no member supplies a live fit yet
-        "previous_ensemble": current.get("ensemble"),  # the rollback entry
+        "member_fits": live,  # null for a member without a live fit
+        # the rollback entry: the pointer's entry this fit replaces
+        "previous_ensemble": current.get("ensemble") if name is None else segments.get(name),
     }
     if spec.absent != "drop":  # read by board.ensemble_live.ensemble_p; absent for a drop fit
         body["absent"] = spec.absent
+    if name is not None:
+        body["segment"] = [list(pair) for pair in spec.segment]
+        body["no_live_fit"] = no_live_fit
     text = json.dumps(body, indent=2, sort_keys=True) + "\n"
     fit_id = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     body["fit_id"] = fit_id
@@ -844,14 +948,20 @@ def fit_live(
         json.dumps(body, indent=2, sort_keys=True) + "\n",
         sources=SOURCES,
     )
-    current["ensemble"] = {
-        "members": list(spec.members),
-        "fit": target.name,
-        "provisional": spec.provisional(),
-    }
-    write_report(pointer, json.dumps(current, indent=2) + "\n", sources=())
+    entry = {"members": list(spec.members), "fit": target.name, "provisional": spec.provisional()}
+    if name is None:
+        current["ensemble"] = entry
+    elif not no_live_fit:  # never a live entry while a member lacks a live fit
+        segment = [list(pair) for pair in spec.segment]
+        current["ensemble_segments"] = {**segments, name: {"segment": segment, **entry}}
+    if name is None or not no_live_fit:
+        write_report(pointer, json.dumps(current, indent=2) + "\n", sources=())
 
     sha = mining._commit()
+    notes = {"missing": ", ".join(missing)}
+    if name is not None:
+        notes |= {"segment": name, "live_entry": "no" if no_live_fit else "yes"}
+        notes |= {"no_live_fit": ", ".join(no_live_fit)} if no_live_fit else {}
     records = []
     for cp, fit in fits.items():
         metrics = [FoldMetric("live", "n_races", float(fit["n_races"]), None, None, fit["n_races"])]
@@ -875,11 +985,7 @@ def fit_live(
                 params,
                 metrics,
                 "scored",
-                {
-                    "fit": target.name,
-                    "provisional": str(spec.provisional()).lower(),
-                    "missing": ", ".join(missing),
-                },
+                {"fit": target.name, "provisional": str(spec.provisional()).lower(), **notes},
                 sha,
                 folds="live:every-development-row",
             )
@@ -891,15 +997,24 @@ def fit_live(
 # --------------------------------------------------------------------------- the command
 
 
-def _real_inputs(end: date | None, v2: bool = False):
+def _command_spec(v2: bool, segment: str) -> EnsembleSpec:
+    """v1's spec, #835's v2 or a #1033 segment's; typer.BadParameter for both or an unknown one."""
+    if segment and v2:
+        raise typer.BadParameter("--v2 and --segment name different families: give one")
+    if segment and segment not in SEGMENTS:
+        raise typer.BadParameter(f"no segment {segment!r} (have {', '.join(SEGMENTS)})")
+    return ensemble_spec(**(SEGMENTS[segment] if segment else V2 if v2 else {}))
+
+
+def _real_inputs(end: date | None, v2: bool = False, segment: str = ""):
     """#811's cached mining frame (the harness columns), the members' files under the data
     directory (`<stem>.parquet` and `<stem>-t<k>.parquet` per member stem, never a placebo's) and
-    the spec, v1's or #835's v2."""
+    the spec, v1's, #835's v2 or a #1033 segment's."""
     from horsetrack.countries.japan.research import market_form_run
 
+    spec = _command_spec(v2, segment)
     frame, _ = market_form_run.load_frame(end=end or date.today())
     frame = frame.loc[:, list(REQUIRED)]
-    spec = ensemble_spec(**V2) if v2 else ensemble_spec()
     folder = _members_dir()
     files = sorted(
         {
@@ -913,6 +1028,9 @@ def _real_inputs(end: date | None, v2: bool = False):
 
 
 V2_OPTION = typer.Option(False, "--v2", help="#835: japan-ensemble-c4-v2, every member.")
+SEGMENT_OPTION = typer.Option(
+    "", "--segment", help="#1033: a segment stack of ensemble.SEGMENTS, e.g. debut_maiden."
+)
 
 
 ensemble_app = typer.Typer(
@@ -924,12 +1042,14 @@ ensemble_app = typer.Typer(
 def stack_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
     v2: bool = V2_OPTION,
+    segment: str = SEGMENT_OPTION,
 ) -> None:
-    """Freeze the family, stack the members walk-forward, export stack_c4_v1 (v2: stack_c4_v2),
-    record the rows, the missing members and the leave-one-out diagnostic (private report)."""
+    """Freeze the family, stack the members walk-forward, export stack_c4_v1 (v2: stack_c4_v2; a
+    segment: its own stack on its races), record the rows, the missing members and the
+    leave-one-out diagnostic (private report)."""
     from horsetrack.core.eval.registry import default_registry
 
-    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2)
+    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2, segment)
     result = stack(
         files,
         frame=frame,
@@ -962,11 +1082,13 @@ def export_level1_command() -> None:
 def fit_live_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
     v2: bool = V2_OPTION,
+    segment: str = SEGMENT_OPTION,
 ) -> None:
-    """Fit the stack on every development row and point current.json's "ensemble" entry at it."""
+    """Fit the stack on every development row and point current.json's "ensemble" entry at it (a
+    segment: its "ensemble_segments" entry, only when every member has a live fit)."""
     from horsetrack.core.eval.registry import default_registry
 
-    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2)
+    frame, files, spec = _real_inputs(date.fromisoformat(end) if end else None, v2, segment)
     path = fit_live(files, frame=frame, spec=spec, registry=default_registry(COUNTRY))
     body = json.loads(path.read_text(encoding="utf-8"))
     typer.echo(
@@ -974,3 +1096,5 @@ def fit_live_command(
         f"{', '.join(body['missing_members']) or 'none'}; provisional: {body['provisional']}; "
         f"previous: {body['previous_ensemble']})"
     )
+    if body.get("no_live_fit"):
+        typer.echo(f"no live entry: no live fit for {', '.join(body['no_live_fit'])}")

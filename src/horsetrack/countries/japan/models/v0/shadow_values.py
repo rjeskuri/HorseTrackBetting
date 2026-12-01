@@ -95,6 +95,9 @@ class ShadowModels:
     # models.v0.loader.EnsembleEntry (.members, .provisional, .fit), #812: the C4 stack's live
     # fit; None without one. Never in `ids` or a value.
     ensemble: Any = None
+    # #1033: segment name -> EnsembleEntry with its .segment pairs, a segment stack's live fit
+    # (board.ensemble_live.entry_for picks it for a race whose labels match); empty without one.
+    ensemble_segments: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
