@@ -88,6 +88,7 @@ from horsetrack.countries.japan.research.leaderboard_build import leaderboard_co
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
 from horsetrack.countries.japan.research.money_flow import money_flow_app
+from horsetrack.countries.japan.research.move_interaction import move_interaction_app
 from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
@@ -154,6 +155,7 @@ japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
+japan.add_typer(move_interaction_app, name="move-interaction")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(board_lag_app, name="board-lag")

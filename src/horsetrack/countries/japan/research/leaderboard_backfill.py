@@ -65,6 +65,9 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
   row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
   shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
+- every #1068 move-interaction family ('japan-move-interaction-*', one run per variant): its Win
+  row as a watch-list record's, and one descriptive row '<family>/<variant>/vs:<against>' per
+  entry of params['pairings'] from 'gain_per_100:<against>' (n in races).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -769,6 +772,43 @@ def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     return rows
 
 
+# research/move_interaction.py's families (#1068), one record per variant.
+_MOVE_INTERACTION_PREFIX = "japan-move-interaction-"
+# the main row's measured fields, cleared on a pairing row before its own are set
+_MEASURED_FIELDS = ("return_per_100", "ci_lo", "ci_hi", "ci_level", "se_per_100", "n", "n_unit")
+
+
+def _move_interaction_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A move-interaction record's Win row (``_watch_confirm_rows``) and one descriptive row
+    '<family>/<variant>/vs:<against>' per params['pairings'] entry, its gain over that record on
+    the races both are scored on ('gain_per_100:<against>', n in races); none without the Win
+    row: the core's unmeasured row."""
+    rows = _watch_confirm_rows(record, size)
+    if not rows:
+        return []
+    main, level = rows[0], record.params.get("ci_level")
+    found = {m.metric: m for m in record.metrics if m.fold == _WATCH_CONFIRM_FOLD}
+    for pairing in record.params.get("pairings") or ():
+        if not isinstance(pairing, Mapping) or not _text(pairing.get("against")):
+            continue
+        against, rule = pairing["against"], pairing.get("rule")
+        gain = found.get(f"gain_per_100:{against}")
+        rows.append(
+            dataclasses.replace(
+                main,
+                option_id=f"{main.option_id}/vs:{against}",
+                kind="other",
+                rule=rule if _text(rule) else f"{record.variant} less {against}",
+                descriptive=True,  # a difference of two returns, not a return: never ranked
+                n_meetings=None,
+                payout_rate=None,
+                note=None if gain is not None else "no paired race",
+                **(dict.fromkeys(_MEASURED_FIELDS) | _measured(gain, level)),
+            )
+        )
+    return rows
+
+
 # --------------------------------------------------------------------------- Family L, #82 (#466)
 
 _FLOOR_TAIL_FAVOURITE_PREFIX = "japan-family-l-floor-tail-favourite"  # #82's v1..v5
@@ -914,6 +954,8 @@ class _Adapters(Mapping):
             return _plans_rows
         if isinstance(family_id, str) and family_id.startswith(_WATCH_CONFIRM_PREFIX):
             return _watch_confirm_rows
+        if isinstance(family_id, str) and family_id.startswith(_MOVE_INTERACTION_PREFIX):
+            return _move_interaction_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
         raise KeyError(family_id)
