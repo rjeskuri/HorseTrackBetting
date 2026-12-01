@@ -63,7 +63,8 @@ meta less the market-only meta's. A variant whose member column is missing (its 
 failed) is a failed Variant; every other variant still scores.
 
 The run. `load_inputs(log=print)` returns an object with `level1`, `results` and `price` frames,
-development days only. `compute_study(inputs, spec, scheme, log=print) -> Study`; every store read
+development days only. `compute_study(inputs, spec, scheme, log=print) -> (Study, export)` (the
+export, #751's out-of-fold member file, is pinned in test_competition_export.py); every store read
 is in `load_inputs`. Its R_eff stage is `fold_comparability(inputs.results, rows, scored folds,
 window_days=spec["reff_window_days"])` on the level-2 rows' priced starters; a failure there (a
 MemoryError on the real graph) fails the REFF Variant alone, with its error, and the four
@@ -1006,6 +1007,21 @@ def has_figure(numbers: np.ndarray, value: float) -> bool:
     return bool(len(numbers)) and bool((np.abs(numbers - value) <= tolerance(value)).any())
 
 
+def stub_export() -> pd.DataFrame:
+    """A two-runner stand-in for compute_study's out-of-fold export (#751)."""
+    out = pd.DataFrame(
+        {
+            "race_id": ["jra:20150110:v1:01"] * 2,
+            "horse_id": ["jra:h0001", "jra:h0002"],
+            "race_date": pd.Timestamp("2015-01-10"),
+            "oof_fold": pd.Series(["2015-01-01"] * 2, dtype="string"),
+        }
+    )
+    for name in cs.VARIANTS:
+        out[f"u_{name}"], out[f"se_u_{name}"] = [0.3, -0.3], [0.2, 0.4]
+    return out
+
+
 def stub_run(monkeypatch, study_of, seen: dict) -> None:
     """load_inputs and compute_study stood in for, each noting what the registry held then."""
     sentinel = object()
@@ -1020,7 +1036,7 @@ def stub_run(monkeypatch, study_of, seen: dict) -> None:
         assert inputs is sentinel, "compute_study scores what load_inputs read"
         seen["frozen_at_compute"] = default_registry("japan").frozen_spec_hash(cs.FAMILY_ID)
         seen["spec"] = spec
-        return study_of()
+        return study_of(), stub_export()
 
     monkeypatch.setattr(cs, "load_inputs", load_inputs)
     monkeypatch.setattr(cs, "compute_study", compute_study)
@@ -1204,7 +1220,9 @@ def stub_level1(mp, frames: dict) -> None:
         return {ability.POOLED: u[ability.POOLED].copy()}, np.full(n, np.nan), np.full(n, None)
 
     def variant_members(*args, **kwargs):
-        return {name: u[name].copy() for name in cs.VARIANTS}, {}
+        u_of = {name: u[name].copy() for name in cs.VARIANTS}
+        se_of = {name: np.where(np.isnan(v), np.nan, 0.25) for name, v in u_of.items()}
+        return u_of, se_of, {}
 
     mp.setattr(c2_rating, "member_grid", member_grid)
     mp.setattr(ability, "select_pairs", select_pairs)
@@ -1228,7 +1246,7 @@ def study_run():
         stub_level1(mp, frames)
         for window in (SHORT, LONG):
             at = spec | {"reff_window_days": window}
-            runs[window] = cs.compute_study(inputs, at, SCHEME, log=quiet)
+            runs[window], _export = cs.compute_study(inputs, at, SCHEME, log=quiet)
     price = frames["price"]
     folds = [f for f in walk_forward(price["race_date"], scheme=SCHEME) if len(f.test_idx)]
     assert len(folds) >= 3
@@ -1315,7 +1333,7 @@ def test_a_failure_in_the_reff_stage_fails_the_reff_variant_alone(monkeypatch, s
     spec = study_run["spec"] | {"reff_window_days": SHORT}
 
     try:
-        study = cs.compute_study(study_run["inputs"], spec, SCHEME, log=quiet)
+        study, _export = cs.compute_study(study_run["inputs"], spec, SCHEME, log=quiet)
     except MemoryError as exc:
         pytest.fail(f"the R_eff stage's failure escaped compute_study: {exc!r}")
 
