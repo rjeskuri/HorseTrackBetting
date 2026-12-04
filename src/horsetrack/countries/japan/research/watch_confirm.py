@@ -80,7 +80,10 @@ fold read only from the earlier folds' rows on race days at or before that fold'
 (`walk_forward_k(train_ends=)`, `readable`; the train_ends from the grid point's exports'
 `member_train_end`, `fold_train_ends`), and every bet at betting.yaml's flat stake under its day
 cap (`played_stake`, read when the spec is made, frozen in it). The protocol-1 specs are unchanged
-and their records stay.
+and their records stay. Under protocol 2 the capped figure is descriptive (#1148): a cap that
+cannot order a race day it binds on fails no variant (`nulls.descriptive_cap`), and the
+protocol-2 command joins each decision row's board price and the master frame's spine
+(`board_odds_or_failed`: `with_board_odds`, `with_spine`).
 """
 
 from __future__ import annotations
@@ -1206,15 +1209,15 @@ class _Study:
         `checkpoint`, a race's tickets by the higher `by`: the ratio p / q_proj for "p", else that
         column); a failure is a failed variant (the run goes on). Returns the uncapped bets
         (empty on a failure), which the descriptive pairing reads. Protocol 2 (#1148): every
-        bet scored and in the ledger, the capped figures descriptive (`nulls.uncapped_summary`),
-        and with `pool` (the decision checkpoint's candidates) a Win policy's odds-matched null."""
+        bet scored and in the ledger, the capped figures descriptive (`nulls.uncapped_summary`;
+        one the cap cannot order fails no variant, `nulls.descriptive_cap`), and with `pool` (the
+        decision checkpoint's candidates) a Win policy's odds-matched null."""
         spec = self.spec
         try:
             bets = make()
             ratio = _ratio(bets) if by == "p" else bets[by].to_numpy(dtype=float)
-            capped = day_cap.cap_bets(
-                bets, checkpoint=checkpoint, ratio=ratio, cap_yen=self.cap_yen
-            )
+            cap = nulls.descriptive_cap if self.uncapped else day_cap.cap_bets
+            capped = cap(bets, checkpoint=checkpoint, ratio=ratio, cap_yen=self.cap_yen)
             if self.uncapped:
                 kept = bets.reset_index(drop=True)
                 summary = nulls.uncapped_summary(
@@ -1599,7 +1602,7 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
             params=params,
             metrics=tuple(metrics),
             status="failed" if v.error else "scored",
-            notes={"error": v.error} if v.error else None,
+            notes=nulls.record_notes(v.summary, v.error),
         )
 
 
@@ -1979,8 +1982,8 @@ def _report(
             f"| {r.variant.replace('|', '/')} | {r.status} | {int(r.n_bets)} | "
             f"{int(r.n_meetings)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} | {_fmt(r.ci_hi)} | "
             f"{_fmt(r.gain)} | {_fmt(r.gain_lo)} | {_fmt(r.gain_hi)} | {int(r.paired_races)} | "
-            f"{_fmt(getattr(r, beside))} | {int(r.cap_days_bound)} | "
-            f"{int(r.cap_tickets_dropped)} |"
+            f"{_fmt(getattr(r, beside))} | {nulls.count_text(r.cap_days_bound)} | "
+            f"{nulls.count_text(r.cap_tickets_dropped)} |"
         )
     picked = table.loc[table["picks"].notna()]
     if len(picked):
@@ -2015,6 +2018,39 @@ def _report(
 # --------------------------------------------------------------------------- the command
 
 
+def _decisions(frame: pd.DataFrame) -> tuple[dict[int, np.ndarray], np.ndarray]:
+    """Per checkpoint (T-11, T-6) its decision rows, those with a finite ln_q_proj on a race day,
+    and each row's year (-1 without a race day)."""
+    checkpoint = frame["checkpoint"].to_numpy()
+    projected = np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float, na_value=np.nan))
+    codes, days = pd.factorize(frame["race_date"])
+    years = np.array([*(mining._as_day(v).year for v in days), -1], dtype=int)[codes]
+    return {cp: (checkpoint == cp) & projected & (codes >= 0) for cp in CHECKPOINTS}, years
+
+
+def _join_block(
+    frame: pd.DataFrame, at: np.ndarray, block: str, year: int, columns: Sequence[str], what: str
+) -> pd.DataFrame:
+    """`columns` of the master frame's `block` year `year` for the rows `at` of `frame` (indexed
+    by `at`; null for a runner the block lacks), column-scoped. A block year that cannot be read
+    or joined (a missing file, a missing column, a duplicate runner) raises a ValueError naming
+    `what`, the block and the year."""
+    from horsetrack.countries.japan.frame.spec import frame_dir
+
+    path = frame_dir() / "runners" / block / f"{year}.parquet"
+    keys = frame.iloc[at][["race_id", "horse_id"]].astype(str).reset_index(drop=True)
+    try:
+        part = pq.read_table(path, columns=["race_id", "horse_id", *columns]).to_pandas()
+        part = part.astype({"race_id": str, "horse_id": str})
+        part = part.loc[part["race_id"].isin(set(keys["race_id"]))]
+        got = keys.merge(part, on=["race_id", "horse_id"], how="left", validate="many_to_one")
+    except Exception as exc:
+        raise ValueError(
+            f"{what} from the {block} block, year {year} ({path}): {type(exc).__name__}: {exc}"
+        ) from exc
+    return got[list(columns)].set_axis(at)
+
+
 def with_board_odds(frame: pd.DataFrame) -> pd.DataFrame:
     """#1148: `frame` given `WIN_ODDS` in place (no copy of the frame), each decision row's Win
     price on its checkpoint's board (the master frame's `board_t11` / `board_t6` blocks, the
@@ -2024,47 +2060,47 @@ def with_board_odds(frame: pd.DataFrame) -> pd.DataFrame:
     projected price) gets NaN, and only the decision rows' years are read, column-scoped, a block
     and a year at a time. A block year that cannot be read or joined (a missing file, no price
     column, a duplicate runner) raises a ValueError naming the block and the year."""
-    from horsetrack.countries.japan.frame.spec import frame_dir
-
-    root = frame_dir() / "runners"
-    checkpoint = frame["checkpoint"].to_numpy()
-    projected = np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float, na_value=np.nan))
-    codes, days = pd.factorize(frame["race_date"])
-    years = np.array([*(mining._as_day(v).year for v in days), -1], dtype=int)[codes]
+    decisions, years = _decisions(frame)
     odds = np.full(len(frame), np.nan)
     for cp in CHECKPOINTS:
         name = f"board_t{cp}"
-        decision = (checkpoint == cp) & projected & (codes >= 0)
-        for year in sorted(set(years[decision].tolist())):
-            at = np.flatnonzero(decision & (years == year))
-            keys = frame.iloc[at][["race_id", "horse_id"]].astype(str).reset_index(drop=True)
-            path = root / name / f"{year}.parquet"
-            try:
-                part = pq.read_table(
-                    path, columns=["race_id", "horse_id", f"{name}_win_odds"]
-                ).to_pandas()
-                part = part.astype({"race_id": str, "horse_id": str})
-                part = part.loc[part["race_id"].isin(set(keys["race_id"]))]
-                got = keys.merge(
-                    part, on=["race_id", "horse_id"], how="left", validate="many_to_one"
-                )
-            except Exception as exc:
-                raise ValueError(
-                    f"{WIN_ODDS} from the {name} block, year {year} ({path}): "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+        for year in sorted(set(years[decisions[cp]].tolist())):
+            at = np.flatnonzero(decisions[cp] & (years == year))
+            got = _join_block(frame, at, name, year, [f"{name}_win_odds"], WIN_ODDS)
             odds[at] = got[f"{name}_win_odds"].to_numpy(dtype=float)
-            del part, got
+            del got
     frame[WIN_ODDS] = odds
     return frame
 
 
+def with_spine(frame: pd.DataFrame) -> pd.DataFrame:
+    """#1148: `frame` given the day cap's spine (`day_cap.SPINE`: post_utc, venue, race_no,
+    horse_no) in place, each decision row's (as `with_board_odds`'s) from the master frame's
+    `spine` block, null for a runner the block lacks and on every other row; only the decision
+    rows' years are read, column-scoped, a year at a time. The cached mining frame holds no
+    spine, so without it the descriptive day cap could not order a race day it binds on. A block
+    year that cannot be read or joined (a missing file, no post_utc, a duplicate runner) raises a
+    ValueError naming the spine block and the year."""
+    decisions, years = _decisions(frame)
+    decision = np.logical_or.reduce(list(decisions.values()))
+    parts = []
+    for year in sorted(set(years[decision].tolist())):
+        at = np.flatnonzero(decision & (years == year))
+        parts.append(_join_block(frame, at, "spine", year, day_cap.SPINE, "the day cap's spine"))
+    held = pd.concat(parts) if parts else pd.DataFrame(columns=list(day_cap.SPINE))
+    held = held.reindex(np.arange(len(frame)))
+    for column in day_cap.SPINE:
+        frame[column] = held[column].array
+    return frame
+
+
 def board_odds_or_failed(frame: pd.DataFrame, failed: Callable[[str], None]) -> pd.DataFrame:
-    """#1148: `with_board_odds(frame)` for a protocol-2 command; a join that raises calls
-    `failed` with the error (the family's failed record) and re-raises, so the run never starts
-    and the command exits non-zero."""
+    """#1148: a protocol-2 command's decision-row joins, `with_board_odds(frame)` (the
+    odds-matched null's board prices) then `with_spine` (the descriptive day cap's order); a join
+    that raises calls `failed` with the error (the family's failed record) and re-raises, so the
+    run never starts and the command exits non-zero."""
     try:
-        return with_board_odds(frame)
+        return with_spine(with_board_odds(frame))
     except Exception as exc:
         failed(f"{type(exc).__name__}: {exc}")
         raise
@@ -2135,7 +2171,7 @@ def run_command(
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
     frame, files, _ = ensemble._real_inputs(date.fromisoformat(end) if end else None, v2=True)
-    if protocol == 2 and not placebo:  # #1148: the odds-matched null's board prices
+    if protocol == 2 and not placebo:  # #1148: the null's board prices, the cap's spine
         frame = board_odds_or_failed(frame, lambda error: _failed(registry, spec, spec_hash, error))
     result = (run_placebo if placebo else run)(
         files,

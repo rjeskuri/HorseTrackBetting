@@ -740,11 +740,11 @@ class _Scored:
 
 def _score(policy, bets, spec, level, ledger, params, pool=None) -> _Scored:
     """Settle one variant; protocol 2 (#1148): every bet scored and in the ledger, the capped
-    figures descriptive, and with `pool` (the common races' T-6 runners) a Win policy's
-    odds-matched null."""
+    figures descriptive (one the cap cannot order fails no variant, `nulls.descriptive_cap`), and
+    with `pool` (the common races' T-6 runners) a Win policy's odds-matched null."""
     p2 = spec.protocol == 2
     try:
-        capped = day_cap.cap_bets(
+        capped = (nulls.descriptive_cap if p2 else day_cap.cap_bets)(
             bets,
             checkpoint=CONFIRM,
             ratio=bets["ratio_6"].to_numpy(float),
@@ -1001,7 +1001,7 @@ def _record(s: _Scored, spec, spec_hash, sources, sha, level) -> RunRecord:
         params=params,
         metrics=tuple(metrics),
         status="failed" if s.error else "scored",
-        notes={"error": s.error} if s.error else None,
+        notes=nulls.record_notes(s.summary, s.error),
     )
 
 
@@ -1174,7 +1174,7 @@ def run_command(
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
     frame, files, _ = ensemble._real_inputs(date.fromisoformat(end) if end else None, v2=True)
-    if protocol == 2:  # #1148: the odds-matched null's board prices
+    if protocol == 2:  # #1148: the null's board prices, the descriptive cap's spine
         frame = wc.board_odds_or_failed(
             frame, lambda error: _failed(registry, spec, spec_hash, error)
         )

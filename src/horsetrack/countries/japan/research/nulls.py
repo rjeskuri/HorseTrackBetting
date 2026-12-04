@@ -24,7 +24,10 @@ bootstrap behind the headline's CI) and by the bets a +5% edge needs at its per-
 permutes once per seed and reruns every policy of a study on the same permuted rows; `OddsPool`
 bands a candidate set once for every policy and seed drawn from it. The frozen body's part is
 `spec_body` (each study passing what its own selection steps maximise), the record's
-`record_params`, the report's `report_lines`.
+`record_params`, the report's `report_lines`. The capped figure is descriptive and never fails a
+variant (`descriptive_cap`): when the day cap cannot order a race day it binds on (the bets lack
+the spine, or hold a null there), the variant is scored on its uncapped bets, its capped return,
+days bound and tickets dropped None, and its record's notes say why (`record_notes`).
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import numpy as np
 import pandas as pd
 
 from horsetrack.core.eval.bootstrap import cluster_means
+from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.research import mining
 
 MIN_SEEDS = 20
@@ -313,17 +317,61 @@ NO_P2 = dict.fromkeys(("p_against_cash", "sd_per_100", "bets_needed")) | {
 }
 
 
-def uncapped_summary(bets: pd.DataFrame, capped, *, n_boot: int, level: float, seed: int) -> dict:
+CAP_NOTE = "day_cap"  # a protocol-2 record's notes: why its descriptive capped figure is missing
+
+
+def descriptive_cap(
+    bets: pd.DataFrame, *, checkpoint: int, ratio, cap_yen: int | None
+) -> day_cap.Capped | str:
+    """Protocol 2's day cap, descriptive (#1148): `betting.day_cap.cap_bets` of the bets, or the
+    text of why it could not be applied (a race day the cap binds on that the bets cannot order:
+    a spine column missing or null), so the variant is still scored on its uncapped bets."""
+    try:
+        return day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio, cap_yen=cap_yen)
+    except Exception as exc:  # descriptive only: on the record's notes, never a failed variant
+        return f"the descriptive capped figure was not computed: {type(exc).__name__}: {exc}"
+
+
+def uncapped_summary(
+    bets: pd.DataFrame, capped: day_cap.Capped | str, *, n_boot: int, level: float, seed: int
+) -> dict:
     """A protocol-2 variant's figures (#1148): the headline of every bet, uncapped
-    (`watch_confirm._settle`'s), the day cap's return (`capped`, `betting.day_cap.cap_bets` of the
-    same bets) and its days and drops descriptive beside it, `cash_and_power`."""
+    (`watch_confirm._settle`'s), the day cap's return (`capped`, `descriptive_cap` of the same
+    bets) and its days and drops descriptive beside it, `cash_and_power`. A `capped` text (the
+    cap could not be applied) leaves the capped return, days and drops None and the text under
+    `CAP_NOTE`."""
     from horsetrack.countries.japan.research import watch_confirm as wc
 
     kept = bets.reset_index(drop=True)
     summary = wc._settle(kept, n_boot=n_boot, level=level, seed=seed)
-    summary |= mining.cap_figures(bets, capped)
-    summary["return_per_100_capped"] = mining.per_100(capped.bets)
+    if isinstance(capped, str):
+        summary |= {
+            "return_per_100_uncapped": mining.per_100(bets),
+            "cap_days_bound": None,
+            "cap_tickets_dropped": None,
+            "return_per_100_capped": math.nan,
+            CAP_NOTE: capped,
+        }
+    else:
+        summary |= mining.cap_figures(bets, capped)
+        summary["return_per_100_capped"] = mining.per_100(capped.bets)
     return summary | cash_and_power(kept, n_boot=n_boot, seed=seed)
+
+
+def record_notes(summary: Mapping, error: str = "") -> dict[str, str] | None:
+    """A record's notes: its error (a failed variant), else why its descriptive capped figure is
+    missing (`CAP_NOTE`, protocol 2), else None (a protocol-1 record's, as before)."""
+    if error:
+        return {"error": error}
+    note = summary.get(CAP_NOTE)
+    return {CAP_NOTE: str(note)} if note else None
+
+
+def count_text(value) -> str:
+    """A count for a report cell: "-" for one not computed (None or NaN)."""
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        return "-"
+    return str(int(value))
 
 
 def _opt(value) -> float | None:
@@ -333,15 +381,21 @@ def _opt(value) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _count(value) -> int | None:
+    held = _opt(value)
+    return None if held is None else int(held)
+
+
 def record_params(summary: Mapping, cap_yen: int) -> dict:
     """A protocol-2 record's params beside its uncapped headline: the cap and its descriptive
-    return, days and drops, the p against cash, the per-bet SD and the bets a +5% edge needs."""
+    return, days and drops (None when the cap could not be applied), the p against cash, the
+    per-bet SD and the bets a +5% edge needs."""
     needed = summary.get("bets_needed")
     return {
         "day_cap": int(cap_yen),
         "return_per_100_capped": _opt(summary.get("return_per_100_capped")),
-        "cap_days_bound": int(summary.get("cap_days_bound", 0)),
-        "cap_tickets_dropped": int(summary.get("cap_tickets_dropped", 0)),
+        "cap_days_bound": _count(summary.get("cap_days_bound", 0)),
+        "cap_tickets_dropped": _count(summary.get("cap_tickets_dropped", 0)),
         "p_against_cash": _opt(summary.get("p_against_cash")),
         "sd_per_100": _opt(summary.get("sd_per_100")),
         "bets_needed": None if needed is None else int(needed),

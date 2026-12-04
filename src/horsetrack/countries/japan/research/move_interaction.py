@@ -1050,12 +1050,13 @@ def _inside(policy: _Policy, scored: np.ndarray, races: _Races) -> pd.DataFrame:
 
 def _score(policy: _Policy, scored: np.ndarray, races: _Races, spec, level, pool=None) -> _Scored:
     """Settle one variant on its scored races; protocol 2 (#1148): every bet scored, the capped
-    figures descriptive, and with `pool` (the runners at its decision checkpoint on those races)
-    a Win policy's odds-matched null."""
+    figures descriptive (one the cap cannot order fails no variant, `nulls.descriptive_cap`), and
+    with `pool` (the runners at its decision checkpoint on those races) a Win policy's
+    odds-matched null."""
     p2, held = spec.protocol == 2, None
     try:
         inside = _inside(policy, scored, races)
-        capped = day_cap.cap_bets(
+        capped = (nulls.descriptive_cap if p2 else day_cap.cap_bets)(
             inside,
             checkpoint=policy.checkpoint,
             ratio=inside["_by"].to_numpy(dtype=float),
@@ -1539,7 +1540,7 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
         params=_clean(params),
         metrics=tuple(metrics),
         status="failed" if s.error else "scored",
-        notes={"error": s.error} if s.error else None,
+        notes=nulls.record_notes(s.summary, s.error),
     )
 
 
@@ -1659,8 +1660,8 @@ def _report(spec, spec_hash, scored, pairings, table, counts) -> str:
             f"{m.get('races_available', 0)} | {m.get('races_scored', 0)} | {m.get('races_bet', 0)} "
             f"| {m.get('abstentions', 0)} | {int(m['n_bets'])} | {int(m['n_meetings'])} | "
             f"{_fmt(m['return_per_100'])} | {_fmt(m['ci_lo'])} | {_fmt(m['ci_hi'])} | "
-            f"{_fmt(m[beside])} | {int(m['cap_days_bound'])} | "
-            f"{int(m['cap_tickets_dropped'])} |"
+            f"{_fmt(m[beside])} | {nulls.count_text(m['cap_days_bound'])} | "
+            f"{nulls.count_text(m['cap_tickets_dropped'])} |"
         )
     if p2:  # #1148
         wins = [(v, s.summary, s.nulls) for v, s in scored.items() if s.nulls is not None]

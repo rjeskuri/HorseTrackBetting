@@ -27,7 +27,11 @@ protocol-2 spec with fewer or repeated seeds, or edges not strictly increasing, 
   uncapped bets) and `"capped": "descriptive"` (the figures under day_cap_yen, descriptive only);
 - `"bets_needed"`: `"edge": 5.0`, `"alpha": 0.05`, `"power": 0.8`.
 A protocol-1 body has none of the three, and every spec frozen before (#1045, #1064, #1065, #1072
-and move interaction v3) hashes as it was frozen.
+and move interaction v3) hashes as it was frozen, its body rebuilt as the run's freeze check
+rebuilds it: a watch-confirm body (its placebo's too) with the frozen body's own cap record,
+`day_cap.cap_record(frozen)`, empty for one frozen before #1162 (built with no record, a protocol-1
+body is a new freeze carrying betting.yaml's research cap: another hash); `_check_frozen` accepts
+each such body frozen in a registry.
 
 The Win policies. In a protocol-2 run every scored record of a Win policy carries the figures
 below: watch-confirm's real family (`P2_FAMILY` and its `-flat`), every record whose params "rule"
@@ -89,6 +93,31 @@ block) appends its family's failed record, with an error that names the block an
 or a guard in `run_command`. Protocol 1 and the placebo family (`--placebo`) read no board. On a
 data directory whose join would fail they run and score as before.
 
+The capped figure, descriptive (the owner's ruling: uncapped primary, capped descriptive). Under
+protocol 2 the capped return never fails a variant. When `day_cap.cap_bets` cannot order a race
+day the cap binds on (the bets lack a spine column, post_utc, venue, race_no or horse_no, or hold
+a null there), the variant is still scored, with the figures it has when the spine is there: its
+uncapped n_bets, return_per_100 and CI, p_against_cash, sd_per_100, bets_needed and both nulls;
+`params["return_per_100_capped"]`, `"cap_days_bound"` and `"cap_tickets_dropped"` are None,
+`"day_cap"` is still the spec's cap, and the record's notes name why (their text names the cap and
+the missing column, post_utc among them). A variant whose race days stay within the cap keeps its
+capped figures (nothing dropped), as before. This holds for watch confirm (its placebo family
+too), board shape and move interaction; protocol 1 is not pinned here.
+
+The spine join (the command path). The real cached frame (`market_form_run.load_frame`) holds no
+spine, so `ensemble._carried` carries none. A protocol-2 `watch-confirm run` (flat or not) and
+`board-shape run` give each decision row (as for the board prices) the master frame's spine,
+`frame_dir() / "runners" / "spine" / <year>.parquet` (race_id, horse_id, race_date, venue, race_no,
+horse_no, post_utc), reading only the decision rows' years. The cap then orders a race day by the
+spine's post_utc, venue, race_no and horse_no: every variant records the capped figures the same
+run records on a frame carrying that spine, and the fixed-k rule's capped return is `cap_bets` of
+its bets with the spine's columns. A failed spine join (a decision row's year without a spine file,
+a spine file without post_utc) follows the board join's rule: the family's failed record, its
+error naming the spine block and the year or post_utc, and a non-zero exit. Protocol 1 and the
+placebo family read no spine: on a data directory whose spine join would fail they run, every
+record scored. `move_interaction.real_rows` already merges the spine and the boards into its rows
+(#1068): pinned as it stands.
+
 The worlds: #1141's synthetic watch-confirm world (`watch_confirm_support.make_world`, its stack
 folds 2020-Q1 to 2021-Q2) with a race-day spine for the day cap, every winner paying `DIVIDEND`
 and a `win_odds` column built so the band settles the answer: at T-6 the winner at `ODDS_WON`
@@ -98,10 +127,14 @@ the policy's own uncapped return; banded on any other price, or against the capp
 would not. The runs' day cap is `CAP_RUN` (five ¥1,000 tickets a day), so it binds and the capped
 and uncapped figures differ. Move interaction gets its own rows (its frozen-member p, the boards'
 `win_odds`, member_train_end). The command tests drive the null world through typer's CliRunner.
-`ensemble._real_inputs` returns its frame without `win_odds`, plus a few races re-dated to
-`HISTORY_DAY` (1987) at T-11 and T-6 with no ln_q_proj. The board blocks hold the world's
-`win_odds` for every year it races and none for 1987. The spec makers return this module's small
-specs, frozen in the data directory's default registry. Every value is synthetic; the data
+`ensemble._real_inputs` returns its frame without `win_odds` and without the spine, plus a few
+races re-dated to `HISTORY_DAY` (1987) at T-11 and T-6 with no ln_q_proj. The board blocks hold
+the world's `win_odds` for every year it races and none for 1987; the spine blocks hold every
+world runner with each day's post order reversed from `with_spine`'s (the last race id posts
+first, the runners numbered from the last horse_id), so a capped figure ordered any other way
+differs, and none for 1987. The capped-figure runs drop the world's spine (or null its post_utc)
+and compare each variant with the same run with the spine. The spec makers return this module's
+small specs, frozen in the data directory's default registry. Every value is synthetic; the data
 directories, registries and configs are temporary.
 """
 
@@ -160,12 +193,30 @@ V1_HASHES = {
 }
 
 
+# the watch-confirm families frozen before #1148, as (V1_HASHES key, spec maker, placebo family)
+V1_WATCH = (
+    ("watch_confirm", wc.watch_spec, False),
+    ("watch_confirm_flat", wc.flat_watch_spec, False),
+    ("placebo", wc.watch_spec, True),
+    ("placebo_flat", wc.flat_watch_spec, True),
+)
+
+
+def legacy_watch_body(make, placebo: bool) -> dict:
+    """A watch-confirm body frozen before #1162, rebuilt as `_check_frozen` rebuilds a frozen
+    body: with that body's own cap record, `day_cap.cap_record(frozen)`, empty for a body without
+    research_day_cap_yen. (Built with no record, a protocol-1 body is a new freeze carrying
+    betting.yaml's research cap since #1162: another hash.)"""
+    record = day_cap.cap_record({})  # a body frozen before #1162 holds no cap key
+    spec = make()
+    return wc.placebo_family_spec(spec, record) if placebo else wc.family_spec(spec, record)
+
+
 def v1_hashes() -> dict[str, str]:
-    return {
-        "watch_confirm": _spec_hash(wc.family_spec(wc.watch_spec())),
-        "watch_confirm_flat": _spec_hash(wc.family_spec(wc.flat_watch_spec())),
-        "placebo": _spec_hash(wc.placebo_family_spec(wc.watch_spec())),
-        "placebo_flat": _spec_hash(wc.placebo_family_spec(wc.flat_watch_spec())),
+    """The hashes of the families frozen before #1148, each body rebuilt as its run's freeze
+    check rebuilds it (board shape and move interaction record no cap in their bodies)."""
+    held = {name: _spec_hash(legacy_watch_body(make, p)) for name, make, p in V1_WATCH}
+    return held | {
         "board_shape": _spec_hash(bs.family_spec(bs.shape_spec())),
         "move_interaction": _spec_hash(mi.family_spec(mi.move_spec())),
     }
@@ -303,6 +354,13 @@ def test_each_protocol_2_spec_freezes_its_nulls_scoring_and_power(
         for key in ("nulls", "scoring", "bets_needed"):
             assert key not in body, f"{name}: a protocol-1 body changed ({key})"
     assert v1_hashes() == V1_HASHES, "a spec frozen before #1148 changed: its records would orphan"
+    # the round trip: each watch-confirm body frozen as it was, the run's freeze check accepts it
+    for name, make, placebo in V1_WATCH:
+        registry = new_registry(tmp_path / "legacy" / name)
+        spec = make()
+        family = wc.placebo_family_id(spec) if placebo else spec.family_id
+        registry.freeze_family(family, legacy_watch_body(make, placebo))
+        assert wc._check_frozen(registry, spec, placebo=placebo) == V1_HASHES[name], name
 
 
 @pytest.mark.parametrize("name", sorted(P2_MAKERS))
@@ -1097,10 +1155,69 @@ COMMANDS = {
 }
 
 
+KEYS = ["race_id", "horse_id"]
+SPINE_COLUMNS = ["race_id", "horse_id", "race_date", "venue", "race_no", "horse_no", "post_utc"]
+
+
+def spine_path(year: int) -> Path:
+    """One master-frame spine block year under the data directory set now."""
+    return frame_dir() / "runners" / "spine" / f"{year}.parquet"
+
+
+def reversed_spine(frame: pd.DataFrame) -> pd.DataFrame:
+    """The master frame's spine of `frame`'s runners with a ln_q_proj (one row per race x
+    runner), its post order the reverse of `with_spine`'s: each day's last race id posts first
+    and is race 1 (posts 35 minutes apart from 01:05 UTC), the runners numbered from the last
+    horse_id, venue "09"."""
+    at = frame.loc[np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float))]
+    runners = at[["race_id", "horse_id", "race_date"]].astype({"race_id": str, "horse_id": str})
+    runners = runners.drop_duplicates(KEYS).reset_index(drop=True)
+    races = runners[["race_id", "race_date"]].drop_duplicates("race_id").sort_values("race_id")
+    day = races["race_date"].astype(str)
+    races["race_no"] = (
+        races.groupby(day)["race_id"].transform("size") - races.groupby(day).cumcount()
+    ).astype(np.int64)
+    races["post_utc"] = pd.to_datetime(
+        [
+            datetime(d.year, d.month, d.day, 1, 5, tzinfo=UTC) + timedelta(minutes=35 * (n - 1))
+            for d, n in zip(races["race_date"], races["race_no"], strict=True)
+        ],
+        utc=True,
+    )
+    out = runners.merge(races[["race_id", "race_no", "post_utc"]], on="race_id")
+    index = out["horse_id"].str.rsplit("-H", n=1).str[1].astype(int)
+    size = out.groupby("race_id")["horse_id"].transform("size")
+    out["horse_no"] = (size - index).astype(np.int64)
+    out["venue"] = "09"
+    return out[SPINE_COLUMNS]
+
+
+def write_spine_blocks(spine: pd.DataFrame) -> None:
+    """`spine` as the spine block of each year it holds."""
+    years = np.array([d.year for d in spine["race_date"]])
+    for year in sorted(set(years.tolist())):
+        path = spine_path(year)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        spine.loc[years == year].to_parquet(path, index=False)
+
+
+def with_spine_of(frame: pd.DataFrame, spine: pd.DataFrame) -> pd.DataFrame:
+    """`frame` with its spine columns those of `spine` (NaN for a runner `spine` lacks), rows
+    and their order kept."""
+    keyed = spine[[*KEYS, *day_cap.SPINE]].astype({"race_id": str, "horse_id": str})
+    bare = frame.drop(columns=[c for c in day_cap.SPINE if c in frame.columns])
+    out = bare.assign(race_id=bare["race_id"].astype(str), horse_id=bare["horse_id"].astype(str))
+    out = out.merge(keyed, on=KEYS, how="left", validate="many_to_one")
+    assert len(out) == len(frame)
+    return out
+
+
 @dataclass
 class Command:
     specs: dict  # the spec each command runs: COMMANDS' studies, and "<study>_p1" for protocol 1
     registry: Registry  # the data directory's default registry, every spec frozen in it
+    spine: pd.DataFrame  # the spine blocks written (reversed_spine of the world)
+    data_dir: Path
 
 
 def _maker(by_protocol: dict):
@@ -1129,9 +1246,10 @@ def command_world(mp: pytest.MonkeyPatch, root: Path, world: S.World) -> Command
     for name in ("watch_confirm", "watch_confirm_flat"):
         wc.freeze_placebo(registry, specs[name])
     write_world_blocks(world.frame)
+    spine = reversed_spine(world.frame)
+    write_spine_blocks(spine)
     files = S.write_members(world.members, root / "inputs")
-    frame = pd.concat([history_rows(world.frame), world.frame], ignore_index=True)
-    frame = frame.drop(columns=[wc.WIN_ODDS])
+    frame = command_frame(world)
 
     def real_inputs(end=None, v2=False, segment=""):
         return frame.copy(), list(files), None
@@ -1141,7 +1259,14 @@ def command_world(mp: pytest.MonkeyPatch, root: Path, world: S.World) -> Command
     mp.setattr(wc, "watch_spec", _maker(p1))
     mp.setattr(wc, "flat_watch_spec", _maker({2: specs["watch_confirm_flat"]}))
     mp.setattr(bs, "shape_spec", _maker({1: specs["board_shape_p1"], 2: specs["board_shape"]}))
-    return Command(specs, registry)
+    return Command(specs, registry, spine, data_dir)
+
+
+def command_frame(world: S.World) -> pd.DataFrame:
+    """`ensemble._real_inputs`'s frame in the command world: the form history's rows and the
+    world's, with no win_odds and no spine column (the real cached frame has neither)."""
+    frame = pd.concat([history_rows(world.frame), world.frame], ignore_index=True)
+    return frame.drop(columns=[wc.WIN_ODDS, *day_cap.SPINE])
 
 
 def _errors(records) -> list[str]:
@@ -1155,7 +1280,8 @@ def _said(out) -> str:
 @pytest.mark.parametrize("study", sorted(COMMANDS))
 def test_a_protocol_2_run_prices_its_decision_rows_past_the_form_history(world, tmp_path, study):
     """The command on a frame that, like the real cached one, holds T-11 and T-6 rows from 1987
-    without ln_q_proj and no 1987 board block: the run scores, no run-level failure, and every
+    without ln_q_proj and no spine column, and no 1987 board block: the run scores, no run-level
+    failure, and every
     Win policy's odds-matched null is drawn on the decision boards' prices (a T-6 policy's every
     seed returns its own uncapped return, the band property of the world's T-6 board)."""
     app, args = COMMANDS[study]
@@ -1246,3 +1372,275 @@ def test_a_protocol_2_run_whose_board_join_fails_is_a_failed_record(world, tmp_p
             assert not run_failed, (args1, _errors(run_failed))
             if "--placebo" not in args1:
                 assert not any("nulls" in r.params for r in records), args1
+
+
+# =========================================================================== 9. the capped figure
+
+CAP_FIGURES = ("return_per_100_capped", "cap_days_bound", "cap_tickets_dropped")
+UNCAPPED_PARAMS = ("p_against_cash", "sd_per_100", "bets_needed", "nulls")
+NO_SPINE = ("dropped", "null_post_utc")
+
+
+def without_spine(frame: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """`frame` with its spine columns dropped, or with post_utc null on every row."""
+    if mode == "dropped":
+        return frame.drop(columns=list(day_cap.SPINE))
+    return frame.assign(post_utc=pd.Series(pd.NaT, index=frame.index, dtype="datetime64[ns, UTC]"))
+
+
+def same(a, b) -> bool:
+    """a equals b, floats to 1e-9 (NaN to NaN), None only to None, through dicts and lists."""
+    if isinstance(a, dict) or isinstance(b, dict):
+        return (
+            isinstance(a, dict)
+            and isinstance(b, dict)
+            and a.keys() == b.keys()
+            and all(same(a[k], b[k]) for k in a)
+        )
+    if isinstance(a, (list, tuple)) or isinstance(b, (list, tuple)):
+        return (
+            isinstance(a, (list, tuple))
+            and isinstance(b, (list, tuple))
+            and len(a) == len(b)
+            and all(same(x, y) for x, y in zip(a, b, strict=True))
+        )
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, (int, float, np.number)) and isinstance(b, (int, float, np.number)):
+        x, y = float(a), float(b)
+        return (math.isnan(x) and math.isnan(y)) or math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-9)
+    return a == b
+
+
+def headline(record) -> dict:
+    """The record's uncapped headline: n_bets and return_per_100, each (value, lo, hi)."""
+    return {
+        m.metric: (m.value, m.lo, m.hi)
+        for m in record.metrics
+        if m.metric in ("n_bets", "return_per_100")
+    }
+
+
+@pytest.mark.parametrize("mode", NO_SPINE)
+@pytest.mark.parametrize("study", STUDIES)
+def test_a_capped_figure_the_cap_cannot_order_never_fails_a_protocol_2_variant(
+    null_runs, world, tmp_path, study, mode
+):
+    """The same protocol-2 run with the spine dropped, or post_utc null on every row, while the
+    five-ticket cap binds: every variant keeps its status (scored) and its uncapped headline, CI,
+    p against cash, SD, bets needed and both nulls, as the run with the spine. Where the cap bound
+    there, return_per_100_capped, cap_days_bound and cap_tickets_dropped are None and the record's
+    notes name why (the cap and post_utc); where it did not, its capped figures are as before."""
+    ran = null_runs[study]
+    if study == "move_interaction":
+        data = without_spine(ran.frame, mode)
+    else:
+        data = S.World(frame=without_spine(world.frame, mode), members=world.members)
+    with pytest.MonkeyPatch.context() as mp:
+        spec, registry, _ = run_study(study, tmp_path, data, mp)
+    got = {r.variant: r for r in registry.records(spec.family_id)}
+    want = {r.variant: r for r in ran.records}
+    assert set(got) == set(want), sorted(set(got) ^ set(want))
+    moved = [
+        (v, r.status, (r.notes or {}).get("error")) for v, r in got.items()
+        if r.status != want[v].status
+    ]  # fmt: skip
+    assert not moved, moved
+    bound = 0
+    for variant, record in got.items():
+        spined = want[variant]
+        if spined.status != "scored":
+            continue
+        assert same(headline(record), headline(spined)), (variant, headline(record))
+        for key in UNCAPPED_PARAMS:
+            assert same(record.params.get(key), spined.params.get(key)), (variant, key)
+        assert record.params.get("day_cap") == CAP_RUN, (variant, record.params.get("day_cap"))
+        if not spined.params.get("cap_tickets_dropped"):
+            for key in CAP_FIGURES:
+                assert same(record.params.get(key), spined.params.get(key)), (variant, key)
+            continue
+        bound += 1
+        held = {key: record.params.get(key, "absent") for key in CAP_FIGURES}
+        assert all(value is None for value in held.values()), (variant, held)
+        text = str(record.notes or "")
+        assert "post_utc" in text and "cap" in text.lower(), (variant, record.notes)
+    assert bound, f"premise: the cap binds on some {study} variant"
+
+
+# =========================================================================== 10. the spine join
+
+
+def joined_frame(world: S.World, spine: pd.DataFrame) -> pd.DataFrame:
+    """The command frame as the protocol-2 joins leave it: each world row (every one a decision
+    row) its board's win_odds and `spine`'s columns, the form history's rows neither."""
+    history = history_rows(world.frame).assign(**{wc.WIN_ODDS: math.nan})
+    return with_spine_of(pd.concat([history, world.frame], ignore_index=True), spine)
+
+
+def forward_spine(world: S.World) -> pd.DataFrame:
+    """`with_spine`'s spine of the world (race 1 the first race id), per runner."""
+    return world.frame[[*KEYS, "race_date", *day_cap.SPINE]].drop_duplicates(KEYS)
+
+
+@pytest.mark.parametrize("study", sorted(COMMANDS))
+def test_a_protocol_2_command_orders_its_capped_figure_by_the_spine_blocks(world, tmp_path, study):
+    """The command on a frame without the spine, the blocks holding each day's races in reversed
+    post order and no 1987 block: the run scores every variant as the same run on the frame
+    carrying the blocks' spine does, and every variant whose cap binds records that run's capped
+    figures, never None; ordered by with_spine's posts instead, some capped figure differs. Watch
+    confirm's fixed-k rule at T-11 and T-6 records cap_bets of its bets with the blocks' spine."""
+    app, args = COMMANDS[study]
+    with pytest.MonkeyPatch.context() as mp:
+        cmd = command_world(mp, tmp_path / "cli", world)
+        assert not spine_path(HISTORY_DAY.year).exists(), "premise: no 1987 spine block"
+        out = CliRunner().invoke(app, list(args))
+        records = cmd.registry.records(cmd.specs[study].family_id)
+    assert out.exit_code == 0, _said(out)
+    run_failed = [r for r in records if r.params.get("rule") == "run"]
+    assert not run_failed, _errors(run_failed)
+    cli = {r.variant: r for r in records}
+
+    direct = {}
+    for name, spine in (("blocks", cmd.spine), ("with_spine", forward_spine(world))):
+        data = S.World(frame=joined_frame(world, spine), members=world.members)
+        with pytest.MonkeyPatch.context() as mp:
+            spec, registry, _ = run_study(study, tmp_path / name, data, mp)
+        direct[name] = {r.variant: r for r in registry.records(spec.family_id)}
+    want = direct["blocks"]
+    assert set(cli) == set(want), sorted(set(cli) ^ set(want))
+    bound = moved = 0
+    for variant, w in want.items():
+        g = cli[variant]
+        assert g.status == w.status, (variant, g.status, (g.notes or {}).get("error"))
+        if w.status != "scored":
+            continue
+        assert same(headline(g), headline(w)), (variant, headline(g), headline(w))
+        if not w.params.get("cap_tickets_dropped"):
+            continue
+        bound += 1
+        assert g.params.get("return_per_100_capped") is not None, (variant, g.notes)
+        for key in CAP_FIGURES:
+            assert same(g.params.get(key), w.params.get(key)), (variant, key, g.params.get(key))
+        other = direct["with_spine"][variant].params.get("return_per_100_capped")
+        moved += not same(w.params.get("return_per_100_capped"), other)
+    assert bound, f"premise: the cap binds on some {study} variant"
+    assert moved, "premise: the blocks' post order moves some capped figure"
+    if study == "board_shape":
+        return
+
+    fixed = {cp: cli[f"fixed_k@T-{cp}|{LABEL}|k1.25"] for cp in wc.CHECKPOINTS}
+    ran = Ran(cmd.specs[study], records, cmd.data_dir, with_spine_of(world.frame, cmd.spine), None)
+    rows, _ = point_rows(ran, str(fixed[11].params["member"]), str(fixed[6].params["member"]))
+    differs = 0
+    for cp, record in fixed.items():
+        at = rows.loc[rows["checkpoint"].to_numpy() == cp].reset_index(drop=True)
+        bets = at_k(at, 1.25).reset_index(drop=True).assign(stake=float(STAKE))
+        capped = day_cap.cap_bets(bets, checkpoint=cp, ratio=W.ratio(bets), cap_yen=CAP_RUN)
+        _, expected = settled(capped.bets)
+        assert capped.tickets_dropped > 0 and expected is not None, f"premise: T-{cp} binds"
+        forward = with_spine_of(bets, forward_spine(world))
+        alt = day_cap.cap_bets(forward, checkpoint=cp, ratio=W.ratio(forward), cap_yen=CAP_RUN)
+        differs += not same(settled(alt.bets)[1], expected)
+        got = record.params.get("return_per_100_capped")
+        assert got is not None and got == pytest.approx(expected), (cp, got, expected)
+    assert differs, "premise: the spine's order moves the fixed-k rule's capped return"
+
+
+# (year of the spine block each failing join breaks; both years race decision rows)
+SPINE_FAILURES = {"missing_year": 2021, "no_post_utc": 2020}
+
+
+def break_spine(case: str) -> None:
+    """missing_year: the 2021 spine block deleted; no_post_utc: the 2020 one rewritten without
+    post_utc."""
+    path = spine_path(SPINE_FAILURES[case])
+    assert path.exists(), "premise: the world's spine block"
+    if case == "missing_year":
+        path.unlink()
+        return
+    pd.read_parquet(path).drop(columns=["post_utc"]).to_parquet(path, index=False)
+
+
+@pytest.mark.parametrize("case", sorted(SPINE_FAILURES))
+@pytest.mark.parametrize("study", sorted(COMMANDS))
+def test_a_protocol_2_run_whose_spine_join_fails_is_a_failed_record(world, tmp_path, study, case):
+    """A decision row's spine year missing, or a spine block without post_utc: the protocol-2
+    command exits non-zero and its family holds only failed records, an error naming the spine
+    block and year or post_utc. On the same data directory protocol 1 and the placebo family read
+    no spine: they run and every record scores (the placebo family's capped figure, unordered,
+    fails none)."""
+    year = SPINE_FAILURES[case]
+    app, args = COMMANDS[study]
+    runner = CliRunner()
+    with pytest.MonkeyPatch.context() as mp:
+        cmd = command_world(mp, tmp_path, world)
+        break_spine(case)
+        out = runner.invoke(app, list(args))
+        records = cmd.registry.records(cmd.specs[study].family_id)
+        assert out.exit_code != 0, f"{study}: the run went on past a broken spine; {_said(out)}"
+        assert records, f"{study}: the failed join left no record; {_said(out)}"
+        assert all(r.status == "failed" for r in records), [(r.variant, r.status) for r in records]
+        errors = _errors(records)
+        assert any(("spine" in e and str(year) in e) or "post_utc" in e for e in errors), errors
+        if case != "missing_year":
+            return
+        for args1, family in unaffected(study, cmd):
+            out = runner.invoke(app, list(args1))
+            assert out.exit_code == 0, (args1, _said(out))
+            records = cmd.registry.records(family)
+            unscored = [
+                (r.variant, r.status, (r.notes or {}).get("error")) for r in records
+                if r.status != "scored"
+            ]  # fmt: skip
+            assert records and not unscored, (args1, unscored[:5])
+
+
+def test_move_interaction_real_rows_carry_the_spine_blocks(tmp_path, monkeypatch):
+    """move_interaction.real_rows (#1068) already merges the master frame's spine and boards
+    into its rows: every row the spine block's venue, race_no, horse_no and post_utc and its own
+    checkpoint's board price, so a protocol-2 run on them scores every variant and records the
+    capped figures wherever the cap binds (pinned as it stands)."""
+    from horsetrack.countries.japan.research import market_form_run
+
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    rows = move_rows()
+    spec = move_spec()
+    spine = reversed_spine(rows)
+    write_spine_blocks(spine)
+    write_world_blocks(rows)
+    for cp in wc.CHECKPOINTS:
+        member = rows.loc[rows["checkpoint"].to_numpy() == cp]
+        path = E._members_dir() / f"{spec.incumbent}-t{cp}.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        member[[*KEYS, "p", "member_fold", "member_train_end"]].to_parquet(path, index=False)
+    bare = rows.drop(columns=["p", "member_fold", "member_train_end", wc.WIN_ODDS])
+    bare = bare.drop(columns=list(day_cap.SPINE))
+
+    def load_frame(*, end, rebuild=False):
+        return bare.copy(), {}
+
+    monkeypatch.setattr(market_form_run, "load_frame", load_frame)
+    got = mi.real_rows(spec)
+    assert len(got) == len(rows), (len(got), len(rows))
+    want = with_spine_of(rows, spine)[[*KEYS, "checkpoint", wc.WIN_ODDS, *day_cap.SPINE]]
+    held = got.astype({"race_id": str, "horse_id": str}).merge(
+        want, on=[*KEYS, "checkpoint"], suffixes=("", "_want"), validate="one_to_one"
+    )
+    assert len(held) == len(rows)
+    for col in ("venue", "race_no", "horse_no"):
+        assert held[col].astype(str).tolist() == held[f"{col}_want"].astype(str).tolist(), col
+    posts = pd.to_datetime(held["post_utc"], utc=True)
+    assert (posts == pd.to_datetime(held["post_utc_want"], utc=True)).all()
+    np.testing.assert_allclose(
+        held[wc.WIN_ODDS].to_numpy(float), held[f"{wc.WIN_ODDS}_want"].to_numpy(float)
+    )
+
+    with pytest.MonkeyPatch.context() as mp:
+        run_spec, registry, _ = run_study("move_interaction", tmp_path / "run", got, mp)
+    records = registry.records(run_spec.family_id)
+    assert records and all(r.status == "scored" for r in records), [
+        (r.variant, (r.notes or {}).get("error")) for r in records if r.status != "scored"
+    ]
+    bound = [r for r in records if r.params.get("cap_tickets_dropped")]
+    assert bound, "premise: the cap binds"
+    assert all(r.params.get("return_per_100_capped") is not None for r in bound)
