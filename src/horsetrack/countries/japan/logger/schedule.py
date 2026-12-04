@@ -97,6 +97,18 @@ the switch; from W the race date runs as before (its windows, hot races, tier 2,
 an open (no racing that day, or the sales not open by probe_until) only the probes are sent before
 W, and the day runs as without the block.
 
+Stamp polls (ticket #1103, logger.yaml `stamp_polls`, JRA only): a live T-k board is the page
+stamped post - k, and JRA publishes a page 45 to 110 s after its stamp minute, so a board is only as
+fresh as our first fetch of it. For each race, each whole minute mark m (wall clock) from
+post - from_min on has a Win/Place poll due at m + o for each o of offsets_s, while
+m + o <= post - until_min. Polls are sent as they fall due, outside tier 1's planning: before any
+site call of a round and in every wait between calls, a venue's due races in one
+`capture_win_place` call written with `store.write`, at the day's rate (the same site). A poll
+not sent within STAMP_DROP_S of its time (a block's pause) is dropped. The rounds see what the polls
+due before their end cost: tier 1's budget, tier 2's and the cards' room leave it free. A failed
+poll is logged and is no venue's failure (a CircuitOpen is a block, per `on_block`). A site
+without `capture_win_place`, or a schedule without the key: no polls.
+
 Several sources (ticket #38, logger.yaml `sources`): `run_sources` runs each source's run_day on
 a thread of its own, all at once, each with its own site (so its own host, rate and budget), store,
 schedule (`source_config`), block marker and race date (#358: JRA's may be tomorrow while NAR's is
@@ -152,6 +164,7 @@ _EPS = 1e-9
 _CALL_ERRORS = (WrongMeeting, NotListed, FetchError, ValueError)
 _RESULTS_REQUESTS = 2  # a results poll: the レース結果 menu and the meeting's race list
 _FIT_S = 1e-3  # #801: a capture ending this little past its window still fits (clock rounding)
+STAMP_DROP_S = 60.0  # #1103: a stamp poll not sent this long after its time is dropped
 
 
 class Site(Protocol):
@@ -172,6 +185,8 @@ class Site(Protocol):
     def sales_open(self) -> bool: ...  # with `day_before`: the race date's sales are open
 
     def capture_cards(self, venue: str, races: list[int]) -> CardCapture: ...  # with `cards`
+
+    def capture_win_place(self, venue: str, races: list[int]) -> MeetingCapture: ...  # #1103
 
 
 class Store(Protocol):
@@ -730,7 +745,7 @@ def source_config(config: Mapping[str, Any], source: str) -> dict[str, Any]:
     block = config.get(source)
     if not isinstance(block, Mapping):
         raise ValueError(f"logger.yaml has no {source!r} block")
-    for key in ("tier2", "results", "day_before", "venue_rates", "cards"):
+    for key in ("tier2", "results", "day_before", "venue_rates", "cards", "stamp_polls"):
         out.pop(key, None)
     return {**out, **block}
 
@@ -837,6 +852,12 @@ class _Day:
         self.switched = False  # the first round from W after a day-before window has run
         self.level = 0  # #387's back-off: 0 none, 1 the resume rate, 2 the floor only
         self.rated = False  # venue_rates has been applied (or did not apply)
+        self.stamp = config.get("stamp_polls")  # #1103
+        if self.stamp and not callable(getattr(site, "capture_win_place", None)):
+            log.warning("stamp polls off: the site has no capture_win_place")
+            self.stamp = None
+        self.stamp_done: set[tuple[str, int, datetime]] = set()  # (venue, race, due) sent/dropped
+        self.polling = False  # a stamp poll is being sent (no poll from inside one)
 
     def run(self, codes: list[str] | None) -> DaySummary:
         on_block = self.config["on_block"]
@@ -954,9 +975,109 @@ class _Day:
         self.summary.stopped = reason
 
     def _sleep_until(self, t: datetime) -> None:
+        """Wait until `t`, sending each stamp poll as it falls due on the way (#1103)."""
+        while self.stamp and not self.polling:
+            self._stamp_polls()
+            nxt = self._stamp_next(self.now())
+            if nxt is None or nxt >= t:
+                break
+            self.sleep(max(0.0, _secs(nxt - self.now())))
         wait = _secs(t - self.now())
         if wait > 0:
             self.sleep(wait)
+
+    # ------------------------------------------------ stamp polls (ticket #1103)
+
+    def _stamp_dues(self, post: datetime) -> list[datetime]:
+        """A race's stamp-poll times: m + o for each whole minute mark m >= post - from_min and
+        each o of offsets_s, while m + o <= post - until_min."""
+        sp = self.stamp
+        first = post - timedelta(minutes=float(sp["from_min"]))
+        last = post - timedelta(minutes=float(sp["until_min"]))
+        offsets = sorted(timedelta(seconds=float(o)) for o in sp["offsets_s"])
+        mark = first.replace(second=0, microsecond=0)
+        if mark < first:
+            mark += timedelta(minutes=1)
+        out = []
+        while offsets and mark + offsets[0] <= last:
+            out += [mark + o for o in offsets if mark + o <= last]
+            mark += timedelta(minutes=1)
+        return out
+
+    def _stamp_races(self, t: datetime, until: datetime) -> list[tuple[str, int, datetime]]:
+        """(venue, race, due) of the polls not sent yet due from `t` - STAMP_DROP_S to `until`, of
+        the venues still logging."""
+        sp, out = self.stamp, []
+        lo = t - timedelta(seconds=STAMP_DROP_S)
+        for v in self.venues.values():
+            if v.state.stopped is not None:
+                continue
+            for race, post in v.state.post_times.items():
+                if until < post - timedelta(minutes=float(sp["from_min"])) or (
+                    lo > post - timedelta(minutes=float(sp["until_min"]))
+                ):
+                    continue
+                out += [
+                    (v.state.code, race, due)
+                    for due in self._stamp_dues(post)
+                    if lo <= due <= until and (v.state.code, race, due) not in self.stamp_done
+                ]
+        return out
+
+    def _stamp_next(self, t: datetime) -> datetime | None:
+        """The next stamp poll's time after `t` (within the next hour), or None."""
+        dues = [due for *_, due in self._stamp_races(t, t + timedelta(hours=1)) if due > t]
+        return min(dues, default=None)
+
+    def _stamp_cost(self, until: datetime) -> float:
+        """The requests of the stamp polls due from now to `until` (a venue's polls due at one
+        instant are one call)."""
+        if not self.stamp:
+            return 0.0
+        req = self.stamp["requests"]
+        calls: dict[tuple[str, datetime], int] = {}
+        for code, _, due in self._stamp_races(self.now(), until):
+            calls[(code, due)] = calls.get((code, due), 0) + 1
+        return float(sum(req["navigation"] + req["per_race"] * n for n in calls.values()))
+
+    def _stamp_polls(self) -> None:
+        """Send every stamp poll due now: a venue's due races in one `capture_win_place` call,
+        written as a tier-1 capture is. A failed poll is logged and is no venue's failure (a
+        CircuitOpen is a block); one more than STAMP_DROP_S late is never sent."""
+        if not self.stamp or self.polling:
+            return
+        self.polling = True
+        try:
+            while True:
+                t = self.now()
+                due = self._stamp_races(t, t)
+                if not due:
+                    return
+                self.stamp_done.update(due)
+                by_venue: dict[str, set[int]] = {}
+                for code, race, _ in due:
+                    by_venue.setdefault(code, set()).add(race)
+                for code, races in by_venue.items():
+                    self._stamp_poll(self.venues[code], sorted(races))
+        finally:
+            self.polling = False
+
+    def _stamp_poll(self, v: _Venue, races: list[int]) -> None:
+        """One poll; written as an odds capture of the venue (VenueSummary.rows and snapshots
+        count it, as they count every capture of the tier-1 pools in the log)."""
+        if not self._running(v, self.now()):
+            return
+        try:
+            capture = self.site.capture_win_place(v.state.code, races)
+            if capture.rows:
+                v.summary.rows += self.store.write(v.state.code, capture)
+                v.summary.snapshots += 1
+        except CircuitOpen:
+            raise
+        except Exception as exc:  # parser errors included: a poll never touches tier 1
+            log.warning("%s Win/Place poll of races %s failed: %r", v.state.code, races, exc)
+            return
+        self.summary.requests += capture.requests
 
     # ------------------------------------------------ the day before (ticket #358)
 
@@ -1194,11 +1315,16 @@ class _Day:
 
     def _budget(self, start: datetime, every: float | None, rps: float, schedule) -> float | None:
         """With #387's grain, what the round may spend on captures so that it ends on time: the
-        round's time left, less the results polls due in it. None (every_s x rps) otherwise."""
+        round's time left, less the results polls and the stamp polls (#1103) due in it. None
+        (every_s x rps) otherwise."""
         if every is None or not _grain(schedule):
             return None
         end = start + timedelta(seconds=every)
-        return max(0.0, _secs(end - self.now())) * rps - self._polls_by(start, end)
+        return (
+            max(0.0, _secs(end - self.now())) * rps
+            - self._polls_by(start, end)
+            - self._stamp_cost(end)
+        )
 
     def _polls_by(self, start: datetime, end: datetime) -> int:
         """What the results polls due by `end` cost, at `start`."""
@@ -1209,6 +1335,7 @@ class _Day:
         )
 
     def _read(self, v: _Venue, start: datetime) -> None:
+        self._stamp_polls()
         v.read_at = start
         try:
             times = dict(self.site.post_times(v.state.code))
@@ -1243,12 +1370,13 @@ class _Day:
                 self._fill(ready)
                 self._sleep_until(ready)
             elif wait > 0:
-                self.sleep(wait)
+                self._sleep_until(self.now() + timedelta(seconds=wait))
         due = _cycle_due(v.state, start, schedule)
         v.state.last_capture = start
         if races == []:  # every race of the job gave way to the cards
             t0 = t1 = self.now()
         else:
+            self._stamp_polls()  # #1103: due polls go first
             t0 = v.started_at = self.now()
             try:
                 capture = self.site.capture(v.state.code, races)
@@ -1309,6 +1437,7 @@ class _Day:
         """Poll every venue whose results poll is due; the requests the polls cost."""
         sent = 0
         for v in self.venues.values():
+            self._stamp_polls()
             t = self.now()
             due = self._results_due(v, t)
             if due is not None and due[0] <= t <= due[1]:
@@ -1415,6 +1544,7 @@ class _Day:
     def _capture_tier2(self, v: _Venue, points: list[tuple[int, int]]) -> None:
         v.tier2_tried.update(points)
         races = sorted(race for race, _ in points)
+        self._stamp_polls()
         try:
             capture = self.site.capture_tier2(v.state.code, races)
             self.store.write(v.state.code, capture)
@@ -1460,7 +1590,9 @@ class _Day:
         if every is None:
             return 0.0
         rps = self.site.requests_per_second
-        left = _secs(self._next_round(start) - self.now()) * rps
+        left = _secs(self._next_round(start) - self.now()) * rps - self._stamp_cost(
+            self._next_round(start)
+        )
         return max(0.0, min(left, every * rps - self.spent))
 
     def _t2_schedule(self, schedule: Mapping[str, Any]) -> dict[str, Any]:
@@ -1519,7 +1651,7 @@ class _Day:
                 self._jit(job.races, v.t2, start)
             # what fits of the job (a millisecond's overrun is none): hot races first, then the
             # oldest captures
-            left = (_secs(until - self.now()) + _FIT_S) * rps
+            left = (_secs(until - self.now()) + _FIT_S) * rps - self._stamp_cost(until)
             fits = min(left, budget - self.spent) + _EPS
             races = sorted(job.races or [], key=lambda n: self._t2_rank(v.t2, n, start, t2s))
             take = races[: int((fits - nav) // per)] if fits >= nav + per else []
@@ -1716,6 +1848,7 @@ class _Day:
         state, races = v.t2, list(job.races or [])
         due = _cycle_due(state, start, t2s)
         state.last_capture = start
+        self._stamp_polls()
         t0 = self.now()
         try:
             capture = self.site.capture_tier2(state.code, races)
@@ -1783,7 +1916,7 @@ class _Day:
             return
         rps = self.site.requests_per_second
         room = self._room(start) if budget is None else min(budget, self._room(start))
-        room = min(room, _secs(until - self.now()) * rps)
+        room = min(room, _secs(until - self.now()) * rps - self._stamp_cost(until))
         nav, per = self.cards["requests"]["navigation"], self.cards["requests"]["per_race"]
         picked: dict[str, list[tuple[int, int]]] = {}
         cost = 0.0
@@ -1820,6 +1953,7 @@ class _Day:
         VenueSummary.cards_captured. A failed one is logged and is no venue's failure (a
         CircuitOpen is a block, per `on_block`); one on time is tried once more in a later round
         of its window."""
+        self._stamp_polls()
         t0 = self.now()
         points_at = {pt: v.state.post_times[pt[0]] - timedelta(minutes=pt[1]) for pt in points}
         for pt in points:
@@ -1905,6 +2039,7 @@ class _Day:
     def _capture_cards(self, v: _Venue, points: list[tuple[int, int]]) -> None:
         v.cards_tried.update(points)
         races = sorted(race for race, _ in points)
+        self._stamp_polls()
         try:
             capture = self.site.capture_cards(v.state.code, races)
             self.store.write_cards(v.state.code, capture)

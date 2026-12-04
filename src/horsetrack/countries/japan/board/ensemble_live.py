@@ -19,7 +19,13 @@ shadow log, and nothing places or sizes a bet.
     holdout days dropped), prior `market_form_run.PRIOR`. Without a card row for a runner its form
     columns are NaN. The prepared runs are kept for one (data dir, race day, store files) at a
     time, so a day's later calls do not read the store again.
-  Before post - checkpoint, or without a post time, it raises ValueError: there is no T-k board.
+  A logged row's stamp is its page clock floored to the minute (`snapshot.page_stamp`, #1103),
+  never its fetch time: the panel's captures are those stamps, so the T-k board is the board
+  stamped at or before floor(post - k), the history checkpoint's. Until a WIN row of the race
+  stamped floor(post - k) has been fetched by `now` (`snapshot.live_checkpoint_by_stamp`'s rule),
+  or without a post time, it raises ValueError: there is no T-k board, and never an older one.
+  From the final checkpoint (post - decision.yaml's primary_min) on, the error says "board not
+  available" and the skipped decision is logged.
 - `ensemble_p(inputs, fit, *, q_proj)`: the stack's P(win) over the horses of `q_proj` (horse ->
   projected Win chance, normalised here), `fit` the live fit's JSON (`EnsembleEntry.fit`), the
   checkpoint the inputs' own. Each member m reads its live fit `fit["member_fits"][m][str(k)]`,
@@ -41,6 +47,7 @@ shadow log, and nothing places or sizes a bet.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -54,8 +61,12 @@ from horsetrack.core import paths
 from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board.snapshot import (
     HISTORY_CHECKPOINTS,
+    WIN,
     jra_day_dir,
     load_board_lag,
+    load_decision_grid,
+    minute_of,
+    page_stamp,
     post_times_for,
 )
 from horsetrack.countries.japan.frame.blocks.captures import panel_values
@@ -87,6 +98,9 @@ _PANEL_TYPES = {
 }
 _LOG_SUFFIX = ".jsonl.gz"
 _CARD_SUFFIX = ".cards.jsonl.gz"
+_JST = timezone(timedelta(hours=9))  # Japan keeps no daylight saving time
+
+log = logging.getLogger(__name__)
 
 
 class MissingInput(ValueError):
@@ -134,8 +148,9 @@ def _card(path: Path, race_id: str, now: datetime) -> pd.DataFrame:
 
 
 def _day_rows(rows: list[dict[str, Any]], post: datetime) -> pd.DataFrame:
-    """Logged rows in the history day file's columns (`frame.blocks.captures._DAY_COLUMNS`)."""
-    stamps = [odds_log._instant(r.get("snapshot_utc")) for r in rows]
+    """Logged rows in the history day file's columns (`frame.blocks.captures._DAY_COLUMNS`), each
+    row's snapshot_utc its stamp (`snapshot.page_stamp`, #1103), as a history row's is."""
+    stamps = [page_stamp(r) for r in rows]
     rows = [r for r, s in zip(rows, stamps, strict=True) if s is not None]
     stamps = [s for s in stamps if s is not None]
 
@@ -189,6 +204,25 @@ def _history(race_date: date) -> market_form.History:
 
 # ---------------------------------------------------------------- the inputs
 
+BOARD_NOT_AVAILABLE = "board not available"
+
+
+def _check_stamped(
+    rows: list[dict[str, Any]], race_id: str, post: datetime, k: int, now: datetime
+) -> None:
+    """#1103: ValueError unless a WIN row of the race stamped floor(post - k) is among `rows` (those
+    fetched by now). From the final checkpoint on its text says BOARD_NOT_AVAILABLE and the
+    skipped decision is logged."""
+    stamp = minute_of(post - timedelta(minutes=k))
+    if any(r.get("pool") == WIN and page_stamp(r) == stamp for r in rows):
+        return
+    hhmm = stamp.astimezone(_JST).strftime("%H:%M")
+    if now >= post - timedelta(minutes=load_decision_grid().primary):
+        log.info("%s: T-%d %s (no page stamped %s JST was fetched): decision skipped", race_id, k,
+                 BOARD_NOT_AVAILABLE, hhmm)  # fmt: skip
+        raise ValueError(f"{race_id}: T-{k} {BOARD_NOT_AVAILABLE} (no page stamped {hhmm})")
+    raise ValueError(f"{race_id}: the T-{k} board stamped {hhmm} is not fetched yet")
+
 
 def member_inputs_live(
     race_date: date, venue: str, race_no: int, *, now: datetime, checkpoint: int
@@ -202,12 +236,10 @@ def member_inputs_live(
     post = post_times_for(race_date, venue).get(int(race_no))
     if post is None:
         raise ValueError(f"{race_id}: no post time")
-    if now < post - timedelta(minutes=k):
-        raise ValueError(f"{race_id}: {now.isoformat()} is before T-{k}")
     folder = jra_day_dir(race_date)
-    card = _card(folder / f"{venue}{_CARD_SUFFIX}", race_id, now)
-
     rows = _fetched_by(odds_log.read_rows(folder / f"{venue}{_LOG_SUFFIX}"), race_id, now)
+    _check_stamped(rows, race_id, post, k, now)
+    card = _card(folder / f"{venue}{_CARD_SUFFIX}", race_id, now)
     runners = card.loc[card["horse_id"].notna(), ["race_id", "horse_no", "horse_id"]]
     panel = panel_values(_day_rows(rows, post), load_board_lag(), runners)
     panel = panel.loc[:, list(PANEL_COLUMNS)].astype(_PANEL_TYPES)

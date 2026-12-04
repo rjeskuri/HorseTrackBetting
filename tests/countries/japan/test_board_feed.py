@@ -19,8 +19,11 @@ Contract pinned here (`horsetrack.countries.japan.board.feed.build_board`):
   build and carried on every race as `final_min`. Each is the latest row of the combination,
   among the rows captured by now, whose page clock (`source_update_utc`, else its `snapshot_utc`
   when the row has none) is at or before post - k; null when that row is unpriced, when there is
-  none, while now is before post - k, and without a post time. They replace `t10_odds`, `t5_odds`
-  and `t2_odds`, which are gone. `move_t20_pct` = current / t20_odds - 1 and
+  none, while now is before post - k, and without a post time. Ticket #1103 takes `t11_odds` and
+  `t6_odds` by their stamp instead (board/test_feed.py): the race's board stamped
+  floor(post - k), page clock floored to the minute, null until it is captured; here they are
+  checked on rows whose captures share one stamp (`ref_stamped`). They replace `t10_odds`,
+  `t5_odds` and `t2_odds`, which are gone. `move_t20_pct` = current / t20_odds - 1 and
   `move_t20_tfinal_pct` (replacing `move_t20_t2_pct`) = tfinal_odds / t20_odds - 1, in percent
   with one decimal, null without both.
 - 'SCR' rows carry status 'SCR', no odds and no move. Pool `investment` is the latest `__pool__`
@@ -508,11 +511,13 @@ def test_the_final_reference_and_the_t20_to_final_move():
         assert (got["tfinal_odds"], got["move_t20_tfinal_pct"]) == want, combination
 
 
-def test_t11_and_t6_references():
-    """t11_odds / t6_odds (#819, replacing #499's t10_odds / t5_odds): picked exactly as t20_odds
-    is, at post - 11 / post - 6 min: the latest row at or before it (null when that row is
+def test_t20_references_in_every_pool():
+    """t20_odds (#499, #819): the latest row at or before post - 20 min (null when that row is
     unpriced, while now is before it, and without a post time), on the low figure of a ranged
-    pool, in every pool of the board. Page clock = capture time on these rows."""
+    pool, in every pool of the board. Page clock = capture time on these rows. #1103 moved this
+    test's t11_odds / t6_odds checks to board/test_feed.py, where T-11 and T-6 are the boards
+    stamped at post - 11 and post - 6: these rows, each line on a clock of its own, do not make
+    one stamped board."""
     r11, r12, r13 = rid("TOK", 11), rid("TOK", 12), rid("TOK", 13)
     # race 11: post 15:01, T-11 14:50, T-6 14:55; race 12: post 14:31, T-11 14:20, T-6 14:25
     write_sidecar("TOK", {11: jst(15, 1).astimezone(UTC), 12: jst(14, 31).astimezone(UTC)})
@@ -551,48 +556,43 @@ def test_t11_and_t6_references():
 
     board = build(jst(15, 10))
     race11, race12, race13 = (race_of(board, "TOK", no) for no in (11, 12, 13))
-    # (pool, combination): (t20_odds, t11_odds, t6_odds)
+    # (pool, combination): t20_odds
     expected = {
-        ("WIN", "7"): (3.6, 3.3, 2.9),
-        ("WIN", "3"): (None, 6.0, 7.0),
-        ("WIN", "5"): (10.0, None, None),
-        ("WIN", "9"): (None, None, 11.0),
-        ("PLACE", "7"): (1.5, 1.3, 1.2),
-        ("QUINELLA", "3,7"): (12.0, 12.0, 10.5),
-        ("QUINELLA_PLACE", "3,7"): (None, 4.1, 4.1),
+        ("WIN", "7"): 3.6,
+        ("WIN", "3"): None,
+        ("WIN", "5"): 10.0,
+        ("WIN", "9"): None,
+        ("PLACE", "7"): 1.5,
+        ("QUINELLA", "3,7"): 12.0,
+        ("QUINELLA_PLACE", "3,7"): None,
     }
     for (pool, combination), want in expected.items():
         got = line(race11, pool, combination)
-        assert (got["t20_odds"], got["t11_odds"], got["t6_odds"]) == want, (pool, combination)
+        assert got["t20_odds"] == want, (pool, combination)
         assert not OLD_KEYS & set(got), got
-    # race 12's earlier post: T-11 is the 07:05 row, T-6 the 14:23 row
-    got = line(race12, "WIN", "7")
-    assert (got["t11_odds"], got["t6_odds"]) == (4.1, 4.4)
+    # race 12's earlier post: T-20 is the 07:05 row
+    assert line(race12, "WIN", "7")["t20_odds"] == 4.1
     # no post time: no references
     got = line(race13, "WIN", "7")
-    assert (got["t11_odds"], got["t6_odds"]) == (None, None)
+    assert (got["t20_odds"], got["t11_odds"], got["t6_odds"], got["tfinal_odds"]) == (None,) * 4
     # the final reference and the current odds are as before
     assert (line(race11, "WIN", "7")["tfinal_odds"], line(race11, "WIN", "7")["odds"]) == (2.8, 2.7)
     json.dumps(board)
 
-    # now before post - 11: neither; at post - 11 exactly: T-11 only; at post - 6: both
-    # (prices captured after now are not on the board)
-    for now, want in (
-        (jst(14, 49, 30), {"7": (None, None), "3": (None, None)}),
-        (jst(14, 50), {"7": (3.3, None), "3": (6.0, None)}),
-        (jst(14, 54, 59), {"7": (3.3, None), "3": (6.0, None)}),
-        (jst(14, 55), {"7": (3.3, 2.9), "3": (6.0, 7.0)}),
-    ):
+    # T-20 is there from post - 20 on (prices captured after now are not on the board)
+    for now in (jst(14, 45), jst(14, 50), jst(14, 55)):  # WIN 3 is first captured at 14:45
         race_now = race_of(build(now), "TOK", 11)
-        for combination, refs in want.items():
+        for combination in ("7", "3"):
             got = line(race_now, "WIN", combination)
-            assert (got["t11_odds"], got["t6_odds"]) == refs, (now, combination)
-            assert got["t20_odds"] is not None or combination == "3", (now, combination)
+            assert got["t20_odds"] == expected[("WIN", combination)], (now, combination)
+    early = line(race_of(build(jst(14, 40, 59)), "TOK", 11), "WIN", "7")
+    assert early["t20_odds"] is None, early
 
 
 # ---------------------------------------------------------------- the page clock (#819)
 
 REFS = {20: "t20_odds", 11: "t11_odds", 6: "t6_odds"}  # and tfinal_odds at final_min
+STAMPED = (11, 6)  # #1103: the references taken by their stamp
 
 
 def page_clock(row: dict) -> datetime:
@@ -615,14 +615,39 @@ def ref_reference(rows: list[dict], key: tuple, cutoff: datetime | None, now: da
     return before[-1]["odds"] if before else None
 
 
+def minute(t: datetime) -> datetime:
+    return t.replace(second=0, microsecond=0)
+
+
+def ref_stamped(rows: list[dict], key: tuple, post: datetime, k: int, now: datetime):
+    """#1103's T-k reference of one line from first principles, on rows whose captures share one
+    stamp: null until a row of the race whose page clock floors to the minute of post - k is
+    captured by now; then the latest row of the line (capture order) captured by now whose page
+    clock, floored to the minute, is at or before post - k, its odds when priced."""
+    stamp = minute(post - timedelta(minutes=k))
+    race = [r for r in rows if r["race_id"] == key[0] and instant(r["snapshot_utc"]) <= now]
+    if not any(minute(page_clock(r)) == stamp for r in race):
+        return None
+    mine = sorted(
+        (r for r in race if (r["pool"], r["combination"]) == key[1:]),
+        key=lambda r: instant(r["snapshot_utc"]),
+    )
+    before = [r for r in mine if minute(page_clock(r)) <= stamp]
+    return before[-1]["odds"] if before else None
+
+
 def ref_move(current, reference) -> float | None:
     if current is None or reference is None:
         return None
     return round((current / reference - 1) * 100, 1)
 
 
-def check_references(board: dict, rows: list[dict], posts: dict, now: datetime, final_min: int):
-    """Every line's four references and both moves against the first-principles reference."""
+def check_references(
+    board: dict, rows: list[dict], posts: dict, now: datetime, final_min: int, stamped=STAMPED
+):
+    """Every line's four references and both moves against the first-principles reference; the
+    `stamped` ones (T-11 and T-6 by default, #1103) by their stamp, the others by page clock. With
+    `stamped=()` T-11 and T-6 are not checked (rows that do not make one stamped board)."""
     checked = 0
     for (venue, no), post in posts.items():
         race = race_of(board, venue, no)
@@ -631,11 +656,13 @@ def check_references(board: dict, rows: list[dict], posts: dict, now: datetime, 
             for got in body["rows"]:
                 key = (rid(venue, no), pool, got["combination"])
                 assert not OLD_KEYS & set(got), (key, sorted(got))
-                cutoffs = {**REFS, final_min: "tfinal_odds"}
+                cutoffs = {20: "t20_odds", final_min: "tfinal_odds"}
                 want = {
                     field: ref_reference(rows, key, post - timedelta(minutes=k), now)
                     for k, field in cutoffs.items()
                 }
+                for k in stamped:
+                    want[REFS[k]] = ref_stamped(rows, key, post, k, now)
                 for field, value in want.items():
                     assert got[field] == value, (now, key, field, got[field], value)
                 current = got["odds"]
@@ -663,15 +690,17 @@ CLOCK_CASES = {
 }
 
 
-def test_t11_and_t6_references_pick_the_latest_row_by_page_clock():
-    """Each reference, T-20, T-11, T-6 and the final (post - 2 as shipped), is the latest row
-    whose page clock is at or before post - k: a row captured before post - k whose page clock is
-    after it is not picked, a row captured after post - k whose page clock is before it is (once
-    captured by now), and a row without a page clock (no key, or null) falls back to its capture
-    time. Race no. 1-4 put the clock cases at post - 20, 11, 6 and 2; all four references of every
-    line, and both moves, are checked against the first-principles reference at several nows."""
+def test_t20_and_final_references_pick_the_latest_row_by_page_clock():
+    """T-20 and the final reference (post - 2 as shipped) are the latest row whose page clock is
+    at or before post - k: a row captured before post - k whose page clock is after it is not
+    picked, a row captured after post - k whose page clock is before it is (once captured by now),
+    and a row without a page clock (no key, or null) falls back to its capture time. Race no. 1
+    and 4 put the clock cases at post - 20 and 2; both references of every line, and both moves,
+    are checked against the first-principles reference at several nows. (#1103: T-11 and T-6 are
+    the stamped boards, board/test_feed.py; these rows, each line on a clock of its own, make no
+    stamped board, so races 2 and 3 of #819's version are gone.)"""
     post = jst(15, 1)
-    ks = {1: 20, 2: 11, 3: 6, 4: 2}  # race no -> the cutoff its cases sit at
+    ks = {1: 20, 4: 2}  # race no -> the cutoff its cases sit at
     write_sidecar("TOK", {no: post.astimezone(UTC) for no in ks})
     rows = []
     for no, k in ks.items():
@@ -702,8 +731,8 @@ def test_t11_and_t6_references_pick_the_latest_row_by_page_clock():
             assert got == by_clock, (no, k, combination, got, by_clock)
             told += by_clock != by_capture
         assert line(race, "PLACE", "1")[field[k]] == 1.8, (no, k)  # not the 1.5 page after c
-    assert told == 4 * 5  # cases 2, 3, 6, 7 and 8 tell the page clock from the capture time
-    assert check_references(board, rows, posts, jst(15, 10), 2) == 4 * 10
+    assert told == 2 * 5  # cases 2, 3, 6, 7 and 8 tell the page clock from the capture time
+    assert check_references(board, rows, posts, jst(15, 10), 2, stamped=()) == 2 * 10
 
     # before each cutoff its reference is null; after it, a late-captured row whose page clock is
     # before the cutoff fills it once captured (case 3 at c + 40 s)
@@ -713,7 +742,10 @@ def test_t11_and_t6_references_pick_the_latest_row_by_page_clock():
                     cut + timedelta(seconds=45)):  # fmt: skip
             board_now = build(now)
             # every race is on the board; this one with all ten of its lines
-            assert check_references(board_now, rows, posts, now, 2) >= 10 + 3, (no, now)
+            assert check_references(board_now, rows, posts, now, 2, stamped=()) >= 10 + 1, (
+                no,
+                now,
+            )
             race = race_of(board_now, "TOK", no)
             three = line(race, "WIN", "3")[field[k]]
             assert three == (None if now < cut else 8.0 if now < cut + timedelta(seconds=40)
@@ -724,7 +756,9 @@ def test_t11_and_t6_references_pick_the_latest_row_by_page_clock():
 def test_the_final_reference_follows_decision_yaml(request, tmp_path, final_min):
     """`final_min` is decision.yaml's primary_min (2 as shipped), read from the config: with
     another value every race carries it, and `tfinal_odds` is the row at post - final_min (its
-    gating and its move follow); T-20, T-11 and T-6 do not move."""
+    gating and its move follow); T-20, T-11 and T-6 do not move. (#1103: T-11 and T-6 are the
+    boards stamped post - 11 and post - 6, the page clock floored to the minute: the 14:55:30 page
+    is the board stamped 14:55, so T-6 reads it.)"""
     use_primary_min(request, tmp_path, final_min)
     post, r11 = jst(15, 1), rid("TOK", 11)
     write_sidecar("TOK", {11: post.astimezone(UTC), 12: jst(16, 1).astimezone(UTC)})
@@ -744,11 +778,20 @@ def test_the_final_reference_follows_decision_yaml(request, tmp_path, final_min)
         i = max(j for j, m in enumerate(offsets) if m >= minutes)
         return round(30.0 - 1.5 * i, 2)
 
+    def stamped(k: int) -> float:
+        """#1103: the WIN odds of the last capture whose stamp (its time floored to the minute)
+        is at or before post - k."""
+        cut = post - timedelta(minutes=k)
+        i = max(j for j, m in enumerate(offsets) if minute(post - timedelta(minutes=m)) <= cut)
+        return round(30.0 - 1.5 * i, 2)
+
+    assert stamped(11) == at_or_before(11) and stamped(6) != at_or_before(6)  # the 5.5 page
+
     board = build(jst(15, 10))
     assert check_references(board, rows, posts, jst(15, 10), final_min) == 3
     win = line(race_of(board, "TOK", 11), "WIN", "1")
     assert win["tfinal_odds"] == at_or_before(final_min), (final_min, win)
-    want = (at_or_before(20), at_or_before(11), at_or_before(6))
+    want = (at_or_before(20), stamped(11), stamped(6))
     assert (win["t20_odds"], win["t11_odds"], win["t6_odds"]) == want, win
     if final_min != 2:  # not the shipped T-2 reference
         assert win["tfinal_odds"] != at_or_before(2), win
@@ -758,7 +801,7 @@ def test_the_final_reference_follows_decision_yaml(request, tmp_path, final_min)
     cut = post - timedelta(minutes=final_min)
     before = line(race_of(build(cut - timedelta(seconds=1)), "TOK", 11), "WIN", "1")
     assert (before["tfinal_odds"], before["move_t20_tfinal_pct"]) == (None, None), before
-    assert before["t6_odds"] == at_or_before(6), before  # T-6 has passed for every final_min here
+    assert before["t6_odds"] == stamped(6), before  # T-6 has passed for every final_min here
     at_cut = line(race_of(build(cut), "TOK", 11), "WIN", "1")
     assert at_cut["tfinal_odds"] == at_or_before(final_min), at_cut
 
