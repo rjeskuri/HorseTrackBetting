@@ -1,6 +1,6 @@
 # The 即PAT placer
 
-Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111, #1146). A light placer of Win bets
+Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111, #1146, #1158). A light placer of Win bets
 through the owner's own 即PAT account, built under D19 as amended 2026-12-01 (#1093): paper unless
 the owner arms the day, a test bet decided on the latest board seen by a cutoff before 即PAT's
 close, the horse checked on the confirm screen, the intent durable before the click, every attempt
@@ -28,6 +28,18 @@ owner does all three.
 Both keys are in `countries/japan/config/betting.yaml`, read as `PlacerLimits.close_s` and
 `.margin_s`; every timing line carries its `close_utc` and `cutoff_utc`.
 
+- **C against the 締切時刻 shown (#1158):** 即PAT's purchase list shows each slip row's close (the
+  owner's real-site session on 2026-12-04: `中山（土）1R … 締切時刻：09:59`). The driver reads it on
+  every confirm screen (`ConfirmShown.close_utc`, the JST HH:MM on the race day as an aware
+  instant, either colon full-width or ASCII; None when none is shown or two differ), from the
+  line's own row on the purchase list (the row #1156 reads the race, 単勝 and the horse from), from
+  the screen's text on a screen without that row. The placer compares it with C: further apart
+  than `CLOSE_TOLERANCE` (30 s, under a minute so a whole-minute disagreement is refused), or not
+  read, and the bet is refused, armed or paper: the slip cancelled, nothing submitted, `refused`
+  with the reason naming 締切時刻 and both times. Within the tolerance nothing changes: C stays
+  post - `placer_close_s`, D stays C - `placer_margin_s`. `pat check` has no post time, so it
+  prints the 締切時刻 it read (or `not read`) and compares nothing.
+
 ## The flow of one attempt
 
 `Placer.attempt(selection, post_utc=..., read_board=..., stake_yen=..., test=True)`:
@@ -36,11 +48,11 @@ Both keys are in `countries/japan/config/betting.yaml`, read as `PlacerLimits.cl
 2. **Pre-fill:** log in on first need (one login a session), open the race's Win slip, enter the
    horse and the stake, press 入力終了, enter the total, reach the confirm screen.
 3. **The confirm-screen check:** the driver reads back what the screen shows
-   (`ConfirmShown(race_id, pool, horse_no, stake_yen, total_yen)`); its race, pool (Win), horse,
-   stake and total must be the bet's. A field that differs, or that the driver could not read, and
-   the slip is cancelled: `refused`, nothing submitted, the reason naming what the screen shows
-   and what was meant (a horse mismatch names both numbers). It runs after the pre-fill and after
-   every re-fill.
+   (`ConfirmShown(race_id, pool, horse_no, stake_yen, total_yen, close_utc)`); its race, pool
+   (Win), horse, stake and total must be the bet's, and its 締切時刻 C within `CLOSE_TOLERANCE`
+   (above). A field that differs, or that the driver could not read, and the slip is cancelled:
+   `refused`, nothing submitted, the reason naming what the screen shows and what was meant (a
+   horse mismatch names both numbers). It runs after the pre-fill and after every re-fill.
 4. **Poll:** from T-1:36 (`POLL_FROM`), read the race's public JRA Win odds page at most once a
    second (`jra_win_board`). No read starts at or after D, nor one not expected to end by D (now
    plus the longest read of this attempt), so one slow read late in the window cannot hold the
@@ -170,9 +182,10 @@ security add-generic-password -a "$USER" -s horsetrack-ipat-pars -w
 
 # 2. Paper check against the real 即PAT before arming: log in, fill a ¥100 Win slip of a race on
 #    sale to the confirm screen, print the race, pool, horse, stake and total it read back and
-#    whether they are the bet, cancel it, read 投票内容照会. Never submits. A read-back that is
-#    not the bet (a field None, or not the bet's) is an error: it prints the page's shape (its
-#    inputs, the line's row), cancels the slip and exits non-zero (#1156).
+#    whether they are the bet, and the 締切時刻 it read, cancel it, read 投票内容照会. Never
+#    submits. A read-back that is not the bet (a field None, or not the bet's) is an error: it
+#    prints the page's shape (its inputs, the line's row), cancels the slip and exits non-zero
+#    (#1156).
 horsetrack japan bets pat check --venue NAK --race 1 --horse 1
 #    The owner's diagnostic: --hold N, when the confirm screen cannot be read or is not the bet,
 #    prints the error, leaves the browser to the owner for N seconds, then prints the page's
@@ -280,8 +293,9 @@ path (取消, then メニューへ). The flow they assume:
    `STAKE_SHOWN`). A field it
    cannot read, or reads twice with different values, is None and never matches the bet: the slip
    is cancelled (`refused`), never submitted; two lines on the list read as None too.
-   Proposed follow-up #1158: read the row's 締切時刻 and take C from it, refusing the bet when it
-   disagrees with post - `placer_close_s`.
+   The row's `締切時刻：HH:MM` (`CLOSE_SHOWN`, seen on the real site on 2026-12-04) is read from
+   the same row's text, or from the screen's text on a screen without the row, and checked
+   against C (#1158, above).
 4. The purchase history: 投票内容照会, read as one block per 受付番号 (`parse_history`).
 5. A refusal screen at the click: none is known yet, so the browser driver raises no
    `PatRejected`; any failure at the click reads `unconfirmed` and trips the kill switch.
