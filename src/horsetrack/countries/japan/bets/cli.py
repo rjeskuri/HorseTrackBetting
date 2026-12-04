@@ -24,6 +24,7 @@ import typer
 from horsetrack.core import env
 from horsetrack.core.eval.registry import default_registry
 from horsetrack.core.eval.reports import is_inside
+from horsetrack.countries.japan.bets import pat
 from horsetrack.countries.japan.bets.log import (
     BetLog,
     BetLogInRepo,
@@ -52,6 +53,7 @@ bets_app = typer.Typer(
     no_args_is_help=True,
     help="The manual bet log: check the day cap, record a bet, settle a day, list the top options.",
 )
+bets_app.add_typer(pat.pat_app, name="pat")  # the 即PAT placer (#1111), its own module
 
 
 def _refused(exc: Exception, what: str = "refused") -> NoReturn:
