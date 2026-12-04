@@ -13,9 +13,12 @@ Rules (docs/specs/board-feed.md):
   without a post time. Moves are on `odds`; the T-20 -> final move is tfinal / t20 - 1.
   #1103: `t11_odds` and `t6_odds` are taken by their stamp instead, as the history checkpoints
   are (`snapshot.live_checkpoint_by_stamp`): a row's stamp is its page clock floored to the
-  minute, and the reference is the latest row (capture order) stamped at or before
-  S = floor(post - k), once a WIN row of the race stamped S is available by now (its fetch
-  time, else its capture time); null until then, and for good when S never appears.
+  minute, and the reference is the latest row (capture order) available by now stamped at or
+  before S. #1141 (one availability rule, `availability.board_available` at decision now, cutoff
+  floor(post - k), a row out at its fetch time, else its capture time): from the wall clock
+  post - k, S is the stamp of the latest WIN board stamped by floor(post - k) that is out, the
+  board stamped floor(post - k) once captured, an older one meanwhile or when it never appears;
+  null before post - k or while none is out.
 - A runner whose current WIN or PLACE row is `SCR` is scratched on every combination of its race
   that contains its number, listed or not since.
 - The feed is JSON-ready and carries prices only: no probability, value or bet field.
@@ -36,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from horsetrack.countries.japan import odds_log
+from horsetrack.countries.japan.board.availability import board_available
 from horsetrack.countries.japan.board.snapshot import (
     SCRATCHED,
     _available,
@@ -161,21 +165,25 @@ def _stamped_reference(
 def _stamps(
     rows: list[tuple[datetime, dict[str, Any]]], post_utc: datetime | None, now_utc: datetime
 ) -> dict[str, datetime | None]:
-    """#1103: field -> S = floor(post - k) of each stamped reference once a WIN row of the race
-    stamped S is available by now, else None (never an older stamp)."""
+    """#1141: field -> the stamp of each stamped reference from the wall clock post - k on: the
+    stamp of `availability.board_available`'s WIN board at decision now, cutoff floor(post - k),
+    a row out at its `_available` time (its fetch time, else its capture time); None before post
+    - k and while no WIN row stamped by floor(post - k) is out."""
     out: dict[str, datetime | None] = {field: None for field in STAMPED}
     if post_utc is None:
         return out
-    wanted = {
-        minute_of(post_utc - offset): field for field, offset in REFERENCES if field in STAMPED
-    }
-    for _, row in rows:
-        at = page_stamp(row)
-        if row.get("pool") != "WIN" or at not in wanted:
+    win = [
+        {**row, "fetched_utc": available}
+        for _, row in rows
+        if row.get("pool") == "WIN" and (available := _available(row)) is not None
+    ]
+    for field, offset in REFERENCES:
+        if field not in STAMPED or not win or now_utc < post_utc - offset:
             continue
-        available = _available(row)
-        if available is not None and available <= now_utc:
-            out[wanted[at]] = at
+        cutoff = minute_of(post_utc - offset)
+        race_id = win[0].get("race_id")
+        board = board_available(win, race_id, "WIN", now_utc, lag_s=0, cutoff_utc=cutoff)
+        out[field] = board.stamp_utc
     return out
 
 

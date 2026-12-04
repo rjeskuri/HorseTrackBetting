@@ -25,13 +25,17 @@ Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
   at 15 within their pool.
 - The board (`build_best_bets`): the venue's first race whose post time (the post-time sidecar, so
   a delayed post counts) is after now. At T-11 and T-6 the board is
-  `snapshot.live_checkpoint_by_stamp` (#1103): the page stamped floor(post - k), the history
-  boards' definition, from its first fetch on, provisional; until then no board and no bet, never
-  an older page's. At the final checkpoint it is `snapshot.live_checkpoint`: the latest of each
-  price whose page clock is at or before post - k among the rows fetched by now, frozen. The
-  payload and each plan carry the decision moment (#1103): `board_stamp_utc`,
-  `board_ready_utc` and `decision_moment` ("T-6 board (stamped 10:54) ready at 10:55:45", Japan
-  time; "... awaited" with both instants null until the page is fetched; all null at the final
+  `snapshot.live_checkpoint_by_stamp` (#1103; #1141, one availability rule): from the wall clock
+  post - k on, the latest page stamped at or before floor(post - k) fetched by now (the whole
+  page in every pool: a late response with an older stamp never rolls it back), the history
+  boards' definition, the page stamped floor(post - k) from its first fetch on, an older page
+  before it or when it never appears, provisional; no board and no bet before post - k (the
+  moment awaited) or while no such page is fetched. At the final checkpoint
+  it is `snapshot.live_checkpoint`: the latest of each price whose page clock is at or before
+  post - k among the rows fetched by now, frozen. The payload and each plan carry the decision
+  moment (#1103): `board_stamp_utc` (the stamp of the page used), `board_ready_utc` (its first
+  fetch) and `decision_moment` ("T-6 board (stamped 10:54) ready at 10:55:45", Japan time; "...
+  awaited" with both instants null while no page is fetched; all null at the final
   checkpoint). It is projected to the final with `models.nowcast` by
   `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
   to the post.
@@ -335,15 +339,14 @@ def _checkpoint_board(
     day_rows: _DayRows, race_id: str, post: datetime, k: int, now_utc: datetime
 ) -> tuple[RaceBoard, datetime] | None:
     """At T-11 and T-6 `snapshot.live_checkpoint_by_stamp` (#1103) on the rows `day_rows` keeps for
-    it (`stamp_refs` and `stamp_first`), at the final checkpoint `snapshot.live_checkpoint` on
-    `clock_refs` (of the rows fetched by now, per price the latest whose page clock is at or
-    before post - k); and the board's page clock, its oldest row's. None without a board: at T-11
-    and T-6 until the page stamped floor(post - k) is fetched, never an older one."""
+    it (`stamp_rows`: each pool's stamped boards, whole), at the final checkpoint
+    `snapshot.live_checkpoint` on `clock_refs` (of the rows fetched by now, per price the latest
+    whose page clock is at or before post - k); and the board's page clock, its oldest row's.
+    None without a board: at T-11 and T-6 before the wall clock post - k and while no page
+    stamped by floor(post - k) is fetched (#1141: before the page stamped floor(post - k) is
+    fetched, or when it never is, the latest older page fetched)."""
     if k in HISTORY_CHECKPOINTS:
-        entries = list(day_rows.stamp_refs.get(race_id, {}).get(k, {}).values())
-        first = day_rows.stamp_first.get(race_id, {}).get(k)
-        entries += [] if first is None else [first]
-        rows = [row for _, _, row in sorted(entries, key=lambda e: e[1])]
+        rows = day_rows.stamp_rows(race_id, k)
         board = live_checkpoint_by_stamp(rows, race_id, post_utc=post, k=k, now=now_utc)
     else:
         refs = day_rows.clock_refs.get(race_id, {}).get(k, {})
@@ -377,11 +380,15 @@ def _moment(k: int, post: datetime, board: RaceBoard | None) -> dict[str, Any]:
     }
 
 
-def _no_board(k: int, post: datetime) -> str:
-    """Why there is no board at T-k (#1103: the stamped page is not fetched yet)."""
+def _no_board(k: int, post: datetime, now_utc: datetime) -> str:
+    """Why there is no board at T-k (#1141: it is decided from the wall clock post - k on; #1103:
+    the stamped page is not fetched yet)."""
     if k not in HISTORY_CHECKPOINTS:
         return "no board captured yet"
-    stamp = snapshot.minute_of(post - timedelta(minutes=k)).astimezone(_JST)
+    start = post - timedelta(minutes=k)
+    if now_utc < start:
+        return f"no board yet: T-{k} is decided from {start.astimezone(_JST):%H:%M:%S}"
+    stamp = snapshot.minute_of(start).astimezone(_JST)
     return f"no board yet: the T-{k} page stamped {stamp:%H:%M} is not fetched"
 
 
@@ -503,7 +510,7 @@ def build_best_bets(
     found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
     out.update(_moment(k, post, None if found is None else found[0]))
     if found is None:
-        out["note"] = _no_board(k, post)
+        out["note"] = _no_board(k, post, now_utc)
         return out
     board, page_clock = found
     out["board_capture_utc"] = _iso(board.capture_utc)
@@ -622,7 +629,7 @@ def _race_plan(
     found = _checkpoint_board(day_rows, race_id, post, k, now_utc)
     moment = _moment(k, post, None if found is None else found[0])
     if found is None:
-        return {**moment, "plan": None, "reason": _no_board(k, post)}
+        return {**moment, "plan": None, "reason": _no_board(k, post, now_utc)}
     nowcast = None if models is None else models.nowcast
     if nowcast is None:
         return {**moment, "plan": None, "reason": "no nowcast: no predicted final board"}

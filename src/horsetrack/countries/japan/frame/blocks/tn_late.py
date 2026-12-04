@@ -14,6 +14,10 @@ Place board stamped at or before post - k min, from the store table `teamnave_od
   every k (counted `vendor_gap_races`); so is a race without a post time (`no_post_time_races`).
 - A snapshot is a (race_id, seq) of one kind, ordered by (stamp_utc, seq). Each pool's board at k
   is its latest snapshot stamped at or before post - k; Win and Place are picked independently.
+  #1141: the pick is the one availability rule's (`board.availability.pick_board`, as
+  `board_available` reads it: the latest board stamped, floored to the minute, at or before
+  post - k and out at stamp + lag_s by the decision post - k + lag_s), the last snapshot of that
+  stamp; the lag stays the JRA-VAN lag file's.
 - Per runner (the spine's horse_no = the row's `combination`): `stamp_utc` (the race's picked Win
   snapshot's stamp; the Place one's for a race with no Win board at k), `age_s` ((post - k) -
   stamp_utc, in seconds), `win_odds`, `place_lo`, `place_hi` (null where scratched or unpriced),
@@ -35,6 +39,7 @@ import pyarrow as pa
 import pyarrow.dataset as ds
 
 from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.countries.japan.board.availability import pick_board
 from horsetrack.countries.japan.board.snapshot import BoardLag
 from horsetrack.countries.japan.frame.blocks import captures
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, count, read_year
@@ -190,17 +195,36 @@ def _read_day(kind: str, year: int, day: date) -> pd.DataFrame:
     return rows.loc[rows["horse_no"].notna()].astype({"horse_no": "int64"})
 
 
-def _picks(rows: pd.DataFrame, races: pd.DataFrame, k: int) -> pd.DataFrame:
-    """Per race with a snapshot at or before post - k, indexed by race_id: the picked snapshot
-    (`seq`, `stamp`), the one before it (`prev_seq`, `prev_stamp`, null without one) and the
-    count of snapshots stamped in (post - k - 10 min, post - k] (`n10`)."""
+def _chosen(snaps: pd.DataFrame, k: int, lag: BoardLag) -> pd.Series:
+    """#1141: per race the stamp (floored to the minute) of the board the one availability rule
+    picks (`availability.pick_board`, `board_available`'s rule: the latest stamped at or before
+    post - k and out, at stamp + lag_s, by the decision post - k + lag_s); races without one are
+    left out."""
+    shift = timedelta(seconds=lag.lag_s)
+    out = {}
+    for race_id, group in snaps.groupby("race_id", sort=False):
+        cutoff = group["post_utc"].iloc[0] - timedelta(minutes=k)
+        stamps = {s: s + shift for s in group["stamp_utc"].dt.floor("min")}
+        picked = pick_board(stamps, decision_utc=cutoff + shift, cutoff_utc=cutoff)
+        if picked is not None:
+            out[race_id] = picked[0]
+    return pd.Series(out, dtype=_UTC)
+
+
+def _picks(rows: pd.DataFrame, races: pd.DataFrame, k: int, lag: BoardLag) -> pd.DataFrame:
+    """Per race with a board at post - k (`_chosen`), indexed by race_id: the picked snapshot
+    (`seq`, `stamp`; the last of its stamp), the one before it (`prev_seq`, `prev_stamp`, null
+    without one) and the count of snapshots stamped in (post - k - 10 min, post - k] (`n10`)."""
     snaps = rows[["race_id", "seq", "stamp_utc"]].drop_duplicates(["race_id", "seq"])
     snaps = snaps.merge(races[["race_id", "post_utc"]], on="race_id", how="inner")
     snaps = snaps.sort_values(["race_id", "stamp_utc", "seq"], kind="stable", ignore_index=True)
     snaps["pos"] = snaps.groupby("race_id").cumcount()
     cut = snaps["post_utc"] - timedelta(minutes=k)
     eligible = snaps.loc[snaps["stamp_utc"] <= cut]
-    picked = eligible.groupby("race_id").tail(1)[["race_id", "seq", "stamp_utc", "pos"]]
+    # reindex, not Series.map: pandas 3 casts an empty mapper (no race with a board) to float64
+    chosen = _chosen(snaps, k, lag).reindex(snaps["race_id"]).set_axis(snaps.index)
+    on = snaps.loc[(snaps["stamp_utc"].dt.floor("min") == chosen).to_numpy(dtype=bool)]
+    picked = on.groupby("race_id").tail(1)[["race_id", "seq", "stamp_utc", "pos"]]
     window = eligible.loc[eligible["stamp_utc"] > cut.loc[eligible.index] - WINDOW]
     n10 = window.groupby("race_id").size().rename("n10")
     prev = snaps[["race_id", "seq", "stamp_utc", "pos"]]
@@ -226,7 +250,7 @@ def _day_rows(
 ) -> pd.DataFrame | None:
     """One day's boards at post - k: one row per (race_id, horse_no) on a picked board."""
     rows = {kind: _read_day(kind, year, day) for kind in kinds}
-    picks = {kind: _picks(found, races, k) for kind, found in rows.items() if not found.empty}
+    picks = {kind: _picks(found, races, k, lag) for kind, found in rows.items() if not found.empty}
     if not picks:
         return None
     win = pd.DataFrame({c: [] for c in [*_EACH, "w_odds", "w_scr", "prev_odds", "prev_scr"]})

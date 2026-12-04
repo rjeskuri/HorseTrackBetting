@@ -636,6 +636,10 @@ history starts 2020-09-26), source `teamnave`.
   Each pool's board is its latest snapshot stamped at or before post - k (post the spine's
   `post_utc`), Win and Place picked independently, so their stamps may differ. Never a later
   stamp, a label snapshot or another k's board. A runner is its row's `combination` as horse_no.
+  #1141 (interim, pending the Team-Nave lag calibration): the stamp is picked by the one
+  availability rule (`board.availability.pick_board`, docs/specs/board-at-t.md), stamps floored
+  to the minute, out at stamp + the lag file's `lag_s` by the decision post - k + `lag_s`; the
+  last snapshot of that stamp is the board.
 - **Columns** of `tn_late_t<k>` after the keys, per runner:
   - `_stamp_utc` (timestamp[us, UTC]): the race's picked Win snapshot's stamp (the Place one's for
     a race with no Win board at k); `_age_s` (float64): (post - k min) - `_stamp_utc` in seconds;
