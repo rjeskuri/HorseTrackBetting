@@ -215,11 +215,29 @@ sparsely or not at all, the forward Team-Nave pull is the source of record.
 `horsetrack japan teamnave parity` (`parity.run`) compares the live logger with Team-Nave on
 every logged day (`odds_snapshots/jra/<YYYY-MM-DD>/`) from 2026-11-21, writes
 `$HORSETRACK_DATA_DIR/reports/teamnave-parity.md` through `write_report` (sources `teamnave`,
-`jra`, `jravan`) and appends one registry record to family `japan-teamnave-parity-v1` (frozen
-with `parity.family_spec()` before the first read; a failed run is appended as failed, then
+`jra`, `jravan`) and appends one registry record to its family (frozen with
+`parity.family_spec(rule)` before the first read; a failed run is appended as failed, then
 raised). A holdout day is counted (`holdout_days`) and never read: no date, race or figure of it
 in the report or the record. Post times: each meeting's `<VENUE>.races.json` sidecar, else the
 jravan races table.
+
+`parity.run(rule=2)`, the default and the command (#1147), is availability parity, family
+`japan-teamnave-parity-v2`: it first calibrates Team-Nave's lag on the run's development days,
+then scores `checkpoint_agreement` rule 2 at `lag_s` (`ParityRun.shares`, metrics
+`agree_share_t<k>`) and, the adverse-lag sensitivity, at `adverse_lag_s` (`adverse_shares`,
+`adverse_agree_share_t<k>`); the record's `params` carry `lag_s`, `adverse_lag_s` and
+`n_boards`. `parity.run(rule=1)` is #1132's stamp parity, family `japan-teamnave-parity-v1`,
+kept so its records stay reproducible.
+
+Team-Nave's lag (#1147), `parity.lag_calibration(teamnave, logged, quantile=0.9)`: over the WIN
+boards both sources carry (the (race, stamp) pairs in common, whatever their prices), each
+board's lag the seconds from its stamp to the logger's first fetch of it (`fetched_utc`, else
+`snapshot_utc`); `lag_s` their median, `adverse_lag_s` their 90th percentile (numpy, linear),
+`n_boards` their count; no board in common is a ValueError. The run writes it with
+`parity.write_lag_file` through `write_report` (sources `teamnave`, `jra`) to
+`$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`, never into the repository (D21), and
+`parity.load_lag()` reads it back (`TeamNaveLagUnknown` without it). It is the lag the
+`tn_late_t<k>` blocks decide with (docs/specs/frame.md), never the JRA-VAN capture lag.
 
 - Pools both sources carry: TAN = WIN, FUKU = PLACE, UMAFUKU = QUINELLA, WIDE = QUINELLA_PLACE.
 - A board is one (race, pool, JRA stamp): Team-Nave's `stamp_utc` (rlsdttm; PRE-LAST-ODDS and
@@ -229,10 +247,20 @@ jravan races table.
 - `parity.match_boards`: every board of either source once, `identical` (same prices), `different`,
   `teamnave_only` or `logged_only`, and `lag_s`, seconds from the stamp to the logger's first fetch
   of it (`fetched_utc`, else `snapshot_utc`).
-- `parity.checkpoint_agreement`: for each race and pool both sources carry and k in 11, 6, 5, 4,
-  3, 2, 1, each side's latest stamp at or before post - k (inclusive). `same` when they are the
-  same stamp; when neither side has one, `same` is true (there is no board to act on either way).
-  Otherwise `reason`:
+- `parity.checkpoint_agreement(..., rule=2, lag_s=None)` (#1147, the default): for each race and
+  pool both sources carry and k in 11, 6, 5, 4, 3, 2, 1, each side's board is the one
+  `board.availability.board_available` names at the decision post - k + `lag_s`, cutoff post - k
+  (docs/specs/board-at-t.md): Team-Nave's rows out at stamp + `lag_s`, the logger's at their
+  first fetch, inclusive at the decision. `lag_s` None reads `parity.load_lag()`. `same` when the
+  two boards are the same stamp (neither side with one: same). Otherwise `reason`:
+  - `logger_miss`: Team-Nave's board is the later one (or the logger has none) and the logger
+    never fetched that stamp;
+  - `late_publication`: Team-Nave's board is the later one and the logger fetched that stamp
+    only after the decision;
+  - `teamnave_cadence`: the logger's board is the later one.
+- `parity.checkpoint_agreement(..., rule=1)` (#1132's stamp parity): each side's latest stamp at
+  or before post - k (inclusive). `same` when they are the same stamp; when neither side has one,
+  `same` is true (there is no board to act on either way). Otherwise `reason`:
   - `logger_miss`: Team-Nave's stamp is the later one (or the logger has none): the logger never
     had that board;
   - `late_publication`: the logger's is the later one and its first fetch came more than 120 s

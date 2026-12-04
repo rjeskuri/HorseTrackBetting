@@ -45,7 +45,13 @@ minute post - k missing both give the board of the minute before, its `RaceBoard
 that board's stamp and the new `RaceBoard.age_s` 60. Live decides at now only from the wall
 clock post - k on (the history at post - k + lag): before it `live_checkpoint_by_stamp` is None.
 The Team-Nave blocks `tn_late_t<k>` pick what it picks at decision post - k + lag_s, cutoff
-post - k.
+post - k. #1147: their lag_s is Team-Nave's calibrated lag (`teamnave.parity.load_lag()`, never
+the JRA-VAN lag file), each pool its own board_available call (Place never moves a Win column:
+`_win_avail_utc`, `_place_stamp_utc`, `_place_age_s`, `_place_avail_utc`), the previous Win board
+and the 10-minute path from the boards out by the same decision. The rule's behaviour #1141 left
+untested is pinned here too: a priced fallback keeps a newer SCR (a dash is no scratch), a late
+response with an older stamp never rolls the choice back, live Place newer than Win, repeated polls
+of one stamp one board, and `snapshot.history_checkpoint(rule=2)`.
 
 The nulls, `horsetrack.countries.japan.research.nulls` (`MIN_SEEDS == 20`; fewer distinct seeds
 is a ValueError):
@@ -1043,10 +1049,36 @@ def _tn_board_rows(tn, race) -> list[dict]:
     return out
 
 
+def _tn_path(board_rows, race_id: str, decide: datetime, cutoff: datetime, lag_s: float) -> int:
+    """The distinct Win stamps of `board_rows` with a price, stamped in (cutoff - 10 min, cutoff]
+    and out (stamp + lag_s) by `decide`: the boards the 10-minute path counts."""
+    stamps = set()
+    for r in board_rows:
+        if r["race_id"] != race_id or r["pool"] != "WIN" or r["snapshot_utc"] is None:
+            continue
+        if r["odds"] is None or r["status_raw"] == "SCR":
+            continue
+        stamp = r["snapshot_utc"]
+        if (
+            cutoff - timedelta(minutes=10) < stamp <= cutoff
+            and stamp + timedelta(seconds=lag_s) <= decide
+        ):
+            stamps.add(stamp)
+    return len(stamps)
+
+
 def test_tn_late_reads_the_board_the_shared_rule_picks(tmp_path, monkeypatch):
-    """tn_late_t<k> (Win missing at post - 9, - 7 and - 4 in race RA) holds the Win board
-    board_available picks at decision post - k + lag, cutoff post - k: its stamp, age and prices;
-    its avail the later of the Win and Place boards' avail, its Place prices the Place board's."""
+    """#1147 (revising #1141's interim): tn_late_t<k> chooses each pool's board through
+    board_available at decision post - k + Team-Nave's lag, cutoff post - k. The lag is the
+    calibrated Team-Nave lag file's (a JRA-VAN lag file of another value is written beside it and
+    never read). Per runner: the Win board's stamp, age, prices and availability
+    (`_win_avail_utc`); the Place board's own stamp, age, prices and availability (a newer Place
+    board never moves a Win column); the row's avail the later of the two; the previous Win board
+    the one board_available names at the same decision with the cutoff one minute before the
+    picked stamp (never another poll of the same stamp, never a page of dashes); the 10-minute
+    path the distinct priced Win boards out by the decision. Races: RA (Win missing at post - 9,
+    - 7 and - 4) and RF (post - 8 polled three times, a page of dashes at post - 5 naming horse 2
+    scratched, Place stamped where Win is not)."""
     av = availability()
     import pyarrow.parquet as pq
 
@@ -1061,39 +1093,287 @@ def test_tn_late_reads_the_board_the_shared_rule_picks(tmp_path, monkeypatch):
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
     tn.hold(monkeypatch, frozenset())
     tn.world(root, (*tn.RACES, tn.R2020))
-    race, ks = tn.RA, (9, 7, 4)
-    names = [f"tn_late_t{k}" for k in ks]
-    board_rows = _tn_board_rows(tn, race)
-    for lag in (tn.LAG_A, tn.LAG_B):
-        tn.write_lag(root, lag)
+    cases = {tn.RA: (9, 7, 4), tn.RF: (10, 8, 6, 5, 4)}
+    names = sorted({f"tn_late_t{k}" for ks in cases.values() for k in ks})
+    tn.write_lag(root, BoardLag(lag_s=165, post_close_min=9))  # JRA-VAN's: never read
+    for lag in (tn.TN_A, tn.TN_B):
+        tn.write_tn_lag(root, lag)
         build_year(tn.YEAR, blocks=names)
-        for k, name in zip(ks, names, strict=True):
-            table = pq.read_table(frame_dir() / block_file(tn.block_of(name), tn.YEAR))
-            rows = {r["horse_id"]: r for r in fs.plain_rows(table) if r["race_id"] == race.race_id}
-            decide = race.post_utc - timedelta(minutes=k) + timedelta(seconds=lag.lag_s)
-            cutoff = race.post_utc - timedelta(minutes=k)
-            win, place = (
-                av.board_available(board_rows, race.race_id, pool, decide, lag_s=lag.lag_s,
-                                   cutoff_utc=cutoff)
-                for pool in ("WIN", "PLACE")
-            )  # fmt: skip
-            assert win.stamp_utc != cutoff, "premise: the Win minute is missing"
-            for h, horse in enumerate(race.horses, start=1):
-                row, want = rows[horse], tn.expected(race, h, k, lag)
-                where = (lag, k, h)
-                assert (
-                    tn.utc_of(tn.col(row, k, "stamp_utc")) == win.stamp_utc == want["stamp_utc"]
-                ), where
-                assert tn.col(row, k, "age_s") == pytest.approx(win.age_s), where
-                assert win.age_s == pytest.approx(want["age_s"]), where
-                avail = max(win.avail_utc, place.avail_utc)
-                assert tn.utc_of(tn.col(row, k, "avail_utc")) == avail == want["avail_utc"], where
-                w, p = by_runner(win.odds), by_runner(place.odds)
-                if want["win_odds"] is None:
-                    assert h not in w and tn.missing(tn.col(row, k, "win_odds")), where
-                    continue
-                assert tn.col(row, k, "win_odds") == pytest.approx(w[h]), where
-                assert tn.col(row, k, "place_lo") == pytest.approx(p[h]), where
+        shift = timedelta(seconds=lag.lag_s)
+        for race, ks in cases.items():
+            board_rows = _tn_board_rows(tn, race)
+            for k in ks:
+                name = f"tn_late_t{k}"
+                table = pq.read_table(frame_dir() / block_file(tn.block_of(name), tn.YEAR))
+                rows = {
+                    r["horse_id"]: r for r in fs.plain_rows(table) if r["race_id"] == race.race_id
+                }
+                cutoff = race.post_utc - timedelta(minutes=k)
+                decide = cutoff + shift
+                win, place = (
+                    av.board_available(board_rows, race.race_id, pool, decide, lag_s=lag.lag_s,
+                                       cutoff_utc=cutoff)
+                    for pool in ("WIN", "PLACE")
+                )  # fmt: skip
+                assert win.stamp_utc is not None and place.stamp_utc is not None, (race, k)
+                before = av.board_available(
+                    board_rows, race.race_id, "WIN", decide, lag_s=lag.lag_s,
+                    cutoff_utc=win.stamp_utc - timedelta(minutes=1),
+                )  # fmt: skip
+                gone = {str(r["combination"]) for _, r in (*win.rows, *place.rows)
+                        if r.get("status_raw") == "SCR"}  # fmt: skip
+                n10 = _tn_path(board_rows, race.race_id, decide, cutoff, lag.lag_s)
+                for h, horse in enumerate(race.horses, start=1):
+                    row, want = rows[horse], tn.expected(race, h, k, lag)
+                    where = (race.race_id, lag, k, h)
+
+                    def got(suffix, row=row, k=k):
+                        return tn.col(row, k, suffix)
+
+                    def at(suffix, row=row, k=k):
+                        return tn.utc_of(tn.col(row, k, suffix))
+
+                    assert at("stamp_utc") == win.stamp_utc == want["stamp_utc"], where
+                    assert got("age_s") == pytest.approx(win.age_s), where
+                    assert win.age_s == pytest.approx(want["age_s"]), where
+                    assert at("win_avail_utc") == win.avail_utc == want["win_avail_utc"], where
+                    assert win.avail_utc == win.stamp_utc + shift, where  # Team-Nave's lag
+                    assert at("place_stamp_utc") == place.stamp_utc, where
+                    assert got("place_age_s") == pytest.approx(place.age_s), where
+                    assert at("place_avail_utc") == place.avail_utc, where
+                    avail = max(win.avail_utc, place.avail_utc)
+                    assert at("avail_utc") == avail == want["avail_utc"], where
+                    assert at("prev_stamp_utc") == before.stamp_utc, where
+                    assert got("n_snapshots_10m") == n10 == want["n_snapshots_10m"], where
+                    prev = by_runner(before.odds)
+                    if h in prev:
+                        assert got("prev_win_odds") == pytest.approx(prev[h]), where
+                    else:
+                        assert tn.missing(got("prev_win_odds")), where
+                    assert bool(got("scratched")) is (str(h) in gone), where
+                    w, p = by_runner(win.odds), by_runner(place.odds)
+                    if str(h) in gone:
+                        assert tn.missing(got("win_odds")), where
+                        assert tn.missing(got("place_lo")), where
+                        continue
+                    assert got("win_odds") == pytest.approx(w[h]), where
+                    assert got("place_lo") == pytest.approx(p[h]), where
+
+
+# ------------------------------------------------- #1147: the rule's contract, pinned (#1141 code)
+
+
+def logged_page(pool: str, m: int, fetched_s: float, *, shift: float = 0.0, runners=RUNNERS,
+                scratched=()) -> list[dict]:  # fmt: skip
+    """One logged page of `pool` stamped post - m (its page clock 23 s past the minute), fetched
+    `fetched_s` seconds after the stamp minute; prices moved by `shift`; `scratched` runners SCR."""
+    fetched = _iso(at(m, fetched_s))
+    out = []
+    for h in runners:
+        lo, hi = (win_price(h, m), None) if pool == "WIN" else place_price(h, m)
+        scr = h in scratched
+        out.append(
+            {
+                "race_id": RACE,
+                "pool": pool,
+                "combination": str(h),
+                "odds": None if scr else round(lo + shift, 2),
+                "odds_hi": None if scr or hi is None else round(hi + shift, 2),
+                "status_raw": "SCR" if scr else None,
+                "snapshot_utc": fetched,
+                "fetched_utc": fetched,
+                "source_update_utc": _iso(at(m, 23)),
+            }
+        )
+    return out
+
+
+def clean_history(*, win=(), place=()) -> list[dict]:
+    """JRA-VAN history rows of RACE (stamp = snapshot_utc, no fetch time, no page clock) with every
+    runner priced: no scratch unless a test adds one."""
+    out = []
+    for pool, minutes in (("WIN", win), ("PLACE", place)):
+        for m in minutes:
+            for h in RUNNERS:
+                lo, hi = (win_price(h, m), None) if pool == "WIN" else place_price(h, m)
+                out.append({"race_id": RACE, "pool": pool, "combination": str(h), "odds": lo,
+                            "odds_hi": hi, "status_raw": None, "snapshot_utc": at(m),
+                            "fetched_utc": None, "source_update_utc": None})  # fmt: skip
+    return out
+
+
+def full(pool: str, m: int) -> dict[int, float]:
+    """Every runner's price on the clean boards stamped post - m (the low figure for Place)."""
+    return {h: win_price(h, m) if pool == "WIN" else place_price(h, m)[0] for h in RUNNERS}
+
+
+def _dash_page(pool: str, m: int, *, scr: tuple[int, ...], dash: str | None) -> list[dict]:
+    """A JRA-VAN history page with no price: `scr` runners SCR, the rest a dash (`dash` the
+    status text, None for a bare null price)."""
+    return [
+        {
+            "race_id": RACE,
+            "pool": pool,
+            "combination": str(h),
+            "odds": None,
+            "odds_hi": None,
+            "status_raw": "SCR" if h in scr else dash,
+            "snapshot_utc": at(m),
+            "fetched_utc": None,
+            "source_update_utc": None,
+        }
+        for h in RUNNERS
+    ]
+
+
+@pytest.mark.parametrize("dash", ["----", None], ids=["dash-text", "null-price"])
+@pytest.mark.parametrize("scr", [(3,), ()], ids=["names-a-scratch", "dashes-only"])
+def test_a_priced_fallback_keeps_a_newer_scratch_and_a_dash_is_no_scratch(dash, scr):
+    """The Win page stamped post - 6 has no price (a page of dashes, perhaps naming runner 3
+    scratched): board_available passes it over for post - 7, runner 3 off the board when the newer
+    page names it SCR, every dashed runner kept at its post - 7 price (a dash is no news); Place
+    has its own priced post - 6 board. history_checkpoint(rule=2) builds the same board: Win from
+    post - 7 without the scratched runner, Place from post - 6, the scratch in `scratched`, named
+    by Win's stamp (60 s old)."""
+    av = availability()
+    lag = BoardLag(lag_s=70, post_close_min=2)
+    rows = clean_history(win=(9, 8, 7), place=(9, 8, 7))
+    rows += _dash_page("WIN", 6, scr=scr, dash=dash)
+    for h in RUNNERS:  # Place at post - 6: priced but for the runner the Win dashes name SCR
+        lo, hi = place_price(h, 6)
+        gone = h in scr
+        rows.append({"race_id": RACE, "pool": "PLACE", "combination": str(h),
+                     "odds": None if gone else lo, "odds_hi": None if gone else hi,
+                     "status_raw": "SCR" if gone else None, "snapshot_utc": at(6),
+                     "fetched_utc": None, "source_update_utc": None})  # fmt: skip
+    decide, cutoff = at(6, lag.lag_s), at(6)
+    win = av.board_available(rows, RACE, "WIN", decide, lag_s=lag.lag_s, cutoff_utc=cutoff)
+    place = av.board_available(rows, RACE, "PLACE", decide, lag_s=lag.lag_s, cutoff_utc=cutoff)
+    want_win = {h: win_price(h, 7) for h in RUNNERS if h not in scr}
+    assert win.stamp_utc == at(7) and win.avail_utc == at(7, lag.lag_s), win
+    assert win.age_s == pytest.approx(60.0)
+    assert by_runner(win.odds) == want_win
+    named = {str(r["combination"]) for _, r in win.rows if r.get("status_raw") == "SCR"}
+    assert named == {str(h) for h in scr}, "the newer SCR rows ride with the older board"
+    assert place.stamp_utc == at(6) and place.age_s == pytest.approx(0.0)
+    assert by_runner(place.odds) == {h: place_price(h, 6)[0] for h in RUNNERS if h not in scr}
+
+    board = snapshot.history_checkpoint(rows, RACE, post_utc=POST, k=6, lag=lag, rule=2)
+    assert board is not None
+    assert board.win == want_win
+    assert board.place == {h: place_price(h, 6) for h in RUNNERS if h not in scr}
+    assert set(board.scratched) == set(scr)
+    assert board.stamp_utc == at(7) and board.age_s == pytest.approx(60.0)
+    assert board.ready_utc == at(7, lag.lag_s)
+
+
+def test_a_late_response_with_an_older_stamp_never_rolls_the_choice_back():
+    """Our logs: post - 8 fetched, then post - 7, then a late response still stamped post - 8 and
+    a post - 9 page seen for the first time after both: the choice stays the newest stamp out
+    (post - 7, out at its first fetch), never the page fetched last; before post - 7 is fetched it
+    is post - 8."""
+    av = availability()
+    rows = (
+        logged_page("WIN", 8, 50)
+        + logged_page("WIN", 7, 50)
+        + logged_page("WIN", 8, 65 + 60)  # post - 8 again, fetched after post - 7 (at post - 5:55)
+        + logged_page("WIN", 9, 70 + 180)  # post - 9 first seen at post - 4:50
+    )
+    for now in (at(6, 70), at(6, 110), at(3)):
+        got = av.board_available(rows, RACE, "WIN", now, lag_s=0, cutoff_utc=at(6))
+        assert got.stamp_utc == at(7), (now, got.stamp_utc)
+        assert got.avail_utc == at(7, 50), (now, got.avail_utc)
+        assert by_runner(got.odds) == full("WIN", 7), now
+        live = snapshot.live_checkpoint_by_stamp(rows, RACE, post_utc=POST, k=6, now=now)
+        assert live is not None and live.stamp_utc == at(7), (now, live and live.stamp_utc)
+        assert live.win == full("WIN", 7) and live.ready_utc == at(7, 50), now
+    early = av.board_available(rows, RACE, "WIN", at(7, 49), lag_s=0, cutoff_utc=at(7))
+    assert early.stamp_utc == at(8) and early.avail_utc == at(8, 50), early
+    assert by_runner(early.odds) == full("WIN", 8)
+
+
+def test_live_place_newer_than_win_is_its_own_board_and_never_delays_win():
+    """Live, the Place page stamped post - 6 is out while Win's newest is post - 7:
+    live_checkpoint_by_stamp's Win is post - 7's, its Place post - 6's once fetched (post - 7's
+    before), and the board is named, ready and aged by Win alone whenever Place arrives."""
+    av = availability()
+    rows = []
+    for m in (9, 8, 7):
+        rows += logged_page("WIN", m, 50) + logged_page("PLACE", m, 50)
+    for place_s in (40, 200):  # the Place page stamped post - 6 out early, or very late
+        logged = rows + logged_page("PLACE", 6, place_s)
+        for now, place_m in ((at(6, place_s - 1), 7), (at(6, place_s), 6), (at(2), 6)):
+            where = (place_s, now)
+            board = snapshot.live_checkpoint_by_stamp(logged, RACE, post_utc=POST, k=6, now=now)
+            assert board is not None, where
+            assert board.win == full("WIN", 7), where
+            assert board.place == {h: place_price(h, place_m) for h in RUNNERS}, where
+            assert board.stamp_utc == at(7) and board.ready_utc == at(7, 50), where
+            assert board.age_s == pytest.approx(60.0), where
+            place = av.board_available(logged, RACE, "PLACE", now, lag_s=0, cutoff_utc=at(6))
+            assert place.stamp_utc == at(place_m), where
+            assert place.age_s == pytest.approx(60.0 * (place_m - 6)), where
+
+
+def test_repeated_polls_of_one_stamp_are_one_board():
+    """The page stamped post - 7 polled three times (fetched 40, 70 and 100 s after the minute,
+    each poll's prices its own): one board, out at its first fetch, per runner the latest poll out
+    by the decision; with post - 6 missing it is the board at T-6 (60 s old) and the board before
+    it is post - 8, never another poll of post - 7. History rows repeated for one stamp are one
+    board too."""
+    av = availability()
+    rows = logged_page("WIN", 8, 50)
+    for poll, fetched_s in enumerate((40, 70, 100)):
+        rows += logged_page("WIN", 7, fetched_s, shift=0.5 * poll)
+    for decide, poll in ((at(7, 40), 0), (at(7, 69), 0), (at(7, 70), 1), (at(7, 100), 2),
+                         (at(4), 2)):  # fmt: skip
+        for cutoff, age in ((at(7), 0.0), (at(6), 60.0)):
+            if decide < cutoff:
+                continue
+            got = av.board_available(rows, RACE, "WIN", decide, lag_s=0, cutoff_utc=cutoff)
+            where = (decide, cutoff)
+            assert got.stamp_utc == at(7) and got.avail_utc == at(7, 40), where
+            assert got.age_s == pytest.approx(age), where
+            want = {h: round(p + 0.5 * poll, 2) for h, p in full("WIN", 7).items()}
+            assert by_runner(got.odds) == pytest.approx(want), where
+    before = av.board_available(rows, RACE, "WIN", at(4), lag_s=0, cutoff_utc=at(7, -60))
+    assert before.stamp_utc == at(8), before.stamp_utc
+    # JRA-VAN history: the same stamp written twice is one board (the later row on a tie)
+    history = clean_history(win=(8, 7))
+    again = [
+        {**r, "odds": round(r["odds"] + 1.0, 2)} for r in history if r["snapshot_utc"] == at(7)
+    ]
+    got = av.board_available(history + again, RACE, "WIN", at(6, 70), lag_s=70,
+                             cutoff_utc=at(6))  # fmt: skip
+    assert got.stamp_utc == at(7) and got.avail_utc == at(7, 70)
+    assert by_runner(got.odds) == {h: round(win_price(h, 7) + 1.0, 2) for h in RUNNERS}
+
+
+@pytest.mark.parametrize("post_close_min", [2, 7])
+def test_history_checkpoint_rule_2_is_each_pools_own_coherent_board(post_close_min):
+    """history_checkpoint(rule=2): each pool's own board_available board, one stamp a pool. Win
+    lacks post - 6 and its post - 7 page lacks runner 5: Win is post - 7 without runner 5 (rule 1,
+    the frozen per-price rule, mixes in runner 5 from post - 8); Place is its own post - 6 board,
+    or post - 7 when post_close_min 7 keeps post - 6 off every board; the board named by Win's
+    stamp, ready at stamp + lag, 60 s old. T-11 reads post - 11 on both."""
+    lag = BoardLag(lag_s=70, post_close_min=post_close_min)
+    rows = clean_history(win=(12, 11, 9, 8, 7), place=(12, 11, 10, 9, 8, 7, 6))
+    rows = [r for r in rows if not (r["pool"] == "WIN" and r["snapshot_utc"] == at(7)
+                                    and r["combination"] == "5")]  # fmt: skip
+    board = snapshot.history_checkpoint(rows, RACE, post_utc=POST, k=6, lag=lag, rule=2)
+    assert board is not None
+    assert board.win == {h: win_price(h, 7) for h in RUNNERS if h != 5}
+    place_m = 6 if post_close_min < 6 else 7
+    assert board.place == {h: place_price(h, place_m) for h in RUNNERS}
+    assert board.stamp_utc == at(7) and board.ready_utc == at(7, 70)
+    assert board.age_s == pytest.approx(60.0)
+    frozen = snapshot.history_checkpoint(rows, RACE, post_utc=POST, k=6, lag=lag)
+    assert frozen is not None and frozen.win[5] == win_price(5, 8), "rule 1 is the frozen rule"
+    t11 = snapshot.history_checkpoint(rows, RACE, post_utc=POST, k=11, lag=lag, rule=2)
+    assert t11 is not None
+    assert t11.win == {h: win_price(h, 11) for h in RUNNERS}
+    assert t11.place == {h: place_price(h, 11) for h in RUNNERS}
+    assert t11.stamp_utc == at(11) and t11.age_s == pytest.approx(0.0)
 
 
 # =========================================================================== 4. the nulls
