@@ -22,6 +22,11 @@ Contract pinned here (the coder implements what these tests call):
 - ``write_leaderboard(path, rows, *, title, public)`` writes through ``write_report`` with the union
   of the rendered rows' sources; ``to_json`` / ``from_json`` round-trip rows exactly.
 
+#1161 (owner, 2026-12-05: "get rid of 1 bets on the leaderboard") amends ``rank`` and the texts:
+a measured, non-descriptive row ranks only with a positive se and at least ``min_bets`` bets or
+``min_meetings`` meetings; every other row is listed unranked with its reason. Its contract is
+pinned in the section "rank only rows with a se and enough bets or meetings" at the end.
+
 Every row is synthetic and built here. Expected shrunk values come from ``dersimonian_laird``
 below, written from the ticket's formulas (C in its cancellation-free form, shown equal to the
 written one on ordinary pools), and expected standard errors from the standard
@@ -40,11 +45,14 @@ import uuid
 from pathlib import Path
 from statistics import NormalDist
 
+import numpy as np
+import pandas as pd
 import pytest
+from arch.bootstrap import SPA
 
 import horsetrack.core.eval.leaderboard as leaderboard
 from horsetrack.core import env
-from horsetrack.core.eval import reports
+from horsetrack.core.eval import reports, snooping
 from horsetrack.core.eval.leaderboard import (
     KINDS,
     N_UNITS,
@@ -66,6 +74,11 @@ from horsetrack.core.eval.reports import LicensedOutputInRepo
 
 TOL = 1e-9
 TITLE = "Synthetic leaderboard"
+# #1161: a measured row ranks only with a positive se and at least ``MIN_BETS`` bets or
+# ``MIN_MEETINGS`` meetings. ``make_row`` gives a measured row that names no size of its own this
+# many meetings, so the #449 ranking tests keep exercising what they were written for; a test of
+# the minimum names its sizes (or ``n_meetings=None``) itself.
+ENOUGH_MEETINGS = 240
 
 
 # --------------------------------------------------------------------------- helpers
@@ -83,6 +96,8 @@ def make_row(
     status: str | None = None,
     **extra,
 ) -> LeaderboardRow:
+    if ret is not None and "n" not in extra and "n_meetings" not in extra:
+        extra["n_meetings"] = ENOUGH_MEETINGS
     return LeaderboardRow(
         option_id=option_id,
         family_id=family,
@@ -277,15 +292,18 @@ def sources_seen(monkeypatch) -> list[tuple[str, ...]]:
 def test_rows_rank_by_shrunk_return_with_ci_and_variants_beside_it():
     # Four measured WIN rows, se from 95% one-sided bounds; the noisy 97 shrinks below 88.
     spec = {  # option id: (return, ci_lo, ci_hi, variants searched, n)
-        "opt-alpha": (97.0, 40.0, 150.0, 13, 410),
+        "opt-alpha": (97.0, 40.0, 150.0, 13, 410),  # under 1,000 bets, ranked by its meetings
         "opt-bravo": (88.0, 84.71, 91.29, 17, 5230),
         "opt-charlie": (81.5, 76.12, 86.88, 29, 2140),
         "opt-delta": (69.0, 65.83, 72.17, 41, 6020),
     }
     measured = [
-        make_row(oid, ret, ci_lo=lo, ci_hi=hi, ci_level=0.95, variants=v, n=n, n_unit="bets")
+        make_row(
+            oid, ret, ci_lo=lo, ci_hi=hi, ci_level=0.95, variants=v, n=n, n_unit="bets",
+            n_meetings=ENOUGH_MEETINGS,
+        )
         for oid, (ret, lo, hi, v, n) in spec.items()
-    ]
+    ]  # fmt: skip
     unmeasured = [
         make_row("opt-zulu", family="fam-a", variants=53),
         make_row("opt-echo", family="fam-b", variants=67),
@@ -323,17 +341,19 @@ def test_rows_rank_by_shrunk_return_with_ci_and_variants_beside_it():
 
 
 def test_ranking_orders_measured_rows_by_shrunk_else_raw_and_never_drops_a_row():
+    # #1161: every row here has a se (and the default meetings), so all measured rows rank; a row
+    # without a pool has no shrunk value and ranks on its raw return.
     rows = [
-        make_row("tie-b", 85.0, pool="WIN", shrunk_per_100=80.0),
+        make_row("tie-b", 85.0, 2.0, pool="WIN", shrunk_per_100=80.0),
         make_row("u-z", family="fam-a"),
-        make_row("zero", 0.0, pool="PLACE"),
-        make_row("m-raw", 90.0, pool=None),
+        make_row("zero", 0.0, 2.0, pool="PLACE"),
+        make_row("m-raw", 90.0, 2.0, pool=None),
         make_row("u-a", family="fam-b"),
-        make_row("tie-a", 85.0, pool="PLACE", shrunk_per_100=80.0),
-        make_row("mid", 60.0, pool="QUINELLA", shrunk_per_100=82.0),
+        make_row("tie-a", 85.0, 2.0, pool="PLACE", shrunk_per_100=80.0),
+        make_row("mid", 60.0, 2.0, pool="QUINELLA", shrunk_per_100=82.0),
         make_row("u-m", family="fam-a"),
-        make_row("tie-raw-hi", 88.0, pool="WIN", shrunk_per_100=80.0),
-        make_row("m-hi", 70.0, pool="WIN5", shrunk_per_100=95.0),
+        make_row("tie-raw-hi", 88.0, 2.0, pool="WIN", shrunk_per_100=80.0),
+        make_row("m-hi", 70.0, 2.0, pool="WIN5", shrunk_per_100=95.0),
     ]
     assert [r.measured for r in rows] == [r.return_per_100 is not None for r in rows]
     assert by_id(rows)["zero"].measured  # a return of 0.0 is measured
@@ -410,9 +430,13 @@ def test_shrinkage_matches_dersimonian_laird_per_pool(rows):
     out = shrink(rows)
     assert len(out) == len(rows)
     assert_shrunk(out, expected_shrunk(rows))
-    for before in rows:  # copies: only shrunk_per_100 changes
+    for before in rows:  # copies: only the shrunk value and its lower bound (#1161) change
         after = by_id(out)[before.option_id]
-        assert after == dataclasses.replace(before, shrunk_per_100=after.shrunk_per_100)
+        assert after == dataclasses.replace(
+            before,
+            shrunk_per_100=after.shrunk_per_100,
+            shrunk_lo_per_100=after.shrunk_lo_per_100,
+        )
     assert_shrunk(shrink(list(reversed(rows))), expected_shrunk(rows))
 
 
@@ -514,16 +538,20 @@ def test_a_lone_row_and_a_row_without_se_keep_their_raw_return():
     assert [got[o].shrunk_per_100 for o in ("win-70", "win-80", "win-90")] == pytest.approx(
         [72.5, 80.0, 87.5], abs=TOL
     )
-    assert [oid for _, oid in ranked_ids(rank(list(got.values())))] == [
-        "place-no-se",  # raw 90
-        "win-90",  # shrunk 87.5
-        "win-no-se",  # raw 85
-        "win-80",  # shrunk 80
-        "no-pool",  # raw 77
-        "win-70",  # shrunk 72.5
-        "place-se",  # 60
-        "lone-forecast",  # 55
+    # #1161: a row without a se no longer ranks on its raw return; it is listed, unranked
+    ranked = rank(list(got.values()))
+    assert [(r.rank, r.row.option_id) for r in ranked if r.rank is not None] == [
+        (1, "win-90"),  # shrunk 87.5
+        (2, "win-80"),  # shrunk 80
+        (3, "no-pool"),  # raw 77: a se but no pool
+        (4, "win-70"),  # shrunk 72.5
+        (5, "place-se"),  # 60
+        (6, "lone-forecast"),  # 55
     ]
+    assert ranked_ids(ranked)[:6] == [(r.rank, r.row.option_id) for r in ranked if r.rank]
+    unranked = {r.row.option_id: r.unranked_reason for r in ranked if r.rank is None}
+    no_se = leaderboard.UNRANKED_NO_SE
+    assert unranked == {"place-no-se": no_se, "win-no-se": no_se}
 
 
 @pytest.mark.parametrize(
@@ -1144,13 +1172,13 @@ def test_descriptive_rows_follow_the_ranked_rows_unranked_before_the_unmeasured(
     rows = [
         make_row("u-b", family="fam-b"),
         desc("d-z", 140.0, 2.0, family="fam-a", pool="WIN5"),
-        make_row("m-low", 55.0, pool=None),
+        make_row("m-low", 55.0, 3.0, pool=None),
         desc("d-a", 101.0, pool=None, family="fam-b"),
-        make_row("m-high", 92.0, pool=None),
+        make_row("m-high", 92.0, 3.0, pool=None),
         desc("d-m", 30.0, 1.0, family="fam-a", pool="WIN5", shrunk_per_100=500.0),
         make_row("u-a", family="fam-a"),
         desc("d-unmeasured", family="fam-a"),
-        make_row("m-mid", 70.0, pool=None),
+        make_row("m-mid", 70.0, 3.0, pool=None),
     ]
     expected = [
         (1, "m-high"),
@@ -1191,13 +1219,18 @@ def test_descriptive_rows_render_with_their_value_and_no_rank(public):
     assert not any(ch.isdigit() for ch in cells(line)[0]), "a descriptive row has no rank"
     assert "105.00" in line and "102.00" in line
     assert "4" in cells(line) or "4 days" in cells(line)
-    # owner, 2026-11-28: the descriptive row sits in its own section after the ranked table,
-    # which keeps the ranked rows and then the unmeasured ones
+    # owner, 2026-11-28: the descriptive row sits in its own section after the ranked table;
+    # #1161: the ranked table keeps the ranked rows only, the unmeasured one is in the unranked
+    # section with its reason
     ranked_table, desc_table = split_tables(text)
-    assert set(body_by_option(ranked_table)) == {*order, "u-none"}
+    assert set(body_by_option(ranked_table)) == set(order)
     assert desc_table is not None and set(body_by_option(desc_table)) == {"d-win5"}
-    positions = [text.index(table_line(text, oid)) for oid in [*order, "u-none", "d-win5"]]
-    assert positions == sorted(positions), "ranked, then unmeasured, then the descriptive section"
+    unranked_table = unranked_table_of(text)
+    assert unranked_table is not None and set(body_by_option(unranked_table)) == {"u-none"}
+    positions = [text.index(table_line(text, oid)) for oid in order]
+    assert positions == sorted(positions)
+    for oid in ("u-none", "d-win5"):
+        assert text.index(table_line(text, oid)) > positions[-1], "after the ranked table"
     assert text.splitlines().index(table_line(text, "d-win5")) > heading_index(
         text, DESCRIPTIVE_HEADING
     )
@@ -1289,10 +1322,21 @@ def heading_index(text: str, heading: str) -> int:
     return found[0]
 
 
+def is_unranked_table(table: dict) -> bool:
+    """#1161: the unranked section's table names each row's reason in a column headed "Reason"."""
+    return any(c.strip().lower() == "reason" for c in table["header"])
+
+
+def unranked_table_of(text: str) -> dict | None:
+    found = [t for t in md_tables(text) if is_unranked_table(t)]
+    assert len(found) <= 1, f"expected at most one table with a Reason column, got {len(found)}"
+    return found[0] if found else None
+
+
 def split_tables(text: str) -> tuple[dict, dict | None]:
     """(the ranked table, the descriptive section's table or None)."""
     tables = md_tables(text)
-    ranked = [t for t in tables if RANKED_HEADER in t["header"]]
+    ranked = [t for t in tables if RANKED_HEADER in t["header"] and not is_unranked_table(t)]
     assert len(ranked) == 1, f"expected one table headed {RANKED_HEADER!r}, got {len(ranked)}"
     descriptive = [t for t in tables if DESCRIPTIVE_HEADER in t["header"]]
     assert len(descriptive) <= 1
@@ -1307,6 +1351,17 @@ def body_by_option(table: dict) -> dict[str, list[str]]:
     return {row[col]: row for row in table["body"]}
 
 
+def rankable(r: LeaderboardRow, *, min_bets: int = 1000, min_meetings: int = 100) -> bool:
+    """#1161's rule, written here: measured, not descriptive, a positive se, and at least
+    ``min_bets`` bets (``n`` in bets or races: a race measured holds a bet) or ``min_meetings``
+    meetings; an unknown size counts 0."""
+    se = expected_se(r)
+    if not r.measured or r.descriptive or se is None or se <= 0:
+        return False
+    bets = r.n if (r.n is not None and r.n_unit in ("bets", "races")) else 0
+    return bets >= min_bets or (r.n_meetings or 0) >= min_meetings
+
+
 def assert_sections(text: str, rows: list[LeaderboardRow], *, public: bool) -> None:
     """The layout over ``rows`` as given (before shrinkage), with expectations derived here."""
     shown = [r for r in rows if not (public and r.withheld)]
@@ -1319,11 +1374,30 @@ def assert_sections(text: str, rows: list[LeaderboardRow], *, public: bool) -> N
     assert ranked["header"].count(RANKED_HEADER) == 1
     assert DESCRIPTIVE_HEADER not in ranked["header"]
 
-    # the ranked table: the non-descriptive rows only, ranked ones numbered by shrunk value
+    # the ranked table: the rankable rows only (#1161), numbered by shrunk value; every other
+    # non-descriptive row is in the unranked table with a reason
     got = body_by_option(ranked)
-    assert set(got) == {r.option_id for r in plain}, "the ranked table holds no descriptive row"
-    assert len(ranked["body"]) == len(plain)
-    measured = [r for r in plain if r.measured]
+    measured = [r for r in plain if rankable(r)]
+    assert set(got) == {r.option_id for r in measured}, "the ranked table holds ranked rows only"
+    assert len(ranked["body"]) == len(measured)
+    rest = [r for r in plain if not rankable(r)]
+    unranked_table = unranked_table_of(text)
+    if rest:
+        assert unranked_table is not None, "no unranked section for the rows not ranked"
+        ugot = body_by_option(unranked_table)
+        assert set(ugot) == {r.option_id for r in rest}
+        reason_col = next(
+            i for i, c in enumerate(unranked_table["header"]) if c.strip().lower() == "reason"
+        )
+        for r in rest:
+            assert ugot[r.option_id][reason_col] not in ("", "—"), r.option_id
+            if "Rank" in unranked_table["header"]:
+                rank_cell = ugot[r.option_id][unranked_table["header"].index("Rank")]
+                assert not any(ch.isdigit() for ch in rank_cell), r.option_id
+            if r.measured:
+                assert f"{r.return_per_100:.2f}" in ugot[r.option_id], "its return is shown"
+    elif unranked_table is not None:
+        assert unranked_table["body"] == []
     order = sorted(
         measured,
         key=lambda r: (
@@ -1337,9 +1411,6 @@ def assert_sections(text: str, rows: list[LeaderboardRow], *, public: bool) -> N
     for position, r in enumerate(order, start=1):
         assert got[r.option_id][rank_col] == str(position), r.option_id
         assert got[r.option_id][value_col] == f"{r.return_per_100:.2f}", r.option_id
-    for r in plain:
-        if not r.measured:
-            assert not any(ch.isdigit() for ch in got[r.option_id][rank_col]), r.option_id
     ranked_order = [row[ranked["header"].index("Option")] for row in ranked["body"]]
     assert ranked_order[: len(order)] == [r.option_id for r in order]
 
@@ -1480,3 +1551,502 @@ def test_the_private_writer_puts_descriptive_rows_in_their_own_section(repo, tmp
     assert set(body_by_option(desc_table)) == {"d-day", "d-licensed"}, "private shows them all"
     assert "47.70" in text and "84.00" in text
     assert tree(repo) == before
+
+
+# ------------------------------------------ rank only rows with a se and enough bets or meetings
+# #1161 (owner, 2026-12-05: "get rid of 1 bets on the leaderboard"). Contract pinned here:
+#
+# - ``leaderboard.MIN_BETS == 1000``, ``leaderboard.MIN_MEETINGS == 100``.
+# - ``rank(rows, *, min_bets=MIN_BETS, min_meetings=MIN_MEETINGS)``: a measured, non-descriptive
+#   row is ranked only when ``row.se()`` is positive and it has at least ``min_bets`` bets (``n``
+#   with ``n_unit`` "bets" or "races": every race measured holds a bet; ``n`` in days is left
+#   open, untested) or at least ``min_meetings`` meetings (``n_meetings``); a size the row does
+#   not give counts as 0. The ranked rows come first, numbered 1..k in #449's order (the
+#   shrunk value, else raw, then the ties); every other row follows with rank None; none is dropped.
+# - ``RankedRow.unranked_reason``: None on a ranked row; on an unranked non-descriptive row
+#   ``leaderboard.UNRANKED_UNMEASURED`` (no return), else ``UNRANKED_NO_SE`` (no positive se),
+#   else ``UNRANKED_UNDER_MINIMUM``; three distinct non-blank strings.
+# - ``shrink`` also sets ``shrunk_lo_per_100``, the shrunk value's one-sided lower bound at the
+#   row's ``ci_level``: below the shrunk value, further below it the larger the row's se within a
+#   pool, ``return - z * se`` for a pool of one, None without a shrunk value or a level; an
+#   incoming value is ignored. It is a ``LeaderboardRow`` field, so the JSON carries it.
+# - ``render_markdown(rows, *, title, public, min_bets=MIN_BETS, min_meetings=MIN_MEETINGS)``:
+#   the ranked table (headed "Return per ¥100 staked") holds the ranked rows only, each line with
+#   its shrunk lower bound; every other non-descriptive row shown is in one table with a "Reason"
+#   column (a measured row with its return); descriptive rows keep their own section.
+# - ``snooping.spa_vs_break_even(returns, *, clusters, order, block_size, n_boot, seed,
+#   variants_searched) -> SPAResult``: ``returns`` a race x variant frame of returns per ¥100
+#   staked; Hansen's SPA (the consistent p) on the per-meeting sums, in date order, of the losses
+#   100 - return against a benchmark of 0 (break-even), with ``snooping.spa``'s bootstrap.
+#   ``family_size`` is ``variants_searched``, which must be at least the number of columns
+#   (``ValueError``); above it (inherited variants) the p-value rises, never falls, within [0, 1].
+# - ``LeaderboardRow.family_spa_p``: a float in [0, 1] or None (``RowRefused`` otherwise), carried
+#   by the JSON (a file without it reads None). ``rows_from_registry`` sets it on every row of a
+#   family from the latest development ``family_spa_p`` metric any run of the family recorded;
+#   that metric gives no row of its own.
+# - Both texts carry a table with a "Family" column and a column whose header names "SPA": one
+#   line per family shown, its p-value or "—"; the public text shows no withheld family's p-value.
+
+GATE_CASES = [
+    # option, return, se, n bets, n_meetings, pool, reason under the default minima (None: ranked)
+    ("one-bet", 4200.0, None, 1, 1, "WIN", "no_se"),
+    ("one-race-se", 900.0, 300.0, 1, 1, "TRIO", "under"),
+    ("se-zero", 150.0, 0.0, 5000, 300, "QUINELLA", "no_se"),
+    ("bets-999", 130.0, 9.0, 999, 99, "WIDE", "under"),
+    ("no-size", 110.0, 5.0, None, None, "EXACTA", "under"),
+    ("bets-1000", 95.0, 3.0, 1000, 20, "WIN", None),
+    ("races-1200", 93.0, 3.5, 1200, 30, "WIN", None),
+    ("meetings-100", 97.0, 4.0, 300, 100, "WIN", None),
+    ("meetings-only", 91.0, 2.5, None, 180, "WIN", None),
+    ("both", 90.0, 2.0, 8000, 400, "WIN", None),
+    ("unmeasured", None, None, None, None, "WIN", "unmeasured"),
+]
+
+
+def gate_rows() -> list[LeaderboardRow]:
+    rows = []
+    for oid, ret, se, n, meetings, pool, _ in GATE_CASES:
+        unit = None if n is None else ("races" if oid.startswith("races-") else "bets")
+        size = {"n": n, "n_unit": unit, "n_meetings": meetings}
+        rows.append(make_row(oid, ret, se, pool=pool, family=f"fam-{oid}", **size))
+    return rows
+
+
+def reason_constants() -> dict[str, str]:
+    return {
+        "unmeasured": leaderboard.UNRANKED_UNMEASURED,
+        "no_se": leaderboard.UNRANKED_NO_SE,
+        "under": leaderboard.UNRANKED_UNDER_MINIMUM,
+    }
+
+
+def test_the_minimum_defaults_are_the_tickets():
+    assert leaderboard.MIN_BETS == 1000
+    assert leaderboard.MIN_MEETINGS == 100
+    reasons = reason_constants()
+    assert len(set(reasons.values())) == 3
+    assert all(isinstance(v, str) and v.strip() for v in reasons.values())
+
+
+def test_a_one_bet_row_is_unranked_and_listed():
+    one_bet = make_row("one-bet", 4200.0, n=1, n_unit="bets", n_meetings=1, family="fam-1")
+    board = [*three_win_rows(), one_bet, make_row("u-none", family="fam-z")]
+    for rows in (board, list(reversed(board)), shrink(board)):
+        ranked = rank(rows)
+        assert sorted(r.row.option_id for r in ranked) == sorted(r.option_id for r in board)
+        got = {r.row.option_id: r for r in ranked}
+        assert got["one-bet"].rank is None
+        assert got["one-bet"].unranked_reason == leaderboard.UNRANKED_NO_SE
+        assert [r.row.option_id for r in ranked if r.rank is not None] == [
+            "win-90",
+            "win-80",
+            "win-70",
+        ]
+        assert [r.rank for r in ranked[:3]] == [1, 2, 3]
+        assert all(r.unranked_reason is None for r in ranked[:3])
+
+    for public in (False, True):
+        text = render_markdown(board, title=TITLE, public=public)
+        ranked_table, _ = split_tables(text)
+        assert "one-bet" not in body_by_option(ranked_table), public
+        unranked = unranked_table_of(text)
+        assert unranked is not None and "one-bet" in body_by_option(unranked), public
+        assert "4200.00" in body_by_option(unranked)["one-bet"], "listed with its return"
+
+
+# minima -> the options ranked
+DEFAULT_RANKED = {"bets-1000", "races-1200", "meetings-100", "meetings-only", "both"}
+GATE_MINIMA = [
+    pytest.param({}, DEFAULT_RANKED, id="defaults"),
+    pytest.param({"min_bets": 1000, "min_meetings": 100}, DEFAULT_RANKED, id="defaults-named"),
+    pytest.param(
+        {"min_bets": 50, "min_meetings": 10},
+        {"bets-999", "bets-1000", "races-1200", "meetings-100", "meetings-only", "both"},
+        id="loose",
+    ),
+    pytest.param({"min_bets": 5000, "min_meetings": 200}, {"both"}, id="strict"),
+    pytest.param({"min_bets": 1, "min_meetings": 10_000}, {"one-race-se", "bets-999",
+                 "bets-1000", "races-1200", "meetings-100", "both"}, id="bets-only"),
+    pytest.param({"min_bets": 10**9, "min_meetings": 100},
+                 {"meetings-100", "meetings-only", "both"}, id="meetings-only"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("minima", "ranked_ids_want"), GATE_MINIMA)
+def test_only_rows_with_a_se_and_enough_bets_or_meetings_rank(minima, ranked_ids_want):
+    rows = gate_rows()
+    by_option = by_id(rows)
+    want_ranked = {
+        r.option_id
+        for r in rows
+        if rankable(
+            r, min_bets=minima.get("min_bets", 1000), min_meetings=minima.get("min_meetings", 100)
+        )
+    }
+    assert want_ranked == ranked_ids_want  # premise: the rule as written here
+
+    for given in (rows, list(reversed(rows)), shrink(rows)):
+        ranked = rank(given, **minima)
+        assert len(ranked) == len(rows), "no row is dropped"
+        assert sorted(r.row.option_id for r in ranked) == sorted(by_option)
+        top = ranked[: len(ranked_ids_want)]
+        assert {r.row.option_id for r in top} == ranked_ids_want, "ranked rows come first"
+        assert [r.rank for r in top] == list(range(1, len(ranked_ids_want) + 1))
+        reasons = reason_constants()
+        for r in ranked:
+            oid = r.row.option_id
+            if oid in ranked_ids_want:
+                assert r.unranked_reason is None, oid
+                continue
+            assert r.rank is None, oid
+            se = expected_se(by_option[oid])
+            if by_option[oid].return_per_100 is None:
+                want = "unmeasured"
+            elif se is None or se <= 0:
+                want = "no_se"
+            else:
+                want = "under"
+            assert r.unranked_reason == reasons[want], oid
+    if not minima:
+        defaults = {oid: reason for oid, *_, reason in GATE_CASES}
+        got = {r.row.option_id: r.unranked_reason for r in rank(rows)}
+        assert got == {
+            oid: (None if reason is None else reason_constants()[reason])
+            for oid, reason in defaults.items()
+        }
+
+
+def shrunk_order_rows() -> list[LeaderboardRow]:
+    win = [
+        ("s-noisy-high", 135.0, 30.0),
+        ("s-precise", 112.0, 2.0),
+        ("s-mid", 104.0, 3.0),
+        ("s-low", 86.0, 2.5),
+        ("s-noisy-low", 60.0, 25.0),
+    ]
+    place = [("p-a", 95.0, 1.5), ("p-b", 128.0, 22.0), ("p-c", 80.0, 2.0)]
+    rows = [make_row(oid, x, se, pool="WIN", n=4000, n_unit="bets") for oid, x, se in win]
+    rows += [make_row(oid, x, se, pool="PLACE", n_meetings=150) for oid, x, se in place]
+    return rows
+
+
+def test_ranking_is_by_the_shrunk_estimate_not_the_raw_return():
+    # a row with no se has no shrunk estimate: it no longer ranks on its raw return (#449 put
+    # this 150 first), it is listed unranked
+    raw_only = make_row("s-raw-only", 150.0, pool="WIN", n=6000, n_unit="bets")
+    rows = shrunk_order_rows()
+    want = expected_shrunk(rows)
+    by_shrunk = sorted(want, key=lambda oid: -want[oid])
+    by_raw = sorted(want, key=lambda oid: -by_id(rows)[oid].return_per_100)
+    assert by_shrunk != by_raw  # premise: the two orders disagree
+    assert by_raw[0] == "s-noisy-high" and by_shrunk[0] != "s-noisy-high"
+
+    rows = [*rows[:2], raw_only, *rows[2:]]
+    for given in (rows, list(reversed(rows))):
+        ranked = rank(shrink(given))
+        assert ranked_ids(ranked) == [(i, oid) for i, oid in enumerate(by_shrunk, start=1)] + [
+            (None, "s-raw-only")
+        ]
+
+    text = render_markdown(rows, title=TITLE, public=False)
+    table, _ = split_tables(text)
+    got = body_by_option(table)
+    col = table["header"].index("Rank")
+    assert {oid: got[oid][col] for oid in want} == {
+        oid: str(i) for i, oid in enumerate(by_shrunk, start=1)
+    }
+
+
+def test_ranked_rows_carry_the_shrunk_lower_bound():
+    level = 0.95
+    z = z_of(level)
+    win = [("lo-a", 70.0, 2.0), ("lo-b", 95.0, 6.0), ("lo-c", 130.0, 15.0), ("lo-d", 88.0, 4.0)]
+    rows = [make_row(oid, x, se, ci_level=level) for oid, x, se in win]
+    rows += [make_row(f"pool-{oid}", x, se, pool="TRIO", ci_level=level)
+             for oid, x, se in (("a", 78.0, 5.0), ("b", 80.0, 5.0), ("c", 82.0, 5.0))]  # fmt: skip
+    rows += [
+        make_row("lone", 88.0, 4.0, pool="FORECAST", ci_level=0.9),
+        make_row("no-level", 99.0, 3.0, pool="WIDE"),
+        make_row("no-se", 140.0, pool="WIN"),
+        make_row("u-none", family="fam-z"),
+        make_row("junk", 66.0, 3.0, pool="QUINELLA", ci_level=level, shrunk_lo_per_100=999.0),
+    ]
+    tau2, _, _ = dersimonian_laird([x for _, x, _ in win], [s for _, _, s in win])
+    assert tau2 > 0  # premise: the WIN pool is heterogeneous
+
+    out = by_id(shrink(rows))
+    for oid in ("lo-a", "lo-b", "lo-c", "lo-d", "pool-a", "pool-b", "pool-c", "lone", "junk"):
+        row = out[oid]
+        assert row.shrunk_lo_per_100 is not None, oid
+        assert row.shrunk_lo_per_100 < row.shrunk_per_100, oid
+    gaps = sorted((s, out[oid].shrunk_per_100 - out[oid].shrunk_lo_per_100) for oid, _, s in win)
+    assert [g for _, g in gaps] == sorted(g for _, g in gaps), "a noisier row's bound sits lower"
+    assert gaps[0][1] < gaps[-1][1]
+    assert out["lone"].shrunk_lo_per_100 == pytest.approx(88.0 - z_of(0.9) * 4.0, abs=1e-9)
+    assert out["junk"].shrunk_lo_per_100 == pytest.approx(66.0 - z * 3.0, abs=1e-9)
+    for oid in ("no-level", "no-se", "u-none"):
+        assert out[oid].shrunk_lo_per_100 is None, oid
+
+    text = render_markdown(rows, title=TITLE, public=False)
+    for r in rank(shrink(rows)):
+        if r.rank is not None and r.row.shrunk_lo_per_100 is not None:
+            assert f"{r.row.shrunk_lo_per_100:.2f}" in cells(table_line(text, r.row.option_id))
+    assert from_json(to_json(shrink(rows))) == shrink(rows)
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_the_texts_list_every_unranked_row_in_its_own_section_with_its_reason(public):
+    rows = [
+        *gate_rows(),
+        desc("d-carry", 212.4, pool="WIN5", family="fam-w", ci_lo=180.6, ci_level=0.9),
+    ]
+    if public:
+        rows.append(make_row("secret-small", 777.77, n=2, n_unit="bets", sources=("jrdb",)))
+
+    text = render_markdown(rows, title=TITLE, public=public)
+
+    assert_sections(text, rows, public=public)
+    unranked = unranked_table_of(text)
+    reason_col = next(i for i, c in enumerate(unranked["header"]) if c.strip().lower() == "reason")
+    got = body_by_option(unranked)
+    # the 1-bet row (no se) and the under-minimum row say different reasons
+    assert got["one-bet"][reason_col] != got["bets-999"][reason_col]
+    assert got["one-bet"][reason_col] == got["se-zero"][reason_col]
+    assert got["bets-999"][reason_col] == got["no-size"][reason_col]
+    others = (got["one-bet"][reason_col], got["bets-999"][reason_col])
+    assert got["unmeasured"][reason_col] not in others
+    if public:
+        assert "777.77" not in text and "secret-small" not in body_by_option(unranked)
+
+    loose = render_markdown(rows, title=TITLE, public=public, min_bets=50, min_meetings=10)
+    ranked_table, _ = split_tables(loose)
+    assert "bets-999" in body_by_option(ranked_table), "the minima reach the text"
+    assert "bets-999" not in body_by_option(unranked_table_of(loose))
+
+
+# --------------------------------------------------------------- family SPA against break-even
+
+SPA_VARIANTS = ["v-a", "v-b", "v-c", "v-d"]
+SPA_MEETINGS, SPA_RACES = 80, 6
+SPA_BLOCK, SPA_BOOT, SPA_SEED = 4, 499, 7
+
+
+def spa_world(edge: float, *, seed: int = 1161):
+    """Per-race returns per ¥100 for four variants (one returning about ``edge``, three below
+    break-even), win chance 1/8 paying 8x the mean; meeting dates out of label order and the rows
+    shuffled, so only a by-date cluster order matches."""
+    rng = np.random.default_rng(seed)
+    means = np.array([edge, 92.0, 85.0, 78.0])
+    wins = rng.random((SPA_MEETINGS * SPA_RACES, len(means))) < 0.125
+    values = np.where(wins, means * 8.0, 0.0)
+    index = pd.Index([f"M{m:03d}-R{r}" for m in range(SPA_MEETINGS) for r in range(SPA_RACES)])
+    labels = np.repeat([f"M{m:03d}" for m in range(SPA_MEETINGS)], SPA_RACES)
+    slot = np.repeat([(m * 37) % SPA_MEETINGS for m in range(SPA_MEETINGS)], SPA_RACES)
+    dates = pd.Timestamp("2024-01-06") + pd.to_timedelta(slot * 3, unit="D")
+    returns = pd.DataFrame(values, index=index, columns=SPA_VARIANTS)
+    clusters = pd.Series(labels, index=index)
+    order = pd.Series(dates, index=index)
+    shuffled = rng.permutation(len(index))
+    return returns.iloc[shuffled], clusters.iloc[shuffled[::-1]], order
+
+
+def arch_spa_p(returns: pd.DataFrame, clusters: pd.Series, order: pd.Series) -> float:
+    """The expected p, straight from arch: losses 100 - return summed per meeting, meetings by
+    date, benchmark 0, the consistent p."""
+    loss = (100.0 - returns).groupby(clusters.reindex(returns.index)).sum()
+    first = order.reindex(returns.index).groupby(clusters.reindex(returns.index)).min()
+    loss = loss.loc[first.sort_values(kind="stable").index]
+    test = SPA(
+        np.zeros(len(loss)),
+        loss.to_numpy(),
+        block_size=SPA_BLOCK,
+        reps=SPA_BOOT,
+        bootstrap="stationary",
+        seed=SPA_SEED,
+    )
+    test.compute()
+    return float(test.pvalues["consistent"])
+
+
+def family_spa(returns, clusters, order, variants_searched):
+    return snooping.spa_vs_break_even(
+        returns,
+        clusters=clusters,
+        order=order,
+        block_size=SPA_BLOCK,
+        n_boot=SPA_BOOT,
+        seed=SPA_SEED,
+        variants_searched=variants_searched,
+    )
+
+
+@pytest.mark.parametrize("edge", [140.0, 70.0, 112.0])
+def test_family_spa_vs_break_even_is_the_meeting_clustered_spa(edge):
+    returns, clusters, order = spa_world(edge)
+    want = arch_spa_p(returns, clusters, order)
+
+    got = family_spa(returns, clusters, order, len(SPA_VARIANTS))
+
+    assert got.pvalue == pytest.approx(want, abs=2.0 / SPA_BOOT)
+    assert 0.0 <= got.pvalue <= 1.0
+    assert got.n_rules == len(SPA_VARIANTS)
+    assert got.family_size == len(SPA_VARIANTS)
+    assert got.n_clusters == SPA_MEETINGS
+
+
+def test_the_family_spa_p_separates_an_edge_from_a_null_family():
+    p = {edge: arch_spa_p(*spa_world(edge)) for edge in (140.0, 70.0)}
+    assert p[140.0] < 0.1 < 0.3 < p[70.0]  # premise, from arch directly
+    got = {edge: family_spa(*spa_world(edge), len(SPA_VARIANTS)).pvalue for edge in p}
+    assert got[140.0] < got[70.0]
+    assert got[140.0] == pytest.approx(p[140.0], abs=2.0 / SPA_BOOT)
+
+
+def test_inherited_variants_raise_the_family_spa_p_value():
+    for edge in (140.0, 112.0):
+        returns, clusters, order = spa_world(edge)
+        raw = family_spa(returns, clusters, order, len(SPA_VARIANTS))
+        assert 0.0 < raw.pvalue < 0.5  # premise: room to rise
+        ps = []
+        for searched in (4, 5, 8, 40, 400):
+            got = family_spa(returns, clusters, order, searched)
+            assert got.family_size == searched
+            assert got.n_rules == len(SPA_VARIANTS)
+            assert 0.0 <= got.pvalue <= 1.0
+            ps.append(got.pvalue)
+        assert ps == sorted(ps), "more variants searched never lowers the p-value"
+        assert ps[0] == pytest.approx(raw.pvalue, abs=1e-12)
+        assert ps[3] > ps[0], "forty variants searched, four measured: the p-value rises"
+    with pytest.raises(ValueError):
+        family_spa(*spa_world(140.0), 3)
+
+
+@pytest.mark.parametrize("bad", [-0.01, 1.01, float("nan"), float("inf"), "0.5", True])
+def test_family_spa_p_is_checked_and_round_trips_through_json(bad):
+    with pytest.raises(RowRefused):
+        LeaderboardRow(**(GOOD | {"family_spa_p": bad}))
+    assert LeaderboardRow(**GOOD).family_spa_p is None
+    rows = [LeaderboardRow(**(GOOD | {"option_id": f"o-{p}", "family_spa_p": p}))
+            for p in (0.0, 0.0437, 1.0)]  # fmt: skip
+    assert from_json(to_json(rows)) == rows
+    assert [r.family_spa_p for r in from_json(to_json(rows))] == [0.0, 0.0437, 1.0]
+    older = json.loads(to_json(rows[:1]))
+    del older[0]["family_spa_p"]  # a file written before the field existed
+    assert from_json(json.dumps(older))[0].family_spa_p is None
+
+
+def spa_record(family: str, variant: str, metrics: tuple, *, status: str = "scored") -> RunRecord:
+    block = {
+        "kind": "rule",
+        "pool": "WIN",
+        "rule": f"synthetic {variant}",
+        "selection": "decision_time",
+        "payout_rate": 0.8,
+        "ci_level": 0.95,
+        "n_unit": "bets",
+    }
+    return RunRecord(
+        hypothesis_id="P1161",
+        family_id=family,
+        variant=variant,
+        ticket=1161,
+        git_sha="0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        data_builds={"odds": "f" * 64},
+        sources=("netkeiba",),
+        fold_scheme="in-sample:development-days",
+        components={},
+        params={"leaderboard": block},
+        metrics=metrics,
+        status=status,
+    )
+
+
+def test_every_family_carries_its_spa_p_value_from_the_registry(tmp_path):
+    path = tmp_path / "reg" / "registry" / "japan.jsonl"
+    path.parent.mkdir(parents=True)
+    reg = Registry(path, holdout_log=tmp_path / "reg" / "holdout_log.jsonl")
+
+    def ret(value, segment=None):
+        name = "return_per_100" if segment is None else f"return_per_100[{segment}]"
+        return FoldMetric("development", name, value, value - 6.0, value + 6.0, 2400)
+
+    def spa_p(value):
+        return FoldMetric("development", "family_spa_p", value, None, None, 120)
+
+    reg.append(spa_record("fam-spa", "v1", (ret(91.0), ret(97.0, "class:maiden"))))
+    reg.append(spa_record("fam-spa", "v2", (ret(88.0), spa_p(0.0437))))
+    reg.append(spa_record("fam-spa", "v3", (), status="failed"))
+    reg.append(spa_record("fam-none", "w1", (ret(84.0),)))
+    reg.append(spa_record("fam-other", "x1", (ret(99.0), spa_p(0.6180))))
+
+    rows = rows_from_registry(reg)
+    got = {r.option_id: r.family_spa_p for r in rows}
+    assert set(got) == {
+        "fam-spa/v1",
+        "fam-spa/v1[class:maiden]",
+        "fam-spa/v2",
+        "fam-spa/v3",
+        "fam-none/w1",
+        "fam-other/x1",
+    }, "the SPA metric gives no row of its own"
+    assert got == {
+        "fam-spa/v1": 0.0437,
+        "fam-spa/v1[class:maiden]": 0.0437,
+        "fam-spa/v2": 0.0437,
+        "fam-spa/v3": 0.0437,
+        "fam-none/w1": None,
+        "fam-other/x1": 0.6180,
+    }
+
+    reg.append(spa_record("fam-spa", "v4", (ret(90.0), spa_p(0.2125))))  # a later family test
+    later = {r.option_id: r.family_spa_p for r in rows_from_registry(reg)}
+    assert {oid: p for oid, p in later.items() if oid.startswith("fam-spa/")} == {
+        oid: 0.2125 for oid in (*(o for o in got if o.startswith("fam-spa/")), "fam-spa/v4")
+    }
+    assert later["fam-other/x1"] == 0.6180 and later["fam-none/w1"] is None
+
+
+def families_table(text: str) -> dict[str, str]:
+    """family id -> its SPA cell, from the one table with a Family column and an SPA column."""
+    found = [
+        t
+        for t in md_tables(text)
+        if "Family" in t["header"] and any("SPA" in c for c in t["header"])
+    ]
+    assert len(found) == 1, f"expected one families table with an SPA column, got {len(found)}"
+    table = found[0]
+    fam = table["header"].index("Family")
+    spa = next(i for i, c in enumerate(table["header"]) if "SPA" in c)
+    out: dict[str, str] = {}
+    for row in table["body"]:
+        family = row[fam].strip("`")
+        assert family not in out, f"{family} listed twice"
+        out[family] = row[spa].strip("`")
+    return out
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_the_texts_show_each_familys_spa_p_value(public):
+    rows = [
+        make_row("a-1", 92.0, 3.0, family="fam-a", family_spa_p=0.0437),
+        make_row("a-2", 86.0, 3.0, family="fam-a", family_spa_p=0.0437),
+        make_row("b-1", 79.0, 4.0, pool="PLACE", family="fam-b", family_spa_p=0.6180),
+        make_row("c-1", family="fam-c"),
+        make_row("w-1", 97.0, 3.0, family="fam-w", sources=("jrdb",), family_spa_p=0.0371),
+    ]
+
+    text = render_markdown(rows, title=TITLE, public=public)
+
+    got = families_table(text)
+    want = {"fam-a": 0.0437, "fam-b": 0.6180, "fam-c": None}
+    if not public:
+        want["fam-w"] = 0.0371
+    for family, p in want.items():
+        assert family in got, family
+        if p is None:
+            assert got[family] in ("—", "-", ""), family
+        else:
+            assert float(got[family]) == pytest.approx(p, abs=5e-4), family
+    if public:
+        assert "fam-w" not in got or not re.search(r"\d", got["fam-w"])
+        assert "0.0371" not in text and "0.037" not in text

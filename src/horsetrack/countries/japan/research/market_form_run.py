@@ -387,7 +387,7 @@ def run(
         discovery = mining.discover(early, spec, registry=registry, out_dir=out_dir)
         del early
         stage = "confirmation"
-        body = mining.confirmation_spec(spec, discovery, n_boot=n_boot)
+        body = mining.frozen_confirmation(registry, spec, discovery, n_boot=n_boot)
         registry.freeze_family(f"{FAMILY_ID}-{mining.CONFIRMATION}", body)
         result = mining.confirm(
             frame, spec, discovery, registry=registry, out_dir=out_dir, n_boot=n_boot

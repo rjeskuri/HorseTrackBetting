@@ -74,6 +74,7 @@ import pandas as pd
 import pytest
 
 import plans_run_support as P
+from day_cap_support import legacy_hash
 from horsetrack.core.eval import holdout
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.leaderboard import KINDS
@@ -857,8 +858,9 @@ def test_plans_run_flat_only_scores_no_jump_race(tmp_path):
     from horsetrack.core.eval.registry import default_registry
 
     module = plans_run()
-    assert _spec_hash(module.family_spec()) == GOLDEN_PLANS_HASH[P.FAMILY]
-    assert _spec_hash(module.family_spec(**module.V2)) == GOLDEN_PLANS_HASH[V2_FAMILY]
+    # the frozen bodies, less the research cap a family frozen now records (#1162)
+    assert legacy_hash(module.family_spec()) == GOLDEN_PLANS_HASH[P.FAMILY]
+    assert legacy_hash(module.family_spec(**module.V2)) == GOLDEN_PLANS_HASH[V2_FAMILY]
     flat_names = {"family_id": V1_FLAT_PLANS, "flat_only": True}
     flat_spec = module.family_spec(**flat_names)
     assert flat_spec.get("flat_only") is True

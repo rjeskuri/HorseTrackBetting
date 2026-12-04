@@ -577,6 +577,12 @@ logged and joined to the final dividends. The guardrails are owner defaults the 
 - **JRA's terms first:** no live placement before a review of JRA's 即PAT terms of use on automated access, recorded
   on the ticket that builds the placer.
 
+Amended 2026-12-05 (owner; ticket #1162): research scoring has no race-day cap. The owner's words: "get rid of the
+30000 yen cap. If we truly had something working we would bet more." Flat stakes stay (¥1,000; no Kelly). A research
+family frozen with the cap keeps it, so its records reproduce. The live placer's limit stays the owner's to set in
+`countries/japan/config/betting.yaml`, unchanged until the owner edits it, and the placer keeps its test limits.
+Everything else in D19 is unchanged.
+
 ## 7. Out of scope
 
 What the brief fixes:
@@ -674,7 +680,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D16 | Evidence that adopts a model (the adoption threshold) | Nothing adopted or rejected: every option, model and member is a leaderboard row ranked by its shrunk return per ¥100 at the final price, with its CI and the variants searched; log-loss gain, encompassing weight and full-stack gain are reported diagnostics (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D17 | Multiple-testing policy | Shrinkage of the ranking (#78 within a study, per pool across studies) and the variants searched beside every row; SPA, StepM and FDR reported diagnostics only; every variant registered before scoring (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D18 | Two families of betting rules with separate evidence standards, or one | One leaderboard: a loss-avoidance rule and its stated alternative are each a row, the paired difference beside them; no holdout return needed before play (amended 2026-11-27, epic #447) | 6. Adoption rule |
-| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; code may place played bets under the 2026-12-01 guardrails (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) | 6. Adoption rule |
+| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; code may place played bets under the 2026-12-01 guardrails; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) | 6. Adoption rule |
 | D20 | NAR tracks in or out of scope | Later, as an extension with its own ticket; this statement is JRA-only | 7. Out of scope |
 | D21 | Licensed-source figures in the public repo; amending this statement | Never; factual corrections logged without sign-off, decision changes need owner sign-off | 8. Governance |
 
@@ -717,3 +723,10 @@ any change to a decision needs owner sign-off on a ticket.
   measures at least as well. The rest of D9 is unchanged. `config/folds.yaml` gains a `warmups:` section
   (`stack_min_train: 8`, `late_min_train: 8`; members keep `min_train: 22`); the code for (a) to (c) follows in its
   own tickets.
+- 2026-12-05: D19 amended by the owner (ticket #1162): "get rid of the 30000 yen cap. If we truly had something
+  working we would bet more." Research scoring has no race-day cap (`research_day_cap_yen: null` in
+  `countries/japan/config/betting.yaml`; a family frozen with the cap keeps it). Flat stakes stay (¥1,000; no Kelly),
+  the live placer's limit stays the owner's to set in `betting.yaml`, and the rest of D19 is unchanged. In code, #1162
+  covers the protocol-1 watch-confirm (and placebo), mining-confirmation, plans and hedge families frozen from then on;
+  protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
+  cross-pool-lead and absorption-interactions still cap at ¥30,000.

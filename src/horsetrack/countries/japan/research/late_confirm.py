@@ -500,7 +500,10 @@ def _score(policy: _Policy, bets: pd.DataFrame, spec: ConfirmSpec, level: float)
     try:
         mine = bets.loc[policy.keep]
         capped = day_cap.cap_bets(
-            mine, checkpoint=policy.k, ratio=mine["ratio_6"].to_numpy(dtype=float)
+            mine,
+            checkpoint=policy.k,
+            ratio=mine["ratio_6"].to_numpy(dtype=float),
+            cap_yen=day_cap.CAP_YEN,
         )
         kept = capped.bets.reset_index(drop=True)
         summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
@@ -733,7 +736,7 @@ def _record(s: _Scored, spec, spec_hash, sha, level, builds) -> RunRecord:
             "pairings": pairings,
         }
         | p.params
-        | mining.cap_params(summary)
+        | mining.cap_params(summary, cap_yen=day_cap.CAP_YEN)
     )
     return RunRecord(
         hypothesis_id=f"P{spec.ticket}",

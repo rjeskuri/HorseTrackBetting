@@ -171,3 +171,77 @@ list another ticket's uncommitted family; its option ids join the public list at
 
 - #1100: Measure the era and recency variants of the move interaction on a history spanning the 2014 reform.
 - #1101: Give the move-interaction stage designs a matched placebo that bets.
+
+## #1148: the protocol-2 rerun (#1141's evaluation protocol v2)
+
+Ticket #1148 (#1141 part three, epic #1136). #1068's eighteen variants re-run under the evaluation protocol v2 as
+`japan-move-interaction-p2`, command `horsetrack japan move-interaction freeze|run --protocol 2`. It supersedes
+`japan-move-interaction-v3` on the record, which is kept: v3's k_w, stage k, selector and half-life picks read every
+earlier fold's rows up to the fold label, past the stack folds' train_end. **Every figure is withheld (D21).** Each
+headline figure beside v3's, its change, and the counts of rows above 100 old and new are in the private report
+`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The old figures are `japan-move-interaction-v3`'s
+latest and only run, #1068's at `6f52374`; v1 (`9123de8`) and v2 (`a156fc9`) stay on the record. The owner's
+decisions on #1148 (2026-12-05) and the protocol's nulls, scoring and power figure are as set out in
+`docs/experiments/watch-confirm-japan.md` (#1148's section).
+
+### Hypothesis
+
+As frozen on the spec: the T-11 -> T-6 move validates the stack's T-11 disagreement with the crowd (r11), so the
+interaction r11 x move adds out-of-fold return per ¥100 over the additive model with both main effects and over the
+matched placebo; read now against cash and the odds-matched null as well. The null, the starting point: it adds
+nothing, the move is momentum, and v3's rows above 100 were selection and chance.
+
+### Variants tried
+
+v3's eighteen variants (Variants tried above), flat races only. The objective, as frozen, every step at or before
+the stack fold's train_end: the watch's k_w is the k with the highest return per ¥100 (`mean`) of the earlier folds'
+uncapped Win bets at the incumbent's T-11 p / q_proj >= k, among the ks with at least 150 such bets; each stage's and
+C4's k the same on its eligible runners at p_stage / q_proj6 >= k; the selector, per stack fold, the design with the
+highest return of its earlier folds' uncapped bets; the recency variant's half-life the one with the highest
+out-of-fold log-likelihood per race (a fit of the winner, not a return). v3 picked on uncapped returns too, but
+scored its headline after the ¥30,000 cap at ¥100 a bet; protocol 2 scores every bet at ¥1,000 uncapped, the capped
+figure descriptive.
+
+Runs on the local store, development days only (no holdout day read; `LockedHoldout` never opened), every record
+licensed (JRA-VAN, JRDB):
+
+1. Frozen at git `da59b48` before any scored read: spec sha256 `c445c2578abc...`.
+2. At `9e7c543` on 2026-12-05: 18 records, 0 failed, five members written. The run printed a `placebo_full` entry
+   as "holdout days dropped" (a shadowed variable, fixed in `95a665d`); its figures are unaffected. Private report
+   `$HORSETRACK_DATA_DIR/reports/move-interaction/japan-move-interaction-p2-1969464a2114132b.md`.
+3. At `e05ffd0` on 2026-12-05, re-run with the count fixed: 18 records, 0 failed. These are the current figures.
+   Private report `$HORSETRACK_DATA_DIR/reports/move-interaction/japan-move-interaction-p2-b3ef3355eb008be3.md`;
+   members `move_additive_observed_p2-t6`, `move_interaction_observed_p2-t6`, `move_additive_unexpected_p2-t6`,
+   `move_interaction_unexpected_p2-t6` and `move_c4_p2-t6` under `features/japan/members/`.
+
+As in v3, two legs stay unmeasured: the stage designs' matched placebos (`placebo|additive|observed`,
+`placebo|interaction|observed`) got no walk-forward stage k and placed no bets (#1101), and `era|era_term`'s
+reform contrast is unmeasured, because every fold's training rows are post-reform (#1100). Intervals withheld (D21).
+
+### Alternatives rejected and why
+
+- **Keeping v3's picks and only re-scoring uncapped:** v3's picks read past the stack folds' train_end; the
+  protocol's embargo needs every pick recomputed.
+- **The capped figure as the headline, or more than 20 null seeds:** as in the watch-confirm section.
+
+### What this rules out
+
+Withheld (D21). The private report gives the incumbent (`incumbent|watch_confirm`), the best row by uncapped return
+among rows with at least 30 bets, and every row whose uncapped interval's lower bound clears 100. Each comes with its
+bets, interval, p against cash, both nulls' means and p, the bets for +5% and the capped return, beside v3's figure
+for the same variant and the change. It adds the incumbent's k_w picks per fold old and new, every v3 row above 100
+re-measured, and the counts of rows above 100 old and new. Neither null's p can go below 1/21. The matched-placebo
+comparison of the stage designs and the reform contrast stay unmeasured (#1101, #1100). Nothing is adopted or
+rejected.
+
+### Leaderboard rows
+
+`leaderboard_backfill._move_interaction_rows` reads `japan-move-interaction-p2` by the `japan-move-interaction-`
+prefix: one Win row per variant `japan-move-interaction-p2/<variant>` and one descriptive row per pairing
+`<option>/vs:<against>`, never ranked, each with the record's protocol 2 and the protocol-2 headline (uncapped) as its
+return. The `e05ffd0` records supersede the `9e7c543` ones as each option's latest. Withheld (D21): listed by option
+id only. A row carries neither null's p nor the p against cash (#1177, as in the watch-confirm section).
+
+### Follow-ups filed
+
+None new: #1100 and #1101 stay open, and the leaderboard follow-up is #1177, listed in the watch-confirm section.
