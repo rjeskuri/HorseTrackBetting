@@ -75,6 +75,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
 - every #1073 late-confirm family ('japan-late-confirm-*', one run per variant): read as a #1068
   move-interaction record (its Win row and a '/vs:<against>' row per pairing), the update
   variants' selection ``decision_time`` accepted beside ``predicted_final@T-k``.
+- every #1070 late-innovation family ('japan-late-innovation-*', one run per variant): read as a
+  #1068 move-interaction record (its Win row and a '/vs:<against>' row per return pairing).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -885,6 +887,9 @@ _LATE_CONFIRM_PREFIX = "japan-late-confirm-"
 _late_confirm_rows = partial(
     _move_interaction_rows, selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time")
 )
+# research/late_innovation.py's families (#1070), one record per variant in the move-interaction
+# format at predicted_final@T-6 (#1050's projection the offset).
+_LATE_INNOVATION_PREFIX = "japan-late-innovation-"
 
 
 # --------------------------------------------------------------------------- Family L, #82 (#466)
@@ -1035,7 +1040,9 @@ class _Adapters(Mapping):
             (_WATCH_CONFIRM_PREFIX, _ABSORPTION_INTERACTIONS_PREFIX, _BOARD_SHAPE_PREFIX)
         ):
             return _watch_confirm_rows
-        if isinstance(family_id, str) and family_id.startswith(_MOVE_INTERACTION_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_MOVE_INTERACTION_PREFIX, _LATE_INNOVATION_PREFIX)
+        ):
             return _move_interaction_rows
         if isinstance(family_id, str) and family_id.startswith(_LATE_CONFIRM_PREFIX):
             return _late_confirm_rows
