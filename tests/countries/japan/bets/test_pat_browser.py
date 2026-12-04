@@ -13,7 +13,8 @@ button name to find it by.
 Pinned: ``PlaywrightDriver(base_url=..., headless=True)``, a context manager, under a ``Placer``
 on an unarmed day: it logs in with the Keychain's values (in POST bodies only, never in a URL),
 opens race 11 at 中山 (the jra config's name of NAK), 単勝, horse 7, ¥100, reaches the confirm
-screen, cancels there, and never posts to /purchase. The attempt is ``paper``.
+screen, cancels there, and never posts to /purchase. The attempt is ``paper``: the confirm screen
+the driver read back (``ConfirmShown``: the race, 単勝, horse 7, ¥100; #1146) was the bet.
 """
 
 from __future__ import annotations
@@ -113,8 +114,8 @@ def test_the_playwright_driver_runs_a_paper_attempt_on_the_synthetic_site(
 
     with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
         placer = pat.Placer(DAY, driver=driver, clock=clock)
-        result = placer.attempt(
-            pat.Selection(race_id=RACE, horse_no=7, reason="favourite"),
+        result = placer.attempt(  # flagged: kept on 7 whatever the boards' favourite (#1146)
+            pat.Selection(race_id=RACE, horse_no=7, reason="flagged"),
             post_utc=post_utc,
             read_board=boards,
             stake_yen=100,

@@ -1,16 +1,44 @@
-"""Ticket #1111: a light 即PAT placer, paper by default, armed Win test bets submitted on the
-post - 2 board's green light, every attempt logged and timed.
+"""Tickets #1111 and #1146: a light 即PAT placer, paper by default, armed Win test bets decided on
+the latest board seen by a cutoff before 即PAT's close, the horse checked on the confirm screen,
+the intent durable before the click, every attempt logged and timed.
 
 Contract pinned here, module ``horsetrack.countries.japan.bets.pat`` (fake driver, fake clock,
 synthetic boards; no network, no browser, no real Keychain):
 
 - ``PatDriver``, the driver interface the placer calls, exactly: ``login(credentials)``,
-  ``open_win_slip(race_id)``, ``fill(horse_no, stake_yen)``, ``reach_confirm(total_yen) -> int``
-  (enters the total, reaches the confirm screen, returns the total that screen shows, in yen),
-  ``submit() -> str`` (the receipt number), ``cancel()``, ``history() -> list[Purchase]``
-  (投票内容照会), and ``close()``. ``PlaywrightDriver(base_url, *, headless=False)`` is the browser
-  one (headed by default), a context manager. ``Purchase(race_id, pool, combination, stake_yen,
-  receipt_no)``. pat_fakes.FakeDriver is the fake.
+  ``open_win_slip(race_id)``, ``fill(horse_no, stake_yen)``, ``reach_confirm(total_yen) ->
+  ConfirmShown`` (enters the total, reaches the confirm screen, returns what that screen shows:
+  ``ConfirmShown(race_id, pool, horse_no, stake_yen, total_yen)``, the race, the pool, the horse
+  number, the bet's stake and the 合計金額, in yen; #1146), ``submit() -> str`` (the receipt
+  number; ``PatRejected`` when 即PAT refuses the purchase outright, no receipt, no money moved),
+  ``cancel()``, ``history() -> list[Purchase]`` (投票内容照会), and ``close()``.
+  ``PlaywrightDriver(base_url, *, headless=False)`` is the browser one (headed by default), a
+  context manager. ``Purchase(race_id, pool, combination, stake_yen, receipt_no)``.
+  pat_fakes.FakeDriver is the fake.
+- Times (#1146): C, 即PAT's close, is post - ``placer_close_s`` (60); D, the cutoff, is C -
+  ``placer_margin_s`` (20), so T-1:20 by default; both keys of betting.yaml, read by
+  ``load_placer_limits()`` as ``PlacerLimits.close_s`` and ``.margin_s``. The click never starts
+  after D. The odds page is read from T-1:36, at most once a second, every read recorded; no read
+  starts at or after D, and a read whose response ends after D supplies no board (marked late).
+- The decision (#1146): the board of the newest stamp among the reads whose response ended by D
+  (a read without a stamp supplies none). A ``favourite`` selection is re-picked on each new board
+  seen (``select_test_bet``); any other (``flagged``, a played bet's option) keeps its horse. When
+  the pick changes and the re-fill fits before D (now + this attempt's pre-fill, open slip to
+  confirm screen), the slip is cancelled and filled again for the new horse; when the decision
+  board's pick is not the filled horse and there was no time, nothing is submitted: ``cancelled``,
+  its reason naming both horses. No board by D: ``cancelled``. Unarmed: polled to D, the decision
+  recorded, cancelled: ``paper``.
+- The confirm screen (#1146): its race, pool, horse, stake and total must be the bet's, after the
+  pre-fill and after every re-fill, else the slip is cancelled: ``refused``, nothing submitted.
+- Durable intent (#1146): before the click the day's bet log holds ``prepared`` then
+  ``submitting`` for the bet; after it ``placed`` (the history confirms), ``rejected``
+  (``PatRejected``: no money moved, no kill switch) or ``unconfirmed`` (anything else after the
+  click: the kill switch). A ``submitting`` without its outcome line, and an ``unconfirmed``,
+  reserve the stake (counted once toward the cap) and block another submission of that key, in
+  any process. ``Placer.run`` first reconciles each open submission with 投票内容照会: exactly
+  one unclaimed entry of its race, pool, horse and stake (and its receipt, when one was recorded)
+  gives a ``placed`` line; otherwise it stays reserved (a bare ``submitting`` gets an
+  ``unconfirmed`` line and the kill switch). Nothing is retried.
 - A clock is any object with ``now()`` (aware UTC) and ``sleep(seconds)``; the placer waits only
   through it.
 - ``Board(stamp_utc, win_odds)``: a Win odds page as read, its page stamp (None when it has none)
@@ -30,40 +58,47 @@ synthetic boards; no network, no browser, no real Keychain):
 - ``kill_switch_path(day)`` under ``$HORSETRACK_DATA_DIR/bets/``: written by the placer on a
   submission the history cannot confirm, or touched by the owner; while it exists nothing more is
   submitted that day. Another day's file halts nothing.
-- ``PlacerLimits(day_cap_yen, flat_stake_yen, test_stake_yen, max_tests_per_day)``;
-  ``load_placer_limits()`` reads betting.yaml (``placer_test_stake_yen: 100``,
-  ``placer_max_tests_per_day: 6``, the owner's decisions of 2026-12-04), and the bet log's
-  ``load_limits()`` still reads its two keys.
+- ``PlacerLimits(day_cap_yen, flat_stake_yen, test_stake_yen, max_tests_per_day, ...,
+  close_s, margin_s)``; ``load_placer_limits()`` reads betting.yaml (``placer_test_stake_yen:
+  100``, ``placer_max_tests_per_day: 6``, the owner's decisions of 2026-12-04; ``placer_close_s:
+  60``, ``placer_margin_s: 20``), and the bet log's ``load_limits()`` still reads its two keys.
 - ``Selection(race_id, horse_no, reason)``; ``select_test_bet(race_id, board, flag_source)``: the
   runner ``flag_source(race_id)`` names (reason ``flagged``), else the favourite, the lowest Win
   odds on ``board`` (a tie: the lower horse number; reason ``favourite``); None with no price.
 - ``Placer(day, *, driver, clock, limits=None)``; ``attempt(selection, *, post_utc, read_board,
-  stake_yen, test=True) -> result`` with ``.outcome`` one of ``paper`` (not armed: filled to the
-  confirm screen, cancelled), ``refused`` (a guardrail failed), ``cancelled`` (no post - 2 board
-  by T-0:55), ``placed`` (submitted and confirmed in the history), ``unconfirmed`` (submitted, the
-  history does not show it as made: kill switch written, nothing retried). It pre-fills at once
-  (login on first need, then slip, horse, stake, total, confirm screen), polls ``read_board`` at
-  most once a second until a board stamped at or after post - 2 min, and submits on it, or
-  cancels at post - 55 s. Guardrails, checked before the submit: armed; the stake is the test
-  stake (a test bet) or the flat stake (a played bet) and the confirm screen shows it; the bet
+  stake_yen, test=True) -> result`` with ``.outcome`` one of ``paper`` (not armed: filled, polled
+  to D, cancelled), ``refused`` (a guardrail failed, or the confirm screen is not the bet),
+  ``cancelled`` (no board by D, or no time to re-fill the decision's horse, or no click possible
+  by D), ``placed`` (submitted and confirmed in the history), ``rejected`` (refused by 即PAT at the
+  click), ``unconfirmed`` (submitted, the history does not show it as made: kill switch written,
+  nothing retried); ``.horse_no`` is the horse of the slip at the end (the one submitted). It
+  pre-fills at once (login on first need, then slip, horse, stake, total, confirm screen), polls
+  and decides as above, and clicks by D. Guardrails, checked before the slip and again before the
+  click: armed; the stake is the test stake (a test bet) or the flat stake (a played bet); the bet
   log's day total plus the stake within the cap; fewer than the day's max test bets submitted; no
   earlier submission of the same (race, pool, combination, decision); no kill switch.
-  ``run(races, *, board_for, flag_source)`` logs in once, walks ``races`` ({race_id: post_utc})
-  in post order, picks each bet at T-3 on the race's latest board, attempts it at the test stake,
-  and stops after the day's max test bets or at the kill switch.
-- Every attempt is a line of the day's hash-chained bet log (``bets/log.py``) with ``source:
-  placer``, ``test`` and ``attempt`` (the outcome above; not ``outcome``, which ``settle_bets``
-  writes); only ``placed`` and ``unconfirmed`` (money moved or may have) count toward the day's
-  staked total, only ``placed`` settles as a bet, and a hand-placed record (no placer keys)
-  counts and settles as before.
+  ``run(races, *, board_for, flag_source)`` logs in once, reconciles the open submissions, walks
+  ``races`` ({race_id: post_utc}) in post order, picks each bet at T-3 on the race's latest board,
+  attempts it at the test stake, and stops after the day's max test bets or at the kill switch.
+- Every attempt is in the day's hash-chained bet log (``bets/log.py``) with ``source: placer``,
+  ``test`` and ``attempt`` (the outcome above, after its ``prepared`` and ``submitting`` lines
+  when it was clicked; not ``outcome``, which ``settle_bets`` writes); a submission stakes once
+  unless ``rejected``; paper, refused and cancelled attempts stake nothing; only ``placed``
+  settles as a bet, and a hand-placed record (no placer keys) counts and settles as before.
 - ``timing_path(day)``: ``$HORSETRACK_DATA_DIR/bets/pat-timing/<day>.jsonl``, one JSON line per
-  attempt: ``race_id``, ``outcome``, ``post_utc``, ``login_ok_utc``, ``slip_ready_utc``, ``polls``
-  ([{``fetched_utc``, ``stamp_utc``}], every request), ``post2_seen_utc``, ``post2_stamp_utc``,
-  ``submit_utc`` (the click), ``receipt_utc`` (receipt shown), ``history_utc`` (history read);
-  null for a step not reached. ``timing_latencies(record)`` gives ``stamp_to_seen_s``,
-  ``seen_to_submit_s``, ``submit_to_receipt_s`` and ``margin_to_close_s`` (post - 60 s less the
-  receipt), None when a step is missing. ``horsetrack japan bets pat timing --day D`` prints a
-  line per attempt with its race_id, outcome and those latencies to one decimal.
+  attempt (#1146): ``race_id``, ``horse_no`` (the slip's horse at the end), ``prefill_horse_no``,
+  ``test``, ``outcome``, ``reason``, ``receipt_no``, ``post_utc``, ``close_utc`` (C),
+  ``cutoff_utc`` (D), ``login_ok_utc``, ``prefill_start_utc``, ``slip_ready_utc`` (the pre-fill's
+  confirm screen), ``refills`` ([{``horse_no``, ``start_utc``, ``ready_utc``}], each re-fill),
+  ``polls`` ([{``start_utc``, ``end_utc``, ``stamp_utc``, ``late``, and ``error`` for a failed
+  one}], every request), ``decision_stamp_utc`` (the decision board's stamp),
+  ``decision_seen_utc`` (the response end of the first read that got it), ``decision_age_s`` (D
+  less its stamp), ``decision_minutes`` (2 for the post - 2 board, 3, ...), ``submit_utc`` (the
+  click), ``receipt_utc`` (receipt shown), ``history_utc`` (history read); null for a step not
+  reached. ``timing_latencies(record)`` gives ``stamp_to_seen_s``, ``seen_to_submit_s``,
+  ``submit_to_receipt_s``, ``margin_to_close_s`` (C less the receipt) and ``board_age_s``, None
+  when a step is missing. ``horsetrack japan bets pat timing --day D`` prints a line per attempt
+  with its race_id, outcome and those figures to one decimal.
 - ``horsetrack japan bets pat arm|run|check|timing``.
 - The credentials appear in no file, log, output or exception, a driver's own error included.
 
@@ -116,6 +151,7 @@ from pat_fakes import (  # noqa: E402
     FakeDriver,
     FakeKeychain,
     jst,
+    slow_first,
 )
 
 UTC = timezone.utc
@@ -126,7 +162,14 @@ DAY = date(2026, 12, 5)  # a Saturday, a development day (asserted below)
 YESTERDAY, TOMORROW = DAY - timedelta(days=1), DAY + timedelta(days=1)
 TEST_STAKE, MAX_TESTS = 100, 6  # the owner's decisions of 2026-12-04, asserted against betting.yaml
 FLAT, CAP = 1_000, 30_000
+CLOSE_S, MARGIN_S = 60, 20  # 即PAT's close at T-1:00, the cutoff 20 s before it (#1146)
+POLL_FROM_S = 96  # the odds page is read from T-1:36
+NO_BOARD = 3_600.0  # a publication lag at which no board of the race is readable before its post
+INTENT = ("prepared", "submitting")  # the lines written before the click (#1146)
+# The favourite of the board stamped post - k min (#1146's decision tests); 1 on every earlier one.
+FAV_BY_K = {1: 3, 2: 4, 3: 6, 4: 2}
 MS = timedelta(milliseconds=1)
+SECOND = timedelta(seconds=1)
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 runner = CliRunner()
 
@@ -178,6 +221,46 @@ def t_minus(n: int, seconds: float) -> datetime:
     return post(n) - timedelta(seconds=seconds)
 
 
+def close_at(n: int, close_s: int = CLOSE_S) -> datetime:
+    """C, 即PAT's close for race n."""
+    return post(n) - timedelta(seconds=close_s)
+
+
+def cutoff(n: int, close_s: int = CLOSE_S, margin_s: int = MARGIN_S) -> datetime:
+    """D, the cutoff of race n: C less the margin."""
+    return close_at(n, close_s) - timedelta(seconds=margin_s)
+
+
+def stamp_k(n: int, k: int) -> datetime:
+    """The stamp of race n's post - k min board."""
+    return post(n) - timedelta(minutes=k)
+
+
+def moving_odds(post_utc: datetime):
+    """Win odds whose favourite is FAV_BY_K's horse of each board, every other horse longer."""
+
+    def odds(stamp: datetime) -> dict[int, float]:
+        k = round((post_utc - stamp) / timedelta(minutes=1))
+        favourite = FAV_BY_K.get(k, 1)
+        return {h: 1.8 if h == favourite else 4.0 + h for h in range(1, 9)}
+
+    return odds
+
+
+def placer_limits(**changes) -> pat.PlacerLimits:
+    """The shipped placer limits, each one ``changes`` names replaced."""
+    values = {
+        "day_cap_yen": CAP,
+        "flat_stake_yen": FLAT,
+        "test_stake_yen": TEST_STAKE,
+        "max_tests_per_day": MAX_TESTS,
+        "close_s": CLOSE_S,
+        "margin_s": MARGIN_S,
+    }
+    values.update(changes)
+    return pat.PlacerLimits(**values)
+
+
 def utc(text: str | None) -> datetime | None:
     if text is None:
         return None
@@ -201,8 +284,28 @@ def placer_records(day: date = DAY) -> list[dict]:
 
 
 def attempts(day: date = DAY) -> list[str]:
-    """The ``attempt`` of each of the day's placer lines, in order."""
+    """The ``attempt`` of each of the day's placer lines, in order, intent lines included."""
     return [r["attempt"] for r in placer_records(day)]
+
+
+def outcome_records(day: date = DAY) -> list[dict]:
+    """The day's placer lines without the intent lines (``prepared``, ``submitting``)."""
+    return [r for r in placer_records(day) if r["attempt"] not in INTENT]
+
+
+def logged_outcomes(day: date = DAY) -> list[str]:
+    return [r["attempt"] for r in outcome_records(day)]
+
+
+def bet_key(record: dict) -> tuple:
+    return (
+        record["race_id"],
+        record["pool"],
+        record["combination"],
+        record["stake_yen"],
+        record.get("decision"),
+        record.get("test"),
+    )
 
 
 def timing_records(day: date = DAY) -> list[dict]:
@@ -296,13 +399,16 @@ def test_the_shipped_config_holds_the_owners_placer_limits():
     raw = yaml.safe_load(BETTING.read_text(encoding="utf-8"))
     assert raw["placer_test_stake_yen"] == TEST_STAKE
     assert raw["placer_max_tests_per_day"] == MAX_TESTS
+    assert (raw["placer_close_s"], raw["placer_margin_s"]) == (CLOSE_S, MARGIN_S)  # #1146
     limits = pat.load_placer_limits()
     assert (
         limits.day_cap_yen,
         limits.flat_stake_yen,
         limits.test_stake_yen,
         limits.max_tests_per_day,
-    ) == (raw["day_cap_yen"], raw["flat_stake_yen"], TEST_STAKE, MAX_TESTS)
+        limits.close_s,
+        limits.margin_s,
+    ) == (raw["day_cap_yen"], raw["flat_stake_yen"], TEST_STAKE, MAX_TESTS, CLOSE_S, MARGIN_S)
     assert (raw["day_cap_yen"], raw["flat_stake_yen"]) == (CAP, FLAT)
     # the manual bet log reads the same file and still gets its two limits
     assert load_limits() == Limits(day_cap_yen=CAP, flat_stake_yen=FLAT)
@@ -420,84 +526,218 @@ def test_an_unarmed_day_fills_the_slip_cancels_it_and_logs_a_paper_attempt(armin
     clock = FakeClock(t_minus(3, 180))
     placer, driver = make(clock)
 
-    result, boards = attempt_race(placer, clock, 3, horse=4)  # the post - 2 board comes in time
+    # 5 is every board's favourite; the post - 2 board is readable at T-1:24, before the cutoff
+    result, boards = attempt_race(placer, clock, 3, horse=5, lag=36.0)
 
     assert result.outcome == "paper"
     assert driver.submitted == []
     assert driver.confirmed == [
-        {"race_id": rid(3), "horse_no": 4, "stake_yen": TEST_STAKE, "total_yen": TEST_STAKE}
+        {"race_id": rid(3), "horse_no": 5, "stake_yen": TEST_STAKE, "total_yen": TEST_STAKE}
     ]
     assert len(driver.cancelled) == 1 and at_rest(driver)
-    [record] = placer_records()
+    [record] = outcome_records()
     assert (record["race_id"], record["pool"], record["combination"], record["stake_yen"]) == (
         rid(3),
         "WIN",
-        "4",
+        "5",
         TEST_STAKE,
     )
     assert (record["attempt"], record["test"]) == ("paper", True)
+    assert "submitting" not in attempts()
     assert log_of().staked_yen() == 0
     [timing] = timing_records()
     assert (timing["race_id"], timing["outcome"], timing["submit_utc"]) == (rid(3), "paper", None)
+    # paper polls to the cutoff and records the decision as an armed day would (#1146)
+    assert max(boards.times) < cutoff(3)
+    assert close(utc(timing["decision_stamp_utc"]), stamp_k(3, 2))
+    assert timing["decision_minutes"] == 2
 
 
-# ---------------------------------------------------------------- the green light
+# ---------------------------------------------------------------- the decision by the cutoff
 
 
 @pytest.mark.parametrize(
-    ("lag", "last_stamp_min", "placed"),
+    ("lag", "last_stamp_min", "close_s", "margin_s", "k"),
     [
-        (45.0, None, True),  # the post - 2 board readable at T-1:15, the best case
-        (52.0, None, True),
-        (60.0, None, True),  # readable at T-1:00
-        (66.0, None, False),  # readable at T-0:54, after the T-0:55 deadline
-        (79.0, None, False),  # the median publication lag
-        (110.0, None, False),
-        (30.0, 3, False),  # the page stops at the post - 3 board
+        # (publication lag, the page's last board, C and the margin) -> the post - k board decides
+        pytest.param(20.0, None, 60, 20, 2, id="post2-readable-before-the-first-read"),
+        pytest.param(30.0, None, 60, 20, 2, id="post2-readable-at-T-1:30"),
+        pytest.param(36.0, None, 60, 20, 2, id="post2-readable-4s-before-the-cutoff"),
+        pytest.param(41.0, None, 60, 20, 3, id="post2-readable-1s-after-the-cutoff"),
+        pytest.param(45.0, None, 60, 20, 3, id="post2-readable-at-T-1:15"),
+        pytest.param(79.0, None, 60, 20, 3, id="the-median-lag"),
+        pytest.param(100.0, None, 60, 20, 4, id="post3-readable-at-the-cutoff-itself"),
+        pytest.param(110.0, None, 60, 20, 4, id="post3-readable-at-T-1:10"),
+        pytest.param(30.0, 3, 60, 20, 3, id="the-page-stops-at-post3"),
+        pytest.param(36.0, None, 60, 30, 3, id="a-30s-margin"),
+        pytest.param(36.0, None, 70, 20, 3, id="a-70s-close"),
+        pytest.param(45.0, None, 50, 20, 2, id="a-50s-close"),
     ],
 )
-def test_the_post_minus_2_board_is_the_green_light_and_t_minus_55s_the_deadline(
-    lag, last_stamp_min, placed
+def test_the_decision_is_the_newest_board_seen_by_the_cutoff(
+    lag, last_stamp_min, close_s, margin_s, k
 ):
     arm()
     clock = FakeClock(t_minus(2, 180))
-    placer, driver = make(clock)
-    last = None if last_stamp_min is None else post(2) - timedelta(minutes=last_stamp_min)
+    shipped = (close_s, margin_s) == (CLOSE_S, MARGIN_S)  # then betting.yaml's own values
+    placer, driver = make(
+        clock, None if shipped else placer_limits(close_s=close_s, margin_s=margin_s)
+    )
+    last = None if last_stamp_min is None else stamp_k(2, last_stamp_min)
 
-    result, boards = attempt_race(placer, clock, 2, horse=3, lag=lag, last_stamp=last)
+    # pre-filled on horse 1; each board's favourite is FAV_BY_K's
+    result, boards = attempt_race(
+        placer, clock, 2, horse=1, lag=lag, last_stamp=last, odds=moving_odds(post(2))
+    )
 
-    deadline = t_minus(2, 55)
+    cut, stamp, horse = cutoff(2, close_s, margin_s), stamp_k(2, k), FAV_BY_K[k]
     assert boards.reads, "the race's odds page was never read"
-    assert max(boards.times) <= deadline, "a request after the T-0:55 deadline"
-    [record] = placer_records()
+    assert min(boards.times) >= t_minus(2, POLL_FROM_S) - MS, "a read before T-1:36"
+    assert max(boards.times) < cut, "a read started at or after the cutoff"
+    assert result.outcome == "placed"
+    [submit] = [c for c in driver.calls if c.name == "submit"]
+    assert submit.start <= cut, "the click after the cutoff"
+    assert driver.submitted == [
+        {"race_id": rid(2), "horse_no": horse, "stake_yen": TEST_STAKE, "total_yen": TEST_STAKE}
+    ]
+    assert result.horse_no == horse
+    [line] = outcome_records()
+    assert (line["attempt"], line["combination"]) == ("placed", str(horse))
+    assert log_of().staked_yen() == TEST_STAKE
     [timing] = timing_records()
-    if placed:
-        seen = boards.first_seen(boards.post2)
+    assert close(utc(timing["close_utc"]), close_at(2, close_s))
+    assert close(utc(timing["cutoff_utc"]), cut)
+    assert close(utc(timing["decision_stamp_utc"]), stamp)
+    assert timing["decision_minutes"] == k
+    assert timing["decision_age_s"] == pytest.approx((cut - stamp).total_seconds(), abs=1e-3)
+    _, seen = boards.first_read(stamp)
+    assert close(utc(timing["decision_seen_utc"]), seen)
+    assert (timing["prefill_horse_no"], timing["horse_no"]) == (1, horse)
+
+
+@pytest.mark.parametrize("how", ["published", "responded"])
+def test_a_board_arriving_one_second_after_the_cutoff_is_not_used(how):
+    arm()
+    clock = FakeClock(t_minus(3, 180))
+    placer, driver = make(clock)
+    cut, post2, post3 = cutoff(3), stamp_k(3, 2), stamp_k(3, 3)
+    if how == "published":  # the post - 2 board is first readable at D + 1 s
+        kw = {"lag": (cut + SECOND - post2).total_seconds()}
+    else:  # readable from T-1:30, but the response that brings it ends at D + 1 s
+        kw = {"lag": 30.0, "read_s": slow_first(post2, cut + SECOND)}
+
+    result, boards = attempt_race(placer, clock, 3, horse=1, odds=moving_odds(post(3)), **kw)
+
+    assert max(boards.times) < cut
+    assert all(c.start <= cut for c in driver.calls if c.name == "submit")
+    assert FAV_BY_K[2] not in [b["horse_no"] for b in driver.submitted]
+    [timing] = timing_records()
+    assert utc(timing["decision_stamp_utc"]) != post2
+    if how == "published":
+        assert post2 not in [stamp for _, stamp in boards.reads]
         assert result.outcome == "placed"
-        submit = driver.first("submit")
-        assert seen is not None and seen <= submit.start <= deadline
-        assert all(at <= seen for at in boards.times), "the page was read after the green light"
-        after = [c.name for c in driver.calls if c.start >= seen]
-        assert after[0] == "submit", f"after the green light: {after}"
-        assert driver.submitted == [
-            {"race_id": rid(2), "horse_no": 3, "stake_yen": TEST_STAKE, "total_yen": TEST_STAKE}
-        ]
-        assert record["attempt"] == "placed"
-        assert log_of().staked_yen() == TEST_STAKE
-        assert not pat.kill_switch_path(DAY).exists()
-    else:
-        assert result.outcome == "cancelled"
-        assert driver.submitted == []
-        assert len(driver.cancelled) == 1 and at_rest(driver)
-        assert boards.first_seen(boards.post2) is None
-        assert record["attempt"] == "cancelled"
-        assert log_of().staked_yen() == 0
-        assert timing["post2_seen_utc"] is None and timing["submit_utc"] is None
+        assert [b["horse_no"] for b in driver.submitted] == [FAV_BY_K[3]]
+        assert close(utc(timing["decision_stamp_utc"]), post3)
+        return
+    assert post2 in [stamp for _, stamp in boards.reads], "the late board was never asked for"
+    late = [p for p in timing["polls"] if utc(p["stamp_utc"]) == post2]
+    assert late and all(p["late"] is True for p in late)
+    assert close(utc(late[0]["end_utc"]), cut + SECOND)
+    assert all(p["late"] is False for p in timing["polls"] if utc(p["end_utc"]) <= cut)
+    # it got control back after the cutoff: nothing can be clicked
+    assert result.outcome == "cancelled"
+    assert driver.submitted == [] and at_rest(driver)
+    assert logged_outcomes() == ["cancelled"] and "submitting" not in attempts()
+    assert log_of().staked_yen() == 0
+
+
+@pytest.mark.parametrize(
+    ("case", "horse", "reason", "lag", "hung_until_s", "outcome", "filled", "submitted"),
+    [
+        # hung_until_s: the response that first brings the post - 2 board ends so many seconds
+        # before the cutoff (None: at once)
+        ("refilled_on_post3", 1, "favourite", 45.0, None, "placed", [1, 6], [6]),
+        ("refilled_on_post3_then_post2", 1, "favourite", 30.0, None, "placed", [1, 6, 4], [4]),
+        ("already_the_favourite", 6, "favourite", 45.0, None, "placed", [6], [6]),
+        ("a_flagged_runner_is_kept", 2, "flagged", 30.0, None, "placed", [2], [2]),
+        ("out_of_time", 1, "favourite", 30.0, 0.5, "cancelled", [1, 6], []),
+        ("refill_ending_after_the_cutoff", 1, "favourite", 30.0, 1.4, "cancelled", None, []),
+    ],
+)
+def test_a_prefilled_horse_no_longer_the_favourite_is_refilled_or_skipped_when_out_of_time(
+    case, horse, reason, lag, hung_until_s, outcome, filled, submitted
+):
+    arm()
+    clock = FakeClock(t_minus(4, 180))
+    placer, driver = make(clock)
+    cut = cutoff(4)
+    kw = {}
+    if hung_until_s is not None:
+        kw["read_s"] = slow_first(stamp_k(4, 2), cut - timedelta(seconds=hung_until_s))
+
+    result, boards = attempt_race(
+        placer, clock, 4, horse=horse, reason=reason, lag=lag, odds=moving_odds(post(4)), **kw
+    )
+
+    assert result.outcome == outcome
+    assert [b["horse_no"] for b in driver.submitted] == submitted
+    assert all(c.start <= cut for c in driver.calls if c.name == "submit")
+    assert at_rest(driver)
+    if filled is not None:
+        assert [c["horse_no"] for c in driver.confirmed] == filled
+    [timing] = timing_records()
+    if outcome == "placed":
+        assert result.horse_no == submitted[0]
+        assert (timing["prefill_horse_no"], timing["horse_no"]) == (horse, submitted[0])
+        confirms = [c for c in driver.calls if c.name == "reach_confirm"]
+        refills = timing["refills"]
+        assert [r["horse_no"] for r in refills] == filled[1:]
+        for refill, confirm in zip(refills, confirms[1:], strict=True):
+            assert close(utc(refill["ready_utc"]), confirm.end)
+            assert utc(refill["ready_utc"]) <= cut
+        assert logged_outcomes() == ["placed"]
+        assert outcome_records()[0]["combination"] == str(submitted[0])
+        return
+    assert logged_outcomes() == ["cancelled"] and "submitting" not in attempts()
+    assert log_of().staked_yen() == 0
+    if case == "out_of_time":  # the post - 2 board (its favourite 4) came in with 0.5 s left
+        assert close(utc(timing["decision_stamp_utc"]), stamp_k(4, 2))
+        assert shows(result.reason, "6") and shows(result.reason, "4"), result.reason
+
+
+@pytest.mark.parametrize("why", ["no_stamp", "every_read_fails"])
+def test_no_board_seen_by_the_cutoff_cancels(why):
+    arm()
+    clock = FakeClock(t_minus(1, 180))
+    placer, driver = make(clock)
+    kw = {"lag": NO_BOARD} if why == "no_stamp" else {"fails": lambda at: True}
+
+    result, boards = attempt_race(placer, clock, 1, **kw)
+
+    assert result.outcome == "cancelled"
+    assert driver.submitted == [] and at_rest(driver)
+    assert boards.reads and max(boards.times) < cutoff(1)
+    [timing] = timing_records()
+    assert len(timing["polls"]) == len(boards.reads)
+    assert all(p["stamp_utc"] is None for p in timing["polls"])
+    if why == "every_read_fails":
+        assert all(p.get("error") for p in timing["polls"])
+    for name in (
+        "decision_stamp_utc",
+        "decision_seen_utc",
+        "decision_age_s",
+        "decision_minutes",
+        "submit_utc",
+        "receipt_utc",
+        "history_utc",
+    ):
+        assert timing[name] is None, name
+    assert logged_outcomes() == ["cancelled"] and "submitting" not in attempts()
 
 
 @pytest.mark.parametrize("read_s", [0.0, 0.4, 0.95])
-@pytest.mark.parametrize("lag", [45.0, 58.0, 80.0])
-def test_the_poller_never_sends_more_than_one_request_a_second(read_s, lag):
+@pytest.mark.parametrize(("lag", "k"), [(30.0, 2), (58.0, 3), (80.0, 3)])
+def test_the_poller_never_sends_more_than_one_request_a_second(read_s, lag, k):
     arm()
     clock = FakeClock(t_minus(4, 180))
     placer, driver = make(clock)
@@ -508,12 +748,13 @@ def test_the_poller_never_sends_more_than_one_request_a_second(read_s, lag):
     gaps = [(b - a).total_seconds() for a, b in zip(times, times[1:], strict=False)]
     assert len(times) >= 2
     assert min(gaps) >= 0.999, f"two requests {min(gaps):.3f} s apart"
-    if lag <= 60:  # readable before the deadline: seen within two seconds of it
-        assert result.outcome == "placed"
-        assert boards.first_seen(boards.post2) - boards.post2_readable <= timedelta(seconds=2)
-    else:  # it kept looking until the deadline
-        assert result.outcome == "cancelled"
-        assert max(times) >= t_minus(4, 55) - timedelta(seconds=2) - timedelta(seconds=read_s)
+    assert result.outcome == "placed"
+    cut = cutoff(4)
+    assert max(times) < cut
+    # it read on until close to the cutoff, for the latest board a bettor can still act on
+    assert max(times) >= cut - timedelta(seconds=4 + read_s)
+    [timing] = timing_records()
+    assert timing["decision_minutes"] == k
 
 
 # ---------------------------------------------------------------- guardrails
@@ -537,7 +778,7 @@ def test_a_stake_other_than_the_test_or_flat_stake_is_refused(test, stake, outco
     result, _ = attempt_race(placer, clock, 1, stake=stake, test=test)
 
     assert result.outcome == outcome
-    [record] = placer_records()
+    [record] = outcome_records()
     assert (record["attempt"], record["stake_yen"], record.get("test", False)) == (
         outcome,
         stake,
@@ -561,8 +802,42 @@ def test_a_confirm_screen_showing_another_total_is_refused_and_cancelled(shown):
 
     assert result.outcome == "refused"
     assert driver.submitted == [] and at_rest(driver)
-    assert attempts() == ["refused"]
+    assert logged_outcomes() == ["refused"] and "submitting" not in attempts()
     assert log_of().staked_yen() == 0
+
+
+@pytest.mark.parametrize(
+    ("shown", "screen"),
+    [
+        # what the n-th confirm screen of the attempt shows otherwise (0: the pre-fill's)
+        pytest.param({"horse_no": 8}, 0, id="another-horse"),
+        pytest.param({"horse_no": 15}, 0, id="a-two-digit-horse"),
+        pytest.param({"stake_yen": FLAT}, 0, id="another-stake"),
+        pytest.param({"race_id": rid(2)}, 0, id="another-race"),
+        pytest.param({"race_id": rid(1, "HSN")}, 0, id="another-venue"),
+        pytest.param({"pool": "PLACE"}, 0, id="another-pool"),
+        pytest.param({"horse_no": 8}, 1, id="another-horse-after-the-refill"),
+    ],
+)
+def test_a_confirm_screen_that_does_not_show_the_bet_cancels(shown, screen):
+    arm()
+    clock = FakeClock(t_minus(1, 180))
+    placer, driver = make(clock, confirm_shows={screen: shown})
+    # screen 1: pre-filled on 1, re-filled on post - 3's favourite 6 at T-1:36
+    horse = 5 if screen == 0 else 1
+    odds = {} if screen == 0 else {"odds": moving_odds(post(1))}
+
+    result, _ = attempt_race(placer, clock, 1, horse=horse, **odds)
+
+    assert result.outcome == "refused"
+    assert driver.submitted == [] and at_rest(driver)
+    assert len(driver.confirmed) == screen + 1
+    assert logged_outcomes() == ["refused"] and "submitting" not in attempts()
+    assert log_of().staked_yen() == 0
+    if "horse_no" in shown:  # the reason names the horse shown and the one meant
+        meant = 5 if screen == 0 else FAV_BY_K[3]
+        assert shows(result.reason, str(shown["horse_no"])), result.reason
+        assert shows(result.reason, str(meant)), result.reason
 
 
 @pytest.mark.parametrize(
@@ -591,13 +866,7 @@ def test_the_day_cap_counts_every_bet_in_the_log(seeded, outcomes):
 
 @pytest.mark.parametrize("max_tests", [MAX_TESTS, 2])
 def test_the_test_bet_past_the_days_maximum_is_refused(max_tests):
-    limits = (
-        None
-        if max_tests == MAX_TESTS
-        else pat.PlacerLimits(
-            day_cap_yen=CAP, flat_stake_yen=FLAT, test_stake_yen=TEST_STAKE, max_tests_per_day=2
-        )
-    )
+    limits = None if max_tests == MAX_TESTS else placer_limits(max_tests_per_day=2)
     account = Account()
     clock = FakeClock(t_minus(1, 180))
     first, first_driver = make(clock, limits, account=account)
@@ -605,7 +874,7 @@ def test_the_test_bet_past_the_days_maximum_is_refused(max_tests):
 
     outcomes = [attempt_race(first, clock, 1)[0].outcome, attempt_race(first, clock, 2)[0].outcome]
     arm()  # paper attempts before arming are not test bets
-    outcomes.append(attempt_race(first, clock, 3, lag=80.0)[0].outcome)  # cancelled: not one
+    outcomes.append(attempt_race(first, clock, 3, lag=NO_BOARD)[0].outcome)  # cancelled: not one
     races = list(range(4, 4 + max_tests + 1))
     half = len(races) // 2
     for n in races[:half]:
@@ -617,7 +886,7 @@ def test_the_test_bet_past_the_days_maximum_is_refused(max_tests):
     assert len(first_driver.submitted) + len(second_driver.submitted) == max_tests
     assert rid(races[-1]) not in [b["race_id"] for b in second_driver.submitted]
     assert at_rest(second_driver)
-    assert attempts() == outcomes
+    assert logged_outcomes() == outcomes
 
 
 def test_a_second_submission_with_the_same_key_is_refused():
@@ -628,16 +897,17 @@ def test_a_second_submission_with_the_same_key_is_refused():
     arm()
 
     runs = []
-    for horse in (5, 5, 6):  # three processes, each from race 1's T-3
+    # three processes, each from race 1's T-3; 5 is every board's favourite, 6 a flagged runner
+    for horse, reason in ((5, "favourite"), (5, "favourite"), (6, "flagged")):
         clock = FakeClock(t_minus(1, 180))
         placer, driver = make(clock, account=account)
-        runs.append((attempt_race(placer, clock, 1, horse=horse)[0].outcome, driver))
+        runs.append((attempt_race(placer, clock, 1, horse=horse, reason=reason)[0].outcome, driver))
 
     assert [outcome for outcome, _ in runs] == ["placed", "refused", "placed"]
     assert len(runs[0][1].submitted) == 1
     assert runs[1][1].submitted == [] and at_rest(runs[1][1])
     assert [b["horse_no"] for b in runs[2][1].submitted] == [6]  # another combination
-    assert attempts() == ["paper", "placed", "refused", "placed"]
+    assert logged_outcomes() == ["paper", "placed", "refused", "placed"]
     assert log_of().staked_yen() == 2 * TEST_STAKE
 
 
@@ -646,13 +916,27 @@ def test_a_second_submission_with_the_same_key_is_refused():
 
 @pytest.mark.parametrize(
     "failure",
-    ["true", "missing", "other_horse", "other_stake", "other_race", "raises", "submit_raises"],
+    [
+        "true",
+        "missing",
+        "other_horse",
+        "other_stake",
+        "other_race",
+        "raises",
+        "submit_raises",
+        "submit_raises_pat_error",  # the browser driver's error after the click is not a rejection
+    ],
 )
 def test_a_submission_the_history_does_not_confirm_trips_the_kill_switch(failure):
     arm()
     account = Account()
     clock = FakeClock(t_minus(1, 180))
-    kw = {"submit_raises": True} if failure == "submit_raises" else {"history_mode": failure}
+    kw = {
+        "submit_raises": {"submit_raises": True},
+        "submit_raises_pat_error": {
+            "submit_error": lambda: pat.PatError("即PAT submit failed: TimeoutError: no receipt")
+        },
+    }.get(failure, {"history_mode": failure})
     placer, driver = make(clock, account=account, **kw)
 
     result, _ = attempt_race(placer, clock, 1, horse=5)
@@ -671,8 +955,153 @@ def test_a_submission_the_history_does_not_confirm_trips_the_kill_switch(failure
     assert (later.outcome, again.outcome) == ("refused", "refused")
     assert fresh_driver.submitted == []
     assert at_rest(driver) and at_rest(fresh_driver)
-    assert attempts() == ["unconfirmed", "refused", "refused"]
+    assert logged_outcomes() == ["unconfirmed", "refused", "refused"]
     assert log_of().staked_yen() == TEST_STAKE  # money may have moved: it counts toward the cap
+
+
+# ---------------------------------------------------------------- durable intent (#1146)
+
+
+def _copy_log_at_click(copies: list[bytes]):
+    """An ``on_submit`` hook: the day's bet log as the click finds it, its bytes (none yet: b"")."""
+
+    def copy() -> None:
+        path = bet_log_path(DAY)
+        copies.append(path.read_bytes() if path.exists() else b"")
+
+    return copy
+
+
+@pytest.mark.parametrize("left_open", ["submitting", "unconfirmed"])
+def test_a_crash_after_submitting_leaves_a_reservation_that_blocks_a_second_submit(left_open):
+    seed_manual(29_800)
+    arm()
+    account = Account()
+    at_click: list[bytes] = []
+    first_clock = FakeClock(t_minus(1, 180))
+    mode = "missing" if left_open == "unconfirmed" else "true"
+    first, first_driver = make(
+        first_clock, account=account, history_mode=mode, on_submit=_copy_log_at_click(at_click)
+    )
+    first_result, _ = attempt_race(first, first_clock, 1, horse=5)
+    assert len(first_driver.submitted) == 1 and len(at_click) == 1
+    path = bet_log_path(DAY)
+    ended = path.read_bytes()
+
+    # the bet log exactly as it was when the click started: the intent is already durable
+    path.write_bytes(at_click[0])
+    held = placer_records()
+    assert [r["attempt"] for r in held][-2:] == ["prepared", "submitting"]
+    want = (rid(1), "WIN", "5", TEST_STAKE, "favourite", True)
+    assert [bet_key(r) for r in held[-2:]] == [want, want]
+    if left_open == "unconfirmed":  # the run ended: the history did not show it
+        path.write_bytes(ended)
+        assert first_result.outcome == "unconfirmed"
+        assert logged_outcomes()[-1] == "unconfirmed"
+        pat.kill_switch_path(DAY).unlink()  # the owner lifts the kill switch
+    # else: the process died after the click and wrote nothing more
+    assert log_of().staked_yen() == 29_800 + TEST_STAKE  # reserved, once
+
+    clock = FakeClock(t_minus(1, 180))  # a new process, from race 1's T-3
+    fresh, driver = make(clock, account=account)
+    got = [attempt_race(fresh, clock, n, horse=5)[0].outcome for n in (1, 2, 3)]
+
+    # race 1: its key is reserved; race 2 takes the day to the cap exactly; race 3 is past it
+    assert got == ["refused", "placed", "refused"]
+    assert [b["race_id"] for b in driver.submitted] == [rid(2)]
+    assert at_rest(driver)
+    assert [p.race_id for p in account.purchases].count(rid(1)) == 1, "a submission was retried"
+    assert log_of().staked_yen() == CAP
+
+
+@pytest.mark.parametrize(
+    "case", ["history_shows_it", "history_lacks_it", "history_ambiguous", "unconfirmed_receipt"]
+)
+def test_a_restart_reconciles_each_open_submission_before_placing_anything(case):
+    arm()
+    account = Account()
+    at_click: list[bytes] = []
+    first_clock = FakeClock(t_minus(1, 180))
+    mode = "missing" if case == "unconfirmed_receipt" else "true"
+    first, _ = make(
+        first_clock, account=account, history_mode=mode, on_submit=_copy_log_at_click(at_click)
+    )
+    attempt_race(first, first_clock, 1, horse=5)
+    owners = pat.Purchase(  # the owner's own bet, identical but for its receipt
+        race_id=rid(1), pool="WIN", combination="5", stake_yen=TEST_STAKE, receipt_no="7770"
+    )
+    if case == "unconfirmed_receipt":  # the receipt was read, the history did not show it
+        assert logged_outcomes() == ["unconfirmed"]
+        pat.kill_switch_path(DAY).unlink()  # the owner checked and lifts the kill switch
+        account.purchases.append(owners)
+    else:  # the process died after the click
+        bet_log_path(DAY).write_bytes(at_click[0])
+        assert attempts()[-2:] == ["prepared", "submitting"], "no durable intent at the click"
+        if case == "history_lacks_it":
+            account.purchases.clear()  # the click never reached 即PAT
+        elif case == "history_ambiguous":
+            account.purchases.append(owners)
+    race1_before = [p for p in account.purchases if p.race_id == rid(1)]
+
+    clock = FakeClock(post(1) + timedelta(minutes=5))  # race 1 is over, race 2 ahead
+    fresh, driver = make(clock, account=account)
+    races = {rid(1): post(1), rid(2): post(2)}
+    boards = {race: FakeBoards(clock, at, lag_s=45.0) for race, at in races.items()}
+    fresh.run(races, board_for=boards.__getitem__, flag_source=lambda race_id: None)
+
+    ours = placer_records()
+    race1 = [r for r in ours if r["race_id"] == rid(1)]
+    race2 = [r for r in ours if r["race_id"] == rid(2)]
+    reconciled = case in ("history_shows_it", "unconfirmed_receipt")
+    assert race1, "race 1's submission left no line"
+    assert race1[-1]["attempt"] == ("placed" if reconciled else "unconfirmed")
+    assert bet_key(race1[-1]) == (rid(1), "WIN", "5", TEST_STAKE, "favourite", True)
+    assert [p for p in account.purchases if p.race_id == rid(1)] == race1_before, "a retry"
+    assert rid(1) not in driver.opened
+    if reconciled:
+        assert not pat.kill_switch_path(DAY).exists()
+        assert [b["race_id"] for b in driver.submitted] == [rid(2)]
+        assert ours.index(race1[-1]) < ours.index(race2[0]), "placed before reconciling"
+        assert log_of().staked_yen() == 2 * TEST_STAKE
+    else:  # still reserved: the kill switch, and nothing more today
+        assert pat.kill_switch_path(DAY).exists()
+        assert driver.submitted == [] and driver.opened == [] and race2 == []
+        assert log_of().staked_yen() == TEST_STAKE
+    assert at_rest(driver)
+
+
+def test_a_purchase_refused_at_the_click_is_rejected_and_reserves_nothing():
+    arm()
+    account = Account()
+    clock = FakeClock(t_minus(1, 180))
+    placer, driver = make(clock, account=account, submit_rejects=True)
+
+    result, _ = attempt_race(placer, clock, 1, horse=5)
+
+    assert result.outcome == "rejected"
+    assert account.purchases == [] and len(driver.rejected) == 1
+    assert not pat.kill_switch_path(DAY).exists()
+    assert at_rest(driver), "the refused slip was left on the confirm screen"
+    assert attempts()[-3:] == ["prepared", "submitting", "rejected"]
+    assert log_of().staked_yen() == 0
+    assert log_of().check(TEST_STAKE).staked_yen == 0
+    assert len(driver.submitted) == 0
+    driver.submit_rejects = False  # nothing is retried; the next race goes ahead
+    later, _ = attempt_race(placer, clock, 2, horse=5)
+    assert later.outcome == "placed"
+    assert log_of().staked_yen() == TEST_STAKE
+    dividends = pd.DataFrame(
+        {
+            "race_id": [rid(1), rid(2)],
+            "pool": ["WIN", "WIN"],
+            "combination": ["5", "5"],
+            "dividend": [420.0, 350.0],
+            "is_refund": [False, False],
+        }
+    )
+    day = totals(settle_bets(pd.DataFrame(log_of().read()), dividends))
+    assert (day["n_bets"], day["staked_yen"]) == (1, TEST_STAKE)
+    assert day["paid_yen"] == pytest.approx(350.0)
 
 
 @pytest.mark.parametrize("when", ["before_the_run", "between_races", "while_waiting"])
@@ -741,19 +1170,25 @@ def test_every_attempt_is_in_the_chained_log_and_only_a_placed_bet_counts_and_se
     arm()
     outcomes.append(attempt_race(placer, clock, 2, horse=5)[0].outcome)
     outcomes.append(attempt_race(placer, clock, 3, horse=5, stake=200)[0].outcome)
-    outcomes.append(attempt_race(placer, clock, 4, horse=5, lag=80.0)[0].outcome)
+    outcomes.append(attempt_race(placer, clock, 4, horse=5, lag=NO_BOARD)[0].outcome)
     assert outcomes == ["paper", "placed", "refused", "cancelled"]
 
     records = log_of().read()  # verifies the whole chain
-    assert len(records) == len(bet_log_path(DAY).read_bytes().splitlines()) == 6
+    assert len(records) == len(bet_log_path(DAY).read_bytes().splitlines())
     assert all(r.get("source") != "placer" for r in records[:2])  # the hand-placed bets
     ours = records[2:]
-    assert [r["source"] for r in ours] == ["placer"] * 4
-    assert [r["attempt"] for r in ours] == outcomes
-    assert [r["test"] for r in ours] == [True] * 4
-    assert [(r["race_id"], r["pool"], r["combination"]) for r in ours] == [
+    assert [r["source"] for r in ours] == ["placer"] * len(ours)
+    done = [r for r in ours if r["attempt"] not in INTENT]
+    assert [r["attempt"] for r in done] == outcomes
+    assert [r["test"] for r in done] == [True] * 4
+    assert [(r["race_id"], r["pool"], r["combination"]) for r in done] == [
         (rid(n), "WIN", "5") for n in (1, 2, 3, 4)
     ]
+    # the one clicked has its intent before it; nothing else was ever about to be submitted
+    i = ours.index(done[1])
+    assert [r["attempt"] for r in ours[i - 2 : i + 1]] == ["prepared", "submitting", "placed"]
+    assert len({bet_key(r) for r in ours[i - 2 : i + 1]}) == 1
+    assert [r["race_id"] for r in ours if r["attempt"] == "submitting"] == [rid(2)]
     staked = 2 * FLAT + TEST_STAKE  # the hand-placed bets and the one placed
     assert log_of().staked_yen() == staked
     check = log_of().check(TEST_STAKE)
@@ -821,13 +1256,14 @@ def test_a_board_without_a_price_selects_nothing(odds):
     assert pat.select_test_bet(rid(1), board, lambda race_id: None) is None
 
 
-def test_the_run_picks_each_bet_on_the_latest_board_at_t_minus_3_in_post_order():
+def test_the_run_picks_each_bet_at_t_minus_3_and_decides_on_the_board_seen_by_the_cutoff():
     races = {  # given out of post order
         rid(5, "HSN"): jst(DAY, 11, 0),
         rid(7, "CKY"): jst(DAY, 11, 25),
         rid(3, "NAK"): jst(DAY, 10, 35),
     }
-    # the favourite up to post - 6, from post - 5 to post - 3, and from post - 2
+    # the favourite up to post - 4 (the latest board at T-3), on post - 3 (the latest by the
+    # cutoff, published 45 s after its stamp), and from post - 2 (readable only after the cutoff)
     plan = {rid(3, "NAK"): (1, 4, 6), rid(5, "HSN"): (2, 5, 3), rid(7, "CKY"): (8, 3, 1)}
     flags = {rid(5, "HSN"): 9}
 
@@ -836,7 +1272,7 @@ def test_the_run_picks_each_bet_on_the_latest_board_at_t_minus_3_in_post_order()
 
         def odds(stamp: datetime) -> dict[int, float]:
             k = (races[race] - stamp) / timedelta(minutes=1)
-            favourite = early if k >= 6 else middle if k >= 3 else late
+            favourite = early if k >= 4 else middle if k >= 3 else late
             return {h: 1.9 if h == favourite else 5.0 + h for h in range(1, 11)}
 
         return odds
@@ -852,13 +1288,17 @@ def test_the_run_picks_each_bet_on_the_latest_board_at_t_minus_3_in_post_order()
 
     in_order = [rid(3, "NAK"), rid(5, "HSN"), rid(7, "CKY")]
     assert [r.outcome for r in results] == ["placed"] * 3
-    assert driver.opened == in_order
+    assert list(dict.fromkeys(driver.opened)) == in_order
+    prefilled = [
+        next(c["horse_no"] for c in driver.confirmed if c["race_id"] == r) for r in in_order
+    ]
+    assert prefilled == [1, 9, 8]  # the T-3 picks: the favourites of post - 4 and the flag
     assert [(b["race_id"], b["horse_no"]) for b in driver.submitted] == [
         (rid(3, "NAK"), 4),
-        (rid(5, "HSN"), 9),
+        (rid(5, "HSN"), 9),  # flagged: kept whoever the favourite is
         (rid(7, "CKY"), 3),
     ]
-    assert [(r["race_id"], r["combination"]) for r in placer_records()] == [
+    assert [(r["race_id"], r["combination"]) for r in outcome_records()] == [
         (rid(3, "NAK"), "4"),
         (rid(5, "HSN"), "9"),
         (rid(7, "CKY"), "3"),
@@ -872,13 +1312,7 @@ def test_the_run_picks_each_bet_on_the_latest_board_at_t_minus_3_in_post_order()
 
 @pytest.mark.parametrize("max_tests", [MAX_TESTS, 2])
 def test_the_run_stops_after_the_days_test_bets(max_tests):
-    limits = (
-        None
-        if max_tests == MAX_TESTS
-        else pat.PlacerLimits(
-            day_cap_yen=CAP, flat_stake_yen=FLAT, test_stake_yen=TEST_STAKE, max_tests_per_day=2
-        )
-    )
+    limits = None if max_tests == MAX_TESTS else placer_limits(max_tests_per_day=2)
     arm()
     clock = FakeClock(post(1) - timedelta(minutes=10))
     placer, driver = make(clock, limits)
@@ -889,11 +1323,38 @@ def test_the_run_stops_after_the_days_test_bets(max_tests):
 
     assert [b["race_id"] for b in driver.submitted] == [rid(n) for n in range(1, max_tests + 1)]
     assert driver.opened == [rid(n) for n in range(1, max_tests + 1)]
-    assert attempts().count("placed") == max_tests
+    assert logged_outcomes().count("placed") == max_tests
     assert log_of().staked_yen() == TEST_STAKE * max_tests
 
 
 # ---------------------------------------------------------------- timing
+
+
+TIMING_FIELDS = {
+    "race_id",
+    "horse_no",
+    "prefill_horse_no",
+    "test",
+    "outcome",
+    "reason",
+    "receipt_no",
+    "post_utc",
+    "close_utc",
+    "cutoff_utc",
+    "login_ok_utc",
+    "prefill_start_utc",
+    "slip_ready_utc",
+    "refills",
+    "polls",
+    "decision_stamp_utc",
+    "decision_seen_utc",
+    "decision_age_s",
+    "decision_minutes",
+    "submit_utc",
+    "receipt_utc",
+    "history_utc",
+}
+POLL_FIELDS = {"start_utc", "end_utc", "stamp_utc", "late"}
 
 
 def test_the_timing_record_carries_every_step_of_each_attempt(D):
@@ -901,68 +1362,137 @@ def test_the_timing_record_carries_every_step_of_each_attempt(D):
     clock = FakeClock(t_minus(5, 180))
     placer, driver = make(clock)
 
-    result, boards = attempt_race(placer, clock, 5, horse=6, lag=47.0)
-    late, late_boards = attempt_race(placer, clock, 6, horse=1, lag=90.0)
+    # pre-filled on 1, re-filled on post - 3's favourite at T-1:36; every read takes 0.3 s
+    result, boards = attempt_race(
+        placer, clock, 5, horse=1, lag=45.0, read_s=0.3, odds=moving_odds(post(5))
+    )
+    first_calls = list(driver.calls)
+    late, late_boards = attempt_race(placer, clock, 6, horse=5, lag=NO_BOARD, read_s=0.3)
 
     assert (result.outcome, late.outcome) == ("placed", "cancelled")
     assert pat.timing_path(DAY) == D / "bets" / "pat-timing" / "2026-12-05.jsonl"
     placed, cancelled = timing_records()
-    login, confirm = driver.first("login"), driver.first("reach_confirm")
-    submit, history = driver.first("submit"), driver.first("history")
-    assert (placed["race_id"], placed["outcome"]) == (rid(5), "placed")
+    assert TIMING_FIELDS <= set(placed) and TIMING_FIELDS <= set(cancelled)
+    login, submit, history = driver.first("login"), driver.first("submit"), driver.first("history")
+    opens = [c for c in first_calls if c.name == "open_win_slip"]
+    confirms = [c for c in first_calls if c.name == "reach_confirm"]
+    assert (len(opens), len(confirms)) == (2, 2)
+
+    assert (placed["race_id"], placed["outcome"], placed["test"]) == (rid(5), "placed", True)
+    assert (placed["prefill_horse_no"], placed["horse_no"]) == (1, FAV_BY_K[3])
     assert close(utc(placed["post_utc"]), post(5))
+    assert close(utc(placed["close_utc"]), close_at(5))
+    assert close(utc(placed["cutoff_utc"]), cutoff(5))
     assert close(utc(placed["login_ok_utc"]), login.end)
-    assert close(utc(placed["slip_ready_utc"]), confirm.end)
-    polls = [(utc(p["fetched_utc"]), utc(p["stamp_utc"])) for p in placed["polls"]]
+    assert t_minus(5, 180) - MS <= utc(placed["prefill_start_utc"]) <= opens[0].start + MS
+    assert close(utc(placed["slip_ready_utc"]), confirms[0].end)
+    # every read: its start, its response end, its stamp, none late
+    polls = placed["polls"]
     assert len(polls) == len(boards.reads)
-    pairs = zip(polls, boards.reads, strict=True)
-    assert all(close(a, b) and close(s, t) for (a, s), (b, t) in pairs)
-    assert close(utc(placed["post2_seen_utc"]), boards.first_seen(boards.post2))
-    assert close(utc(placed["post2_stamp_utc"]), boards.post2)
+    for poll, (start, stamp), end in zip(polls, boards.reads, boards.ends, strict=True):
+        assert POLL_FIELDS <= set(poll)
+        assert close(utc(poll["start_utc"]), start) and close(utc(poll["end_utc"]), end)
+        assert close(utc(poll["stamp_utc"]), stamp)
+        assert poll["late"] is False
+    # the decision: the post - 3 board, first brought by the read at T-1:36, 100 s old at D
+    _, seen = boards.first_read(stamp_k(5, 3))
+    assert close(utc(placed["decision_stamp_utc"]), stamp_k(5, 3))
+    assert close(utc(placed["decision_seen_utc"]), seen)
+    assert placed["decision_age_s"] == pytest.approx(100.0, abs=1e-3)
+    assert placed["decision_minutes"] == 3
+    [refill] = placed["refills"]
+    assert refill["horse_no"] == FAV_BY_K[3]
+    assert seen - MS <= utc(refill["start_utc"]) <= opens[1].start + MS
+    assert close(utc(refill["ready_utc"]), confirms[1].end)
     assert close(utc(placed["submit_utc"]), submit.start)
+    assert utc(placed["submit_utc"]) <= cutoff(5)
     assert close(utc(placed["receipt_utc"]), submit.end)
     assert close(utc(placed["history_utc"]), history.end)
 
     assert (cancelled["race_id"], cancelled["outcome"]) == (rid(6), "cancelled")
     assert close(utc(cancelled["post_utc"]), post(6))
+    assert close(utc(cancelled["close_utc"]), close_at(6))
+    assert close(utc(cancelled["cutoff_utc"]), cutoff(6))
     assert close(utc(cancelled["login_ok_utc"]), login.end)  # the session's one login
     assert driver.names().count("login") == 1
-    second_confirm = [c for c in driver.calls if c.name == "reach_confirm"][1]
-    assert close(utc(cancelled["slip_ready_utc"]), second_confirm.end)
+    later_confirm = [c for c in driver.calls[len(first_calls) :] if c.name == "reach_confirm"][0]
+    assert close(utc(cancelled["slip_ready_utc"]), later_confirm.end)
     assert len(cancelled["polls"]) == len(late_boards.reads)
-    for name in ("post2_seen_utc", "post2_stamp_utc", "submit_utc", "receipt_utc", "history_utc"):
+    assert cancelled["refills"] == []
+    for name in (
+        "decision_stamp_utc",
+        "decision_seen_utc",
+        "decision_age_s",
+        "decision_minutes",
+        "submit_utc",
+        "receipt_utc",
+        "history_utc",
+    ):
         assert cancelled[name] is None, name
 
 
-def _timing(n: int, outcome: str, seen=None, submit=None, receipt=None) -> dict:
-    stamp = post(n) - timedelta(minutes=2)
+def _timing(n, outcome, *, k=None, close_s=CLOSE_S, margin_s=MARGIN_S, seen=None, submit=None):
+    """A timing line of race n decided on its post - k board (None: no board), seen, clicked and
+    accepted ``seen``, ``submit`` and ``submit`` + 1.2 or 1.5 s after that stamp."""
+    stamp = None if k is None else stamp_k(n, k)
+    cut = cutoff(n, close_s, margin_s)
+    receipt = None if submit is None else submit + (1.2 if n % 2 else 1.5)
 
     def at(seconds):
-        return None if seconds is None else (stamp + timedelta(seconds=seconds)).isoformat()
+        if seconds is None or stamp is None:
+            return None
+        return (stamp + timedelta(seconds=seconds)).isoformat()
 
     return {
         "race_id": rid(n),
+        "horse_no": 5,
+        "prefill_horse_no": 5,
+        "test": True,
         "outcome": outcome,
+        "reason": None,
+        "receipt_no": None,
         "post_utc": post(n).isoformat(),
+        "close_utc": close_at(n, close_s).isoformat(),
+        "cutoff_utc": cut.isoformat(),
         "login_ok_utc": (post(1) - timedelta(minutes=5)).isoformat(),
-        "slip_ready_utc": (post(n) - timedelta(seconds=176)).isoformat(),
-        "polls": [{"fetched_utc": at(seen), "stamp_utc": stamp.isoformat()}] if seen else [],
-        "post2_seen_utc": at(seen),
-        "post2_stamp_utc": stamp.isoformat() if seen is not None else None,
+        "prefill_start_utc": (post(n) - timedelta(seconds=180)).isoformat(),
+        "slip_ready_utc": (post(n) - timedelta(seconds=178)).isoformat(),
+        "refills": [],
+        "polls": (
+            [{"start_utc": at(seen), "end_utc": at(seen), "stamp_utc": at(0), "late": False}]
+            if seen is not None
+            else []
+        ),
+        "decision_stamp_utc": at(0),
+        "decision_seen_utc": at(seen),
+        "decision_age_s": None if stamp is None else (cut - stamp).total_seconds(),
+        "decision_minutes": k,
         "submit_utc": at(submit),
         "receipt_utc": at(receipt),
         "history_utc": at(None if receipt is None else receipt + 2.0),
     }
 
 
-# race 9: seen 46.3 s after its stamp, submitted 0.5 s later, accepted 1.2 s later, 12.0 s before
-# the T-1 close; race 10: 52.7, 0.9, 1.5 and 4.9; race 11: cancelled, no latency
+# race 9, on its post - 3 board: seen 46.3 s after the stamp, clicked 53.3 s later (0.4 s before
+# D), accepted 1.2 s later, 19.2 s before C, the board 100 s old at D; race 10, C at post - 50 s
+# and its post - 2 board: 36.2, 13.3, 1.5, 19.0 and 50; race 11 cancelled with no board; race 12
+# paper on its post - 4 board, seen 82 s after the stamp, 160 s old at D
 TIMED = [
-    (_timing(9, "placed", 46.3, 46.8, 48.0), (46.3, 0.5, 1.2, 12.0)),
-    (_timing(10, "placed", 52.7, 53.6, 55.1), (52.7, 0.9, 1.5, 4.9)),
-    (_timing(11, "cancelled"), (None, None, None, None)),
+    (_timing(9, "placed", k=3, seen=46.3, submit=99.6), (46.3, 53.3, 1.2, 19.2, 100.0)),
+    (
+        _timing(10, "placed", k=2, close_s=50, seen=36.2, submit=49.5),
+        (36.2, 13.3, 1.5, 19.0, 50.0),
+    ),
+    (_timing(11, "cancelled"), (None, None, None, None, None)),
+    (_timing(12, "paper", k=4, seen=82.0), (82.0, None, None, None, 160.0)),
 ]
-LATENCIES = ("stamp_to_seen_s", "seen_to_submit_s", "submit_to_receipt_s", "margin_to_close_s")
+LATENCIES = (
+    "stamp_to_seen_s",
+    "seen_to_submit_s",
+    "submit_to_receipt_s",
+    "margin_to_close_s",
+    "board_age_s",
+)
 
 
 @pytest.mark.parametrize(("record", "expected"), TIMED)
@@ -1014,7 +1544,7 @@ def test_the_credentials_appear_in_no_record_log_output_or_error(D, caplog, caps
     arm()
     outcomes.append(attempt_race(placer, clock, 3)[0].outcome)
     outcomes.append(attempt_race(placer, clock, 4, stake=200)[0].outcome)
-    outcomes.append(attempt_race(placer, clock, 5, lag=90.0)[0].outcome)
+    outcomes.append(attempt_race(placer, clock, 5, lag=NO_BOARD)[0].outcome)
     shaky, _ = make(clock, account=account, history_mode="missing")
     outcomes.append(attempt_race(shaky, clock, 6)[0].outcome)
     assert outcomes == ["paper", "placed", "refused", "cancelled", "unconfirmed"]
