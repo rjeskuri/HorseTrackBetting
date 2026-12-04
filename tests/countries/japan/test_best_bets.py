@@ -36,12 +36,17 @@ test_best_bets_page.py):
   venue's next race (its first race whose post time, read from the post-time sidecar as the feeds
   read it, so a delayed post counts, is after now()) as {"race": {"race_id", "race_no",
   "post_utc"} or None, "checkpoint_min", "frozen", "measured_at", "cells", "best_bets",
-  "unmatched", "by_pool"}. The board at checkpoint k is `snapshot.live_checkpoint` (#818): the
-  latest capture whose page clock (source_update_utc) is at or before post - k among those fetched
-  by now(), projected with `models.nowcast`; `frozen` is false at T-11 and T-6 and true at the
-  final checkpoint. `measured_at` names the rows read: "T-11" at T-11, "T-6" at T-6 and at the
-  final checkpoint, where the T-6 rows are read on the board projected with the live fit's logged
-  cells and `cells` is "logged: <n> days", n the logged days of the fit's manifest
+  "unmatched", "by_pool"}. The board at T-11 and T-6 is `snapshot.live_checkpoint_by_stamp`'s
+  (#1141: none before the wall clock post - k, no bet; from it on the latest page stamped, its
+  page clock floored to the minute, at or before post - k that was fetched by now: the page
+  stamped post - k from its first fetch on, an older page before it; the decision moment it
+  carries is test_best_bets_stamp.py's); at the final
+  checkpoint `snapshot.live_checkpoint` (#818): the latest capture whose page clock
+  (source_update_utc) is at or before post - k among those fetched by now(). Either is projected
+  with `models.nowcast`; `frozen` is false at T-11 and T-6 and true at the final checkpoint.
+  `measured_at` names the rows read: "T-11" at T-11, "T-6" at T-6 and at the final checkpoint,
+  where the T-6 rows are read on the board projected with the live fit's logged cells and
+  `cells` is "logged: <n> days", n the logged days of the fit's manifest
   (`models/japan/v0/manifest-nowcast-live-<models.ids["nowcast"]>.json` under the data dir, as
   `nowcast_folds.fit_live` writes it). A day with no race left at the venue gives race None and no
   best bets.
@@ -73,7 +78,7 @@ from horsetrack.countries.japan.research import predicted_final as pf
 # isort: split
 import best_bets_fakes as fx
 from decision_fakes import shipped_primary_min, use_primary_min
-from shadow_fakes import FakeWin, Race, SyntheticDay
+from shadow_fakes import FakeWin, Race, SyntheticDay, capture_rows, log_path
 
 UTC = fx.UTC
 
@@ -352,9 +357,11 @@ def test_after_the_last_race_there_is_no_next_race():
 
 
 def test_the_board_is_the_latest_capture_by_page_clock():
-    """#818: the board at T-k is the latest capture whose page clock is at or before post - k
-    among those fetched by now (`snapshot.live_checkpoint`), like for like with the history
-    boards: not the latest fetched by post - k, not the board as of now (fx.PAGE_TIMELINE)."""
+    """#818: the board at the final checkpoint is the latest capture whose page clock is at or
+    before post - k among those fetched by now (`snapshot.live_checkpoint`): not the latest
+    fetched by post - k, not the board as of now. #1141: at T-11 and T-6 it is the latest page
+    stamped (its clock floored to the minute) at or before post - k fetched by now, the page
+    stamped post - k from its fetch on (fx.PAGE_TIMELINE)."""
     fx.write_page_clock_day()
     post = fx.PAGE_POST.astimezone(UTC)
     for now, checkpoint, frozen, board in fx.PAGE_TIMELINE:
@@ -387,7 +394,7 @@ def test_t6_rows_are_read_at_the_final_checkpoint_with_logged_cells_and_say_so()
             check_by_pool(got, expected_by_pool("B", 6), where)
             fx.check_unmatched(got["unmatched"], fx.FINAL_MIN, where)
     # the label moves with the checkpoint: T-11's rows at T-11, T-6's at T-6
-    for at, k in ((fx.jst(9, 54), 11), (fx.jst(10, 0), 6)):
+    for at, k in ((fx.jst(9, 58), 11), (fx.jst(10, 0), 6)):
         got = build("TOK", at)
         assert (got["checkpoint_min"], got["measured_at"]) == (k, f"T-{k}"), at
         fx.check_bets(got["best_bets"], "A", k, f"TOK 1 T-{k}")
@@ -425,7 +432,7 @@ def test_v1_t10_t5_t2_rows_are_not_matched():
 def test_the_leaderboard_decides_the_bets_not_the_model():
     """Same day, same moment, other leaderboard values: other bets; the models are unchanged."""
     fx.write_day()
-    at = fx.jst(9, 54)  # TOK 1 at T-11 on board A
+    at = fx.jst(9, 58)  # TOK 1 at T-11 on board A (the page stamped 9:54, fetched 9:54:45)
     flipped = [
         replace(r, shrunk_per_100=200.0) if r.rule == fx.QUIN12 and r.shrunk_per_100 else r
         for r in fx.all_rows()
@@ -522,6 +529,9 @@ def test_entries_are_grouped_by_their_rows_pool_in_page_order():
         got = build(venue, now)
         k = fx.measured(cp)  # the rows read: T-6's at the final checkpoint (#818)
         where = f"{venue} {now:%H:%M:%S} {board} T-{cp}"
+        if board is None:  # #1103: the stamped board is not fetched yet: no entry at all
+            assert got["by_pool"] == [] and got["best_bets"] == [], where
+            continue
         check_by_pool(got, expected_by_pool(board, k), where)
         # nothing is dropped: every rule that buys a ticket has an entry, once
         n_entries = sum(len(g["entries"]) for g in got["by_pool"])
@@ -543,7 +553,7 @@ def test_entries_are_grouped_by_their_rows_pool_in_page_order():
                 assert all(t["pool"] == group["pool"] for t in e["tickets"]), where
     # A at T-11 by hand: by value the pools would run WIN, Wide, Trio, Trifecta, Exacta, Quinella;
     # the page's order is WIN, Quinella, Wide, Exacta, Trio, Trifecta, and PLACE (no ticket) is out
-    got = build("TOK", fx.jst(9, 54))
+    got = build("TOK", fx.jst(9, 58))
     assert [g["pool"] for g in got["by_pool"]] == [
         "WIN", "QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO", "TIERCE",
     ]  # fmt: skip
@@ -562,7 +572,7 @@ def test_rows_buying_the_same_tickets_are_one_entry_naming_the_others():
     clone = fx.row(fx.TOP1, 120.0, k=11, oid=f"{X435_V2}/clone-of-top1@T-11")
     low = fx.row(fx.TOP1, 40.0, k=11, oid=f"{X435_V2}/low-clone@T-11")
     rows = fx.scored_rows(11) + [clone, low]
-    got = build("TOK", fx.jst(9, 54), rows)
+    got = build("TOK", fx.jst(9, 58), rows)
     win = next(g for g in got["by_pool"] if g["pool"] == "WIN")
     assert [e["option_id"] for e in win["entries"]] == [
         fx.option_id(fx.TOP1, 11),
@@ -613,7 +623,7 @@ def test_each_pool_keeps_its_own_top_15(monkeypatch):
         for name, shrunk, combos in rules:
             _synthetic_rule(monkeypatch, name, pool, combos)
             rows.append(fx.row(name, shrunk, k=11, family=N8_V2, pool=pool))
-    got = build("TOK", fx.jst(9, 54), rows)
+    got = build("TOK", fx.jst(9, 58), rows)
     assert [g["pool"] for g in got["by_pool"]] == ["WIN", "FORECAST", "TRIO"]
     for group in got["by_pool"]:
         rules = spec[group["pool"]]
@@ -638,7 +648,7 @@ def test_a_row_without_a_pool_is_listed_under_other():
     no_pool = (fx.TOP1, fx.TRIO_BOX)
     rows = [replace(r, pool=None) if r.rule in no_pool else r for r in fx.scored_rows(11)]
     assert sum(r.pool is None for r in rows) == 2
-    got = build("TOK", fx.jst(9, 54), rows)
+    got = build("TOK", fx.jst(9, 58), rows)
     want = expected_by_pool("A", 11, no_pool=no_pool)
     check_by_pool(got, want, "A T-11, two rows without a pool")
     assert [g["pool"] for g in got["by_pool"]][-1] == OTHER
@@ -650,7 +660,7 @@ def test_a_row_without_a_pool_is_listed_under_other():
     # the rest of their pools stay where they were; nothing is dropped
     assert sum(len(g["entries"]) for g in got["by_pool"]) == 8
     # and with every row in a pool there is no Other group
-    plain = build("TOK", fx.jst(9, 54))
+    plain = build("TOK", fx.jst(9, 58))
     assert OTHER not in [g["pool"] for g in plain["by_pool"]]
 
 
@@ -670,18 +680,24 @@ def test_a_day_without_a_next_race_has_no_pool_groups():
 # descending, then the entries without one (a reason each), by race number. A race already run is
 # not listed; a day with no race left has `plans` [].
 #
-# NAK on the fakes' day (posts JST): 1 at 9:50 (run by now), 2 at 10:10 (4 min out at 10:06:
-# T-6), 3 at 10:45, 4 at 11:20, 5 at 11:55 (no capture: no board), 6 at 12:30. Each captured race
-# is captured once at 9:30 on board B (2), A (3, 4) or C (6). Each steered ensemble picks one plan:
-# 2 buys WIN 7 at 1.5 x (T-6's k1.5 row, 130), 3 WIN 6 above 2 x (T-11's k2, 140), 6 WIN 2 and 5
-# between 1.1 and 1.5 x (T-11's k1.1, 110); 4 has no member inputs.
+# NAK on the fakes' day (posts JST): 1 at 9:50 (run by now), then, at 10:07, 2 at 10:10 (T-6),
+# 3 at 10:14, 4 at 10:15, 5 at 10:16 (no capture: no board) and 6 at 10:17 (T-11). Each captured
+# race is captured at 9:30 on board B (2), A (3, 4) or C (6), and (#1103: a race's T-k board is
+# its page stamped post - k) on the same board in its page stamped at its checkpoint minute,
+# fetched 45 s after it (PLAN_STAMPS). Each steered ensemble picks one plan: 2 buys WIN 7 at 1.5 x
+# (T-6's k1.5 row, 130), 3 WIN 6 above 2 x (T-11's k2, 140), 6 WIN 2 and 5 between 1.1 and 1.5 x
+# (T-11's k1.1, 110); 4 has no member inputs. The posts are minutes apart so that one moment has
+# every race's stamped board: from #1103 a race far from its post has no board yet.
 
 PLAN_VENUE = "NAK"
-PLAN_POSTS = {1: fx.jst(9, 50), 2: fx.jst(10, 10), 3: fx.jst(10, 45), 4: fx.jst(11, 20),
-              5: fx.jst(11, 55), 6: fx.jst(12, 30)}  # fmt: skip
+PLAN_POSTS = {1: fx.jst(9, 50), 2: fx.jst(10, 10), 3: fx.jst(10, 14), 4: fx.jst(10, 15),
+              5: fx.jst(10, 16), 6: fx.jst(10, 17)}  # fmt: skip
 PLAN_BOARDS = {1: "A", 2: "B", 3: "A", 4: "A", 6: "C"}
 PLAN_BOOSTS = {2: {7: 0.6}, 3: {6: 0.9}, 4: {6: 0.9}, 6: {2: 0.25, 5: 0.3}}
-PLAN_NOW = fx.jst(10, 6)
+PLAN_NOW = fx.jst(10, 7)
+PLAN_LATER = fx.jst(10, 14, 30)  # 2 and 3 have run; 4 and 5 at the final minute, 6 at T-6
+# (race, checkpoint) of each page stamped post - k (#1103)
+PLAN_STAMPS = [(2, 6), (3, 11), (4, 11), (6, 11), (6, 6)]
 PLAN_NAMES = {h: f"Synthetic Nakayama {h}" for h in range(1, 9)}
 
 
@@ -702,6 +718,13 @@ def write_plan_day() -> None:
     for no, board in PLAN_BOARDS.items():
         r = races[no]
         day.capture(Race(fx.DAY, PLAN_VENUE, no, r.post, fx.BASES[board]), at, 1.0)
+    pages = sorted((PLAN_POSTS[no] - timedelta(minutes=k), no) for no, k in PLAN_STAMPS)
+    for stamp, no in pages:  # in fetch order: each fetched fx.STAMP_LAG after its stamp
+        race = Race(fx.DAY, PLAN_VENUE, no, races[no].post, fx.BASES[PLAN_BOARDS[no]])
+        rows = capture_rows(race, (stamp + fx.STAMP_LAG).astimezone(UTC), 1.0)
+        for r in rows:
+            r["source_update_utc"] = stamp.astimezone(UTC).isoformat()
+        odds_log.append_capture(log_path(fx.DAY, PLAN_VENUE), rows)
     cards = paths.odds_snapshot_path("jra", fx.DAY.isoformat(), PLAN_VENUE).with_name(
         f"{PLAN_VENUE}.cards.jsonl.gz"
     )
@@ -817,13 +840,14 @@ def test_plans_are_one_per_upcoming_race_ranked_by_shrunk_return():
     )
     assert [e["plan"]["provisional"] for e in off["plans"] if e["plan"]] == [False] * 3
 
-    # an hour on, races 2 and 3 have run: 6 is first, 4 and 5 still listed without a plan
+    # later, races 2 and 3 have run: 6 (at T-6, its page stamped 10:11) is first, 4 and 5 still
+    # listed without a plan
     later = bb.build_best_bets(fx.DAY, venue=PLAN_VENUE, leaderboard=rows, models=plan_models(),
-                               now=lambda: fx.jst(11, 6).astimezone(UTC),
+                               now=lambda: PLAN_LATER.astimezone(UTC),
                                ensemble_inputs=plan_inputs)  # fmt: skip
     assert [e["race_no"] for e in later["plans"]] == [6, 4, 5]
     # after the last race there is no plan
     done = bb.build_best_bets(fx.DAY, venue=PLAN_VENUE, leaderboard=rows, models=plan_models(),
-                              now=lambda: fx.jst(12, 40).astimezone(UTC),
+                              now=lambda: fx.jst(10, 20).astimezone(UTC),
                               ensemble_inputs=plan_inputs)  # fmt: skip
     assert done["race"] is None and done["plans"] == []

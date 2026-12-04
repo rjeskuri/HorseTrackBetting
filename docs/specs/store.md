@@ -51,6 +51,7 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
 | `horses` | one horse, static attributes | `horse_id` |
 | `horse_runs` | one run on a horse's form table | `horse_id, race_date, race_index` |
 | `horse_pedigree` | one horse's pedigree | `horse_id` |
+| `jrdb_horse_pedigree` | one horse's pedigree, JRDB UKC over netkeiba (jra, written by the JRDB build, #752) | `horse_id` |
 | `jrdb_pre_race` | one JRDB pre-race row matched to a runner | `race_id, horse_no` |
 | `jrdb_post_race` | one JRDB post-race row matched to a runner | `race_id, horse_no` |
 | `jrdb_races` | one JRDB BAC race programme row matched to a race (#910) | `race_id` |
@@ -101,10 +102,13 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   placing_raw, race_id`.
 - **horse_pedigree**: written only for sources with pedigree pages. `sire_name, dam_name,
   dam_sire_name` as printed, their `*_norm` forms (NFKC and casefold), `sire_id, dam_id,
-  dam_sire_id` (null where the page does not link them), `source_race_id, scraped_utc`. For jra,
-  `horsetrack japan jrdb build` rewrites it when JRDB UKC is delivered: UKC's rows, plus the
-  netkeiba rows for horses UKC lacks, in `jrdb.pedigree.OUTPUT_COLUMNS` (the netkeiba-only
-  columns dropped; see `countries/japan/jrdb/tables.py`).
+  dam_sire_id` (null where the page does not link them), `source_race_id, scraped_utc`. For jra
+  it is netkeiba's alone: `horsetrack japan jrdb build` never writes it (#752; E37 reads it, D21).
+- **jrdb_horse_pedigree** (jra, #752; `schemas.BESIDE_TABLES`, its columns the JRDB build's):
+  written by `horsetrack japan jrdb build` when JRDB UKC is delivered: UKC's rows, plus the
+  netkeiba `horse_pedigree` rows for horses UKC lacks, in `jrdb.pedigree.OUTPUT_COLUMNS` (the
+  netkeiba-only columns dropped; see `countries/japan/jrdb/tables.py`), keyed by `horse_id`. A
+  build layers the netkeiba table as it is then, never an earlier merge.
 - **jrdb_pre_race**, **jrdb_post_race**: JRDB rows matched to the store's races and runners: the
   jra store's, and the jravan store's (`processed_dir("jravan")`, #909) for every race the jra
   store lacks, so the 1999-2009 deliveries match; both read with holdout days dropped, and
@@ -386,6 +390,44 @@ store's.
   era term (`era_pre_reform`), and pre-2014 returns are measured at their own takeout
   (`takeout.payout_rate`, from `research/pre_reform_takeout.py`'s rates). The default read still refuses, so
   every family frozen under the original D10 reads exactly as frozen.
+
+## The Team-Nave odds history (ticket #1129)
+
+`teamnave_odds` is Team-Nave's GAMBLE-OS odds history for the JRA races from 2020-09-26, built by
+`horsetrack japan teamnave build` (`countries/japan/teamnave/tables.py`) from the raw replies the
+fetch keeps (`docs/specs/teamnave.md`). Like the jravan-only tables it is outside
+`schemas.TABLES` and outside `build.build_tables`: `read_table` and `connect` do not serve it, a
+reader opens its files itself, and it has no rule in `availability.yaml` yet, so the as-of views
+refuse it. It is its own table, not merged with the jravan or logger odds (the owner's scope of
+2026-12-04; a frame block is #1130).
+
+- **Layout**: one Parquet file per kind and year,
+  `processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet`, `<KIND>` the Team-Nave kind (`TAN`,
+  `FUKU`, `UMAFUKU`, `WAKU`, `WIDE`, `UMATAN`, `SANFUKU`; `SANTAN` not pulled, #1131), the year
+  the race day's. Each file is rewritten whole by a build, atomically.
+- **Grain**: one row per race x kind x snapshot x combination, a day's races in race id order and
+  each reply's rows in its own order.
+- **Columns**: `race_id` (the store's, `jra:<YYYY-MM-DD>:<venue>:<NN>`), `race_date` (date32, the
+  local race day), `kind`, `seq` (int32, the snapshot's 0-based index in the reply; Place's and
+  Wide's min and max lists are parallel), `stamp_label` (the snapshot's `rlsdttm` as served: the
+  JST board stamp `YYYYMMDDHHMM`, `PRE-LAST-ODDS` or `LAST-ODDS`), `stamp_utc` (timestamp[us,
+  UTC], the stamp in UTC; null for the two labels), `combination` (horse or bracket numbers
+  unpadded and comma-joined in the reply's order: `"3"`, `"1,2"`, Exacta's `"2,1"`, `"1,2,3"`),
+  `odds` (float64; Place's and Wide's minimum), `odds_hi` (float64; Place's and Wide's maximum,
+  null for every other kind), `scratched` (bool), `is_holdout_day` (bool).
+- **Missing values**: an unpriced combination (a zero price however spelt: `"0"`, `"0.0"`, `"00"`)
+  has null odds, a scratched one (`取消`) null odds and `scratched` true; a combination the reply
+  leaves blank (`""`) has no row, and a pool not sold (a reply with no combination) no row at all.
+- **Holdout days**: downloaded (the owner's decision of 2026-12-04: a download, not an opening)
+  and flagged: `is_holdout_day` is `core.eval.holdout.is_holdout_day("japan", race_date)` at
+  build. The files are written one row group per race day, so
+  `core.eval.holdout.read_development` skips a holdout day's group from the footer, unread; every
+  reader keeps holdout rows out unless a `LockedHoldout.open` is on record.
+- **Vendor gaps**: the days and races the vendor documents without a full history
+  (`config/teamnave.yaml`, `teamnave.gaps.vendor_gap`) hold what it served (often only
+  `LAST-ODDS`); no row is made up for them, and a gap is missing data, never "no change".
+- **Withheld**: `teamnave` is in `WITHHELD_SOURCES`; the table and every report built on it stay
+  under `$HORSETRACK_DATA_DIR`.
 
 ## Not here yet
 

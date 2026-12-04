@@ -49,20 +49,24 @@ from __future__ import annotations  # noqa: I001
 
 import itertools
 import math
+import sys
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from horsetrack.core.eval.registry import _spec_hash
 from horsetrack.countries.japan.betting import plans
 from horsetrack.countries.japan.betting.formations import TicketSet
 from horsetrack.countries.japan.board.snapshot import RaceBoard
 from horsetrack.countries.japan.models.v0.ordering import OrderingFit
 from horsetrack.countries.japan.models.v0.shadow_values import model_probabilities
 from horsetrack.countries.japan.research import predicted_final as pf
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research"))
+from day_cap_support import legacy_hash  # noqa: E402
 
 QUINELLA, WIDE, FORECAST, PLACE = "QUINELLA", "QUINELLA_PLACE", "FORECAST", "PLACE"
 UPSIDE_POOLS = (QUINELLA, WIDE, FORECAST)
@@ -489,7 +493,8 @@ def test_wide_chances_come_from_the_ordering_on_the_win_chances():
 
 def test_plan_grid_and_pools_are_unchanged():
     """With the hedge loaded and every spec built, #815's grid and pools hold their values and
-    the plan families frozen on them keep their spec hashes: the hedge adds no plan."""
+    the plan families frozen on them keep their spec hashes (#1162: a new body less its
+    research_day_cap_yen record): the hedge adds no plan."""
     module = hedge()
     win = {1: 1.3, 2: 4.0, 3: 6.0, 4: 9.0, 5: 15.0}
     m = {QUINELLA: {(1, 2): 0.5}, WIDE: {(1, 2): 0.5}, FORECAST: {(1, 2): 0.5, (2, 1): 0.5}}
@@ -520,5 +525,5 @@ def test_plan_grid_and_pools_are_unchanged():
     )
     assert plans.PLAN_GRID == want and len(want) == 66
     assert not any(isinstance(s, plans.PlanSpec) for s in module.HEDGE_GRID)
-    assert _spec_hash(plans_run.family_spec()) == PLANS_V1_HASH
-    assert _spec_hash(plans_run.family_spec(**plans_run.V2)) == PLANS_V2_HASH
+    assert legacy_hash(plans_run.family_spec()) == PLANS_V1_HASH
+    assert legacy_hash(plans_run.family_spec(**plans_run.V2)) == PLANS_V2_HASH

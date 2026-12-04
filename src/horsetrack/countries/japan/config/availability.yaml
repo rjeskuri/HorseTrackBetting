@@ -345,3 +345,17 @@ boards:
     logged_rows: fetched_utc, the odds_timeseries rule above
     checkpoints: T-11 and T-6, stamped at or before post - k min and read at post - k min + lag_s
     decision: owner decision 3a, 2026-11-29
+  # Team-Nave's odds history (the store table teamnave_odds, docs/specs/store.md), read by the
+  # frame's tn_late_t<k> blocks (#1130, the owner's scope of 2026-12-04; docs/specs/frame.md).
+  # #1147: Team-Nave's timed snapshots take Team-Nave's own lag, calibrated on the logger overlap
+  # (never the JRA-VAN lag above); the #1130 rule (the JRA-VAN lag) is the blocks' frozen rule 1.
+  # The PRE-LAST-ODDS and LAST-ODDS label snapshots carry no stamp and are on no board.
+  teamnave_boards:
+    rows: the timed snapshots of each pool (stamp_utc not null)
+    available: stamp_utc + lag_s, lag_s from Team-Nave's lag file
+    post_close: the named board out (stamp_utc + lag_s) at or after the post, kept and flagged
+    lag_file: $HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json
+    written_by: horsetrack japan teamnave parity
+    checkpoints: T-15, T-11 to T-1; each pool's board_available board, decided post - k + lag_s
+    vendor_gaps: a race in a final_only or partial gap of config/teamnave.yaml is on no board
+    decision: the owner's scope of 2026-12-04 on #1130

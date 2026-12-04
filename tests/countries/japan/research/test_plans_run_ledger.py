@@ -39,6 +39,7 @@ import pandas as pd
 import plans_run_support as P
 import pytest
 import test_plans_run_inputs as store  # #816's synthetic store: write_history, invoke
+from day_cap_support import legacy_body, legacy_hash
 
 from horsetrack.core.eval import holdout
 from horsetrack.core.eval.registry import _spec_hash, default_registry
@@ -278,9 +279,39 @@ def test_the_ledger_command_appends_no_record_and_changes_no_frozen_spec(ledgere
     assert ledgered.path.resolve().is_relative_to(ledgered.data)
 
     pr = plans_run()
-    assert _spec_hash(pr.family_spec()) == V1_SPEC_HASH, "the frozen v1 spec changed"
-    assert _spec_hash(pr.family_spec(**pr.V2)) == V2_SPEC_HASH, "the frozen v2 spec changed"
-    assert ledgered.path.name == f"{P.FAMILY}-{V1_SPEC_HASH[:12]}.parquet"
+    assert legacy_hash(pr.family_spec()) == V1_SPEC_HASH, "the frozen v1 spec changed"
+    assert legacy_hash(pr.family_spec(**pr.V2)) == V2_SPEC_HASH, "the frozen v2 spec changed"
+    assert ledgered.path.name == f"{P.FAMILY}-{_spec_hash(pr.family_spec())[:12]}.parquet"
+
+
+def test_a_family_frozen_before_1162_runs_and_is_recomputed_under_its_own_spec(
+    tmp_path, monkeypatch
+):
+    """#1162: v1 as frozen before (its body without research_day_cap_yen) still passes `plans-run
+    run`'s frozen check, its records capped at 30,000 yen, and `ledger` accepts it too and writes
+    its tickets under that spec's hash."""
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv(P.DATA_VAR, str(data))
+
+    def no_open(*args, **kwargs):
+        raise Forbidden("LockedHoldout.open was called: the run reads development days only")
+
+    monkeypatch.setattr(holdout.LockedHoldout, "open", no_open)
+    store.write_history()
+    body = legacy_body(plans_run().family_spec())
+    assert _spec_hash(body) == V1_SPEC_HASH
+    default_registry("japan").freeze_family(P.FAMILY, body)
+
+    ran = store.invoke(store.RUN)
+    assert ran.exit_code == 0, store.why(ran)
+    records = default_registry("japan").records(P.FAMILY)
+    assert len(records) == 2 * len(PLAN_GRID) * len(P.CHECKPOINTS)
+    assert {r.params["day_cap"] for r in records} == {30_000}
+    out = store.invoke(LEDGER)
+    assert out.exit_code == 0, store.why(out)
+    ledgers = files_of(data / "reports" / "ledgers")
+    assert list(ledgers) == [f"{P.FAMILY}-{V1_SPEC_HASH[:12]}.parquet"]
 
 
 def test_the_ledger_command_refuses_an_unfrozen_or_unknown_family(ledgered):

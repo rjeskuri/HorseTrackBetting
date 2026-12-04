@@ -37,6 +37,13 @@ Contract pinned here, module ``horsetrack.countries.japan.bets.log``:
   their records checked as a565ac0 checked a bet; they count like any other; ``record`` appends a
   format-2 line chained onto the last of them. A format-1 line after a format-2 line is tampering.
 - Holdout days: bets are written, read back and counted toward the cap like any other day.
+- The 即PAT placer's lines (#1111, #1146): ``source: placer``, ``test``, ``decision`` and
+  ``attempt``, one of paper, refused, cancelled, prepared, submitting, placed, rejected,
+  unconfirmed. A submission (race, pool, combination, decision) stakes once, from its
+  ``submitting`` line, whatever outcome lines follow (``placed``, ``unconfirmed``, both), and
+  nothing once ``rejected``; a ``prepared`` line stakes nothing; a ``placed`` or ``unconfirmed``
+  line with no ``submitting`` before it (#1111's) stakes once; ``over_cap`` follows the day's
+  staked total so counted.
 
 Every bet is synthetic. HORSETRACK_DATA_DIR points at tmp_path in every test.
 """
@@ -73,6 +80,9 @@ UTC = timezone.utc
 REPO = Path(__file__).resolve().parents[4]
 JAPAN_CONFIG = REPO / "src" / "horsetrack" / "countries" / "japan" / "config"
 BETS_PACKAGE = REPO / "src" / "horsetrack" / "countries" / "japan" / "bets"
+# The 即PAT placer (#1111), the bet-placement module D19's 2026-12-01 amendment (#1093) allows:
+# the only module of the package the no-placement scan below exempts.
+PLACER = BETS_PACKAGE / "pat.py"
 ZERO = "0" * 64
 DEV_DAY = date(2026, 11, 22)  # before the holdout start: development by any reading
 CAP = 30_000
@@ -1497,6 +1507,90 @@ def test_holdout_day_bets_are_logged_and_counted():
         assert log.record(bet(100, day=day))["day_status"] == status
 
 
+# ---------------------------------------------------------------- the placer's submissions (#1146)
+
+
+def placer_line(attempt: str, stake: int = 100, *, horse: int = 5, race: int = 11) -> dict:
+    """A synthetic line of the 即PAT placer (bets/pat.py), a favourite test bet at NAK."""
+    return bet(
+        stake,
+        venue="NAK",
+        race=race,
+        combination=str(horse),
+        source="placer",
+        test=True,
+        attempt=attempt,
+        decision="favourite",
+    )
+
+
+P, S = "prepared", "submitting"
+SUBMISSIONS = {  # a day's placer lines in order, (attempt, stake, horse): what they stake
+    "prepared, never clicked": ([(P, 300, 5)], 0),
+    "submitting, its outcome unknown": ([(P, 300, 5), (S, 300, 5)], 300),
+    "placed": ([(P, 300, 5), (S, 300, 5), ("placed", 300, 5)], 300),
+    "unconfirmed": ([(P, 200, 5), (S, 200, 5), ("unconfirmed", 200, 5)], 200),
+    "unconfirmed, then reconciled": (
+        [(P, 200, 5), (S, 200, 5), ("unconfirmed", 200, 5), ("placed", 200, 5)],
+        200,
+    ),
+    "rejected at the click": ([(P, 300, 5), (S, 300, 5), ("rejected", 300, 5)], 0),
+    "#1111's lines, no intent before them": ([("placed", 100, 5), ("unconfirmed", 200, 6)], 300),
+    "never submitted": ([("paper", 100, 5), ("refused", 200, 6), ("cancelled", 300, 7)], 0),
+    "two submissions, one open": (
+        [(P, 100, 5), (S, 100, 5), ("placed", 100, 5), (P, 200, 6), (S, 200, 6)],
+        300,
+    ),
+    "two submissions interleaved": (
+        [(P, 100, 5), (S, 100, 5), (P, 200, 6), (S, 200, 6), ("placed", 200, 6)]
+        + [("unconfirmed", 100, 5)],
+        300,
+    ),
+    "one placed, one rejected": (
+        [(P, 200, 5), (S, 200, 5), ("placed", 200, 5)]
+        + [(P, 100, 6), (S, 100, 6), ("rejected", 100, 6)],
+        200,
+    ),
+}
+
+
+@pytest.mark.parametrize(("lines", "staked"), list(SUBMISSIONS.values()), ids=list(SUBMISSIONS))
+def test_a_placer_submission_stakes_once_from_its_submitting_line_unless_rejected(lines, staked):
+    log, path = open_log()
+    log.record(bet(1_000, race=1))  # a hand-placed bet counts as before
+    for attempt, stake, horse in lines:
+        assert log.record(placer_line(attempt, stake, horse=horse))["attempt"] == attempt
+
+    total = 1_000 + staked
+    reader = BetLog(path, day=DEV_DAY, limits=NO_FLAT)  # from the file
+    assert [r.get("attempt") for r in reader.read()] == [None] + [a for a, _, _ in lines]
+    assert reader.staked_yen() == total
+    assert reader.check(100) == CapCheck(
+        fits=total + 100 <= CAP, staked_yen=total, remaining_yen=CAP - total, off_flat=False
+    )
+
+
+def test_a_submission_is_flagged_past_the_cap_at_its_reservation_only():
+    log, _ = open_log(limits=Limits(day_cap_yen=500, flat_stake_yen=None))
+    lines = [  # (attempt, stake, horse, the day's stake once written, over_cap)
+        (P, 300, 5, 0, False),
+        (S, 300, 5, 300, False),
+        ("placed", 300, 5, 300, False),  # its stake is the reservation's, not a second one
+        (P, 200, 6, 300, False),
+        (S, 200, 6, 500, False),  # at the cap, not past it
+        ("unconfirmed", 200, 6, 500, False),
+        (P, 100, 7, 500, False),
+        (S, 100, 7, 600, True),  # would take the day past the cap
+        ("rejected", 100, 7, 500, False),  # and did not
+        (P, 100, 8, 500, False),
+        (S, 100, 8, 600, True),
+    ]
+    for attempt, stake, horse, day_total, over in lines:
+        stored = log.record(placer_line(attempt, stake, horse=horse))
+        assert (attempt, stored["over_cap"]) == (attempt, over)
+        assert (attempt, log.staked_yen()) == (attempt, day_total)
+
+
 # ---------------------------------------------------------------- the committed config
 
 
@@ -1596,6 +1690,8 @@ def test_nothing_in_the_bets_package_can_place_a_bet():
     modules = sorted(BETS_PACKAGE.rglob("*.py"))
     assert {p.name for p in modules} >= {"__init__.py", "log.py"}
     for module_path in modules:
+        if module_path == PLACER:  # D19 as amended 2026-12-01 (#1093): the one placement module
+            continue
         rel = module_path.relative_to(REPO / "src").with_suffix("")
         module = ".".join(rel.parts)
         names = imported_names(module_path.read_text(encoding="utf-8"), module)

@@ -324,6 +324,7 @@ def board_row(option_id: str, per_100: float | None) -> LeaderboardRow:
         ci_level=0.95 if measured else None,
         n=500 if measured else None,
         n_unit="bets" if measured else None,
+        n_meetings=150 if measured else None,  # #1161: ranked only from 100 meetings
     )
 
 
@@ -1320,7 +1321,11 @@ def other_family_record() -> RunRecord:
         fold_scheme="development-days",
         components={},
         params={"leaderboard": block},
-        metrics=(FoldMetric("development", "return_per_100", 140.0, 95.0, 185.0, 400),),
+        metrics=(
+            FoldMetric("development", "return_per_100", 140.0, 95.0, 185.0, 400),
+            # #1161: ranked only from 1,000 bets or 100 meetings
+            FoldMetric("development", "n_meetings", 150.0, None, None, 400),
+        ),
         status="scored",
     )
 
@@ -1398,7 +1403,10 @@ def test_an_identical_rerun_against_the_real_registry_keeps_its_report(D, tmp_pa
         """The run's returned payload and the report at its path state the leaderboard as it is
         after the run: its own records included."""
         counts, ranks = board_now()
-        assert isinstance(ranks.get(pick), int), f"the pick option is not ranked: {ranks}"
+        # #1161: the other family's rule (150 meetings) is ranked; the study's pick, three bets
+        # over three meetings, is on the board but under the minimum, so listed unranked
+        assert isinstance(ranks.get(other), int), f"the other option is not ranked: {ranks}"
+        assert pick in ranks and ranks[pick] is None, f"the pick option is ranked: {ranks}"
         played = {
             (D1.isoformat(), pick): ranks[pick],
             (D1.isoformat(), other): ranks[other],

@@ -53,11 +53,25 @@ meeting id per meeting (the flow side's 'date:venue' mapped to the form side's s
 the races both carry). A repeated key, a won or race day the two disagree on, or a holdout day is
 a ValueError. The command `horsetrack japan ensemble-gbm freeze|run` freezes `family_spec` and
 runs the family on the real frame from the master frame's first day (`FRAME`).
+
+v2 (#1025, `FAMILY_V2`): `v2_spec(*, base, packs, **grid)` is a `GbmSpecV2` whose variants are v1's
+grid on v1's inputs (`base`) plus `rule_features.RULE_COLUMNS`, the rules-only input (ln q, era and
+the rule columns) at the pack design (the grid's first max_depth and last learning rate) per form,
+and each of the owner's `PACKS` as (with, without) pairs at that design, frozen in the spec's
+`packs`. A variant reads its own `features` and derives its `terms` (the year trend, each rule
+column times the year from the reform, era_pre_reform left out, or the recency weights chosen
+walk-forward, `_Recency`); its members are `gbm_<variant>_v2-t<k>` and
+`gbm_<variant>_v2-placebo-t<k>`, and a column NaN on every row at a checkpoint is named in its
+records' notes (`missing_inputs`) unless `nan_by_design` names it there. v1's
+spec, names and records do not change. `real_v2_frame` adds `rule_features`' columns and the board
+moves to the joined frame; `ensemble-gbm freeze|run --v2` builds it and freezes and runs it, and
+both refuse (a failed record for `run`) while `unbuilt_columns` names a pack column (#1125).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import math
@@ -84,7 +98,14 @@ from horsetrack.core.eval.registry import (
     default_registry,
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
-from horsetrack.countries.japan.research import market_form, market_form_run, mining, money_flow
+from horsetrack.countries.japan.models.v0.store import PRICE_ERA_START
+from horsetrack.countries.japan.research import (
+    market_form,
+    market_form_run,
+    mining,
+    money_flow,
+    rule_features,
+)
 
 FAMILY = "japan-ensemble-gbm-v1"
 TICKET = 813
@@ -134,6 +155,109 @@ FRAME = (
     "per meeting (the bootstrap cluster) whichever side the row came from"
 )
 
+# #1025: v2, the rule findings and the late path as inputs, and the owner's packs (2026-12-01)
+FAMILY_V2 = "japan-ensemble-gbm-v2"
+TICKET_V2 = 1025
+RULE_COLUMNS = rule_features.RULE_COLUMNS
+HALF_LIVES = (2.0, 4.0)  # seasons (years); the recency pack picks one walk-forward
+RATIO_COLUMNS = ("ratio_t11", "ratio_t6", "ratio_change")
+MOVE_COLUMNS = ("move_observed", "move_projected", "move_unexpected")
+RACE_TYPE_COLUMNS = ("class_code", "surface_code", "distance_band", "field_band")
+PACK_COLUMNS = {
+    "price_ratio": RATIO_COLUMNS,
+    "move": MOVE_COLUMNS,
+    "timing": rule_features.TIMING_COLUMNS,
+    "d_hat": ("d_hat",),
+    "race_type": (*RACE_TYPE_COLUMNS, *RATIO_COLUMNS, *MOVE_COLUMNS),
+    "era_term": (),
+    "recency": (),
+    "effect_x_year": (),
+    "sales": rule_features.SALES_COLUMNS,
+    "trajectory": rule_features.TRAJECTORY_COLUMNS,
+}
+PACKS = tuple(PACK_COLUMNS)
+PACK_INPUTS = {
+    "price_ratio": (
+        "the out-of-fold stack_c4_v2 ratio ln(p / q_proj) at T-11 (ratio_t11) and T-6 (ratio_t6, "
+        "NaN at T-11) and its change (ratio_change, NaN at T-11)"
+    ),
+    "move": (
+        "the T-11 to T-6 move (NaN at T-11): observed (ln q of the T-6 board less the T-11 "
+        "board's), projected (ln_q_proj's) and unexpected (observed less an earlier-fold "
+        "forecast, #1068's protocol)"
+    ),
+    "timing": (
+        "rule_features.timing_features: each pool's board age at the decision, minutes since the "
+        "Win board last changed, its changes in (T-11, T-6] (NaN at T-11), the post's JST hour "
+        "and the race's number on the card"
+    ),
+    "d_hat": "#1050's forecast of the remaining move at T-6 (ln_q_proj_t6v1 less ln q at T-6)",
+    "race_type": (
+        "race class, surface, distance band and field band as codes known at T-k, beside the "
+        "ratio and move columns they cross (the trees cross them); its pair drops the codes only"
+    ),
+    "era_term": "the year as a continuous trend beside era_pre_reform; its pair drops both",
+    "recency": (
+        "training rows weighted 0.5 ** (age / h), age in years from the fold's train_end, h in "
+        "half_lives chosen per fold by the lower summed out-of-fold log loss of the earlier folds "
+        "(the first fold takes the first)"
+    ),
+    "effect_x_year": (
+        "each rule column times (year - the 2014-06-07 reform) beside the year trend; its pair is "
+        "the era term alone"
+    ),
+    "sales": (
+        "rule_features.sales_features: the Win and Place pool totals at the decision (the "
+        "history's pool investments), the Win pool's growth since T-11, T-6 and over 5 minutes "
+        "and the runner's share of that new money"
+    ),
+    "trajectory": (
+        "rule_features.trajectory_features: velocity, acceleration, minutes since a price change, "
+        "their ranks, the board's entropy change, inflow concentration and its favourite and "
+        "long-shot shares, rising runners, the pool's velocity; on board stamps, NaN without a "
+        "window's capture"
+    ),
+}
+# NaN at T-11 by design (PACK_INPUTS): the T-6 ratio, its change and the T-11 to T-6 moves
+T6_ONLY_COLUMNS = (*RATIO_COLUMNS[1:], *MOVE_COLUMNS)
+
+
+def nan_by_design(checkpoint: int) -> frozenset[str]:
+    """The v2 columns NaN on every row at T-`checkpoint` by design (PACK_INPUTS' T-6-only columns
+    and `rule_features.nan_by_design`): never a missing input."""
+    k = int(checkpoint)
+    t6_only = T6_ONLY_COLUMNS if k > 6 else ()
+    return frozenset((*rule_features.nan_by_design(k), *t6_only))
+
+
+def unbuilt_columns(frame: pd.DataFrame) -> list[str]:
+    """The pack columns (PACK_COLUMNS) the v2 build left NaN on every row at a checkpoint where
+    they are not NaN by design, in PACK_COLUMNS' order."""
+    columns = list(dict.fromkeys(c for cols in PACK_COLUMNS.values() for c in cols))
+    unbuilt: set[str] = set()
+    for k, rows in frame.groupby("checkpoint", sort=True):
+        design = nan_by_design(int(k))
+        unbuilt |= {
+            c for c in columns if c not in design and (c not in rows or rows[c].isna().all())
+        }
+    return [c for c in columns if c in unbuilt]
+
+
+TERMS = {
+    "year": "the race day's year as a continuous trend (year + (day of year - 1) / 365.25)",
+    "no_era": "era_pre_reform left out of X",
+    "rules_x_year": "each rule column times (year - the reform's fractional year)",
+    "recency": PACK_INPUTS["recency"],
+}
+FRAME_V2 = (
+    f"{FRAME}; plus, from the capture panel (load_captures) and the board_t11 / board_t6 Win "
+    "prices of each year, rule_features' rule, trajectory, sales and timing columns at each "
+    "checkpoint, and each pack's other columns from its input where the build has it; a column "
+    "the build lacks is NaN, named as a missing input in the frame report and in each record of "
+    "a variant that reads it"
+)
+GRID_FIELDS = ("checkpoints", "max_depths", "learning_rates", "max_iter", "k_grid", "seed")
+
 
 @dataclass(frozen=True, kw_only=True)
 class GbmSpec:
@@ -152,18 +276,38 @@ class GbmSpec:
     seed: int = TICKET
 
 
+@dataclass(frozen=True, kw_only=True)
+class GbmSpecV2(GbmSpec):
+    """#1025's spec: v1's grid on v1's inputs (`base`) plus the rule and late-path columns, the
+    rules-only input and the owner's `packs`; `features` is every column a variant reads."""
+
+    family_id: str = FAMILY_V2
+    ticket: int = TICKET_V2
+    seed: int = TICKET_V2
+    base: tuple[str, ...] = ()
+    packs: tuple[str, ...] = ()
+    half_lives: tuple[float, ...] = HALF_LIVES
+
+
 @dataclass(frozen=True)
 class Variant:
-    """One grid point; `name` is file-safe, e.g. 'offset_d6_lr0p05'."""
+    """One grid point; `name` is file-safe, e.g. 'offset_d6_lr0p05'. A v2 variant also names the
+    feature columns it reads (`features`, beside ln q and era_pre_reform), the terms it derives
+    (`terms`) and a `label` prefixing its name."""
 
     form: str
     max_depth: int
     learning_rate: float
+    features: tuple[str, ...] = ()
+    terms: tuple[str, ...] = ()
+    label: str = ""
+    version: int = 1
 
     @property
     def name(self) -> str:
         rate = f"{float(self.learning_rate):g}".replace(".", "p").replace("-", "m")
-        return f"{self.form}_d{int(self.max_depth)}_lr{rate}"
+        core = f"{self.form}_d{int(self.max_depth)}_lr{rate}"
+        return f"{self.label}_{core}" if self.label else core
 
 
 @dataclass(frozen=True)
@@ -182,7 +326,9 @@ def feature_union() -> tuple[str, ...]:
 
 
 def variants(spec: GbmSpec) -> list[Variant]:
-    """One variant per grid point, form x max_depth x learning_rate."""
+    """One variant per grid point, form x max_depth x learning_rate (v2: `_v2_variants`)."""
+    if isinstance(spec, GbmSpecV2):
+        return _v2_variants(spec)
     return [
         Variant(str(form), int(depth), float(rate))
         for form in spec.forms
@@ -192,8 +338,89 @@ def variants(spec: GbmSpec) -> list[Variant]:
 
 
 def member_name(variant: Variant, run: str, checkpoint: int) -> str:
-    """`gbm_<variant>_v1-t<k>`, its placebo `gbm_<variant>_v1-placebo-t<k>`."""
-    return f"gbm_{variant.name}_v1{'' if run == 'real' else f'-{run}'}-t{int(checkpoint)}"
+    """`gbm_<variant>_v1-t<k>`, its placebo `gbm_<variant>_v1-placebo-t<k>` (v2: `_v2`)."""
+    tail = "" if run == "real" else f"-{run}"
+    return f"gbm_{variant.name}_v{int(variant.version)}{tail}-t{int(checkpoint)}"
+
+
+def v2_spec(
+    *, base: tuple[str, ...] | None = None, packs: tuple[str, ...] | None = None, **overrides
+) -> GbmSpecV2:
+    """#1025's spec: `base` v1's inputs (default `feature_union()`), `packs` the owner's packs
+    (default every one of PACKS), `overrides` v1's grid fields (GRID_FIELDS)."""
+    base = tuple(feature_union() if base is None else base)
+    packs = PACKS if packs is None else tuple(packs)
+    unknown = [p for p in packs if p not in PACK_COLUMNS]
+    if unknown or len(set(packs)) < len(packs):
+        raise ValueError(f"unknown or repeated packs {list(packs)}; the packs are {list(PACKS)}")
+    bad = [name for name in overrides if name not in GRID_FIELDS]
+    if bad:
+        raise ValueError(f"v2_spec overrides only {list(GRID_FIELDS)}, got {bad}")
+    added = [c for p in PACKS if p in packs for c in PACK_COLUMNS[p]]
+    features = tuple(dict.fromkeys((*base, *RULE_COLUMNS, *added)))
+    return GbmSpecV2(features=features, base=base, packs=packs, **overrides)
+
+
+def _pack_variants(spec: GbmSpecV2, pack: str, form: str) -> list[tuple[Variant, Variant]]:
+    """The pack's (with, without) pairs at the pack design of `form`: the first max_depth and the
+    last learning_rate of the grid."""
+    depth, rate = int(spec.max_depths[0]), float(spec.learning_rates[-1])
+    full = tuple(dict.fromkeys((*spec.base, *RULE_COLUMNS)))
+
+    def make(label: str, features=full, terms=()) -> Variant:
+        return Variant(form, depth, rate, tuple(features), tuple(terms), label, 2)
+
+    grid = make("")
+    if pack == "era_term":
+        return [(make("era_term", terms=("year",)), make("no_era", terms=("no_era",)))]
+    if pack == "effect_x_year":
+        with_ = make("effect_x_year", terms=("year", "rules_x_year"))
+        return [(with_, make("era_term", terms=("year",)))]
+    if pack == "recency":
+        return [(make("recency", terms=("recency",)), grid)]
+    if pack == "race_type":
+        ratio_move = (*full, *RATIO_COLUMNS, *MOVE_COLUMNS)
+        return [
+            (
+                make("race_type", (*ratio_move, *RACE_TYPE_COLUMNS)),
+                make("ratio_move", ratio_move),
+            )
+        ]
+    return [(make(pack, (*full, *PACK_COLUMNS[pack])), grid)]
+
+
+def _v2_variants(spec: GbmSpecV2) -> list[Variant]:
+    """v1's grid on base plus the rule columns, the rules-only input at the pack design of each
+    form, then each pack's variants (with and without), each once, in that order."""
+    full = tuple(dict.fromkeys((*spec.base, *RULE_COLUMNS)))
+    found = [
+        Variant(str(form), int(depth), float(rate), full, (), "", 2)
+        for form in spec.forms
+        for depth in spec.max_depths
+        for rate in spec.learning_rates
+    ]
+    depth, rate = int(spec.max_depths[0]), float(spec.learning_rates[-1])
+    found += [Variant(str(form), depth, rate, RULE_COLUMNS, (), "rules", 2) for form in spec.forms]
+    for pack in spec.packs:
+        for form in spec.forms:
+            for pair in _pack_variants(spec, pack, str(form)):
+                found += list(pair)
+    return list({v.name: v for v in found}.values())
+
+
+def _pack_pairs(spec: GbmSpecV2) -> dict:
+    return {
+        pack: {
+            "columns": list(PACK_COLUMNS[pack]),
+            "inputs": PACK_INPUTS[pack],
+            "pairs": [
+                [a.name, b.name]
+                for form in spec.forms
+                for a, b in _pack_variants(spec, pack, str(form))
+            ],
+        }
+        for pack in spec.packs
+    }
 
 
 def _ci_level() -> float:
@@ -202,6 +429,38 @@ def _ci_level() -> float:
 
 def family_spec(spec: GbmSpec) -> dict:
     """The pre-registered spec (plain JSON), frozen on `spec.family_id` before any fit."""
+    body = _v1_body(spec)
+    if not isinstance(spec, GbmSpecV2):
+        return body
+    return body | {
+        "base": list(spec.base),
+        "rule_columns": list(RULE_COLUMNS),
+        "rules": (
+            "rule_features.rule_indicators on the observed T-k Win board: E15's co-placer, L7's "
+            "entropy quintile with config/avoidance_price.yaml's cut points, L3's tails, the "
+            "favourite's odds and chance, the 5-minute late change and C1's drift"
+        ),
+        "variant_inputs": {
+            v.name: {"features": list(v.features), "terms": list(v.terms)} for v in variants(spec)
+        },
+        "pack_design": {
+            "max_depth": int(spec.max_depths[0]),
+            "learning_rate": float(spec.learning_rates[-1]),
+        },
+        "packs": _pack_pairs(spec),
+        "terms": dict(TERMS),
+        "half_lives": [float(h) for h in spec.half_lives],
+        "missing_inputs": (
+            "a variant column that is NaN on every row at a checkpoint, and not NaN there by "
+            "design (nan_by_design), is a missing input, named in the record's notes; the variant "
+            "still runs and is recorded. freeze and run refuse while a pack column is one"
+        ),
+        "member": "gbm_<variant>_v2-t<checkpoint>, placebo gbm_<variant>_v2-placebo-t<checkpoint>",
+        "frame": FRAME_V2,
+    }
+
+
+def _v1_body(spec: GbmSpec) -> dict:
     return {
         "ticket": int(spec.ticket),
         "features": list(spec.features),
@@ -316,6 +575,55 @@ def _design(form: str, ln_q: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.column_stack([ln_q, x]) if form == "input" else x
 
 
+_REFORM_YEAR = PRICE_ERA_START.year + (PRICE_ERA_START.timetuple().tm_yday - 1) / 365.25
+
+
+def _year(days: np.ndarray) -> np.ndarray:
+    """Each row's race day as a continuous year (TERMS['year'])."""
+    stamps = pd.DatetimeIndex(days.astype("datetime64[ns]"))
+    return (stamps.year + (stamps.dayofyear - 1) / 365.25).to_numpy(dtype=np.float32)
+
+
+def _matrix(sub: pd.DataFrame, features: list[str], days: np.ndarray, variant: Variant):
+    """X beside ln q: era_pre_reform (unless the variant drops it), the features, then the terms
+    the variant derives (the year trend, each rule column times the year from the reform)."""
+    columns = [] if "no_era" in variant.terms else [sub[ERA].to_numpy(dtype=np.float32)]
+    columns.append(sub[features].to_numpy(dtype=np.float32))
+    if "year" in variant.terms or "rules_x_year" in variant.terms:
+        year = _year(days)
+        if "year" in variant.terms:
+            columns.append(year)
+        if "rules_x_year" in variant.terms:
+            since = year - np.float32(_REFORM_YEAR)
+            columns += [sub[c].to_numpy(dtype=np.float32) * since for c in RULE_COLUMNS]
+    return np.column_stack(columns)
+
+
+class _Recency:
+    """The recency pack: per fold, one fit per half-life with each training row weighted
+    0.5 ** (age / h), age in years from the fold's train_end; the fold's prediction is the
+    half-life with the lower summed out-of-fold log loss over the earlier folds (the first fold
+    takes the first half-life)."""
+
+    def __init__(self, spec: GbmSpec, days: np.ndarray, won: np.ndarray) -> None:
+        self.half_lives = tuple(float(h) for h in getattr(spec, "half_lives", HALF_LIVES))
+        self.days, self.won = days, won
+        self.loss = dict.fromkeys(self.half_lives, 0.0)
+
+    def fold(self, fold, fit_predict, race: np.ndarray, test: np.ndarray):
+        end = np.datetime64(fold.train_end, "D")
+        age = (end - self.days).astype("timedelta64[D]").astype(float) / 365.25
+        chosen = min(self.half_lives, key=lambda h: (self.loss[h], self.half_lives.index(h)))
+        out = {}
+        for h in self.half_lives:
+            u, n_iter = fit_predict(np.power(0.5, np.maximum(age, 0.0) / h))
+            out[h] = (mining._log_softmax(u, race[test]), n_iter)
+        for h, (logp, _) in out.items():
+            winners = self.won[test]
+            self.loss[h] += float(-logp[winners].sum()) if winners.any() else 0.0
+        return out[chosen][0], out[chosen][1], chosen
+
+
 def _fit_predict(
     variant: Variant,
     spec: GbmSpec,
@@ -326,9 +634,10 @@ def _fit_predict(
     fit: np.ndarray,
     val: np.ndarray,
     test: np.ndarray,
+    rows_weight: np.ndarray | None = None,
 ) -> tuple[np.ndarray, int]:
     """The test rows' logits from a model fitted on `fit`, early-stopped on `val`, and its
-    iteration count."""
+    iteration count; `rows_weight` (the recency pack's) multiplies each row's weight."""
     model = HistGradientBoostingClassifier(
         max_depth=variant.max_depth,
         learning_rate=variant.learning_rate,
@@ -338,13 +647,20 @@ def _fit_predict(
         random_state=spec.seed,
     )
     offset = variant.form == "offset"
+
+    def weight(rows: np.ndarray) -> np.ndarray | None:
+        w = _weights(won[rows], ln_q[rows]) if offset else None
+        if rows_weight is not None:
+            w = rows_weight[rows] if w is None else w * rows_weight[rows]
+        return w
+
     model.fit(
         _design(variant.form, ln_q[fit], x[fit]),
         won[fit],
-        sample_weight=_weights(won[fit], ln_q[fit]) if offset else None,
+        sample_weight=weight(fit),
         X_val=_design(variant.form, ln_q[val], x[val]),
         y_val=won[val],
-        sample_weight_val=_weights(won[val], ln_q[val]) if offset else None,
+        sample_weight_val=weight(val),
     )
     raw = np.asarray(model.decision_function(_design(variant.form, ln_proj[test], x[test])))
     raw = raw.astype(float).ravel()
@@ -361,9 +677,7 @@ def _member(
     name: str,
 ) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
     """The member's out-of-fold rows (EXPORT), their positions in `sub` and one note per fold."""
-    x = np.column_stack(
-        [sub[ERA].to_numpy(dtype=np.float32), sub[features].to_numpy(dtype=np.float32)]
-    )
+    x = _matrix(sub, features, days, variant)
     race = sub["race_id"].to_numpy()
     codes = pd.factorize(race)[0]
     won = sub["won"].to_numpy(dtype=bool)
@@ -374,6 +688,7 @@ def _member(
     fit_ok = mining._fit_rows(codes, np.isfinite(ln_q), mining.starters(sub))
     predict_ok = mining._complete(codes, np.isfinite(ln_proj))
     parts, positions, notes = [], [], []
+    recency = _Recency(spec, days, won) if "recency" in variant.terms else None
     for fold in folds:
         test = np.isin(days, fold.test_days) & predict_ok
         if not test.any():
@@ -381,11 +696,18 @@ def _member(
             continue
         try:
             fit, val = _inner_split(days, np.isin(days, fold.train_days) & fit_ok)
-            u, n_iter = _fit_predict(variant, spec, x, won, ln_q, ln_proj, fit, val, test)
+            fit_predict = functools.partial(
+                _fit_predict, variant, spec, x, won, ln_q, ln_proj, fit, val, test
+            )
+            if recency is None:
+                u, n_iter = fit_predict()
+                logp = mining._log_softmax(u, race[test])
+            else:
+                logp, n_iter, chosen = recency.fold(fold, fit_predict, race, test)
+                notes.append(f"{fold.name}: half-life {chosen:g}")
         except Exception as exc:  # a failed fit predicts nothing; the run goes on
             notes.append(f"{fold.name}: failed, {type(exc).__name__}: {exc}")
             continue
-        logp = mining._log_softmax(u, race[test])
         at = np.flatnonzero(test)
         parts.append(
             pd.DataFrame(
@@ -432,6 +754,16 @@ def _member_rows(
         "run": run,
         "checkpoint": int(checkpoint),
         "member": name,
+        # v2: a column NaN on every row here, not by design, is a missing input (record's notes)
+        "missing_inputs": (
+            "; ".join(
+                c
+                for c in features
+                if sub[c].isna().all() and c not in nan_by_design(int(checkpoint))
+            )
+            if variant.version > 1
+            else ""
+        ),
     }
     try:
         preds, at, notes = _member(sub, features, days, folds, variant, spec, name)
@@ -507,10 +839,14 @@ def _records(
         }
         if row.run == "placebo":
             params["shuffle_seed"] = int(spec.seed)
+        if isinstance(spec, GbmSpecV2):
+            params["variant"] = str(row.variant)
         metrics: list[FoldMetric] = []
         notes = {"folds": str(row.folds)} if row.folds else {}
         if row.status == "failed":
             notes["error"] = str(row.error)
+        if row.missing_inputs:
+            notes["missing_inputs"] = str(row.missing_inputs)
         if row.status == "scored":
             n_bets, n_races = int(row.n_bets), int(row.n_races)
             if math.isfinite(row.log_loss_gain):
@@ -574,9 +910,17 @@ def _report(spec: GbmSpec, table: pd.DataFrame, folds: list[mining._Fold], ids) 
     members = table.drop_duplicates(["member"])
     lines += ["", "## Members", ""]
     lines += [
-        f"- {r.member}: {r.folds or '-'}" + (f"; {r.error}" if r.status == "failed" else "")
+        f"- {r.member}: {r.folds or '-'}"
+        + (f"; {r.error}" if r.status == "failed" else "")
+        + (f"; missing inputs: {r.missing_inputs}" if r.missing_inputs else "")
         for r in members.itertuples(index=False)
     ]
+    if isinstance(spec, GbmSpecV2):
+        lines += ["", "## Packs (with, without)", ""]
+        lines += [
+            f"- {pack}: " + ", ".join(f"{a} vs {b}" for a, b in body["pairs"])
+            for pack, body in _pack_pairs(spec).items()
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -618,7 +962,7 @@ def run(
                 made, path = _member_rows(
                     sub,
                     days[at],
-                    features,
+                    list(variant.features) if variant.features else features,
                     folds,
                     spec,
                     variant,
@@ -635,7 +979,7 @@ def run(
         del real
     order = ["variant", "form", "max_depth", "learning_rate", "run", "checkpoint", "k", "member"]
     order += ["n_bets", "n_refunds", "return_per_100", "ci_lo", "ci_hi", "log_loss_gain"]
-    order += ["n_meetings", "n_races", "status", "error", "folds"]
+    order += ["n_meetings", "n_races", "status", "error", "folds", "missing_inputs"]
     table = pd.DataFrame(rows, columns=order)
 
     records = list(
@@ -792,6 +1136,108 @@ def real_joined_frame(*, end: date, rebuild: bool = False, echo=print) -> tuple[
     return frame, counts | {"form_frame": form_counts}
 
 
+_CAPTURE_COLUMNS = (
+    "race_id",
+    "horse_no",
+    "stamp_utc",
+    "horse_id",
+    "min_to_post",
+    "win_odds",
+    "place_lo",
+    "scratched",
+    "win_pool_yen",
+    "place_pool_yen",
+    "quinella_pool_yen",
+    "bracket_pool_yen",
+)
+_BOARD_COLUMNS = tuple(f"board_t{k}_win_odds" for k in money_flow.CHECKPOINTS)
+
+
+def _v2_year(frame: pd.DataFrame, year: int) -> pd.DataFrame:
+    """One year's v2 capture and board columns, keyed (race_id, horse_id, checkpoint)."""
+    from horsetrack.countries.japan.frame.blocks.captures import load_captures
+    from horsetrack.countries.japan.frame.load import load_frame
+
+    rows = load_frame([year], columns=list(_BOARD_COLUMNS))
+    rows = rows.loc[rows["horse_no"].notna() & rows["horse_id"].notna()].reset_index(drop=True)
+    spine = rule_features._plain(rows)
+    boards = pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "race_id": spine["race_id"],
+                    "horse_id": spine["horse_id"],
+                    "horse_no": spine["horse_no"].astype("int64"),
+                    "checkpoint": np.int64(k),
+                    "win_odds": pd.to_numeric(spine[f"board_t{k}_win_odds"]).astype("float64"),
+                }
+            )
+            for k in money_flow.CHECKPOINTS
+        ],
+        ignore_index=True,
+    )
+    proj = frame.loc[:, KEY + ["ln_q_proj"]]
+    boards = boards.merge(proj, on=KEY, how="inner", validate="one_to_one")
+    captures = load_captures([year], columns=list(dict.fromkeys(_CAPTURE_COLUMNS)))
+    races_read = set(frame["race_id"])  # development races of the run only (no holdout day)
+    captures = captures.loc[
+        captures["horse_id"].notna() & captures["race_id"].astype(str).isin(races_read)
+    ].reset_index(drop=True)
+    races = spine[["race_id", "post_utc", "race_no"]]
+    parts = []
+    for k in money_flow.CHECKPOINTS:
+        made = rule_features.rule_indicators(boards, checkpoint=k, captures=captures)
+        for more in (
+            rule_features.trajectory_features(captures, checkpoint=k),
+            rule_features.sales_features(captures, checkpoint=k),
+            rule_features.timing_features(captures, checkpoint=k, races=races),
+        ):
+            made = made.merge(more.drop(columns=["horse_no"]), on=KEY, how="left")
+        parts.append(made.drop(columns=["horse_no"]))
+    out = pd.concat(parts, ignore_index=True)
+    # the move from T-11 to T-6, observed on the boards and projected, on the T-6 rows only
+    q = rule_features._plain(boards)
+    odds = q["win_odds"].to_numpy(dtype=float)
+    q = q.assign(ln_q=money_flow._ln_normalised(odds, [q["race_id"], q["checkpoint"]]))
+    wide = q.pivot_table(
+        index=["race_id", "horse_id"], columns="checkpoint", values=["ln_q", "ln_q_proj"]
+    )
+    moves = (
+        pd.DataFrame(
+            {
+                "move_observed": wide[("ln_q", 6)] - wide[("ln_q", 11)],
+                "move_projected": wide[("ln_q_proj", 6)] - wide[("ln_q_proj", 11)],
+            }
+        )
+        .reset_index()
+        .assign(checkpoint=np.int64(6))
+    )
+    out = out.astype({"race_id": object, "horse_id": object})
+    return out.merge(moves.astype({"race_id": object, "horse_id": object}), on=KEY, how="left")
+
+
+def real_v2_frame(*, end: date, rebuild: bool = False, echo=print) -> tuple[pd.DataFrame, dict]:
+    """v1's joined frame with every v2 column (FRAME_V2): rule_features' columns and the board
+    moves a year at a time; a column the build has no input for is NaN, named in the counts."""
+    frame, counts = real_joined_frame(end=end, rebuild=rebuild, echo=echo)
+    frame = frame.astype({"race_id": object, "horse_id": object})
+    years = sorted(int(y) for y in pd.to_datetime(frame["race_date"]).dt.year.unique())
+    extra = []
+    for year in years:
+        part = _v2_year(frame, year)
+        echo(f"{year}: {len(part)} v2 rows")
+        extra.append(part)
+    added = pd.concat(extra, ignore_index=True) if extra else pd.DataFrame(columns=KEY)
+    built = [c for c in added.columns if c not in KEY]
+    added = added.astype(dict.fromkeys(built, "float32"))
+    frame = frame.merge(added, on=KEY, how="left", validate="one_to_one")
+    features = v2_spec().features
+    missing = [c for c in features if c not in frame.columns]
+    frame = frame.assign(**{c: np.float32(np.nan) for c in missing})
+    empty = [c for c in features if frame[c].isna().all()]
+    return frame, counts | {"v2_rows": len(added), "v2_inputs_missing": missing, "v2_empty": empty}
+
+
 # --------------------------------------------------------------------------- the command
 
 
@@ -799,13 +1245,15 @@ def _out_dir() -> Path:
     return paths.reports_dir() / "mining"
 
 
-def _failed(registry: Registry, stage: str, error: str) -> None:
-    """One failed record on FAMILY for a run that failed outside `run`'s own records."""
+def _failed(
+    registry: Registry, stage: str, error: str, *, family: str = FAMILY, ticket: int = TICKET
+) -> None:
+    """One failed record on `family` for a run that failed outside `run`'s own records."""
     record = RunRecord(
-        hypothesis_id=f"P{TICKET}",
-        family_id=FAMILY,
+        hypothesis_id=f"P{ticket}",
+        family_id=family,
         variant=f"run:{stage}",
-        ticket=TICKET,
+        ticket=ticket,
         git_sha=mining._commit(),
         data_builds=dict(mining.DECISION_ROWS_BUILD),
         sources=SOURCES,
@@ -822,27 +1270,56 @@ def _failed(registry: Registry, stage: str, error: str) -> None:
         pass
 
 
-def _frame_report(counts: dict) -> str:
-    lines = [f"# Joined frame: {FAMILY} (#{TICKET})", "", f"- frame: {FRAME}", ""]
+def _frame_report(counts: dict, *, family: str = FAMILY, ticket: int = TICKET) -> str:
+    frame = FRAME_V2 if family == FAMILY_V2 else FRAME
+    lines = [f"# Joined frame: {family} (#{ticket})", "", f"- frame: {frame}", ""]
     lines += [f"- {k}: {v}" for k, v in sorted(counts.items())]
     return "\n".join(lines) + "\n"
 
 
 ensemble_gbm_app = typer.Typer(
-    no_args_is_help=True, help="#813: gradient-boosting all-feature members."
+    no_args_is_help=True, help="#813: gradient-boosting all-feature members (#1025: --v2)."
 )
+_V2_HELP = "#1025's v2 family (the rule findings, the late path and the owner's packs)."
+
+
+def _spec(v2: bool) -> GbmSpec:
+    return v2_spec() if v2 else GbmSpec(features=feature_union())
+
+
+def _unbuilt_refusal(frame: pd.DataFrame) -> str | None:
+    """Why v2 must not freeze or run on `frame`: the pack columns it leaves unbuilt (#1125 wires
+    the price ratios, the unexpected move, d-hat and the race-type codes), else None."""
+    unbuilt = unbuilt_columns(frame)
+    if not unbuilt:
+        return None
+    return (
+        f"{FAMILY_V2}'s pack inputs are not built (NaN on every row at a checkpoint, not by "
+        f"design; #1125): {', '.join(unbuilt)}"
+    )
 
 
 @ensemble_gbm_app.command("freeze")
-def freeze_command() -> None:
-    """Freeze the family's spec (irreversible; again is a no-op). Reads and fits nothing."""
-    body = family_spec(GbmSpec(features=feature_union()))
+def freeze_command(
+    v2: bool = typer.Option(False, "--v2", help=_V2_HELP),
+    end: str = typer.Option("", help="--v2: the build's last race day (YYYY-MM-DD); default today"),
+    rebuild: bool = typer.Option(False, help="--v2: rebuild the cached market-form frame."),
+) -> None:
+    """Freeze the family's spec (irreversible; again is a no-op). Fits nothing; v2 first builds
+    its frame and refuses while a pack column is unbuilt."""
+    spec = _spec(v2)
+    if v2:
+        last = date.fromisoformat(end) if end else date.today()
+        frame, _ = real_v2_frame(end=last, rebuild=rebuild, echo=typer.echo)
+        if (refusal := _unbuilt_refusal(frame)) is not None:
+            typer.echo(f"refused: {refusal}", err=True)
+            raise typer.Exit(1)
     try:
-        spec_hash = default_registry(COUNTRY).freeze_family(FAMILY, body)
+        spec_hash = default_registry(COUNTRY).freeze_family(spec.family_id, family_spec(spec))
     except FamilyAlreadyFrozen as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(1) from None
-    typer.echo(f"frozen {FAMILY} {spec_hash}")
+    typer.echo(f"frozen {spec.family_id} {spec_hash}")
 
 
 @ensemble_gbm_app.command("run")
@@ -850,34 +1327,40 @@ def run_command(
     end: str = typer.Option("", help="Last race day (YYYY-MM-DD); default today."),
     n_boot: int = typer.Option(1000, "--n-boot", help="Bootstrap replicates."),
     rebuild: bool = typer.Option(False, help="Rebuild the cached market-form frame."),
+    v2: bool = typer.Option(False, "--v2", help=_V2_HELP),
 ) -> None:
-    """Build the joined frame, run every variant (members, registry records, private report) and
-    write the committed registry summary of the family."""
+    """Build the joined frame (v2: with the rule, late-path and pack columns), run every variant
+    (members, registry records, private report) and write the committed registry summary of the
+    family."""
     from horsetrack.countries.japan.studies.ability import write_committed_summary
 
+    spec = _spec(v2)
+    family, ticket = spec.family_id, int(spec.ticket)
     registry = default_registry(COUNTRY)
     out_dir = _out_dir()
     stage = "frame"
     try:
-        frame, counts = real_joined_frame(
-            end=date.fromisoformat(end) if end else date.today(), rebuild=rebuild, echo=typer.echo
-        )
-        write_report(out_dir / f"{FAMILY}-frame.md", _frame_report(counts), sources=SOURCES)
+        last = date.fromisoformat(end) if end else date.today()
+        build = real_v2_frame if v2 else real_joined_frame
+        frame, counts = build(end=last, rebuild=rebuild, echo=typer.echo)
+        report = _frame_report(counts, family=family, ticket=ticket)
+        write_report(out_dir / f"{family}-frame.md", report, sources=SOURCES)
+        refusal = _unbuilt_refusal(frame) if v2 else None
+        if refusal is not None:
+            _failed(registry, "inputs", refusal, family=family, ticket=ticket)
+            typer.echo(f"refused: {refusal}", err=True)
+            raise typer.Exit(1)
         stage = "run"
-        result = run(
-            frame,
-            GbmSpec(features=feature_union()),
-            registry=registry,
-            out_dir=out_dir,
-            n_boot=n_boot,
-        )
+        result = run(frame, spec, registry=registry, out_dir=out_dir, n_boot=n_boot)
     except (FamilyAlreadyFrozen, LicensedOutputInRepo) as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(1) from None
-    except Exception as exc:
-        _failed(registry, stage, f"{type(exc).__name__}: {exc}")
+    except typer.Exit:  # the unbuilt-input refusal, already recorded
         raise
-    write_committed_summary(registry, families=(FAMILY,))
+    except Exception as exc:
+        _failed(registry, stage, f"{type(exc).__name__}: {exc}", family=family, ticket=ticket)
+        raise
+    write_committed_summary(registry, families=(family,))
     table = result.table
     out = {
         "records": len(table),

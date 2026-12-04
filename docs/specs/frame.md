@@ -615,6 +615,82 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
   `odds` and `pool_yen` (the board's total of the pair's pool); no labels, which live on
   `pairs_board`. `load_pairs` reads it beside `pairs_board`.
 
+## The Team-Nave late-board blocks
+
+`blocks/tn_late.py` (#1130, #1147), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10, 9, 8,
+7, 6, 5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board at post - k min, from
+the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21). Rule `avail`
+(`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the history starts
+2020-09-26), source `teamnave`.
+
+**Rules** (`tn_late.RULES`, `tn_late.block(k, rule=...)`). The registered blocks are rule 2's
+(#1147); rule 1 (#1130 with #1141's interim pick) is kept so frozen builds stay reproducible and is
+what the rest of this section describes, rule 2's differences listed here:
+
+- **Rule 2's lag** is Team-Nave's own, calibrated on the logger overlap by
+  `horsetrack japan teamnave parity` (docs/specs/teamnave.md) and read first through
+  `teamnave.parity.load_lag()` (`$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`, an input
+  of the build record; without it `TeamNaveLagUnknown` before any Team-Nave file is opened). The
+  JRA-VAN lag file is never read.
+- **Rule 2's board at k**: each pool's board is the one `board.availability.board_available`
+  names on the race's rows of that pool at the decision post - k + `lag_s`, cutoff post - k (a
+  row out at stamp + `lag_s`; docs/specs/board-at-t.md): the latest priced board stamped by the
+  cutoff, repeated polls of one stamp one board (its last poll's prices), a page without a price
+  passed over, the runners a passed-over page names scratched staying scratched (`_scratched`,
+  their odds null). Win and Place are named apart; Place never moves a Win column.
+- **Rule 2's columns** are rule 1's and `_win_avail_utc` (the Win board's stamp + `lag_s`),
+  `_place_stamp_utc`, `_place_age_s` ((post - k) - the Place stamp, seconds) and
+  `_place_avail_utc` (the Place stamp + `lag_s`), null without that pool's board. `_stamp_utc`,
+  `_age_s`, `_prev_*`, `_n_snapshots_10m` and `_post_close` are Win's (the Place board's stamp
+  and age for a race with no Win board); `_avail_utc` (the mask's) is the later of the two
+  availabilities. `_prev_stamp_utc` and `_prev_win_odds` are the board `board_available` names at
+  the same decision with the cutoff one minute before the Win stamp (another stamp, never another
+  poll); `_n_snapshots_10m` counts the distinct priced Win boards out by the decision stamped in
+  (post - k - 10 min, post - k]; `_post_close` is "the named board is out (stamp + `lag_s`) at or
+  after the post", the board kept.
+
+Rule 1:
+
+- **Reads**: the lag file first (`captures.board_lag()`, `board.snapshot.load_board_lag()` of
+  `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`, an input of the build; without it
+  `BoardLagUnknown` and nothing is written). Then each development spine day on its own through
+  `spec.read_year` (`read_store_table` of `teamnave_odds/<KIND>/<YYYY>`, source `teamnave`),
+  column-scoped and narrowed in the scan to that day's timed rows (`stamp_utc` not null), so a
+  `PRE-LAST-ODDS` or `LAST-ODDS` label snapshot is never read. A holdout day the spine names is
+  never asked for (`is_holdout_day` at the call; counted `holdout_day`), and the store read drops
+  holdout days again, their row groups unread. A kind's missing year file is counted
+  (`missing_table_file`) and gives no board.
+- **The board at k**: a snapshot is a (race_id, seq) of one kind, ordered by (stamp_utc, seq).
+  Each pool's board is its latest snapshot stamped at or before post - k (post the spine's
+  `post_utc`), Win and Place picked independently, so their stamps may differ. Never a later
+  stamp, a label snapshot or another k's board. A runner is its row's `combination` as horse_no.
+  #1141 (interim, replaced by rule 2): the stamp is picked by the one availability rule
+  (`board.availability.pick_board`, docs/specs/board-at-t.md), stamps floored to the minute, out
+  at stamp + the JRA-VAN lag file's `lag_s` by the decision post - k + `lag_s`; the last snapshot
+  of that stamp is the board, whatever its prices.
+- **Columns** of `tn_late_t<k>` after the keys, per runner:
+  - `_stamp_utc` (timestamp[us, UTC]): the race's picked Win snapshot's stamp (the Place one's for
+    a race with no Win board at k); `_age_s` (float64): (post - k min) - `_stamp_utc` in seconds;
+  - `_win_odds`, `_place_lo`, `_place_hi` (float64; Place's `odds` and `odds_hi`): null where the
+    runner is scratched or unpriced; `_scratched` (bool): its Win or Place row used is scratched;
+  - `_prev_stamp_utc`, `_prev_win_odds`: the race's timed Win snapshot just before the picked one,
+    its stamp and the runner's odds on it (null without one, or where the runner is scratched or
+    unpriced on it);
+  - `_n_snapshots_10m` (int32): the race's timed Win snapshots stamped in (post - k - 10 min,
+    post - k], open at the older end; 0 is a value;
+  - `_post_close` (bool): post - `_stamp_utc` is fewer than the lag file's `post_close_min`
+    minutes. The board is kept and flagged, never dropped (unlike the JRA-VAN history boards,
+    decision 3a), so a model can choose;
+  - `tn_late_t<k>_avail_utc`: the latest of the race's picked Win and Place stamps + `lag_s`, so
+    `mask_at` shows the board only once both pools' boards are in hand;
+  - `has_tn_late_t<k>` (int8): 1 where the runner has a row on the picked Win or Place board, else
+    0 with every other column null (a race or runner without a board at k). Counted
+    `rows_without_tn_late_t<k>`.
+- **Vendor gaps**: a race in a `final_only` or `partial` gap of `config/teamnave.yaml`
+  (`teamnave.gaps.vendor_gap`) is missing at every k, has_ 0 and every value null, whatever timed
+  rows the table holds for it: a gap is missing data, never "no change" (counted
+  `vendor_gap_races`). A race without a post time has no board (`no_post_time_races`).
+
 ## The weather blocks
 
 `blocks/weather.py`, the blocks `wx_t180`, `wx_t60` and `wx_t0` (#906), built from every year of the

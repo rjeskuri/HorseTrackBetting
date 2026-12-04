@@ -1,4 +1,4 @@
-"""JRDB UKC (馬基本データ) -> the ``horse_pedigree`` table, keyed by our 10-digit horse_id.
+"""JRDB UKC (馬基本データ) -> the ``jrdb_horse_pedigree`` table, keyed by our 10-digit horse_id.
 
 Ported from HKTrack's ``sources/jra/jrdb/pedigree.py``.
 
@@ -13,7 +13,9 @@ great-grandsire by a self-join on the normalised names.
 ``merge_pedigree`` layers a netkeiba-built ``horse_pedigree`` under the UKC one: UKC is
 primary, and a netkeiba row is kept only for a horse UKC does not cover (foreign horses
 whose master JRDB does not carry). The netkeiba fallback names are re-normalised with
-``normalise_name`` so both sources share one key space.
+``normalise_name`` so both sources share one key space. The merge is its own jra table,
+``JRDB_HORSE_PEDIGREE`` (#752): the netkeiba ``horse_pedigree`` is never rewritten, since E37's
+public lineage study reads it (D21).
 
 ``normalise_name`` lives here rather than in core: only Japan uses it so far.
 
@@ -31,7 +33,8 @@ import pandas as pd
 
 from horsetrack.countries.japan.jrdb import join
 
-HORSE_PEDIGREE = "horse_pedigree"
+HORSE_PEDIGREE = "horse_pedigree"  # the netkeiba table the merge layers underneath
+JRDB_HORSE_PEDIGREE = "jrdb_horse_pedigree"  # UKC merged over HORSE_PEDIGREE (#752)
 UKC_FAMILY = "UKC"
 
 _CLAIM_SUFFIX = re.compile(r"\(\s*[-+]?\d+\s*\)")

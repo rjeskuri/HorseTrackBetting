@@ -1,0 +1,1778 @@
+"""The 即PAT placer (#1111): Win bets through the owner's own 即PAT account, paper by default.
+
+D19 as amended 2026-12-01 (#1093) lets this module, and no other, log in to the owner's 即PAT
+account and submit a bet, under its guardrails; the spec is docs/specs/pat-placer.md and JRA's
+terms review is on #1111. Claude never arms a day, runs an armed submission or types a credential:
+the owner does all three.
+
+Two times bound an attempt (#1146): C, 即PAT's close, post - ``placer_close_s`` (JRA: 即PAT sells
+each race until 1 minute before its post), and D, the cutoff, C - ``placer_margin_s``; the margin
+covers the click to the receipt and the history read. No irreversible step starts after D and the
+scheduled post time is kept: a delayed post never buys time.
+
+The flow of one attempt (``Placer.attempt``): check the guardrails, log in on first need (the four
+Keychain items, ``read_credentials``), pre-fill the Win slip to the confirm screen with the total
+entered and check that screen's race, pool, horse, stake and total (``ConfirmShown``). Then read
+the race's public JRA Win odds page (``jra_win_board``, through ``horsetrack.core.ingest``) at most
+once a second from T-1:36, never starting a read at or after D or one not expected to end by D; a
+response ending after D is late and supplies no board. The decision board is the newest stamp
+among the responses that ended by D: a favourite is re-picked on each newer board and the slip
+re-filled (and its confirm screen checked again) when the re-fill fits before D, else nothing is
+submitted. With the decision final and the clock still before D: the guardrails again, the intent
+(``prepared``, then ``submitting``) in the bet log, the clock once more, the click, the receipt,
+and 投票内容照会 (the purchase history). An unarmed day (``arm_day``) is paper: the same path up to
+the click, then cancelled. 即PAT refusing the purchase outright (``PatRejected``) is ``rejected``;
+any other submission the history does not confirm is ``unconfirmed`` and writes the day's kill
+switch (``kill_switch_path``): nothing more is submitted that day, and nothing is retried. Every
+attempt is in the day's hash-chained bet log (``bets/log.py``) and is a line of
+``timing_path(day)``. ``Placer.run`` first reconciles the day's open submissions (a
+``submitting`` with no outcome, an ``unconfirmed``) with 投票内容照会, then walks the day's races
+in post order and bets each race's favourite (or a flagged runner) at the test stake, up to
+``placer_max_tests_per_day``.
+
+The credentials live in the macOS Keychain only and go nowhere else: not in a file, the
+environment, a command line, a log, an exception or a screenshot (none is taken).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import subprocess
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import astuple, dataclass, replace
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Any, Protocol
+from urllib.parse import quote, quote_plus
+
+import typer
+
+from horsetrack.core import env, paths
+from horsetrack.core.config import load_country_yaml
+from horsetrack.core.eval.reports import is_inside
+from horsetrack.core.ingest.fetcher import Fetcher
+from horsetrack.countries.japan.bets.log import (
+    PLACED,
+    PLACER,
+    PREPARED,
+    REJECTED,
+    SUBMITTED,
+    SUBMITTING,
+    UNCONFIRMED,
+    BetLog,
+    Limits,
+    _refusal,
+    bet_log_path,
+    stake_deltas,
+    submission_key,
+)
+from horsetrack.countries.japan.jra import capture
+from horsetrack.countries.japan.jra import official_pages as op
+
+log = logging.getLogger(__name__)
+
+UTC = timezone.utc
+JST = timezone(timedelta(hours=9))
+COUNTRY = "japan"
+POOL = "WIN"  # the light placer bets Win only
+
+# The four 即PAT items, stored by the owner with `security add-generic-password` (spec).
+KEYCHAIN_SERVICES = {
+    "inet_id": "horsetrack-ipat-inet-id",
+    "subscriber_no": "horsetrack-ipat-subscriber-no",
+    "pin": "horsetrack-ipat-pin",
+    "pars": "horsetrack-ipat-pars",
+}
+SECURITY = "/usr/bin/security"
+
+# The final minutes (owner's design on #1093, the cutoff #1146's): pick and pre-fill at T-3, read
+# the odds page from T-1:36 at most once a second, decide by D = post - placer_close_s -
+# placer_margin_s (T-1:20 with betting.yaml's 60 and 20). JRA's page is published 45 to 110 s after
+# its stamp, so the post - 2 board is seen by D only when it is published within 40 s.
+PICK_BEFORE = timedelta(minutes=3)
+POLL_FROM = timedelta(seconds=96)
+POLL_GAP = timedelta(seconds=1)
+RECEIPT_NOTE = re.compile(r"受付番号 ([0-9A-Za-z]+)")  # a receipt in a bet-log line's note
+
+PAPER, REFUSED, CANCELLED = "paper", "refused", "cancelled"
+FAVOURITE = "favourite"  # the decision re-picked on each newer board; any other keeps its horse
+
+
+class PatError(RuntimeError):
+    """A placer failure; its message never holds a credential."""
+
+
+class PatRejected(PatError):
+    """``submit`` only: 即PAT refused the purchase outright, no receipt and no money moved. Any
+    other failure at or after the click is not a rejection: it reads unconfirmed."""
+
+
+@dataclass(frozen=True, repr=False)
+class Credentials:
+    """The four 即PAT items. Neither repr nor str shows them."""
+
+    inet_id: str
+    subscriber_no: str
+    pin: str
+    pars: str
+
+    def __repr__(self) -> str:
+        return "Credentials(<four Keychain items, not shown>)"
+
+    __str__ = __repr__
+
+
+MASKED = "***"
+
+
+def _scrub(text: str, credentials: Credentials) -> str:
+    """``text`` with every credential masked wherever it shows: as is, in any case, URL-encoded or
+    escaped, longest first and with the letters and digits around it, so neither a short value nor
+    two overlapping ones leave a part of one. A text that would still hold one is withheld."""
+    forms: set[str] = set()
+    for value in astuple(credentials):
+        if value:
+            forms |= {
+                value,
+                repr(value)[1:-1],
+                quote(value),
+                quote(value, safe=""),
+                quote_plus(value),
+            }
+    if not forms:
+        return text
+    either = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
+    pattern = re.compile(f"[0-9A-Za-z]*(?:{either})[0-9A-Za-z]*", re.IGNORECASE)
+    for _ in range(3):
+        text, found = pattern.subn(MASKED, text)
+        if not found:
+            return text
+    return "(withheld: it would show a credential)"
+
+
+@dataclass(frozen=True)
+class PlacerLimits:
+    day_cap_yen: int
+    flat_stake_yen: int
+    test_stake_yen: int
+    max_tests_per_day: int
+    close_s: int  # C, 即PAT's close: post - close_s
+    margin_s: int  # D, the cutoff: C - margin_s
+    whitelist: tuple[str, ...] = ()  # the options (decisions) a played bet may be; owner-only
+
+
+@dataclass(frozen=True)
+class Board:
+    """A Win odds page as read: its page stamp (None without one) and {horse_no: odds}, None for a
+    runner without a price (scratched)."""
+
+    stamp_utc: datetime | None
+    win_odds: Mapping[int, float | None]
+
+
+@dataclass(frozen=True)
+class Purchase:
+    """One bet of 投票内容照会 (the purchase history)."""
+
+    race_id: str
+    pool: str
+    combination: str
+    stake_yen: int
+    receipt_no: str | None = None
+
+
+@dataclass(frozen=True)
+class Selection:
+    race_id: str
+    horse_no: int
+    reason: str  # the decision: flagged, favourite, or a played bet's option
+
+
+@dataclass(frozen=True)
+class Attempt:
+    race_id: str
+    horse_no: int  # the slip's horse at the end: the one submitted
+    outcome: str
+    reason: str | None = None
+    receipt_no: str | None = None
+
+
+@dataclass(frozen=True)
+class ConfirmShown:
+    """What a confirm screen shows: the race, the pool, the horse number, the bet's stake and the
+    合計金額, in yen; None for a field the driver could not read (never a match)."""
+
+    race_id: str | None
+    pool: str | None
+    horse_no: int | None
+    stake_yen: int | None
+    total_yen: int | None
+
+
+class PatDriver(Protocol):
+    """What the placer drives: ``PlaywrightDriver``, or a fake in the tests."""
+
+    def login(self, credentials: Credentials) -> None: ...
+    def open_win_slip(self, race_id: str) -> None: ...
+    def fill(self, horse_no: int, stake_yen: int) -> None: ...
+    def reach_confirm(self, total_yen: int) -> ConfirmShown: ...
+    def submit(self) -> str: ...
+    def cancel(self) -> None: ...
+    def history(self) -> list[Purchase]: ...
+    def close(self) -> None: ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...
+    def sleep(self, seconds: float) -> None: ...
+
+
+class SystemClock:
+    """The wall clock. A long wait sleeps in slices of at most 60 s up to its deadline, as the odds
+    logger does, so a Mac that slept does not stretch it."""
+
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+    def sleep(self, seconds: float) -> None:
+        deadline = self.now() + timedelta(seconds=seconds)
+        while (left := (deadline - self.now()).total_seconds()) > 0:
+            time.sleep(min(60.0, left))
+
+
+# ---------------------------------------------------------------- credentials
+
+
+def _keychain_item(service: str) -> str:
+    failure = None
+    try:
+        done = subprocess.run(
+            [SECURITY, "find-generic-password", "-s", service, "-w"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        failure = type(exc).__name__
+    if failure is not None:
+        raise PatError(f"the Keychain item {service} could not be read ({failure})")
+    if done.returncode != 0:
+        raise PatError(
+            f"no Keychain item {service} (security exit {done.returncode}): store it with "
+            f'`security add-generic-password -a "$USER" -s {service} -w` (it prompts for the value)'
+        )
+    value = done.stdout.rstrip("\r\n")
+    if not value:
+        raise PatError(f"the Keychain item {service} is empty")
+    return value
+
+
+def read_credentials() -> Credentials:
+    """The four items from the macOS Keychain, one ``security`` call each; nothing else is read
+    and nothing is kept."""
+    return Credentials(**{name: _keychain_item(svc) for name, svc in KEYCHAIN_SERVICES.items()})
+
+
+# ---------------------------------------------------------------- files, arming, the kill switch
+
+
+def _bets_dir() -> Path:
+    """``$HORSETRACK_DATA_DIR/bets``, refused inside the repository."""
+    path = paths.data_dir() / "bets"
+    root = env.repo_root()
+    if is_inside(path, root):
+        raise PatError(f"{path} is inside the repository at {root}: the placer's files stay out")
+    return path
+
+
+def _day_end(day: date) -> datetime:
+    """The end of ``day`` in Tokyo, as UTC."""
+    start = datetime(day.year, day.month, day.day, tzinfo=JST)
+    return (start + timedelta(days=1)).astimezone(UTC)
+
+
+def arm_path(day: date) -> Path:
+    return _bets_dir() / f"pat-armed-{day.isoformat()}.json"
+
+
+def kill_switch_path(day: date) -> Path:
+    """While this file exists nothing more is submitted that day; the owner may touch it."""
+    return _bets_dir() / f"pat-kill-{day.isoformat()}"
+
+
+def timing_path(day: date) -> Path:
+    return _bets_dir() / "pat-timing" / f"{day.isoformat()}.jsonl"
+
+
+def arm_day(day: date, *, now: datetime) -> Path:
+    """Arm ``day`` until the end of its JST day: run by the owner only (``pat arm``)."""
+    expires = _day_end(day)
+    if now >= expires:
+        raise PatError(f"{day.isoformat()} has ended in Tokyo: it cannot be armed")
+    path = arm_path(day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "day": day.isoformat(),
+        "expires_utc": expires.isoformat(),
+        "armed_utc": now.astimezone(UTC).isoformat(),
+    }
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    return path
+
+
+def _instant(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return None
+    return stamp if stamp.utcoffset() is not None else None
+
+
+def is_armed(day: date, *, now: datetime) -> bool:
+    """Whether ``arm_path(day)`` holds a well-formed arming record of ``day`` that has not expired
+    (nor has its JST day ended)."""
+    try:
+        record = json.loads(arm_path(day).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("day") != day.isoformat():
+        return False
+    expires = _instant(record.get("expires_utc"))
+    return expires is not None and now < min(expires, _day_end(day))
+
+
+# ---------------------------------------------------------------- limits
+
+
+def _whole(raw: Mapping[str, Any], key: str) -> int:
+    value = raw.get(key)
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"betting.yaml's {key} must be a whole number above 0: {value!r}")
+    return value
+
+
+def load_placer_limits() -> PlacerLimits:
+    """The day cap and flat stake, the test stake, the day's test bets, 即PAT's close and the
+    cutoff's margin, and the owner's whitelist, from countries/japan/config/betting.yaml."""
+    raw = load_country_yaml(COUNTRY, "betting")
+    whitelist = raw.get("placer_whitelist") or []
+    if not isinstance(whitelist, list) or not all(isinstance(x, str) for x in whitelist):
+        raise ValueError(f"betting.yaml's placer_whitelist must be a list of text: {whitelist!r}")
+    return PlacerLimits(
+        day_cap_yen=_whole(raw, "day_cap_yen"),
+        flat_stake_yen=_whole(raw, "flat_stake_yen"),
+        test_stake_yen=_whole(raw, "placer_test_stake_yen"),
+        max_tests_per_day=_whole(raw, "placer_max_tests_per_day"),
+        close_s=_whole(raw, "placer_close_s"),
+        margin_s=_whole(raw, "placer_margin_s"),
+        whitelist=tuple(whitelist),
+    )
+
+
+# ---------------------------------------------------------------- the public Win odds page
+
+
+def jra_win_board(
+    fetcher: Fetcher, race_date: date, venue: str, race_no: int
+) -> Callable[[], Board]:
+    """The reader of race ``race_no``'s Win odds page. The first read finds the page through the
+    オッズ menu and the race list (3 requests, as capture.py navigates); every later read is the
+    page alone (1 request; its cname kept). Every request is a mutable FetchTask, so the fetcher
+    always goes to the network, at its own per-host rate. The stamp is the page's clock on the
+    race date; a scratched runner's odds are None."""
+    rid = capture.race_id(race_date, venue, race_no)
+    found: list[op.Link] = []
+
+    def read() -> Board:
+        if not found:
+            _, race_list = capture._race_list(
+                fetcher, capture.ODDS_MENU, "official_racelist", race_date, venue
+            )
+            rows = dict(op.race_rows(race_list))
+            if race_no not in rows:
+                raise capture.NotListed(f"{rid} is not on its race list")
+            link = op.pool_links(rows[race_no]).get(POOL)
+            if link is None:
+                raise ValueError(f"{rid}: the race list links no Win odds page")
+            found.append(link)
+        link = found[0]
+        page = fetcher.fetch(capture.task("official_odds", link, race_date.year))
+        doc = op.soup(page.body)
+        what = f"odds page {link.cname}"
+        capture._check(doc, race_date, venue, what)
+        capture._check_race(op.race_number(doc), race_no, what)
+        fetched = page.fetched_utc or datetime.now(UTC)
+        rows = op.odds_rows(doc, rid, [POOL], snapshot_utc=fetched, fetched_utc=fetched)
+        odds = {
+            int(row["combination"]): row["odds"]
+            for row in rows
+            if row["pool"] == POOL and row["combination"] != op.POOL_TOTAL
+        }
+        stamp = op.local_clock(race_date, rows[0]["page_state"] if rows else None)
+        return Board(stamp_utc=None if stamp is None else stamp.astimezone(UTC), win_odds=odds)
+
+    return read
+
+
+# ---------------------------------------------------------------- the bet and its timing
+
+
+def select_test_bet(
+    race_id: str, board: Board, flag_source: Callable[[str], int | None]
+) -> Selection | None:
+    """The runner ``flag_source`` flags (unless the board shows it scratched), else the favourite:
+    the lowest Win odds on ``board``, a tie to the lower number; None when nothing has a price."""
+    flagged = flag_source(race_id)
+    scratched = flagged in board.win_odds and board.win_odds[flagged] is None
+    if flagged is not None and not scratched:
+        return Selection(race_id=race_id, horse_no=int(flagged), reason="flagged")
+    priced = [(odds, int(horse)) for horse, odds in board.win_odds.items() if odds is not None]
+    if not priced:
+        return None
+    _, horse = min(priced)
+    return Selection(race_id=race_id, horse_no=horse, reason=FAVOURITE)
+
+
+def _iso(at: datetime | None) -> str | None:
+    return None if at is None else at.astimezone(UTC).isoformat()
+
+
+def _seconds(start: datetime | None, end: datetime | None) -> float | None:
+    return None if start is None or end is None else (end - start).total_seconds()
+
+
+def timing_latencies(record: Mapping[str, Any]) -> dict[str, float | None]:
+    """In seconds, None where a step is missing: the decision board's stamp to the end of the
+    response that first brought it, that to the submit click, the click to the receipt, the
+    receipt's margin to C (``close_utc`` less the receipt), and the board's age at D."""
+    stamp, seen, submit, receipt, close, cut = (
+        _instant(record.get(key))
+        for key in (
+            "decision_stamp_utc",
+            "decision_seen_utc",
+            "submit_utc",
+            "receipt_utc",
+            "close_utc",
+            "cutoff_utc",
+        )
+    )
+    return {
+        "stamp_to_seen_s": _seconds(stamp, seen),
+        "seen_to_submit_s": _seconds(seen, submit),
+        "submit_to_receipt_s": _seconds(submit, receipt),
+        "margin_to_close_s": _seconds(receipt, close),
+        "board_age_s": _seconds(stamp, cut),
+    }
+
+
+def _new_timing(
+    selection: Selection, post_utc: datetime, close_utc: datetime, cut: datetime, test: bool
+) -> dict[str, Any]:
+    return {
+        "race_id": selection.race_id,
+        "horse_no": selection.horse_no,
+        "prefill_horse_no": selection.horse_no,
+        "test": test,
+        "outcome": None,
+        "reason": None,
+        "receipt_no": None,
+        "post_utc": _iso(post_utc),
+        "close_utc": _iso(close_utc),
+        "cutoff_utc": _iso(cut),
+        "login_ok_utc": None,
+        "prefill_start_utc": None,
+        "slip_ready_utc": None,
+        "refills": [],
+        "polls": [],
+        "decision_stamp_utc": None,
+        "decision_seen_utc": None,
+        "decision_age_s": None,
+        "decision_minutes": None,
+        "submit_utc": None,
+        "receipt_utc": None,
+        "history_utc": None,
+    }
+
+
+def _mismatch(shown: Any, race_id: str, horse_no: int, stake_yen: int) -> str | None:
+    """Why the confirm screen ``shown`` is not this Win bet (its race, pool, horse, stake and a
+    total of the stake), or None. A field not read is a mismatch."""
+    if not isinstance(shown, ConfirmShown):
+        return f"the confirm screen was not read ({type(shown).__name__})"
+    wrong = []
+    if shown.race_id != race_id:
+        wrong.append(f"the race {shown.race_id}, not {race_id}")
+    if shown.pool != POOL:
+        wrong.append(f"the pool {shown.pool}, not {POOL}")
+    if shown.horse_no != horse_no:
+        wrong.append(f"horse {shown.horse_no}, not horse {horse_no}")
+    if shown.stake_yen != stake_yen:
+        wrong.append(f"a stake of ¥{shown.stake_yen}, not ¥{stake_yen}")
+    if shown.total_yen != stake_yen:
+        wrong.append(f"a total of ¥{shown.total_yen}, not ¥{stake_yen}")
+    return f"the confirm screen shows {'; '.join(wrong)}" if wrong else None
+
+
+def _receipts(note: Any) -> set[str]:
+    """The 受付番号 a bet-log line's note names."""
+    return set(RECEIPT_NOTE.findall(note)) if isinstance(note, str) else set()
+
+
+@dataclass
+class _Try:
+    """One attempt as it goes: its bet (``selection.horse_no`` the slip's horse), its times (C and
+    D), its timing record, the longest fill and read it measured, and the decision so far."""
+
+    selection: Selection
+    stake: int
+    test: bool
+    post: datetime
+    close: datetime
+    cut: datetime
+    timing: dict[str, Any]
+    fill_s: float = 0.0  # the longest fill, open slip (or cancel) to the confirm screen
+    read_s: float = 0.0  # the longest read of the odds page
+    stamp: datetime | None = None  # the decision board's stamp
+    pick: int | None = None  # the decision board's pick (None: it has none)
+
+
+# ---------------------------------------------------------------- the placer
+
+
+class Placer:
+    """One race day's placer over a driver (``PatDriver``) and a clock (``now()`` aware UTC,
+    ``sleep(s)``): it waits only through the clock."""
+
+    def __init__(
+        self, day: date, *, driver: Any, clock: Any, limits: PlacerLimits | None = None
+    ) -> None:
+        _bets_dir()  # a data dir inside the repository stops here, before the driver is touched
+        self.day = day
+        self.driver = driver
+        self.clock = clock
+        self.limits = load_placer_limits() if limits is None else limits
+        self._login_ok: datetime | None = None
+
+    # -------------------------------------------------- state on disk
+
+    def _log(self) -> BetLog:
+        limits = Limits(self.limits.day_cap_yen, self.limits.flat_stake_yen)
+        return BetLog(bet_log_path(self.day), day=self.day, limits=limits)
+
+    def _killed(self) -> bool:
+        return kill_switch_path(self.day).exists()
+
+    def _trip(self, race_id: str, failure: str) -> None:
+        """Write the day's kill switch, naming the race and the failure."""
+        path = kill_switch_path(self.day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"tripped {_iso(self.clock.now())} by {race_id}: {failure}\n", encoding="utf-8"
+        )
+        log.error("%s: %s; the kill switch %s is set", race_id, failure, path)
+
+    def _tests_submitted(self, records: list[dict] | None = None) -> int:
+        """The day's test submissions that stake, by any run: each reservation counts once, and a
+        rejected one is released (``stake_deltas``)."""
+        records = self._log().read() if records is None else records
+        return sum(
+            (added > 0) - (added < 0)
+            for record, added in zip(records, stake_deltas(records), strict=True)
+            if record.get("source") == PLACER and record.get("test")
+        )
+
+    def _guard(self, selection: Selection, stake: int, test: bool) -> str | None:
+        """Why the bet may not be submitted now, or None. Reads files only, no driver call."""
+        if self._killed():
+            return f"the kill switch {kill_switch_path(self.day).name} is set"
+        limits = self.limits
+        if test and stake != limits.test_stake_yen:
+            return f"the stake ¥{stake} is not the test stake ¥{limits.test_stake_yen}"
+        if not test and stake != limits.flat_stake_yen:
+            return f"the stake ¥{stake} is not the flat stake ¥{limits.flat_stake_yen}"
+        if not test and selection.reason not in limits.whitelist:
+            return f"the option {selection.reason!r} is not on the owner's placer_whitelist"
+        records = self._log().read()  # the whole chain, verified
+        staked = sum(stake_deltas(records))  # an open or unconfirmed submission reserves its stake
+        if staked + stake > limits.day_cap_yen:
+            return f"¥{staked} staked today + ¥{stake} is past the ¥{limits.day_cap_yen} day cap"
+        tests = self._tests_submitted(records)
+        if test and tests >= limits.max_tests_per_day:
+            return f"{tests} test bets were submitted today, the most a day takes"
+        key = (selection.race_id, POOL, str(selection.horse_no), selection.reason)
+        if any(
+            r.get("source") == PLACER and r.get("attempt") in SUBMITTED and submission_key(r) == key
+            for r in records
+        ):
+            return "a bet of the same race, pool, combination and decision was submitted today"
+        return None
+
+    def _bet(self, selection: Selection, stake: int, test: bool, outcome: str) -> dict:
+        return {
+            "race_id": selection.race_id,
+            "pool": POOL,
+            "combination": str(selection.horse_no),
+            "stake_yen": stake,
+            "placed_utc": _iso(self.clock.now()),
+            "source": PLACER,
+            "test": test,
+            "attempt": outcome,
+            "decision": selection.reason,
+        }
+
+    def _again(self, record: Mapping[str, Any], attempt: str) -> dict:
+        """A new line of the submission ``record`` is a line of, with ``attempt``."""
+        keep = ("race_id", "pool", "combination", "stake_yen", "placed_utc", "source", "test")
+        return {
+            **{key: record[key] for key in keep},
+            "attempt": attempt,
+            "decision": record.get("decision"),
+        }
+
+    def _finish(
+        self, t: _Try, outcome: str, reason: str | None = None, receipt: str | None = None
+    ) -> Attempt:
+        """Append the attempt's timing line and its outcome line in the bet log."""
+        selection, timing = t.selection, t.timing
+        timing.update(
+            horse_no=selection.horse_no, outcome=outcome, reason=reason, receipt_no=receipt
+        )
+        try:
+            path = timing_path(self.day)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(timing, ensure_ascii=False) + "\n")
+        except OSError as exc:  # the bet log below is the record that must not be lost
+            log.warning("the timing line of %s was not written: %s", selection.race_id, exc)
+        bet = self._bet(selection, t.stake, t.test, outcome)
+        if outcome in (PLACED, UNCONFIRMED) and timing.get("receipt_utc"):
+            bet["placed_utc"] = timing["receipt_utc"]
+        note = "; ".join(x for x in (reason, receipt and f"受付番号 {receipt}") if x)
+        if note:
+            bet["note"] = note
+        self._log().record(bet)
+        log.info("%s %s %s: %s", selection.race_id, POOL, selection.horse_no, outcome)
+        return Attempt(selection.race_id, selection.horse_no, outcome, reason, receipt)
+
+    # -------------------------------------------------- the driver
+
+    def _login(self) -> None:
+        """Log in once a session. A failure is a PatError with no chained cause: the driver's own
+        PatError keeps its message (the step and the page's fields), every credential masked;
+        any other exception's message may hold a credential, so only its type is named."""
+        if self._login_ok is not None:
+            return
+        credentials = read_credentials()
+        failure = None
+        try:
+            self.driver.login(credentials)
+        except PatError as exc:
+            failure = _scrub(str(exc), credentials)
+        except Exception as exc:
+            failure = f"the 即PAT login failed ({type(exc).__name__}); its message is not shown"
+        del credentials
+        if failure is not None:
+            raise PatError(failure) from None
+        self._login_ok = self.clock.now()
+
+    def _cancel(self) -> None:
+        try:
+            self.driver.cancel()
+        except Exception as exc:  # nothing was submitted; the next slip starts from the menu
+            log.warning("the slip was not cancelled cleanly: %s", type(exc).__name__)
+
+    def _fill(self, t: _Try, horse_no: int) -> str | None:
+        """Fill the slip for ``horse_no`` up to the confirm screen with the total entered, and
+        check what that screen shows: the pre-fill (login on first need) or, once a slip is
+        filled, a re-fill (that slip cancelled first). Why the screen is not the bet, or None. A
+        driver failure is logged refused and raised as a PatError."""
+        timing = t.timing
+        refill = timing["slip_ready_utc"] is not None
+        start, shown, failure = None, None, None
+        try:
+            if refill:
+                start = self.clock.now()
+                self.driver.cancel()
+            else:
+                self._login()
+                timing["login_ok_utc"] = _iso(self._login_ok)
+                start = self.clock.now()
+                timing["prefill_start_utc"] = _iso(start)
+            t.selection = replace(t.selection, horse_no=horse_no)
+            self.driver.open_win_slip(t.selection.race_id)
+            self.driver.fill(horse_no, t.stake)
+            shown = self.driver.reach_confirm(t.stake)
+        except PatError as exc:
+            failure = str(exc)
+        except Exception as exc:
+            failure = f"the slip was not filled ({type(exc).__name__})"
+        if failure is not None:
+            if self._login_ok is not None:
+                self._cancel()
+            self._finish(t, REFUSED, failure)
+            raise PatError(f"{t.selection.race_id}: {failure}") from None
+        ready = self.clock.now()
+        if refill:
+            timing["refills"].append(
+                {"horse_no": horse_no, "start_utc": _iso(start), "ready_utc": _iso(ready)}
+            )
+        else:
+            timing["slip_ready_utc"] = _iso(ready)
+        t.fill_s = max(t.fill_s, (ready - start).total_seconds())
+        return _mismatch(shown, t.selection.race_id, horse_no, t.stake)
+
+    def _sleep_until(self, at: datetime) -> None:
+        left = (at - self.clock.now()).total_seconds()
+        if left > 0:
+            self.clock.sleep(left)
+
+    def _may_read(self, t: _Try, at: datetime) -> bool:
+        """Whether a read starting ``at`` is expected to end by D: it starts before D, and D is
+        at least this attempt's longest read away."""
+        return at < t.cut and at + timedelta(seconds=t.read_s) <= t.cut
+
+    def _poll(self, t: _Try, read_board: Callable[[], Board]) -> tuple[str, str] | None:
+        """Read the odds page at most once a second from T-1:36 while a read is expected to end
+        by D (``_may_read``), deciding on each board (``_decide``). (outcome, reason) when the
+        attempt ends here: the kill switch set while waiting, or a re-filled confirm screen that
+        is not the bet; else None."""
+        at = max(t.post - POLL_FROM, self.clock.now())
+        while self._may_read(t, at):
+            self._sleep_until(at)
+            if self._killed():
+                return REFUSED, f"the kill switch {kill_switch_path(self.day).name} is set"
+            start = self.clock.now()
+            if not self._may_read(t, start):
+                break
+            found = self._read(t, read_board, start)
+            ended = None if found is None else self._decide(t, *found)
+            if ended is not None:
+                return ended
+            at = max(start + POLL_GAP, self.clock.now())
+        return None
+
+    def _read(
+        self, t: _Try, read_board: Callable[[], Board], start: datetime
+    ) -> tuple[Board, datetime] | None:
+        """One request to the odds page, recorded in the timing's polls (its start, response end,
+        stamp, whether it ended after D, and a failure's type); the board and its response end,
+        or None for a failed read, a board without a stamp or a late response."""
+        board, error = None, None
+        try:
+            board = read_board()
+        except Exception as exc:  # a failed read is recorded; the next one is a second on
+            error = type(exc).__name__
+        end = self.clock.now()
+        late = end > t.cut
+        poll: dict[str, Any] = {
+            "start_utc": _iso(start),
+            "end_utc": _iso(end),
+            "stamp_utc": None if board is None else _iso(board.stamp_utc),
+            "late": late,
+        }
+        if error is not None:
+            poll["error"] = error
+        t.timing["polls"].append(poll)
+        t.read_s = max(t.read_s, (end - start).total_seconds())
+        if board is None or board.stamp_utc is None or late:
+            return None
+        return board, end
+
+    def _decide(self, t: _Try, board: Board, seen: datetime) -> tuple[str, str] | None:
+        """Take ``board`` as the decision board when its stamp is newer than the last one's, and
+        pick on it (``_pick``). A pick that is not the slip's horse is re-filled when the fill
+        fits before D (now + the attempt's longest fill); with no time the slip is kept, and
+        nothing is submitted unless a newer board picks its horse again. (outcome, reason) when
+        the re-filled confirm screen is not the bet, else None."""
+        if t.stamp is not None and board.stamp_utc <= t.stamp:
+            return None
+        t.stamp, t.pick = board.stamp_utc, self._pick(t, board)
+        t.timing.update(
+            decision_stamp_utc=_iso(t.stamp),
+            decision_seen_utc=_iso(seen),
+            decision_age_s=(t.cut - t.stamp).total_seconds(),
+            decision_minutes=round((t.post - t.stamp) / timedelta(minutes=1)),
+        )
+        if t.pick is None or t.pick == t.selection.horse_no:
+            return None
+        if self.clock.now() + timedelta(seconds=t.fill_s) > t.cut:
+            return None
+        wrong = self._fill(t, t.pick)
+        return None if wrong is None else (REFUSED, wrong)
+
+    def _pick(self, t: _Try, board: Board) -> int | None:
+        """The horse to bet on ``board``: a favourite is re-picked (``select_test_bet``, None
+        when nothing has a price); any other decision keeps its horse, None when the board shows
+        it scratched."""
+        if t.selection.reason == FAVOURITE:
+            chosen = select_test_bet(t.selection.race_id, board, lambda race_id: None)
+            return None if chosen is None else chosen.horse_no
+        horse = t.selection.horse_no
+        return None if horse in board.win_odds and board.win_odds[horse] is None else horse
+
+    def _unclickable(self, t: _Try) -> str | None:
+        """Why nothing may be clicked once the poll is over, or None."""
+        if t.stamp is None:
+            return f"no board seen by the cutoff {_iso(t.cut)}"
+        if self.clock.now() > t.cut:
+            return f"the cutoff {_iso(t.cut)} passed before the click"
+        horse = t.selection.horse_no
+        if t.pick is None:
+            if t.selection.reason == FAVOURITE:
+                return "the decision board prices no runner"
+            return f"the decision board shows horse {horse} scratched"
+        if t.pick != horse:
+            return (
+                f"the decision board picks horse {t.pick} but the slip holds horse {horse}: "
+                "no time to re-fill it by the cutoff"
+            )
+        return None
+
+    def _confirmed(self, selection: Selection, stake: int, receipt: str, history) -> bool:
+        """Exactly one entry under this submission's receipt, of this race, pool, horse and
+        stake; entries under other receipts (the owner's own bets) are not read."""
+        mine = [p for p in history if str(p.receipt_no).strip() == receipt.strip()]
+        want = (selection.race_id, POOL, str(selection.horse_no), stake)
+        return (
+            len(mine) == 1
+            and (
+                mine[0].race_id,
+                mine[0].pool,
+                str(mine[0].combination),
+                int(mine[0].stake_yen),
+            )
+            == want
+        )
+
+    def attempt(
+        self,
+        selection: Selection,
+        *,
+        post_utc: datetime,
+        read_board: Callable[[], Board],
+        stake_yen: int,
+        test: bool = True,
+    ) -> Attempt:
+        """One Win bet's attempt (module docstring): its outcome is paper, refused, cancelled,
+        placed, rejected or unconfirmed, its ``horse_no`` the slip's horse at the end (the one
+        submitted). A driver failure before the click is logged refused and raised as a
+        PatError."""
+        if post_utc.utcoffset() is None:
+            raise ValueError(f"post_utc must be aware: {post_utc!r}")
+        why = _refusal(self._bet(selection, stake_yen, test, REFUSED), self.day)
+        if why is not None:
+            raise PatError(f"not a bet of the {self.day.isoformat()} bet log: it {why}")
+        close_utc = post_utc - timedelta(seconds=self.limits.close_s)
+        cut = close_utc - timedelta(seconds=self.limits.margin_s)
+        timing = _new_timing(selection, post_utc, close_utc, cut, test)
+        timing["login_ok_utc"] = _iso(self._login_ok)
+        t = _Try(selection, stake_yen, test, post_utc, close_utc, cut, timing)
+        reason = self._guard(selection, stake_yen, test)
+        if reason is not None:
+            return self._finish(t, REFUSED, reason)
+        armed = is_armed(self.day, now=self.clock.now())
+        wrong = self._fill(t, selection.horse_no)
+        ended = (REFUSED, wrong) if wrong is not None else self._poll(t, read_board)
+        if ended is not None:
+            self._cancel()
+            return self._finish(t, *ended)
+        reason = self._unclickable(t)
+        if not armed:  # paper: the armed path up to the click, then cancelled
+            self._cancel()
+            return self._finish(t, PAPER, reason)
+        if reason is not None:
+            self._cancel()
+            return self._finish(t, CANCELLED, reason)
+        reason = self._guard(t.selection, stake_yen, test)
+        if reason is None and not is_armed(self.day, now=self.clock.now()):
+            reason = "the day's arming expired"
+        if reason is not None:
+            self._cancel()
+            return self._finish(t, REFUSED, reason)
+        return self._submit(t)
+
+    def _submit(self, t: _Try) -> Attempt:
+        """The intent, then the click: ``prepared`` and ``submitting`` in the bet log, the clock
+        checked once more (past D: no click, ``rejected``, the reservation released), the click,
+        the receipt, the history. 即PAT refusing the purchase (``PatRejected``) is ``rejected``,
+        the slip cancelled; anything else trips the kill switch and is ``unconfirmed``. Nothing is
+        retried. An interrupt (Ctrl-C) after the click is logged unconfirmed, then raised."""
+        selection, timing = t.selection, t.timing
+        written = None
+        try:
+            for intent in (PREPARED, SUBMITTING):
+                self._log().record(self._bet(selection, t.stake, t.test, intent))
+        except Exception as exc:
+            written = type(exc).__name__
+        if written is not None:
+            self._cancel()
+            raise PatError(
+                f"{selection.race_id}: the intent was not written ({written}): nothing submitted"
+            ) from None
+        if self.clock.now() > t.cut:
+            self._cancel()
+            return self._finish(t, REJECTED, f"not clicked: the cutoff {_iso(t.cut)} passed")
+        receipt, failure, interrupted = None, None, None
+        timing["submit_utc"] = _iso(self.clock.now())
+        try:
+            receipt = str(self.driver.submit())
+            timing["receipt_utc"] = _iso(self.clock.now())
+            history = self.driver.history()
+            timing["history_utc"] = _iso(self.clock.now())
+            if not self._confirmed(selection, t.stake, receipt, history):
+                failure = f"投票内容照会 does not show 受付番号 {receipt} as submitted"
+        except PatRejected as exc:
+            if receipt is None:  # refused outright at the click: no receipt, no money moved
+                self._cancel()
+                return self._finish(t, REJECTED, str(exc) or "即PAT refused the purchase")
+            failure = f"投票内容照会 raised {type(exc).__name__}"
+        except Exception as exc:
+            step = "the submit" if receipt is None else "投票内容照会"
+            failure = f"{step} raised {type(exc).__name__}"
+        except BaseException as exc:  # money may have moved: recorded before it goes on
+            failure, interrupted = f"interrupted ({type(exc).__name__}) after the click", exc
+        if failure is None:
+            return self._finish(t, PLACED, None, receipt)
+        self._trip(selection.race_id, failure)
+        result = self._finish(t, UNCONFIRMED, failure, receipt)
+        if interrupted is not None:
+            raise interrupted
+        return result
+
+    def _open_submissions(self, records: list[dict]) -> list[dict]:
+        """The day's open submissions, each its key's last submission line: a ``submitting`` with
+        no outcome after it, or an ``unconfirmed`` not reconciled."""
+        last: dict[tuple, dict] = {}
+        for record in records:
+            if record.get("source") == PLACER and record.get("attempt") in SUBMITTED:
+                last[submission_key(record)] = record
+        return [r for r in last.values() if r["attempt"] in (SUBMITTING, UNCONFIRMED)]
+
+    def _reconcile(self) -> None:
+        """Each open submission against 投票内容照会, before anything is placed: a read of the
+        site, never a submit, so it runs under the kill switch too. Exactly one entry of its race,
+        pool, horse and stake that no placed line claims (and under its 受付番号, when one was
+        recorded) gives a ``placed`` line. Otherwise it stays reserved: a bare ``submitting`` gets
+        an ``unconfirmed`` line and trips the kill switch; an ``unconfirmed`` is left as it is.
+        Nothing is retried."""
+        records = self._log().read()
+        pending = self._open_submissions(records)
+        if not pending:
+            return
+        self._login()
+        try:
+            history = list(self.driver.history())
+        except Exception as exc:  # unread: nothing is reconciled, every one stays reserved
+            log.warning("投票内容照会 was not read (%s): nothing reconciled", type(exc).__name__)
+            history = []
+        claimed = {
+            receipt
+            for r in records
+            if r.get("source") == PLACER and r.get("attempt") == PLACED
+            for receipt in _receipts(r.get("note"))
+        }
+        tripped = None
+        for line in pending:
+            receipts = _receipts(line.get("note"))
+            want = (line["race_id"], line["pool"], line["combination"], line["stake_yen"])
+            found = [
+                p
+                for p in history
+                if (p.race_id, p.pool, str(p.combination).strip(), int(p.stake_yen)) == want
+                and str(p.receipt_no).strip() not in claimed
+                and (not receipts or str(p.receipt_no).strip() in receipts)
+            ]
+            if len(found) == 1 and len(receipts) <= 1:
+                receipt = str(found[0].receipt_no).strip()
+                claimed.add(receipt)
+                note = f"reconciled from 投票内容照会; 受付番号 {receipt}"
+                self._log().record({**self._again(line, PLACED), "note": note})
+                log.info("%s: reconciled as placed (受付番号 %s)", line["race_id"], receipt)
+            elif line["attempt"] == SUBMITTING:
+                why = f"not reconciled: 投票内容照会 shows {len(found)} unclaimed entries of it"
+                self._log().record({**self._again(line, UNCONFIRMED), "note": why})
+                tripped = (line["race_id"], why)
+        if tripped is not None:
+            self._trip(*tripped)
+
+    def run(
+        self,
+        races: Mapping[str, datetime],
+        *,
+        board_for: Callable[[str], Callable[[], Board]],
+        flag_source: Callable[[str], int | None],
+    ) -> list[Attempt]:
+        """Reconcile the day's open submissions (``_reconcile``, under the kill switch too), log
+        in once, then walk ``races`` ({race_id: post_utc}) in post order: at each race's T-3 read
+        its board, pick the flagged runner or the favourite and attempt it at the test stake.
+        Stops at the kill switch, after the day's max test bets submitted, or after as many paper
+        attempts on an unarmed day."""
+        results: list[Attempt] = []
+        self._reconcile()
+        if self._killed():
+            log.warning(
+                "the kill switch %s is set: nothing is attempted", kill_switch_path(self.day)
+            )
+            return results
+        most = self.limits.max_tests_per_day
+        self._login()
+        for race_id, post_utc in sorted(races.items(), key=lambda item: (item[1], item[0])):
+            if self._killed() or self._tests_submitted() >= most:
+                break
+            if sum(1 for r in results if r.outcome == PAPER) >= most:
+                break
+            if self.clock.now() > post_utc - POLL_FROM:
+                continue  # too late to fill a slip before the final minute
+            self._sleep_until(post_utc - PICK_BEFORE)
+            if self._killed():
+                break
+            read_board = board_for(race_id)
+            try:
+                board = read_board()
+            except Exception as exc:
+                log.warning("%s: its odds page was not read (%s): skipped", race_id, exc)
+                continue
+            selection = select_test_bet(race_id, board, flag_source)
+            if selection is None:
+                log.warning("%s: no Win price on its board: skipped", race_id)
+                continue
+            results.append(
+                self.attempt(
+                    selection,
+                    post_utc=post_utc,
+                    read_board=read_board,
+                    stake_yen=self.limits.test_stake_yen,
+                    test=True,
+                )
+            )
+        return results
+
+
+# ---------------------------------------------------------------- the browser driver
+
+# The real 即PAT's address and every selector the driver uses, in one place. The first alternative
+# of each selector is the synthetic site's (tests/fixtures/synthetic/pat/, the `local` test); the
+# others are the real 即PAT's, UNVERIFIED guesses from public write-ups until the owner's
+# `pat check` confirms them (docs/specs/pat-placer.md). A mismatch is fixed here. The login and the
+# menu's title alternatives were verified by the owner's `pat check` on 2026-12-04 (#1156).
+PAT_BASE_URL = "https://www.ipat.jra.go.jp/"
+TIMEOUT_MS = 20_000
+SELECTORS: dict[str, str] = {
+    "inet_id": 'input[name="inetid"]',
+    "inet_id_next": 'button:has-text("ログイン"), a:has-text("ログイン"), a[title="ログイン"]',
+    "subscriber_no": 'input[name="subscriber_no"], input[name="i"]',
+    "pin": 'input[name="pin"], input[name="p"]',
+    "pars": 'input[name="pars"], input[name="r"]',
+    "member_next": (
+        'button:has-text("ログイン"), a:has-text("ネット投票メニューへ"), '
+        'button:has-text("ネット投票メニューへ"), a[title*="ネット投票メニュー"], '
+        'a[title="ログイン"]'
+    ),
+    "notice_ok": 'button:has-text("OK")',  # an お知らせ page after the login, when shown
+    "menu_bet": (
+        'a:has-text("通常投票"), button:has-text("通常投票"), [title*="出馬表から馬を選択"]'
+    ),
+    "menu_history": (
+        'a:has-text("投票内容照会"), button:has-text("投票内容照会"), [title*="投票履歴を確認"], '
+        'a:has-text("投票履歴"), button:has-text("投票履歴")'
+    ),
+    "home": (
+        'a:has-text("メニューへ"), button:has-text("メニューへ"), '
+        'a:has-text("トップ"), button:has-text("トップ")'
+    ),
+    "venue_select": 'select[name="venue"]',
+    "venue_button": 'button:has-text("{venue}")',  # 中山（土）
+    "race_select": 'select[name="race"]',
+    "race_button": "button",  # the one whose text matches RACE_TEXT
+    "pool_select": 'select[name="pool"], select#bet-basic-type',
+    "horse_input": 'input[name="horse"]',
+    "horse_check": 'label[for="no{horse}"], label[for="racer{horse}"]',
+    "amount_yen": 'input[name="amount"]',  # in yen
+    "amount_units": 'input[ng-model="vm.nUnit"]',  # in units of ¥100
+    "set": 'button:has-text("セット"), button:text-is("セット")',  # fill() tries SET_EXACT first
+    "finish": 'button:has-text("入力終了")',
+    "total_input": 'input[name="total"], input[ng-model="vm.cAmountTotal"]',
+    "purchase": 'button:has-text("購入する")',
+    "purchase_ok": 'button:has-text("OK")',
+    "cancel": 'button:has-text("取消")',
+}
+# A page's shape for a failed step (#1156, the owner's second patch, run on the real 即PAT on
+# 2026-12-04): its title, path, each input and select but a type=hidden one as type:name|ng-model
+# with (hidden) when not shown, the body's text from 300 characters before its first 合計 to 200
+# after, the text of each table row holding 締切時刻 (a purchase list's line: the innermost such
+# row, at most 5 of 300 characters), each visible link's or button's text and title, each frame's
+# name or src; no value. A cut never splits a run of letters and digits, so a credential the page
+# echoes is whole, for ``_scrub`` to mask, or left out.
+PAGE_SHAPE_JS = r"""() => {
+  const w = /[0-9A-Za-z]/;
+  const clip = (s, n) => {
+    s = s || ''; let e = Math.min(n, s.length);
+    while (e > 0 && e < s.length && w.test(s[e - 1]) && w.test(s[e])) e--;
+    return s.slice(0, e);
+  };
+  const t = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ');
+  const k = t.indexOf('合計');
+  let lo = Math.max(0, k - 300), hi = Math.min(t.length, k + 200);
+  while (lo > 0 && lo < hi && w.test(t[lo - 1]) && w.test(t[lo])) lo++;
+  while (hi > lo && hi < t.length && w.test(t[hi - 1]) && w.test(t[hi])) hi--;
+  return {t: document.title, u: location.pathname,
+    i: [...document.querySelectorAll('input,select')].filter(e => e.type !== 'hidden')
+      .map(e => (e.type||'') + ':' + (e.name||e.id||'?') + '|' + (e.getAttribute('ng-model')||'')
+        + (e.offsetParent ? '' : '(hidden)')),
+    x: k < 0 ? 'no 合計' : t.slice(lo, hi),
+    r: [...document.querySelectorAll('tr')].filter(e => (e.innerText||'').includes('締切時刻')
+        && ![...e.querySelectorAll('tr')].some(d => (d.innerText||'').includes('締切時刻')))
+      .map(e => clip(e.innerText.replace(/\s+/g, ' ').trim(), 300)).slice(0, 5),
+    a: [...document.querySelectorAll('a,button')].filter(e => e.offsetParent !== null)
+      .map(e => e.tagName[0] + ':' + clip((e.innerText||'').replace(/\s+/g,' ').trim(), 16)
+        + '|' + clip(e.title, 16)).slice(0,45),
+    f: [...document.querySelectorAll('iframe,frame')].map(f => f.name || f.src)};
+}"""
+# The row of horse n's racer{n} checkbox as HTML, for a failed fill (#1156, the owner's patch).
+HORSE_ROW_JS = r"""(n) => {
+  const e = document.getElementById('racer' + n)
+    || document.querySelector('[name="racer' + n + '"]');
+  if (!e) return 'no racer element';
+  const r = e.closest('tr') || e.parentElement.parentElement;
+  return r.outerHTML.replace(/\s+/g, ' ').slice(0, 20000);
+}"""
+ROW_CHARS = 1200  # a failed fill's row, at most, once masked
+DIALOG_CHARS = 200  # the last JavaScript dialog's message, at most
+# 通常投票's notice (no deposit yet: 「入金指示」を行ってください), when shown, before the card: the
+# owner's wait, verified on 2026-12-04 (#1156); paid in full when no notice shows.
+PROCEED = 'button:has-text("このまま進む")'
+NOTICE_WAIT_MS = 4_000
+SET_EXACT = 'button:text-is("セット")'  # セット, never the disabled 展開セット that comes first
+SET_CLICK_MS = 3_000  # then an in-page click
+# The purchase list's line (#1156, the owner's screenshot of 2026-12-04): its stake an input showing
+# the units of ¥100 followed by 00円 (`1` is ¥100), its horse in the row's text after the 式別.
+# UNVERIFIED on the real 即PAT: the input's name and ng-model are unknown, so it is matched by its
+# place, a visible input whose next text is 00円 in a table row (its nearest) holding 締切時刻,
+# never by an invented name; the 合計金額入力 input, outside the row, is left out, and so is the
+# card's own stake input (vm.nUnit, in a row followed by 00円 too) when the list shows over the
+# card. The race, 単勝 and the horse are read from that row's text alone (#1156, the round-2
+# review). The horse's place in the row is a guess too.
+LINE_STAKE = (
+    "xpath=//tr//input[not(@type='hidden')][not(@ng-model='vm.cAmountTotal')]"
+    "[not(@name='total')][not(@ng-model='vm.nUnit')][ancestor::tr[1][contains(., '締切時刻')]]"
+    "[starts-with(normalize-space(following::text()[normalize-space()][1]), '00円')]"
+)
+WIN_LABEL = "単勝"
+LINE_HORSE = re.compile(rf"{WIN_LABEL}\s*([0-9]{{1,2}})(?![0-9])")
+RACE_TEXT = r"(?<![0-9]){race}R"
+# 合計金額 then the total in yen: 合計金額 100円, or 合計金額： 100円 with a full-width colon on the
+# real purchase list (#1156).
+TOTAL_SHOWN = re.compile(r"合計金額\s*[：:]?\s*([0-9,]+)\s*円")
+# The confirm screen's horse and stake (#1146), read from its text: 馬番 then the number, 金額 (not
+# 合計金額) then the yen. The synthetic site's layout; on the real 即PAT an UNVERIFIED guess until
+# the owner's `pat check` shows them read back. A value not found, or found twice with different
+# values, reads as None, which never matches the bet: the slip is cancelled, nothing submitted.
+HORSE_SHOWN = re.compile(r"馬番\D{0,12}?([0-9]{1,2})(?![0-9])")
+STAKE_SHOWN = re.compile(r"(?<!合計)金額[^0-9\n]{0,12}([0-9][0-9,]*)")
+RECEIPT_SHOWN = re.compile(r"受付番号\D{0,12}?([0-9]+)")
+UNIT_YEN = 100
+
+
+def _first_line(exc: BaseException) -> str:
+    lines = str(exc).strip().splitlines()
+    return f"{type(exc).__name__}: {lines[0][:200]}" if lines else type(exc).__name__
+
+
+def _clip(text: str, n: int) -> str:
+    """``text`` cut to at most ``n`` characters, never inside a run of letters and digits: a
+    credential in it stays whole, for ``_scrub`` to mask, or is left out."""
+    if len(text) <= n:
+        return text
+    head = text[:n]
+    return re.sub(r"[0-9A-Za-z]+$", "", head) if re.match(r"[0-9A-Za-z]", text[n]) else head
+
+
+def _venue_and_race(race_id: str) -> tuple[str, int]:
+    match = re.fullmatch(r"jra:[0-9]{4}-[0-9]{2}-[0-9]{2}:([A-Z]+):([0-9]{2})", race_id)
+    if match is None:
+        raise PatError(f"not a race of a venue: {race_id!r}")
+    return match.group(1), int(match.group(2))
+
+
+def _venue_names() -> dict[str, str]:
+    return {code: str(v["name"]) for code, v in load_country_yaml(COUNTRY, "jra")["venues"].items()}
+
+
+def _one_number(pattern: re.Pattern, text: str) -> int | None:
+    """The one number ``pattern`` finds in ``text``; None when it finds none, or two that differ."""
+    found = {int(value.replace(",", "")) for value in pattern.findall(text)}
+    return found.pop() if len(found) == 1 else None
+
+
+def parse_history(text: str, day: date) -> list[Purchase]:
+    """The Win bets of a 投票内容照会 page's text, one per 受付番号 block (UNVERIFIED on the real
+    site: a block it cannot read gives no entry, so the bet reads unconfirmed)."""
+    codes = {name: code for code, name in _venue_names().items()}
+    out: list[Purchase] = []
+    for block in re.split(r"(?=受付番号)", text):
+        receipt = RECEIPT_SHOWN.match(block)
+        venue = next((code for name, code in codes.items() if name in block), None)
+        race = re.search(r"(?<![0-9])([0-9]{1,2})R", block)
+        horse = re.search(rf"{WIN_LABEL}\D{{0,20}}?([0-9]{{1,2}})(?![0-9])", block)
+        stake = re.search(r"([0-9][0-9,]*)円", block)
+        if not (receipt and venue and race and horse and stake):
+            continue
+        out.append(
+            Purchase(
+                race_id=capture.race_id(day, venue, int(race.group(1))),
+                pool=POOL,
+                combination=str(int(horse.group(1))),
+                stake_yen=int(stake.group(1).replace(",", "")),
+                receipt_no=receipt.group(1),
+            )
+        )
+    return out
+
+
+class PlaywrightDriver:
+    """The 即PAT site in a Chromium driven by Playwright, headed by default so the owner can
+    watch; a context manager. No tracing, video or screenshot. A failed step raises a PatError
+    naming the step and the page's shape (the login's: its exception type and the step it stopped
+    at), every credential masked: the login's credentials are kept for that until ``close``."""
+
+    def __init__(self, base_url: str = PAT_BASE_URL, *, headless: bool = False):
+        self.base_url = base_url
+        self.headless = headless
+        self._playwright: Any = None
+        self._browser: Any = None
+        self._page: Any = None
+        self._accept_dialogs = False
+        self._race_id: str | None = None
+        self._receipt: str | None = None
+        self._credentials: Credentials | None = None  # from the login to close, for masking
+        self._last_dialog: str | None = None
+
+    def __enter__(self) -> PlaywrightDriver:
+        from playwright.sync_api import sync_playwright
+
+        self._playwright = sync_playwright().start()
+        failure = None
+        try:
+            self._browser = self._playwright.chromium.launch(headless=self.headless)
+            context = self._browser.new_context(locale="ja-JP", timezone_id="Asia/Tokyo")
+            self._page = context.new_page()
+        except Exception as exc:
+            failure = _first_line(exc)
+        if failure is not None:
+            self.close()
+            raise PatError(
+                f"Chromium did not start ({failure}): `uv run playwright install chromium`"
+            )
+        self._page.set_default_timeout(TIMEOUT_MS)
+        self._page.on("dialog", self._dialog)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        browser, playwright = self._browser, self._playwright
+        self._browser = self._playwright = self._page = None
+        self._credentials = self._last_dialog = None
+        if browser is not None:
+            browser.close()
+        if playwright is not None:
+            playwright.stop()
+
+    def _dialog(self, dialog: Any) -> None:
+        """A JavaScript dialog is accepted only during a submit or a cancel, else dismissed. Its
+        message is kept for a failed step's page shape (masked there)."""
+        self._last_dialog = _clip(str(dialog.message or ""), DIALOG_CHARS)
+        if self._accept_dialogs:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    def _mask(self, text: str) -> str:
+        return text if self._credentials is None else _scrub(text, self._credentials)
+
+    def _step(self, name: str, action: Callable[[], Any], *, secret: bool = False) -> Any:
+        """Run a step; a failure is a PatError naming it, and for any step but the login
+        (``secret``) the page as it stood, every credential masked."""
+        if self._page is None:
+            raise PatError(f"即PAT {name}: the browser is not open (use the driver in a with)")
+        failure = None
+        try:
+            return action()
+        except PatError:
+            raise
+        except Exception as exc:
+            failure = type(exc).__name__ if secret else _first_line(exc)
+        if not secret:
+            failure = self._mask(f"{failure}; page: {self._page_shape()}")
+        raise PatError(f"即PAT {name} failed: {failure}") from None
+
+    def _on(self, key: str, **fmt: Any) -> Any:
+        return self._page.locator(SELECTORS[key].format(**fmt) if fmt else SELECTORS[key])
+
+    def _shown(self, key: str, **fmt: Any) -> Any:
+        """``key``'s visible elements only: the real pages hold hidden OK, 取消 and メニューへ."""
+        selector = SELECTORS[key].format(**fmt) if fmt else SELECTORS[key]
+        return self._page.locator(f"{selector} >> visible=true")
+
+    def _first_of(self, first: str, second: str, **fmt: Any) -> bool:
+        """Wait for either selector; whether the first is the one on the page."""
+        either = f"{SELECTORS[first].format(**fmt)}, {SELECTORS[second].format(**fmt)}"
+        self._page.locator(f"{either} >> visible=true").first.wait_for(state="visible")
+        return self._on(first, **fmt).count() > 0
+
+    def _to_menu(self) -> None:
+        if self._on("menu_bet").count() == 0 and self._on("home").count() > 0:
+            self._on("home").first.click()
+        self._page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(
+            state="visible"
+        )
+
+    def _page_shape(self) -> str:
+        """The page as it stands (PAGE_SHAPE_JS) and the last JavaScript dialog's message: never
+        an input's value, and every credential the page echoes masked (a frame's src without its
+        query). Withheld when the driver holds no credentials to mask it with."""
+        credentials = self._credentials
+        if credentials is None:
+            return "(withheld: no credentials to mask it with)"
+        try:
+            info = self._page.evaluate(PAGE_SHAPE_JS)
+
+            def hide(text: Any) -> str:
+                return _scrub(str(text), credentials)
+
+            alert = None if self._last_dialog is None else hide(self._last_dialog)
+            inputs = [hide(x) for x in info["i"]]
+            rows = [hide(x) for x in info.get("r", [])]  # a shape without rows shows none
+            links = [hide(x) for x in info["a"]]
+            frames = [hide(re.split(r"[?#]", str(x))[0]) for x in info["f"]]
+            return (
+                f"title={hide(info['t'])!r} path={hide(info['u'])} alert={alert!r} "
+                f"inputs={inputs} text={hide(info['x'])!r} rows={rows} links={links} "
+                f"frames={frames}"
+            )
+        except Exception as exc:
+            return f"(page unreadable: {type(exc).__name__})"
+
+    def login(self, credentials: Credentials) -> None:
+        self._credentials = credentials
+        stage = ["open"]
+
+        def go() -> None:
+            page = self._page
+            page.goto(self.base_url)
+            stage[0] = "INET-ID field"
+            self._on("inet_id").first.fill(credentials.inet_id)
+            stage[0] = "INET-ID login button"
+            self._on("inet_id_next").first.click()
+            stage[0] = "subscriber-number field"
+            self._on("subscriber_no").first.fill(credentials.subscriber_no)
+            stage[0] = "PIN field"
+            self._on("pin").first.fill(credentials.pin)
+            stage[0] = "P-ARS field"
+            self._on("pars").first.fill(credentials.pars)
+            stage[0] = "member login button"
+            self._on("member_next").first.click()
+            stage[0] = "menu or notice after login"
+            if not self._first_of("menu_bet", "notice_ok"):
+                self._on("notice_ok").first.click()
+            stage[0] = "menu (通常投票)"
+            self._page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(
+                state="visible"
+            )
+
+        failure = None
+        try:
+            self._step("login", go, secret=True)
+        except PatError as exc:
+            shape = self._page_shape()
+            failure = _scrub(f"{exc} at the {stage[0]}; page: {shape}", credentials)
+        if failure is not None:  # raised here, so no exception is chained to it
+            raise PatError(failure) from None
+
+    def open_win_slip(self, race_id: str) -> None:
+        venue, race = _venue_and_race(race_id)
+        name = _venue_names()[venue]
+
+        def go() -> None:
+            self._to_menu()
+            self._shown("menu_bet").first.click()
+            proceed = self._page.locator(f"{PROCEED} >> visible=true").first
+            try:  # a notice before the card (no deposit yet): このまま進む, never 戻る
+                proceed.wait_for(state="visible", timeout=NOTICE_WAIT_MS)
+                notice = True
+            except Exception:
+                notice = False
+            if notice:
+                proceed.click()
+            if self._first_of("venue_select", "venue_button", venue=name):
+                self._on("venue_select").first.select_option(label=name)
+            else:
+                self._on("venue_button", venue=name).first.click()
+            text = re.compile(RACE_TEXT.format(race=race))
+            if self._first_of("race_select", "race_button"):
+                self._on("race_select").first.select_option(label=f"{race}R")
+            else:
+                self._on("race_button").filter(has_text=text).first.click()
+            self._on("pool_select").first.select_option(label=WIN_LABEL)
+
+        self._step(f"open the Win slip of {race_id}", go)
+        self._race_id = race_id
+
+    def fill(self, horse_no: int, stake_yen: int) -> None:
+        """Select the horse, enter the stake and press セット (the owner's second patch, run on the
+        real 即PAT on 2026-12-04): on the real card the horse is a hidden ``racer{n}`` checkbox in
+        its label under a cover, clicked in-page and checked to have stayed checked. A failure
+        names the stage it stopped at and the horse's row as HTML, every credential masked."""
+        name = f"fill horse {horse_no}, ¥{stake_yen}"
+        stage = ["start"]
+
+        def go() -> None:
+            stage[0] = "horse"
+            box = self._page.locator(f'input[type="checkbox"][name="racer{horse_no}"]')
+            field = self._page.locator(
+                f"{SELECTORS['horse_input']}, {SELECTORS['horse_check'].format(horse=horse_no)}"
+                " >> visible=true"
+            )
+            box.or_(field).first.wait_for(state="attached")  # whichever the slip has
+            if box.count() > 0:
+                if not box.first.is_checked():
+                    box.first.evaluate("e => e.click()")  # in-page: the cover takes a pointer
+                if not box.first.is_checked():
+                    raise PatError(f"即PAT {name} failed: the horse's box did not stay checked")
+            elif self._first_of("horse_input", "horse_check", horse=horse_no):
+                self._shown("horse_input").first.fill(str(horse_no))
+            else:
+                self._shown("horse_check", horse=horse_no).first.click()
+            stage[0] = "amount"
+            if self._first_of("amount_yen", "amount_units"):
+                self._shown("amount_yen").first.fill(str(stake_yen))
+            else:
+                self._shown("amount_units").first.fill(str(stake_yen // UNIT_YEN))
+            stage[0] = "set (セット)"
+            if self._on("set").count() == 0:  # a slip without セット (the synthetic one)
+                return
+            exact = self._page.locator(f"{SET_EXACT} >> visible=true")
+            target = exact.first if exact.count() > 0 else self._shown("set").first
+            try:
+                target.click(timeout=SET_CLICK_MS)
+            except Exception:
+                target.evaluate("e => e.click()")
+
+        failure = None
+        try:
+            self._step(name, go)
+        except PatError as exc:
+            failure = self._mask(f"{exc} [at {stage[0]}] row: {self._horse_row(horse_no)}")
+        if failure is not None:  # raised here, so no exception is chained to it
+            raise PatError(failure) from None
+
+    def _horse_row(self, horse_no: int) -> str:
+        """Horse ``horse_no``'s row as HTML, masked, at most ROW_CHARS characters."""
+        if self._credentials is None:
+            return "(withheld: no credentials to mask it with)"
+        try:
+            row = str(self._page.evaluate(HORSE_ROW_JS, horse_no))
+        except Exception as exc:
+            return type(exc).__name__
+        return self._mask(row)[:ROW_CHARS]
+
+    def reach_confirm(self, total_yen: int) -> ConfirmShown:
+        """Press 入力終了, enter the total and read back what the confirm screen shows: the race
+        (its venue name and race number on the screen), 単勝, the horse, the stake and the
+        合計金額. On the real purchase list (購入予定リスト) the race, 単勝 and the horse are read
+        from the line's own row and the stake from its input (``LINE_STAKE``), never from the
+        page around it (a card under the list shows every venue and race); else (the synthetic
+        confirm screen) all from the screen's text. A field not read is None, which the placer
+        never takes for the bet."""
+        race_id = self._race_id or ""
+        venue, race = _venue_and_race(race_id)
+        name = _venue_names()[venue]
+
+        def go() -> ConfirmShown:
+            self._on("finish").first.click()
+            self._on("total_input").first.wait_for(state="visible")
+            body = self._page.locator("body")
+            body.filter(has_text=TOTAL_SHOWN).wait_for()
+            text = body.inner_text()
+            line = self._page.locator(f"{LINE_STAKE} >> visible=true")
+            if line.count() == 0:  # the confirm screen's text: 馬番 and 金額
+                where = text
+                horse, stake = _one_number(HORSE_SHOWN, text), _one_number(STAKE_SHOWN, text)
+            else:  # the line's own row, never the page around it
+                where, horse, stake = self._line_bet(line)
+            race_shown = re.search(RACE_TEXT.format(race=race), where) is not None
+            self._on("total_input").first.fill(str(total_yen))
+            return ConfirmShown(
+                race_id=race_id if name in where and race_shown else None,
+                pool=POOL if WIN_LABEL in where else None,
+                horse_no=horse,
+                stake_yen=stake,
+                total_yen=_one_number(TOTAL_SHOWN, text),
+            )
+
+        return self._step("reach the confirm screen", go)
+
+    def _line_bet(self, line: Any) -> tuple[str, int | None, int | None]:
+        """The purchase list's one line: (its row's text; its horse, from that text after 単勝;
+        its stake in yen, from the row's input in units of ¥100). More than one line is never the
+        bet: no text, no horse, no stake."""
+        if line.count() != 1:
+            return "", None, None
+        units = line.first.input_value().strip()
+        row = line.first.locator("xpath=ancestor::tr[1]").inner_text()
+        stake = int(units) * UNIT_YEN if units.isdecimal() else None
+        return row, _one_number(LINE_HORSE, row), stake
+
+    def submit(self) -> str:
+        def go() -> str:
+            self._accept_dialogs = True
+            try:
+                self._shown("purchase").first.click()  # never a hidden 購入する earlier
+                receipt = self._page.locator("body").filter(has_text=RECEIPT_SHOWN)
+                ok = self._shown("purchase_ok").first  # never a hidden OK earlier in the page
+                receipt.or_(ok).first.wait_for(state="visible")
+                if receipt.count() == 0 and ok.is_visible():  # the in-page modal's OK
+                    ok.click()
+                    receipt.wait_for(state="visible")
+                self._receipt = RECEIPT_SHOWN.search(receipt.inner_text()).group(1)
+                return self._receipt
+            finally:
+                self._accept_dialogs = False
+
+        self._receipt = None
+        return self._step("submit", go)
+
+    def cancel(self) -> None:
+        def go() -> None:
+            self._accept_dialogs = True
+            try:
+                cancel = self._shown("cancel")  # visible only: a page may hold a hidden 取消
+                if cancel.count() > 0:
+                    cancel.first.click()
+                home = self._shown("home").first
+                home.wait_for(state="visible", timeout=5_000)
+                home.click()
+                self._shown("menu_bet").first.wait_for(state="visible")
+            finally:
+                self._accept_dialogs = False
+
+        self._step("cancel", go)
+
+    def history(self) -> list[Purchase]:
+        day = date.fromisoformat(self._race_id.split(":")[1]) if self._race_id else None
+
+        def go() -> list[Purchase]:
+            self._to_menu()
+            self._on("menu_history").first.click()
+            self._page.wait_for_load_state("networkidle")
+            body = self._page.locator("body")
+            if self._receipt:  # the list may load after the page: wait for the last receipt
+                try:
+                    body.filter(has_text=self._receipt).wait_for(state="visible")
+                except Exception:  # read what is shown: a missing entry reads unconfirmed
+                    log.warning("投票内容照会 did not show 受付番号 %s in time", self._receipt)
+            text = body.inner_text()
+            self._to_menu()
+            return parse_history(text, day or datetime.now(JST).date())
+
+        return self._step("read 投票内容照会", go)
+
+
+# ---------------------------------------------------------------- the commands
+
+pat_app = typer.Typer(
+    no_args_is_help=True,
+    help="The 即PAT placer (#1111): paper unless the owner arms the day; docs/specs/pat-placer.md.",
+)
+EXIT_REFUSED = 2
+DAY_HELP = "The race day, YYYY-MM-DD (its JST date)."
+
+
+def _day(value: str | None) -> date:
+    if value is None:
+        return datetime.now(JST).date()
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        typer.echo(f"--day {value!r} is not a YYYY-MM-DD date", err=True)
+        raise typer.Exit(EXIT_REFUSED) from None
+
+
+def _fail(exc: Exception) -> None:
+    typer.echo(f"stopped: {exc}", err=True)
+    raise typer.Exit(EXIT_REFUSED)
+
+
+@pat_app.command("arm")
+def arm_command(
+    day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
+    yes: Annotated[bool, typer.Option("--yes", help="Arm without the prompt.")] = False,
+) -> None:
+    """Arm a race day for real submissions until the end of its JST day. The owner's command."""
+    race_day = _day(day)
+    if not yes:
+        typer.confirm(
+            f"Arm {race_day.isoformat()}: `pat run` then submits real 即PAT test bets?", abort=True
+        )
+    try:
+        path = arm_day(race_day, now=datetime.now(UTC))
+        stop = kill_switch_path(race_day)
+    except (PatError, OSError, RuntimeError) as exc:
+        _fail(exc)
+    typer.echo(f"armed {race_day.isoformat()} until the end of its JST day: {path}")
+    typer.echo(f"to stop every submission that day: touch {stop}")
+
+
+@pat_app.command("run")
+def run_command(
+    day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
+    venue: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--venue", help="A venue code (NAK, HSN, ...); repeat it. Default: every one."
+        ),
+    ] = None,
+    headless: Annotated[bool, typer.Option("--headless", help="Hide the browser.")] = False,
+) -> None:
+    """Walk the day's races in post order and attempt a test bet on each (paper unless armed),
+    until the day's test bets are submitted or the kill switch is set."""
+    from horsetrack.countries.japan.logger.log_day import make_fetcher
+
+    race_day = _day(day)
+    try:
+        placer = Placer(race_day, driver=None, clock=SystemClock())
+        with make_fetcher() as fetcher:
+            venues = [v.upper() for v in venue or capture.discover_venues(fetcher, race_day)]
+            races = {
+                capture.race_id(race_day, v, no): post
+                for v in venues
+                for no, post in capture.read_post_times(fetcher, race_day, v).items()
+            }
+            mode = (
+                "ARMED: real submissions" if is_armed(race_day, now=placer.clock.now()) else "paper"
+            )
+            typer.echo(f"{race_day.isoformat()}: {len(races)} races at {', '.join(venues)}; {mode}")
+            typer.echo(f"to stop: touch {kill_switch_path(race_day)}")
+            with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
+                placer.driver = driver
+                results = placer.run(
+                    races,
+                    board_for=lambda rid: jra_win_board(fetcher, race_day, *_venue_and_race(rid)),
+                    flag_source=lambda rid: None,  # no live watch-and-confirm feed yet
+                )
+    except (PatError, OSError, RuntimeError, ValueError) as exc:
+        _fail(exc)
+    for result in results:
+        extra = f" ({result.reason})" if result.reason else ""
+        typer.echo(f"{result.race_id} horse {result.horse_no}: {result.outcome}{extra}")
+
+
+def _hold(driver: PlaywrightDriver, clock: Clock, hold: int) -> None:
+    """`pat check --hold N`: leave the browser to the owner for N seconds, then print the page."""
+    if hold:
+        typer.echo(f"holding {hold} s: the browser is yours", err=True)
+        clock.sleep(hold)  # the owner looks; this command never clicks 購入する
+        typer.echo(f"page after the hold: {driver._page_shape()}", err=True)
+
+
+@pat_app.command("check")
+def check_command(
+    venue: Annotated[
+        str | None, typer.Option("--venue", help="A venue code with a race on sale.")
+    ] = None,
+    race: Annotated[int | None, typer.Option("--race", help="The race number.")] = None,
+    day: Annotated[str | None, typer.Option("--day", help=DAY_HELP + " Default: today.")] = None,
+    horse: Annotated[int, typer.Option("--horse", help="The horse number.")] = 1,
+    headless: Annotated[bool, typer.Option("--headless", help="Hide the browser.")] = False,
+    hold: Annotated[
+        int,
+        typer.Option(
+            "--hold",
+            help="The owner's diagnostic: when the confirm screen cannot be read or is not the "
+            "bet, keep the browser open this many seconds for the owner, then print the page. "
+            "Never buys.",
+        ),
+    ] = 0,
+) -> None:
+    """Paper check of the real 即PAT: log in, with --venue and --race fill a ¥100 Win slip to the
+    confirm screen and cancel it, then read 投票内容照会. Never submits."""
+    race_day = _day(day)
+    clock = SystemClock()
+    try:
+        limits = load_placer_limits()
+        credentials = read_credentials()
+        with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
+            start = clock.now()
+            driver.login(credentials)
+            del credentials
+            typer.echo(f"login ok in {_seconds(start, clock.now()):.1f} s")
+            if venue is not None and race is not None:
+                rid = capture.race_id(race_day, venue.upper(), race)
+                start = clock.now()
+                driver.open_win_slip(rid)
+                driver.fill(horse, limits.test_stake_yen)
+                try:
+                    shown = driver.reach_confirm(limits.test_stake_yen)
+                except PatError as exc:
+                    if hold:
+                        typer.echo(str(exc), err=True)
+                        _hold(driver, clock, hold)
+                    raise
+                typer.echo(
+                    f"{rid} horse {horse}: the confirm screen shows {shown.race_id} {shown.pool} "
+                    f"horse {shown.horse_no}, ¥{shown.stake_yen}, total ¥{shown.total_yen} "
+                    f"in {_seconds(start, clock.now()):.1f} s"
+                )
+                wrong = _mismatch(shown, rid, horse, limits.test_stake_yen)
+                if wrong is None:
+                    typer.echo("the confirm screen is the bet")
+                else:  # a field not read, or not the bet's, is an error with the page (#1156)
+                    typer.echo(f"{wrong}; page: {driver._page_shape()}", err=True)
+                    _hold(driver, clock, hold)
+                driver.cancel()
+                typer.echo("cancelled: nothing submitted")
+                if wrong is not None:
+                    raise PatError("the confirm screen is not the bet")
+            entries = driver.history()
+            typer.echo(f"投票内容照会: {len(entries)} Win bets read")
+            for p in entries:
+                typer.echo(f"  {p.receipt_no} {p.race_id} {p.pool} {p.combination} ¥{p.stake_yen}")
+    except (PatError, OSError, RuntimeError, ValueError) as exc:
+        _fail(exc)
+
+
+def _figure(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}s"
+
+
+@pat_app.command("timing")
+def timing_command(day: Annotated[str, typer.Option("--day", help=DAY_HELP)]) -> None:
+    """Each attempt's latencies: the decision board's stamp to seen, seen to submit, submit to
+    receipt, the receipt's margin left before 即PAT's close C, and the board's age at the cutoff."""
+    race_day = _day(day)
+    try:
+        path = timing_path(race_day)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    except (PatError, OSError, RuntimeError) as exc:
+        _fail(exc)
+    if not lines:
+        typer.echo(f"{race_day.isoformat()}: no attempt timed")
+        return
+    typer.echo(
+        "race, outcome: stamp->seen, seen->submit, submit->receipt, margin to the close C, "
+        "board age at the cutoff D"
+    )
+    for line in lines:
+        record = json.loads(line)
+        got = timing_latencies(record)
+        typer.echo(
+            f"{record.get('race_id')} {record.get('outcome')}: "
+            + ", ".join(_figure(got[key]) for key in got)
+        )

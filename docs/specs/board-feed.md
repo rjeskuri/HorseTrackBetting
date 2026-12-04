@@ -71,7 +71,15 @@ that moment. `generated_utc` is `now()`.
   shows), else its `snapshot_utc` when the row has none (no key, or null): a row captured before
   post - k showing a page from after it is not the reference, and one captured after post - k
   showing a page from before it is, once captured. Null while `now` is before post - k, without
-  a post time, and when the combination has no such row. The shadow page's odds ladder falls
+  a post time, and when the combination has no such row. Ticket #1103: `t11_odds` and `t6_odds`
+  are taken by their stamp, as the JRA-VAN history checkpoints are (docs/specs/board-at-t.md,
+  `live_checkpoint_by_stamp`): a row's stamp is its page clock floored to the minute, and the
+  reference is the latest row of the combination (capture order) stamped at or before S, S the
+  stamp of the race's WIN board that `board.availability.board_available` picks at `now`, cutoff
+  floor(post - k) (#1141: a row out at its `fetched_utc`, else its `snapshot_utc`): the page
+  stamped floor(post - k) once it is out, before that, or when it never appears, the latest older
+  page out. Null until a WIN page stamped by floor(post - k) is out. `t20_odds` and `tfinal_odds`
+  keep the page-clock rule. The shadow page's odds ladder falls
   back to these four
   references when a row has no shadow ladder, and, as the two feeds refresh apart, shows a
   non-null reference as observed in place of a projected or null ladder point (an observed
@@ -295,15 +303,22 @@ each member's live fit, `member_fits[stem]["11" | "6"]` = `{"features", "mean", 
   - the board member's features: `money_flow.flow_features` on the race's capture panel built from
     the day's odds log (`<VENUE>.jsonl.gz`, the post from `post_times_for`, pool totals from the
     `__pool__` rows) under the frame's kept-capture rule (`frame.checkpoints.kept_captures` on
-    each capture's `snapshot_utc`: the eve's latest capture, the first at or after 07:00 JST, the
+    each capture's stamp: the eve's latest capture, the first at or after 07:00 JST, the
     window from post - 60 min, none within post_close_min of the post), the prices in float64 as
-    logged;
+    logged. A logged row's stamp is its page clock floored to the minute (#1103), never its fetch
+    time, so the features at T-k are the history's on the boards stamped at or before
+    floor(post - k);
   - the form member's features: `market_form.features_at` (prior `market_form_run.PRIOR`) of the
     runners on that board, from the day's card log (`<VENUE>.cards.jsonl.gz`, the latest
     `racecard_runners` row per horse: horse_id, jockey_code, trainer_code, actual_wt_kg) over the
     jravan store's runs from `market_form_run.RUNS_START` to the day before (holdout days dropped
     by the reader). A runner without a card row has NaN form features.
-  Before post - k, or without a post time, it raises: there is no T-k board.
+  Until a WIN row of the race stamped at or before floor(post - k) is fetched by now (#1103; since
+  #1141 an older page's board once the stamped minute is missing or not yet out,
+  `board_available`'s pick), or without a post time, it raises: there is no T-k board. From the
+  final
+  checkpoint on (post - decision.yaml's `primary_min`) a board never fetched is "board not
+  available": the error says so and the skipped decision is logged (INFO, with the race_id).
 - Figure: `p_ensemble` is `{horse: P(win)}` over the runners on the board as of now (a scratched
   runner has no key), summing to 1. q is the board's own WIN chance, `(1/O_WIN) / sum(1/O_WIN)`,
   the q p_model and p_member use (the history predicts at the T-k board projected to the final by
@@ -453,12 +468,22 @@ by_pool: [...], plans: [...]}` (`plans`: see "Plans" below, #820).
   decision 3a) is T-11 while more than 6 min to the post, T-6 while more than `final_min`,
   T-`final_min` from post - `final_min` on; `final_min` is decision.yaml's `primary_min` (2 today),
   read at every build, so another final checkpoint is a config change.
-- The board: at checkpoint k, `snapshot.live_checkpoint` (#818): among the rows fetched by now,
-  the latest of each price whose page clock (`source_update_utc`) is at or before post - k, like
-  for like with the JRA-VAN history boards T-11 and T-6. At T-11 and T-6 it is provisional
-  (`frozen: false`; a later capture whose page clock is still before post - k can change it); at
-  the final checkpoint `frozen: true`, so a capture whose page clock is after post - `final_min`
-  changes nothing. It is projected to the final with `models.nowcast` by
+- The board: at T-11 and T-6, `snapshot.live_checkpoint_by_stamp` (#1103; #1141 the one
+  availability rule): from the wall clock post - k on, the latest page stamped at or before
+  floor(post - k) (its page clock floored to the minute) out by now, whole in every pool (a late
+  response carrying an older stamp never rolls it back), the stamped minute's page from its
+  first fetch on, an older page's while that one is missing (provisional, `frozen: false`);
+  before post - k, and until a page stamped by then is fetched, there is no board, no best bet
+  and a `note` saying why, the decision moment "... awaited". The
+  payload carries the race's decision moment: `board_stamp_utc` (the stamp),
+  `board_ready_utc` (that page's first fetch) and `decision_moment`, "T-6 board (stamped
+  10:54) ready at 10:55:45" in Japan time; both instants null and the text "... awaited" while
+  the page is not fetched, all three null at the final checkpoint. Every `plans` entry carries
+  the same three keys for its own race and checkpoint, and the page shows them
+  (`data-decision-moment`). At the final checkpoint, `snapshot.live_checkpoint` (#818): among the
+  rows fetched by now, the latest of each price whose page clock (`source_update_utc`) is at or
+  before post - `final_min`, `frozen: true`, so a capture whose page clock is after it changes
+  nothing. It is projected to the final with `models.nowcast` by
   `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
   to the post. No capture yet or no nowcast: no best bets, with `note` saying why.
 - What was read (#818): `measured_at` is "T-11" at T-11 and "T-6" at T-6 and at the final
@@ -522,8 +547,9 @@ plan and sizes nothing; the ¥30,000 race-day cap (D19) is the bet log's, not en
   `variants_searched` (the row's), `provisional` (the pointer's ensemble entry's flag),
   `tickets` (`[{pool, combination, horses}]` as in `best_bets`: combination the feed's text, horses
   `[{no, name}]` from the card log, null for Bracket quinella) and `cost_yen`.
-- The board: the race's board at its checkpoint (`snapshot.live_checkpoint`, as for the next
-  race's best bets) projected to the final with `models.nowcast`; the card's class and surface and
+- The board: the race's board at its checkpoint (the stamped board at T-11 and T-6, #1103, else
+  `snapshot.live_checkpoint`, as for the next race's best bets; no board: no plan, with its
+  reason) projected to the final with `models.nowcast`; the card's class and surface and
   JRA's brackets of the field drawn (none with 8 or fewer runners: no Bracket quinella plan).
 - Candidates: the private leaderboard's rows of a `japan-plans-*` family (#816) at the
   checkpoint's selection `predicted_final@T-k` (T-11 at T-11; T-6 at T-6 and at the final

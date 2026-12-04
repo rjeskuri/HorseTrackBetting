@@ -172,7 +172,8 @@ null for no flat stake). Changing either is an owner decision.
 - A placed bet is a fact: a bet that takes the day past the cap, or that differs from the flat
   stake, is recorded and flagged `over_cap` or `off_flat`, never refused.
 - `staked_yen()` is the day's total, every bet in the file counted, whatever the limits; the cap and
-  the flat stake are the `BetLog`'s limits.
+  the flat stake are the `BetLog`'s limits. A placer submission counts once, from its reservation
+  (see Placer lines).
 
 ## Refused bets
 
@@ -202,7 +203,8 @@ refused first bet, and a refusal uses up no `seq`) when the bet:
 ## Reading
 
 - `read()`: the day's bets in order, each as stored; empty when the file does not exist.
-- `staked_yen()`: the sum of `stake_yen` over the file.
+- `staked_yen()`: the sum of `stake_yen` over the file, a placer submission once (see Placer
+  lines).
 
 ## Settlement
 
@@ -320,3 +322,42 @@ Not detected without an outside anchor:
 - a format-2 line stripped of its `sha256` with its `written_utc` also rewritten to before
   `FORMAT_2_SINCE`, and an edit to the last line of a file that is all format 1 (no line after it
   pins it).
+
+## Placer lines
+
+The 即PAT placer (`bets/pat.py`, #1111, #1146; docs/specs/pat-placer.md) appends a format-2 line
+for every attempt, paper, refused and cancelled ones included, and before a click its intent, with
+four optional keys beside the record fields above:
+
+| key | type | notes |
+| --- | --- | --- |
+| `source` | text | `placer` (`log.PLACER`); a record with any key below must carry it |
+| `test` | boolean | a placer test bet (`placer_test_stake_yen`) or a played bet |
+| `attempt` | text | `paper`, `refused`, `cancelled`, `prepared`, `submitting`, `placed`, `rejected` or `unconfirmed` (`log.ATTEMPTS`); not `outcome`, which settlement writes |
+| `decision` | text or null | non-blank: `favourite`, `flagged`, or a played bet's option |
+
+A hand-placed record carries none of them, and every format-1 or format-2 file written before
+them reads and counts as before; a format-1 record with one of them is refused.
+
+The attempts: `paper` (unarmed: filled, polled and cancelled), `refused` (a guardrail failed, or the
+confirm screen was not the bet), `cancelled` (no board or no time by the cutoff); before the click,
+`prepared` then `submitting` (#1146); after it, `placed` (confirmed in 投票内容照会), `rejected`
+(即PAT refused the purchase, no money moved, or the click never started because the cutoff passed
+while the intent was written) or `unconfirmed` (not confirmed: money may have moved). A later
+run's reconciliation may add a `placed` or `unconfirmed` line to an open submission.
+
+- **Staked total (#1146):** a submission is keyed by (race_id, pool, combination, decision)
+  (`log.submission_key`) and stakes once, from its `submitting` line (its reservation), whatever
+  outcome lines follow (`placed`, `unconfirmed`, both), and nothing once a `rejected` line follows
+  it (the reservation released). A `submitting` with no outcome line yet (a crash after the click)
+  and an `unconfirmed` keep their stake reserved. A `placed` or `unconfirmed` line with no
+  `submitting` before it (#1111's lines) stakes once. A `prepared`, paper, refused or cancelled
+  line stakes nothing. This is `log.stake_deltas`, behind `staked_yen()`, `check` and a new
+  line's `over_cap`, which is set on the line that adds stake (the reservation) only, when it
+  takes the day past the cap.
+- **Settlement:** only `placed` settles. `settle_bets` gives every other placer line (paper,
+  refused, cancelled, prepared, submitting, rejected) the outcome `not-placed` and an unconfirmed
+  one `unconfirmed`, with null `paid_yen` and `return_per_100`, and `totals` and
+  `played_by_option` count neither.
+- `load_limits()` reads `day_cap_yen` and `flat_stake_yen` and leaves betting.yaml's `placer_*`
+  keys to the placer; any other key is still refused.

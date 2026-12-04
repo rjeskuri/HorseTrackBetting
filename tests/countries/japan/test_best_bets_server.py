@@ -193,7 +193,7 @@ def test_a_changed_leaderboard_file_is_read_again(serve, clock):
     fx.write_day()
     write_leaderboard(fx.all_rows())
     srv = serve()
-    clock.set(fx.jst(9, 54))  # TOK 1, T-11, board A
+    clock.set(fx.jst(9, 58))  # TOK 1, T-11, board A (#1103: its page stamped 9:54, fetched 9:54:45)
     reply = best(srv, "TOK")
     check(reply, "TOK", 1, 11, False, "A")
     first = reply.json()["best_bets"]
@@ -215,7 +215,7 @@ def test_best_bets_is_gated_by_the_token(serve, clock):
     fx.write_day()
     write_leaderboard(fx.all_rows())
     srv = serve(token=ACCESS)
-    clock.set(fx.jst(9, 54))
+    clock.set(fx.jst(9, 58))
     denied = best(srv, "TOK")
     assert denied.status == 404 and denied.body == b""
     other = ACCESS[:-1] + ("A" if ACCESS[-1] != "A" else "B")
@@ -224,7 +224,8 @@ def test_best_bets_is_gated_by_the_token(serve, clock):
     granted = best(srv, "TOK", "&t=" + ACCESS)
     check(granted, "TOK", 1, 11, False, "A")
     cookie = granted.headers["Set-Cookie"].split(";")[0]
-    check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 11, False, "A")
+    # KYO 3 at post - 22: T-11 is decided from post - 11 on (#1141): awaited, no bet
+    check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 11, False, None)
 
 
 def test_the_best_page_is_served_behind_the_token_like_the_race_page(serve, clock):

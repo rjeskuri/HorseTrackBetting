@@ -306,6 +306,17 @@ window?
 Answer: Fold unit quarter, quarterly refit, expanding window, 5 seasons minimum before the first scored fold, nested
 out-of-fold for stacked models, 1-week embargo.
 
+Amended 2026-12-04 (owner; ticket #1142): (a) The level-2 stack, and any model trained on members' out-of-fold
+predictions, needs at least 8 quarters of member predictions, not 22. With members scored from 2020-Q1, the stack is
+eligible from 2022-Q1 instead of 2025-Q2. (b) A crowd-only late layer, a model whose inputs are only odds boards (for
+example the Team-Nave late update, #1135), uses its own registered warm-up of at least 8 quarters of its data, frozen
+in its spec and named in its report. (c) The members' training window may start before 2014-06-07, back to the first
+JRA-VAN board (2003-10-04), with the takeout reform as an era term (D10). It is run as a counted variant against
+today's 2014 start, and used for the stack only where it measures at least as well. The rest of D9 is unchanged:
+quarterly refit, expanding window, the 1-week embargo, the holdout. In `config/folds.yaml`, members keep
+`min_train: 22`; the `warmups:` section holds `stack_min_train` and `late_min_train`. The code for (a) to (c) follows
+in its own tickets.
+
 OWNER DECISION (D10): How are races before 2014-06-07 (the earlier, race-varying takeout regime) treated?
 
 - **Include with an era term.** More history for models that do not depend on the price; the market's behaviour
@@ -547,6 +558,31 @@ stake; no code places a bet. The flat stake is the owner's, in `countries/japan/
 flagged. A bet on a holdout day is logged and counts toward the cap, but is settled only when the owner opens the
 holdout (D14 unchanged). A look-ahead option may be played through its board-at-t proxy, labelled as such.
 
+Amended 2026-12-01 (owner): played bets may be placed by code through the owner's own 即PAT account, under the
+guardrails below. Hand placement stays allowed. Everything else in D19 as amended on 2026-11-27 is unchanged: the flat
+stake (`betting.yaml`), no Kelly or bankroll-scaled stake, at most ¥30,000 per race day over all venues, every bet
+logged and joined to the final dividends. The guardrails are owner defaults the owner can change:
+
+- **Credentials:** the 即PAT credentials live in the macOS Keychain only, never in a file, `.env`, a command line, a
+  log or the repository.
+- **Paper mode by default:** the placer runs in paper mode unless the owner arms it for that race day with a command
+  the owner runs. Arming expires at the end of the day.
+- **Stakes and cap:** the flat stake per ticket and the ¥30,000 race-day cap are checked before every submission, and
+  reconciled against the account's purchase history after each one. The owner deposits no more than the day's cap.
+- **One submission per bet:** one submission per (race, pool, combination, decision) key. A response that cannot be
+  confirmed in the purchase history halts all placement for the day (kill switch), and nothing is retried blind.
+- **Owner's whitelist:** only options the owner whitelists in config are placed (for example, a confirmed
+  watch-and-confirm cell).
+- **Logging:** every attempt, placed or refused, goes into the hash-chained bet log.
+- **JRA's terms first:** no live placement before a review of JRA's 即PAT terms of use on automated access, recorded
+  on the ticket that builds the placer.
+
+Amended 2026-12-05 (owner; ticket #1162): research scoring has no race-day cap. The owner's words: "get rid of the
+30000 yen cap. If we truly had something working we would bet more." Flat stakes stay (¥1,000; no Kelly). A research
+family frozen with the cap keeps it, so its records reproduce. The live placer's limit stays the owner's to set in
+`countries/japan/config/betting.yaml`, unchanged until the owner edits it, and the placer keeps its test limits.
+Everything else in D19 is unchanged.
+
 ## 7. Out of scope
 
 What the brief fixes:
@@ -559,6 +595,12 @@ What the brief fixes:
   - Amended 2026-11-27: no rule is adopted any more (D16 as amended), and real-money staking is in scope only as D19
     as amended sets it: small flat stakes on the top-ranked options, placed by hand by the owner, at most ¥30,000 per
     race day, every bet logged. No code places a bet.
+  - Amended 2026-12-01 (owner): code may place played bets through the owner's own 即PAT account under D19's
+    2026-12-01 guardrails: Keychain-only credentials; paper mode unless the owner arms it for the day; the flat stake
+    and the ¥30,000 race-day cap checked before and reconciled after each submission; one submission per bet key, with
+    a kill switch and no blind retry; only the owner's whitelisted options; every attempt in the hash-chained bet log;
+    JRA's 即PAT terms reviewed before any live placement. Hand placement stays allowed, and the rest of D19 as amended
+    2026-11-27 is unchanged.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
@@ -628,7 +670,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D6 | The outcome scored and the pseudo-R² reference | Pool-matched primary (winner for Win, top-3 order for Place and Wide), both reported; pseudo-R² vs equal chances plus nats per race over the final price | 3. Metric |
 | D7 | Bootstrap resampling unit (race, meeting, day, block) and confidence level | Meetings (venue x day); 95%, one-sided | 3. Metric |
 | D8 | How the price half (forecasting O_final from info_t) is scored, its baseline, and whether a closing-line-style measure is a live diagnostic | Log predictive density with PIT and coverage; fitted drift baseline; shadow slope as joint check; closing-line-style measure secondary only | 3. Metric |
-| D9 | Fold scheme: unit, refit cadence, window, minimum training window, nesting, embargo | Quarter folds, quarterly refit, expanding, 5 seasons minimum, nested OOF, 1-week embargo | 4. Splits |
+| D9 | Fold scheme: unit, refit cadence, window, minimum training window, nesting, embargo | Quarter folds, quarterly refit, expanding, 5 seasons minimum, nested OOF, 1-week embargo; the level-2 stack needs 8 quarters of member predictions, a crowd-only late layer its own registered warm-up of at least 8 quarters, and members may train from 2003-10-04 as a counted variant with an era term (amended 2026-12-04, owner) | 4. Splits |
 | D10 | Treatment of races before 2014-06-07 | Full era term: races before 2014-06-07 enter everything, returns included, with an era term; pre-2014 returns at their own race-varying takeout (amended 2026-11-29, #804; originally: only for components that do not touch the price) | 4. Splits |
 | D11 | Japan holdout design (prospective contiguous, prospective interleaved, historical block, hybrid) | A2: prospective, interleaved (seeded random half of race days) | 5. Holdout |
 | D12 | Japan holdout dates and size | Start 2026-11-28; opened at a power target; rolls forward after an opening | 5. Holdout |
@@ -638,7 +680,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D16 | Evidence that adopts a model (the adoption threshold) | Nothing adopted or rejected: every option, model and member is a leaderboard row ranked by its shrunk return per ¥100 at the final price, with its CI and the variants searched; log-loss gain, encompassing weight and full-stack gain are reported diagnostics (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D17 | Multiple-testing policy | Shrinkage of the ranking (#78 within a study, per pool across studies) and the variants searched beside every row; SPA, StepM and FDR reported diagnostics only; every variant registered before scoring (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D18 | Two families of betting rules with separate evidence standards, or one | One leaderboard: a loss-avoidance rule and its stated alternative are each a row, the paired difference beside them; no holdout return needed before play (amended 2026-11-27, epic #447) | 6. Adoption rule |
-| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; no code places a bet (amended 2026-11-27, epic #447) | 6. Adoption rule |
+| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; code may place played bets under the 2026-12-01 guardrails; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) | 6. Adoption rule |
 | D20 | NAR tracks in or out of scope | Later, as an extension with its own ticket; this statement is JRA-only | 7. Out of scope |
 | D21 | Licensed-source figures in the public repo; amending this statement | Never; factual corrections logged without sign-off, decision changes need owner sign-off | 8. Governance |
 
@@ -672,3 +714,19 @@ any change to a decision needs owner sign-off on a ticket.
   amendment, as worded: history boards are named T-11 and T-6 by stamp and read at stamp + lag; nothing under T-6 is
   scored on history; horizons under T-6 come from our logged development days; T-2 stays the live time until the
   owner chooses after the T-3 vs T-2 report (#793)."
+- 2026-12-04: D9 amended by the owner (ticket #1142, owner sign-off on the ticket): "Yes to relax D9 and get more
+  quarters … yes we want more data if it works." (a) The level-2 stack, and any model trained on members' out-of-fold
+  predictions, needs at least 8 quarters of member predictions, not 22; (b) a crowd-only late layer (inputs only odds
+  boards) uses its own registered warm-up of at least 8 quarters of its data, frozen in its spec and named in its
+  report; (c) the members' training window may start back to the first JRA-VAN board (2003-10-04), with the takeout
+  reform as an era term (D10), run as a counted variant against the 2014 start and used for the stack only where it
+  measures at least as well. The rest of D9 is unchanged. `config/folds.yaml` gains a `warmups:` section
+  (`stack_min_train: 8`, `late_min_train: 8`; members keep `min_train: 22`); the code for (a) to (c) follows in its
+  own tickets.
+- 2026-12-05: D19 amended by the owner (ticket #1162): "get rid of the 30000 yen cap. If we truly had something
+  working we would bet more." Research scoring has no race-day cap (`research_day_cap_yen: null` in
+  `countries/japan/config/betting.yaml`; a family frozen with the cap keeps it). Flat stakes stay (¥1,000; no Kelly),
+  the live placer's limit stays the owner's to set in `betting.yaml`, and the rest of D19 is unchanged. In code, #1162
+  covers the protocol-1 watch-confirm (and placebo), mining-confirmation, plans and hedge families frozen from then on;
+  protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
+  cross-pool-lead and absorption-interactions still cap at ¥30,000.

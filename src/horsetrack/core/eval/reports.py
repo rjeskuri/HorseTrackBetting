@@ -1,8 +1,9 @@
 """Report writing that keeps licensed-source outputs out of the repository (#74).
 
 JRDB's and JRA-VAN's terms forbid publishing figures derived from their data, and this repository
-is public. ``write_report`` refuses to write a report built on a source in ``WITHHELD_SOURCES``
-anywhere inside the repository and writes it elsewhere (normally under ``$HORSETRACK_DATA_DIR``).
+is public; Team-Nave, a paid licence, is withheld too until the owner's D21 answer (#1129).
+``write_report`` refuses to write a report built on a source in ``WITHHELD_SOURCES`` anywhere
+inside the repository and writes it elsewhere (normally under ``$HORSETRACK_DATA_DIR``).
 Every write is atomic: a temporary file in the target directory, then ``os.replace``.
 
 A source counts as withheld in any spelling: letter case, width, spaces and punctuation are
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from horsetrack.core import env
 
-WITHHELD_SOURCES = frozenset({"jrdb", "jravan"})
+WITHHELD_SOURCES = frozenset({"jrdb", "jravan", "teamnave"})
 
 _NOT_ALNUM = re.compile(r"[^0-9a-z]")
 _COLLECTIONS = (tuple, list, set, frozenset)

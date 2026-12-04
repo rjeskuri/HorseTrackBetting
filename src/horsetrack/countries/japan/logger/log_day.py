@@ -77,7 +77,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -96,6 +96,7 @@ from horsetrack.countries.japan.jra.capture import (
     ODDS_POOLS,
     SOURCE,
     CardCapture,
+    Links,
     MeetingCapture,
     Win5,
     capture_cards,
@@ -127,6 +128,7 @@ EXIT_ERROR = 1
 # The owner's rule (#358): every race at least every 5 minutes until its T-15, at the race date's
 # fine grain from there. The hot window (hot_races.within_min, 20) is what gives the fine grain.
 FINE_FROM_MIN = 15
+WIN_PLACE = ("WIN", "PLACE")  # #1103's stamp polls: the 単勝・複勝 page, one per race
 
 
 class _Usage(ValueError):
@@ -209,6 +211,8 @@ class JraSite:
     tier2_pools: Sequence[str] = ()  # logger.yaml tier2.pools
     win5: Win5 = field(default_factory=Win5)  # the day's WIN5 legs, once read
     source: str = SOURCE
+    # #1107: the odds links read off the race lists, for this site's life (one logger run)
+    links: Links = field(default_factory=dict)
 
     def discover(self) -> list[str]:
         return discover_venues(self.fetcher, self.race_date)
@@ -218,8 +222,9 @@ class JraSite:
 
     def capture(self, venue: str, races: list[int] | None) -> MeetingCapture:
         return capture_meeting(
-            self.fetcher, self.race_date, venue, self.pools, races=races, now=self.now
-        )
+            self.fetcher, self.race_date, venue, self.pools, races=races, now=self.now,
+            links=self.links,
+        )  # fmt: skip
 
     def capture_tier2(self, venue: str, races: list[int]) -> MeetingCapture:
         return capture_tier2(
@@ -229,6 +234,23 @@ class JraSite:
 
     def capture_cards(self, venue: str, races: list[int]) -> CardCapture:
         return capture_cards(self.fetcher, self.race_date, venue, races=races, now=self.now)
+
+    def capture_win_place(self, venue: str, races: list[int]) -> MeetingCapture:
+        """#1103's stamp poll: the races' 単勝・複勝 pages, the WIN and PLACE rows of the pools
+        logged (`--pools`); with neither logged, no request and no row."""
+        pools = [p for p in WIN_PLACE if p in self.pools]
+        if not pools:
+            return MeetingCapture([], self.now(), 0)
+        return capture_meeting(
+            self.fetcher, self.race_date, venue, pools, races=races, now=self.now,
+            links=self.links,
+        )  # fmt: skip
+
+    def capture_final(self, venue: str, race: int) -> MeetingCapture:
+        """#1107's final poll: the race's 単勝・複勝 page on its cached link (one request), as
+        capture_win_place reads it. A race not cached (no tier-1 walk yet this run, or an entry
+        dropped) is walked once, which caches it."""
+        return self.capture_win_place(venue, [race])
 
     def published_results(self, venue: str) -> set[int]:
         return published_results(self.fetcher, self.race_date, venue)
@@ -277,6 +299,11 @@ def _cards_path(race_date: date, venue: str, source: str = SOURCE) -> Path:
     return _log_path(race_date, venue, source).with_name(f"{venue}.cards.jsonl.gz")
 
 
+def _events_path(race_date: date, source: str = SOURCE) -> Path:
+    """The day's events file (#1107), one per source and race date, beside the odds logs."""
+    return paths.odds_snapshot_path(source, race_date.isoformat(), "_").with_name("events.jsonl")
+
+
 @dataclass
 class OddsLogStore:
     """schedule.Store over the odds log: one gzip member per capture, post times in the sidecar,
@@ -296,6 +323,11 @@ class OddsLogStore:
         rows = [{**r, "table": "races"} for r in capture.races]
         rows += [{**r, "table": "racecard_runners"} for r in capture.runners]
         return odds_log.append_capture(_cards_path(self.race_date, venue, self.source), rows)
+
+    def write_event(self, event: Mapping[str, Any]) -> None:
+        """Append `event` (#1107: final_board, final_board_missed) as one JSON line, instants as
+        ISO UTC, to the day's events file `events.jsonl` beside the venues' odds logs."""
+        odds_log.append_event(_events_path(self.race_date, self.source), event)
 
     def write_post_times(self, venue: str, times: dict[int, datetime]) -> None:
         sidecar = _sidecar_path(self.race_date, venue, self.source)

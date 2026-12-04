@@ -92,7 +92,9 @@ SCRATCHED = {("TOK", 1): 4}  # SCR from the 10:00 JST capture on
 FIELD = {("TOK", 1): 10, ("TOK", 2): 8, ("KYO", 1): 9}
 
 # Capture offsets before the post and their kind under the frame's rule (None: not kept).
-WINDOW = (58, 52, 45, 38, 31, 27, 22, 17, 13, 11, 9.5, 7, 6, 4, 3)
+# whole minutes: a logged page's clock is HH時MM分, and #1103 reads a page's stamp floored to the
+# minute (the 9.5 of #814's version moved to 10)
+WINDOW = (58, 52, 45, 38, 31, 27, 22, 17, 13, 11, 10, 7, 6, 4, 3)
 OFFSETS: list[tuple[timedelta, str | None]] = [
     (timedelta(hours=18), None),  # an earlier evening capture: not the eve's latest
     (timedelta(hours=16), "eve"),  # 20:00 JST the evening before

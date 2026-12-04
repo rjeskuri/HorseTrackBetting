@@ -72,6 +72,11 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   variant): read as a #1045 watch-list record, its pairing row '<family>/<variant>/vs-incumbent'.
 - every #1072 board-shape family ('japan-board-shape-*', one run per variant): read as a
   watch-list record (no pairing row).
+- every #1073 late-confirm family ('japan-late-confirm-*', one run per variant): read as a #1068
+  move-interaction record (its Win row and a '/vs:<against>' row per pairing), the update
+  variants' selection ``decision_time`` accepted beside ``predicted_final@T-k``.
+- every #1070 late-innovation family ('japan-late-innovation-*', one run per variant): read as a
+  #1068 move-interaction record (its Win row and a '/vs:<against>' row per return pairing).
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -785,7 +790,9 @@ def _watch_relabel(record: RunRecord, text: str) -> str:
     return text
 
 
-def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+def _watch_confirm_rows(
+    record: RunRecord, size: int, *, selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS
+) -> list[LeaderboardRow]:
     """A watch-and-confirm record as its Win row '<family>/<variant>': kind, rule text
     (params['description']), pool and selection from its params, measured from its walk-forward
     'return_per_100' (n in bets) and 'n_meetings', unmeasured (no bet, or the error) without one;
@@ -796,7 +803,7 @@ def _watch_confirm_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     params = record.params
     selection, kind, rule = params.get("selection"), params.get("kind"), params.get("description")
     explored = params.get("exploratory_variants")
-    if selection not in PREDICTED_FINAL_SELECTIONS or kind not in KINDS or not _text(rule):
+    if selection not in selections or kind not in KINDS or not _text(rule):
         return []
     if isinstance(explored, bool) or not isinstance(explored, int) or explored < 0:
         return []
@@ -852,12 +859,14 @@ _MOVE_INTERACTION_PREFIX = "japan-move-interaction-"
 _MEASURED_FIELDS = ("return_per_100", "ci_lo", "ci_hi", "ci_level", "se_per_100", "n", "n_unit")
 
 
-def _move_interaction_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+def _move_interaction_rows(
+    record: RunRecord, size: int, *, selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS
+) -> list[LeaderboardRow]:
     """A move-interaction record's Win row (``_watch_confirm_rows``) and one descriptive row
     '<family>/<variant>/vs:<against>' per params['pairings'] entry, its gain over that record on
     the races both are scored on ('gain_per_100:<against>', n in races); none without the Win
     row: the core's unmeasured row."""
-    rows = _watch_confirm_rows(record, size)
+    rows = _watch_confirm_rows(record, size, selections=selections)
     if not rows:
         return []
     main, level = rows[0], record.params.get("ci_level")
@@ -881,6 +890,18 @@ def _move_interaction_rows(record: RunRecord, size: int) -> list[LeaderboardRow]
             )
         )
     return rows
+
+
+# research/late_confirm.py's families (#1073), one record per variant in the move-interaction
+# format: the incumbent at predicted_final@T-6, every update variant at decision_time (the board at
+# post - k beside the T-6 projection).
+_LATE_CONFIRM_PREFIX = "japan-late-confirm-"
+_late_confirm_rows = partial(
+    _move_interaction_rows, selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time")
+)
+# research/late_innovation.py's families (#1070), one record per variant in the move-interaction
+# format at predicted_final@T-6 (#1050's projection the offset).
+_LATE_INNOVATION_PREFIX = "japan-late-innovation-"
 
 
 # --------------------------------------------------------------------------- Family L, #82 (#466)
@@ -1032,8 +1053,12 @@ class _Adapters(Mapping):
             (_WATCH_CONFIRM_PREFIX, _ABSORPTION_INTERACTIONS_PREFIX, _BOARD_SHAPE_PREFIX)
         ):
             return _watch_confirm_rows
-        if isinstance(family_id, str) and family_id.startswith(_MOVE_INTERACTION_PREFIX):
+        if isinstance(family_id, str) and family_id.startswith(
+            (_MOVE_INTERACTION_PREFIX, _LATE_INNOVATION_PREFIX)
+        ):
             return _move_interaction_rows
+        if isinstance(family_id, str) and family_id.startswith(_LATE_CONFIRM_PREFIX):
+            return _late_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
         if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):

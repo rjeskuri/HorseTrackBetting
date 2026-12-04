@@ -19,14 +19,24 @@ Rules (docs/specs/board-at-t.md):
   is available at its snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes
   before the post is on no board; logged rows keep their fetch time. `history_checkpoint` names
   the history boards T-11 and T-6 by their stamps, `live_checkpoint` the logged ones by the page's
-  clock.
+  clock (kept for the late-window studies).
+- Live T-11 and T-6 by their stamp (#1103): `live_checkpoint_by_stamp` reads a logged row's stamp
+  as its page clock floored to the minute.
+- One availability rule (#1141, `board.availability.board_available`): the history and the live
+  T-k boards are named by the latest WIN board stamped at or before post - k (floor(post - k) live)
+  that is out by the decision (history: stamp + lag_s, decision post - k + lag_s; live: its first
+  fetch, decision now). With the minute post - k missing that is the board of the minute before
+  (or older), carrying its `stamp_utc`, `ready_utc` (when it was out) and `age_s` (the cutoff less
+  the stamp); live, decided from the wall clock post - k on: None before it and while no WIN page
+  stamped by floor(post - k) has been fetched. This replaces #1103's wait for the page stamped
+  exactly floor(post - k).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -35,6 +45,7 @@ import yaml
 
 from horsetrack.core import config, paths
 from horsetrack.countries.japan import odds_log
+from horsetrack.countries.japan.board.availability import board_available, minute_of, stamp_of
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 FINAL_TEXT = "最終オッズ"
@@ -74,6 +85,9 @@ class RaceBoard:
     scratched: frozenset[int]
     quinella: dict[tuple[int, int], float] = field(default_factory=dict)  # (a, b), a < b
     bracket: dict[tuple[int, int], float] = field(default_factory=dict)  # brackets (x, y), x <= y
+    stamp_utc: datetime | None = None  # #1103: the stamp a T-k board is named by
+    ready_utc: datetime | None = None  # #1103: when the board with that stamp was out
+    age_s: float | None = None  # #1141: the cutoff (post - k) less stamp_utc, in seconds
 
     @property
     def starters(self) -> int:
@@ -321,6 +335,9 @@ def board_at(
     return _build(race_id, _latest(usable), at_utc, post_utc)
 
 
+BOARD_RULES = (1, 2)  # history_checkpoint's content: 1 as frozen (#792), 2 one board per pool
+
+
 def history_checkpoint(
     rows: Iterable[dict[str, Any]],
     race_id: str,
@@ -328,14 +345,66 @@ def history_checkpoint(
     post_utc: datetime,
     k: int,
     lag: BoardLag,
+    rule: int = 1,
 ) -> RaceBoard | None:
-    """The JRA-VAN history board named T-k (k 11 or 6): the latest rows stamped at or before
-    post - k min outside post_close_min, i.e. `board_at` at post - k min + lag_s, so its `at_utc`
-    and `capture_utc` carry the lag. None when there is no such row."""
+    """The JRA-VAN history board named T-k (k 11 or 6), decided at post - k min + lag_s (its
+    `at_utc`), rows stamped within post_close_min of the post on no board. Its `stamp_utc`,
+    `ready_utc` and `age_s` are `board_available`'s WIN board's (#1141). The content: `rule` 1
+    (the default, as the frozen studies read it), per price the latest row stamped at or before
+    post - k min (`board_at` at the decision, so `capture_utc` carries the lag); `rule` 2 (#1141),
+    each pool's own `board_available` board, coherent (one stamp a pool) with the newer known
+    scratches. None when there is no such row (rule 2: no priced board)."""
     if k not in HISTORY_CHECKPOINTS:
         raise ValueError(f"no history checkpoint T-{k} (have {HISTORY_CHECKPOINTS})")
-    at_utc = post_utc - timedelta(minutes=k) + timedelta(seconds=lag.lag_s)
-    return board_at(rows, race_id, at_utc, post_utc=post_utc, jravan_lag=lag)
+    if rule not in BOARD_RULES:
+        raise ValueError(f"rule must be one of {BOARD_RULES}, got {rule!r}")
+    rows = [r for r in rows if r.get("race_id") == race_id]
+    cutoff = post_utc - timedelta(minutes=k)
+    at_utc = cutoff + timedelta(seconds=lag.lag_s)
+    closes = post_utc - timedelta(minutes=lag.post_close_min)
+    kept = [r for r in rows if _instant(r.get("fetched_utc")) is not None or _stamped_by(r, closes)]
+    if rule == 2:
+        board, named = _coherent(kept, race_id, at_utc, lag.lag_s, cutoff, post_utc)
+        return None if board is None or named.stamp_utc is None else _named(board, named)
+    board = board_at(rows, race_id, at_utc, post_utc=post_utc, jravan_lag=lag)
+    if board is None:
+        return None
+    named = board_available(kept, race_id, WIN, at_utc, lag_s=lag.lag_s, cutoff_utc=cutoff)
+    return _named(board, named)
+
+
+def _coherent(
+    rows: list[dict[str, Any]],
+    race_id: str,
+    decision_utc: datetime,
+    lag_s: float,
+    cutoff_utc: datetime,
+    post_utc: datetime | None,
+) -> tuple[RaceBoard | None, Any]:
+    """#1141: the board made of each pool's `board_available` board at `decision_utc` (its own
+    availability and age: Place never delays Win), and the WIN one that names it."""
+    pools = sorted({str(r["pool"]) for r in rows if r.get("pool") is not None})
+    named = {
+        pool: board_available(rows, race_id, pool, decision_utc, lag_s=lag_s, cutoff_utc=cutoff_utc)
+        for pool in pools
+    }
+    used = [pair for board in named.values() for pair in board.rows]
+    win = named.get(WIN) or board_available((), race_id, WIN, decision_utc, lag_s=lag_s)
+    return _build(race_id, _latest(used), decision_utc, post_utc), win
+
+
+def _stamped_by(row: dict[str, Any], closes: datetime) -> bool:
+    """A history row (no fetch time) outside the post-close rule: snapshot_utc at or before
+    `closes`."""
+    snap = _instant(row.get("snapshot_utc"))
+    return snap is not None and snap <= closes
+
+
+def _named(board: RaceBoard, named: Any) -> RaceBoard:
+    """`board` carrying the stamp, ready time and age of `board_available`'s WIN board."""
+    if named.stamp_utc is None:
+        return board
+    return replace(board, stamp_utc=named.stamp_utc, ready_utc=named.avail_utc, age_s=named.age_s)
 
 
 def _page_clock(row: dict[str, Any]) -> datetime | None:
@@ -365,6 +434,42 @@ def live_checkpoint(
         and clock <= cutoff
     ]
     return board_at(seen, race_id, now, post_utc=post_utc)
+
+
+def page_stamp(row: dict[str, Any]) -> datetime | None:
+    """The stamp of a logged row: its page clock (`_page_clock`) floored to the minute
+    (`availability.stamp_of`, `minute_of` imported from there)."""
+    return stamp_of(row)
+
+
+def live_checkpoint_by_stamp(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    now: datetime,
+) -> RaceBoard | None:
+    """The logged board named T-k by its stamp (#1103), as `history_checkpoint` names the history
+    boards, under the one availability rule (#1141) at decision `now`, cutoff floor(post - k min),
+    on the race's rows with a fetch time (rows without one are left out; a row is out at its first
+    fetch): each pool's `board_available` board (`history_checkpoint`'s rule 2), so the page
+    stamped floor(post - k) from its first fetch on, before that, or when it never appears, the
+    latest older page fetched, with the newer known scratches. `stamp_utc` is the WIN board's
+    stamp S, `ready_utc` its first fetch and `age_s` floor(post - k) - S. None before the wall
+    clock post - k (the T-k decision is made from then on, as the feed's references; the history
+    decides at post - k + lag) and while no priced WIN page stamped by floor(post - k) has been
+    fetched."""
+    if now < post_utc - timedelta(minutes=k):
+        return None
+    cutoff = minute_of(post_utc - timedelta(minutes=k))
+    race = [
+        row
+        for row in rows
+        if row.get("race_id") == race_id and _instant(row.get("fetched_utc")) is not None
+    ]
+    board, named = _coherent(race, race_id, now, 0, cutoff, post_utc)
+    return None if board is None or named.stamp_utc is None else _named(board, named)
 
 
 def final_board(

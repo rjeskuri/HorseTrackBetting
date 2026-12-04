@@ -42,9 +42,12 @@ ln_q_proj and win_dividend.
 
 The confirmation half (#808) confirms the survivors walk-forward on the later years.
 `confirmation_spec(spec, discovery, *, n_boot)` is its pre-registered spec: the survivors with
-their signs, the checkpoints, the k grid, the fold scheme of config/folds.yaml, the ridge, the
-bootstrap (D7's level from config/scoring.yaml, its replicates and seed) and the comparators (the
-crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation`.
+their signs, the checkpoints, the k grid, the fold scheme of config/folds.yaml, the ridge (the
+spec's `ridge`, #1042: `RIDGE` = 0, the unpenalised fit, unless a family fixes another; a
+negative or non-finite ridge is refused with ValueError when the spec is built), the bootstrap
+(D7's level from config/scoring.yaml, its replicates and seed) and the comparators (the crowd
+alone and the placebo). The caller freezes it on `<family_id>-confirmation`. Discovery always
+fits unpenalised, whatever the spec's ridge.
 `confirm(frame, spec, discovery, *, registry, out_dir, n_boot)`:
 
 - refuses, before any fit, record or file: a frame with a holdout day, a missing column (ln_q_proj,
@@ -58,7 +61,8 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
   after `discovery_end`. Per checkpoint (one at a time), run ("real" on the survivors' features,
   "placebo" on them shuffled within race with `spec.seed`) and fold, it fits u = ln_q_final +
   beta . x on the checkpoint's survivors (standardised on the training rows; era_pre_reform x
-  ln_q_final when a fitted row is pre-reform) on the fold's training starters only, and predicts
+  ln_q_final when a fitted row is pre-reform) at the spec's ridge on the fold's training starters
+  only, and predicts
   its test rows (every decision row) with ln_q_proj in place of ln_q_final, p the softmax of u
   within race. A race where a runner lacks a survivor's feature (or its price) is left out of that
   fit (a starter) or prediction (a decision row), as in discovery; a fold whose fit fails predicts
@@ -67,10 +71,11 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
   data directory, in `models.stacking.join_members`'s long format (race_id, horse_id, member,
   logp, p, member_fold, member_train_end); a member that predicts no race (no survivor at the
   checkpoint, a feature missing on every later race, every fit failed) has no file;
-- per k, bets Win 100 yen on every horse with p / exp(ln_q_proj) >= k (`win_bets`), capped at
-  the ¥30,000 race day (`betting.day_cap`, #1066: decided at post - checkpoint, ordered by the
-  frame's post_utc, venue, race_no and horse_no when it has them; a bet on a runner scratched
-  after the decision is placed then and counts against the day like any other), settled at
+- per k, bets Win 100 yen on every horse with p / exp(ln_q_proj) >= k (`win_bets`), under the
+  family's race-day cap (#1162: none for one frozen since, 30,000 yen for one frozen before;
+  `betting.day_cap`, #1066: decided at post - checkpoint, ordered by the frame's post_utc, venue,
+  race_no and horse_no when it has them; a bet on a runner scratched after the decision is placed
+  then and counts against the day like any other), settled at
   win_dividend (a bet on a late scratch is a refund, its stake returned, counted in the table's
   n_refunds over the kept bets): the return per 100 yen of the kept bets with the meeting
   bootstrap of `core.eval.bootstrap` (D7), the uncapped return (a refund its stake there too),
@@ -87,7 +92,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -130,6 +135,7 @@ DECISION_ROWS_BUILD = {"decision_rows": "#1067"}
 REQUIRED = ("race_id", "race_date", "meeting_id", "checkpoint", "won", "ln_q_final", STARTER)
 ERA = "era_pre_reform"
 _FIT_NAN = ("n_races", "n_rows", "coef", "se_cluster", "z", "p")  # NaN on a failed fit
+RIDGE = 0.0  # the confirmation fit's default ridge precision: the unpenalised fit, as discovery's
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -145,6 +151,14 @@ class MiningSpec:
     k_grid: tuple[float, ...] = (1.1, 1.25, 1.5, 2.0)
     seed: int
     member: str | None = None  # the confirmation members' stem; None: `<family_id>-<run>`
+    ridge: float = RIDGE  # the confirmation fit's ridge precision (#1042); discovery fits at 0
+
+    def __post_init__(self) -> None:
+        ridge = self.ridge
+        if isinstance(ridge, bool) or not isinstance(ridge, (int, float)):
+            raise ValueError(f"the ridge must be a number, got {ridge!r}")
+        if not math.isfinite(ridge) or ridge < 0:
+            raise ValueError(f"the ridge must be finite and not negative, got {ridge!r}")
 
 
 @dataclass(frozen=True)
@@ -501,7 +515,6 @@ def discover(
 CONFIRMATION = "confirmation"
 RUNS = ("real", "placebo")
 WALK_FORWARD = "walk_forward"  # the fold label of the pooled out-of-fold metrics
-RIDGE = 0.0  # the fit's ridge precision: the unpenalised fit, as discovery's
 STAKE = 100.0  # yen on each Win bet
 POOL = "WIN"
 CONFIRM_REQUIRED = (
@@ -566,32 +579,48 @@ def _ci_level() -> float:
     return float(load_country_yaml(COUNTRY, "scoring")["bootstrap"]["level"])
 
 
-def confirmation_spec(spec: MiningSpec, discovery: Discovery, *, n_boot: int = 1000) -> dict:
-    """The confirmation stage's spec (plain JSON), to freeze on `<family_id>-confirmation`."""
+def confirmation_spec(
+    spec: MiningSpec, discovery: Discovery, *, n_boot: int = 1000, record: Mapping | None = None
+) -> dict:
+    """The confirmation stage's spec (plain JSON), to freeze on `<family_id>-confirmation`;
+    `record` is its day-cap record (`day_cap.cap_record`), betting.yaml's research cap without."""
     if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 1:
         raise ValueError(f"n_boot must be a positive integer, got {n_boot!r}")
     scheme = dataclasses.asdict(load_country_scheme(COUNTRY))
-    return _spec_dict(spec, CONFIRMATION) | {
-        "method": CONFIRM_METHOD,
-        "discovery_method": METHOD,
-        "survivors": [
-            {"feature": str(s.feature), "checkpoint": int(s.checkpoint), "sign": int(s.sign)}
-            for s in discovery.survivors
-        ],
-        "discovery_tested": int(discovery.tested),
-        "folds": scheme | {"scored": "walk_forward folds whose test window starts after it"},
-        "ridge": RIDGE,
-        "bootstrap": {
-            "unit": "meeting",
-            "level": _ci_level(),
-            "sided": "one-sided",
-            "n_boot": n_boot,
-            "seed": int(spec.seed),
-        },
-        "bets": BETS,
-        "selection": "predicted_final@T-<checkpoint>",
-        "comparators": dict(COMPARATORS),
-    }
+    return (
+        _spec_dict(spec, CONFIRMATION)
+        | {
+            "method": CONFIRM_METHOD,
+            "discovery_method": METHOD,
+            "survivors": [
+                {"feature": str(s.feature), "checkpoint": int(s.checkpoint), "sign": int(s.sign)}
+                for s in discovery.survivors
+            ],
+            "discovery_tested": int(discovery.tested),
+            "folds": scheme | {"scored": "walk_forward folds whose test window starts after it"},
+            "ridge": float(spec.ridge),
+            "bootstrap": {
+                "unit": "meeting",
+                "level": _ci_level(),
+                "sided": "one-sided",
+                "n_boot": n_boot,
+                "seed": int(spec.seed),
+            },
+            "bets": BETS,
+            "selection": "predicted_final@T-<checkpoint>",
+            "comparators": dict(COMPARATORS),
+        }
+        | (day_cap.cap_record() if record is None else record)
+    )
+
+
+def frozen_confirmation(
+    registry: Registry, spec: MiningSpec, discovery: Discovery, *, n_boot: int = 1000
+) -> dict:
+    """`confirmation_spec` with the cap record of the family's frozen body, so one frozen before
+    #1162 is rebuilt as it was (a family not frozen: as frozen now): the frozen check's body."""
+    record = day_cap.cap_record(registry.frozen_spec(f"{spec.family_id}-{CONFIRMATION}"))
+    return confirmation_spec(spec, discovery, n_boot=n_boot, record=record)
 
 
 def _refuse_confirmation(
@@ -672,9 +701,11 @@ def _member_name(spec: MiningSpec, run: str, checkpoint: int) -> str:
     return f"{spec.member}{'' if run == 'real' else f'-{run}'}-t{int(checkpoint)}"
 
 
-def _fit_fold(x, race, won, ln_q, era, train) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """The fold's fit on its training rows: the features' mean and std there, beta (per std) and
-    the era term's coefficient (0 without pre-reform rows)."""
+def _fit_fold(
+    x, race, won, ln_q, era, train, *, ridge: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """The fold's fit on its training rows at the spec's ridge: the features' mean and std there,
+    beta (per std) and the era term's coefficient (0 without pre-reform rows)."""
     xt = x[train]
     mean, std = xt.mean(axis=0), xt.std(axis=0)
     if not np.all(np.isfinite(std) & (std > 0)):
@@ -685,14 +716,20 @@ def _fit_fold(x, race, won, ln_q, era, train) -> tuple[np.ndarray, np.ndarray, n
     if era_term:
         columns.append((pre * ln_q[train])[:, None])
     fit = fit_conditional_logit(
-        np.hstack(columns), race[train], won[train], offset=ln_q[train], ridge=RIDGE
+        np.hstack(columns), race[train], won[train], offset=ln_q[train], ridge=ridge
     )
     n = x.shape[1]
     return mean, std, fit.coef[:n], float(fit.coef[n]) if era_term else 0.0
 
 
 def _member(
-    sub: pd.DataFrame, features: list[str], days: np.ndarray, folds: list[_Fold], name: str
+    sub: pd.DataFrame,
+    features: list[str],
+    days: np.ndarray,
+    folds: list[_Fold],
+    name: str,
+    *,
+    ridge: float,
 ) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
     """The member's out-of-fold rows (EXPORT), their positions in `sub` and one note per fold."""
     x = sub[features].to_numpy(dtype=float)
@@ -713,7 +750,7 @@ def _member(
             continue
         try:
             mean, std, beta, gamma = _fit_fold(
-                x, race, won, ln_q, era, np.isin(days, fold.train_days) & fit_ok
+                x, race, won, ln_q, era, np.isin(days, fold.train_days) & fit_ok, ridge=ridge
             )
         except Exception as exc:  # a failed fit predicts nothing; the run goes on
             notes.append(f"{fold.name}: failed, {type(exc).__name__}: {exc}")
@@ -804,11 +841,12 @@ def cap_figures(bets: pd.DataFrame, capped: day_cap.Capped) -> dict:
     }
 
 
-def cap_params(row) -> dict:
-    """A record's day-cap params: `day_cap` and `CAP_FIGURES` (None for a NaN)."""
+def cap_params(row, *, cap_yen: int | None) -> dict:
+    """A record's day-cap params: `day_cap`, the cap used (None without one), and `CAP_FIGURES`
+    (None for a NaN)."""
     uncapped = float(row["return_per_100_uncapped"])
     return {
-        "day_cap": day_cap.CAP_YEN,
+        "day_cap": None if cap_yen is None else int(cap_yen),
         "return_per_100_uncapped": uncapped if math.isfinite(uncapped) else None,
         "cap_days_bound": int(row["cap_days_bound"]),
         "cap_tickets_dropped": int(row["cap_tickets_dropped"]),
@@ -823,18 +861,19 @@ def _settle(
     level: float,
     seed: int,
     checkpoint: int | None = None,
+    cap_yen: int | None = None,
 ) -> dict:
     """The bets at k: their number, refunds (#1067) and meetings, the return per 100 yen (a
     refund its stake returned) and its one-sided meeting-bootstrap bounds (D7). With
-    `checkpoint`, the bets are first capped per race day (`betting.day_cap.cap_bets`, decided at
-    post - checkpoint, the higher ratio first within a race; a bet on a runner scratched after
-    the decision counts against the day like any other): the figures, n_refunds included, are
-    the kept bets', beside `CAP_FIGURES`."""
+    `checkpoint`, the bets are first capped per race day at `cap_yen`, None: no cap
+    (`betting.day_cap.cap_bets`, decided at post - checkpoint, the higher ratio first within a
+    race; a bet on a runner scratched after the decision counts against the day like any other):
+    the figures, n_refunds included, are the kept bets', beside `CAP_FIGURES`."""
     bets = win_bets(rows, k=k)
     cap = {}
     if checkpoint is not None:
         ratio = bets["p"].to_numpy(dtype=float) / np.exp(bets["ln_q_proj"].to_numpy(dtype=float))
-        capped = day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio)
+        capped = day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio, cap_yen=cap_yen)
         cap = cap_figures(bets, capped)
         bets = capped.bets.reset_index(drop=True)
     if bets.empty:
@@ -879,6 +918,7 @@ def _confirm_rows(
     members_dir: Path,
     n_boot: int,
     level: float,
+    cap_yen: int | None,
 ) -> tuple[list[dict], Path | None]:
     """One run at one checkpoint: its table rows, one per k, and its member file (None when the
     member could not predict)."""
@@ -890,7 +930,7 @@ def _confirm_rows(
         return [failed | {"k": float(k), "error": reason, "folds": ""} for k in spec.k_grid], None
     try:
         data = shuffle_within_race(sub, features, seed=spec.seed) if run == "placebo" else sub
-        preds, at, notes = _member(data, features, days, folds, name)
+        preds, at, notes = _member(data, features, days, folds, name, ridge=float(spec.ridge))
         del data
     except Exception as exc:  # a member that cannot predict is failed at every k; the run goes on
         reason = f"{type(exc).__name__}: {exc}"
@@ -921,7 +961,13 @@ def _confirm_rows(
         row = scored | {"k": float(k), "log_loss_gain": gain}
         try:
             row |= _settle(
-                rows, float(k), n_boot=n_boot, level=level, seed=spec.seed, checkpoint=checkpoint
+                rows,
+                float(k),
+                n_boot=n_boot,
+                level=level,
+                seed=spec.seed,
+                checkpoint=checkpoint,
+                cap_yen=cap_yen,
             )
             row |= {"status": "scored", "error": ""}
         except Exception as exc:  # a k that cannot be settled is a failed record
@@ -950,6 +996,7 @@ def _confirmation_records(
     spec_hash: str,
     sha: str,
     level: float,
+    cap_yen: int | None,
     sources: tuple[str, ...] = SOURCES,
 ):
     for row in table.itertuples(index=False):
@@ -965,7 +1012,7 @@ def _confirmation_records(
             "ci_level": level,
             "variants_searched": int(discovery.tested),
             "spec_hash": spec_hash,
-        } | cap_params(row._asdict())
+        } | cap_params(row._asdict(), cap_yen=cap_yen)
         if row.run == "placebo":
             params["shuffle_seed"] = int(spec.seed)
         metrics: list[FoldMetric] = []
@@ -1014,7 +1061,12 @@ def _confirmation_records(
 
 
 def _confirmation_report(
-    spec: MiningSpec, discovery: Discovery, table: pd.DataFrame, folds: list[_Fold], ids
+    spec: MiningSpec,
+    discovery: Discovery,
+    table: pd.DataFrame,
+    folds: list[_Fold],
+    ids,
+    cap_yen: int | None,
 ) -> str:
     survivors = ", ".join(
         f"{s.feature} at T-{s.checkpoint} ({'+' if s.sign > 0 else '-'})"
@@ -1029,8 +1081,8 @@ def _confirmation_report(
         f"- survivors: {survivors or 'none'} (of {discovery.tested} tested in discovery)",
         f"- scored folds: {', '.join(f'{f.name} (trained to {f.train_end})' for f in folds)}",
         f"- registry runs: {len(ids)}, failed {int((table['status'] == 'failed').sum())}",
-        f"- day cap: {day_cap.CAP_YEN} yen per race day (D19); the bets and returns are the "
-        "capped ones, the uncapped return descriptive",
+        f"- day cap: {day_cap.cap_text(cap_yen)}, as the family is frozen (D19); the bets and "
+        "returns are the kept ones, the uncapped return descriptive",
         "",
         "| run | T-k | k | member | status | bets | refunds | return per ¥100 | lo | hi | "
         "LL gain | uncapped | days capped | dropped |",
@@ -1068,8 +1120,8 @@ def confirm(
     sources = tuple(sources)
     _refuse_confirmation(frame, spec, discovery, out_dir)
     family = f"{spec.family_id}-{CONFIRMATION}"
-    body = confirmation_spec(spec, discovery, n_boot=n_boot)
-    spec_hash = _spec_hash(body)
+    body = frozen_confirmation(registry, spec, discovery, n_boot=n_boot)
+    spec_hash, cap_yen = _spec_hash(body), day_cap.frozen_cap(body)
     frozen = registry.frozen_spec_hash(family)
     if frozen != spec_hash:
         state = "not frozen" if frozen is None else f"frozen with another spec ({frozen})"
@@ -1101,6 +1153,7 @@ def confirm(
                 members_dir=members_dir,
                 n_boot=n_boot,
                 level=level,
+                cap_yen=cap_yen,
             )
             rows += made
             if path is not None:
@@ -1120,6 +1173,7 @@ def confirm(
             spec_hash=spec_hash,
             sha=_commit(),
             level=level,
+            cap_yen=cap_yen,
             sources=sources,
         )
     )
@@ -1127,7 +1181,7 @@ def confirm(
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{spec.family_id}-{CONFIRMATION}-{stamp}.md",
-        _confirmation_report(spec, discovery, table, folds, ids),
+        _confirmation_report(spec, discovery, table, folds, ids, cap_yen),
         sources=sources,
     )
     return Confirmation(table=table, members=members, report=report)

@@ -4,3 +4,22 @@
 # owner decision, not a code change.
 day_cap_yen: 30000
 flat_stake_yen: 1000
+# Research scoring's race-day cap (betting/day_cap.py). D19 as amended 2026-12-05 (owner, #1162):
+# none. A watch-confirm (protocol 1), mining-confirmation, plans or hedge family records it when
+# frozen and keeps it; day_cap.py names the studies that still cap. The limits above are unchanged.
+research_day_cap_yen: null
+
+# The 即PAT placer (countries/japan/bets/pat.py, #1111) reads the two limits above and the keys below.
+# Owner decision 2026-12-04 (#1111): 100 yen a placer test bet, at most 6 test bets a day; played bets
+# stay at the flat 1,000 yen.
+placer_test_stake_yen: 100
+placer_max_tests_per_day: 6
+# The placer's times (#1146): C, 即PAT's close, is post - placer_close_s. JRA's 即PAT sales table
+# (jra.go.jp/dento/soku/instructions/hatsubai/jra.html, 2026) reads 各レース 発走時刻1分前 for
+# Saturday, Sunday and Monday races, and jra.go.jp/dento/comparison.html agrees. D, the cutoff, is
+# C - placer_margin_s: no submit click starts after D; the margin covers the click to the receipt.
+placer_close_s: 60
+placer_margin_s: 20
+# D19's owner's whitelist (amended 2026-12-01): the options (a played bet's decision) the placer may
+# submit as played bets. Only the owner edits this list; empty, the placer submits no played bet.
+placer_whitelist: []

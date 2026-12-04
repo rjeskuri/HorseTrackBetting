@@ -33,18 +33,21 @@ refund, its stake returned (`mining.win_payout`), counted in n_refunds:
   race at T-11, then every (d) variant) and `t6_flags` (T-6 ratio >= k_w alone).
 
 A rule reads only the rows at T-11 and T-6 and only p, ln_q_proj and the keys there; the outcome
-columns settle. Every variant's bets are capped at the ¥30,000 race day before settlement and the
-ledger (`betting.day_cap`, #1066): decided at post - T-k (T-6 for the paired rules), a race's
-tickets by the higher ratio (T-6's for the paired rules, the move for `crowd_move`); the scored
-figures are the kept bets', the uncapped return, the days the cap bound and the bets dropped
-descriptive beside them (the table and the record's params, with `day_cap`). A bet on a runner
-scratched after its decision counts against the day cap at its decision time and is refunded at
-settlement (#1067). The walk-forward picks and the pairing with watch-only read the uncapped
-bets. `why_t6` is the descriptive table behind "why T-6 is not better", in the private report and
-never ranked.
+columns settle. A protocol-1 family's race-day cap is its frozen body's `research_day_cap_yen`
+(#1162: a family frozen since has none; one frozen before keeps 30,000 yen). A protocol-2 family
+caps at its spec's `day_cap_yen`, as #1141 has it (its uncapped scoring is #1148's). Under a cap
+every variant's bets are capped before settlement and the ledger (`betting.day_cap`, #1066):
+decided at post - T-k (T-6 for the paired rules), a race's tickets by the higher ratio (T-6's for
+the paired rules, the move for `crowd_move`); the scored figures are the kept bets', the uncapped
+return, the days the cap bound and the bets dropped descriptive beside them (the table and the
+record's params, with `day_cap`). A bet on a runner scratched after its decision counts against
+the day cap at its decision time and is refunded at settlement (#1067). The walk-forward picks and
+the pairing with watch-only read the uncapped bets. `why_t6` is the descriptive table behind "why
+T-6 is not better", in the private report and never ranked.
 
 `run(member_files, *, frame, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it reads
-anything unless `spec.family_id` is frozen with exactly `family_spec(spec)`; drops every holdout
+anything unless `spec.family_id` is frozen with exactly `family_spec(spec)` (a protocol-1 body's
+cap record the frozen body's own); drops every holdout
 day's rows (the holdout is never opened); appends one licensed record per variant (a failure after
 the freeze is a failed record); writes the private report through `write_report` and the bet
 ledger (#1023's columns) under `$HORSETRACK_DATA_DIR/reports/ledgers/`. `leaderboard_backfill`
@@ -66,16 +69,25 @@ joined, puts "flat_only": true on the frozen spec (the stack's hash then the fla
 jump races left out on every record's notes (`ensemble.JUMP_NOTE`), and writes its grid members
 under their own stems (`<stack>_flat_r<ridge>q<0|1>-t<k>`, `FLAT_STEM`), never over #1045's.
 Its placebo family (#1064) is `PLACEBO_FAMILY` + `ensemble.FLAT` on the same flat races
-(`placebo_family_id`). Left False, both specs are #1045's and #1064's byte for byte. The commands
+(`placebo_family_id`). Left False, both specs are #1045's and #1064's byte for byte (as frozen
+before #1162, which adds only the cap record to one frozen since). The commands
 are flat only by default (`flat_watch_spec`, `japan-watch-confirm-v1-flat` on
 `japan-ensemble-c4-v2-flat`); `--no-flat-only` is #1045's family and #1064's placebo.
+
+The evaluation protocol v2 (#1141, `--protocol 2`, `watch_spec(protocol=2)`): the families
+`P2_FAMILY` (+ `-flat`) and `P2_PLACEBO_FAMILY` (+ `-flat`), every walk-forward k for a stack
+fold read only from the earlier folds' rows on race days at or before that fold's train_end
+(`walk_forward_k(train_ends=)`, `readable`; the train_ends from the grid point's exports'
+`member_train_end`, `fold_train_ends`), and every bet at betting.yaml's flat stake under its day
+cap (`played_stake`, read when the spec is made, frozen in it). The protocol-1 specs are unchanged
+and their records stay.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -153,6 +165,17 @@ RULE_KINDS = {
 # #1064: the full-model placebo's own family, the null of every (d) variant on the same grid.
 PLACEBO_FAMILY = "japan-watch-confirm-placebo-v1"
 PLACEBO_TICKET = 1064
+# #1141, the evaluation protocol v2: the embargo in every selection step, the played stake and cap
+PROTOCOL_TICKET = 1141
+P2 = "-p2"  # a protocol-2 family's id: `<v1 id less its -v1>-p2`
+P2_FAMILY = "japan-watch-confirm-p2"
+P2_PLACEBO_FAMILY = "japan-watch-confirm-placebo-p2"
+EMBARGO_TEXT = (
+    "every selection step for a stack fold (a walk-forward k, a selector's pick, a half-life) "
+    "reads only the earlier folds' rows on race days at or before that fold's train_end "
+    "(core.eval.folds.Fold.train_end of the stack fold, its members' member_train_end; the "
+    "earlier of T-11's and T-6's where they differ), never the fold label less the embargo"
+)
 PLACEBO_RULES = ("placebo", "placebo_full")
 _CURVE = "1.00 to 1.30 by 0.01"
 # The session's read of 2026-12-01 (development folds, no holdout, no record), counted generously:
@@ -221,8 +244,12 @@ class WatchConfirmSpec:
     seed: int = TICKET
     n_boot: int = 1000
     flat_only: bool = False  # #1065: every jump race left out
+    protocol: int = 1  # #1141: 2, the embargo in every selection and the played stake and cap
+    stake_yen: float = STAKE  # yen a bet (protocol 2: betting.yaml's flat_stake_yen)
+    day_cap_yen: int = day_cap.CAP_YEN  # a race day's cap (protocol 2: betting.yaml's)
 
     def __post_init__(self) -> None:
+        check_protocol(self.protocol, self.stake_yen, self.day_cap_yen)
         raw = self.stack.grid() if self.points is None else self.points
         points = tuple((float(r), bool(q)) for r, q in raw)
         if not points or len(set(points)) != len(points):
@@ -243,15 +270,61 @@ class WatchConfirmSpec:
                 raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
 
-def watch_spec(**overrides) -> WatchConfirmSpec:
-    """The family's default spec; `overrides` replace its fields."""
-    return WatchConfirmSpec(**overrides)
+def check_protocol(protocol: int, stake_yen: float, cap_yen: int) -> None:
+    """A spec's protocol (1 or 2) and its positive stake and cap."""
+    if protocol not in (1, 2):
+        raise ValueError(f"protocol must be 1 or 2, got {protocol!r}")
+    for name, value in (("stake_yen", stake_yen), ("day_cap_yen", cap_yen)):
+        if isinstance(value, bool) or not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError(f"{name} must be a positive number of yen, got {value!r}")
 
 
-def flat_watch_spec() -> WatchConfirmSpec:
-    """#1065: the flat-only family `FLAT_FAMILY` on the v2 stack's flat family."""
+def played_stake() -> dict[str, int]:
+    """#1141: the stake and day cap as played, betting.yaml's `flat_stake_yen` and `day_cap_yen`
+    (`bets.log.load_limits`, read at the call), as a spec's `stake_yen` and `day_cap_yen`."""
+    from horsetrack.countries.japan.bets.log import load_limits
+
+    limits = load_limits()
+    if limits.flat_stake_yen is None:
+        raise ValueError("betting.yaml has no flat_stake_yen: protocol 2 stakes the flat stake")
+    return {"stake_yen": int(limits.flat_stake_yen), "day_cap_yen": int(limits.day_cap_yen)}
+
+
+def protocol_body(spec) -> dict:
+    """#1141: what a protocol-2 spec adds to its frozen body (absent from protocol 1's)."""
+    return {
+        "protocol": {
+            "version": 2,
+            "ticket": PROTOCOL_TICKET,
+            "embargo": EMBARGO_TEXT,
+            "stake": "every bet at stake_yen, capped at day_cap_yen per race day, both read from "
+            "countries/japan/config/betting.yaml (flat_stake_yen, day_cap_yen) when the spec is "
+            "made; the protocol-1 records at 100 yen stay on the record",
+        },
+        "stake_yen": int(spec.stake_yen),
+        "day_cap_yen": int(spec.day_cap_yen),
+    }
+
+
+def stake_text(text: str, stake_yen: float) -> str:
+    """A rule's text with its 'Win ¥100' as the spec's stake (unchanged at 100 yen)."""
+    return text.replace("Win ¥100 ", f"Win ¥{int(stake_yen):,} ")
+
+
+def watch_spec(protocol: int = 1, **overrides) -> WatchConfirmSpec:
+    """The family's default spec; `overrides` replace its fields. `protocol` 2 (#1141): the
+    family `P2_FAMILY` (ticket #1141) at the played stake and cap (`played_stake`)."""
+    if protocol == 2:
+        overrides = {"family_id": P2_FAMILY, "ticket": PROTOCOL_TICKET} | played_stake() | overrides
+    return WatchConfirmSpec(protocol=protocol, **overrides)
+
+
+def flat_watch_spec(protocol: int = 1) -> WatchConfirmSpec:
+    """#1065: the flat-only family `FLAT_FAMILY` on the v2 stack's flat family (protocol 2:
+    `P2_FAMILY` + `-flat`)."""
     stack = ensemble.flat_family(ensemble.ensemble_spec(**ensemble.V2))
-    return watch_spec(family_id=FLAT_FAMILY, stack=stack, flat_only=True)
+    family = FLAT_FAMILY if protocol == 1 else f"{P2_FAMILY}{ensemble.FLAT}"
+    return watch_spec(protocol, family_id=family, stack=stack, flat_only=True)
 
 
 def _confirms(spec: WatchConfirmSpec) -> list[tuple[str, float | None, bool]]:
@@ -277,8 +350,10 @@ def rule_variants(spec: WatchConfirmSpec) -> int:
     return len(spec.points) * per_point + len(spec.move_c)
 
 
-def family_spec(spec: WatchConfirmSpec) -> dict:
-    """The plain-JSON spec frozen on `spec.family_id` before any scored read."""
+def family_spec(spec: WatchConfirmSpec, record: Mapping | None = None) -> dict:
+    """The plain-JSON spec frozen on `spec.family_id` before any scored read. A protocol-1 body
+    holds `record`, its day-cap record (`day_cap.cap_record`), betting.yaml's research cap
+    without; a protocol-2 body none (#1162)."""
     stack = spec.stack
     level = mining._ci_level()
     run = rule_variants(spec)
@@ -358,6 +433,11 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
     }
     if spec.flat_only:  # #1065; absent otherwise, so #1045's spec is unchanged
         body["flat_only"] = True
+    if spec.protocol == 1:  # #1162
+        body |= day_cap.cap_record() if record is None else record
+    if spec.protocol == 2:  # #1141; absent otherwise, so the protocol-1 specs are unchanged
+        body["bets"] = f"Win {int(spec.stake_yen)} yen per bet settled at win_dividend"
+        body |= protocol_body(spec)
     return body
 
 
@@ -367,11 +447,9 @@ def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
 
 
 def _check_frozen(registry: Registry, spec: WatchConfirmSpec, *, placebo: bool = False) -> str:
-    family, body = (
-        (placebo_family_id(spec), placebo_family_spec(spec))
-        if placebo
-        else (spec.family_id, family_spec(spec))
-    )
+    family = placebo_family_id(spec) if placebo else spec.family_id
+    record = day_cap.cap_record(registry.frozen_spec(family))  # #1162: the frozen body's own
+    body = placebo_family_spec(spec, record) if placebo else family_spec(spec, record)
     held = registry.frozen_spec_hash(family)
     if held is None or held != _spec_hash(body):
         flag = (" --placebo" if placebo else "") + ("" if spec.flat_only else " --no-flat-only")
@@ -384,8 +462,9 @@ def _check_frozen(registry: Registry, spec: WatchConfirmSpec, *, placebo: bool =
 
 def placebo_family_id(spec: WatchConfirmSpec) -> str:
     """The placebo family of `spec` (#1064): `PLACEBO_FAMILY`, or `PLACEBO_FAMILY` + `-flat` for
-    a flat-only spec (#1065), never #1045's placebo."""
-    return f"{PLACEBO_FAMILY}{ensemble.FLAT if spec.flat_only else ''}"
+    a flat-only spec (#1065), never #1045's placebo; `P2_PLACEBO_FAMILY` for protocol 2."""
+    base = PLACEBO_FAMILY if spec.protocol == 1 else P2_PLACEBO_FAMILY
+    return f"{base}{ensemble.FLAT if spec.flat_only else ''}"
 
 
 def placebo_variants(spec: WatchConfirmSpec) -> int:
@@ -394,10 +473,12 @@ def placebo_variants(spec: WatchConfirmSpec) -> int:
     return len(spec.points) * len(_watch_ks(spec)) * len(_confirms(spec))
 
 
-def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
+def placebo_family_spec(spec: WatchConfirmSpec, record: Mapping | None = None) -> dict:
     """The plain-JSON spec of `PLACEBO_FAMILY` (#1064) for #1045's `spec`: `placebo_full` before
-    every (d) variant on the same stack, points and grids, frozen before any scored read."""
-    body = family_spec(spec)
+    every (d) variant on the same stack, points and grids, frozen before any scored read;
+    `record` as `family_spec`'s, the family named by 'of' built with it too."""
+    record = day_cap.cap_record() if record is None else record
+    body = family_spec(spec, record)
     run = placebo_variants(spec)
     pid = placebo_family_id(spec)
     placebo = {
@@ -444,6 +525,11 @@ def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
     }
     if spec.flat_only:  # #1065; absent otherwise, so #1064's spec is unchanged
         placebo["flat_only"] = True
+    if spec.protocol == 1:  # #1162
+        placebo |= record
+    if spec.protocol == 2:  # #1141; absent otherwise
+        placebo["ticket"] = PROTOCOL_TICKET
+        placebo |= protocol_body(spec)
     return placebo
 
 
@@ -466,11 +552,12 @@ def _paid(rows: pd.DataFrame) -> np.ndarray:
     return mining.win_payout(rows)[0]
 
 
-def _bets(table: pd.DataFrame) -> pd.DataFrame:
-    """`table`'s rows as Win bets of `STAKE` yen, with stake, payout and refund (as
-    mining.win_bets's)."""
+def _bets(table: pd.DataFrame, stake: float = STAKE) -> pd.DataFrame:
+    """`table`'s rows as Win bets of `stake` yen (`STAKE`, 100, unless a protocol-2 spec's), with
+    stake, payout and refund (as mining.win_bets's)."""
     paid, refund = mining.win_payout(table)
-    return table.assign(stake=STAKE, payout=paid * STAKE / 100.0, refund=refund).reset_index(
+    stake = float(stake)
+    return table.assign(stake=stake, payout=paid * stake / 100.0, refund=refund).reset_index(
         drop=True
     )
 
@@ -659,6 +746,37 @@ def _lower_bounds(flags, paid, meetings, *, n_boot: int, level: float, seed: int
     return out
 
 
+def race_days(values) -> np.ndarray:
+    """Each row's race day as datetime64[D]."""
+    return mining._row_days(pd.Series(np.asarray(values, dtype=object)))
+
+
+def readable(
+    labels: np.ndarray, days: np.ndarray | None, fold: str, train_ends: Mapping | None
+) -> np.ndarray:
+    """#1141: the rows a selection step for `fold` may read: the earlier folds' (label < fold),
+    and with `train_ends` (fold label -> its `core.eval.folds.Fold.train_end`) only those on race
+    days at or before the fold's train_end. A fold `train_ends` does not name is a ValueError."""
+    earlier = labels < fold
+    if train_ends is None:
+        return earlier
+    if fold not in train_ends:
+        raise ValueError(f"no train_end for the fold {fold}: the embargo cannot be applied")
+    return earlier & (days <= np.datetime64(mining._as_day(train_ends[fold]), "D"))
+
+
+def fold_train_ends(*exports: pd.DataFrame) -> dict[str, date]:
+    """#1141: fold label -> its train_end from member exports (member_fold, member_train_end, the
+    stack fold's `Fold.train_end`), the earliest where the exports differ (T-11's and T-6's)."""
+    out: dict[str, date] = {}
+    for export in exports:
+        pairs = export[["member_fold", "member_train_end"]].dropna().drop_duplicates()
+        for fold, end in zip(pairs["member_fold"], pairs["member_train_end"], strict=True):
+            day = mining._as_day(pd.Timestamp(end))
+            out[str(fold)] = min(out.get(str(fold), day), day)
+    return out
+
+
 def walk_forward_k(
     rows: pd.DataFrame,
     *,
@@ -667,21 +785,26 @@ def walk_forward_k(
     objective: str = "mean",
     n_boot: int = 1000,
     seed: int = TICKET,
+    train_ends: Mapping[str, date] | None = None,
 ) -> pd.DataFrame:
     """Per fold (member_fold, in ISO order) the k of `ks` with the best objective over the
     earlier folds' bets at ratio >= k, among the ks with at least `n_min` bets there (the first
-    of `ks` on a tie); NaN when none qualifies, the first fold always. Columns member_fold, k."""
+    of `ks` on a tie); NaN when none qualifies, the first fold always. Columns member_fold, k.
+    With `train_ends` (#1141) a fold reads only the earlier folds' rows on race days at or before
+    its own train_end (`readable`)."""
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {OBJECTIVES}, got {objective!r}")
     grid = np.asarray([float(k) for k in ks], dtype=float)
-    codes, folds = pd.factorize(rows["member_fold"].astype(str).to_numpy(dtype=object), sort=True)
+    labels = rows["member_fold"].astype(str).to_numpy(dtype=object)
+    codes, folds = pd.factorize(labels, sort=True)
+    days = race_days(rows["race_date"]) if train_ends is not None else None
     flags = _ratio(rows)[:, None] >= grid[None, :]
     paid = _paid(rows)
     meetings = rows["meeting_id"].astype(str).to_numpy(dtype=object) if len(rows) else None
     level = mining._ci_level()
     picks = np.full(len(folds), np.nan)
     for i in range(len(folds)):
-        earlier = codes < i
+        earlier = readable(labels, days, str(folds[i]), train_ends)
         n = flags[earlier].sum(axis=0)
         ok = np.flatnonzero(n >= max(int(n_min), 1))
         if not ok.size:
@@ -1017,6 +1140,8 @@ class _Study:
     def __init__(self, spec: WatchConfirmSpec, ledger: _Ledger, level: float) -> None:
         self.spec, self.ledger, self.level = spec, ledger, level
         self.variants: list[_Variant] = []
+        # a spec of another family (absorption_interactions') has no cap of its own: the default
+        self.cap_yen = getattr(spec, "day_cap_yen", day_cap.CAP_YEN)
 
     def add(
         self, variant: str, rule: str, checkpoint: int, params: dict, make, by: str = "p"
@@ -1029,7 +1154,9 @@ class _Study:
         try:
             bets = make()
             ratio = _ratio(bets) if by == "p" else bets[by].to_numpy(dtype=float)
-            capped = day_cap.cap_bets(bets, checkpoint=checkpoint, ratio=ratio)
+            capped = day_cap.cap_bets(
+                bets, checkpoint=checkpoint, ratio=ratio, cap_yen=self.cap_yen
+            )
             kept = capped.bets.reset_index(drop=True)
             summary = _settle(kept, n_boot=spec.n_boot, level=self.level, seed=spec.seed)
             summary |= mining.cap_figures(bets, capped)
@@ -1087,7 +1214,8 @@ def _watch_variants(study, spec, rule, both, picks, kw, label, base, members) ->
     """Every confirmation of one watch threshold `kw` (a number, or 'wf' the fold's pick in
     `picks`) on the paired runners `both`, each paired with its watch-only."""
     k_w = _fold_k(both["member_fold"], picks) if kw == "wf" else float(kw)
-    watch = _bets(both.loc[_confirmed(both, k_w, None, False)])
+    stake = spec.stake_yen
+    watch = _bets(both.loc[_confirmed(both, k_w, None, False)], stake)
     prefix = _PREFIXES.get(rule, "")
     for name, c, still in _confirms(spec):
         params = base | {
@@ -1112,11 +1240,19 @@ def _watch_variants(study, spec, rule, both, picks, kw, label, base, members) ->
             CONFIRM,
             params,
             lambda both=both, k_w=k_w, c=c, still=still: _bets(
-                both.loc[_confirmed(both, k_w, c, still)]
+                both.loc[_confirmed(both, k_w, c, still)], stake
             ),
             by="ratio_6",
         )
         study.pair(watch, bets)
+
+
+def point_train_ends(spec: WatchConfirmSpec, by_cp: dict) -> dict[str, date] | None:
+    """#1141: a protocol-2 spec's fold train_ends from the point's exports at T-11 and T-6
+    (`fold_train_ends`); None under protocol 1 (every earlier fold's rows, as frozen)."""
+    if spec.protocol == 1:
+        return None
+    return fold_train_ends(*(point.export for point in by_cp.values()))
 
 
 def _point_rules(
@@ -1127,6 +1263,7 @@ def _point_rules(
     label = _label(point.ridge, point.quadratic)
     base = {"ridge": point.ridge, "quadratic": point.quadratic}
     mean_picks: dict[int, pd.DataFrame] = {}
+    ends, stake = point_train_ends(spec, by_cp), spec.stake_yen
     for cp, gp in by_cp.items():
         rows, words = gp.rows, _texts(gp.member, cp, spec)
         common = base | {"member": gp.member}
@@ -1141,7 +1278,7 @@ def _point_rules(
                     "description": f"{words['base']} every horse with "
                     f"p / exp(ln_q_proj) >= {k:g} {words['cp']}",
                 },
-                lambda rows=rows, k=k: mining.win_bets(rows, k=k),
+                lambda rows=rows, k=k: _bets(rows.loc[_ratio(rows) >= k], stake),
             )
         top = _top(rows)
         for objective in OBJECTIVES:
@@ -1152,6 +1289,7 @@ def _point_rules(
                 objective=objective,
                 n_boot=spec.n_boot,
                 seed=spec.seed,
+                train_ends=ends,
             )
             picks = walk_forward_k(rows, **search)
             if objective == "mean":
@@ -1168,7 +1306,7 @@ def _point_rules(
                     f"{wf} {words['cp']}",
                 },
                 lambda rows=rows, picks=picks: _bets(
-                    rows.loc[_ratio(rows) >= _fold_k(rows["member_fold"], picks)]
+                    rows.loc[_ratio(rows) >= _fold_k(rows["member_fold"], picks)], stake
                 ),
             )
             top_picks = walk_forward_k(top, **search)
@@ -1184,7 +1322,7 @@ def _point_rules(
                     f">= {wf.replace('bets', 'top runners')} {words['cp']}",
                 },
                 lambda top=top, picks=top_picks: _bets(
-                    top.loc[_ratio(top) >= _fold_k(top["member_fold"], picks)]
+                    top.loc[_ratio(top) >= _fold_k(top["member_fold"], picks)], stake
                 ),
             )
 
@@ -1201,6 +1339,7 @@ def _point_rules(
         objective="mean",
         n_boot=spec.n_boot,
         seed=spec.seed,
+        train_ends=ends,
     )
     why = []
     for kw in _watch_ks(spec):
@@ -1221,7 +1360,7 @@ def _point_rules(
                 "description": f"{t6.member}: Win ¥100 on every horse on both boards with "
                 f"T-6 p / q_proj >= {_kw_text(kw)} (no T-11 watch)",
             },
-            lambda k_w=k_w: _bets(real.loc[real["ratio_6"].to_numpy(dtype=float) >= k_w]),
+            lambda k_w=k_w: _bets(real.loc[real["ratio_6"].to_numpy(dtype=float) >= k_w], stake),
             by="ratio_6",
         )
         if kw != "wf":
@@ -1240,7 +1379,7 @@ def _crowd_rules(study: _Study, spec: WatchConfirmSpec, both: pd.DataFrame) -> N
                 "description": f"Win ¥100 on every runner whose ln q_proj rose by more "
                 f"than {c:g} from T-11 to T-6 (no model)",
             },
-            lambda c=c: _bets(both.loc[both["m"].to_numpy(dtype=float) > c]),
+            lambda c=c: _bets(both.loc[both["m"].to_numpy(dtype=float) > c], spec.stake_yen),
             by="m",  # no model: a race's tickets by the larger move
         )
 
@@ -1288,15 +1427,19 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
                 "kind": RULE_KINDS[v.rule],
                 "selection": f"predicted_final@T-{int(v.checkpoint)}",
                 "pool": POOL,
-                "stake_yen": int(STAKE),
+                "stake_yen": int(spec.stake_yen),
                 "ci_level": level,
                 "stack": spec.stack.stack,
                 "exploratory_variants": explored,
                 "spec_hash": spec_hash,
             }
             | v.params
-            | mining.cap_params(v.summary)
+            | mining.cap_params(v.summary, cap_yen=study.cap_yen)
         )
+        if "description" in params:
+            params["description"] = stake_text(params["description"], spec.stake_yen)
+        if spec.protocol == 2:
+            params["protocol"] = 2
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",
             family_id=spec.family_id,
@@ -1373,6 +1516,8 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
     study = _Study(spec, ledger, mining._ci_level())
+    if spec.protocol == 1:  # #1162: the cap its frozen body means (None: no cap)
+        study.cap_yen = day_cap.frozen_cap(registry.frozen_spec(spec.family_id))
     members: dict[str, Path] = {}
     diagnostics, why, crowd = [], [], None
     for ridge, quadratic in spec.points:
@@ -1454,7 +1599,8 @@ def _table(study: _Study) -> pd.DataFrame:
 
 def _placebo_spec(spec: WatchConfirmSpec) -> WatchConfirmSpec:
     """#1045's spec under the placebo family's id and ticket (its records, ledger and report)."""
-    return replace(spec, family_id=placebo_family_id(spec), ticket=PLACEBO_TICKET)
+    ticket = PLACEBO_TICKET if spec.protocol == 1 else PROTOCOL_TICKET
+    return replace(spec, family_id=placebo_family_id(spec), ticket=ticket)
 
 
 def run_placebo(
@@ -1496,6 +1642,8 @@ def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
     study = _Study(spec, ledger, mining._ci_level())
+    if spec.protocol == 1:  # #1162, as in `_run`
+        study.cap_yen = day_cap.frozen_cap(registry.frozen_spec(spec.family_id))
     diagnostics = []
     for ridge, quadratic in spec.points:
         points = _points(levels, present, ridge, quadratic, write=False, flat=spec.flat_only)
@@ -1522,6 +1670,7 @@ def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger
             objective="mean",
             n_boot=spec.n_boot,
             seed=spec.seed,
+            train_ends=point_train_ends(spec, by_cp),
         )
         both = _paired(fake)
         members = [by_cp[WATCH].member, by_cp[CONFIRM].member]
@@ -1588,6 +1737,9 @@ def _report(
     explored=EXPLORED,
 ):
     stack = spec.stack
+    capped = f"the {day_cap.CAP_YEN} yen race-day cap"
+    if spec.protocol == 1:  # #1162
+        capped = "the family's frozen race-day cap, if any (the records' day_cap)"
     lines = [
         f"# Watch and confirm: {spec.family_id} (#{spec.ticket})",
         "",
@@ -1621,7 +1773,7 @@ def _report(
         "## Every variant",
         "",
         "Return per ¥100 at win_dividend with its one-sided meeting-bootstrap bounds, on the bets "
-        f"kept by the {day_cap.CAP_YEN} yen race-day cap (D19; the uncapped return, the days the "
+        f"kept by {capped} (D19; the uncapped return, the days the "
         "cap bound and the tickets it dropped beside it, descriptive); the gain is the "
         "confirmation less watch-only on the races the watch bet, uncapped (descriptive).",
         "",
@@ -1687,15 +1839,25 @@ _PLACEBO_OPTION = typer.Option(
     help=f"The full-model placebo family {PLACEBO_FAMILY} (#1064) instead; flat only, "
     f"{PLACEBO_FAMILY}{ensemble.FLAT}.",
 )
+PROTOCOL_OPTION = typer.Option(
+    1,
+    "--protocol",
+    min=1,
+    max=2,
+    help="1: the family as frozen; 2 (#1141): its rerun under the evaluation protocol v2 (the "
+    "embargo in every selection step, betting.yaml's stake and day cap), a family of its own.",
+)
 
 
 @watch_confirm_app.command("freeze")
-def freeze_command(placebo: bool = _PLACEBO_OPTION, flat_only: bool = FLAT_OPTION) -> None:
+def freeze_command(
+    placebo: bool = _PLACEBO_OPTION, flat_only: bool = FLAT_OPTION, protocol: int = PROTOCOL_OPTION
+) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
     registry = default_registry(COUNTRY)
-    spec = flat_watch_spec() if flat_only else watch_spec()
+    spec = flat_watch_spec(protocol) if flat_only else watch_spec(protocol)
     if placebo:
         typer.echo(f"frozen {placebo_family_id(spec)} {freeze_placebo(registry, spec)}")
         return
@@ -1709,6 +1871,7 @@ def run_command(
     ),
     placebo: bool = _PLACEBO_OPTION,
     flat_only: bool = FLAT_OPTION,
+    protocol: int = PROTOCOL_OPTION,
 ) -> None:
     """Refit the v2 stack's grid out of fold, score every rule, comparator and placebo (or, with
     --placebo, every watch-and-confirm variant on the full-model placebo), record one run per
@@ -1716,7 +1879,7 @@ def run_command(
     from horsetrack.core.eval.registry import default_registry
 
     registry = default_registry(COUNTRY)
-    spec = flat_watch_spec() if flat_only else watch_spec()
+    spec = flat_watch_spec(protocol) if flat_only else watch_spec(protocol)
     try:
         _check_frozen(registry, spec, placebo=placebo)
     except FamilyNotFrozen as exc:

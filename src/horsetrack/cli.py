@@ -67,6 +67,7 @@ from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
+from horsetrack.countries.japan.models.v0.nowcast_t6_v2 import nowcast_t6_v2_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_interactions import (
     absorption_interactions_app,
@@ -89,6 +90,8 @@ from horsetrack.countries.japan.research.hedge_day import hedge_day_app
 from horsetrack.countries.japan.research.hedge_run import hedge_app
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
 from horsetrack.countries.japan.research.jrdb_mining import jrdb_app as jrdb_mining_app
+from horsetrack.countries.japan.research.late_confirm import late_confirm_app
+from horsetrack.countries.japan.research.late_innovation import late_innovation_app
 from horsetrack.countries.japan.research.late_panel import late_panel_app
 from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.layoff_mining import layoff_app
@@ -101,6 +104,7 @@ from horsetrack.countries.japan.research.plans_run import plans_run_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
 from horsetrack.countries.japan.research.pre_reform_takeout import payout_rates_app
 from horsetrack.countries.japan.research.predicted_final import predicted_final_app
+from horsetrack.countries.japan.research.race_type_search import race_types_app
 from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
 from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
@@ -118,6 +122,7 @@ from horsetrack.countries.japan.studies.late_path_study import late_path_study_c
 from horsetrack.countries.japan.studies.lineage import lineage_study_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.selection_run import selection_run_command
+from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
 app = typer.Typer(no_args_is_help=True)
 japan = typer.Typer(no_args_is_help=True, help="Japan commands.")
@@ -143,6 +148,7 @@ japan.command("nowcast-study")(nowcast_study_command)
 japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
 japan.add_typer(nowcast_t6_app, name="nowcast-t6")
+japan.add_typer(nowcast_t6_v2_app, name="nowcast-t6-v2")
 japan.command("ordering-fit")(ordering_fit_command)
 japan.command("ability-study")(ability_study_command)
 japan.command("selection-run")(selection_run_command)
@@ -168,16 +174,20 @@ japan.add_typer(absorption_interactions_app, name="absorption-interactions")
 japan.add_typer(board_shape_app, name="board-shape")
 japan.add_typer(coplacer_refine_app, name="coplacer-refine")
 japan.add_typer(cross_pool_lead_app, name="cross-pool-lead")
+japan.add_typer(race_types_app, name="race-types")
 japan.add_typer(hedge_app, name="hedge")
 japan.add_typer(hedge_day_app, name="hedge-day")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
+japan.add_typer(late_confirm_app, name="late-confirm")
+japan.add_typer(late_innovation_app, name="late-innovation")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
 japan.add_typer(weather_app, name="weather")
+japan.add_typer(teamnave_app, name="teamnave")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")
