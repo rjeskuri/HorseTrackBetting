@@ -21,8 +21,11 @@ tie: the lower number), none flagged an abstention. The money path's features (r
 money, its velocity and acceleration between the boards the selector picked) are forecast inputs.
 At D the board is picked once more and scored with its age at D: that revision is committed.
 
-The session (``TimedSession``, one day, the logger's feed): every observation, selection, revision,
-fill and intent is appended to the day's event log (``event_log_path``). Without a driver it is a
+The session (``TimedSession``, one day, the logger's feed): a live board is available to the policy
+when the session receives it, the later of its response and the clock at the hand-over, and is used
+and logged at that time, so a board out by D but handed over after D decides nothing, live or in
+the replay. Every observation, selection, revision, fill and intent is appended to the day's event
+log (``event_log_path``). Without a driver it is a
 shadow: the slip is simulated (``_SimSlip``) as in a replay. With one, a single serialised actor
 pre-fills the provisional ticket to a checked confirm screen, re-fills a changed ticket only when
 now + ``fill_budget_s`` <= D, clears the slip on an abstention or a scratch of its horse, and at D
@@ -199,7 +202,8 @@ def _aware(at: datetime | None, what: str) -> datetime | None:
 class BoardObservation:
     """One Win board as the logger observed it (module docstring): ``odds`` {horse: price, None
     without one}, ``statuses`` {horse: status text, "SCR" a scratch}, ``available_utc`` when the
-    policy may read it (live: the response; history: a scenario's simulated availability)."""
+    policy may read it (live: the later of the response and the session's receipt of it; history:
+    a scenario's simulated availability)."""
 
     race_id: str
     pool: str
@@ -787,8 +791,10 @@ class TimedSession:
                 while pending and pending[0].loop.cutoff_utc <= now:
                     self._commit(pending.pop(0))
                 continue
-            if obs.available_utc is None:  # live: available at its response
-                obs = dataclasses.replace(obs, available_utc=obs.response_utc or self.clock.now())
+            if obs.available_utc is None:  # live: at the hand-over, never before its response
+                now = self.clock.now()
+                available = now if obs.response_utc is None else max(obs.response_utc, now)
+                obs = dataclasses.replace(obs, available_utc=available)
             self._log({"kind": "observation", **_plain(obs), "board_id": obs.board_id})
             while pending and pending[0].loop.cutoff_utc < obs.available_utc:
                 self._commit(pending.pop(0))

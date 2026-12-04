@@ -42,10 +42,11 @@ Records (frozen dataclasses)
   request_start_utc, response_utc, available_utc, scenario=None, scenario_version=None)``:
   ``odds`` {horse: price, None for a runner without one}, ``statuses`` {horse: status text, "SCR"
   a scratch}, ``pool_total_yen`` the Win pool's total (None unknown); ``available_utc`` when the
-  board is available to the policy (live: the response's arrival; history: a scenario's simulated
-  availability; None for a history row before one). Properties ``content_hash`` (from the race,
-  pool, stamp, prices, statuses and total) and ``board_id`` (stable across processes: two polls of
-  one board share it; another stamp or other content, another id).
+  board is available to the policy (live: when the session receives it, below; history: a
+  scenario's simulated availability; None for a history row before one). Properties
+  ``content_hash`` (from the race, pool, stamp, prices, statuses and total) and ``board_id``
+  (stable across processes: two polls of one board share it; another stamp or other content,
+  another id).
 - ``DecisionRevision``, at least: ``revision_id``, ``race_id``, ``policy_id``, ``decision_utc``,
   ``board_id`` and ``stamp_utc`` (None without a board), ``age_s`` (decision_utc - stamp_utc in
   seconds), ``p`` and ``q_final`` (the forecast's), ``features`` ({name: {horse: value}}, with
@@ -86,6 +87,10 @@ The session (one race day, the logger's feed, one placement actor)
   the clock until ``until`` at most and returns the next observation delivered by then, else
   None. Every observation goes to its race's ``DecisionLoop``; each race commits at its D;
   ``run`` returns once every race is committed and submitted or skipped.
+- A live observation (``available_utc`` None) is available to the policy when the session
+  receives it: its ``available_utc``, as used and as logged, is the later of its
+  ``response_utc`` and the clock at the hand-over. A board out by D but handed over after D
+  decides nothing, live or in the replay (review of #1165).
 - Without ``driver``: shadow. The loop runs; the slip transitions and the latency budget are
   simulated as in a replay; nothing is submitted and no intent written.
 - With ``driver`` (the ``bets.pat.PatDriver`` interface, handed over logged in: the policy never
@@ -177,6 +182,7 @@ from pat_fakes import SECRETS, SERVICES, Account, FakeClock, FakeKeychain, jst  
 from timed_policy_fakes import (  # noqa: E402
     FORECAST,
     FakeFeed,
+    HandOverFeed,
     RatioForecast,
     RecordingDriver,
     TargetForecast,
@@ -1054,6 +1060,104 @@ def test_shadow_mode_runs_a_forward_day_submits_nothing_and_replays_to_itself(D)
     assert tp.event_log_path(DAY).is_file() and tp.event_log_path(DAY).is_relative_to(D)
     replay = tp.replay_event_log(DAY, spec=spec(), forecast=TargetForecast(main), config=config())
     assert_same_day(result, replay)
+
+
+def logged_observations(day: date = DAY) -> list[dict]:
+    lines = tp.event_log_path(day).read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines if line.strip()]
+    return [r for r in records if r.get("kind") == "observation"]
+
+
+def utc_of(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+
+
+HANDED_OVER = [  # race A's post - 3 board: its response and its hand-over, seconds from D_A
+    (-0.05, 0.1, False, None),  # the review's case: out 50 ms before D, handed over 100 ms after
+    (-2.0, 0.5, False, None),
+    (-0.05, 0.0, True, tp.SKIP_NO_TIME),  # handed over at D counts; no time to re-fill
+    (-0.05, -0.01, True, tp.SKIP_NO_TIME),
+    (-30.0, -4.0, True, tp.SKIP_NO_TIME),  # out in time to re-fill, handed over too late to
+    (-30.0, -20.0, True, None),  # handed over in time: re-filled
+]
+
+
+@pytest.mark.parametrize("with_driver", [False, True], ids=["shadow", "driver"])
+@pytest.mark.parametrize("response_s, handed_s, used, skip_a", HANDED_OVER)
+def test_a_live_board_is_available_when_handed_over_and_the_replay_equals_the_live_run(
+    D, with_driver, response_s, handed_s, used, skip_a
+):
+    """A live board is available to the policy when the session receives it: the later of its
+    response and its hand-over. One out before D but handed over after D decides nothing, live or
+    in the replay, and the replay of the event log is the live run (review of #1165)."""
+    race_a, race_b = rid(1, "NAK"), rid(1, "HSN")
+    post_a = post(1)
+    post_b = post_a + secs(60)  # overlapping: race B is still open when race A commits
+    d_a, d_b = cut(post_a), cut(post_b)
+    lag = secs(0.2)  # every other board is handed over 0.2 s after its response
+    early = board(race_a, stamp(post_a, 5), None, response_utc=d_a - secs(120))
+    late = board(race_a, stamp(post_a, 3), None, response_utc=d_a + secs(response_s))
+    first_b = board(race_b, stamp(post_a, 4), None, response_utc=d_b - secs(100))
+    last_b = board(race_b, stamp(post_a, 3), None, response_utc=d_a + secs(1))
+    deliveries = [
+        (early.response_utc + lag, early),
+        (first_b.response_utc + lag, first_b),
+        (d_a + secs(handed_s), late),
+        (last_b.response_utc + lag, last_b),
+    ]
+    targets = {
+        (race_a, early.stamp_utc): 4,
+        (race_a, late.stamp_utc): 6,
+        (race_b, first_b.stamp_utc): 7,
+        (race_b, last_b.stamp_utc): 2,
+    }
+    forecast = TargetForecast(targets)
+    clock = FakeClock(jst(DAY, 9, 0))
+    driver = logged_in(RecordingDriver(clock)) if with_driver else None
+    session = tp.TimedSession(
+        DAY,
+        {race_a: post_a, race_b: post_b},
+        spec=spec(),
+        forecast=forecast,
+        clock=clock,
+        config=config(),
+        driver=driver,
+    )
+    feed = HandOverFeed(clock, deliveries)
+    live = session.run(feed)
+
+    # live: the post - 3 board decides race A only when it was handed over by D
+    commit_a = live.commits[race_a]
+    assert commit_a.committed and commit_a.ticket == (6 if used else 4)
+    assert commit_a.board_id == (late if used else early).board_id
+    if not used:
+        assert all(r.board_id != late.board_id for r in live.revisions)
+        assert all(c.board_id != late.board_id for c in forecast.calls)
+    commit_b = live.commits[race_b]
+    assert commit_b.board_id == last_b.board_id and commit_b.ticket == 2
+    assert dict(live.skips) == {race_a: skip_a, race_b: None}
+    assert live.staked_yen == FLAT * (2 if skip_a is None else 1)
+
+    # the replay of the day's event log decides as the live run did
+    replay = tp.replay_event_log(
+        DAY, spec=spec(), forecast=TargetForecast(targets), config=config()
+    )
+    assert replay.commits[race_a].board_id == commit_a.board_id, (
+        "the replay decided race A on another board than the live run"
+    )
+    assert_same_day(live, replay)
+
+    # every board handed over is logged, available at the later of its response and hand-over
+    logged = logged_observations()
+    assert [r["board_id"] for r in logged] == [o.board_id for _, o in feed.delivered]
+    for (at, obs), record in zip(feed.delivered, logged, strict=True):
+        available = utc_of(record["available_utc"])
+        assert available >= at, f"{obs.board_id}: logged available before its hand-over at {at}"
+        assert available == max(obs.response_utc, at)
+    if used:
+        [late_at] = [at for at, o in feed.delivered if o.board_id == late.board_id]
+        [made] = [r for r in live.revisions if r.board_id == late.board_id and not r.committed]
+        assert made.decision_utc == max(late.response_utc, late_at)
 
 
 # ---------------------------------------------------------------- replay on history

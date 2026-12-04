@@ -144,6 +144,38 @@ class FakeFeed:
         return None
 
 
+class HandOverFeed:
+    """A live feed whose hand-over lags the response (parse or hand-off latency): each of
+    ``deliveries`` [(t, observation)] is handed to the policy at fake time t, or at the first poll
+    after it when the caller was busy past t, whatever its ``response_utc``. ``poll(until)``
+    returns the next observation handed over by ``until`` (or by now), moving the clock on to its
+    hand-over; with none by then it moves the clock to ``until`` and returns None. ``delivered``:
+    (the clock at the hand-over, the observation), in order."""
+
+    MAX_POLLS = FakeFeed.MAX_POLLS
+
+    def __init__(self, clock: FakeClock, deliveries: Sequence[tuple[datetime, Any]]):
+        self.clock = clock
+        self.queue = sorted(deliveries, key=lambda d: d[0])
+        self.delivered: list[tuple[datetime, Any]] = []
+        self.polls = 0
+
+    def poll(self, until: datetime) -> Any:
+        self.polls += 1
+        if self.polls > self.MAX_POLLS:
+            raise RuntimeError("runaway session: the feed was polled too often")
+        assert until.tzinfo is not None, f"poll(until={until!r}): a naive time"
+        if self.queue and self.queue[0][0] <= max(until, self.clock.t):
+            at, obs = self.queue.pop(0)
+            if self.clock.t < at:
+                self.clock.t = at
+            self.delivered.append((self.clock.t, obs))
+            return obs
+        if self.clock.t < until:
+            self.clock.t = until
+        return None
+
+
 class RecordingDriver(FakeDriver):
     """``FakeDriver`` that also keeps every confirm screen it showed, in order (``shown``)."""
 

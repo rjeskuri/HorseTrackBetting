@@ -18,6 +18,12 @@ called by `bets/pat.py`.
   Every value there carries the file's `version`, and every revision and registry record names it.
 - **Exactly at D (inclusive, #1141):** a board out exactly at D counts; one out after D is never
   read, whenever its request started.
+- **Live availability:** a live board is out when the session receives it from the logger: its
+  `available_utc`, as the loop and the simulated slip use it and as the event log records it, is
+  the later of its `response_utc` and the clock at the hand-over. A board whose response lands
+  before D but which is handed over after D (parse or hand-off latency) decides nothing, live or in
+  the replay, so the replay of a forward day's event log equals the live run (review of #1165).
+  History boards keep their scenario's simulated availability.
 
 ## Boards, the flag and the money path
 
