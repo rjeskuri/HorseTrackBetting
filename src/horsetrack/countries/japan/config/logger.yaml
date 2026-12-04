@@ -127,6 +127,15 @@ stamp_polls:
   until_min: 4
   offsets_s: [45, 57, 69]
   requests: {navigation: 2, per_race: 1}
+# The final tier (ticket #1107): the board stamped post - 2 is the last one visible before 即PAT's
+# T-1 close, and JRA shows it 45-110 s after its stamp, so between post - 1:15 and post - 0:10.
+# For the race whose post is next, from post - from_s its 単勝・複勝 page is polled every
+# interval_s on its cached link (one request a poll, through the same Fetcher at the day's rate)
+# until the page clock shows post - 2, or post - until_s comes. The post - 2 board is written on
+# first sight and a final_board event goes to odds_snapshots/jra/<date>/events.jsonl; a race not
+# seen by post - until_s gets a final_board_missed event. When two races are in the window at once
+# the earlier post wins. Without this key: no final polls. JRA only: NAR never inherits it.
+final: {from_s: 100, until_s: 55, interval_s: 1.5}
 # Result publication (ticket #225): each venue's レース結果 race list is polled at most every every_s
 # from its first post to its last post + until_min (past the odds' end), and each race's first
 # sighting of its official result is kept in <VENUE>.results.json beside the odds log. every_s 60
