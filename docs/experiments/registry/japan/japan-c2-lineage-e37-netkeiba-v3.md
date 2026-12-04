@@ -863,3 +863,34 @@ built on a licensed source shows no values here.
 | E37 | e37:lineage_t0.3_d0.25:all | scored | all_folds | delta_ll[standalone] | 0.0102595 | [0.00870988, 0.01187] | 18663 |
 | E37 | e37:lineage_t0.3_d0.25:all | scored | all_folds | delta_ll[stage2_vs_base] | -2.65203e-05 | [-5.36851e-05, 9.90507e-07] | 18663 |
 | E37 | e37:lineage_t0.3_d0.25:all | scored | all_folds | delta_ll[stage2_vs_market_only] | -0.000112982 | [-0.000166176, -6.07911e-05] | 18663 |
+| E37 | selection:inner_fold | failed | - | - | - | - | - |
+| E37 | level1:lineage_t0.1_d0 | failed | - | - | - | - | - |
+| E37 | level1:lineage_t0.1_d0.25 | failed | - | - | - | - | - |
+| E37 | level1:lineage_t0.3_d0 | failed | - | - | - | - | - |
+| E37 | level1:lineage_t0.3_d0.25 | failed | - | - | - | - | - |
+| E37 | stage2:q:ability_netkeiba | failed | - | - | - | - | - |
+| E37 | stage2:q:lineage_t0.1_d0 | failed | - | - | - | - | - |
+| E37 | stage2:q:lineage_t0.1_d0.25 | failed | - | - | - | - | - |
+| E37 | stage2:q:lineage_t0.3_d0 | failed | - | - | - | - | - |
+| E37 | stage2:q:lineage_t0.3_d0.25 | failed | - | - | - | - | - |
+| E37 | stage2:q:market_only | failed | - | - | - | - | - |
+| E37 | e37:ability_netkeiba:debut | failed | - | - | - | - | - |
+| E37 | e37:ability_netkeiba:first_surface | failed | - | - | - | - | - |
+| E37 | e37:ability_netkeiba:first_distance | failed | - | - | - | - | - |
+| E37 | e37:ability_netkeiba:all | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0:debut | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0:first_surface | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0:first_distance | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0:all | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0.25:debut | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0.25:first_surface | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0.25:first_distance | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.1_d0.25:all | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0:debut | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0:first_surface | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0:first_distance | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0:all | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0.25:debut | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0.25:first_surface | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0.25:first_distance | failed | - | - | - | - | - |
+| E37 | e37:lineage_t0.3_d0.25:all | failed | - | - | - | - | - |

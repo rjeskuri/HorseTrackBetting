@@ -43,7 +43,10 @@ def _spec(name: str) -> schemas.TableSpec:
 
 
 def table_path(source: str, name: str) -> Path:
-    """The Parquet file of a declared table for a source (it need not exist)."""
+    """The Parquet file of a declared table, or of one of `schemas.BESIDE_TABLES`, for a source (it
+    need not exist)."""
+    if name in schemas.BESIDE_TABLES:
+        return processed_dir(source) / f"{name}.parquet"
     return processed_dir(source) / f"{_spec(name).name}.parquet"
 
 

@@ -39,7 +39,14 @@ Level 2 is #92's: the store frame, D4's baseline out of fold, the stage-2 meta o
 the market-only stage-2 meta, on the D9 folds of the netkeiba coverage window. Every comparison
 is a registry record (failures included), each lineage variant x segment one ranked member row;
 the report goes under the data dir through `write_report`, and the committed summary is
-`write_summary`'s. Holdout days are never read; nothing is adopted. A `--trial` run uses the
+`write_summary`'s. Holdout days are never read; nothing is adopted.
+
+The export (#752, for #98's meld). `lineage_export` (`lineage_members`, the level-1 fits each
+variant's records score, checkpointed per outer fold and published by rename, so a stopped run
+refits only its unfinished folds) gives each outer test row race_id, horse_id, race_date,
+oof_fold (the fold's test start) and the base member's and each lineage variant's u and se_u;
+`write_export` puts it under `$HORSETRACK_DATA_DIR/features/japan/` named as the report (the
+spec hash and a digest of the builds). A `--trial` run uses the
 shorter plan of the spec, records to the `-trial` family and never freezes the family's spec.
 """
 
@@ -48,6 +55,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timezone
@@ -60,7 +69,7 @@ import pyarrow.parquet as pq
 import typer
 
 from horsetrack.core import paths
-from horsetrack.core.eval.folds import load_country_scheme, walk_forward
+from horsetrack.core.eval.folds import Fold, load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import _git_sha
 from horsetrack.core.eval.registry import RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
@@ -130,6 +139,7 @@ BASE = "ability_netkeiba"  # #92's pooled member with the netkeiba sire
 LINEAGE = "lineage"  # the feature column a lineage member's AbilityModel reads
 ALL = "all"  # the every-race row beside the segments
 COMPARISONS = ("standalone", "stage2_vs_base", "stage2_vs_market_only")
+CHECKPOINT_META = "__meta__"  # the lineage fits' checkpoint's metadata entry
 
 
 def variant_key(tau_cell: float, damsire_weight: float) -> str:
@@ -174,6 +184,7 @@ __all__ = [
     "OUT_COLUMNS",
     "SEGMENTS",
     "SOURCES",
+    "lineage_export",
     "lineage_feature",
     "lineage_study_command",
     "netkeiba_pedigree",
@@ -181,6 +192,7 @@ __all__ = [
     "run_segments",
     "run_study",
     "segment_delta_ll",
+    "write_export",
 ]
 
 
@@ -585,46 +597,215 @@ def prior_from(level1: pd.DataFrame, starts: list[date]) -> list[date]:
     return [s for s in starts if s > enough]
 
 
-def base_members(level1, grid, outer, selection) -> np.ndarray:
-    """The base member's u on the outer folds' test rows at each fold's selection."""
+def base_members(level1, grid, outer, selection, *, of: str = "u") -> np.ndarray:
+    """The base member's u (`of="se"`: its se_u) on the outer folds' test rows at each fold's
+    selection."""
+    values = grid.u if of == "u" else grid.se
     u = np.full(len(level1), np.nan)
     for fold, pick in zip(outer, selection, strict=True):
         pair = (pick["drift_var_per_day"], pick["scale"])
         w = (1.0, pick["pooled w2"], pick["pooled w3"])
-        u[fold.test_idx] = grid.u[("pooled", pair, w)][fold.test_idx]
+        u[fold.test_idx] = values[("pooled", pair, w)][fold.test_idx]
     return u
 
 
-def lineage_member(level1, feature, members, outer, selection, base, log=print):
-    """A lineage member's u on the outer folds' test rows (the base member's fold selection plus
-    the feature) and its coefficient on the feature per fold; a fold whose training rows have
-    the feature 0 throughout takes the base member's u (`base`), the same model without it."""
-    numeric = c2_ability.numeric_frame(level1, columns=()).assign(**{LINEAGE: feature})
-    u, coefs = np.full(len(level1), np.nan), []
+@dataclasses.dataclass
+class LineageFits:
+    """The lineage members' level-1 fits: per variant key its u and se_u on the outer folds'
+    test rows (NaN elsewhere), its per-fold coefficients, the variants whose fit failed (their
+    error) and the finished outer folds' labels."""
+
+    u: dict[str, np.ndarray]
+    se: dict[str, np.ndarray]
+    coefs: dict[str, list[dict]]
+    failures: dict[str, str]
+    done: list[str]
+
+
+def _fold_label(fold: Fold) -> str:
+    return fold.test_start.isoformat()
+
+
+def _inputs_digest(level1, features, members, outer, selection, base_u, base_se) -> str:
+    """A checkpoint's key: every input the fits read, so a checkpoint of other inputs is refused."""
+    digest = hashlib.sha256()
+    keys = level1[["race_id", "horse_id", "race_date", "finish_pos"]]
+    digest.update(pd.util.hash_pandas_object(keys, index=False).to_numpy().tobytes())
+    head = {
+        "folds": [[_fold_label(f), len(f.train_idx), len(f.test_idx)] for f in outer],
+        "selection": [
+            {k: _plain(row[k]) for k in ("drift_var_per_day", "scale", "pooled w2", "pooled w3")}
+            for row in selection
+        ],
+        "variants": list(features),
+    }
+    digest.update(json.dumps(head, sort_keys=True, default=str).encode())
+    for name in features:
+        digest.update(np.ascontiguousarray(features[name], dtype=float).tobytes())
+    for pair in dict.fromkeys((row["drift_var_per_day"], row["scale"]) for row in selection):
+        digest.update(np.ascontiguousarray(members[pair].to_numpy(), dtype=float).tobytes())
+    for values in (base_u, base_se):
+        digest.update(np.ascontiguousarray(values, dtype=float).tobytes())
+    return digest.hexdigest()
+
+
+def _plain(value):
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _save_fits(path: Path, fits: LineageFits, key: str) -> None:
+    """The fits so far as one .npz (each variant's u and se_u, and the metadata), written to a
+    temporary file beside `path` and published by rename: a stop mid-save leaves the last
+    complete one."""
+    meta = {"key": key, "done": fits.done, "coefs": fits.coefs, "failures": fits.failures}
+    arrays = {f"u:{k}": v for k, v in fits.u.items()} | {f"se:{k}": v for k, v in fits.se.items()}
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            np.savez(fh, **{CHECKPOINT_META: np.array(json.dumps(meta))}, **arrays)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _load_fits(path: Path, key: str) -> LineageFits:
+    """A checkpoint's fits; refused when it was saved on other inputs."""
+    with np.load(path) as arrays:
+        meta = json.loads(arrays[CHECKPOINT_META].item())
+        if meta["key"] != key:
+            raise ValueError(f"{path.name} was fitted on other inputs than this run's")
+        u = {n[2:]: np.array(arrays[n]) for n in arrays.files if n.startswith("u:")}
+        se = {n[3:]: np.array(arrays[n]) for n in arrays.files if n.startswith("se:")}
+    return LineageFits(u, se, meta["coefs"], meta["failures"], meta["done"])
+
+
+def lineage_members(
+    level1, features, members, outer, selection, base_u, base_se, *, checkpoint=None, log=print
+) -> LineageFits:
+    """Each lineage variant's member on the outer folds' test rows: per fold, the base member's
+    selection (rating pair and discounts) plus the variant's feature (`features`: key -> its
+    `lineage_feature` per level1 row) in an AbilityModel fitted on the fold's training rows; a
+    fold whose training rows have the feature 0 throughout takes the base member's u and se_u
+    (`base_u`, `base_se`), the same model without it. A variant whose fit raises fails (its
+    error kept) and is not fitted on later folds. With `checkpoint` (a file path), the fits are
+    saved after each finished fold, and a run started on a stopped run's file fits only the
+    folds that run had not finished."""
+    n = len(level1)
+    key = _inputs_digest(level1, features, members, outer, selection, base_u, base_se)
+    checkpoint = None if checkpoint is None else Path(checkpoint)
+    if checkpoint is not None and checkpoint.exists():
+        fits = _load_fits(checkpoint, key)
+        log(f"  resumed {len(fits.done)} of {len(outer)} folds from {checkpoint.name}")
+    else:
+        fits = LineageFits(
+            u={k: np.full(n, np.nan) for k in features},
+            se={k: np.full(n, np.nan) for k in features},
+            coefs={k: [] for k in features},
+            failures={},
+            done=[],
+        )
+    numeric = c2_ability.numeric_frame(level1, columns=())
     by_pair = {}
     for fold, pick in zip(outer, selection, strict=True):
-        if not np.any(feature[fold.train_idx] != 0):  # the spec's empty_feature rule
-            u[fold.test_idx] = base[fold.test_idx]
+        label = _fold_label(fold)
+        if label in fits.done:
             continue
         pair = (pick["drift_var_per_day"], pick["scale"])
         if pair not in by_pair:
             by_pair[pair] = numeric.assign(**{c2_ability.RATING: members[pair].to_numpy()})
         train = by_pair[pair].iloc[fold.train_idx]
-        model = AbilityModel(
-            k=3,
-            discounts=(1.0, pick["pooled w2"], pick["pooled w3"]),
-            entity_cols=c2_ability.fit_entities(train, SIRE_RULE),
-            features=[c2_ability.RATING, LINEAGE],
-        ).fit(train)
-        data = by_pair[pair]
-        u[fold.test_idx] = model.predict(data.iloc[fold.test_idx])["u"].to_numpy()
-        coefs.append(
-            {"fold": fold.test_start.isoformat(), "train rows": len(fold.train_idx)}
-            | {"coef": float(model.coef_[LINEAGE])}
-            | {"rating coef": float(model.coef_[c2_ability.RATING])}
-        )
-    log(f"  lineage member: {len(coefs)} of {len(outer)} folds fitted with the feature")
-    return u, coefs
+        test = by_pair[pair].iloc[fold.test_idx]
+        entities = c2_ability.fit_entities(train, SIRE_RULE)
+        for name, feature in features.items():
+            if name in fits.failures:
+                continue
+            if not np.any(feature[fold.train_idx] != 0):  # the spec's empty_feature rule
+                fits.u[name][fold.test_idx] = base_u[fold.test_idx]
+                fits.se[name][fold.test_idx] = base_se[fold.test_idx]
+                continue
+            try:
+                model = AbilityModel(
+                    k=3,
+                    discounts=(1.0, pick["pooled w2"], pick["pooled w3"]),
+                    entity_cols=entities,
+                    features=[c2_ability.RATING, LINEAGE],
+                ).fit(train.assign(**{LINEAGE: feature[fold.train_idx]}))
+                out = model.predict(test.assign(**{LINEAGE: feature[fold.test_idx]}))
+            except Exception as exc:  # the variant fails; its records say so
+                fits.failures[name] = f"{type(exc).__name__}: {exc}"
+                fits.u[name][:] = np.nan
+                fits.se[name][:] = np.nan
+                log(f"  {name}: failed on {label}: {fits.failures[name]}")
+                continue
+            fits.u[name][fold.test_idx] = out["u"].to_numpy()
+            fits.se[name][fold.test_idx] = out["se_u"].to_numpy()
+            fits.coefs[name].append(
+                {"fold": label, "train rows": len(fold.train_idx)}
+                | {"coef": float(model.coef_[LINEAGE])}
+                | {"rating coef": float(model.coef_[c2_ability.RATING])}
+            )
+        fits.done.append(label)
+        if checkpoint is not None:
+            _save_fits(checkpoint, fits, key)
+        log(f"  lineage members: fold {label} done ({len(fits.done)}/{len(outer)})")
+    for name in features:
+        if name not in fits.failures:
+            log(f"  {name}: {len(fits.coefs[name])} of {len(outer)} folds fitted with the feature")
+    return fits
+
+
+def export_frame(level1, outer, u: Mapping, se: Mapping) -> pd.DataFrame:
+    """Each member's u and se_u per outer test row: race_id, horse_id, race_date, oof_fold (the
+    fold's test start, ISO), u_<member> and se_u_<member>."""
+    fold_of = np.full(len(level1), None, dtype=object)
+    for fold in outer:
+        fold_of[fold.test_idx] = _fold_label(fold)
+    keep = fold_of != None  # noqa: E711
+    out = level1.loc[keep, ["race_id", "horse_id", "race_date"]].reset_index(drop=True)
+    out["oof_fold"] = pd.Series(fold_of[keep], dtype="string")
+    for name in u:
+        out[f"u_{name}"] = np.asarray(u[name], dtype=float)[keep]
+        out[f"se_u_{name}"] = np.asarray(se[name], dtype=float)[keep]
+    return out
+
+
+def lineage_export(
+    level1, features, members, outer, selection, base_u, base_se, *, checkpoint=None, log=print
+) -> pd.DataFrame:
+    """The lineage members' out-of-fold export (#752): per outer test row, the base member's and
+    each lineage variant's u and se_u (`lineage_members`, checkpointed per fold when given a
+    file); a variant whose fit failed has no columns."""
+    fits = lineage_members(
+        level1, features, members, outer, selection, base_u, base_se,
+        checkpoint=checkpoint, log=log,
+    )  # fmt: skip
+    kept = [k for k in features if k not in fits.failures]
+    u = {BASE: base_u} | {k: fits.u[k] for k in kept}
+    se = {BASE: base_se} | {k: fits.se[k] for k in kept}
+    return export_frame(level1, outer, u, se)
+
+
+def write_export(
+    export: pd.DataFrame, spec_hash: str, builds: dict, *, trial: bool = False
+) -> Path:
+    """The export as parquet under `$HORSETRACK_DATA_DIR/features/japan/`, named as the report
+    (`artifact_stem`: the spec hash and a digest of the builds), written beside its path and
+    published by rename."""
+    stem = artifact_stem(spec_hash, builds, trial)
+    path = paths.data_dir() / "features" / COUNTRY / f"{stem}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        export.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return path
 
 
 # --------------------------------------------------------------------------- level 2
@@ -715,8 +896,12 @@ def comparisons_of(member: str) -> list[str]:
     return ["stage2_vs_market_only"] if member == BASE else list(COMPARISONS)
 
 
-def compute_study(inputs: Inputs, spec: dict, scheme, plan: Plan = FULL, log=print) -> Study:
-    """Every variant. Pure: no file or registry I/O."""
+def compute_study(
+    inputs: Inputs, spec: dict, scheme, plan: Plan = FULL, log=print, *, checkpoint=None
+) -> tuple[Study, pd.DataFrame]:
+    """Every variant, and the out-of-fold export (`export_frame` of the base member and every
+    lineage member that did not fail). Pure but for the optional checkpoint of the lineage
+    members' fits (`lineage_members`): no other file or registry I/O."""
     level1, price = inputs.level1, inputs.price
     study = Study(counts=dict(inputs.counts))
     fold_scheme = fold_scheme_of(spec)
@@ -768,6 +953,7 @@ def compute_study(inputs: Inputs, spec: dict, scheme, plan: Plan = FULL, log=pri
     )  # fmt: skip
     study.tables["selection"] = selection
     u = {BASE: base_members(level1, grid, outer, selection)}
+    base_se = base_members(level1, grid, outer, selection, of="se")
     del grid
 
     def selection_metrics() -> tuple[list, dict]:
@@ -788,33 +974,45 @@ def compute_study(inputs: Inputs, spec: dict, scheme, plan: Plan = FULL, log=pri
     )
 
     failed: dict[str, str] = {}
+    features: dict[str, np.ndarray] = {}
     for key, prior in VARIANTS.items():
         log(f"lineage feature {key}")
         started = time.monotonic()
-        vparams = params | {"prior": dict(prior)}
         try:
-            feature = _lineage_feature(level1, inputs.pedigree, prior_starts, prior, log=log)
-            study.counts[f"feature_seconds[{key}]"] = round(time.monotonic() - started)
-            study.counts[f"feature_nonzero[{key}]"] = int((feature != 0).sum())
-            u[key], coefs = lineage_member(level1, feature, members, outer, selection, u[BASE], log)
-            study.counts[f"folds_with_the_feature[{key}]"] = len(coefs)
+            features[key] = _lineage_feature(level1, inputs.pedigree, prior_starts, prior, log=log)
         except Exception as exc:  # the variant's every record fails, never dropped
             failed[key] = f"{type(exc).__name__}: {exc}"
-            study.attempt(
-                Variant("E37", f"level1:{key}", fold_scheme, comp | {"member": key}, vparams),
-                lambda exc=exc: _raise(exc),
-            )
             continue
+        study.counts[f"feature_seconds[{key}]"] = round(time.monotonic() - started)
+        study.counts[f"feature_nonzero[{key}]"] = int((features[key] != 0).sum())
+    started = time.monotonic()
+    fits = lineage_members(
+        level1, features, members, outer, selection, u[BASE], base_se,
+        checkpoint=checkpoint, log=log,
+    )  # fmt: skip
+    log(f"  lineage members: {c2_ability._progress(started)}")
+    failed |= fits.failures
+    del members, features
+    for key, prior in VARIANTS.items():  # the records in the variants' order
+        vparams = params | {"prior": dict(prior)}
+        variant = Variant("E37", f"level1:{key}", fold_scheme, comp | {"member": key}, vparams)
+        if key in failed:  # its error as its feature or fit raised it
+            study.variants.append(dataclasses.replace(variant, error=failed[key]))
+            continue
+        u[key], coefs = fits.u[key], fits.coefs[key]
+        study.counts[f"folds_with_the_feature[{key}]"] = len(coefs)
         study.tables.setdefault("lineage_coef", []).extend({"variant": key} | c for c in coefs)
         study.attempt(
-            Variant("E37", f"level1:{key}", fold_scheme, comp | {"member": key}, vparams),
+            variant,
             lambda coefs=coefs: (
                 [_metric(c["fold"], f"coef[{LINEAGE}]", c["coef"], c["train rows"]) for c in coefs],
                 {},
             ),
         )
-        log(f"  {key}: {time.monotonic() - started:.0f} s ({c2_ability._progress(started)})")
-    del members
+    export = export_frame(
+        level1, outer, u, {BASE: base_se} | {k: fits.se[k] for k in u if k != BASE}
+    )
+    del fits
 
     flags = run_segments(level1)
     study.counts |= {f"level1_{s}_runs": int(flags[s].sum()) for s in SEGMENTS}
@@ -901,7 +1099,7 @@ def compute_study(inputs: Inputs, spec: dict, scheme, plan: Plan = FULL, log=pri
                 ),
                 lambda t=tables, s=segment: (_segment_metrics(t.get(), s), {}),
             )
-    return study
+    return study, export
 
 
 # --------------------------------------------------------------------------- the run
@@ -985,8 +1183,10 @@ def _spec_hash(spec: dict) -> str:
 
 
 def run_study(*, trial: bool = False, out_dir: Path | None = None, log=print) -> dict:
-    """Run the pre-registered family on Japan's development data; write the report and the
-    registry records, then the committed summary."""
+    """Run the pre-registered family on Japan's development data; write the report, the
+    out-of-fold export (`write_export`) and the registry records, then the committed summary.
+    The lineage members' fits are checkpointed per fold beside the export, so a stopped launch
+    resumes them; the checkpoint is removed once the export is written."""
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     scheme = load_country_scheme(COUNTRY)
     plan = TRIAL if trial else FULL
@@ -1001,9 +1201,11 @@ def run_study(*, trial: bool = False, out_dir: Path | None = None, log=print) ->
     stem = artifact_stem(spec_hash, builds, trial)
     started = time.monotonic()
     families = FAMILIES  # v1's records stay in the committed summary
+    checkpoint = paths.data_dir() / "features" / COUNTRY / f"{stem}-level1.npz"
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
     try:
         inputs = load_inputs(plan, log=log)
-        study = compute_study(inputs, spec, scheme, plan, log=log)
+        study, export = compute_study(inputs, spec, scheme, plan, log=log, checkpoint=checkpoint)
     except Exception as exc:
         fold_scheme = fold_scheme_of(spec)
         for hypothesis, name in planned():
@@ -1044,11 +1246,14 @@ def run_study(*, trial: bool = False, out_dir: Path | None = None, log=print) ->
         ),
         sources=SOURCES,
     )
+    export_path = write_export(export, spec_hash, builds, trial=trial)
+    checkpoint.unlink(missing_ok=True)  # the export holds its fits
     c2_ability.write_committed_summary(registry, families)
     return {
         "family_id": family,
         "spec_hash": spec_hash,
         "report_path": str(report),
+        "export_path": str(export_path),
         "registry_path": str(registry.path),
         "records_appended": len(appended),
         "failed_variants": {v.name: v.error for v in study.variants if v.error},

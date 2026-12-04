@@ -401,7 +401,7 @@ flowchart TD
 | fetcher | `core/ingest/fetcher.py` |
 | parse worker, parse cache | `core/store/parse_worker.py`, `core/store/cache.py` |
 | store build | `core/store/build.py`, `core/store/cli.py` (`horsetrack store ...`); spec `docs/specs/store.md` |
-| JRDB build | `countries/japan/jrdb/tables.py` (`horsetrack japan jrdb build`) |
+| JRDB build | `countries/japan/jrdb/tables.py` (`horsetrack japan jrdb build`); UKC merged over netkeiba's `horse_pedigree` into its own `processed/jra/jrdb_horse_pedigree.parquet`, never back into `horse_pedigree` (#752) |
 | JRA-VAN export, JRA-VAN build | `countries/japan/jravan/` (`horsetrack japan jravan ...`): `races.py`, `runners.py`, `dividends.py`, `odds.py` (`final-odds`), `votes.py`, `masters.py`, `bloodlines.py`, `timeseries.py`, with `check.py` and `dump.py`, over `records.py`, `keys.py` and `spec.py`. It reads `raw/jravan/` and writes the `jravan` source's tables under `processed/jravan/`; spec `docs/specs/jravan.md` |
 | jravan odds_timeseries/ | `countries/japan/jravan/timeseries.py`, in the odds log's own schema (`countries/japan/logger/compact.py`), into `processed/jravan/odds_timeseries/` |
 | reconciliation | `countries/japan/jravan/reconcile.py` (`horsetrack japan jravan reconcile`): the jravan and `jra` (netkeiba) stores compared race by race, runner by runner and dividend by dividend; its detail goes through `write_report` |
