@@ -94,6 +94,22 @@ RIDGE = 100.0  # #1045's frozen point: ridge 100, no quadratic
 MOVE_C = 0.02  # #1045's confirmation m > 0.02
 TOP_WINNERS = 5
 STEM = "_shape"
+# #1148: what each protocol-2 selection step maximises (nulls.spec_body's scoring.objective)
+P2_OBJECTIVE = (
+    "every selection step maximises the return per 100 yen ('mean') of the earlier folds' "
+    "uncapped Win bets on the common races (each at win_dividend, a runner scratched after the "
+    "decision refunded, no day cap) under protocol.embargo's train_ends: each policy's k_w the k "
+    "with the highest return of the bets at its T-11 p / q_proj >= k, among the ks of k_grid "
+    "with at least n_min such bets (the first k on a tie; no k, so no bet in the fold, without "
+    "one); the selector per stack fold the policy among the incumbent and the candidates with "
+    "the highest return of its earlier folds' T-6 bets, among those with at least n_min (the "
+    "first in that order on a tie; the incumbent when none qualifies); no lower bound, no "
+    "half-life, no capped figure"
+)
+P2_DESCRIPTIVE = (
+    "the placebos (rule placebo, the variable permuted within field band) carry no null; the "
+    "incumbent, the candidates, the c4 and the selector carry both"
+)
 FOLD = mining.WALK_FORWARD
 FOLD_SCHEME = "walk_forward:d9-eligible"
 HYPOTHESIS = (
@@ -346,7 +362,9 @@ def family_spec(spec: BoardShapeSpec) -> dict:
             "none: the policies' fits read no selection step (the stack folds' own training "
             "windows), so their out-of-fold p are japan-board-shape-v1's members, left as written"
         )
-        body |= wc.protocol_body(spec) | nulls.spec_body(spec)  # #1148: the nulls, uncapped
+        # #1148: the nulls, uncapped
+        p2 = nulls.spec_body(spec, objective=P2_OBJECTIVE, descriptive=P2_DESCRIPTIVE, ledger=True)
+        body |= wc.protocol_body(spec) | p2
     return body
 
 

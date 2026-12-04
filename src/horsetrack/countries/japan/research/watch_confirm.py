@@ -175,6 +175,33 @@ EMBARGO_TEXT = (
 )
 PLACEBO_RULES = ("placebo", "placebo_full")
 WIN_ODDS = "win_odds"  # #1148: each row's Win price on its checkpoint's board (protocol 2)
+# #1148: what each protocol-2 selection step maximises (nulls.spec_body's scoring.objective)
+_UNCAPPED_BETS = (
+    "uncapped Win bets (each at win_dividend, a runner scratched after the decision refunded, "
+    "no day cap) under protocol.embargo's train_ends"
+)
+_FIRST_K = (
+    "among the ks of k_grid with at least n_min such bets (the first k on a tie; no k, so no "
+    "bet in the fold, without one)"
+)
+P2_OBJECTIVE = (
+    f"every selection step maximises a figure of the earlier folds' {_UNCAPPED_BETS}: "
+    "walk_forward and rank, per checkpoint and objective, the k with the highest return per 100 "
+    "yen ('mean') or its one-sided meeting-bootstrap lower bound ('lower': multinomial meeting "
+    "weights at the bootstrap's level, n_boot and seed) of the bets at ratio >= k (rank: each "
+    f"race's top runner only), {_FIRST_K}; watch_confirm's and t6_flags' walk-forward k_w the "
+    "same at T-11 with 'mean', and the shuffled-p placebo's k_w the same on its shuffled T-11 "
+    "rows; no selection step reads a capped figure"
+)
+P2_PLACEBO_OBJECTIVE = (
+    "the one selection step, each fold's walk-forward k_w of the 'wf' variants, maximises the "
+    "return per 100 yen ('mean') of the earlier folds' bets at the placebo_full's T-11 ratio >= "
+    f"k, {_UNCAPPED_BETS}, {_FIRST_K}; no selection step reads a capped figure"
+)
+P2_DESCRIPTIVE = (
+    "the within-race shuffled-p placebo (rule placebo) stays a descriptive row, no null; every "
+    "other Win policy carries both"
+)
 _CURVE = "1.00 to 1.30 by 0.01"
 # The session's read of 2026-12-01 (development folds, no holdout, no record), counted generously:
 # every cell it could have looked at is a searched variant.
@@ -442,7 +469,9 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
         body["flat_only"] = True
     if spec.protocol == 2:  # #1141; absent otherwise, so the protocol-1 specs are unchanged
         body["bets"] = f"Win {int(spec.stake_yen)} yen per bet settled at win_dividend"
-        body |= protocol_body(spec) | nulls.spec_body(spec)  # #1148: the nulls, uncapped
+        # #1148: the nulls, uncapped
+        p2 = nulls.spec_body(spec, objective=P2_OBJECTIVE, descriptive=P2_DESCRIPTIVE, ledger=True)
+        body |= protocol_body(spec) | p2
     return body
 
 
@@ -534,7 +563,10 @@ def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
         placebo["ticket"] = PROTOCOL_TICKET
         placebo |= protocol_body(spec)
         # #1148: scored uncapped like the family it is the null of; its rows need no null
-        placebo |= {k: v for k, v in nulls.spec_body(spec).items() if k != "nulls"}
+        p2 = nulls.spec_body(
+            spec, objective=P2_PLACEBO_OBJECTIVE, descriptive=P2_DESCRIPTIVE, ledger=True
+        )
+        placebo |= {k: v for k, v in p2.items() if k != "nulls"}
     return placebo
 
 

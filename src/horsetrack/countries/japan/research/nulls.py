@@ -23,7 +23,8 @@ bootstrap behind the headline's CI) and by the bets a +5% edge needs at its per-
 (`bets_for_edge`), and records both nulls on it (`entry`, `error_entry`). `placebo_full_runs`
 permutes once per seed and reruns every policy of a study on the same permuted rows; `OddsPool`
 bands a candidate set once for every policy and seed drawn from it. The frozen body's part is
-`spec_body`, the record's `record_params`, the report's `report_lines`.
+`spec_body` (each study passing what its own selection steps maximise), the record's
+`record_params`, the report's `report_lines`.
 """
 
 from __future__ import annotations
@@ -403,41 +404,45 @@ def placebo_entries(
 # --------------------------------------------------------------------------- #1148: the spec
 
 
-def spec_body(spec) -> dict:
+def spec_body(spec, *, objective: str, descriptive: str, ledger: bool) -> dict:
     """What a protocol-2 spec freezes besides protocol_body (#1148): the nulls' seeds and odds
-    bands, how it scores and selects (uncapped, the cap descriptive) and the +5% power figure."""
+    bands, how it scores and selects (uncapped, the cap descriptive) and the +5% power figure.
+    The study's own texts: `objective`, what each of its selection steps maximises; `descriptive`,
+    its rows that carry no null; `ledger`, whether it writes a bet ledger (then of every bet)."""
+    headline = (
+        "the return per 100 yen of every bet at stake_yen, its one-sided meeting-bootstrap CI "
+        "and its p against cash (no bet, 100) are uncapped"
+    )
     return {
         "nulls": {
             "seeds": [int(s) for s in spec.null_seeds],
             "odds_edges": [float(e) for e in spec.odds_edges],
             "placebo_full": "per seed one watch_confirm.placebo_full of the policy's rows at T-11 "
-            "and T-6 (the residual ln(p / q_proj) permuted within race, one permutation at both), "
-            "then the policy's whole fitting and selection rerun on them (every walk-forward k, "
-            "stage fit, selector pick and half-life recomputed from the permuted rows, never the "
-            "real run's picks), its bets settled uncapped at stake_yen",
+            "and T-6 (the residual ln(p / q_proj) of each out-of-fold p the study's policies read "
+            "permuted within race, one permutation at both checkpoints shared by every policy of "
+            "the study; those p are permuted, never refitted), then every fitting and selection "
+            "step the policy makes on them rerun on the permuted rows (every walk-forward k, "
+            "stage fit, selector pick and half-life recomputed, never the real run's picks), its "
+            "bets settled uncapped at stake_yen",
             "odds_matched": "nulls.odds_matched_null: per seed as many runners per (member_fold, "
             "Win odds band of odds_edges) as the policy bet there, drawn uniformly without "
             "replacement from the runners it could have bet at its decision checkpoint on the "
             "races its record is scored on, banded on the Win price on that checkpoint's board "
-            "(the master frame's board_t11 / board_t6, never the final odds), settled at "
-            "win_dividend",
+            "(the master frame's board_t11 / board_t6, never the final odds; a bet without that "
+            "price is in no band and not drawn for), settled at win_dividend, a runner scratched "
+            "after the decision refunded (mining.win_payout)",
             "p_value": "(1 + #{seed returns >= the policy's uncapped return}) / (1 + #{seeds "
-            "with a return}); none without a bet",
+            "with a return}); none without a bet or without a seed return",
             "failure": "a null that cannot be computed for a policy is the entry's error on its "
             "record; the run goes on",
-            "descriptive": "the within-race shuffled-p placebo stays a descriptive row, no null",
+            "descriptive": descriptive,
         },
         "scoring": {
             "primary": "uncapped",
             "selection": "uncapped",
             "capped": "descriptive",
-            "headline": "the return per 100 yen of every bet at stake_yen, its one-sided "
-            "meeting-bootstrap CI and its p against cash (no bet, 100) are uncapped; the bet "
-            "ledger holds every bet",
-            "objective": "every walk-forward k maximises the earlier folds' uncapped return per "
-            "100 yen ('mean') or its one-sided meeting-bootstrap lower bound ('lower'); every "
-            "selector and half-life reads the earlier folds' uncapped bets, so selection and "
-            "the headline score the same bets",
+            "headline": headline + ("; the bet ledger holds every bet" if ledger else ""),
+            "objective": objective,
             "p_against_cash": "(1 + #{replicates <= 100}) / (1 + n_boot) over the replicates of "
             "the meeting bootstrap behind the headline's CI (same n_boot and seed)",
             "day_cap": "return_per_100_capped: the same bets through betting.day_cap.cap_bets at "

@@ -85,6 +85,27 @@ COUNTRY = "japan"
 TICKET = 1068
 FAMILY = "japan-move-interaction-v3"  # v1: no common race (`_defines_common`); v2: no embargo
 P2_FAMILY = "japan-move-interaction-p2"  # #1141: the evaluation protocol v2's rerun of v3
+# #1148: what each protocol-2 selection step maximises (nulls.spec_body's scoring.objective)
+P2_OBJECTIVE = (
+    "every selection step under protocol.embargo's train_ends: the watch's k_w the k with the "
+    "highest return per 100 yen ('mean') of the earlier folds' uncapped Win bets at the "
+    "incumbent's T-11 p / q_proj >= k over every T-11 row (watch_confirm.walk_forward_k; each at "
+    "win_dividend, a runner scratched after the decision refunded, no day cap), among the ks of "
+    "k_grid with at least n_min such bets (the first k on a tie; no k, so no bet in the fold, "
+    "without one); each stage's and C4's k the same on its eligible runners at p_stage / "
+    "q_proj6 >= k; the selector per stack fold the design record with the highest return per "
+    "100 yen of its earlier folds' uncapped bets, among those with at least n_min (the first in "
+    "record order on a tie; no pick, so no bet in the fold, when none qualifies); the recency "
+    "variant's half-life per fold the h of half_lives with the highest out-of-fold "
+    "log-likelihood per race over the earlier folds' races in its scope, the sum of ln p_stage "
+    "at each race's winner (a starter that won, p_stage defined under every h) over those "
+    "races: a fit of the winner, not a return (the first h on a tie; none, so no p and no bet "
+    "in the fold, without such a race); no lower bound, no capped figure"
+)
+P2_DESCRIPTIVE = (
+    "the placebos (role placebo: placebo_full of the incumbent's p, then the whole design) carry "
+    "no null; every other Win policy carries both"
+)
 DESIGNS = ("fixed_gate", "additive", "interaction")
 TERMS = {"additive": ("r11", "move"), "interaction": ("r11", "move", "r11:move")}
 MOVES = ("observed", "projected", "unexpected")
@@ -262,7 +283,10 @@ def family_spec(spec: MoveSpec) -> dict:
             "read only the earlier folds' rows on race days at or before the stack fold's "
             "train_end (the incumbent member's member_train_end)"
         )
-        body |= wc.protocol_body(spec) | nulls.spec_body(spec)  # #1148: the nulls, uncapped
+        body["pairings"] = body["pairings"].replace("the capped bets", "the uncapped bets (#1148)")
+        # #1148: the nulls, uncapped; no bet ledger here
+        p2 = nulls.spec_body(spec, objective=P2_OBJECTIVE, descriptive=P2_DESCRIPTIVE, ledger=False)
+        body |= wc.protocol_body(spec) | p2
     return body
 
 
