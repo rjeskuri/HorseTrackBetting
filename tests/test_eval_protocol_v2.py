@@ -26,8 +26,10 @@ Stake and cap as played. `watch_confirm.watch_spec(protocol=2, **overrides)`,
 `"day_cap_yen"`, read from `countries/japan/config/betting.yaml` (`flat_stake_yen`,
 `day_cap_yen`) when the spec is made: 1000 and 30000 today. The v1 specs (and v3 for the move
 interaction) hash as they were frozen. A protocol-2 watch-confirm run settles every bet at that
-stake under that cap (the ledger's stake, the record's `stake_yen`, at most 30 tickets a race
-day) and picks each fold's walk-forward k under the embargo (`params["picks"]`); a protocol-2
+stake (the ledger's stake, the record's `stake_yen`) uncapped, the cap a descriptive figure (the
+owner, #1148 issuecomment-7415608179, 2026-12-05: the headline and the ledger hold every bet, the
+record's `return_per_100_capped` the return under `day_cap`), and picks each fold's walk-forward
+k under the embargo (`params["picks"]`); a protocol-2
 board-shape run picks each policy's k_w (`params["k_w_picks"]`) and the selector's policy
 (`params["picks"]`) under it too.
 
@@ -573,6 +575,12 @@ def _heavy(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _board_odds(frame: pd.DataFrame) -> pd.DataFrame:
+    """#1148: each row's Win price on its checkpoint's board, which a protocol-2 run needs for its
+    odds-matched null: the crowd's share at that checkpoint (ln_q_proj) at `_dividend`'s 80%."""
+    return frame.assign(win_odds=0.8 / np.exp(frame["ln_q_proj"].to_numpy(dtype=float)))
+
+
 def run_world() -> S.World:
     base = W.make_world(seed=1141, late=False)
     frames, members = [base.frame], [base.members]
@@ -584,7 +592,7 @@ def run_world() -> S.World:
                            races_per_meeting=n)  # fmt: skip
         frames.append(_relabel(one.frame, tag))
         members.append(_relabel(one.members, tag))
-    frame = _heavy(_spine(pd.concat(frames, ignore_index=True)))
+    frame = _board_odds(_heavy(_spine(pd.concat(frames, ignore_index=True))))
     return S.World(frame=frame, members=pd.concat(members, ignore_index=True))
 
 
@@ -629,14 +637,17 @@ def run_watch(root: Path, world: S.World, mp: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize(("stake", "cap"), [(STAKE, CAP), (2000, 50000)])
-def test_a_31_bet_day_keeps_30_bets_and_drops_the_winner_after_them(
+def test_a_31_bet_day_is_scored_uncapped_with_its_capped_return_beside(
     tmp_path, monkeypatch, config_cache, stake, cap
 ):
     """The crowd-move rule (every runner whose share rose from T-11 to T-6) bets once in each of
-    the heavy day's 31 races; at betting.yaml's stake under its cap only the first cap / stake of
-    them in decision order are settled (30 at ¥1,000 under ¥30,000; 25 at ¥2,000 under ¥50,000),
-    so race 31's winner is never paid. Every settled bet of every variant stakes the played stake
-    and pays its dividend times stake / 100; no variant keeps more than cap / stake a day."""
+    the heavy day's 31 races. Amended for #1148 (the owner, issuecomment-7415608179, 2026-12-05:
+    protocol 2 scores uncapped, the cap descriptive): every one of the 31 is settled at
+    betting.yaml's stake, race 31's winner paid, and the record's headline is that ledger's return;
+    the return under the cap (only the first cap / stake in decision order: 30 at ¥1,000 under
+    ¥30,000, 25 at ¥2,000 under ¥50,000) is the record's `return_per_100_capped`, beside its cap.
+    Every settled bet of every variant stakes the played stake and pays its dividend times
+    stake / 100."""
     world = run_world()
     frame = world.frame
     heavy = frame.loc[[d == HEAVY_DAY for d in frame["race_date"]]]
@@ -671,17 +682,30 @@ def test_a_31_bet_day_keeps_30_bets_and_drops_the_winner_after_them(
     )
     assert np.allclose(joined["paid"].to_numpy(dtype=float), want), "a bet paid off its dividend"
     assert (joined["paid"] > 0).any(), "premise: some bet won"
+    # #1148 (owner, issuecomment-7415608179): the ledger holds every bet, the cap drops none
     per_day = ledger.groupby([ledger["option_id"], ledger["race_date"].astype(str)]).size()
-    assert per_day.max() <= keep, per_day.sort_values().tail(3)
+    assert per_day.max() > keep, "the ledger holds capped bets: protocol 2 scores uncapped"
 
-    crowd = ledger.loc[
-        (ledger["option_id"] == f"{spec.family_id}/crowd_move@T-6|m>0")
-        & (ledger["race_date"].astype(str) == HEAVY_DAY.isoformat())
-    ]
+    option = f"{spec.family_id}/crowd_move@T-6|m>0"
+    every = ledger.loc[ledger["option_id"] == option]
+    crowd = every.loc[every["race_date"].astype(str) == HEAVY_DAY.isoformat()]
     numbers = sorted(int(r.rsplit("-R", 1)[1]) + 1 for r in crowd["race_id"].astype(str))
-    assert numbers == list(range(1, keep + 1)), numbers
+    assert numbers == list(range(1, HEAVY_RACES + 1)), numbers
     assert set(crowd["combination"]) <= rose
-    assert float(crowd["paid"].sum()) == 0.0, "race 31's winner was settled"
+    winner = frame.loc[
+        (frame["horse_id"] == f"HV-{HEAVY_DAY.isoformat()}-R{HEAVY_RACES - 1:02d}-H00")
+        & (frame["checkpoint"].to_numpy() == 6),
+        "win_dividend",
+    ]
+    assert float(crowd["paid"].sum()) == pytest.approx(float(winner.iloc[0]) * stake / 100.0)
+    record = next(r for r in scored if r.variant == "crowd_move@T-6|m>0")
+    metrics = {m.metric: m for m in record.metrics}
+    assert int(metrics["n_bets"].value) == len(every), (metrics["n_bets"].value, len(every))
+    uncapped = 100.0 * float(every["paid"].sum()) / float(every["stake"].sum())
+    assert metrics["return_per_100"].value == pytest.approx(uncapped), "the headline is capped"
+    capped = record.params.get("return_per_100_capped")
+    assert capped is not None and math.isfinite(float(capped)), capped
+    assert float(capped) != pytest.approx(uncapped), "the capped figure is the headline's"
 
 
 def _gap_winners(rows: pd.DataFrame) -> dict[str, str]:

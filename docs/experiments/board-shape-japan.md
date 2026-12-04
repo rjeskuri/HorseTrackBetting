@@ -105,3 +105,70 @@ variants in the table above, each prefixed `japan-board-shape-v1/`).
 ## Follow-ups filed
 
 None yet.
+
+## #1148: the protocol-2 rerun (#1141's evaluation protocol v2)
+
+Ticket #1148 (#1141 part three, epic #1136). #1072's nine variants re-run under the evaluation protocol v2 as
+`japan-board-shape-p2`, command `horsetrack japan board-shape freeze|run --protocol 2`. `japan-board-shape-v1`'s
+records stay on the record unchanged. **Every figure is withheld (D21).** Each headline figure beside v1's, its
+change, and the counts of rows above 100 old and new are in the private report
+`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The old figures are `japan-board-shape-v1`'s latest
+and only run, #1072's at `10db694`. The owner's decisions on #1148 (2026-12-05) and the
+protocol's nulls, scoring and power figure are as set out in `docs/experiments/watch-confirm-japan.md` (#1148's
+section).
+
+### Hypothesis
+
+As frozen on the spec: the stack's watch-and-confirm flag returns more per ¥100 when its member weights move with
+the decision board's shape than with fixed weights, beyond the runner's rank, odds and field size and beyond the
+variable permuted within field-size bands; read now against cash and the odds-matched null. The null, the starting
+point: no variable changes where the flag is useful, and v1's rows above 100 were selection and chance.
+
+### Variants tried
+
+v1's nine variants (`incumbent@T-6`, `candidate@T-6|<variable>` and `placebo@T-6|<variable>` for each of
+`fav_share`, `entropy_norm` and `top2_gap`, `selector@T-6`, `c4@T-6`), flat races only. The objective, as frozen:
+each policy's k_w is the k with the highest return per ¥100 (`mean`) of the earlier folds' uncapped Win bets at its
+T-11 p / q_proj >= k, among the ks with at least 150 such bets; the selector takes, per stack fold, the policy among
+the incumbent and the candidates with the highest return of its earlier folds' uncapped T-6 bets; every step reads
+only rows at or before the stack fold's train_end. v1 picked on uncapped returns too, but scored its headline after
+the ¥30,000 cap at ¥100 a bet; protocol 2 scores every bet at ¥1,000 uncapped, the capped figure descriptive. The
+policies' fits read no selection step, so no member was written: their out-of-fold p are v1's members, as written.
+
+Runs on the local store, development days only (no holdout day read):
+
+1. Frozen at git `da59b48` before any scored read: spec sha256 `cf8d21f99704...`.
+2. At `9e7c543` on 2026-12-05: 9 records, 0 failed. The run printed a `placebo_full` entry as "holdout days
+   dropped" (a shadowed variable, fixed in `95a665d`); its figures are unaffected. Private report
+   `$HORSETRACK_DATA_DIR/reports/board-shape/japan-board-shape-p2-c9a918cef63ca85a.md`.
+3. At `e05ffd0` on 2026-12-05, re-run with the count fixed: 9 records, 0 failed. These are the current figures.
+   Private report `$HORSETRACK_DATA_DIR/reports/board-shape/japan-board-shape-p2-3f3489311e8256c7.md`; the bet
+   ledger `reports/ledgers/japan-board-shape-p2-cf8d21f99704.parquet`.
+
+Intervals withheld (D21).
+
+### Alternatives rejected and why
+
+- **Writing protocol-2 members:** the candidates' and C4's fits make no selection step, so they are identical to
+  v1's out-of-fold members; rewriting them would change nothing.
+- **The capped figure as the headline, or more than 20 null seeds:** as in the watch-confirm section.
+
+### What this rules out
+
+Withheld (D21). The private report gives the incumbent, the best row by uncapped return among rows with at least 30
+bets, and every row whose uncapped interval's lower bound clears 100. Each comes with its bets, interval, p against
+cash, both nulls' means and p, the bets for +5% and the capped return, beside v1's figure for the same variant and
+the change. It adds the incumbent's k_w picks per fold old and new, every v1 row above 100 re-measured, and the
+counts of rows above 100 old and new. Neither null's p can go below 1/21. Nothing is adopted or rejected.
+
+### Leaderboard rows
+
+`leaderboard_backfill` reads `japan-board-shape-p2` by the `japan-board-shape-` prefix, as a watch-list record: one
+Win row per variant `japan-board-shape-p2/<variant>` (the nine above), selection `predicted_final@T-6`, the record's
+protocol 2, and the protocol-2 headline (uncapped) as its return. The `e05ffd0` records supersede the `9e7c543` ones
+as each option's latest. Withheld (D21): listed by option id only. A row carries neither null's p nor the p against
+cash (#1177, as in the watch-confirm section).
+
+### Follow-ups filed
+
+None new; the leaderboard follow-up is #1177, listed in the watch-confirm section.
