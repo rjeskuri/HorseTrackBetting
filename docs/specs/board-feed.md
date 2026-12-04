@@ -73,12 +73,13 @@ that moment. `generated_utc` is `now()`.
   showing a page from before it is, once captured. Null while `now` is before post - k, without
   a post time, and when the combination has no such row. Ticket #1103: `t11_odds` and `t6_odds`
   are taken by their stamp, as the JRA-VAN history checkpoints are (docs/specs/board-at-t.md,
-  `live_checkpoint_by_stamp`): a row's stamp is its page clock floored to the minute, S =
-  floor(post - k), and the reference is the latest row of the combination (capture order)
-  stamped at or before S, once a WIN row of the race stamped S is available by `now` (its
-  `fetched_utc`, else its `snapshot_utc`); null until then, and for good when the page stamped S
-  never appears, never an older page's price. `t20_odds` and `tfinal_odds` keep the page-clock
-  rule. The shadow page's odds ladder falls
+  `live_checkpoint_by_stamp`): a row's stamp is its page clock floored to the minute, and the
+  reference is the latest row of the combination (capture order) stamped at or before S, S the
+  stamp of the race's WIN board that `board.availability.board_available` picks at `now`, cutoff
+  floor(post - k) (#1141: a row out at its `fetched_utc`, else its `snapshot_utc`): the page
+  stamped floor(post - k) once it is out, before that, or when it never appears, the latest older
+  page out. Null until a WIN page stamped by floor(post - k) is out. `t20_odds` and `tfinal_odds`
+  keep the page-clock rule. The shadow page's odds ladder falls
   back to these four
   references when a row has no shadow ladder, and, as the two feeds refresh apart, shows a
   non-null reference as observed in place of a projected or null ladder point (an observed
@@ -312,8 +313,10 @@ each member's live fit, `member_fits[stem]["11" | "6"]` = `{"features", "mean", 
     `racecard_runners` row per horse: horse_id, jockey_code, trainer_code, actual_wt_kg) over the
     jravan store's runs from `market_form_run.RUNS_START` to the day before (holdout days dropped
     by the reader). A runner without a card row has NaN form features.
-  Until a WIN row of the race stamped floor(post - k) is fetched by now (#1103), or without a
-  post time, it raises: there is no T-k board, and never an older one. From the final
+  Until a WIN row of the race stamped at or before floor(post - k) is fetched by now (#1103; since
+  #1141 an older page's board once the stamped minute is missing or not yet out,
+  `board_available`'s pick), or without a post time, it raises: there is no T-k board. From the
+  final
   checkpoint on (post - decision.yaml's `primary_min`) a board never fetched is "board not
   available": the error says so and the skipped decision is logged (INFO, with the race_id).
 - Figure: `p_ensemble` is `{horse: P(win)}` over the runners on the board as of now (a scratched
@@ -465,12 +468,13 @@ by_pool: [...], plans: [...]}` (`plans`: see "Plans" below, #820).
   decision 3a) is T-11 while more than 6 min to the post, T-6 while more than `final_min`,
   T-`final_min` from post - `final_min` on; `final_min` is decision.yaml's `primary_min` (2 today),
   read at every build, so another final checkpoint is a config change.
-- The board: at T-11 and T-6, `snapshot.live_checkpoint_by_stamp` (#1103): the page stamped
-  floor(post - k) (its page clock floored to the minute), the JRA-VAN history boards' own
-  definition, from its first fetch on (provisional, `frozen: false`); until it is fetched there
-  is no board, no best bet and a `note` saying the stamped page is awaited, never an older page's
-  bets. The payload carries the race's decision moment: `board_stamp_utc` (the stamp),
-  `board_ready_utc` (the stamped page's first fetch) and `decision_moment`, "T-6 board (stamped
+- The board: at T-11 and T-6, `snapshot.live_checkpoint_by_stamp` (#1103; #1141 the one
+  availability rule): the latest page stamped at or before floor(post - k) (its page clock
+  floored to the minute) out by now, the stamped minute's page from its first fetch on, an older
+  page's while that one is missing (provisional, `frozen: false`); until a page stamped by then
+  is fetched there is no board, no best bet and a `note` saying the stamped page is awaited. The
+  payload carries the race's decision moment: `board_stamp_utc` (the stamp),
+  `board_ready_utc` (that page's first fetch) and `decision_moment`, "T-6 board (stamped
   10:54) ready at 10:55:45" in Japan time; both instants null and the text "... awaited" while
   the page is not fetched, all three null at the final checkpoint. Every `plans` entry carries
   the same three keys for its own race and checkpoint, and the page shows them

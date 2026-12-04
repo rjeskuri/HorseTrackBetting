@@ -25,13 +25,15 @@ Rules (docs/specs/board-feed.md, "Best bets"; the owner's selection rule, D19):
   at 15 within their pool.
 - The board (`build_best_bets`): the venue's first race whose post time (the post-time sidecar, so
   a delayed post counts) is after now. At T-11 and T-6 the board is
-  `snapshot.live_checkpoint_by_stamp` (#1103): the page stamped floor(post - k), the history
-  boards' definition, from its first fetch on, provisional; until then no board and no bet, never
-  an older page's. At the final checkpoint it is `snapshot.live_checkpoint`: the latest of each
-  price whose page clock is at or before post - k among the rows fetched by now, frozen. The
-  payload and each plan carry the decision moment (#1103): `board_stamp_utc`,
-  `board_ready_utc` and `decision_moment` ("T-6 board (stamped 10:54) ready at 10:55:45", Japan
-  time; "... awaited" with both instants null until the page is fetched; all null at the final
+  `snapshot.live_checkpoint_by_stamp` (#1103; #1141, one availability rule): the latest page
+  stamped at or before floor(post - k) fetched by now, the history boards' definition, the page
+  stamped floor(post - k) from its first fetch on, an older page before it or when it never
+  appears, provisional; no board and no bet while no such page is fetched. At the final checkpoint
+  it is `snapshot.live_checkpoint`: the latest of each price whose page clock is at or before
+  post - k among the rows fetched by now, frozen. The payload and each plan carry the decision
+  moment (#1103): `board_stamp_utc` (the stamp of the page used), `board_ready_utc` (its first
+  fetch) and `decision_moment` ("T-6 board (stamped 10:54) ready at 10:55:45", Japan time; "...
+  awaited" with both instants null while no page is fetched; all null at the final
   checkpoint). It is projected to the final with `models.nowcast` by
   `predicted_final.project_board`, tau the minutes from the board's page clock (its oldest row's)
   to the post.
@@ -338,11 +340,11 @@ def _checkpoint_board(
     it (`stamp_refs` and `stamp_first`), at the final checkpoint `snapshot.live_checkpoint` on
     `clock_refs` (of the rows fetched by now, per price the latest whose page clock is at or
     before post - k); and the board's page clock, its oldest row's. None without a board: at T-11
-    and T-6 until the page stamped floor(post - k) is fetched, never an older one."""
+    and T-6 while no page stamped by floor(post - k) is fetched (#1141: before the page stamped
+    floor(post - k) is fetched, or when it never is, the latest older page fetched)."""
     if k in HISTORY_CHECKPOINTS:
         entries = list(day_rows.stamp_refs.get(race_id, {}).get(k, {}).values())
-        first = day_rows.stamp_first.get(race_id, {}).get(k)
-        entries += [] if first is None else [first]
+        entries += list(day_rows.stamp_first.get(race_id, {}).get(k, {}).values())
         rows = [row for _, _, row in sorted(entries, key=lambda e: e[1])]
         board = live_checkpoint_by_stamp(rows, race_id, post_utc=post, k=k, now=now_utc)
     else:

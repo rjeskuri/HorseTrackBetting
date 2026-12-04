@@ -153,10 +153,10 @@ class _DayRows:
     (`refs`). For the places paid (#506) it keeps, per race, its earliest WIN capture available by
     now, the runners not SCR on it and every runner on it (`_starters` reads them). For each rung
     that is a history checkpoint (11, 6; #1103) it keeps, per board key, the latest row available
-    by now stamped (`snapshot.page_stamp`) at or before floor(post - k) (`stamp_refs`) and the
-    first WIN row available stamped floor(post - k) (`stamp_first`): what
-    `snapshot.live_checkpoint_by_stamp` reads. A clock that goes back, a change of post times or of
-    the rungs reads the logs again from the start."""
+    by now stamped (`snapshot.page_stamp`) at or before floor(post - k) (`stamp_refs`) and, per
+    stamp at or before it, the first WIN row available (`stamp_first`, #1141: each board's ready
+    time): what `snapshot.live_checkpoint_by_stamp` reads. A clock that goes back, a change of
+    post times or of the rungs reads the logs again from the start."""
 
     def __init__(
         self,
@@ -182,10 +182,10 @@ class _DayRows:
         # (`capture_minutes`) and by page clock (`rungs`)
         self.refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
         self.clock_refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
-        # #1103: race_id -> k -> board key -> entry, by stamp; race_id -> k -> the first WIN entry
-        # stamped floor(post - k)
+        # #1103: race_id -> k -> board key -> entry, by stamp; #1141: race_id -> k -> stamp -> the
+        # first WIN entry of each stamp at or before floor(post - k)
         self.stamp_refs: dict[str, dict[int, dict[tuple, Entry]]] = {}
-        self.stamp_first: dict[str, dict[int, Entry]] = {}
+        self.stamp_first: dict[str, dict[int, dict[datetime, Entry]]] = {}
         self.final_snaps: dict[str, set[datetime]] = {}  # captures holding a final row
         self.finals: dict[str, list[dict[str, Any]]] = {}  # their rows, once available
         # race_id -> (its earliest WIN capture, the runners not SCR on it, every runner on it)
@@ -258,10 +258,10 @@ class _DayRows:
             current = slot.get(key)
             if current is None or entry[:2] >= current[:2]:
                 slot[key] = entry
-            if stamp == wanted and key[0] == WIN:
-                first = self.stamp_first.setdefault(race_id, {})
-                if k not in first or entry[:2] < first[k][:2]:
-                    first[k] = entry
+            if key[0] == WIN:  # #1141: each stamp's first WIN entry, its board's ready time
+                first = self.stamp_first.setdefault(race_id, {}).setdefault(k, {})
+                if stamp not in first or entry[:2] < first[stamp][:2]:
+                    first[stamp] = entry
 
     def post_of(self, race_id: str) -> datetime | None:
         parts = race_id.split(":")

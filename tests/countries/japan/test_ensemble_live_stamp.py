@@ -7,13 +7,16 @@ Contract pinned here (`horsetrack.countries.japan.board.ensemble_live.member_inp
   the kept-capture rule) is built on those stamps, so the board features at T-k are the history
   features of the boards stamped at or before post - k (`flow_features` on the same captures at
   their stamps), whatever the page's publication lag.
-- The T-k inputs exist once the race's board stamped floor(post - k) has been fetched by `now`
-  (`snapshot.live_checkpoint_by_stamp`'s rule, board/test_feed.py). Before that a ValueError is
-  raised (no inputs yet), also after the wall clock post - k with older boards in the log: never
-  inputs read on an older board.
-- When `now` is at or after post - 2 min and that board was never fetched, the ValueError's text
-  holds "board not available" and the decision is logged: a log record (INFO or above) whose
-  message holds "board not available" and the race_id.
+- #1141 (one availability rule, replacing #1103's wait for the stamped page): the T-k inputs are
+  read on the pages fetched by `now`, the latest board stamped at or before floor(post - k) that
+  is in (`snapshot.live_checkpoint_by_stamp`'s rule, board/test_feed.py). Until the page stamped
+  floor(post - k) is fetched, or when it never is, they are the history features of the boards
+  without the pages not fetched by `now` (as the history reads a missing capture): never a page
+  stamped after post - k.
+- A ValueError is raised only while no page of the race stamped at or before floor(post - k) has
+  been fetched. When `now` is at or after post - 2 min, its text holds "board not available" and
+  the decision is logged: a log record (INFO or above) whose message holds "board not available"
+  and the race_id.
 
 The day is test_ensemble_live.py's (`setup_day`: captures, card log and jravan store, every
 stamp a whole minute), its odds logs written again as our logger writes them: each page fetched
@@ -107,6 +110,20 @@ def shifted(day: el.Day) -> el.Day:
     return dataclasses.replace(day, captures=moved)
 
 
+def as_fetched(day: el.Day, key, now) -> el.Day:
+    """The day with `key`'s captures not fetched by `now` (stamp + LAG_S later) left out: what the
+    history reads when those captures are missing."""
+    caps = [c for c in day.captures[key] if c.stamp + timedelta(seconds=LAG_S) <= now]
+    return dataclasses.replace(day, captures={**day.captures, key: caps})
+
+
+def without(day: el.Day, key, minutes: set[float]) -> el.Day:
+    """The day with `key`'s captures stamped `minutes` before the post left out."""
+    post = el.POSTS[key]
+    caps = [c for c in day.captures[key] if (post - c.stamp) / timedelta(minutes=1) not in minutes]
+    return dataclasses.replace(day, captures={**day.captures, key: caps})
+
+
 def check_equal(got: pd.DataFrame, key, k: int, day: el.Day, where) -> None:
     assert isinstance(got, pd.DataFrame), where
     assert sorted(got["horse_no"].astype(int)) == el.runners_of(key), where
@@ -147,10 +164,11 @@ def test_live_inputs_are_read_on_the_boards_stamped_t11_and_t6():
             check_equal(got, key, k, day, where)
 
 
-def test_no_inputs_until_the_stamped_board_is_fetched():
-    """From the wall clock post - k until the page stamped post - k is fetched (post - k + 79 s)
-    there are no T-k inputs, though older boards are in the log; from its fetch on they are the
-    stamped board's."""
+def test_until_the_stamped_board_is_fetched_the_inputs_are_read_on_the_boards_fetched():
+    """#1141: from the wall clock post - k until the page stamped post - k is fetched (post - k +
+    79 s) the T-k inputs are the history features of the boards fetched by then (the pages stamped
+    post - k and the minute before are still out), not the stamped board's; from its fetch on
+    they are the stamped board's."""
     day = stamped_day()
     for key in KEYS:
         post = el.POSTS[key]
@@ -158,19 +176,54 @@ def test_no_inputs_until_the_stamped_board_is_fetched():
             ready = post - timedelta(minutes=k) + timedelta(seconds=LAG_S)
             for now in (post - timedelta(minutes=k), post - timedelta(minutes=k, seconds=-40),
                         ready - timedelta(seconds=1)):  # fmt: skip
-                with pytest.raises(ValueError):
-                    member_inputs_live(el.DAY, key[0], key[1], now=now, checkpoint=k)
+                where = (key, k, now)
+                seen = as_fetched(day, key, now)
+                assert el.frames_differ(
+                    el.history_board(seen, key, k), el.history_board(day, key, k), BOARD_COLUMNS
+                ), where  # premise: the boards fetched by now are not the stamped board
+                got = member_inputs_live(el.DAY, key[0], key[1], now=now, checkpoint=k)
+                check_equal(got, key, k, seen, where)
             got = member_inputs_live(el.DAY, key[0], key[1], now=ready, checkpoint=k)
             check_equal(got, key, k, day, (key, k, "at its fetch"))
 
 
-def test_a_stamped_board_never_fetched_is_board_not_available(caplog):
-    """TOK 1's page stamped post - 6 never appeared (its post - 7 and post - 4 pages did): no T-6
-    inputs at any time, never the post - 7 board's; from post - 2 on the error says "board not
-    available" and the skipped decision is logged. T-11 and the other race are unaffected."""
+def test_a_stamped_board_never_fetched_reads_the_board_before_it():
+    """#1141: TOK 1's page stamped post - 6 never appeared (its post - 7 and post - 4 pages did):
+    the T-6 inputs are the history features without that capture (the post - 7 board), from
+    post - 3 to the post; T-11 and the other race are unaffected."""
     key = ("TOK", 1)
     day = stamped_day(drop={(key, 6.0)})
-    post, rid = el.POSTS[key], el.race_id(*key)
+    post = el.POSTS[key]
+    missing = without(day, key, {6.0})
+    assert el.frames_differ(
+        el.history_board(missing, key, 6), el.history_board(day, key, 6), BOARD_COLUMNS
+    )  # premise: the missing page mattered
+    for now in (post - timedelta(minutes=3), post - timedelta(minutes=2),
+                post - timedelta(minutes=1)):  # fmt: skip
+        got = member_inputs_live(el.DAY, *key, now=now, checkpoint=6)
+        check_equal(got, key, 6, missing, (key, 6, now))
+    got = member_inputs_live(el.DAY, *key, now=post - timedelta(minutes=2), checkpoint=11)
+    check_equal(got, key, 11, day, (key, 11))
+    other = ("TOK", 2)
+    got = member_inputs_live(
+        el.DAY, *other, now=el.POSTS[other] - timedelta(minutes=2), checkpoint=6
+    )
+    check_equal(got, other, 6, day, (other, 6))
+
+
+def test_no_page_by_the_cutoff_is_board_not_available(caplog):
+    """No page of TOK 1 stamped at or before post - 6 was ever fetched (its post - 4 and later
+    pages were): no T-6 inputs at any time; from post - 2 on the error says "board not available"
+    and the skipped decision is logged. The other race is unaffected."""
+    key = ("TOK", 1)
+    post = el.POSTS[key]
+    gone = {
+        (key, before / timedelta(minutes=1))
+        for before, _ in el.OFFSETS
+        if before >= timedelta(minutes=6)
+    }
+    day = stamped_day(drop=gone)
+    rid = el.race_id(*key)
     with pytest.raises(ValueError):
         member_inputs_live(el.DAY, *key, now=post - timedelta(minutes=3), checkpoint=6)
     for now in (post - timedelta(minutes=2), post - timedelta(minutes=1)):
@@ -184,8 +237,6 @@ def test_a_stamped_board_never_fetched_is_board_not_available(caplog):
             and rid in r.getMessage()
         ]  # fmt: skip
         assert said, [r.getMessage() for r in caplog.records]
-    got = member_inputs_live(el.DAY, *key, now=post - timedelta(minutes=2), checkpoint=11)
-    check_equal(got, key, 11, day, (key, 11))
     other = ("TOK", 2)
     got = member_inputs_live(
         el.DAY, *other, now=el.POSTS[other] - timedelta(minutes=2), checkpoint=6

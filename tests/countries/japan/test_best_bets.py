@@ -36,16 +36,16 @@ test_best_bets_page.py):
   venue's next race (its first race whose post time, read from the post-time sidecar as the feeds
   read it, so a delayed post counts, is after now()) as {"race": {"race_id", "race_no",
   "post_utc"} or None, "checkpoint_min", "frozen", "measured_at", "cells", "best_bets",
-  "unmatched", "by_pool"}. The board at T-11 and T-6 is #1103's stamped board
-  (`snapshot.live_checkpoint_by_stamp`: the page stamped post - k, its page clock floored to the
-  minute, from its first fetch on; until then no board and no bet, never an older board; the
-  decision moment it carries is test_best_bets_stamp.py's); at the final checkpoint
-  `snapshot.live_checkpoint` (#818): the latest capture whose page clock (source_update_utc) is at
-  or before post - k among those fetched by now(). Either is projected with `models.nowcast`;
-  `frozen` is false at T-11 and T-6 and true at the final checkpoint. `measured_at` names the
-  rows read: "T-11" at T-11, "T-6" at T-6 and at the final checkpoint, where the T-6 rows are
-  read on the board projected with the live fit's logged cells and `cells` is "logged: <n>
-  days", n the logged days of the fit's manifest
+  "unmatched", "by_pool"}. The board at T-11 and T-6 is `snapshot.live_checkpoint_by_stamp`'s
+  (#1141: the latest page stamped, its page clock floored to the minute, at or before post - k
+  that was fetched by now: the page stamped post - k from its first fetch on, an older page
+  before it; the decision moment it carries is test_best_bets_stamp.py's); at the final
+  checkpoint `snapshot.live_checkpoint` (#818): the latest capture whose page clock
+  (source_update_utc) is at or before post - k among those fetched by now(). Either is projected
+  with `models.nowcast`; `frozen` is false at T-11 and T-6 and true at the final checkpoint.
+  `measured_at` names the rows read: "T-11" at T-11, "T-6" at T-6 and at the final checkpoint,
+  where the T-6 rows are read on the board projected with the live fit's logged cells and
+  `cells` is "logged: <n> days", n the logged days of the fit's manifest
   (`models/japan/v0/manifest-nowcast-live-<models.ids["nowcast"]>.json` under the data dir, as
   `nowcast_folds.fit_live` writes it). A day with no race left at the venue gives race None and no
   best bets.
@@ -358,9 +358,9 @@ def test_after_the_last_race_there_is_no_next_race():
 def test_the_board_is_the_latest_capture_by_page_clock():
     """#818: the board at the final checkpoint is the latest capture whose page clock is at or
     before post - k among those fetched by now (`snapshot.live_checkpoint`): not the latest
-    fetched by post - k, not the board as of now. #1103: at T-11 and T-6 it is the page stamped
-    post - k (its clock floored to the minute) from its fetch on, else no board, never an older
-    page (fx.PAGE_TIMELINE)."""
+    fetched by post - k, not the board as of now. #1141: at T-11 and T-6 it is the latest page
+    stamped (its clock floored to the minute) at or before post - k fetched by now, the page
+    stamped post - k from its fetch on (fx.PAGE_TIMELINE)."""
     fx.write_page_clock_day()
     post = fx.PAGE_POST.astimezone(UTC)
     for now, checkpoint, frozen, board in fx.PAGE_TIMELINE:

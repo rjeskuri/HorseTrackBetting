@@ -2,16 +2,17 @@
 
 Contract pinned here for `horsetrack.countries.japan.board.best_bets.build_best_bets` (on top of
 test_best_bets.py's):
-- At T-11 and T-6 (`checkpoint_for`, unchanged) the race's board is the page stamped post - k
-  (`snapshot.live_checkpoint_by_stamp`: page clock floored to the minute, from the stamped page's
-  first fetch on). Until it is fetched there is no board: `best_bets` [], `by_pool` [],
-  `board_capture_utc` null and a non-empty `note`; never the bets of an older page, also when
-  later pages were fetched and the stamped one never appeared.
-- The payload carries the decision moment of its race: `board_stamp_utc` (ISO UTC, the stamp,
-  post - k), `board_ready_utc` (ISO UTC, the stamped page's first fetch) and `decision_moment`,
-  the text "T-<k> board (stamped HH:MM) ready at HH:MM:SS" in Japan time (e.g. "T-6 board
-  (stamped 10:54) ready at 10:55:45"); all three null while the board is not fetched
-  (`decision_moment` may then say it is awaited, never "ready at").
+- At T-11 and T-6 (`checkpoint_for`, unchanged) the race's board is
+  `snapshot.live_checkpoint_by_stamp`'s (page clock floored to the minute). #1141 (one
+  availability rule, replacing #1103's wait for the stamped page): the latest page stamped at or
+  before floor(post - k) fetched by now; until the page stamped post - k is fetched, or when it
+  never appears, the latest older page fetched, never a page stamped after post - k.
+- The payload carries the decision moment of its race: `board_stamp_utc` (ISO UTC, the stamp of
+  the page used), `board_ready_utc` (ISO UTC, that page's first fetch) and `decision_moment`, the
+  text "T-<k> board (stamped HH:MM) ready at HH:MM:SS" in Japan time (e.g. "T-6 board (stamped
+  10:54) ready at 10:55:45", or "stamped 10:53" while the 10:54 page is not in); all three null
+  only while no page stamped by post - k is fetched (`decision_moment` may then say it is
+  awaited, never "ready at").
 - Every `plans` entry at T-11 or T-6 carries the same three keys for its own race and its own
   checkpoint.
 - The final checkpoint is unchanged (test_best_bets.py).
@@ -143,14 +144,28 @@ _premises()
 # ---------------------------------------------------------------- the next race
 
 
-# (now, checkpoint, race 1's board at it or None)
+def latest_page(
+    table: dict[int, tuple[str, int]], cutoff: datetime, now: datetime, hour: int = 10
+) -> tuple[datetime, datetime, str]:
+    """(stamp, first fetch, board) of the latest page of `table` ({minute: (board, lag)})
+    stamped at or before `cutoff` and fetched by `now`."""
+    seen = [
+        (stamp_of(m, hour), stamp_of(m, hour) + timedelta(seconds=lag), board)
+        for m, (board, lag) in table.items()
+        if stamp_of(m, hour) <= cutoff and stamp_of(m, hour) + timedelta(seconds=lag) <= now
+    ]
+    assert seen, (cutoff, now)
+    return max(seen)
+
+
+# (now, checkpoint, race 1's board at it): #1141, the latest page stamped by post - k fetched
 TIMELINE = [
-    (fx.jst(10, 49, 30), 11, None),  # post - 10:30; the page stamped 10:49 comes at 10:50:19
-    (fx.jst(10, 50, 18), 11, None),  # the 10:48 page (A) is fetched: not the T-11 board
+    (fx.jst(10, 49, 30), 11, "A"),  # post - 10:30; 10:49's page comes at 10:50:19: 10:48's (A)
+    (fx.jst(10, 50, 18), 11, "A"),  # still 10:48's
     (fx.jst(10, 50, 19), 11, "B"),  # the page stamped 10:49, at its fetch
     (fx.jst(10, 53, 30), 11, "B"),  # pages stamped 10:50-10:53 fetched since: not T-11
-    (fx.jst(10, 54, 0), 6, None),  # post - 6
-    (fx.jst(10, 55, 44), 6, None),  # 10:53's page (B) fetched; 10:54's at 10:55:45
+    (fx.jst(10, 54, 0), 6, "B"),  # post - 6: 10:53's page (B, fetched 10:53:45)
+    (fx.jst(10, 55, 44), 6, "B"),  # 10:54's comes at 10:55:45
     (fx.jst(10, 55, 45), 6, "A"),
     (fx.jst(10, 57, 59), 6, "A"),  # 10:55 and 10:56 (B, A) fetched since: still the 10:54 page
 ]
@@ -165,46 +180,42 @@ def test_the_next_race_is_read_on_its_stamped_board_with_its_decision_moment():
         assert (got["checkpoint_min"], got["frozen"]) == (k, False), where
         assert got["measured_at"] == f"T-{k}", where
         fx.check_bets(got["best_bets"], board, k, where)
-        if board is None:
-            assert got["by_pool"] == [] and got["board_capture_utc"] is None, (where, got)
-            assert isinstance(got["note"], str) and got["note"].strip(), (where, got["note"])
-            check_moment(got, k, None, None, where)
-            continue
-        stamp, ready, _ = ready_of(1, k)
-        assert now >= ready, where
+        stamp, ready, page = latest_page(PAGES[1], POSTS[1] - timedelta(minutes=k), now)
+        assert page == board and now >= ready, (where, page)  # the table agrees with the pages
+        assert got["board_capture_utc"] is not None, where
         check_moment(got, k, stamp, ready, where)
 
 
 def test_each_upcoming_race_carries_its_own_decision_moment():
     """At 10:55:45 race 1 is at T-6 (its page stamped 10:54, fetched 10:55:45) and race 2 at T-11
-    (stamped 10:53, fetched 10:54:11); at 10:53:30 race 2's T-11 page is not fetched yet."""
+    (stamped 10:53, fetched 10:54:11); at 10:53:30 race 2's T-11 page is not fetched yet, so its
+    moment is its page stamped 10:52 (fetched 10:53:04); at 10:54:30 race 1's T-6 page is not, so
+    its moment is its page stamped 10:53 (fetched 10:53:45) (#1141)."""
     write_han()
     for now, want in (
-        (fx.jst(10, 55, 45), {1: (6, True), 2: (11, True)}),
-        (fx.jst(10, 53, 30), {1: (11, True), 2: (11, False)}),
-        (fx.jst(10, 54, 30), {1: (6, False), 2: (11, True)}),
+        (fx.jst(10, 55, 45), {1: (6, 54), 2: (11, 53)}),
+        (fx.jst(10, 53, 30), {1: (11, 49), 2: (11, 52)}),
+        (fx.jst(10, 54, 30), {1: (6, 53), 2: (11, 53)}),
     ):
         got = build(VENUE, now)
         entries = {e["race_no"]: e for e in got["plans"]}
         assert set(entries) == set(want), (now, sorted(entries))
-        for no, (k, ready) in want.items():
+        for no, (k, minute) in want.items():
             where = f"HAN {no} at {now.astimezone(JST):%H:%M:%S}"
             entry = entries[no]
             assert entry["checkpoint_min"] == k, (where, entry["checkpoint_min"])
-            if not ready:
-                check_moment(entry, k, None, None, where)
-                assert entry["plan"] is None and entry["reason"], (where, entry)
-                continue
-            stamp, first, _ = ready_of(no, k)
+            stamp, first, _ = latest_page(PAGES[no], POSTS[no] - timedelta(minutes=k), now)
+            assert stamp == stamp_of(minute), (where, stamp)  # the table agrees with the pages
             check_moment(entry, k, stamp, first, where)
 
 
-# ---------------------------------------------------------------- no fallback
+# ---------------------------------------------------------------- a missing page
 
 
-def test_a_stamped_page_never_seen_gives_no_board_not_an_older_one():
+def test_a_stamped_page_never_seen_gives_the_board_of_the_page_before():
     """KOK 1's pages stamped 11:49 (T-11) and 11:54 (T-6) never appeared: from post - 11 to
-    post - 2 it has no bet and no decision moment, though the pages around them were fetched."""
+    post - 2 its bets and decision moment are the latest page stamped before them that was
+    fetched (11:48, then 11:53), never a later page (#1141; #1103 showed nothing)."""
     pages = []
     for minute in range(42, 59):
         if minute in SKIP_MISSING:
@@ -212,15 +223,16 @@ def test_a_stamped_page_never_seen_gives_no_board_not_an_older_one():
         stamp = stamp_of(minute, hour=11)
         pages.append((stamp, stamp + timedelta(seconds=75), 1, "A" if minute % 2 else "B"))
     write_pages(SKIP_VENUE, pages, {1: SKIP_POST})
-    for now in (fx.jst(11, 49, 30), fx.jst(11, 51, 0), fx.jst(11, 53, 59), fx.jst(11, 54, 30),
-                fx.jst(11, 56, 30), fx.jst(11, 57, 59)):  # fmt: skip
+    table = {s.astimezone(JST).minute: (b, 75) for s, _, _, b in pages}
+    for now, minute in ((fx.jst(11, 49, 30), 48), (fx.jst(11, 51, 0), 48),
+                        (fx.jst(11, 53, 59), 48), (fx.jst(11, 54, 30), 53),
+                        (fx.jst(11, 56, 30), 53), (fx.jst(11, 57, 59), 53)):  # fmt: skip
         got = build(SKIP_VENUE, now)
         where = f"KOK 1 at {now.astimezone(JST):%H:%M:%S}"
         k = 11 if now < SKIP_POST - timedelta(minutes=6) else 6
         assert got["race"]["race_no"] == 1 and got["checkpoint_min"] == k, where
-        older = [p for p in pages if p[1] <= now]
-        assert older, f"{where}: premise, pages were fetched"
-        assert got["best_bets"] == [] and got["by_pool"] == [], (where, got["best_bets"][:1])
-        assert got["board_capture_utc"] is None, where
-        assert isinstance(got["note"], str) and got["note"].strip(), where
-        check_moment(got, k, None, None, where)
+        stamp, ready, board = latest_page(table, SKIP_POST - timedelta(minutes=k), now, hour=11)
+        assert stamp == stamp_of(minute, hour=11), (where, stamp)  # premise
+        fx.check_bets(got["best_bets"], board, k, where)
+        assert got["board_capture_utc"] is not None, where
+        check_moment(got, k, stamp, ready, where)
