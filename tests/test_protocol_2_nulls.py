@@ -1,0 +1,933 @@
+"""Ticket #1148 (epic #1136, #1141 part three): the protocol-2 reruns score every Win policy
+uncapped and report it against both nulls of `research/nulls.py`, against cash and by the bets a
++5% edge needs; this pins the run wiring, never the real figures. The owner's binding decisions on
+the ticket (issuecomment-7415608179, 2026-12-05) set the uncapped headline, the comparators and the
+bets-needed figure.
+
+Contract pinned here (the coder implements what these tests call):
+
+The bets a +5% edge needs. `nulls.bets_for_edge(sd, *, edge, alpha, power) -> int`: the bets a
+one-sided test at level alpha needs to detect a mean return per ¥100 of 100 + edge against 100 with
+the given power, at a per-bet SD `sd` of the return per ¥100: n = ((z_{1-alpha} + z_{power}) * sd /
+edge) ** 2 rounded up (z the standard normal quantile); 0 when sd is 0. A negative or non-finite
+sd, an edge <= 0, or an alpha or power outside (0, 1) is a ValueError.
+
+The frozen spec. Each protocol-2 spec (`watch_confirm.watch_spec(protocol=2, ...)` and
+`flat_watch_spec(2)`, `board_shape.shape_spec(protocol=2, ...)`,
+`move_interaction.move_spec(protocol=2, ...)`) has two fields, overridable like the others:
+`null_seeds`, a tuple of at least `nulls.MIN_SEEDS` distinct ints (the default too), and
+`odds_edges`, a strictly increasing tuple of Win odds (the band edges of `nulls.odds_bands`). A
+protocol-2 spec with fewer or repeated seeds, or edges not strictly increasing, is a ValueError.
+`family_spec(spec)` of a protocol-2 spec holds, besides any prose it adds (not pinned):
+- `"nulls"`: `"seeds"` == list(null_seeds) and `"odds_edges"` == list(odds_edges), so the frozen
+  hash covers them;
+- `"scoring"`: `"primary": "uncapped"` (the headline return per ¥100, its CI and its p against
+  cash from every bet at stake_yen), `"selection": "uncapped"` (every walk-forward k, whatever its
+  objective, the mean or its lower bound, and every selector and half-life read the earlier folds'
+  uncapped bets) and `"capped": "descriptive"` (the figures under day_cap_yen, descriptive only);
+- `"bets_needed"`: `"edge": 5.0`, `"alpha": 0.05`, `"power": 0.8`.
+A protocol-1 body has none of the three, and every spec frozen before (#1045, #1064, #1065, #1072
+and move interaction v3) hashes as it was frozen.
+
+The Win policies. In a protocol-2 run every scored record of a Win policy carries the figures
+below: watch-confirm's real family (`P2_FAMILY` and its `-flat`), every record whose params "rule"
+is not "placebo" (the shuffled-p placebo stays a descriptive row; the placebo family's own rows need
+none); board shape, every record whose "rule" is not "placebo"; move interaction, every record
+whose "role" is not "placebo".
+- Uncapped headline: the `n_bets` and `return_per_100` metrics (and its CI) are those of every bet
+  the policy made, at the spec's stake, with no day cap; the bet ledger (watch confirm, board shape)
+  holds those uncapped bets. `params["return_per_100_capped"]` is the return of the same bets under
+  `betting.day_cap.cap_bets` at the spec's `day_cap_yen` (descriptive; None without a bet), and
+  `params["day_cap"]` that cap.
+- `params["p_against_cash"]`: the one-sided p of the uncapped return per ¥100 against 100 (cash: no
+  bet returns 100), in [0, 1]; below 0.5 when the CI's lower bound is above 100, above 0.5 when its
+  upper bound is below 100; None without a bet.
+- `params["sd_per_100"]`: the sample SD (ddof 1) of the uncapped bets' per-bet return per ¥100
+  (100 x payout / stake), None with fewer than two bets; `params["bets_needed"]`:
+  `bets_for_edge(sd_per_100, edge=5.0, alpha=0.05, power=0.8)` (the frozen body's), None without
+  an SD.
+- `params["nulls"] = {"placebo_full": entry, "odds_matched": entry}`, each entry
+  `{"seeds": [int], "n_bets": [int], "return_per_100": [float | None], "mean": float | None,
+  "p_value": float | None}`: the spec's null_seeds in order; per seed its bets and return per ¥100
+  (None for a seed without a bet); the mean of the returns that exist; and (1 + #{seed return >= the
+  policy's own uncapped return}) / (1 + #{seeds with a return}), None when the policy has no bet or
+  no seed a return. A null that cannot be computed for a policy is recorded as the entry's
+  `"error"` (a non-empty text) and the run goes on.
+  - `placebo_full`: per seed, `watch_confirm.placebo_full` on the policy's rows at both checkpoints
+    (one permutation at T-11 and T-6; watch confirm: the grid point's scored rows), then the
+    policy's whole fitting and selection rerun on them (a walk-forward k, a stage fit, a selector's
+    pick, a half-life recomputed from the permuted rows, never the real run's picks replayed), its
+    bets settled uncapped at the spec's stake.
+  - `odds_matched`: `nulls.odds_matched_null(bets, candidates, seeds=null_seeds,
+    edges=odds_edges)`: the policy's uncapped bets, each with its `member_fold` and `win_odds`, the
+    Win price on the board of the policy's decision checkpoint (the frame's or rows' `win_odds` on
+    that checkpoint's row: T-6 for a T-6 decision, T-11 for a T-11 one; never the final odds, never
+    a price derived from ln_q_proj), and as candidates the runners the policy could have bet at that
+    decision on the races its record is scored on. The board price uses no information after the
+    decision, so a live random bettor could play the same null.
+
+The input. `watch_confirm.run` and `board_shape.run` read `win_odds` from the frame (one row per
+race x horse x checkpoint, as `move_interaction.real_rows` already gives its rows); a protocol-2
+run whose frame has no `win_odds` column raises a ValueError naming it after the freeze check and
+appends the family's failed record (its notes' error naming `win_odds`), never a scored record
+without the null. Protocol-1 runs are unchanged: they need no `win_odds` and carry none of these.
+
+The worlds: #1141's synthetic watch-confirm world (`watch_confirm_support.make_world`, its stack
+folds 2020-Q1 to 2021-Q2) with a race-day spine for the day cap, every winner paying `DIVIDEND`
+and a `win_odds` column built so the band settles the answer: at T-6 the winner at `ODDS_WON`
+(band 0) and every loser at `ODDS_LOST` (the top band), at T-11 every runner at `ODDS_T11` (one
+band). A T-6 policy's odds-matched draw then holds exactly its own winners, so every seed returns
+the policy's own uncapped return; banded on any other price, or against the capped return, it
+would not. The runs' day cap is `CAP_RUN` (five ¥1,000 tickets a day), so it binds and the capped
+and uncapped figures differ. Move interaction gets its own rows (its frozen-member p, the boards'
+`win_odds`, member_train_end). Every value is synthetic; the data directories, registries and
+configs are temporary.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import sys
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from statistics import NormalDist
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from horsetrack.core import paths
+from horsetrack.core.eval import holdout as holdout_module
+from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.core.eval.registry import Registry, _spec_hash
+from horsetrack.countries.japan.betting import day_cap
+from horsetrack.countries.japan.research import board_shape as bs
+from horsetrack.countries.japan.research import ensemble as E
+from horsetrack.countries.japan.research import move_interaction as mi
+from horsetrack.countries.japan.research import nulls
+from horsetrack.countries.japan.research import watch_confirm as wc
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS / "countries" / "japan" / "research"))
+import ensemble_support as S  # noqa: E402
+import watch_confirm_support as W  # noqa: E402
+
+UTC = timezone.utc
+STAKE = 1000  # countries/japan/config/betting.yaml's flat_stake_yen (owner, #453)
+CAP_RUN = 5000  # the runs' day cap: five tickets a race day, so it binds
+SEEDS = tuple(range(1148, 1168))  # 20 distinct seeds, the null_seeds of every run here
+OTHER_SEEDS = tuple(range(2148, 2168))
+EDGES = (3.0, 7.0, 15.0)  # band 0: odds <= 3.0, band 3: above 15.0
+DIVIDEND = 600.0  # every winner's Win dividend per 100 yen
+ODDS_WON, ODDS_LOST, ODDS_T11 = 2.0, 30.0, 5.0  # bands 0, 3 and 1 under EDGES
+RUN_KS = (1.0, 1.1, 1.25, 1.5)
+LABEL = "r1q0"  # the one grid point, ridge 1, no quadratic
+POWER = {"edge": 5.0, "alpha": 0.05, "power": 0.8}  # the owner's +5% target (2026-12-05)
+
+# the specs as frozen before this ticket: their records stay on the record, unchanged
+V1_HASHES = {
+    "watch_confirm": "9c63938def5efee299755cb78c54820b3a514e060acc748e0c916c11cdad42eb",
+    "watch_confirm_flat": "7f3ef1c22153cac47cd193edec3c4e21a02540c944490e6c10b9536e932248bb",
+    "placebo": "0a5332887e1e4f4ae9e3052d123676f224dc163bdc1f9266dbd587b7ac250294",
+    "placebo_flat": "2a625fca7bc19601fc9374ae6c7017110566cd14d8f5c69a0e762549c75da67b",
+    "board_shape": "c0118cdad1107a212deb04f78232056ab812597ef2c6be5b6ce8155a428e51d6",
+    "move_interaction": "7a0f781595795ab5d0caa75a83d35a50d322ff0e5b5370a6c2f95b7a1e984024",
+}
+
+
+def v1_hashes() -> dict[str, str]:
+    return {
+        "watch_confirm": _spec_hash(wc.family_spec(wc.watch_spec())),
+        "watch_confirm_flat": _spec_hash(wc.family_spec(wc.flat_watch_spec())),
+        "placebo": _spec_hash(wc.placebo_family_spec(wc.watch_spec())),
+        "placebo_flat": _spec_hash(wc.placebo_family_spec(wc.flat_watch_spec())),
+        "board_shape": _spec_hash(bs.family_spec(bs.shape_spec())),
+        "move_interaction": _spec_hash(mi.family_spec(mi.move_spec())),
+    }
+
+
+def own_bets_needed(sd: float, *, edge: float, alpha: float, power: float) -> float:
+    """((z_{1-alpha} + z_power) * sd / edge) ** 2, before rounding up (first principles)."""
+    z = NormalDist().inv_cdf
+    return ((z(1.0 - alpha) + z(power)) * sd / edge) ** 2
+
+
+def ceilings(x: float) -> set[int]:
+    """x rounded up, either way of a floating hair at an integer."""
+    return {math.ceil(x - 1e-9), math.ceil(x + 1e-9)}
+
+
+# =========================================================================== 1. the helper
+
+# (per-bet SD of the return per 100 yen, edge, alpha, power)
+POWER_CASES = [
+    (300.0, 5.0, 0.05, 0.8),
+    (600.0, 5.0, 0.05, 0.8),
+    (300.0, 10.0, 0.05, 0.8),
+    (300.0, 5.0, 0.01, 0.8),
+    (300.0, 5.0, 0.05, 0.9),
+    (120.0, 5.0, 0.10, 0.5),
+    (45.5, 2.5, 0.025, 0.95),
+    (1.0, 5.0, 0.05, 0.8),
+]
+
+
+def test_bets_for_edge_is_the_one_sided_sample_size_rounded_up():
+    """nulls.bets_for_edge: ((z_{1-alpha} + z_power) * sd / edge) ** 2 rounded up, over SDs,
+    edges, levels and powers that each move it (twice the SD four times the bets; twice the edge a
+    quarter); 0 at sd 0; a bad input a ValueError."""
+    got = {}
+    for sd, edge, alpha, power in POWER_CASES:
+        n = nulls.bets_for_edge(sd, edge=edge, alpha=alpha, power=power)
+        assert isinstance(n, int) and not isinstance(n, bool), (sd, edge, alpha, power, n)
+        want = own_bets_needed(sd, edge=edge, alpha=alpha, power=power)
+        assert n in ceilings(want), (sd, edge, alpha, power, n, want)
+        got[(sd, edge, alpha, power)] = n
+    assert len(set(got.values())) == len(got), got  # every dimension moves it
+    assert nulls.bets_for_edge(0.0, edge=5.0, alpha=0.05, power=0.8) == 0
+    for sd, edge, alpha, power in (
+        (-1.0, 5.0, 0.05, 0.8),
+        (math.nan, 5.0, 0.05, 0.8),
+        (math.inf, 5.0, 0.05, 0.8),
+        (300.0, 0.0, 0.05, 0.8),
+        (300.0, -5.0, 0.05, 0.8),
+        (300.0, 5.0, 0.0, 0.8),
+        (300.0, 5.0, 1.0, 0.8),
+        (300.0, 5.0, 0.05, 0.0),
+        (300.0, 5.0, 0.05, 1.0),
+    ):
+        with pytest.raises(ValueError):
+            nulls.bets_for_edge(sd, edge=edge, alpha=alpha, power=power)
+
+
+# =========================================================================== 2. the frozen spec
+
+P2_MAKERS = {
+    "watch_confirm": wc.watch_spec,
+    "board_shape": bs.shape_spec,
+    "move_interaction": mi.move_spec,
+}
+BODY = {
+    "watch_confirm": wc.family_spec,
+    "board_shape": bs.family_spec,
+    "move_interaction": mi.family_spec,
+}
+
+
+@pytest.fixture
+def config_cache():
+    from horsetrack.core import config as core_config
+
+    core_config.load_country_yaml.cache_clear()
+    yield
+    core_config.load_country_yaml.cache_clear()
+
+
+def _check_p2_body(body: dict, seeds, edges, what: str) -> None:
+    assert "nulls" in body, f"{what}: the protocol-2 spec freezes no null parameters"
+    held = body["nulls"]
+    assert [int(s) for s in held["seeds"]] == [int(s) for s in seeds], what
+    assert [float(e) for e in held["odds_edges"]] == [float(e) for e in edges], what
+    scoring = body.get("scoring")
+    assert isinstance(scoring, dict), f"{what}: the body does not say how it scores"
+    assert scoring.get("primary") == "uncapped", (what, scoring)
+    assert scoring.get("selection") == "uncapped", (what, scoring)
+    assert scoring.get("capped") == "descriptive", (what, scoring)
+    needed = body.get("bets_needed")
+    assert isinstance(needed, dict), f"{what}: no bets-needed parameters"
+    for key, value in POWER.items():
+        assert needed.get(key) == pytest.approx(value), (what, key, needed.get(key))
+
+
+def test_each_protocol_2_spec_freezes_its_nulls_scoring_and_power(
+    tmp_path, monkeypatch, config_cache
+):
+    """Every protocol-2 spec (the flat watch-confirm one too) freezes at least 20 distinct null
+    seeds and its increasing Win odds band edges (overridable; another seed set or other edges is
+    another hash), says it scores and selects uncapped with the cap descriptive, and freezes the
+    +5% edge's alpha and power. The protocol-1 bodies hold none of it and hash as frozen."""
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    defaults = {name: make(protocol=2) for name, make in P2_MAKERS.items()}
+    defaults["watch_confirm_flat"] = wc.flat_watch_spec(2)
+    for name, spec in defaults.items():
+        body = BODY.get(name, wc.family_spec)(spec)
+        assert "nulls" in body, f"{name}: the protocol-2 spec freezes no null parameters"
+        seeds, edges = tuple(spec.null_seeds), tuple(spec.odds_edges)
+        assert len(seeds) >= nulls.MIN_SEEDS == 20 and len(set(seeds)) == len(seeds), (name, seeds)
+        assert all(isinstance(s, int) for s in seeds), (name, seeds)
+        assert len(edges) >= 1 and list(edges) == sorted(set(edges)), (name, edges)
+        _check_p2_body(body, seeds, edges, name)
+
+    for name, make in P2_MAKERS.items():
+        body = BODY[name]
+        chosen = make(protocol=2, null_seeds=SEEDS, odds_edges=EDGES)
+        _check_p2_body(body(chosen), SEEDS, EDGES, name)
+        base = _spec_hash(body(chosen))
+        reseeded = make(protocol=2, null_seeds=OTHER_SEEDS, odds_edges=EDGES)
+        rebanded = make(protocol=2, null_seeds=SEEDS, odds_edges=(2.0, 5.0, 10.0, 30.0))
+        assert _spec_hash(body(reseeded)) != base, f"{name}: the seeds are not in the hash"
+        assert _spec_hash(body(rebanded)) != base, f"{name}: the edges are not in the hash"
+
+    for name, body in (
+        ("watch_confirm", wc.family_spec(wc.watch_spec())),
+        ("watch_confirm_flat", wc.family_spec(wc.flat_watch_spec())),
+        ("placebo", wc.placebo_family_spec(wc.watch_spec())),
+        ("board_shape", bs.family_spec(bs.shape_spec())),
+        ("move_interaction", mi.family_spec(mi.move_spec())),
+    ):
+        for key in ("nulls", "scoring", "bets_needed"):
+            assert key not in body, f"{name}: a protocol-1 body changed ({key})"
+    assert v1_hashes() == V1_HASHES, "a spec frozen before #1148 changed: its records would orphan"
+
+
+@pytest.mark.parametrize("name", sorted(P2_MAKERS))
+def test_a_protocol_2_spec_refuses_too_few_seeds_repeats_or_unsorted_edges(
+    tmp_path, monkeypatch, config_cache, name
+):
+    """Fewer than 20 seeds, a repeated seed, and edges that do not strictly increase are each a
+    ValueError when the spec is made; 20 distinct seeds and increasing edges are taken."""
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    make = P2_MAKERS[name]
+    ok = make(protocol=2, null_seeds=SEEDS, odds_edges=EDGES)
+    assert tuple(ok.null_seeds) == SEEDS and tuple(ok.odds_edges) == EDGES
+    for bad in (
+        {"null_seeds": SEEDS[:19]},
+        {"null_seeds": (*SEEDS[:19], SEEDS[0])},
+        {"odds_edges": (7.0, 3.0, 15.0)},
+        {"odds_edges": (3.0, 3.0, 15.0)},
+    ):
+        kw = {"null_seeds": SEEDS, "odds_edges": EDGES} | bad
+        with pytest.raises(ValueError):
+            make(protocol=2, **kw)
+
+
+# =========================================================================== the worlds
+
+
+def with_spine(frame: pd.DataFrame) -> pd.DataFrame:
+    """venue, race_no, horse_no and post_utc (every 30 minutes from 00:50 UTC), so the day cap can
+    order a race day's tickets."""
+    race_no = frame["race_id"].astype(str).str.rsplit("-R", n=1).str[1].astype(int) + 1
+    horse_no = frame["horse_id"].astype(str).str.rsplit("-H", n=1).str[1].astype(int) + 1
+    start = pd.to_datetime(
+        [datetime(d.year, d.month, d.day, 0, 50, tzinfo=UTC) for d in frame["race_date"]],
+        utc=True,
+    )
+    post = start + pd.to_timedelta((race_no.to_numpy() - 1) * 30, unit="min")
+    return frame.assign(
+        venue="05",
+        race_no=race_no.to_numpy(dtype=np.int64),
+        horse_no=horse_no.to_numpy(dtype=np.int64),
+        post_utc=post,
+    )
+
+
+def null_world(seed: int = 1148) -> S.World:
+    """The watch-confirm world with the spine, a constant winner's dividend, a flat surface and the
+    banded `win_odds` (module docstring)."""
+    base = W.make_world(seed=seed, late=False)
+    frame = with_spine(base.frame)
+    won = frame["won"].astype(bool).to_numpy()
+    cp = frame["checkpoint"].to_numpy()
+    frame["win_dividend"] = np.where(won, DIVIDEND, np.nan)
+    frame["win_odds"] = np.where(cp == 6, np.where(won, ODDS_WON, ODDS_LOST), ODDS_T11)
+    frame["surface"] = "turf"
+    return S.World(frame=frame, members=base.members)
+
+
+def null_fields(cls) -> dict:
+    """SEEDS and EDGES as `cls`'s null fields; none while the spec has no such fields, so before
+    the implementation the run still runs and the assertions on its records name what is missing
+    (the spec tests above require the fields)."""
+    names = {f.name for f in dataclasses.fields(cls)}
+    return {k: v for k, v in (("null_seeds", SEEDS), ("odds_edges", EDGES)) if k in names}
+
+
+def stack_spec(flat: bool = False) -> E.EnsembleSpec:
+    stack = E.ensemble_spec(**{**E.V2, "members": (S.BOARD, S.FORM)})
+    return E.flat_family(stack) if flat else stack
+
+
+def watch_spec(protocol: int = 2, flat: bool = False):
+    extra = null_fields(wc.WatchConfirmSpec) | {"day_cap_yen": CAP_RUN} if protocol == 2 else {}
+    if flat:
+        extra |= {"family_id": f"{wc.P2_FAMILY}{E.FLAT}", "flat_only": True}
+    else:
+        extra |= {"flat_only": False}
+    return wc.watch_spec(
+        protocol=protocol,
+        stack=stack_spec(flat),
+        points=((1.0, False),),
+        k_grid=RUN_KS,
+        n_min=10,
+        watch_k=(1.05,),
+        move_c=(0.0,),
+        n_boot=30,
+        seed=1141,
+        **extra,
+    )
+
+
+def shape_spec():
+    return bs.shape_spec(
+        protocol=2,
+        stack=stack_spec(),
+        variables=("fav_share",),
+        k_grid=RUN_KS,
+        n_min=10,
+        move_c=0.0,
+        n_boot=30,
+        seed=1141,
+        flat_only=False,
+        day_cap_yen=CAP_RUN,
+        **null_fields(bs.BoardShapeSpec),
+    )
+
+
+# the move-interaction rows: quarterly stack folds, each fold's member_train_end eight days before
+# it starts (the incumbent member's provenance), three race days a fold, eight races a day
+MOVE_FOLDS = tuple(f"{y}-{m:02d}-01" for y in (2019, 2020) for m in (1, 4, 7, 10))
+TAKE = 0.8
+FEATURES = ("f1", "f2")
+
+
+def log_norm(x: np.ndarray) -> np.ndarray:
+    x = np.asarray(x, dtype=float)
+    top = x.max()
+    return x - top - math.log(float(np.exp(x - top).sum()))
+
+
+def move_rows(seed: int = 1148, races_per_day: int = 8) -> pd.DataFrame:
+    """One row per race x runner x checkpoint (T-11, T-6): a planted signal s the incumbent's p
+    leans on and the winner follows, a board move partly driven by s, the boards' win_odds, the
+    stack fold and its member_train_end, the spine and the forecast's features."""
+    rng = np.random.default_rng(seed)
+    rows: list[dict] = []
+    for fold in MOVE_FOLDS:
+        start = date.fromisoformat(fold)
+        train_end = pd.Timestamp(start - timedelta(days=8))
+        for offset in (5, 33, 61):
+            day = start + timedelta(days=offset)
+            for r in range(races_per_day):
+                n = int(rng.integers(7, 11))
+                a, s, f2 = rng.normal(0, 1, n), rng.normal(0, 1, n), rng.normal(0, 1, n)
+                lnq11 = log_norm(a)
+                board11 = log_norm(a + rng.normal(0, 0.1, n))
+                delta = 0.1 * f2 + 0.15 * s + rng.normal(0, 0.1, n)
+                board6 = log_norm(board11 + delta)
+                lnq6 = log_norm(lnq11 + delta + rng.normal(0, 0.05, n))
+                winner = int(np.argmax(lnq6 + 0.5 * s + rng.gumbel(size=n)))
+                dividend = round(max(110.0, 100 * TAKE / math.exp(lnq6[winner])), -1)
+                race = f"R{day:%Y%m%d}-R{r:02d}"
+                post = datetime(day.year, day.month, day.day, 0, 50, tzinfo=UTC)
+                for cp, board, lnq in ((11, board11, lnq11), (6, board6, lnq6)):
+                    p = np.exp(log_norm(lnq + 0.6 * s))
+                    for i in range(n):
+                        rows.append(
+                            {
+                                "race_id": race,
+                                "horse_id": f"{race}-H{i:02d}",
+                                "meeting_id": f"M{day:%Y%m%d}",
+                                "race_date": day,
+                                "checkpoint": cp,
+                                "p": float(p[i]),
+                                "ln_q_proj": float(lnq[i]),
+                                "win_odds": float(TAKE / math.exp(board[i])),
+                                "member_fold": fold,
+                                "member_train_end": train_end,
+                                "won": int(i == winner),
+                                "win_dividend": float(dividend) if i == winner else math.nan,
+                                "starter": True,
+                                "f1": float(lnq11[i]),
+                                "f2": float(f2[i]),
+                                "venue": "05",
+                                "race_no": r + 1,
+                                "horse_no": i + 1,
+                                "post_utc": pd.Timestamp(post + timedelta(minutes=30 * r)),
+                            }
+                        )
+    out = pd.DataFrame(rows)
+    out["checkpoint"] = out["checkpoint"].astype(np.int64)
+    out["member_train_end"] = pd.to_datetime(out["member_train_end"]).astype("datetime64[ns]")
+    return out
+
+
+def move_spec():
+    return mi.move_spec(
+        protocol=2,
+        features=FEATURES,
+        designs=("fixed_gate",),
+        k_grid=(1.0, 1.05, 1.1, 1.2, 1.5),
+        n_min=5,
+        n_boot=50,
+        seed=1068,
+        day_cap_yen=CAP_RUN,
+        **null_fields(mi.MoveSpec),
+    )
+
+
+# =========================================================================== the runs
+
+
+def _forbid_holdout(mp: pytest.MonkeyPatch) -> None:
+    def never(*args, **kwargs):
+        raise AssertionError("LockedHoldout.open was called")
+
+    mp.setattr(holdout_module.LockedHoldout, "open", never)
+
+
+def new_registry(root: Path) -> Registry:
+    path = root / "registry" / "japan.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return Registry(path, holdout_log=root / "holdout.jsonl")
+
+
+@dataclass
+class Ran:
+    spec: object
+    records: list
+    data_dir: Path
+    frame: pd.DataFrame
+    ledger: pd.DataFrame | None  # the run's bet ledger (watch confirm and board shape)
+
+
+def run_study(study: str, root: Path, world, mp: pytest.MonkeyPatch, *, protocol: int = 2):
+    """Freeze and run one study under `root` (its own data directory and registry): (spec,
+    registry, result). `world` is an S.World for watch confirm and board shape, the rows for move
+    interaction."""
+    data_dir = root / "data"
+    mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+    _forbid_holdout(mp)
+    registry = new_registry(root)
+    out_dir = data_dir / "reports"
+    if study.startswith("watch_confirm"):
+        spec = watch_spec(protocol, flat=study.endswith("flat"))
+        files = S.write_members(world.members, root / "inputs")
+        wc.freeze(registry, spec)
+        result = wc.run(files, frame=world.frame, spec=spec, registry=registry, out_dir=out_dir)
+    elif study == "board_shape":
+        spec = shape_spec()
+        files = S.write_members(world.members, root / "inputs")
+        bs.freeze(registry, spec)
+        result = bs.run(files, frame=world.frame, spec=spec, registry=registry, out_dir=out_dir)
+    else:
+        spec = move_spec()
+        mi.freeze(registry, spec)
+        result = mi.run(world, spec=spec, registry=registry, out_dir=out_dir)
+    return spec, registry, result
+
+
+STUDIES = ("watch_confirm", "watch_confirm_flat", "board_shape", "move_interaction")
+
+
+@pytest.fixture(scope="module")
+def world() -> S.World:
+    return null_world()
+
+
+@pytest.fixture(scope="module")
+def null_runs(tmp_path_factory, world) -> dict[str, Ran]:
+    """Each study's protocol-2 run: watch confirm and its flat variant and board shape on the null
+    world, move interaction on its rows."""
+    rows = move_rows()
+    days = set(rows["race_date"]) | set(world.frame["race_date"])
+    assert not any(is_holdout_day("japan", d) for d in days), "premise: development days only"
+    out = {}
+    for study in STUDIES:
+        root = tmp_path_factory.mktemp(study)
+        data = rows if study == "move_interaction" else world
+        with pytest.MonkeyPatch.context() as mp:
+            spec, registry, result = run_study(study, root, data, mp)
+        frame = rows if study == "move_interaction" else world.frame
+        ledger = pd.read_parquet(result.ledger) if hasattr(result, "ledger") else None
+        out[study] = Ran(spec, registry.records(spec.family_id), root / "data", frame, ledger)
+    return out
+
+
+def is_win_policy(study: str, record) -> bool:
+    """Module docstring: a scored record of a Win policy, the placebo rows aside."""
+    if record.status != "scored":
+        return False
+    if study == "move_interaction":
+        return record.params.get("role") != "placebo"
+    return record.params.get("rule") not in wc.PLACEBO_RULES
+
+
+def own(record) -> tuple[int, float]:
+    """The record's headline n_bets and return per 100 yen (NaN without a bet)."""
+    metrics = {m.metric: m for m in record.metrics}
+    n = int(metrics["n_bets"].value)
+    ret = float(metrics["return_per_100"].value) if n and "return_per_100" in metrics else math.nan
+    return n, ret
+
+
+def entry(record, name: str) -> dict:
+    held = record.params.get("nulls")
+    assert isinstance(held, dict), f"{record.variant}: no nulls on the record"
+    assert name in held, f"{record.variant}: no {name} null on the record"
+    return held[name]
+
+
+def check_entry(e: dict, *, n_policy: int, r_policy: float, what) -> None:
+    """The entry's shape (module docstring) and its mean and p_value from its own seeds."""
+    assert not e.get("error"), (what, e.get("error"))
+    assert [int(s) for s in e["seeds"]] == list(SEEDS), (what, e["seeds"])
+    n, r = list(e["n_bets"]), list(e["return_per_100"])
+    assert len(n) == len(r) == len(SEEDS), (what, len(n), len(r))
+    finite = []
+    for i, (ni, ri) in enumerate(zip(n, r, strict=True)):
+        assert int(ni) == ni and ni >= 0, (what, i, ni)
+        if ni == 0:
+            assert ri is None, (what, i, "a seed without a bet has no return", ri)
+        else:
+            assert ri is not None and math.isfinite(float(ri)), (what, i, ri)
+            finite.append(float(ri))
+    if finite:
+        assert e["mean"] == pytest.approx(float(np.mean(finite))), (what, e["mean"])
+    else:
+        assert e["mean"] is None, (what, e["mean"])
+    if n_policy == 0 or not finite:
+        assert e["p_value"] is None, (what, e["p_value"])
+        return
+    eps = 1e-9 * max(1.0, abs(r_policy))
+    above = sum(x > r_policy + eps for x in finite)  # strictly above, whatever the tie rule
+    at_least = sum(x >= r_policy - eps for x in finite)
+    lo, hi = (1 + above) / (1 + len(finite)), (1 + at_least) / (1 + len(finite))
+    p = e["p_value"]
+    assert p is not None and lo - 1e-12 <= float(p) <= hi + 1e-12, (what, p, lo, hi)
+
+
+def check_cash_and_power(record) -> None:
+    """p_against_cash agrees with the headline CI; bets_needed is bets_for_edge of the SD."""
+    n, ret = own(record)
+    what = record.variant
+    p = record.params.get("p_against_cash", "absent")
+    sd = record.params.get("sd_per_100", "absent")
+    needed = record.params.get("bets_needed", "absent")
+    assert "absent" not in (p, sd, needed), (what, p, sd, needed)
+    if n == 0:
+        assert p is None, (what, p)
+    else:
+        assert p is not None and 0.0 <= float(p) <= 1.0, (what, p)
+        ret_metric = next(m for m in record.metrics if m.metric == "return_per_100")
+        if ret_metric.lo is not None and ret_metric.lo > 100.0:
+            assert float(p) < 0.5, (what, "lower bound above cash", p)
+        if ret_metric.hi is not None and ret_metric.hi < 100.0:
+            assert float(p) > 0.5, (what, "upper bound below cash", p)
+    if n < 2:
+        assert sd is None and needed is None, (what, sd, needed)
+        return
+    assert sd is not None and math.isfinite(float(sd)) and float(sd) >= 0.0, (what, sd)
+    assert isinstance(needed, int) and needed in ceilings(own_bets_needed(float(sd), **POWER)), (
+        what,
+        sd,
+        needed,
+    )
+
+
+# the Win policies each run must hold (a premise: the worlds bet them all)
+WIN_KINDS = {
+    "watch_confirm": (
+        "rule",
+        {
+            "fixed_k",
+            "walk_forward_mean",
+            "walk_forward_lower",
+            "rank",
+            "watch_confirm",
+            "t6_flags",
+            "crowd_move",
+        },
+    ),  # fmt: skip
+    "board_shape": ("rule", {"incumbent", "candidate", "c4", "selector"}),
+    "move_interaction": ("role", {"incumbent", "design", "selector", "c4"}),
+}
+WIN_KINDS["watch_confirm_flat"] = WIN_KINDS["watch_confirm"]
+
+
+# =========================================================================== 3. on every record
+
+
+@pytest.mark.parametrize("study", STUDIES)
+def test_every_protocol_2_win_policy_records_both_nulls_cash_and_power(null_runs, study):
+    """Every scored Win-policy record of a protocol-2 run (watch confirm and its flat family,
+    board shape, move interaction) carries the placebo_full and the odds-matched null over the
+    spec's 20 seeds (per-seed bets and returns, their mean and the p of the policy's uncapped
+    return), its p against cash and the bets a +5% edge needs at its SD. Every bet of these worlds
+    has a Win price, so every odds-matched seed draws as many runners as the policy bet."""
+    ran = null_runs[study]
+    assert ran.records, f"{study}: no record"
+    key, kinds = WIN_KINDS[study]
+    policies = [r for r in ran.records if is_win_policy(study, r)]
+    assert kinds <= {r.params.get(key) for r in policies}, (study, sorted(kinds))
+    assert any(own(r)[0] > 0 for r in policies), f"premise: {study} has a policy with bets"
+    placebos = [r for r in ran.records if r.status == "scored" and not is_win_policy(study, r)]
+    assert placebos, f"premise: {study} records its placebo rows (they need no null)"
+    if hasattr(ran.spec, "null_seeds"):
+        assert tuple(ran.spec.null_seeds) == SEEDS
+    for record in policies:
+        n, ret = own(record)
+        for name in ("placebo_full", "odds_matched"):
+            check_entry(entry(record, name), n_policy=n, r_policy=ret, what=(record.variant, name))
+        assert list(entry(record, "odds_matched")["n_bets"]) == [n] * len(SEEDS), record.variant
+        check_cash_and_power(record)
+
+
+def test_protocol_1_records_carry_none_of_it(null_runs, world, tmp_path):
+    """The protocol-2 watch-confirm records carry the nulls; a protocol-1 run on the same world
+    records none of the new figures, its records as before."""
+    p2 = [r for r in null_runs["watch_confirm"].records if is_win_policy("watch_confirm", r)]
+    assert p2 and all("nulls" in r.params for r in p2), "the protocol-2 records carry no nulls"
+    with pytest.MonkeyPatch.context() as mp:
+        spec, registry, _ = run_study("watch_confirm", tmp_path, world, mp, protocol=1)
+    records = registry.records(spec.family_id)
+    assert records and all(r.status == "scored" for r in records), [r.status for r in records]
+    for key in ("nulls", "p_against_cash", "bets_needed", "return_per_100_capped"):
+        assert not any(key in r.params for r in records), key
+
+
+# =========================================================================== 4. uncapped headline
+
+
+def ledger_bets(ran: Ran, record) -> pd.DataFrame:
+    option = f"{ran.spec.family_id}/{record.variant}"
+    return ran.ledger.loc[ran.ledger["option_id"] == option]
+
+
+@pytest.mark.parametrize("study", ["watch_confirm", "board_shape"])
+def test_the_headline_and_the_ledger_are_uncapped_and_the_cap_descriptive(null_runs, study):
+    """With a cap of five tickets a day binding, each Win policy's headline (n_bets, return per
+    ¥100) is that of every bet in its ledger rows, which keep more than five tickets on some race
+    day; its per-bet SD is that of those bets, and its capped return a descriptive param beside
+    the cap."""
+    ran = null_runs[study]
+    assert ran.ledger is not None and len(ran.ledger), "premise: a ledger"
+    over = 0
+    for record in ran.records:
+        if not is_win_policy(study, record):
+            continue
+        n, ret = own(record)
+        bets = ledger_bets(ran, record)
+        assert len(bets) == n, (record.variant, len(bets), n)
+        cap = record.params.get("day_cap")
+        assert cap == CAP_RUN, (record.variant, cap)
+        assert "return_per_100_capped" in record.params, record.variant
+        if n == 0:
+            continue
+        per_bet = 100.0 * bets["paid"].to_numpy(dtype=float) / bets["stake"].to_numpy(dtype=float)
+        assert set(bets["stake"].astype(float)) == {float(STAKE)}, record.variant
+        assert ret == pytest.approx(float(per_bet.mean())), (record.variant, ret)
+        if n >= 2:
+            sd = float(np.std(per_bet, ddof=1))
+            assert record.params["sd_per_100"] == pytest.approx(sd), (record.variant, sd)
+        if bets.groupby(bets["race_date"].astype(str)).size().max() > CAP_RUN // STAKE:
+            over += 1
+            capped = record.params["return_per_100_capped"]
+            assert capped is not None and math.isfinite(float(capped)), (record.variant, capped)
+    assert over, "the ledgers keep no race day past the cap: the bets are capped"
+
+
+def point_rows(ran: Ran, member11: str, member6: str) -> tuple[pd.DataFrame, dict[str, date]]:
+    """The grid point's scored rows at T-11 and T-6 (the frame's rows, spine included, with the
+    exported p and member_fold) and its stack folds' train_ends, from the run's member exports."""
+    folder = ran.data_dir / "features" / "japan" / "members"
+    exports, parts = [], []
+    for cp, name in ((11, member11), (6, member6)):
+        export = S.read_export(folder, name)
+        assert len(export), f"premise: the run exported {name}"
+        exports.append(export)
+        keyed = export[["race_id", "horse_id", "member_fold"]].astype(
+            {"race_id": str, "horse_id": str, "member_fold": str}
+        )
+        rows = S.at_checkpoint(ran.frame, cp, export).merge(
+            keyed, on=["race_id", "horse_id"], validate="one_to_one"
+        )
+        parts.append(rows.loc[np.isfinite(rows["p"].to_numpy(dtype=float))])
+    return pd.concat(parts, ignore_index=True), wc.fold_train_ends(*exports)
+
+
+def settled(bets: pd.DataFrame) -> tuple[int, float | None]:
+    """(bets, return per 100 yen or None), uncapped: every winner pays its win_dividend, every
+    runner here started."""
+    if not len(bets):
+        return 0, None
+    paid = np.where(bets["won"].astype(bool), bets["win_dividend"].astype(float), 0.0)
+    return len(bets), float(paid.mean())
+
+
+def at_k(rows: pd.DataFrame, k: dict | float) -> pd.DataFrame:
+    if isinstance(k, dict):
+        ks = np.array([k.get(f, math.nan) for f in rows["member_fold"].astype(str)], dtype=float)
+    else:
+        ks = np.full(len(rows), float(k))
+    ks = np.where(np.isfinite(ks), ks, np.inf)  # a fold without a k bets nothing
+    return rows.loc[W.ratio(rows) >= ks]
+
+
+def test_a_fixed_k_rule_scores_every_bet_and_keeps_the_capped_return_beside(null_runs):
+    """The T-6 fixed-k rule at 1.25 on the run's own exported p: its headline is every runner at
+    ratio >= 1.25 settled at ¥1,000 (no cap); its capped return is those bets through
+    betting.day_cap.cap_bets at the run's five-ticket cap (decided at T-6, a race's tickets by the
+    ratio); the two differ."""
+    ran = null_runs["watch_confirm"]
+    by = {r.variant: r for r in ran.records}
+    fixed, wf = by[f"fixed_k@T-6|{LABEL}|k1.25"], by[f"walk_forward_mean@T-11|{LABEL}"]
+    rows, _ = point_rows(ran, str(wf.params["member"]), str(fixed.params["member"]))
+    t6 = rows.loc[rows["checkpoint"].to_numpy() == 6].reset_index(drop=True)
+    bets = at_k(t6, 1.25).reset_index(drop=True)
+    n, want = settled(bets)
+    capped = day_cap.cap_bets(
+        bets.assign(stake=float(STAKE)), checkpoint=6, ratio=W.ratio(bets), cap_yen=CAP_RUN
+    )
+    _, want_capped = settled(capped.bets)
+    assert capped.tickets_dropped > 0 and want_capped != pytest.approx(want), "premise: it binds"
+    got_n, got = own(fixed)
+    assert (got_n, got) == (n, pytest.approx(want)), (got_n, got, n, want)
+    assert fixed.params.get("return_per_100_capped") == pytest.approx(want_capped)
+
+
+# =========================================================================== 5. odds matched
+
+
+@pytest.mark.parametrize("study", ["watch_confirm", "board_shape"])
+def test_the_odds_matched_null_bands_the_win_price_of_the_decision_board(null_runs, study):
+    """Banded on the decision board's Win price, a T-6 policy's draw from its uncapped bets holds
+    exactly its own winners (at T-6 the winners alone are priced in band 0), so every seed returns
+    the policy's own uncapped return; a T-11 policy's draw is uniform over its fold's runners
+    (every T-11 price in one band), so its seeds do not all return the policy's own. Banding on
+    the final odds, on ln_q_proj or on the other checkpoint's board fails one or the other."""
+    ran = null_runs[study]
+    checked = {6: 0, 11: 0}
+    for record in ran.records:
+        if not is_win_policy(study, record):
+            continue
+        n, ret = own(record)
+        if n == 0:
+            continue
+        om = entry(record, "odds_matched")
+        returns = [float(x) for x in om["return_per_100"]]
+        cp = int(record.params["checkpoint"])
+        if cp == 6:
+            assert returns == pytest.approx([ret] * len(SEEDS)), (record.variant, ret, returns)
+            checked[6] += 1
+        elif n >= 10:
+            assert any(abs(x - ret) > 1e-6 for x in returns), (record.variant, ret, returns)
+            checked[11] += 1
+    assert checked[6], f"premise: {study} has a T-6 policy with bets"
+    if study == "watch_confirm":
+        assert checked[11], "premise: a T-11 policy with at least 10 bets"
+
+
+# =========================================================================== 6. placebo_full
+
+
+def test_the_placebo_full_null_reruns_the_walk_forward_k_on_each_seeds_rows(null_runs):
+    """The placebo_full null of the T-11 walk-forward rule picks each fold's k anew on each
+    seed's permuted rows (one permutation of the point's T-11 and T-6 rows, the embargo's
+    train_ends), never the real run's picks replayed (which give other bets on some seed), and
+    settles them uncapped; the fixed-k rule at T-6 is its threshold on the permuted T-6 rows."""
+    ran = null_runs["watch_confirm"]
+    spec = ran.spec
+    by = {r.variant: r for r in ran.records}
+    wf, fixed = by[f"walk_forward_mean@T-11|{LABEL}"], by[f"fixed_k@T-6|{LABEL}|k1.25"]
+    rows, ends = point_rows(ran, str(wf.params["member"]), str(fixed.params["member"]))
+    real_picks = {str(f): (math.nan if k is None else float(k))
+                  for f, k in wf.params["picks"].items()}  # fmt: skip
+    assert any(math.isfinite(k) for k in real_picks.values()), "premise: the real run picked a k"
+
+    want_wf, replayed, want_fixed = [], [], []
+    for seed in SEEDS:
+        fake = wc.placebo_full(rows, seed=seed)
+        t11 = fake.loc[fake["checkpoint"].to_numpy() == 11].reset_index(drop=True)
+        t6 = fake.loc[fake["checkpoint"].to_numpy() == 6].reset_index(drop=True)
+        picks = wc.walk_forward_k(
+            t11,
+            ks=spec.k_grid,
+            n_min=spec.n_min,
+            objective="mean",
+            n_boot=spec.n_boot,
+            seed=spec.seed,
+            train_ends=ends,
+        )
+        anew = dict(zip(picks["member_fold"].astype(str), picks["k"].astype(float), strict=True))
+        want_wf.append(settled(at_k(t11, anew)))
+        replayed.append(settled(at_k(t11, real_picks)))
+        want_fixed.append(settled(at_k(t6, 1.25)))
+    assert replayed != want_wf, "premise: replaying the real picks would give the same null"
+
+    for record, want in ((wf, want_wf), (fixed, want_fixed)):
+        e = entry(record, "placebo_full")
+        assert [int(s) for s in e["seeds"]] == list(SEEDS), record.variant
+        got = list(zip(e["n_bets"], e["return_per_100"], strict=True))
+        assert [int(n) for n, _ in got] == [n for n, _ in want], (record.variant, got, want)
+        for (_, r), (_, w) in zip(got, want, strict=True):
+            assert (r is None and w is None) or r == pytest.approx(w), (record.variant, got, want)
+
+
+# (study, model policies whose bets move with p, a no-model rule whose bets never do)
+MOVING = {
+    "watch_confirm": (
+        [f"walk_forward_mean@T-11|{LABEL}", f"watch_confirm@T-6|{LABEL}|kwwf|m>0"],
+        ["crowd_move@T-6|m>0"],
+    ),
+    "board_shape": (["incumbent@T-6", "c4@T-6", "selector@T-6"], []),
+    "move_interaction": (["incumbent|watch_confirm", "fixed_gate|observed"], []),
+}
+
+
+@pytest.mark.parametrize("study", sorted(MOVING))
+def test_the_placebo_full_null_moves_a_model_policy_and_leaves_a_crowd_rule(null_runs, study):
+    """placebo_full permutes the stack's residual only: a policy that reads p bets otherwise on
+    some seed, while the crowd-move rule (no model) returns its own uncapped figures on every
+    seed."""
+    ran = null_runs[study]
+    by = {r.variant: r for r in ran.records}
+    model, crowd = MOVING[study]
+    for variant in model:
+        assert variant in by, (study, variant, sorted(by))
+        n, ret = own(by[variant])
+        assert n > 0, f"premise: {variant} bets"
+        e = entry(by[variant], "placebo_full")
+        pairs = list(zip(e["n_bets"], e["return_per_100"], strict=True))
+        assert any(int(k) != n or r is None or abs(float(r) - ret) > 1e-9 for k, r in pairs), (
+            study,
+            variant,
+            "every seed returned the policy's own figures",
+        )
+    for variant in crowd:
+        n, ret = own(by[variant])
+        assert n > 0, f"premise: {variant} bets"
+        e = entry(by[variant], "placebo_full")
+        assert [int(k) for k in e["n_bets"]] == [n] * len(SEEDS), variant
+        assert [float(r) for r in e["return_per_100"]] == pytest.approx([ret] * len(SEEDS))
+
+
+# =========================================================================== 7. a failed null
+
+
+@pytest.mark.parametrize("study", ["watch_confirm", "board_shape"])
+def test_a_protocol_2_run_without_the_win_price_is_a_failed_record(world, tmp_path, study):
+    """Without the frame's win_odds no odds-matched null can be drawn: the protocol-2 run raises a
+    ValueError naming it and appends the family's failed record, never a scored record without
+    the null. Protocol 1 needs no win_odds and records no null (watch confirm, the same frame)."""
+    bare = S.World(frame=world.frame.drop(columns=["win_odds"]), members=world.members)
+    root = tmp_path / "p2"
+    with pytest.MonkeyPatch.context() as mp:
+        spec = watch_spec() if study == "watch_confirm" else shape_spec()
+        with pytest.raises(ValueError, match="win_odds"):
+            run_study(study, root, bare, mp)
+    records = new_registry(root).records(spec.family_id)
+    assert records, "the failed run left no record"
+    assert all(r.status == "failed" for r in records), [(r.variant, r.status) for r in records]
+    assert any("win_odds" in str((r.notes or {}).get("error", "")) for r in records), [
+        r.notes for r in records
+    ]
+    if study != "watch_confirm":
+        return
+    with pytest.MonkeyPatch.context() as mp:
+        spec1, registry, _ = run_study("watch_confirm", tmp_path / "p1", bare, mp, protocol=1)
+    records = registry.records(spec1.family_id)
+    assert records and all(r.status == "scored" for r in records), [r.status for r in records]
+    assert not any("nulls" in r.params for r in records)

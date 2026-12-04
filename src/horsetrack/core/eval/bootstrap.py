@@ -73,10 +73,23 @@ def paired_bootstrap(
 
     values = diff.to_numpy(dtype=float)
     codes, _ = pd.factorize(cluster_of, sort=True)
+    means = cluster_means(values, codes, n_boot=n_boot, seed=seed)
+
+    return Interval(
+        mean=float(values.mean()),
+        lo=float(np.quantile(means, 1.0 - level)),
+        hi=float(np.quantile(means, level)),
+        n_clusters=int(codes.max()) + 1,
+    )
+
+
+def cluster_means(values: np.ndarray, codes: np.ndarray, *, n_boot: int, seed: int) -> np.ndarray:
+    """The `n_boot` bootstrap replicates of the per-row mean of `values`, each drawing as many
+    clusters as there are (`codes`, 0 to n - 1 per row) with replacement (numpy
+    default_rng(seed)): `paired_bootstrap`'s replicates, whose quantiles are its bounds."""
     n_clusters = int(codes.max()) + 1
     sums = np.bincount(codes, weights=values, minlength=n_clusters)
     sizes = np.bincount(codes, minlength=n_clusters).astype(float)
-
     rng = np.random.default_rng(seed)
     chunk = max(1, _MAX_DRAWS_PER_CHUNK // n_clusters)
     means = np.empty(n_boot)
@@ -84,10 +97,4 @@ def paired_bootstrap(
         stop = min(start + chunk, n_boot)
         drawn = rng.integers(0, n_clusters, size=(stop - start, n_clusters))
         means[start:stop] = sums[drawn].sum(axis=1) / sizes[drawn].sum(axis=1)
-
-    return Interval(
-        mean=float(values.mean()),
-        lo=float(np.quantile(means, 1.0 - level)),
-        hi=float(np.quantile(means, level)),
-        n_clusters=n_clusters,
-    )
+    return means

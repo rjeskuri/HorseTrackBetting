@@ -15,22 +15,40 @@ shuffled-p placebo (`watch_confirm.shuffled_p`, a descriptive row):
 
 Each takes at least `MIN_SEEDS` distinct seeds, no seed twice, and returns the columns `COLUMNS`
 (seed, n_bets, return_per_100; NaN without a bet). Pure: no I/O, no registry.
+
+#1148 (the reruns; the owner's decisions of 2026-12-05): a protocol-2 run scores every Win policy
+uncapped (`uncapped_summary`: the headline of every bet at the spec's stake, the day cap's return
+descriptive beside it), against cash (`p_against_cash`, from the replicates of the meeting
+bootstrap behind the headline's CI) and by the bets a +5% edge needs at its per-bet SD
+(`bets_for_edge`), and records both nulls on it (`entry`, `error_entry`). `placebo_full_runs`
+permutes once per seed and reruns every policy of a study on the same permuted rows; `OddsPool`
+bands a candidate set once for every policy and seed drawn from it. The frozen body's part is
+`spec_body`, the record's `record_params`, the report's `report_lines`.
 """
 
 from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
 
+from horsetrack.core.eval.bootstrap import cluster_means
 from horsetrack.countries.japan.research import mining
-from horsetrack.countries.japan.research import watch_confirm as wc
 
 MIN_SEEDS = 20
 COLUMNS = ["seed", "n_bets", "return_per_100"]
+# #1148: a protocol-2 spec's defaults. Ruling: 20 seeds from the ticket's number; the Win bands of
+# config/pool_depth.yaml (odds_bands WIN: <=2, 2-3, 3-5, 5-10, 10-20, 20-50, >50).
+NULL_SEEDS = tuple(range(1148, 1148 + MIN_SEEDS))
+ODDS_EDGES = (2.0, 3.0, 5.0, 10.0, 20.0, 50.0)
+# the owner's target (2026-12-05): +5% per ¥100 at a one-sided 5% test with 80% power
+EDGE, ALPHA, POWER = 5.0, 0.05, 0.8
+CASH = 100.0  # no bet returns its stake
+NAMES = ("placebo_full", "odds_matched")
 
 
 def check_seeds(seeds: Iterable[int]) -> tuple[int, ...]:
@@ -40,6 +58,16 @@ def check_seeds(seeds: Iterable[int]) -> tuple[int, ...]:
         raise ValueError(f"a null's seeds must be distinct: {out}")
     if len(out) < MIN_SEEDS:
         raise ValueError(f"a null takes at least {MIN_SEEDS} seeds, got {len(out)}")
+    return out
+
+
+def check_edges(edges: Iterable[float]) -> tuple[float, ...]:
+    """`edges` as floats: at least one, finite and strictly increasing, else ValueError."""
+    out = tuple(float(e) for e in edges)
+    if not out or not all(math.isfinite(e) for e in out):
+        raise ValueError(f"edges must be finite numbers, at least one: {out}")
+    if any(b <= a for a, b in zip(out, out[1:], strict=False)):
+        raise ValueError(f"edges must be increasing: {out}")
     return out
 
 
@@ -55,11 +83,60 @@ def placebo_full_null(
 ) -> pd.DataFrame:
     """Per seed, `policy` (rows -> bets with stake and payout, its own selection steps inside) on
     `watch_confirm.placebo_full(rows, seed=seed)`, settled: n_bets and 100 x paid / staked."""
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
     out = []
     for seed in check_seeds(seeds):
         bets = policy(wc.placebo_full(rows, seed=seed))
         out.append((seed, len(bets), mining.per_100(bets)))
     return _frame(out)
+
+
+def attempt(make: Callable[[], pd.DataFrame]) -> pd.DataFrame | Exception:
+    """`make()`'s bets, or the exception that stopped it (one policy's failure, the rest go on)."""
+    try:
+        return make()
+    except Exception as exc:  # recorded on that policy's null entry
+        return exc
+
+
+def placebo_full_runs(
+    rows: pd.DataFrame,
+    policies: Callable[[pd.DataFrame], Iterable[tuple[str, pd.DataFrame | Exception]]],
+    *,
+    seeds: Iterable[int],
+    columns: Sequence[str] = ("p",),
+) -> dict[str, pd.DataFrame | str]:
+    """`placebo_full_null` for every policy of a study at once (#1148): per seed ONE
+    `watch_confirm.placebo_full` of `rows` (each of `columns` a policy's p, every one moved by
+    that one permutation), then `policies(fake)`, each policy's (variant, bets) with every
+    fitting and selection step rerun on the permuted rows (or the exception that stopped it),
+    each settled at once and released. Per variant its rows (`COLUMNS`, a row per seed) or the
+    error text that stopped it."""
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    seeds = check_seeds(seeds)
+    got: dict[str, list[tuple[int, int, float]]] = {}
+    errors: dict[str, str] = {}
+    for seed in seeds:
+        fake = wc.placebo_full(rows, seed=seed, columns=columns)
+        for variant, bets in policies(fake):
+            if variant in errors:
+                continue
+            if isinstance(bets, Exception):
+                errors[variant] = f"seed {seed}: {type(bets).__name__}: {bets}"
+                continue
+            got.setdefault(variant, []).append((seed, len(bets), mining.per_100(bets)))
+        del fake
+    out: dict[str, pd.DataFrame | str] = dict(errors)
+    for variant, held in got.items():
+        if variant in errors:
+            continue
+        if [s for s, _, _ in held] != list(seeds):
+            out[variant] = "the policy was not rerun on every seed"
+        else:
+            out[variant] = _frame(held)
+    return out
 
 
 def odds_bands(odds, edges: Sequence[float]) -> np.ndarray:
@@ -70,10 +147,91 @@ def odds_bands(odds, edges: Sequence[float]) -> np.ndarray:
     return np.where(np.isfinite(values), bands, -1)
 
 
+KEYS = ("race_id", "horse_id")
+
+
 def _cells(frame: pd.DataFrame, edges: Sequence[float]) -> list[tuple[str, int]]:
     """Each row's (member_fold, Win odds band)."""
     folds = frame["member_fold"].astype(str).to_numpy(dtype=object).tolist()
     return list(zip(folds, odds_bands(frame["win_odds"], edges).tolist(), strict=True))
+
+
+class OddsPool:
+    """The candidates of `odds_matched_draw`, banded once (#1148): each (member_fold, Win odds
+    band) cell's candidate positions in input order and each candidate's return per 100 yen
+    (`mining.win_payout`'s; a winner without a win_dividend refused only when drawn), so every
+    policy and seed drawn from one candidate set draws as `odds_matched_draw` would."""
+
+    def __init__(self, candidates: pd.DataFrame, edges: Sequence[float]) -> None:
+        self.edges = check_edges(edges)
+        self.candidates = candidates
+        lists: dict[tuple[str, int], list[int]] = {}
+        for i, cell in enumerate(_cells(candidates, self.edges)):
+            lists.setdefault(cell, []).append(i)
+        self.have = {cell: np.asarray(at, dtype=int) for cell, at in lists.items()}
+        refund = ~mining.starters(candidates)
+        won = candidates["won"].to_numpy(dtype=bool) & ~refund
+        dividend = candidates["win_dividend"].to_numpy(dtype=float)
+        self.bad = won & ~np.isfinite(dividend)
+        self.paid = np.where(refund, 100.0, np.where(won & ~self.bad, dividend, 0.0))
+        self._keys: pd.MultiIndex | None = None
+
+    def _picks(self, bets: pd.DataFrame, seed: int) -> np.ndarray:
+        want = Counter(cell for cell in _cells(bets, self.edges) if cell[1] >= 0)
+        rng = np.random.default_rng(seed)
+        picked: list[int] = []
+        for cell in sorted(want):
+            pool = self.have.get(cell, np.zeros(0, dtype=int))
+            n = want[cell]
+            if len(pool) < n:
+                raise ValueError(f"cell {cell} has {len(pool)} candidates for {n} bets")
+            picked += pool[rng.choice(len(pool), size=n, replace=False)].tolist()
+        return np.asarray(sorted(picked), dtype=int)
+
+    def draw(self, bets: pd.DataFrame, *, seed: int) -> pd.DataFrame:
+        """`odds_matched_draw` from these candidates."""
+        return self.candidates.iloc[self._picks(bets, seed)].reset_index(drop=True)
+
+    def null(self, bets: pd.DataFrame, *, seeds: Iterable[int]) -> pd.DataFrame:
+        """`odds_matched_null` from these candidates."""
+        out = []
+        for seed in check_seeds(seeds):
+            at = self._picks(bets, seed)
+            if self.bad[at].any():
+                raise ValueError("a winning bet has no win_dividend")
+            out.append((seed, len(at), float(self.paid[at].mean()) if len(at) else math.nan))
+        return _frame(out)
+
+    def matched(self, bets: pd.DataFrame) -> pd.DataFrame:
+        """`bets` as the null reads them: each bet's member_fold and win_odds those of its own
+        candidate row (race_id, horse_id), the decision board's; a bet that is not a candidate
+        has no price, so no cell."""
+        if self._keys is None:
+            keys = pd.MultiIndex.from_arrays(
+                [self.candidates[c].astype(str).to_numpy(dtype=object) for c in KEYS]
+            )
+            if not keys.is_unique:
+                raise ValueError("a candidate runner is listed twice at its checkpoint")
+            self._keys = keys
+        at = self._keys.get_indexer(
+            pd.MultiIndex.from_arrays([bets[c].astype(str).to_numpy(dtype=object) for c in KEYS])
+        )
+        found = at >= 0
+        folds = self.candidates["member_fold"].astype(str).to_numpy(dtype=object)
+        odds = self.candidates["win_odds"].to_numpy(dtype=float)
+        return pd.DataFrame(
+            {
+                "member_fold": np.where(found, folds[np.maximum(at, 0)], None),
+                "win_odds": np.where(found, odds[np.maximum(at, 0)], np.nan),
+            }
+        )
+
+    def entry(self, bets: pd.DataFrame, *, seeds: Iterable[int], own: float) -> dict:
+        """The odds-matched null entry of a policy's uncapped `bets` (`entry`), or its error."""
+        try:
+            return entry(self.null(self.matched(bets), seeds=seeds), n_bets=len(bets), own=own)
+        except Exception as exc:  # recorded on the policy's record; the run goes on
+            return error_entry(seeds, f"{type(exc).__name__}: {exc}")
 
 
 def odds_matched_draw(
@@ -83,22 +241,7 @@ def odds_matched_draw(
     cell order, as many as the bets hold there, uniformly without replacement among that cell's
     candidates (numpy default_rng(seed)). A bet or candidate without a Win price is in no cell (a
     bet of none is not matched); a cell with fewer candidates than bets is a ValueError."""
-    edges = tuple(float(e) for e in edges)
-    if list(edges) != sorted(edges) or len(set(edges)) != len(edges):
-        raise ValueError(f"edges must be increasing: {edges}")
-    want = Counter(cell for cell in _cells(bets, edges) if cell[1] >= 0)
-    have: dict[tuple[str, int], list[int]] = {}
-    for i, cell in enumerate(_cells(candidates, edges)):
-        have.setdefault(cell, []).append(i)
-    rng = np.random.default_rng(seed)
-    picked: list[int] = []
-    for cell in sorted(want):
-        pool = np.asarray(have.get(cell, []), dtype=int)
-        n = want[cell]
-        if len(pool) < n:
-            raise ValueError(f"cell {cell} has {len(pool)} candidates for {n} bets")
-        picked += pool[rng.choice(len(pool), size=n, replace=False)].tolist()
-    return candidates.iloc[sorted(picked)].reset_index(drop=True)
+    return OddsPool(candidates, edges).draw(bets, seed=seed)
 
 
 def odds_matched_null(
@@ -110,9 +253,246 @@ def odds_matched_null(
 ) -> pd.DataFrame:
     """Per seed, `odds_matched_draw`'s runners as flat Win bets settled at win_dividend
     (`mining.win_payout`): n_bets and the mean return per 100 yen (NaN without a bet)."""
-    out = []
-    for seed in check_seeds(seeds):
-        drawn = odds_matched_draw(bets, candidates, seed=seed, edges=edges)
-        paid = mining.win_payout(drawn)[0] if len(drawn) else np.array([])
-        out.append((seed, len(drawn), float(paid.mean()) if len(paid) else math.nan))
-    return _frame(out)
+    return OddsPool(candidates, edges).null(bets, seeds=seeds)
+
+
+# --------------------------------------------------------------------------- #1148: the record
+
+
+def bets_for_edge(sd: float, *, edge: float, alpha: float, power: float) -> int:
+    """The bets a one-sided test at level `alpha` needs to detect a mean return per ¥100 of 100 +
+    `edge` against 100 with `power`, at a per-bet SD `sd` of the return per ¥100: ((z_{1-alpha}
+    + z_power) x sd / edge) ** 2 rounded up; 0 at sd 0. A negative or non-finite sd, an edge
+    <= 0, or an alpha or power outside (0, 1) is a ValueError."""
+    sd, edge, alpha, power = float(sd), float(edge), float(alpha), float(power)
+    if not math.isfinite(sd) or sd < 0:
+        raise ValueError(f"sd must be a finite number >= 0, got {sd}")
+    if not math.isfinite(edge) or edge <= 0:
+        raise ValueError(f"edge must be a positive number, got {edge}")
+    for name, value in (("alpha", alpha), ("power", power)):
+        if not 0.0 < value < 1.0:
+            raise ValueError(f"{name} must be in (0, 1), got {value}")
+    z = NormalDist().inv_cdf
+    return int(math.ceil(((z(1.0 - alpha) + z(power)) * sd / edge) ** 2))
+
+
+def per_bet(bets: pd.DataFrame) -> np.ndarray:
+    """Each bet's return per ¥100: 100 x payout / stake."""
+    return 100.0 * bets["payout"].to_numpy(dtype=float) / bets["stake"].to_numpy(dtype=float)
+
+
+def p_against_cash(bets: pd.DataFrame, *, n_boot: int, seed: int) -> float | None:
+    """The one-sided p of the bets' return per ¥100 against cash (100): (1 + the replicates at or
+    below 100) / (1 + n_boot), over the replicates of the meeting bootstrap behind the headline's
+    CI (`core.eval.bootstrap.cluster_means`, the per-bet returns clustered by meeting_id, the same
+    n_boot and seed as `watch_confirm._settle`), so it is below 1 - level exactly when the CI's
+    lower bound clears 100. None without a bet."""
+    if not len(bets):
+        return None
+    codes, _ = pd.factorize(bets["meeting_id"].astype(str).to_numpy(dtype=object), sort=True)
+    means = cluster_means(per_bet(bets), codes, n_boot=n_boot, seed=seed)
+    return float((1 + int((means <= CASH).sum())) / (1 + len(means)))
+
+
+def cash_and_power(bets: pd.DataFrame, *, n_boot: int, seed: int) -> dict:
+    """p_against_cash, sd_per_100 (the per-bet SD, ddof 1; None with fewer than two bets) and
+    bets_needed (`bets_for_edge` at the owner's +5%, None without an SD)."""
+    sd = float(np.std(per_bet(bets), ddof=1)) if len(bets) >= 2 else None
+    needed = None if sd is None else bets_for_edge(sd, edge=EDGE, alpha=ALPHA, power=POWER)
+    return {
+        "p_against_cash": p_against_cash(bets, n_boot=n_boot, seed=seed),
+        "sd_per_100": sd,
+        "bets_needed": needed,
+    }
+
+
+# a failed protocol-2 variant's extra figures
+NO_P2 = dict.fromkeys(("p_against_cash", "sd_per_100", "bets_needed")) | {
+    "return_per_100_capped": math.nan
+}
+
+
+def uncapped_summary(bets: pd.DataFrame, capped, *, n_boot: int, level: float, seed: int) -> dict:
+    """A protocol-2 variant's figures (#1148): the headline of every bet, uncapped
+    (`watch_confirm._settle`'s), the day cap's return (`capped`, `betting.day_cap.cap_bets` of the
+    same bets) and its days and drops descriptive beside it, `cash_and_power`."""
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    kept = bets.reset_index(drop=True)
+    summary = wc._settle(kept, n_boot=n_boot, level=level, seed=seed)
+    summary |= mining.cap_figures(bets, capped)
+    summary["return_per_100_capped"] = mining.per_100(capped.bets)
+    return summary | cash_and_power(kept, n_boot=n_boot, seed=seed)
+
+
+def _opt(value) -> float | None:
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def record_params(summary: Mapping, cap_yen: int) -> dict:
+    """A protocol-2 record's params beside its uncapped headline: the cap and its descriptive
+    return, days and drops, the p against cash, the per-bet SD and the bets a +5% edge needs."""
+    needed = summary.get("bets_needed")
+    return {
+        "day_cap": int(cap_yen),
+        "return_per_100_capped": _opt(summary.get("return_per_100_capped")),
+        "cap_days_bound": int(summary.get("cap_days_bound", 0)),
+        "cap_tickets_dropped": int(summary.get("cap_tickets_dropped", 0)),
+        "p_against_cash": _opt(summary.get("p_against_cash")),
+        "sd_per_100": _opt(summary.get("sd_per_100")),
+        "bets_needed": None if needed is None else int(needed),
+    }
+
+
+def entry(null: pd.DataFrame, *, n_bets: int, own: float) -> dict:
+    """A record's null entry from a null's rows (`COLUMNS`): the seeds, per seed its bets and
+    return per ¥100 (None without a bet), the mean of the returns that exist and (1 + #{seed
+    return >= the policy's own}) / (1 + #{seeds with a return}), None when the policy has no bet
+    or no seed a return."""
+    n = [int(x) for x in null["n_bets"]]
+    returns = [
+        float(r) if k and math.isfinite(float(r)) else None
+        for k, r in zip(n, null["return_per_100"], strict=True)
+    ]
+    have = [r for r in returns if r is not None]
+    p = None
+    if n_bets > 0 and math.isfinite(float(own)) and have:
+        tie = 1e-9 * max(1.0, abs(float(own)))  # a seed returning the policy's own counts
+        p = (1 + sum(r >= float(own) - tie for r in have)) / (1 + len(have))
+    return {
+        "seeds": [int(s) for s in null["seed"]],
+        "n_bets": n,
+        "return_per_100": returns,
+        "mean": float(np.mean(have)) if have else None,
+        "p_value": p,
+    }
+
+
+def error_entry(seeds: Iterable[int], error: str) -> dict:
+    """A null that could not be computed for a policy: its error on the record (non-empty)."""
+    return {
+        "seeds": [int(s) for s in seeds],
+        "n_bets": [],
+        "return_per_100": [],
+        "mean": None,
+        "p_value": None,
+        "error": str(error) or "unknown error",
+    }
+
+
+def placebo_entries(
+    runs: dict[str, pd.DataFrame | str] | str,
+    own: Mapping[str, tuple[int, float]],
+    seeds: Iterable[int],
+) -> dict[str, dict]:
+    """Per variant of `own` (variant -> its uncapped bets and return) its placebo_full entry from
+    `placebo_full_runs`' result (or its error; `runs` a text: the whole null failed)."""
+    out = {}
+    for variant, (n, ret) in own.items():
+        held = runs if isinstance(runs, str) else runs.get(variant, "the policy was not rerun")
+        if isinstance(held, str):
+            out[variant] = error_entry(seeds, held)
+        else:
+            out[variant] = entry(held, n_bets=n, own=ret)
+    return out
+
+
+# --------------------------------------------------------------------------- #1148: the spec
+
+
+def spec_body(spec) -> dict:
+    """What a protocol-2 spec freezes besides protocol_body (#1148): the nulls' seeds and odds
+    bands, how it scores and selects (uncapped, the cap descriptive) and the +5% power figure."""
+    return {
+        "nulls": {
+            "seeds": [int(s) for s in spec.null_seeds],
+            "odds_edges": [float(e) for e in spec.odds_edges],
+            "placebo_full": "per seed one watch_confirm.placebo_full of the policy's rows at T-11 "
+            "and T-6 (the residual ln(p / q_proj) permuted within race, one permutation at both), "
+            "then the policy's whole fitting and selection rerun on them (every walk-forward k, "
+            "stage fit, selector pick and half-life recomputed from the permuted rows, never the "
+            "real run's picks), its bets settled uncapped at stake_yen",
+            "odds_matched": "nulls.odds_matched_null: per seed as many runners per (member_fold, "
+            "Win odds band of odds_edges) as the policy bet there, drawn uniformly without "
+            "replacement from the runners it could have bet at its decision checkpoint on the "
+            "races its record is scored on, banded on the Win price on that checkpoint's board "
+            "(the master frame's board_t11 / board_t6, never the final odds), settled at "
+            "win_dividend",
+            "p_value": "(1 + #{seed returns >= the policy's uncapped return}) / (1 + #{seeds "
+            "with a return}); none without a bet",
+            "failure": "a null that cannot be computed for a policy is the entry's error on its "
+            "record; the run goes on",
+            "descriptive": "the within-race shuffled-p placebo stays a descriptive row, no null",
+        },
+        "scoring": {
+            "primary": "uncapped",
+            "selection": "uncapped",
+            "capped": "descriptive",
+            "headline": "the return per 100 yen of every bet at stake_yen, its one-sided "
+            "meeting-bootstrap CI and its p against cash (no bet, 100) are uncapped; the bet "
+            "ledger holds every bet",
+            "objective": "every walk-forward k maximises the earlier folds' uncapped return per "
+            "100 yen ('mean') or its one-sided meeting-bootstrap lower bound ('lower'); every "
+            "selector and half-life reads the earlier folds' uncapped bets, so selection and "
+            "the headline score the same bets",
+            "p_against_cash": "(1 + #{replicates <= 100}) / (1 + n_boot) over the replicates of "
+            "the meeting bootstrap behind the headline's CI (same n_boot and seed)",
+            "day_cap": "return_per_100_capped: the same bets through betting.day_cap.cap_bets at "
+            "day_cap_yen, beside the days it bound and the tickets it dropped, descriptive only "
+            "(the owner, #1148, 2026-12-05)",
+        },
+        "bets_needed": {
+            "edge": EDGE,
+            "alpha": ALPHA,
+            "power": POWER,
+            "rule": "((z_{1-alpha} + z_power) x sd_per_100 / edge) ** 2 rounded up, sd_per_100 "
+            "the uncapped bets' per-bet SD of the return per 100 yen (ddof 1)",
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #1148: the report
+
+
+def report_lines(rows: Iterable[tuple[str, Mapping, Mapping | None]]) -> list[str]:
+    """The private report's protocol-2 table: per Win policy (variant, its summary, its nulls)
+    the uncapped headline, its p against cash, the bets +5% needs, the capped return and both
+    nulls' mean and p (or their error)."""
+    fmt, rows = mining._fmt, list(rows)
+    lines = [
+        "",
+        "## Against cash and the nulls (protocol 2: every bet, uncapped)",
+        "",
+        f"p vs cash: the one-sided meeting-bootstrap p of the return against 100; bets for +5%: "
+        f"at alpha {ALPHA:g} and power {POWER:g} at the per-bet SD; each null over its seeds, "
+        "its mean and the p of the policy's return (the capped return descriptive).",
+        "",
+        "| variant | bets | return | p vs cash | SD/bet | bets for +5% | capped | placebo_full "
+        "mean | p | odds-matched mean | p |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for variant, s, held in rows:
+        cells = []
+        for name in NAMES:
+            e = (held or {}).get(name)
+            if e is None or e.get("error"):
+                cells += ["error" if e else "-", "-"]
+            else:
+                cells += [fmt(e["mean"]), fmt(e["p_value"])]
+        lines.append(
+            f"| {variant.replace('|', '/')} | {int(s['n_bets'])} | {fmt(s['return_per_100'])} | "
+            f"{fmt(s.get('p_against_cash'))} | {fmt(s.get('sd_per_100'))} | "
+            f"{fmt(s.get('bets_needed'))} | {fmt(s.get('return_per_100_capped'))} | "
+            + " | ".join(cells)
+            + " |"
+        )
+    errors = [
+        f"- {variant.replace('|', '/')} {name}: {e['error']}"
+        for variant, _, held in rows
+        for name, e in (held or {}).items()
+        if e.get("error")
+    ]
+    return lines + (["", "Null errors:", "", *errors] if errors else [])

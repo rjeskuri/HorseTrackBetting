@@ -72,7 +72,7 @@ from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.models import meta
-from horsetrack.countries.japan.research import ensemble, mining, race_types
+from horsetrack.countries.japan.research import ensemble, mining, nulls, race_types
 from horsetrack.countries.japan.research import watch_confirm as wc
 from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 
@@ -287,9 +287,12 @@ class BoardShapeSpec:
     protocol: int = 1  # #1141: 2, the embargo in every selection and the played stake and cap
     stake_yen: float = mining.STAKE  # yen a bet (protocol 2: betting.yaml's flat_stake_yen)
     day_cap_yen: int = day_cap.CAP_YEN  # a race day's cap (protocol 2: betting.yaml's)
+    null_seeds: tuple[int, ...] = nulls.NULL_SEEDS  # #1148: protocol 2's nulls, frozen there
+    odds_edges: tuple[float, ...] = nulls.ODDS_EDGES  # the odds-matched null's Win bands
 
     def __post_init__(self) -> None:
         wc.check_protocol(self.protocol, self.stake_yen, self.day_cap_yen)
+        wc.check_nulls(self)
         variables = tuple(self.variables)
         if (
             not variables
@@ -331,8 +334,9 @@ def family_spec(spec: BoardShapeSpec) -> dict:
     if spec.protocol == 2:  # #1141; absent otherwise, so the protocol-1 spec is unchanged
         body["bets"] = (
             f"Win {int(spec.stake_yen)} yen settled at win_dividend, a late scratch refunded, "
-            f"capped at the {int(spec.day_cap_yen)} yen race day before settlement (decided at "
-            "T-6, a day's tickets by the T-6 ratio)"
+            f"every bet scored uncapped (#1148); the {int(spec.day_cap_yen)} yen race-day cap "
+            "(decided at T-6, a day's tickets by the T-6 ratio) gives the descriptive capped "
+            "figures only"
         )
         body["rule"]["confirm"] = (
             f"Win {int(spec.stake_yen)} yen at T-6 when m = ln_q_proj(T-6) - ln_q_proj(T-11) > "
@@ -342,7 +346,7 @@ def family_spec(spec: BoardShapeSpec) -> dict:
             "none: the policies' fits read no selection step (the stack folds' own training "
             "windows), so their out-of-fold p are japan-board-shape-v1's members, left as written"
         )
-        body |= wc.protocol_body(spec)
+        body |= wc.protocol_body(spec) | nulls.spec_body(spec)  # #1148: the nulls, uncapped
     return body
 
 
@@ -453,6 +457,9 @@ class _Policy:
     columns: tuple[str, ...]  # the segment columns of its fit
 
 
+SELECTOR = _Policy("selector@T-6", "selector", None, ())
+
+
 def _policies(spec: BoardShapeSpec) -> list[_Policy]:
     out = [_Policy("incumbent@T-6", "incumbent", None, ())]
     out += [_Policy(f"candidate@T-6|{v}", "candidate", v, (v,)) for v in spec.variables]
@@ -542,7 +549,8 @@ def _fit_policies(levels, present, spec):
                 }
             if policy.rule == "placebo":
                 data[policy.variable] = real[policy.variable]
-        spine = [c for c in day_cap.SPINE if c in data.columns]
+        # the day cap's order and the decision board's Win price (#1148), when carried
+        spine = [c for c in (*day_cap.SPINE, wc.WIN_ODDS) if c in data.columns]
         base[cp] = data[[*_BASE, *spine]].assign(member_fold=_fold_names(level))
         del data
     return base, p, failed, written, effects
@@ -563,15 +571,25 @@ def _races(base: dict, p: dict) -> tuple[set[str], dict[str, int]]:
     return common, {name: len(races) for name, races in own.items()}
 
 
-def _policy_bets(base, p_by_cp, races, spec, train_ends=None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """#1045's watch and confirm on the policy's p over `races`: the uncapped bets and the
-    walk-forward k_w picks (with `train_ends`, #1141, each fold's under its embargo)."""
+def _policy_rows(base, ps: dict[str, dict], races) -> pd.DataFrame:
+    """The base rows at T-11 and T-6 of `races`, each policy's p (checkpoint -> per base row) as
+    its column of `ps`."""
     parts = []
     for cp in wc.CHECKPOINTS:
         rows = base[cp]
         keep = rows["race_id"].astype(str).isin(races).to_numpy()
-        parts.append(rows.loc[keep].assign(p=p_by_cp[cp][keep]))
-    rows = pd.concat(parts, ignore_index=True)
+        parts.append(rows.loc[keep].assign(**{c: by_cp[cp][keep] for c, by_cp in ps.items()}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def _policy_bets(base, p_by_cp, races, spec, train_ends=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """#1045's watch and confirm on the policy's p over `races`: the uncapped bets and the
+    walk-forward k_w picks (with `train_ends`, #1141, each fold's under its embargo)."""
+    return _watch_bets(_policy_rows(base, {"p": p_by_cp}, races), spec, train_ends)
+
+
+def _watch_bets(rows, spec, train_ends=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """`_policy_bets` on the policy's rows (its p at T-11 and T-6): the k_w picked here."""
     picks = wc.walk_forward_k(
         rows.loc[rows["checkpoint"].to_numpy() == WATCH],
         ks=spec.k_grid,
@@ -585,6 +603,40 @@ def _policy_bets(base, p_by_cp, races, spec, train_ends=None) -> tuple[pd.DataFr
     k_w = wc._fold_k(both["member_fold"], picks)
     confirmed = both.loc[wc._confirmed(both, k_w, spec.move_c, False)]
     return wc._bets(confirmed, spec.stake_yen), picks
+
+
+def _placebo_null(base, p, common, spec, ends) -> dict | str:
+    """#1148: the placebo_full null of every Win policy (the incumbent, the candidates, the c4 and
+    the selector): per seed one `watch_confirm.placebo_full` permutation of the common races'
+    runners moves every policy's residual at T-11 and T-6, each policy's k_w is picked anew on
+    its permuted rows and the selector's policy per fold anew on their bets, settled uncapped
+    (`nulls.placebo_full_runs`); its whole failure as a text."""
+    names = [x.name for x in _policies(spec) if x.rule != "placebo"]
+    contenders = [x.name for x in _policies(spec) if x.rule in ("incumbent", "candidate")]
+    columns = {name: f"_p{i}" for i, name in enumerate(names)}
+    rows = _policy_rows(base, {columns[name]: p[name] for name in names}, common)
+
+    def policies(fake: pd.DataFrame):
+        bets = {}
+        for name in names:
+            bets[name] = nulls.attempt(
+                lambda name=name: _watch_bets(fake.assign(p=fake[columns[name]]), spec, ends)[0]
+            )
+            yield name, bets[name]
+        if any(isinstance(bets[name], Exception) for name in contenders):
+            yield SELECTOR.name, ValueError("a contender of the selector failed on this seed")
+            return
+        yield (
+            SELECTOR.name,
+            nulls.attempt(lambda: _selector(bets, contenders, spec, train_ends=ends)[0]),
+        )
+
+    try:
+        return nulls.placebo_full_runs(
+            rows, policies, seeds=spec.null_seeds, columns=tuple(columns.values())
+        )
+    except Exception as exc:  # every Win policy records it
+        return f"{type(exc).__name__}: {exc}"
 
 
 def level_train_ends(levels) -> dict[str, date]:
@@ -668,7 +720,11 @@ class _Scored:
     error: str = ""
 
 
-def _score(policy, bets, spec, level, ledger, params) -> _Scored:
+def _score(policy, bets, spec, level, ledger, params, pool=None) -> _Scored:
+    """Settle one variant; protocol 2 (#1148): every bet scored and in the ledger, the capped
+    figures descriptive, and with `pool` (the common races' T-6 runners) a Win policy's
+    odds-matched null."""
+    p2 = spec.protocol == 2
     try:
         capped = day_cap.cap_bets(
             bets,
@@ -676,11 +732,21 @@ def _score(policy, bets, spec, level, ledger, params) -> _Scored:
             ratio=bets["ratio_6"].to_numpy(float),
             cap_yen=spec.day_cap_yen,
         )
-        kept = capped.bets.reset_index(drop=True)
-        summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
-        summary |= mining.cap_figures(bets, capped)
+        if p2:
+            kept = bets.reset_index(drop=True)
+            summary = nulls.uncapped_summary(
+                bets, capped, n_boot=spec.n_boot, level=level, seed=spec.seed
+            )
+            if pool is not None and policy.rule != "placebo":
+                own = float(summary["return_per_100"])
+                null = pool.entry(kept, seeds=spec.null_seeds, own=own)
+                params = params | {"nulls": {"odds_matched": null}}
+        else:
+            kept = capped.bets.reset_index(drop=True)
+            summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
+            summary |= mining.cap_figures(bets, capped)
     except Exception as exc:  # a variant that cannot be settled is a failed record
-        summary = dict(mining._NO_BET) | mining.NO_CAP
+        summary = dict(mining._NO_BET) | mining.NO_CAP | (nulls.NO_P2 if p2 else {})
         empty = pd.DataFrame(columns=["meeting_id", "stake", "payout"])
         return _Scored(policy, summary, params, empty, error=f"{type(exc).__name__}: {exc}")
     years = np.array([mining._as_day(d).year for d in kept["race_date"]], dtype=int)
@@ -754,6 +820,7 @@ def run(
 
 
 def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> ShapeResult:
+    wc.check_win_odds(spec, frame)
     dev, held = wc._development(frame)
     dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = wc._prepare(member_files, dev, spec.stack)
@@ -769,8 +836,15 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Sha
             base, p[policy.name], common, spec, ends
         )
     contenders = [x.name for x in policies if x.rule in ("incumbent", "candidate")]
-    selector = _Policy("selector@T-6", "selector", None, ())
+    selector = SELECTOR
     bets[selector.name], chosen = _selector(bets, contenders, spec, train_ends=ends)
+    pool, runs = None, None
+    if spec.protocol == 2:  # #1148: the common races' T-6 runners, and the placebo_full null
+        t6 = base[CONFIRM]
+        pool = nulls.OddsPool(
+            t6.loc[t6["race_id"].astype(str).isin(common).to_numpy()], spec.odds_edges
+        )
+        runs = _placebo_null(base, p, common, spec, ends)
 
     scored = []
     for policy in [*policies, selector]:
@@ -790,7 +864,14 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Sha
             params["adjusted_effect"] = effects[policy.name]["adjusted"]
             params["unadjusted_effect"] = effects[policy.name]["unadjusted"]
             params["controls"] = list(CONTROLS)
-        scored.append(_score(policy, bets[policy.name], spec, level, ledger, params))
+        scored.append(_score(policy, bets[policy.name], spec, level, ledger, params, pool))
+    if runs is not None:
+        for s in scored:
+            if s.error or s.policy.rule == "placebo":
+                continue
+            own = {s.policy.name: (int(s.summary["n_bets"]), float(s.summary["return_per_100"]))}
+            held = nulls.placebo_entries(runs, own, spec.null_seeds)[s.policy.name]
+            s.params["nulls"] = {"placebo_full": held} | s.params.get("nulls", {})
     incumbent = scored[0].kept
     for s in scored[1:]:
         if not s.error:
@@ -879,8 +960,7 @@ def _record(s: _Scored, spec, spec_hash, sources, sha, level) -> RunRecord:
             "spec_hash": spec_hash,
         }
         | s.params
-        | mining.cap_params(s.summary)
-        | {"day_cap": int(spec.day_cap_yen)}
+        | wc.cap_params(spec, s.summary)
     )
     params["description"] = wc.stake_text(params["description"], spec.stake_yen)
     if spec.protocol == 2:
@@ -970,23 +1050,31 @@ def _report(spec, spec_hash, present, missing, levels, scored, table, counts, le
     for level in levels:
         folds = ", ".join(f"{w.test_start} ({w.years:.2f} seasons)" for w in level.windows)
         lines.append(f"- T-{level.checkpoint} scored folds: {folds}")
+    p2 = spec.protocol == 2
+    how = (
+        f"every bet uncapped (protocol 2, #1148; capped: the {spec.day_cap_yen} yen race-day "
+        "cap's return, descriptive)"
+        if p2
+        else f"capped at {day_cap.CAP_YEN} yen a race day"
+    )
     lines += [
         "",
         "## Every variant (common eligible races)",
         "",
-        f"Win ¥100 at win_dividend, capped at {day_cap.CAP_YEN} yen a race day; one-sided meeting "
-        "bootstrap bounds; the gain is the variant less the incumbent per ¥100, paired by meeting.",
+        f"Win ¥{int(spec.stake_yen):,} at win_dividend, {how}; one-sided meeting bootstrap "
+        "bounds; the gain is the variant less the incumbent per ¥100, paired by meeting.",
         "",
-        "| variant | status | own races | bets | meetings | return | lo | hi | uncapped | gain | "
-        "lo | hi | top-winner share | return w/o top |",
+        "| variant | status | own races | bets | meetings | return | lo | hi | "
+        f"{'capped' if p2 else 'uncapped'} | gain | lo | hi | top-winner share | return w/o top |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
+    beside = "return_per_100_capped" if p2 else "return_per_100_uncapped"
     for s, r in zip(scored, table.itertuples(index=False), strict=True):
         c = s.params.get("concentration", {})
         lines.append(
             f"| {r.variant.replace('|', '/')} | {r.status} | {r.races_available} | "
             f"{int(r.n_bets)} | {int(r.n_meetings)} | {_fmt(r.return_per_100)} | {_fmt(r.ci_lo)} | "
-            f"{_fmt(r.ci_hi)} | {_fmt(r.return_per_100_uncapped)} | {_fmt(r.gain)} | "
+            f"{_fmt(r.ci_hi)} | {_fmt(getattr(r, beside))} | {_fmt(r.gain)} | "
             f"{_fmt(r.gain_lo)} | {_fmt(r.gain_hi)} | {_fmt(c.get('top_share'))} | "
             f"{_fmt(c.get('return_per_100_without_top'))} |"
         )
@@ -1021,6 +1109,9 @@ def _report(spec, spec_hash, present, missing, levels, scored, table, counts, le
         if "picks" in s.params:
             chosen = ", ".join(f"{f}: {v.replace('|', '/')}" for f, v in s.params["picks"].items())
             lines.append(f"- selector: {chosen}")
+    if p2:  # #1148
+        wins = [s for s in scored if not s.error and s.policy.rule != "placebo"]
+        lines += nulls.report_lines((s.policy.name, s.summary, s.params.get("nulls")) for s in wins)
     failed = [s for s in scored if s.error]
     if failed:
         lines += ["", "## Failed variants", ""]
@@ -1065,6 +1156,8 @@ def run_command(
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
     frame, files, _ = ensemble._real_inputs(date.fromisoformat(end) if end else None, v2=True)
+    if protocol == 2:  # #1148: the odds-matched null's board prices
+        frame = wc.with_board_odds(frame)
     result = run(
         files,
         frame=frame,
