@@ -111,6 +111,19 @@ TIMING_COLUMNS = (
     "post_hour",
     "card_position",
 )
+# a column measured since the latest capture at or before post - cp has no window at T-k for
+# cp <= k (its base would be the now board itself, or later: NaN, never a zero move)
+SINCE_COLUMNS = {"velocity_t11": 11, "win_pool_growth_t11": 11, "win_pool_growth_t6": 6}
+T6_ONLY_COLUMNS = ("win_updates_t11_t6",)  # counted over (post - 11, post - 6]: NaN before T-6
+
+
+def nan_by_design(checkpoint: int) -> tuple[str, ...]:
+    """The columns this module leaves NaN on every row at T-`checkpoint`, by design."""
+    k = int(checkpoint)
+    since = tuple(name for name, cp in SINCE_COLUMNS.items() if cp <= k)
+    return since + (T6_ONLY_COLUMNS if k > 6 else ())
+
+
 _POOL_AGES = {
     "win_board_age": "win_odds",
     "place_board_age": "place_lo",
@@ -306,7 +319,7 @@ def trajectory_features(captures: pd.DataFrame, *, checkpoint: int) -> pd.DataFr
     out = now[["race_id", "horse_id", "horse_no", "checkpoint"]].copy()
     for w in WINDOWS:
         out[f"velocity_{w}"] = _velocity(now, c, _earliest_in(c, float(w)))
-    out["velocity_t11"] = _velocity(now, c, _since(c, k, 11))
+    out["velocity_t11"] = _velocity(now, c, _since(c, k, SINCE_COLUMNS["velocity_t11"]))
     out["acceleration_1"] = out["velocity_1"] - out["velocity_3"]
     out["acceleration_3"] = out["velocity_3"] - out["velocity_6"]
     changed = now[["race_id", "horse_no"]].merge(
@@ -384,8 +397,9 @@ def sales_features(captures: pd.DataFrame, *, checkpoint: int) -> pd.DataFrame:
     if "win_pool_yen" not in now:
         out[list(SALES_COLUMNS[2:])] = np.nan
     else:
-        for name, cp in (("win_pool_growth_t11", 11), ("win_pool_growth_t6", 6)):
-            out[name] = _pool_growth(now, c, _since(c, k, cp), "win_pool_yen")["growth"]
+        for name in ("win_pool_growth_t11", "win_pool_growth_t6"):
+            since = _since(c, k, SINCE_COLUMNS[name])
+            out[name] = _pool_growth(now, c, since, "win_pool_yen")["growth"]
         recent = _pool_growth(now, c, _earliest_in(c, float(LATE_WINDOW_MIN)), "win_pool_yen")
         out["win_pool_growth_5"] = recent["growth"].to_numpy()
         p_now, p_base = now["win_pool_yen"].to_numpy(float), recent["win_pool_yen"].to_numpy(float)

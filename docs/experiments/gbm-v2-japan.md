@@ -8,9 +8,9 @@ opened, and no stake follows from them.
 
 **Status: pre-registered, results pending.** The code, the spec and the commands are in this pull request. The
 family is not frozen and has not run on the local store: the real run (`freeze --v2`, then `run --v2`) waits for
-a session with the Mac free of other heavy jobs (the epic's order puts its tasks after 2026-12-05), and freezing
-waits until the pack inputs listed under "Inputs not yet in the build" are wired, so the frozen spec and the
-frame it describes match. When it runs, this report gains a "Run" section with the records and private outputs,
+a session with the Mac free of other heavy jobs (the epic's order puts its tasks after 2026-12-05), and both
+commands refuse until #1125 wires the pack inputs listed under "Inputs not yet in the build", so the frozen spec
+and the frame it describes match. When it runs, this report gains a "Run" section with the records and private outputs,
 directions only.
 
 **Every figure is withheld (D21).** The frame is built on JRA-VAN boards, prices and dividends. The run writes its
@@ -73,10 +73,16 @@ count of bets from it.
 `real_v2_frame` fills the rule, trajectory, sales and timing columns from the capture panel and the board
 blocks, and the observed and projected moves from the T-11 and T-6 boards. Four inputs are not yet joined:
 the price ratios (the out-of-fold `stack_c4_v2` export), the unexpected move (#1068's earlier-fold forecast),
-d-hat (#1050's `ln_q_proj_t6v1` export) and the race-type codes. A column the build lacks is NaN; the frame
-report names it, and every record of a variant that reads it carries it in `notes.missing_inputs`, so a pack
-run without its inputs stays on the record as such and is never read as a measured null. Joining them is the
-follow-up named below, and comes before the freeze.
+d-hat (#1050's `ln_q_proj_t6v1` export) and the race-type codes. A column the build lacks is NaN and the frame
+report names it. A `missing_inputs` note alone would not keep such a run off the leaderboard
+(`leaderboard_backfill` reads a measured record's metrics, not its notes), so `ensemble-gbm freeze --v2` and
+`run --v2` build the frame first and refuse while any pack column is NaN on every row at a checkpoint where it
+is not NaN by design (`ensemble_gbm.unbuilt_columns`; the by-design set is `nan_by_design`: the T-6 ratio,
+its change, the moves, `velocity_t11`, `win_updates_t11_t6` and the Win pool's growth since T-11 at T-11,
+and the growth since T-6 at both checkpoints). The refusal names each unbuilt column, freezes nothing, and a
+refused `run` leaves one failed record (`run:inputs`) and no scored one. Until #1125 wires these four inputs,
+the v2 family cannot be frozen or run. A record's `notes.missing_inputs` names only a column NaN where it
+should not be (never a by-design one).
 
 ## What the build check found (structure only)
 
@@ -135,5 +141,5 @@ Once run: one row per (variant, run, checkpoint, k) in `japan-ensemble-gbm-v2`, 
 ## Follow-ups filed
 
 - Join the price-ratio, unexpected-move, d-hat and race-type inputs into `real_v2_frame`, then
-  `ensemble-gbm freeze --v2` and `run --v2` on the local store (to be filed as a proposed task under epic
-  #1022).
+  `ensemble-gbm freeze --v2` and `run --v2` on the local store: #1125 (proposed, epic #1022). Both commands
+  refuse until it lands.

@@ -62,9 +62,10 @@ and each of the owner's `PACKS` as (with, without) pairs at that design, frozen 
 column times the year from the reform, era_pre_reform left out, or the recency weights chosen
 walk-forward, `_Recency`); its members are `gbm_<variant>_v2-t<k>` and
 `gbm_<variant>_v2-placebo-t<k>`, and a column NaN on every row at a checkpoint is named in its
-records' notes (`missing_inputs`). v1's
+records' notes (`missing_inputs`) unless `nan_by_design` names it there. v1's
 spec, names and records do not change. `real_v2_frame` adds `rule_features`' columns and the board
-moves to the joined frame; `ensemble-gbm freeze|run --v2` freezes and runs it.
+moves to the joined frame; `ensemble-gbm freeze|run --v2` builds it and freezes and runs it, and
+both refuse (a failed record for `run`) while `unbuilt_columns` names a pack column (#1125).
 """
 
 from __future__ import annotations
@@ -217,6 +218,31 @@ PACK_INPUTS = {
         "window's capture"
     ),
 }
+# NaN at T-11 by design (PACK_INPUTS): the T-6 ratio, its change and the T-11 to T-6 moves
+T6_ONLY_COLUMNS = (*RATIO_COLUMNS[1:], *MOVE_COLUMNS)
+
+
+def nan_by_design(checkpoint: int) -> frozenset[str]:
+    """The v2 columns NaN on every row at T-`checkpoint` by design (PACK_INPUTS' T-6-only columns
+    and `rule_features.nan_by_design`): never a missing input."""
+    k = int(checkpoint)
+    t6_only = T6_ONLY_COLUMNS if k > 6 else ()
+    return frozenset((*rule_features.nan_by_design(k), *t6_only))
+
+
+def unbuilt_columns(frame: pd.DataFrame) -> list[str]:
+    """The pack columns (PACK_COLUMNS) the v2 build left NaN on every row at a checkpoint where
+    they are not NaN by design, in PACK_COLUMNS' order."""
+    columns = list(dict.fromkeys(c for cols in PACK_COLUMNS.values() for c in cols))
+    unbuilt: set[str] = set()
+    for k, rows in frame.groupby("checkpoint", sort=True):
+        design = nan_by_design(int(k))
+        unbuilt |= {
+            c for c in columns if c not in design and (c not in rows or rows[c].isna().all())
+        }
+    return [c for c in columns if c in unbuilt]
+
+
 TERMS = {
     "year": "the race day's year as a continuous trend (year + (day of year - 1) / 365.25)",
     "no_era": "era_pre_reform left out of X",
@@ -425,8 +451,9 @@ def family_spec(spec: GbmSpec) -> dict:
         "terms": dict(TERMS),
         "half_lives": [float(h) for h in spec.half_lives],
         "missing_inputs": (
-            "a variant column that is NaN on every row at a checkpoint is a missing input, named "
-            "in the record's notes; the variant still runs and is recorded"
+            "a variant column that is NaN on every row at a checkpoint, and not NaN there by "
+            "design (nan_by_design), is a missing input, named in the record's notes; the variant "
+            "still runs and is recorded. freeze and run refuse while a pack column is one"
         ),
         "member": "gbm_<variant>_v2-t<checkpoint>, placebo gbm_<variant>_v2-placebo-t<checkpoint>",
         "frame": FRAME_V2,
@@ -727,9 +754,15 @@ def _member_rows(
         "run": run,
         "checkpoint": int(checkpoint),
         "member": name,
-        # v2: a column NaN on every row here is a missing input (named in the record's notes)
+        # v2: a column NaN on every row here, not by design, is a missing input (record's notes)
         "missing_inputs": (
-            "; ".join(c for c in features if sub[c].isna().all()) if variant.version > 1 else ""
+            "; ".join(
+                c
+                for c in features
+                if sub[c].isna().all() and c not in nan_by_design(int(checkpoint))
+            )
+            if variant.version > 1
+            else ""
         ),
     }
     try:
@@ -1254,10 +1287,33 @@ def _spec(v2: bool) -> GbmSpec:
     return v2_spec() if v2 else GbmSpec(features=feature_union())
 
 
+def _unbuilt_refusal(frame: pd.DataFrame) -> str | None:
+    """Why v2 must not freeze or run on `frame`: the pack columns it leaves unbuilt (#1125 wires
+    the price ratios, the unexpected move, d-hat and the race-type codes), else None."""
+    unbuilt = unbuilt_columns(frame)
+    if not unbuilt:
+        return None
+    return (
+        f"{FAMILY_V2}'s pack inputs are not built (NaN on every row at a checkpoint, not by "
+        f"design; #1125): {', '.join(unbuilt)}"
+    )
+
+
 @ensemble_gbm_app.command("freeze")
-def freeze_command(v2: bool = typer.Option(False, "--v2", help=_V2_HELP)) -> None:
-    """Freeze the family's spec (irreversible; again is a no-op). Reads and fits nothing."""
+def freeze_command(
+    v2: bool = typer.Option(False, "--v2", help=_V2_HELP),
+    end: str = typer.Option("", help="--v2: the build's last race day (YYYY-MM-DD); default today"),
+    rebuild: bool = typer.Option(False, help="--v2: rebuild the cached market-form frame."),
+) -> None:
+    """Freeze the family's spec (irreversible; again is a no-op). Fits nothing; v2 first builds
+    its frame and refuses while a pack column is unbuilt."""
     spec = _spec(v2)
+    if v2:
+        last = date.fromisoformat(end) if end else date.today()
+        frame, _ = real_v2_frame(end=last, rebuild=rebuild, echo=typer.echo)
+        if (refusal := _unbuilt_refusal(frame)) is not None:
+            typer.echo(f"refused: {refusal}", err=True)
+            raise typer.Exit(1)
     try:
         spec_hash = default_registry(COUNTRY).freeze_family(spec.family_id, family_spec(spec))
     except FamilyAlreadyFrozen as exc:
@@ -1289,11 +1345,18 @@ def run_command(
         frame, counts = build(end=last, rebuild=rebuild, echo=typer.echo)
         report = _frame_report(counts, family=family, ticket=ticket)
         write_report(out_dir / f"{family}-frame.md", report, sources=SOURCES)
+        refusal = _unbuilt_refusal(frame) if v2 else None
+        if refusal is not None:
+            _failed(registry, "inputs", refusal, family=family, ticket=ticket)
+            typer.echo(f"refused: {refusal}", err=True)
+            raise typer.Exit(1)
         stage = "run"
         result = run(frame, spec, registry=registry, out_dir=out_dir, n_boot=n_boot)
     except (FamilyAlreadyFrozen, LicensedOutputInRepo) as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(1) from None
+    except typer.Exit:  # the unbuilt-input refusal, already recorded
+        raise
     except Exception as exc:
         _failed(registry, stage, f"{type(exc).__name__}: {exc}", family=family, ticket=ticket)
         raise

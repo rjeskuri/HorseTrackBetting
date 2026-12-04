@@ -33,7 +33,18 @@ its records.
   checkpoint, k) on FAMILY_V2 whose params hold ``member``, ``run``, ``checkpoint`` and ``k``,
   each a leaderboard row (``leaderboard_backfill.legacy_rows``) as v1's are.
 - ``horsetrack japan ensemble-gbm freeze --v2`` freezes ``family_spec(v2_spec())`` on FAMILY_V2,
-  fitting and reading nothing; ``run --v2`` exists.
+  fitting nothing; ``run --v2`` exists.
+- The unbuilt-input guard (PR #1124's review; the inputs' wiring is #1125): ``freeze --v2`` and
+  ``run --v2`` both consult the v2 build, ``real_v2_frame(*, end, rebuild, echo) -> (frame,
+  counts)`` with ``counts["v2_inputs_missing"]`` and ``counts["v2_empty"]``, and refuse (exit
+  non-zero, a message naming each unbuilt column, nothing frozen on FAMILY_V2, ``run`` never
+  called, no scored record) while a pack column (``PACK_COLUMNS``) is NaN on every row of the
+  frame for a reason other than design. NaN by design: a column the module says is NaN at a
+  checkpoint (``ratio_t6``, ``ratio_change``, the move columns, ``velocity_t11`` and
+  ``win_updates_t11_t6`` at T-11;
+  the Win pool's growth since post - k' at T-k' or later, so ``win_pool_growth_t11`` at T-11 and
+  ``win_pool_growth_t6`` at both T-11 and T-6) never triggers the refusal; a failed record from a
+  refused run is allowed, not required.
 
 The races are synthetic (``ensemble_gbm_support``'s days and folds); the rule columns are drawn
 here, not computed from boards. Registries are temp files and the data directory a temp directory.
@@ -585,6 +596,8 @@ def test_freeze_v2_freezes_the_v2_spec_without_fitting(tmp_path, monkeypatch):
     from horsetrack.cli import app
 
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    # the v2 build with every pack column built (the guard below refuses an unbuilt one)
+    monkeypatch.setattr(G, "real_v2_frame", _fake_build(_built_frame()))
 
     def refuse(*args, **kwargs):
         raise AssertionError("freeze --v2 fitted or ran")
@@ -601,3 +614,179 @@ def test_freeze_v2_freezes_the_v2_spec_without_fitting(tmp_path, monkeypatch):
     assert registry.records(G.FAMILY_V2) == []
     help_ = runner.invoke(app, ["japan", "ensemble-gbm", "run", "--help"])
     assert help_.exit_code == 0 and "--v2" in re.sub(r"\x1b\[[0-9;]*m", "", help_.output)
+
+
+# --------------------------------------------------------------------------- the unbuilt inputs
+
+# NaN by design, by checkpoint (rule_features' and PACK_INPUTS' "NaN at T-11"; the Win pool's growth
+# since post - 6 has no earlier capture to grow from at T-11 or T-6)
+NAN_BY_DESIGN = {
+    11: (
+        "ratio_t6",
+        "ratio_change",
+        "move_observed",
+        "move_projected",
+        "move_unexpected",
+        "velocity_t11",
+        "win_updates_t11_t6",
+        "win_pool_growth_t11",
+        "win_pool_growth_t6",
+    ),
+    6: ("win_pool_growth_t6",),
+}
+# the review's finding: what the build leaves NaN on every row until #1125 wires it
+REVIEW_UNBUILT = (
+    "ratio_t11",
+    "ratio_t6",
+    "ratio_change",
+    "move_unexpected",
+    "d_hat",
+    "class_code",
+    "surface_code",
+    "distance_band",
+    "field_band",
+)
+
+
+def _built_frame() -> pd.DataFrame:
+    """A small v2 frame, T-11 and T-6, every column of v2_spec().features built (finite) except
+    where NAN_BY_DESIGN leaves it NaN at its checkpoint."""
+    rng = np.random.default_rng(1025)
+    features = G.v2_spec().features
+    parts = []
+    for d, day in enumerate(E.DAYS[:6]):
+        race, meeting, n = f"M{d:03d}-R01", f"M{d:03d}-{day.isoformat()}", 6
+        for cp in (11, 6):
+            ln_q = rng.normal(0.0, 1.0, n)
+            ln_q = ln_q - np.log(np.exp(ln_q).sum())
+            part = {
+                "race_id": [race] * n,
+                "horse_id": [f"{race}-H{i:02d}" for i in range(n)],
+                "race_date": [day] * n,
+                "meeting_id": [meeting] * n,
+                "checkpoint": np.full(n, cp, dtype=np.int64),
+                "won": np.arange(n) == int(rng.integers(n)),
+                "ln_q_final": ln_q,
+                "ln_q_proj": ln_q,
+                "win_dividend": np.full(n, np.nan),
+                "era_pre_reform": np.full(n, day < E.C.REFORM_DAY, dtype=bool),
+                "starter": np.ones(n, dtype=bool),
+            }
+            for name in features:
+                value = rng.normal(0.0, 1.0, n)
+                if name in NAN_BY_DESIGN[cp]:
+                    value = np.full(n, np.nan)
+                part[name] = value.astype(np.float32)
+            parts.append(pd.DataFrame(part))
+    frame = pd.concat(parts, ignore_index=True)
+    assert frame["win_pool_growth_t6"].isna().all()  # all-NaN, by design
+    return frame
+
+
+def _unbuilt(frame: pd.DataFrame, columns) -> pd.DataFrame:
+    return frame.assign(**{c: np.float32(np.nan) for c in columns})
+
+
+def _fake_build(frame: pd.DataFrame):
+    """`real_v2_frame`'s stand-in: the frame and real_v2_frame's counts for it (an all-NaN column
+    in v2_empty; an unbuilt pack column also in v2_inputs_missing, as the real build lists it)."""
+    features = G.v2_spec().features
+    by_design = {c for cols in NAN_BY_DESIGN.values() for c in cols}
+    empty = [c for c in features if frame[c].isna().all()]
+    missing = [c for c in empty if c not in by_design]
+
+    def build(*args, **kwargs):
+        counts = {"v2_rows": len(frame), "v2_inputs_missing": missing, "v2_empty": empty}
+        return frame.copy(), counts
+
+    return build
+
+
+def _cli(tmp_path, monkeypatch, frame: pd.DataFrame, command: str):
+    """`horsetrack japan ensemble-gbm <command> --v2` on a temp data dir with `frame` as the v2
+    build; `run` recorded and every fit refused, never executed. Returns (result, run calls)."""
+    from typer.testing import CliRunner
+
+    from horsetrack.cli import app
+    from horsetrack.countries.japan.studies import ability
+
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    monkeypatch.setattr(G, "real_v2_frame", _fake_build(frame))
+    ran = []
+
+    def fake_run(frame_, spec, **kwargs):
+        ran.append((frame_, spec))
+        table = pd.DataFrame({"status": pd.Series([], dtype=object)})
+        return G.GbmRun(table=table, members={}, report=tmp_path / "report.md")
+
+    def no_fit(*args, **kwargs):
+        raise AssertionError("a model was fitted")
+
+    monkeypatch.setattr(G, "run", fake_run)
+    monkeypatch.setattr(hgb.BaseHistGradientBoosting, "fit", no_fit)
+    monkeypatch.setattr(ability, "write_committed_summary", lambda *a, **k: None)
+    args = ["japan", "ensemble-gbm", command, "--v2"]
+    if command == "run":
+        args += ["--end", "2020-09-30", "--n-boot", "10"]
+    return CliRunner().invoke(app, args), ran
+
+
+def _said(result) -> str:
+    text = result.output + ("" if result.exception is None else f"\n{result.exception!r}")
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+def _assert_refused(result, ran, unbuilt) -> None:
+    assert result.exit_code != 0, f"not refused with {list(unbuilt)} unbuilt: {_said(result)}"
+    said = _said(result)
+    for column in unbuilt:
+        assert re.search(rf"\b{re.escape(column)}\b", said), f"{column} not named: {said}"
+    assert ran == [], "run was called on a frame with an unbuilt pack column"
+    registry = default_registry("japan")
+    assert registry.frozen_spec(G.FAMILY_V2) is None, "the v2 spec was frozen"
+    scored = [r for r in registry.records(G.FAMILY_V2) if r.status != "failed"]
+    assert scored == [], f"scored v2 records appended: {[r.variant for r in scored]}"
+
+
+UNBUILT_CASES = {
+    "the review's columns": REVIEW_UNBUILT,
+    "d_hat alone": ("d_hat",),
+    "one race-type code": ("distance_band",),
+    "the T-11 ratio alone": ("ratio_t11",),
+    "the unexpected move alone": ("move_unexpected",),
+    "a trajectory column": ("velocity_3",),
+    "a sales column": ("ln_place_pool",),
+    "a timing column and a ratio": ("post_hour", "ratio_change"),
+}
+
+
+@pytest.mark.parametrize("unbuilt", list(UNBUILT_CASES.values()), ids=list(UNBUILT_CASES))
+def test_run_v2_refuses_while_a_pack_column_is_unbuilt(tmp_path, monkeypatch, unbuilt):
+    """`run --v2` on a build that leaves a pack column NaN on every row (not by design) exits
+    non-zero naming the column, never calls `run`, freezes nothing and records no scored run."""
+    frame = _unbuilt(_built_frame(), unbuilt)
+    result, ran = _cli(tmp_path, monkeypatch, frame, "run")
+    _assert_refused(result, ran, unbuilt)
+
+
+@pytest.mark.parametrize(
+    "unbuilt", [REVIEW_UNBUILT, ("surface_code",)], ids=["the review's columns", "one code"]
+)
+def test_freeze_v2_refuses_while_a_pack_column_is_unbuilt(tmp_path, monkeypatch, unbuilt):
+    """`freeze --v2` consults the v2 build and refuses as `run --v2` does: no frozen v2 spec."""
+    frame = _unbuilt(_built_frame(), unbuilt)
+    result, ran = _cli(tmp_path, monkeypatch, frame, "freeze")
+    _assert_refused(result, ran, unbuilt)
+
+
+def test_run_v2_goes_ahead_when_only_by_design_columns_are_nan(tmp_path, monkeypatch):
+    """A build whose pack columns are built, NaN only where NAN_BY_DESIGN says (win_pool_growth_t6
+    on every row among them), is not refused: `run` gets the frame and the command exits 0."""
+    frame = _built_frame()
+    result, ran = _cli(tmp_path, monkeypatch, frame, "run")
+    assert result.exit_code == 0, _said(result)
+    assert len(ran) == 1, "run was not called on a fully built frame"
+    passed, spec = ran[0]
+    assert spec.family_id == G.FAMILY_V2
+    assert len(passed) == len(frame)
+    assert passed["win_pool_growth_t6"].isna().all()
