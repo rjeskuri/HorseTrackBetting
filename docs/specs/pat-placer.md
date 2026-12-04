@@ -1,9 +1,10 @@
 # The 即PAT placer
 
-Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111). A light placer of Win bets through the
-owner's own 即PAT account, built under D19 as amended 2026-12-01 (#1093): paper unless the owner
-arms the day, a test bet submitted only on the post - 2 board's green light, every attempt logged
-and timed. It is the one module that may log in to the account or submit a bet.
+Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111, #1146). A light placer of Win bets
+through the owner's own 即PAT account, built under D19 as amended 2026-12-01 (#1093): paper unless
+the owner arms the day, a test bet decided on the latest board seen by a cutoff before 即PAT's
+close, the horse checked on the confirm screen, the intent durable before the click, every attempt
+logged and timed. It is the one module that may log in to the account or submit a bet.
 
 JRA's terms were reviewed before any live placement: the comment "JRA 即PAT terms review: automated
 placement (2026-12-04)" on [#1111](https://github.com/rjeskuri/HorseTrackBetting/issues/1111).
@@ -11,41 +12,95 @@ placement (2026-12-04)" on [#1111](https://github.com/rjeskuri/HorseTrackBetting
 **Claude never arms a day, never runs an armed submission and never types a credential.** The
 owner does all three.
 
+## The close C and the cutoff D (#1146)
+
+- **C, 即PAT's close:** post - `placer_close_s` (60 s). JRA's own pages: the 即PAT sales table
+  「即PAT会員の発売時間（2026年）」 at
+  <https://www.jra.go.jp/dento/soku/instructions/hatsubai/jra.html> reads 「各レース 発走時刻1分前」
+  for Saturday, Sunday and Monday races, and the 発売締切時刻 row of
+  <https://www.jra.go.jp/dento/comparison.html> agrees (即PAT 「各レース発走時刻の1分前」). WIN5
+  closes 5 minutes before its first race, but this placer bets Win only. JRA states no rule for a
+  delayed post: the placer keeps the scheduled post time and never assumes a delay buys time.
+- **D, the cutoff:** C - `placer_margin_s` (20 s), so T-1:20 by default. No submit click starts
+  after D. The margin covers the click to the receipt and the history read; the fills, re-fills
+  and confirm-screen checks all run before D, on each board seen.
+
+Both keys are in `countries/japan/config/betting.yaml`, read as `PlacerLimits.close_s` and
+`.margin_s`; every timing line carries its `close_utc` and `cutoff_utc`.
+
 ## The flow of one attempt
 
 `Placer.attempt(selection, post_utc=..., read_board=..., stake_yen=..., test=True)`:
 
 1. **Guardrails** (below), checked from files only. A failure: outcome `refused`, no slip opened.
 2. **Pre-fill:** log in on first need (one login a session), open the race's Win slip, enter the
-   horse and the stake, press 入力終了, enter the total, reach the confirm screen. The confirm
-   screen must show the stake as its total, or the slip is cancelled: `refused`.
-3. **Poll:** from T-1:36 (`POLL_FROM`), read the race's public JRA Win odds page at most once a
-   second (`jra_win_board`) until a board stamped at or after post - 2 min: the **green light**.
-   Every read's start time and page stamp go into the timing record. No read after the green light
-   or after T-0:55 (`DEADLINE`).
-4. **No green light by T-0:55:** cancel the slip, submit nothing: `cancelled`. An unarmed day
-   always cancels here: `paper` (filled, polled and cancelled, never submitted).
-5. **Submit:** the guardrails are checked again (files only), then `submit` is the first driver
-   call after the green light. The receipt number (受付番号) is read, then the purchase history
-   (投票内容照会): `placed` only when exactly one entry under this receipt shows this race, Win,
-   this horse and this stake. Entries under other receipts (the owner's own bets) are not read.
-6. **A submission the history does not confirm** (the entry missing or different, the history or
-   the submit raising): the day's kill switch is written, nothing is retried: `unconfirmed`. Its
-   stake counts toward the cap, since money may have moved; the owner checks 投票内容照会 by hand.
+   horse and the stake, press 入力終了, enter the total, reach the confirm screen.
+3. **The confirm-screen check:** the driver reads back what the screen shows
+   (`ConfirmShown(race_id, pool, horse_no, stake_yen, total_yen)`); its race, pool (Win), horse,
+   stake and total must be the bet's. A field that differs, or that the driver could not read, and
+   the slip is cancelled: `refused`, nothing submitted, the reason naming what the screen shows
+   and what was meant (a horse mismatch names both numbers). It runs after the pre-fill and after
+   every re-fill.
+4. **Poll:** from T-1:36 (`POLL_FROM`), read the race's public JRA Win odds page at most once a
+   second (`jra_win_board`). No read starts at or after D, nor one not expected to end by D (now
+   plus the longest read of this attempt), so one slow read late in the window cannot hold the
+   click past D. Every read's start, response end and page stamp go into the timing record; a
+   response ending after D is marked `late` and supplies no board.
+5. **The decision board:** the newest stamp among the reads whose response ended by D (a read
+   without a stamp supplies none). A `favourite` bet is re-picked on each newer board
+   (`select_test_bet`); any other decision (`flagged`, a played bet's option) keeps its horse.
+   When the pick is not the slip's horse and a re-fill fits before D (now plus the longest fill of
+   this attempt, open slip to confirm screen), the slip is cancelled and filled again for the new
+   horse, its confirm screen checked again. With no time, the slip is kept; when the decision
+   board's pick is still not its horse, nothing is submitted: `cancelled`, the reason naming both
+   horses. A decision board that prices no runner, or shows a kept horse scratched: `cancelled`.
+6. **No board by D**, or control back only after D (a late response, a re-fill ending after D):
+   cancel the slip, submit nothing: `cancelled`. An unarmed day follows the same path up to the
+   click (polls, re-fills, the confirm-screen check), records its decision, then cancels: `paper`
+   (with the reason when the armed path would have cancelled).
+7. **The intent, then the click:** the guardrails again (files only, with the arming's expiry),
+   then the day's bet log gets `prepared` and `submitting` for the bet, then the clock is read once
+   more: past D, the slip is cancelled and nothing clicked (`rejected`, so the reservation is
+   released). Otherwise `submit` is the click. The receipt number (受付番号) is read, then the
+   purchase history (投票内容照会): `placed` only when exactly one entry under this receipt shows
+   this race, Win, this horse and this stake. Entries under other receipts (the owner's own bets)
+   are not read.
+8. **即PAT refusing the purchase outright** (`PatRejected` from `submit`: no receipt, no money
+   moved): the slip is cancelled, no kill switch: `rejected`.
+9. **Any other submission the history does not confirm** (the entry missing or different, the
+   history or the submit raising, a `PatError` included): the day's kill switch is written, nothing
+   is retried: `unconfirmed`. Its stake counts toward the cap, since money may have moved.
 
-A driver failure before the submit (the login, a selector not found) is logged `refused` and stops
+A driver failure before the click (the login, a selector not found) is logged `refused` and stops
 the run with its step named; the login's error shows its type only (its message may hold a
-credential).
+credential). `Attempt.horse_no` is the slip's horse at the end (the one submitted).
 
-`Placer.run(races, board_for=..., flag_source=...)` logs in once, walks `{race_id: post_utc}` in
-post order, and at each race's T-3 reads its board and picks the bet (`select_test_bet`): the
-runner `flag_source` flags, else the favourite (lowest Win odds, a tie to the lower number). It
-attempts each at the test stake and stops at the kill switch, after `placer_max_tests_per_day`
-test bets submitted that day (by any run), or after as many paper attempts on an unarmed day.
+`Placer.run(races, board_for=..., flag_source=...)` first reconciles the day's open submissions
+(below), logs in once, walks `{race_id: post_utc}` in post order, and at each race's T-3 reads its
+board and picks the bet (`select_test_bet`): the runner `flag_source` flags, else the favourite
+(lowest Win odds, a tie to the lower number). It attempts each at the test stake and stops at the
+kill switch, after `placer_max_tests_per_day` test bets submitted that day (by any run), or after
+as many paper attempts on an unarmed day.
 
-The green light, for a favourite test and a flagged runner alike, is the post - 2 board's arrival.
 No live watch-and-confirm feed exists yet, so `pat run` flags nothing and every Saturday test bet
-is the favourite.
+is the favourite, re-picked on the decision board.
+
+## Durable intent and the restart (#1146)
+
+Before the click the bet log holds `prepared` then `submitting` for the bet; `prepared` is written
+only once the decision is final and the click about to start. A crash between the click and its
+outcome line leaves a bare `submitting`: it reserves the stake (counted once toward the cap) and
+blocks another submission of its key, in any process, as an `unconfirmed` does. A `rejected`
+submission stakes nothing but still blocks its key for the rest of the day.
+
+`Placer.run` reconciles before it places anything, even while the kill switch is set (a read of
+投票内容照会, never a submit; it logs in only when a submission is open): for each open submission (a
+`submitting` with no outcome line after it, or an `unconfirmed` not yet reconciled), exactly one
+entry of its race, pool, horse and stake that no `placed` line claims, under its 受付番号 when one
+was recorded, gives a `placed` line naming that receipt. Otherwise it stays reserved: a bare
+`submitting` gets an `unconfirmed` line and the kill switch (nothing more that day); an
+`unconfirmed` is left as it is. Nothing is retried, and the run then stops on the kill switch as
+before.
 
 ## Guardrails
 
@@ -59,16 +114,19 @@ Checked before the slip is opened and again just before the submit (D19 as amend
 - **Owner's whitelist:** a played bet (`test=False`) is refused unless its decision is on
   `placer_whitelist` in `betting.yaml`, which ships empty and only the owner edits. Until the owner
   adds an option, the placer submits test bets only.
-- **Day cap:** the day's staked total in the bet log (hand-placed bets, placed and unconfirmed
-  placer bets) plus this stake is at most `day_cap_yen` (¥30,000).
-- **Test bets:** fewer than `placer_max_tests_per_day` (6) test bets submitted that day.
-- **One submission per bet:** no earlier submission that day of the same (race, pool,
-  combination, decision).
+- **Day cap:** the day's staked total in the bet log (hand-placed bets, and each placer
+  submission once: open, placed or unconfirmed) plus this stake is at most `day_cap_yen`
+  (¥30,000).
+- **Test bets:** fewer than `placer_max_tests_per_day` (6) test submissions that stake that day
+  (a rejected one released).
+- **One submission per bet:** no earlier submission that day (a `submitting`, `placed`,
+  `unconfirmed` or `rejected` line) of the same (race, pool, combination, decision).
 - **Kill switch:** `pat-kill-D` does not exist. The placer writes it on an unconfirmed submission;
   the owner may touch it at any time to stop every later submission that day.
 
 Owner decisions of 2026-12-04 (#1111), in `countries/japan/config/betting.yaml`:
-`placer_test_stake_yen: 100`, `placer_max_tests_per_day: 6`; played bets stay at ¥1,000.
+`placer_test_stake_yen: 100`, `placer_max_tests_per_day: 6`; played bets stay at ¥1,000. #1146
+adds `placer_close_s: 60` and `placer_margin_s: 20` (above).
 
 ## Credentials
 
@@ -96,7 +154,8 @@ security add-generic-password -a "$USER" -s horsetrack-ipat-pin -w
 security add-generic-password -a "$USER" -s horsetrack-ipat-pars -w
 
 # 2. Paper check against the real 即PAT before arming: log in, fill a ¥100 Win slip of a race on
-#    sale to the confirm screen, cancel it, read 投票内容照会. Never submits.
+#    sale to the confirm screen, print the race, pool, horse, stake and total it read back and
+#    whether they are the bet, cancel it, read 投票内容照会. Never submits.
 horsetrack japan bets pat check --venue NAK --race 1 --horse 1
 
 # 3. Optional paper rehearsal of the whole flow (unarmed: every attempt is paper).
@@ -126,13 +185,17 @@ the bet log carries the day's test count, the cap and the submitted keys across 
 | `pat-kill-<day>` | the kill switch, one per day |
 | `pat-timing/<day>.jsonl` | one line per attempt, below |
 
-A timing line: `race_id`, `horse_no`, `test`, `outcome`, `reason`, `receipt_no`, `post_utc`,
-`login_ok_utc` (the session's login), `slip_ready_utc` (the confirm screen reached), `polls`
-(`[{fetched_utc, stamp_utc}]`, every read, with `error` for a failed one), `post2_seen_utc` (the
-start of the read that got the post - 2 board), `post2_stamp_utc`, `submit_utc` (the click),
-`receipt_utc` (the receipt shown), `history_utc` (the history read); null for a step not reached.
-`timing_latencies(record)` and `pat timing` give board stamp to seen, seen to submit, submit to
-receipt, and the receipt's margin to the T-1 close (post - 60 s less the receipt time).
+A timing line (#1146): `race_id`, `horse_no` (the slip's horse at the end), `prefill_horse_no`,
+`test`, `outcome`, `reason`, `receipt_no`, `post_utc`, `close_utc` (C), `cutoff_utc` (D),
+`login_ok_utc` (the session's login), `prefill_start_utc`, `slip_ready_utc` (the pre-fill's
+confirm screen), `refills` (`[{horse_no, start_utc, ready_utc}]`, each re-fill), `polls`
+(`[{start_utc, end_utc, stamp_utc, late}]`, every read, with `error` for a failed one),
+`decision_stamp_utc` (the decision board's stamp), `decision_seen_utc` (the response end of the
+first read that brought it), `decision_age_s` (D less its stamp), `decision_minutes` (2 for the
+post - 2 board, 3, ...), `submit_utc` (the click), `receipt_utc` (the receipt shown),
+`history_utc` (the history read); null for a step not reached. `timing_latencies(record)` and
+`pat timing` give, to one decimal: the decision stamp to seen, seen to the click, the click to the
+receipt, the margin left before C (`close_utc` less the receipt) and the board's age at D.
 
 ## The JRA odds page
 
@@ -142,8 +205,10 @@ menu and the race list to the 単勝・複勝 page (3 requests), every later rea
 (its cname kept). Every request is a mutable task, so it is never served from the cache, and the
 fetcher keeps its per-host rate for www.jra.go.jp. The stamp is the page's clock (HH時MM分) on the
 race date. The page updates every 60 s and is published 45 to 110 s after its stamp, so the post -
-2 board arrives at about T-1:15 at best; 即PAT closes at about T-1. The odds logger may poll the
-same host at the same time: a rate of 2.6 requests a second once gave a block-like page.
+2 board is seen by D (T-1:20) only when it is published within 40 s; most races decide on the
+post - 3 board (post - 4 when it is published after 100 s). 即PAT closes at T-1 (C, above). The
+odds logger may poll the same host at the same time: a rate of 2.6 requests a second once gave a
+block-like page.
 
 ## The real 即PAT site: unverified
 
@@ -157,9 +222,15 @@ until the owner's `pat check` confirms them. The flow they assume:
    when shown).
 2. 通常投票, the venue (a button such as 中山（土）), the race (11R), 式別 単勝, the horse, the
    金額 (in units of ¥100 on the real site, so ¥100 is `1`), セット, 入力終了.
-3. The confirm screen: 合計金額 shown in yen, the total entered, 購入する and its OK, then the
-   受付番号.
+3. The confirm screen: the venue name, the race (11R), 単勝, 馬番 then the horse number, 金額 then
+   the stake in yen, 合計金額 shown in yen (`HORSE_SHOWN`, `STAKE_SHOWN`, `TOTAL_SHOWN`), the
+   total entered, 購入する and its OK, then the 受付番号. A field it cannot read, or reads twice
+   with different values, is None and never matches the bet: the slip is cancelled (`refused`),
+   never submitted. If the real screen shows the stake in units of ¥100, the check refuses every
+   bet until the reader is fixed here.
 4. The purchase history: 投票内容照会, read as one block per 受付番号 (`parse_history`).
+5. A refusal screen at the click: none is known yet, so the browser driver raises no
+   `PatRejected`; any failure at the click reads `unconfirmed` and trips the kill switch.
 
 `pat check` fails at the first step whose selector does not match, naming the step: the fix is the
 selector in `SELECTORS`. The history reader can be checked only once a bet exists: a hand-placed
@@ -168,7 +239,10 @@ it, and a history it cannot read gives `unconfirmed` and the kill switch, never 
 
 ## Bet-log lines
 
-Every attempt is a line of the day's bet log with `source: "placer"`, `test`, `attempt` (`paper`,
-`refused`, `cancelled`, `placed`, `unconfirmed`), `decision` (`favourite`, `flagged`, or a played
-bet's option) and a `note` (the reason, the 受付番号). Only `placed` and `unconfirmed` count toward
-the day's staked total; only `placed` settles (docs/specs/bet-log.md).
+Every attempt ends in a line of the day's bet log with `source: "placer"`, `test`, `attempt`
+(`paper`, `refused`, `cancelled`, `placed`, `rejected`, `unconfirmed`), `decision` (`favourite`,
+`flagged`, or a played bet's option) and a `note` (the reason, the 受付番号); a clicked one has
+`prepared` and `submitting` before it, and a reconciliation adds a `placed` or `unconfirmed` line
+later. A submission stakes once toward the day's total, from its `submitting` line (a `placed` or
+`unconfirmed` line with no `submitting` before it, #1111's, once), and nothing once `rejected`;
+only `placed` settles (docs/specs/bet-log.md).
