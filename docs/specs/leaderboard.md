@@ -154,10 +154,12 @@ raised Šidák-style, `1 - (1 - p)^(variants_searched / measured)`, which equals
 inherited, never falls and stays in [0, 1]. The result's `family_size` is `variants_searched`
 and `n_rules` the columns measured.
 
-The study records it as a development metric `family_spa_p` (value the p-value) on any run of the
-family; `rows_from_registry` sets the latest such value on every row of the family, measured or
-not, in every segment, and the metric gives no row of its own. A family that has recorded none
-(today every legacy and adapter family) shows "—".
+The study records it as a development metric `family_spa_p` (value the p-value) on a scored run
+of the family, one that carries `params['leaderboard']`: a run with the metric alone would add an
+unmeasured row of its own. `rows_from_registry` sets the latest such value on every row of the
+family, measured or not, in every segment. A family that has recorded none (today every legacy
+and adapter family) shows "—" until it is scored; the backfill of the existing families is #1168
+(owner, 2026-12-05).
 
 `## Families` lists one line per family shown: its variants searched, rows shown and ranked, the
 protocols of its runs (`protocol`; a run that records none is protocol 1) and its SPA p (four
@@ -189,8 +191,9 @@ A study that wants measured rows records, per variant:
 
   Each `se_per_100` and `n_meetings` metric belongs to the return of the same segment only;
   none is borrowed across segments. Metrics on other folds are per-fold detail and give no row.
-- Optionally, on any run of the family, a development metric `family_spa_p` (#1161, above) and
-  `params['protocol']`, an int, the evaluation protocol (#1141).
+- Optionally, `params['protocol']`, an int, the evaluation protocol (#1141), on any run of the
+  family, and a development metric `family_spa_p` (#1161, above) on a scored run, one with
+  `params['leaderboard']`, never on a run of its own.
 
 ### Rows per run and per variant
 
