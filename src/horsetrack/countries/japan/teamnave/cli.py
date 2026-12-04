@@ -1,4 +1,5 @@
-"""`horsetrack japan teamnave fetch|status|build|coverage` (#1129; docs/specs/teamnave.md)."""
+"""`horsetrack japan teamnave fetch|status|build|coverage` (#1129) and `install-agent|parity`
+(#1132; docs/specs/teamnave.md)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from datetime import date
 
 import typer
 
-from horsetrack.countries.japan.teamnave import cache, coverage, fetch, tables
+from horsetrack.countries.japan.teamnave import cache, coverage, fetch, forward, parity, tables
 
 EXIT_ERROR = 1
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -57,23 +58,43 @@ def fetch_command(
     retry_permanent: bool = typer.Option(
         False, "--retry-permanent", help="Ask again for races the vendor answered ret -100."
     ),
+    days: str | None = typer.Option(
+        None,
+        "--days",
+        help="new: only the race days not yet in teamnave_odds (today too once its last post "
+        "is 30 minutes past), and a day pulled before it settled again (the nightly agent).",
+    ),
 ) -> None:
     """Pull the odds history of every JRA race in the range into raw/teamnave/odds/; abandoned
     races are counted, never asked for."""
     wanted = _kinds(kinds)
     first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
+    if days is not None and days != "new":
+        raise typer.BadParameter("the only value is new", param_hint="--days")
     try:
-        races = fetch.race_list(first, last, include_abandoned=True)
-        report = fetch.run(
-            races,
-            kinds=wanted,
-            credentials=fetch.keychain_credentials,
-            echo=typer.echo,
-            retry_permanent=retry_permanent,
-        )
+        if days == "new":
+            reports = forward.fetch_new(
+                first,
+                last,
+                kinds=wanted,
+                credentials=fetch.keychain_credentials,
+                echo=typer.echo,
+                retry_permanent=retry_permanent,
+            )
+        else:
+            races = fetch.race_list(first, last, include_abandoned=True)
+            reports = [
+                fetch.run(
+                    races,
+                    kinds=wanted,
+                    credentials=fetch.keychain_credentials,
+                    echo=typer.echo,
+                    retry_permanent=retry_permanent,
+                )
+            ]
     except (fetch.Stop, cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
-    if report.stopped:
+    if any(report.stopped for report in reports):
         raise typer.Exit(EXIT_ERROR)
 
 
@@ -108,3 +129,24 @@ def coverage_command(start: str = START, end: str | None = END) -> None:
     except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
     typer.echo(f"wrote {path}")
+
+
+@teamnave_app.command("install-agent")
+def install_agent_command() -> None:
+    """Install and load the LaunchAgent: `fetch --days new` then `build`, 09:00 and 17:15 JST."""
+    try:
+        path = forward.install()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    typer.echo(f"installed {forward.LABEL}: {path}")
+
+
+@teamnave_app.command("parity")
+def parity_command() -> None:
+    """Write the private live-logger vs Team-Nave parity report and append its registry record."""
+    try:
+        result = parity.run()
+    except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    for line in parity.summary_lines(result):
+        typer.echo(line)
