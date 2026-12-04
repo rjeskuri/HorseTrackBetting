@@ -635,7 +635,10 @@ def test_every_combination_and_checkpoint_is_a_ranked_leaderboard_row(study):
         if n_bets:
             assert row.return_per_100 == pytest.approx(100.0 * returned / staked, rel=1e-9)
             assert row.n_meetings == n_meetings
-            assert ranked[row.option_id] is not None, "a measured combination is ranked"
+            # #1161: a combination of one or two bets is under the minimum (1,000 bets or 100
+            # meetings): on the board, listed unranked
+            assert row.option_id in ranked
+            assert ranked[row.option_id] is None, "a combination under the minimum is unranked"
         else:
             assert row.return_per_100 is None, "a combination with no bet is an unmeasured row"
     for k in K_GRID:

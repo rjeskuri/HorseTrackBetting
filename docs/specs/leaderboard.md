@@ -32,6 +32,9 @@ adopted or rejected by the leaderboard; it orders the options.
 | `n_meetings` | the number of race meetings behind the return, when given |
 | `payout_rate` | the pool's payout rate (1 - takeout) |
 | `shrunk_per_100` | set by `shrink`, never by a reader |
+| `shrunk_lo_per_100` | the shrunk value's one-sided lower bound at `ci_level`, set by `shrink` (#1161) |
+| `family_spa_p` | the family's selection-adjusted SPA p-value against break-even, in [0, 1], or None (#1161) |
+| `protocol` | the evaluation protocol the run records in `params['protocol']` (#1141), or None (protocol 1) |
 | `licensed` | the run is built on a licensed source (D21) |
 | `note` | free text, e.g. why a registry block was refused |
 | `descriptive` | a bool, default False: the row is a measurement shown on the board but given no D16 rank (below) |
@@ -87,22 +90,79 @@ tau^2 0 and mu its own return). The same DerSimonian-Laird computation serves bo
 
 Where tau^2 is 0 (Q <= k - 1) the pool pools completely: every row's shrunk value is exactly mu.
 
-`rank` orders the measured rows that are not descriptive by shrunk value (else raw return)
-descending. Rows with an equal shrunk value (exact float equality, which complete pooling gives)
-order by their one-sided lower bound, highest first: `ci_lo`, else `return - z * se` at the
-row's own `ci_level` with `z = norm.ppf(ci_level)`; a row with no bound (no `ci_lo`, and no
-`ci_level` or no se) sorts after one that has it. Remaining ties go by raw return descending
-then option id; rows with distinct shrunk values, and rows with no bound or se, rank as before.
-Ranks run 1..k; the measured descriptive
-rows follow, unranked, by family id then option id; unmeasured rows come last, unranked, by
-family id then option id (an unmeasured descriptive row has no value to show and sorts with
-them). Option ids must be unique. Both Markdown texts keep descriptive rows out of the ranked
-table (value column "Return per ¥100 staked"), which holds the ranked rows and then the
-unmeasured ones that are not descriptive. Every shown descriptive row follows in its own section,
-`## Descriptive, not ranked`, in a table whose value column is "Pool value per ¥100
-(descriptive)": in `rank`'s order, with its value, CI and n, no shrunk value and "—" for rank.
-The public text's `## Withheld (D21)` list stays last. Both headers say descriptive rows are not
-ranked; `to_json` and `from_json` carry the flag.
+The shrunk value's lower bound (#1161). `shrink` also sets `shrunk_lo_per_100 = shrunk - z *
+sqrt(V)` at the row's own `ci_level` (`z = norm.ppf(ci_level)`; None without a level or a shrunk
+value), with V the shrunk value's variance in Morris's form, which counts the pooled mean's own
+uncertainty: `V = se^2 (1 - B) + B^2 var(mu)`, `B = se^2 / (se^2 + tau^2)`, `var(mu) = 1 /
+sum(1 / (se_j^2 + tau^2))`. So the bound sits strictly below the shrunk value even under complete
+pooling, further below it the larger the row's se within a pool, and a pool of one gives
+`return - z * se`. Like the shrunk value it is a ranking aid, not inference.
+
+The ranking gate (#1161; owner, 2026-12-05: "get rid of 1 bets on the leaderboard").
+`rank(rows, *, min_bets=MIN_BETS, min_meetings=MIN_MEETINGS)` (1,000 and 100) ranks a measured
+row that is not descriptive only when it has a positive se (`LeaderboardRow.se()`) and at least
+`min_bets` bets (`n` in `bets` or `races`: every race measured holds a bet; `n` in `days` does
+not count) or at least `min_meetings` meetings (`n_meetings`); a size the row does not give
+counts as 0. Before #1161 a row without a se ranked on its raw return, so a one-bet row with a
+large return could top the board. `unranked_reason(row)` and `RankedRow.unranked_reason` say why
+a row has no rank: `UNRANKED_UNMEASURED` (no return), `UNRANKED_DESCRIPTIVE`, `UNRANKED_NO_SE`
+(no positive se) or `UNRANKED_UNDER_MINIMUM`; None on a ranked row. No row is dropped (keep
+everything).
+
+`rank` orders the rows it ranks by shrunk value (else raw return) descending. Rows with an equal
+shrunk value (exact float equality, which complete pooling gives) order by their one-sided lower
+bound, highest first: `ci_lo`, else `return - z * se` at the row's own `ci_level` with `z =
+norm.ppf(ci_level)`; a row with no bound (no `ci_lo`, and no `ci_level` or no se) sorts after
+one that has it. Remaining ties go by raw return descending then option id. Ranks run 1..k;
+then, unranked, the other measured rows that are not descriptive in the same order, the
+measured descriptive rows by family id then option id, and the unmeasured rows by family id then
+option id (an unmeasured descriptive row has no value to show and sorts with them). Option ids
+must be unique.
+
+Both Markdown texts (`render_markdown` and `write_leaderboard` take `min_bets` and
+`min_meetings`) show the ranked rows alone in the ranked table (value column "Return per ¥100
+staked", with "Shrunk" and "Shrunk lower bound" beside it). Every other row that is not
+descriptive, unmeasured ones included, follows in `## Listed, not ranked`: one table with its
+option, its reason, its return (when measured), CI, n and meetings, and no rank. Every shown
+descriptive row follows in its own section, `## Descriptive, not ranked`, in a table whose value
+column is "Pool value per ¥100 (descriptive)": in `rank`'s order, with its value, CI and n, no
+shrunk value and "—" for rank. Then `## Families` (below). The public text's `## Withheld (D21)`
+list stays last. `to_json` and `from_json` carry every field; a file written before a field
+existed reads its default.
+
+### Actual stake, not stake back
+
+The ranked table is for returns per ¥100 actually staked on a ticket. A statistic that is not
+(a pool-level value, an avoidance or stake-back statistic that counts a skipped race as its
+stake returned) belongs on a descriptive row, so it is never ranked beside a ticket return.
+The #82 floor, tail and favourite rule rows (`leaderboard_backfill`, "stake back for a skipped
+race") predate this rule and stay rule rows; recorded without a se, they are listed unranked
+under the gate.
+
+### Family SPA p-value against break-even (#1161)
+
+Each family carries `family_spa_p`, a selection-adjusted p-value for "no variant of the family
+returns more than its stake". A study computes it with `snooping.spa_vs_break_even(returns, *,
+clusters, order, block_size, n_boot, seed, variants_searched)`: `returns` one column per measured
+variant of per-race (or per-bet) returns per ¥100 staked; the losses `100 - return` are summed per
+meeting in date order and Hansen's SPA (arch's stationary bootstrap, the consistent p, as
+`snooping.spa`) tests them against a benchmark of 0. A bootstrap p of k / n_boot is reported as
+(k + 1) / (n_boot + 1), never 0. Inherited variants: `variants_searched` is the family size
+counting every variant searched, those inherited from earlier families or runs included; it must
+be at least the columns measured (else `ValueError`), and when it is larger the p-value is
+raised Šidák-style, `1 - (1 - p)^(variants_searched / measured)`, which equals p when nothing is
+inherited, never falls and stays in [0, 1]. The result's `family_size` is `variants_searched`
+and `n_rules` the columns measured.
+
+The study records it as a development metric `family_spa_p` (value the p-value) on any run of the
+family; `rows_from_registry` sets the latest such value on every row of the family, measured or
+not, in every segment, and the metric gives no row of its own. A family that has recorded none
+(today every legacy and adapter family) shows "—".
+
+`## Families` lists one line per family shown: its variants searched, rows shown and ranked, the
+protocols of its runs (`protocol`; a run that records none is protocol 1) and its SPA p (four
+decimals, the largest its rows carry). The public text lists only the families of public rows,
+and shows "withheld" for the p of a family that has any withheld row.
 
 ## From the registry (`rows_from_registry`)
 
@@ -129,6 +189,8 @@ A study that wants measured rows records, per variant:
 
   Each `se_per_100` and `n_meetings` metric belongs to the return of the same segment only;
   none is borrowed across segments. Metrics on other folds are per-fold detail and give no row.
+- Optionally, on any run of the family, a development metric `family_spa_p` (#1161, above) and
+  `params['protocol']`, an int, the evaluation protocol (#1141).
 
 ### Rows per run and per variant
 
@@ -165,8 +227,9 @@ convention (#451 backfills them).
 
 ## Outputs
 
-- `render_markdown(rows, title=..., public=...)`, `to_json` and `from_json`;
-  `write_leaderboard(path, rows, title=..., public=...)` writes through
+- `render_markdown(rows, title=..., public=..., min_bets=..., min_meetings=...)`, `to_json` and
+  `from_json`; `write_leaderboard(path, rows, title=..., public=..., min_bets=...,
+  min_meetings=...)` writes through
   `core.eval.reports.write_report`.
 - Private: every row, shrunk over all of them, written under `$HORSETRACK_DATA_DIR` (never into
   the repository when any row is withheld).

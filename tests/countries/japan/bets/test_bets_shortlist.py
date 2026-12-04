@@ -104,6 +104,8 @@ def row(
         ci_hi=ci[1],
         ci_level=None if raw is None else ci_level,
         se_per_100=se if raw is not None else None,
+        # #1161: the leaderboard ranks a row only with at least 1,000 bets or 100 meetings
+        n_meetings=150 if raw is not None else None,
         descriptive=descriptive,
     )
 
@@ -675,7 +677,10 @@ def test_the_real_build_rows_path_on_a_seeded_data_dir_lists_the_shrunk_top_and_
     )
     want = [r for r in rank(shrink(built)) if r.rank is not None]
     assert set(CELL_IDS) <= {r.row.option_id for r in want}, "premise: the cells are measured rows"
-    assert any(r.row.option_id not in CELL_IDS for r in want), "premise: the registry gives a row"
+    # #1161: the registry's Family L row has no se (no CI on its rule return) and 40 meetings, so
+    # the leaderboard lists it unranked and the shortlist, which takes ranked rows, leaves it out
+    unranked = [r for r in rank(shrink(built)) if r.rank is None and r.row.measured]
+    assert any(r.row.option_id not in CELL_IDS for r in unranked), "premise: the registry's row"
     before_data = snapshot(D)
     before_repo = snapshot(REPO, SKIP_DIRS)
     code, out = shortlist_cmd("--date", DAY.isoformat(), "--top", "50")
@@ -691,5 +696,7 @@ def test_the_real_build_rows_path_on_a_seeded_data_dir_lists_the_shrunk_top_and_
             assert figure(block, r.row.shrunk_per_100), block
     shrunk = [r for r in want if r.row.shrunk_per_100 is not None]
     assert {r.row.option_id for r in shrunk} >= set(CELL_IDS), "premise: the cells are shrunk"
+    for r in unranked:
+        assert r.row.option_id not in out, f"an unranked row reached the shortlist: {r.row}"
     assert snapshot(D) == before_data, "the data dir changed"
     assert snapshot(REPO, SKIP_DIRS) == before_repo, "the repository changed"
