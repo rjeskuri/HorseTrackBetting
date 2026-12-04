@@ -1,0 +1,16 @@
+<!-- synthetic (合成): a 即PAT-like error page after the purchase modal's OK, with no 受付番号 (#1156); its title, an alert on load and the text before its 合計 echo the credentials last posted ({{inetid}}, {{pin}}, {{pars}}, filled in by the test server); invented -->
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>合成投票サイト エラー {{inetid}} 様</title></head>
+<body>
+<main>
+  <h1>エラー</h1>
+  <p>合成直前メモ 会員 {{pin}} 様</p>
+  <p>合計金額：100円 の投票は送信できませんでした。</p>
+  <a href="/menu.html">メニューへ</a>
+</main>
+<script>
+  window.addEventListener("load", () => alert("合成お知らせ 会員 {{pars}} 様、送信できませんでした。"));
+</script>
+</body>
+</html>

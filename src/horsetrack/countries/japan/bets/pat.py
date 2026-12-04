@@ -1092,28 +1092,76 @@ SELECTORS: dict[str, str] = {
     "race_button": "button",  # the one whose text matches RACE_TEXT
     "pool_select": 'select[name="pool"], select#bet-basic-type',
     "horse_input": 'input[name="horse"]',
-    "horse_check": 'label[for="no{horse}"]',
+    "horse_check": 'label[for="no{horse}"], label[for="racer{horse}"]',
     "amount_yen": 'input[name="amount"]',  # in yen
     "amount_units": 'input[ng-model="vm.nUnit"]',  # in units of ¥100
-    "set": 'button:has-text("セット")',
+    "set": 'button:has-text("セット"), button:text-is("セット")',  # fill() tries SET_EXACT first
     "finish": 'button:has-text("入力終了")',
     "total_input": 'input[name="total"], input[ng-model="vm.cAmountTotal"]',
     "purchase": 'button:has-text("購入する")',
     "purchase_ok": 'button:has-text("OK")',
     "cancel": 'button:has-text("取消")',
 }
-# A page's shape for a login error (#1156, the owner's patch): its title, path, each input's type
-# and name, each visible link's or button's text and title, each frame's name or src; no value.
-PAGE_SHAPE_JS = r"""() => ({t: document.title, u: location.pathname,
-  i: [...document.querySelectorAll('input,select')]
-    .map(e => (e.type||'') + ':' + (e.name||e.id||'?')),
-  a: [...document.querySelectorAll('a,button')].filter(e => e.offsetParent !== null)
-    .map(e => e.tagName[0] + ':' + (e.innerText||'').replace(/\s+/g,' ').trim().slice(0,16)
-      + '|' + (e.title||'').slice(0,16)).slice(0,45),
-  f: [...document.querySelectorAll('iframe,frame')].map(f => f.name || f.src)})"""
+# A page's shape for a failed step (#1156, the owner's second patch, run on the real 即PAT on
+# 2026-12-04): its title, path, each input and select but a type=hidden one as type:name|ng-model
+# with (hidden) when not shown, the body's text from 300 characters before its first 合計 to 200
+# after, each visible link's or button's text and title, each frame's name or src; no value. A cut
+# never splits a run of letters and digits, so a credential the page echoes is whole, for
+# ``_scrub`` to mask, or left out.
+PAGE_SHAPE_JS = r"""() => {
+  const w = /[0-9A-Za-z]/;
+  const clip = (s, n) => {
+    s = s || ''; let e = Math.min(n, s.length);
+    while (e > 0 && e < s.length && w.test(s[e - 1]) && w.test(s[e])) e--;
+    return s.slice(0, e);
+  };
+  const t = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ');
+  const k = t.indexOf('合計');
+  let lo = Math.max(0, k - 300), hi = Math.min(t.length, k + 200);
+  while (lo > 0 && lo < hi && w.test(t[lo - 1]) && w.test(t[lo])) lo++;
+  while (hi > lo && hi < t.length && w.test(t[hi - 1]) && w.test(t[hi])) hi--;
+  return {t: document.title, u: location.pathname,
+    i: [...document.querySelectorAll('input,select')].filter(e => e.type !== 'hidden')
+      .map(e => (e.type||'') + ':' + (e.name||e.id||'?') + '|' + (e.getAttribute('ng-model')||'')
+        + (e.offsetParent ? '' : '(hidden)')),
+    x: k < 0 ? 'no 合計' : t.slice(lo, hi),
+    a: [...document.querySelectorAll('a,button')].filter(e => e.offsetParent !== null)
+      .map(e => e.tagName[0] + ':' + clip((e.innerText||'').replace(/\s+/g,' ').trim(), 16)
+        + '|' + clip(e.title, 16)).slice(0,45),
+    f: [...document.querySelectorAll('iframe,frame')].map(f => f.name || f.src)};
+}"""
+# The row of horse n's racer{n} checkbox as HTML, for a failed fill (#1156, the owner's patch).
+HORSE_ROW_JS = r"""(n) => {
+  const e = document.getElementById('racer' + n)
+    || document.querySelector('[name="racer' + n + '"]');
+  if (!e) return 'no racer element';
+  const r = e.closest('tr') || e.parentElement.parentElement;
+  return r.outerHTML.replace(/\s+/g, ' ').slice(0, 20000);
+}"""
+ROW_CHARS = 1200  # a failed fill's row, at most, once masked
+DIALOG_CHARS = 200  # the last JavaScript dialog's message, at most
+# 通常投票's notice (no deposit yet: 「入金指示」を行ってください), when shown, before the card: the
+# owner's wait, verified on 2026-12-04 (#1156); paid in full when no notice shows.
+PROCEED = 'button:has-text("このまま進む")'
+NOTICE_WAIT_MS = 4_000
+SET_EXACT = 'button:text-is("セット")'  # セット, never the disabled 展開セット that comes first
+SET_CLICK_MS = 3_000  # then an in-page click
+# The purchase list's line (#1156, the owner's screenshot of 2026-12-04): its stake an input showing
+# the units of ¥100 followed by 00円 (`1` is ¥100), its horse in the row's text after the 式別.
+# UNVERIFIED on the real 即PAT: the input's name and ng-model are unknown, so it is matched by its
+# place, a visible input in a table row whose next text is 00円, never by an invented name; the
+# 合計金額入力 input, outside the row, is left out. The horse's place in the row is a guess too.
+LINE_STAKE = (
+    "xpath=//tr//input[not(@type='hidden')][not(@ng-model='vm.cAmountTotal')]"
+    "[not(@name='total')]"
+    "[starts-with(normalize-space(following::text()[normalize-space()][1]), '00円')]"
+)
 WIN_LABEL = "単勝"
+LINE_HORSE = re.compile(rf"{WIN_LABEL}\s*([0-9]{{1,2}})(?![0-9])")
 RACE_TEXT = r"(?<![0-9]){race}R"
-TOTAL_SHOWN = re.compile(r"合計金額\s*([0-9,]+)\s*円")
+# 合計金額 then the total in yen: 合計金額 100円, or 合計金額： 100円 with a full-width colon on the
+# real purchase list (#1156).
+TOTAL_SHOWN = re.compile(r"合計金額\s*[：:]?\s*([0-9,]+)\s*円")
 # The confirm screen's horse and stake (#1146), read from its text: 馬番 then the number, 金額 (not
 # 合計金額) then the yen. The synthetic site's layout; on the real 即PAT an UNVERIFIED guess until
 # the owner's `pat check` shows them read back. A value not found, or found twice with different
@@ -1127,6 +1175,15 @@ UNIT_YEN = 100
 def _first_line(exc: BaseException) -> str:
     lines = str(exc).strip().splitlines()
     return f"{type(exc).__name__}: {lines[0][:200]}" if lines else type(exc).__name__
+
+
+def _clip(text: str, n: int) -> str:
+    """``text`` cut to at most ``n`` characters, never inside a run of letters and digits: a
+    credential in it stays whole, for ``_scrub`` to mask, or is left out."""
+    if len(text) <= n:
+        return text
+    head = text[:n]
+    return re.sub(r"[0-9A-Za-z]+$", "", head) if re.match(r"[0-9A-Za-z]", text[n]) else head
 
 
 def _venue_and_race(race_id: str) -> tuple[str, int]:
@@ -1174,8 +1231,8 @@ def parse_history(text: str, day: date) -> list[Purchase]:
 class PlaywrightDriver:
     """The 即PAT site in a Chromium driven by Playwright, headed by default so the owner can
     watch; a context manager. No tracing, video or screenshot. A failed step raises a PatError
-    naming the step (the login's: its exception type, the step it stopped at and the page's
-    shape, every credential masked)."""
+    naming the step and the page's shape (the login's: its exception type and the step it stopped
+    at), every credential masked: the login's credentials are kept for that until ``close``."""
 
     def __init__(self, base_url: str = PAT_BASE_URL, *, headless: bool = False):
         self.base_url = base_url
@@ -1186,6 +1243,8 @@ class PlaywrightDriver:
         self._accept_dialogs = False
         self._race_id: str | None = None
         self._receipt: str | None = None
+        self._credentials: Credentials | None = None  # from the login to close, for masking
+        self._last_dialog: str | None = None
 
     def __enter__(self) -> PlaywrightDriver:
         from playwright.sync_api import sync_playwright
@@ -1213,19 +1272,27 @@ class PlaywrightDriver:
     def close(self) -> None:
         browser, playwright = self._browser, self._playwright
         self._browser = self._playwright = self._page = None
+        self._credentials = self._last_dialog = None
         if browser is not None:
             browser.close()
         if playwright is not None:
             playwright.stop()
 
     def _dialog(self, dialog: Any) -> None:
-        """A JavaScript dialog is accepted only during a submit or a cancel, else dismissed."""
+        """A JavaScript dialog is accepted only during a submit or a cancel, else dismissed. Its
+        message is kept for a failed step's page shape (masked there)."""
+        self._last_dialog = _clip(str(dialog.message or ""), DIALOG_CHARS)
         if self._accept_dialogs:
             dialog.accept()
         else:
             dialog.dismiss()
 
+    def _mask(self, text: str) -> str:
+        return text if self._credentials is None else _scrub(text, self._credentials)
+
     def _step(self, name: str, action: Callable[[], Any], *, secret: bool = False) -> Any:
+        """Run a step; a failure is a PatError naming it, and for any step but the login
+        (``secret``) the page as it stood, every credential masked."""
         if self._page is None:
             raise PatError(f"即PAT {name}: the browser is not open (use the driver in a with)")
         failure = None
@@ -1235,10 +1302,17 @@ class PlaywrightDriver:
             raise
         except Exception as exc:
             failure = type(exc).__name__ if secret else _first_line(exc)
+        if not secret:
+            failure = self._mask(f"{failure}; page: {self._page_shape()}")
         raise PatError(f"即PAT {name} failed: {failure}") from None
 
     def _on(self, key: str, **fmt: Any) -> Any:
         return self._page.locator(SELECTORS[key].format(**fmt) if fmt else SELECTORS[key])
+
+    def _shown(self, key: str, **fmt: Any) -> Any:
+        """``key``'s visible elements only: the real pages hold hidden OK, 取消 and メニューへ."""
+        selector = SELECTORS[key].format(**fmt) if fmt else SELECTORS[key]
+        return self._page.locator(f"{selector} >> visible=true")
 
     def _first_of(self, first: str, second: str, **fmt: Any) -> bool:
         """Wait for either selector; whether the first is the one on the page."""
@@ -1253,26 +1327,32 @@ class PlaywrightDriver:
             state="visible"
         )
 
-    def _page_shape(self, credentials: Credentials) -> str:
-        """The page's title, path, field names and link/button labels: never a value, and every
-        credential the page echoes masked (a frame's src without its query)."""
+    def _page_shape(self) -> str:
+        """The page as it stands (PAGE_SHAPE_JS) and the last JavaScript dialog's message: never
+        an input's value, and every credential the page echoes masked (a frame's src without its
+        query). Withheld when the driver holds no credentials to mask it with."""
+        credentials = self._credentials
+        if credentials is None:
+            return "(withheld: no credentials to mask it with)"
         try:
             info = self._page.evaluate(PAGE_SHAPE_JS)
 
             def hide(text: Any) -> str:
                 return _scrub(str(text), credentials)
 
+            alert = None if self._last_dialog is None else hide(self._last_dialog)
             inputs = [hide(x) for x in info["i"]]
             links = [hide(x) for x in info["a"]]
             frames = [hide(re.split(r"[?#]", str(x))[0]) for x in info["f"]]
             return (
-                f"title={hide(info['t'])!r} path={hide(info['u'])} inputs={inputs} "
-                f"links={links} frames={frames}"
+                f"title={hide(info['t'])!r} path={hide(info['u'])} alert={alert!r} "
+                f"inputs={inputs} text={hide(info['x'])!r} links={links} frames={frames}"
             )
         except Exception as exc:
             return f"(page unreadable: {type(exc).__name__})"
 
     def login(self, credentials: Credentials) -> None:
+        self._credentials = credentials
         stage = ["open"]
 
         def go() -> None:
@@ -1302,7 +1382,7 @@ class PlaywrightDriver:
         try:
             self._step("login", go, secret=True)
         except PatError as exc:
-            shape = self._page_shape(credentials)
+            shape = self._page_shape()
             failure = _scrub(f"{exc} at the {stage[0]}; page: {shape}", credentials)
         if failure is not None:  # raised here, so no exception is chained to it
             raise PatError(failure) from None
@@ -1313,7 +1393,15 @@ class PlaywrightDriver:
 
         def go() -> None:
             self._to_menu()
-            self._on("menu_bet").first.click()
+            self._shown("menu_bet").first.click()
+            proceed = self._page.locator(f"{PROCEED} >> visible=true").first
+            try:  # a notice before the card (no deposit yet): このまま進む, never 戻る
+                proceed.wait_for(state="visible", timeout=NOTICE_WAIT_MS)
+                notice = True
+            except Exception:
+                notice = False
+            if notice:
+                proceed.click()
             if self._first_of("venue_select", "venue_button", venue=name):
                 self._on("venue_select").first.select_option(label=name)
             else:
@@ -1329,24 +1417,70 @@ class PlaywrightDriver:
         self._race_id = race_id
 
     def fill(self, horse_no: int, stake_yen: int) -> None:
-        def go() -> None:
-            if self._first_of("horse_input", "horse_check", horse=horse_no):
-                self._on("horse_input").first.fill(str(horse_no))
-            else:
-                self._on("horse_check", horse=horse_no).first.click()
-            if self._first_of("amount_yen", "amount_units"):
-                self._on("amount_yen").first.fill(str(stake_yen))
-            else:
-                self._on("amount_units").first.fill(str(stake_yen // UNIT_YEN))
-            if self._on("set").count() > 0:
-                self._on("set").first.click()
+        """Select the horse, enter the stake and press セット (the owner's second patch, run on the
+        real 即PAT on 2026-12-04): on the real card the horse is a hidden ``racer{n}`` checkbox in
+        its label under a cover, clicked in-page and checked to have stayed checked. A failure
+        names the stage it stopped at and the horse's row as HTML, every credential masked."""
+        name = f"fill horse {horse_no}, ¥{stake_yen}"
+        stage = ["start"]
 
-        self._step(f"fill horse {horse_no}, ¥{stake_yen}", go)
+        def go() -> None:
+            stage[0] = "horse"
+            box = self._page.locator(f'input[type="checkbox"][name="racer{horse_no}"]')
+            field = self._page.locator(
+                f"{SELECTORS['horse_input']}, {SELECTORS['horse_check'].format(horse=horse_no)}"
+                " >> visible=true"
+            )
+            box.or_(field).first.wait_for(state="attached")  # whichever the slip has
+            if box.count() > 0:
+                if not box.first.is_checked():
+                    box.first.evaluate("e => e.click()")  # in-page: the cover takes a pointer
+                if not box.first.is_checked():
+                    raise PatError(f"即PAT {name} failed: the horse's box did not stay checked")
+            elif self._first_of("horse_input", "horse_check", horse=horse_no):
+                self._shown("horse_input").first.fill(str(horse_no))
+            else:
+                self._shown("horse_check", horse=horse_no).first.click()
+            stage[0] = "amount"
+            if self._first_of("amount_yen", "amount_units"):
+                self._shown("amount_yen").first.fill(str(stake_yen))
+            else:
+                self._shown("amount_units").first.fill(str(stake_yen // UNIT_YEN))
+            stage[0] = "set (セット)"
+            if self._on("set").count() == 0:  # a slip without セット (the synthetic one)
+                return
+            exact = self._page.locator(f"{SET_EXACT} >> visible=true")
+            target = exact.first if exact.count() > 0 else self._shown("set").first
+            try:
+                target.click(timeout=SET_CLICK_MS)
+            except Exception:
+                target.evaluate("e => e.click()")
+
+        failure = None
+        try:
+            self._step(name, go)
+        except PatError as exc:
+            failure = self._mask(f"{exc} [at {stage[0]}] row: {self._horse_row(horse_no)}")
+        if failure is not None:  # raised here, so no exception is chained to it
+            raise PatError(failure) from None
+
+    def _horse_row(self, horse_no: int) -> str:
+        """Horse ``horse_no``'s row as HTML, masked, at most ROW_CHARS characters."""
+        if self._credentials is None:
+            return "(withheld: no credentials to mask it with)"
+        try:
+            row = str(self._page.evaluate(HORSE_ROW_JS, horse_no))
+        except Exception as exc:
+            return type(exc).__name__
+        return self._mask(row)[:ROW_CHARS]
 
     def reach_confirm(self, total_yen: int) -> ConfirmShown:
         """Press 入力終了, enter the total and read back what the confirm screen shows: the race
         (its venue name and race number on the screen), 単勝, the horse, the stake and the
-        合計金額. A field not read is None, which the placer never takes for the bet."""
+        合計金額. On the real purchase list (購入予定リスト) the horse is read from the line's row
+        and the stake from its input (``LINE_STAKE``); else (the synthetic confirm screen) both
+        from the screen's text. A field not read is None, which the placer never takes for the
+        bet."""
         race_id = self._race_id or ""
         venue, race = _venue_and_race(race_id)
         name = _venue_names()[venue]
@@ -1358,16 +1492,31 @@ class PlaywrightDriver:
             body.filter(has_text=TOTAL_SHOWN).wait_for()
             text = body.inner_text()
             race_shown = re.search(RACE_TEXT.format(race=race), text) is not None
+            line = self._page.locator(f"{LINE_STAKE} >> visible=true")
+            if line.count() == 0:  # the confirm screen's text: 馬番 and 金額
+                horse, stake = _one_number(HORSE_SHOWN, text), _one_number(STAKE_SHOWN, text)
+            else:
+                horse, stake = self._line_bet(line)
             self._on("total_input").first.fill(str(total_yen))
             return ConfirmShown(
                 race_id=race_id if name in text and race_shown else None,
                 pool=POOL if WIN_LABEL in text else None,
-                horse_no=_one_number(HORSE_SHOWN, text),
-                stake_yen=_one_number(STAKE_SHOWN, text),
+                horse_no=horse,
+                stake_yen=stake,
                 total_yen=_one_number(TOTAL_SHOWN, text),
             )
 
         return self._step("reach the confirm screen", go)
+
+    def _line_bet(self, line: Any) -> tuple[int | None, int | None]:
+        """The purchase list's one line: (its horse, from the row's text after 単勝; its stake in
+        yen, from the row's input in units of ¥100). More than one line is never the bet."""
+        if line.count() != 1:
+            return None, None
+        units = line.first.input_value().strip()
+        row = line.first.locator("xpath=ancestor::tr[1]").inner_text()
+        stake = int(units) * UNIT_YEN if units.isdecimal() else None
+        return _one_number(LINE_HORSE, row), stake
 
     def submit(self) -> str:
         def go() -> str:
@@ -1375,9 +1524,9 @@ class PlaywrightDriver:
             try:
                 self._on("purchase").first.click()
                 receipt = self._page.locator("body").filter(has_text=RECEIPT_SHOWN)
-                ok = self._on("purchase_ok").first
+                ok = self._shown("purchase_ok").first  # never a hidden OK earlier in the page
                 receipt.or_(ok).first.wait_for(state="visible")
-                if receipt.count() == 0 and ok.is_visible():  # a 購入しますか? OK on the page
+                if receipt.count() == 0 and ok.is_visible():  # the in-page modal's OK
                     ok.click()
                     receipt.wait_for(state="visible")
                 self._receipt = RECEIPT_SHOWN.search(receipt.inner_text()).group(1)
@@ -1392,11 +1541,13 @@ class PlaywrightDriver:
         def go() -> None:
             self._accept_dialogs = True
             try:
-                if self._on("cancel").count() > 0:
-                    self._on("cancel").first.click()
-                self._on("home").first.wait_for(state="visible", timeout=5_000)
-                self._on("home").first.click()
-                self._on("menu_bet").first.wait_for(state="visible")
+                cancel = self._shown("cancel")  # visible only: a page may hold a hidden 取消
+                if cancel.count() > 0:
+                    cancel.first.click()
+                home = self._shown("home").first
+                home.wait_for(state="visible", timeout=5_000)
+                home.click()
+                self._shown("menu_bet").first.wait_for(state="visible")
             finally:
                 self._accept_dialogs = False
 
@@ -1520,6 +1671,14 @@ def check_command(
     day: Annotated[str | None, typer.Option("--day", help=DAY_HELP + " Default: today.")] = None,
     horse: Annotated[int, typer.Option("--horse", help="The horse number.")] = 1,
     headless: Annotated[bool, typer.Option("--headless", help="Hide the browser.")] = False,
+    hold: Annotated[
+        int,
+        typer.Option(
+            "--hold",
+            help="The owner's diagnostic: when the confirm screen cannot be read, keep the "
+            "browser open this many seconds for the owner, then print the page. Never buys.",
+        ),
+    ] = 0,
 ) -> None:
     """Paper check of the real 即PAT: log in, with --venue and --race fill a ¥100 Win slip to the
     confirm screen and cancel it, then read 投票内容照会. Never submits."""
@@ -1538,7 +1697,15 @@ def check_command(
                 start = clock.now()
                 driver.open_win_slip(rid)
                 driver.fill(horse, limits.test_stake_yen)
-                shown = driver.reach_confirm(limits.test_stake_yen)
+                try:
+                    shown = driver.reach_confirm(limits.test_stake_yen)
+                except PatError as exc:
+                    if not hold:
+                        raise
+                    typer.echo(f"{exc}\nholding {hold} s: the browser is yours", err=True)
+                    clock.sleep(hold)  # the owner looks; this command never clicks 購入する
+                    typer.echo(f"page after the hold: {driver._page_shape()}", err=True)
+                    raise
                 typer.echo(
                     f"{rid} horse {horse}: the confirm screen shows {shown.race_id} {shown.pool} "
                     f"horse {shown.horse_no}, ¥{shown.stake_yen}, total ¥{shown.total_yen} "

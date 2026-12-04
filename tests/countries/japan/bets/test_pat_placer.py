@@ -111,17 +111,32 @@ synthetic boards; no network, no browser, no real Keychain):
   (``INET-ID field``, ``INET-ID login button``, ``subscriber-number field``, ``PIN field``,
   ``P-ARS field``, ``member login button``, ``menu or notice after login``, ``menu (通常投票)``),
   and the page as it stood: its title, its URL path (never the query string), the name of each
-  input and the title of each visible link; never an input's value, and never a credential
+  input (one hidden by its style too; a ``type=hidden`` input is left out since the owner's
+  second patch) and the title of each visible link; never an input's value, and never a credential
   value, not even one the page itself echoes (in its title, path, an input's name, a link's text
   or title, a frame's src) or the browser's error carries. The owner reads that message from
   `pat check` (the driver's ``PatError``), from ``Placer.attempt`` and ``Placer.run`` (their
   ``PatError``), and in the refused line's reason; no chained exception holds a credential.
+- Every other driver step's failure (#1156, the owner's second patch of 2026-12-04): its
+  ``PatError`` ends with the page as it stood (``; page: <shape>``: its URL path, each input's
+  ``type:name|ng-model``, the text around its 合計, its visible links), and no credential is
+  anywhere, not even one the page echoes after the login (its title, URL path or query, the text
+  around 合計, a link's text or title, an input's name, a frame's src) or the browser's error
+  carries: not in `pat check`'s output, ``Placer.attempt``'s ``PatError`` or any exception chained
+  to it, the bet log's refused line, the timing file or the log records. How the driver masks
+  them after the login (credentials kept from the login, or the Keychain read again) is the
+  implementation's; only the outcome is pinned. ``pat check --hold N`` is an option (its
+  behaviour: test_pat_browser.py).
 - The browser seam (#1156): these tests run the shipped ``PlaywrightDriver`` on
   pat_fakes.FakePage instead of Chromium, replacing only ``__enter__`` and ``close`` (they set and
   clear ``self._page``): the driver reaches the browser only through ``self._page``, uses only
-  what FakePage models, and reads a page's shape with ``self._page.evaluate(script)``, which
-  returns {``t``, ``u``, ``i``, ``a``, ``f``} as FakePage documents (the owner's patch's
-  ``_page_shape``). Anything FakePage does not model errors the test (pat_fakes.Unsupported).
+  what FakePage models, and reads a page's shape with ``self._page.evaluate(script)`` (no
+  argument), which returns {``t``, ``u``, ``i``, ``x``, ``a``, ``f``} as FakePage documents (the
+  owner's second patch's ``_page_shape``: ``i`` drops ``type=hidden`` inputs and gives the others
+  as ``type:name|ng-model``, ``(hidden)`` added when not shown; ``x`` the text around 合計). The
+  CI tests drive the login and ``open_win_slip`` on it, never ``fill``: the slip's checkbox and
+  セット steps run in Chromium (test_pat_browser.py). Anything FakePage does not model errors the
+  test (pat_fakes.Unsupported).
 
 Every value is invented. HORSETRACK_DATA_DIR points at tmp_path in every test; the Keychain is
 FakeKeychain behind ``subprocess.run``.
@@ -1802,7 +1817,8 @@ LOGIN_FAILURES = {  # name: (the step, the pages, the failing page: path, title,
                 "合成ゲート 入口",
                 form(
                     '<input name="inetid" type="text">'
-                    '<input type="hidden" name="gate_a" value="valA17x">' + image_link("次へ進む"),
+                    '<input type="text" name="gate_a" value="valA17x" style="display:none">'
+                    + image_link("次へ進む"),
                     "/member.html",
                 )
                 + '<a href="/help.html" title="ヘルプ">?</a>',
@@ -1831,7 +1847,7 @@ LOGIN_FAILURES = {  # name: (the step, the pages, the failing page: path, title,
                 "合成 会員確認",
                 form(
                     MEMBER_FIELDS
-                    + '<input type="hidden" name="session_c" value="valC41x">'
+                    + '<input type="text" name="session_c" value="valC41x" style="display:none">'
                     + image_link("次へ")
                 )
                 + '<a href="/faq.html" title="よくある質問">FAQ</a>',
@@ -1896,7 +1912,7 @@ LOGIN_FAILURES = {  # name: (the step, the pages, the failing page: path, title,
             "/after-login.html": html(
                 "合成 ログインエラー",
                 "<p>ログインできませんでした。</p>"
-                '<input type="hidden" name="err_code" value="valF53x">'
+                '<input type="text" name="err_code" value="valF53x" style="display:none">'
                 '<a href="/gate/entry.html" title="戻る">戻る</a>',
             ),
         },
@@ -1994,7 +2010,8 @@ ECHOES = {  # where the page echoes a credential: (the step, the pages, input na
                 "合成 会員確認",
                 form(
                     MEMBER_FIELDS
-                    + f'<input type="hidden" name="echo_id" value="{S["inet_id"]}">'
+                    + '<input type="text" name="echo_id" style="display:none"'
+                    + f' value="{S["inet_id"]}">'
                     + f'<input name="who" type="text" value="{S["pin"]}" readonly>'
                     + image_link("次へ")
                 ),
@@ -2028,7 +2045,7 @@ ECHOES = {  # where the page echoes a credential: (the step, the pages, input na
                 "合成 会員確認",
                 form(
                     MEMBER_FIELDS
-                    + f'<input type="hidden" name="k_{S["pars"]}" value="1">'
+                    + f'<input type="text" name="k_{S["pars"]}" value="1" style="display:none">'
                     + image_link("次へ")
                 ),
             ),
@@ -2080,6 +2097,125 @@ def test_a_credential_the_page_echoes_never_reaches_the_login_error(echo, D, mon
         assert missing == [], (where, missing, text)
 
 
+# ------------------------------------------------- a failed step after the login (#1156, patch 2)
+
+SLIP_PAGE = "/slip-h.html"
+SLIP_MARK = "合成マーカーH"  # text just before the slip page's 合計: in its shape's text window
+
+
+def slip_h(title: str = "合成 出馬表H", extra: str = "") -> str:
+    """A slip page with no venue control the driver knows (the venue step fails), an input with
+    an ng-model, a 合計 line and a way back to the menu; ``extra`` is added to its body."""
+    return html(
+        title,
+        f"<p>{SLIP_MARK} 合計 0円</p>"
+        '<input name="horse_h" type="number" ng-model="vm.horseH">'
+        '<a href="/menu.html">メニューへ</a>' + extra,
+    )
+
+
+def after_login_site(slip_link: str, pages: dict[str, str]) -> FakeSite:
+    """The synthetic login and member pages, a menu whose 通常投票 goes to ``slip_link``, and
+    ``pages``."""
+    menu = html(
+        "合成 メニューH",
+        f'<a href="{slip_link}">通常投票</a><a href="/history.html">投票内容照会</a>',
+    )
+    return FakeSite(
+        {
+            ENTRY_PAGE: login_to("/member.html"),
+            "/member.html": synthetic("member.html"),
+            "/menu.html": menu,
+            "/history.html": synthetic("history.html"),
+            **pages,
+        },
+        redirects=ENTRY,
+    )
+
+
+STEP_ECHOES = {  # where the slip page echoes a credential: (the 通常投票 link, the pages)
+    "nowhere": (SLIP_PAGE, {SLIP_PAGE: slip_h()}),
+    "its URL query (in the browser's error)": (
+        f"{SLIP_PAGE}?u={S['inet_id']}&k={S['pin']}",
+        {SLIP_PAGE: slip_h()},
+    ),
+    "its URL path": (
+        f"/s/{S['subscriber_no']}/slip.html",
+        {f"/s/{S['subscriber_no']}/slip.html": slip_h()},
+    ),
+    "its title": (SLIP_PAGE, {SLIP_PAGE: slip_h(title=f"合成 出馬表 {S['pars']} 様")}),
+    "the text around the total": (
+        SLIP_PAGE,
+        {SLIP_PAGE: slip_h(extra=f"<p>会員 {S['pin']} 様 合計 0円</p>")},
+    ),
+    "a link's text": (
+        SLIP_PAGE,
+        {SLIP_PAGE: slip_h(extra=f'<a href="/account.html">{S["inet_id"]} 様</a>')},
+    ),
+    "a link's title": (
+        SLIP_PAGE,
+        {SLIP_PAGE: slip_h(extra=f'<a href="/help.html" title="{S["pars"]} 照会">?</a>')},
+    ),
+    "an input's name": (
+        SLIP_PAGE,
+        {SLIP_PAGE: slip_h(extra=f'<input name="k_{S["subscriber_no"]}" type="text">')},
+    ),
+    "a frame's src": (
+        SLIP_PAGE,
+        {SLIP_PAGE: slip_h(extra=f'<iframe src="/frame.html?u={S["inet_id"]}"></iframe>')},
+    ),
+}
+
+
+@pytest.mark.parametrize("echo", list(STEP_ECHOES), ids=list(STEP_ECHOES))
+def test_a_step_after_the_login_that_fails_shows_its_page_and_no_credential(
+    echo, D, monkeypatch, caplog
+):
+    """#1156, the owner's second patch: every driver step's failure, not the login's alone, ends
+    with the page as it stood (its shape: the path, each input's name and ng-model, the text
+    around 合計), and holds no credential, not even one the page echoes after the login, wherever
+    it lands: `pat check`'s output, ``Placer.attempt``'s PatError and every exception chained to
+    it, the refused line of the bet log, the timing file and the log records."""
+    caplog.set_level(logging.DEBUG)
+    link, pages = STEP_ECHOES[echo]
+    site = after_login_site(link, pages)
+    driver_class = on_fake_page(site)
+    monkeypatch.setattr(pat, "PlaywrightDriver", driver_class)
+
+    code, check_out = cli(
+        "pat", "check", "--headless", "--day", DAY.isoformat(), "--venue", "NAK", "--race", "1"
+    )
+    clock = FakeClock(t_minus(1, 180))
+    with driver_class(pat.PAT_BASE_URL, headless=True) as driver:
+        placer = pat.Placer(DAY, driver=driver, clock=clock)
+        with pytest.raises(pat.PatError) as attempted:
+            attempt_race(placer, clock, 1)
+
+    assert code != 0 and "login ok" in check_out, check_out
+    assert logged_outcomes() == ["refused"]
+    assert not [p for _, p, _, _ in site.requests if p == "/purchase"]
+    assert bet_log_path(DAY).is_file() and pat.timing_path(DAY).is_file()
+    path = link.split("?")[0]
+    shown = {"pat check": check_out, "Placer.attempt": str(attempted.value)}
+    problems = []
+    for where, text in shown.items():
+        missing = [x for x in (SLIP_MARK, "vm.horseH") if x not in text]
+        missing += [] if names_shown(text, "horse_h") else ["horse_h"]
+        missing += [] if credentials_in({"": path}) or path in text else [path]
+        if missing:
+            problems.append(f"{where} does not show the page's {missing}")
+    assert problems == [], "\n".join([*problems, *shown.values()])
+
+    other = {"log records": caplog.text}
+    other["the traceback"] = "".join(traceback.format_exception(attempted.value))
+    for n, e in enumerate(every_exception(attempted.value)):
+        other[f"exception {n}"] = f"{e}\n{e!r}\n{e.args!r}"
+    for file in D.rglob("*"):
+        if file.is_file():
+            other[str(file)] = file.read_bytes().decode("utf-8", "replace")
+    assert credentials_in({**shown, **other}) == []
+
+
 # ---------------------------------------------------------------- the commands
 
 
@@ -2110,7 +2246,7 @@ def test_the_pat_commands_are_registered():
         ("run", ("--day", "--venue")),
         ("arm", ("--day",)),
         ("timing", ("--day",)),
-        ("check", ()),
+        ("check", ("--venue", "--race", "--horse", "--hold")),  # --hold: #1156, the owner's own
     ):
         code, out = cli("pat", command, "--help")
         assert code == 0, (command, out)

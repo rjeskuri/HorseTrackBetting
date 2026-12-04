@@ -30,14 +30,70 @@ routed to menu-title.html, logs in, reads 投票内容照会 and exits 0. Stuck 
 no way on, it stops naming the step ``member login button`` and the page's title, path, input
 names and visible link titles, with no credential in its output. The login waits read
 ``pat.TIMEOUT_MS`` when the driver opens (these tests shorten it).
+
+The slip and the purchase list in the real 即PAT's shapes (#1156, the owner's second run of
+2026-12-04, `pat check --venue NAK --race 1 --horse 1`, never submitted), on synthetic pages
+(合成) the tests route ``/slip.html`` to:
+
+- ``card.html``, the race card after 通常投票: a notice covering the page with 戻る (to
+  /back.html) and このまま進む; the selects ``select-course-race-course`` (named ``venue``),
+  ``select-course-race-race`` (``race``) and ``bet-basic-type`` (no name); each horse an
+  ``<input type="checkbox" id="no{n}" name="racer{n}" ng-model=...>`` hidden by its style inside
+  ``<label for="no{n}">`` with a styled ``span.check``, under a cover that takes every pointer
+  click on the labels; horse 9 scratched (its box does not stay checked); the stake
+  ``input[ng-model="vm.nUnit"]`` in units of ¥100; a disabled 展開セット before セット; 入力終了 to
+  ``/purchase-list.html?venue&race&pool&horses&units`` with the lines セット set (none, none).
+- ``purchase-list.html``, the 購入予定リスト: per line a row reading ``1 / 通常``, ``中山（土）1R``,
+  the 式別 and the horse, ``締切時刻：09:59``, then the stake as an unnamed, unlabelled text input
+  holding the units followed by ``00円``, a calculator button, 修正 and 削除; below the rows
+  ``合計金額： 100円`` (a full-width colon; a total over 999 with a comma), ``合計金額入力：``
+  with ``input[ng-model="vm.cAmountTotal"]`` outside the row, 購入する (an in-page modal asks
+  「投票内容と金額を送信してもよろしいですか？」 with OK / キャンセル; OK posts /purchase), 取消 (to
+  list-cancelled.html, whose first メニューへ is hidden). Earlier in the page a hidden お知らせ
+  with its own OK and 取消, and other 金額 text (ご利用可能金額：5,000円) a reader of the page's
+  text would take for the stake.
+- ``receipt.html`` (受付番号：0718) or ``purchase-error.html`` (no 受付番号) at /purchase.
+
+The test server fills a page's ``{{name}}`` from ``page_vars`` (``notice``: "1" shows the notice;
+``venue_name``: the venue select's name; ``list_total``: "1" shows the 合計金額 line) and from the
+credentials last posted (``{{inetid}}``, ``{{subscriber_no}}``, ``{{pin}}``, ``{{pars}}``), which
+the new pages echo: in their title, in an alert on load, in the text before their 合計 and in
+horse 9's row.
+
+Pinned (#1156, the owner's second patch):
+- ``open_win_slip`` presses このまま進む when the notice shows (never 戻る) and goes on without it.
+- ``fill`` checks horse n's ``racer{n}`` box in-page and only it, and checks it stayed checked;
+  else its ``PatError`` holds ``[at horse]`` and ``row:`` then horse n's row as HTML, at most
+  1200 characters. It presses セット by its exact text, never the disabled 展開セット.
+- ``reach_confirm`` on the purchase list returns ``ConfirmShown`` with the race (the venue's name
+  and ``{race}R`` on the page), 単勝, the horse read from the row's text, the stake read from the
+  row's stake input (its value in units of ¥100: ``3`` is ¥300) and the total from ``合計金額：``.
+  UNVERIFIED on the real site: the stake input has no name or ng-model known (the owner saw a
+  screenshot only, and the race card's text inputs were unnamed); it is matched by its place in
+  the purchase-list row (the input followed by ``00円``), not by an invented name; the horse's
+  place in the row (after the 式別) is a guess too. The synthetic confirm.html (馬番, 金額, 合計金額
+  as text) still reads as before.
+- ``submit`` presses 購入する, then the modal's visible OK (never a hidden one), and returns the
+  受付番号; ``cancel``'s waits see visible elements only. A paper attempt never asks to buy
+  (no /purchase-asked.html, which 購入する fetches) and never posts /purchase.
+- A failed step's ``PatError`` ends with the page's shape: its path, each input as
+  ``type:name|ng-model`` with ``(hidden)`` when not shown, no ``type=hidden`` input, the body text
+  from 300 characters before its first 合計 to 200 after, the last JavaScript dialog's message;
+  and no credential, there or in the bet log, the timing file or the log records.
+- ``pat check --hold N``: when ``reach_confirm`` fails, prints the error and
+  ``holding N s: the browser is yours``, sleeps N seconds through its clock (``pat.SystemClock()``,
+  replaced here), prints ``page after the hold: <shape>`` and exits non-zero; without ``--hold``
+  it sleeps nothing. Neither asks to buy.
 """
 
 from __future__ import annotations
 
 import html
+import logging
 import re
 import subprocess
 import threading
+import traceback
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -71,6 +127,25 @@ SITE = REPO / "tests" / "fixtures" / "synthetic" / "pat"
 DAY = date(2026, 12, 5)
 RACE = f"jra:{DAY.isoformat()}:NAK:11"
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+CREDENTIAL_FIELDS = ("inetid", "subscriber_no", "pin", "pars")  # as posted; echoed as {{name}}
+TIMEOUT_OK = 5_000  # the driver's waits in a test whose pages are right
+TIMEOUT_FAIL = 2_000  # in a test where a step is meant to fail
+SCRATCHED = 9  # card.html's horse whose box does not stay checked
+
+
+@pytest.fixture(autouse=True)
+def private_data(tmp_path, monkeypatch) -> Path:
+    data = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(data))
+    return data
+
+
+@pytest.fixture(autouse=True)
+def keychain(monkeypatch) -> FakeKeychain:
+    """The Keychain holds the four invented secrets, for any read of it; never the real one."""
+    fake = FakeKeychain(subprocess.run, {SERVICES[k]: SECRETS[k] for k in SERVICES})
+    monkeypatch.setattr(subprocess, "run", fake)
+    return fake
 
 
 @pytest.fixture
@@ -80,9 +155,16 @@ def routes() -> dict[str, str]:
 
 
 @pytest.fixture
-def site(routes):
+def page_vars() -> dict[str, str]:
+    """A page's ``{{name}}`` -> its text, read at each request (a test may change it midway)."""
+    return {"notice": "1", "venue_name": "venue", "list_total": "1"}
+
+
+@pytest.fixture
+def site(routes, page_vars):
     """The synthetic site on a free local port: (base URL, every request as (method, path, query,
-    form)). A page's ``{{inetid}}`` is the INET-ID last posted to the site."""
+    form)). A page's ``{{name}}`` is ``page_vars``' text, or the credential field last posted to
+    the site."""
     seen: list[tuple[str, str, dict, dict]] = []
     posted: dict[str, str] = {}
 
@@ -96,7 +178,11 @@ def site(routes):
                 self.end_headers()
                 return
             text = page.read_text(encoding="utf-8")
-            body = text.replace("{{inetid}}", html.escape(posted.get("inetid", ""))).encode()
+            for key, value in page_vars.items():
+                text = text.replace("{{" + key + "}}", value)
+            for key in CREDENTIAL_FIELDS:
+                text = text.replace("{{" + key + "}}", html.escape(posted.get(key, "")))
+            body = text.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -113,8 +199,9 @@ def site(routes):
             size = int(self.headers.get("Content-Length") or 0)
             form = parse_qs(self.rfile.read(size).decode("utf-8"))
             seen.append(("POST", url.path, parse_qs(url.query), form))
-            if form.get("inetid"):
-                posted["inetid"] = form["inetid"][0]
+            for key in CREDENTIAL_FIELDS:
+                if form.get(key):
+                    posted[key] = form[key][0]
             self._serve(url.path)
 
         def log_message(self, *args) -> None:
@@ -184,15 +271,16 @@ def test_the_playwright_driver_runs_a_paper_attempt_on_the_synthetic_site(
             assert secret not in path and secret not in str(query), "a credential in a URL"
 
 
-def check_on(site_url: str, tmp_path, monkeypatch, timeout_ms: int) -> tuple[int, str]:
-    """`horsetrack japan bets pat check --headless` against ``site_url``: its exit code and plain
-    output (stdout and stderr). The Keychain is the fake's; the driver's waits ``timeout_ms``."""
+def check_on(site_url: str, tmp_path, monkeypatch, timeout_ms: int, *args: str) -> tuple[int, str]:
+    """`horsetrack japan bets pat check --headless [args]` against ``site_url``: its exit code and
+    plain output (stdout and stderr). The Keychain is the fake's; the driver's waits
+    ``timeout_ms``."""
     monkeypatch.setenv(paths.DATA_DIR_VAR, str((tmp_path / "data").resolve()))
     keychain = FakeKeychain(subprocess.run, {SERVICES[k]: SECRETS[k] for k in SERVICES})
     monkeypatch.setattr(subprocess, "run", keychain)
     monkeypatch.setattr(pat, "PAT_BASE_URL", site_url)
     monkeypatch.setattr(pat, "TIMEOUT_MS", timeout_ms)
-    result = CliRunner().invoke(app, ["japan", "bets", "pat", "check", "--headless"])
+    result = CliRunner().invoke(app, ["japan", "bets", "pat", "check", "--headless", *args])
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         raise result.exception
     return result.exit_code, _ANSI.sub("", result.output)
@@ -244,7 +332,306 @@ def test_a_login_stuck_on_the_member_page_names_its_step_and_fields_and_no_crede
         stage_problem(out, "member login button"),
         out,
     )
-    for name in ("inetid", "subscriber_no", "pin", "pars"):
+    # The echoing ``inetid`` input is type=hidden, which the owner's second patch leaves out of
+    # the page's inputs (#1156); its value never showed and still must not.
+    for name in ("subscriber_no", "pin", "pars"):
         assert names_shown(out, name), (name, out)
     for shown in ("/member.html", "会員確認", "次へ", "ヘルプ"):
         assert shown in out, (shown, out)
+
+
+# ------------------------------------------- the slip and the purchase list (#1156, patch 2)
+
+
+def every_exception(error: BaseException) -> list[BaseException]:
+    """``error`` and every exception chained to it, as cause or context."""
+    out: list[BaseException] = []
+    todo: list[BaseException | None] = [error]
+    while todo:
+        e = todo.pop()
+        if e is not None and not any(e is seen for seen in out):
+            out.append(e)
+            todo += [e.__cause__, e.__context__]
+    return out
+
+
+def secrets_in(texts: dict[str, str]) -> list[str]:
+    return [
+        f"{where}: {k}" for where, text in texts.items() for k, s in SECRETS.items() if s in text
+    ]
+
+
+def left_behind(data: Path, caplog, error: BaseException | None = None) -> dict[str, str]:
+    """Every text a run leaves: the log records, every file under the data directory, and the
+    error's traceback and chained exceptions."""
+    texts = {"log records": caplog.text}
+    if error is not None:
+        texts["the traceback"] = "".join(traceback.format_exception(error))
+        for n, e in enumerate(every_exception(error)):
+            texts[f"exception {n}"] = f"{e}\n{e!r}\n{e.args!r}"
+    for file in data.rglob("*"):
+        if file.is_file():
+            texts[str(file)] = file.read_bytes().decode("utf-8", "replace")
+    return texts
+
+
+def visited(seen) -> list[str]:
+    return [path for _, path, _, _ in seen]
+
+
+def lists_shown(seen) -> list[dict]:
+    """The query of each 購入予定リスト loaded: the lines セット set on the card."""
+    return [
+        query for method, path, query, _ in seen if (method, path) == ("GET", "/purchase-list.html")
+    ]
+
+
+def line(venue_code: str, race: int, horse: int, stake_yen: int) -> dict:
+    """The 購入予定リスト's query for one Win line: horse ``horse``, the stake in units of ¥100."""
+    return {
+        "venue": [venue_code],
+        "race": [str(race)],
+        "pool": ["1"],
+        "horses": [str(horse)],
+        "units": [str(stake_yen // 100)],
+    }
+
+
+NEVER_ASKED = ("/purchase", "/purchase-asked.html")  # 購入する's fetch, the modal OK's post
+HIDDEN_TARGETS = ("/hidden-ok.html", "/hidden-cancel.html", "/hidden-menu.html", "/back.html")
+PURCHASE_CASES = [  # (venue, its code, race, horse, stake in yen, the notice shown)
+    ("NAK", "06", 1, 1, 100, "1"),
+    ("HSN", "09", 11, 7, 300, "0"),
+    ("CKY", "07", 3, 12, 1_200, "1"),
+]
+
+
+def test_the_driver_reads_each_purchase_list_from_its_row_and_its_total(
+    site, routes, page_vars, monkeypatch
+):
+    """#1156: このまま進む when the notice shows (never 戻る) and on without it; the horse's hidden
+    box checked in-page past the cover, and no other; セット, never 展開セット; the purchase list's
+    race, 単勝, the horse from the row, the stake from the row's input in units of ¥100 (never
+    the 合計金額入力 input or other 金額 text), the total after a full-width colon; 取消 past a
+    hidden 取消 and a hidden メニューへ. Each case varies the venue, race, horse and stake."""
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_OK)
+
+    got, expected = [], []
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        driver.login(pat.Credentials(**SECRETS))
+        for venue, _, race, horse, stake, notice in PURCHASE_CASES:
+            page_vars["notice"] = notice
+            race_id = f"jra:{DAY.isoformat()}:{venue}:{race:02d}"
+            expected.append(pat.ConfirmShown(race_id, "WIN", horse, stake, stake))
+            try:
+                driver.open_win_slip(race_id)
+                driver.fill(horse, stake)
+                got.append(driver.reach_confirm(stake))
+                driver.cancel()
+            except pat.PatError as exc:
+                got.append(f"PatError: {exc}")
+                break
+
+    assert got == expected
+    assert lists_shown(seen) == [line(c, r, h, s) for _, c, r, h, s, _ in PURCHASE_CASES]
+    assert visited(seen).count("/list-cancelled.html") == len(PURCHASE_CASES)
+    assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []
+
+
+def test_an_unarmed_attempt_on_the_purchase_list_is_paper_and_never_asks_to_buy(
+    site, routes, monkeypatch
+):
+    """#1156: the placer's paper attempt through the notice, the card and the purchase list reads
+    the purchase list as the bet, cancels, and never presses 購入する or posts /purchase."""
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_OK)
+    post_utc = jst(DAY, 15, 25)
+    clock = FakeClock(post_utc - timedelta(minutes=3))
+
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        placer = pat.Placer(DAY, driver=driver, clock=clock)
+        try:
+            result = placer.attempt(
+                pat.Selection(race_id=RACE, horse_no=7, reason="flagged"),
+                post_utc=post_utc,
+                read_board=FakeBoards(clock, post_utc, lag_s=45.0),
+                stake_yen=100,
+                test=True,
+            )
+            outcome = (result.outcome, result.horse_no)
+        except pat.PatError as exc:
+            outcome = (f"PatError: {exc}", None)
+
+    assert outcome == ("paper", 7)
+    assert lists_shown(seen) == [line("06", 11, 7, 100)]
+    assert "/list-cancelled.html" in visited(seen)
+    assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []
+
+
+def test_a_horse_whose_box_does_not_stay_checked_stops_the_fill_at_the_horse_stage(
+    site, routes, private_data, caplog, monkeypatch
+):
+    """#1156: horse 9's box does not stay checked: the fill stops naming the horse stage and
+    showing horse 9's row (at most 1200 characters), which echoes the subscriber number; no
+    credential is in the error, the bet log, the timing file or the log records."""
+    browser_or_skip()
+    caplog.set_level(logging.DEBUG)
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_FAIL)
+    post_utc = jst(DAY, 15, 25)
+    clock = FakeClock(post_utc - timedelta(minutes=3))
+
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        placer = pat.Placer(DAY, driver=driver, clock=clock)
+        with pytest.raises(pat.PatError) as info:
+            placer.attempt(
+                pat.Selection(race_id=RACE, horse_no=SCRATCHED, reason="flagged"),
+                post_utc=post_utc,
+                read_board=FakeBoards(clock, post_utc, lag_s=45.0),
+                stake_yen=100,
+                test=True,
+            )
+
+    text = str(info.value)
+    _, _, row = text.partition("row:")
+    assert "[at horse]" in text and f'name="racer{SCRATCHED}"' in row, text
+    assert len(row.strip()) <= 1200, len(row.strip())
+    assert lists_shown(seen) == []
+    assert secrets_in({"the error": text, **left_behind(private_data, caplog, info.value)}) == []
+
+
+def test_submit_presses_the_visible_ok_of_the_modal_and_reads_the_receipt(
+    site, routes, monkeypatch
+):
+    """#1156: after 購入する the purchase list asks in an in-page modal (OK / キャンセル) while a
+    hidden OK sits earlier in the page: ``submit`` presses the modal's OK, which posts the line
+    and the total entered, and returns the 受付番号. The synthetic site only: no money moves."""
+    browser_or_skip()
+    base_url, seen = site
+    routes.update({"/slip.html": "card.html", "/purchase": "receipt.html"})
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_OK)
+
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        try:
+            driver.login(pat.Credentials(**SECRETS))
+            driver.open_win_slip(RACE)
+            driver.fill(7, 300)
+            shown = driver.reach_confirm(300)
+            receipt = driver.submit()
+        except pat.PatError as exc:
+            shown, receipt = None, f"PatError: {exc}"
+
+    assert receipt == "0718"
+    assert shown == pat.ConfirmShown(RACE, "WIN", 7, 300, 300)
+    posts = [form for method, path, _, form in seen if (method, path) == ("POST", "/purchase")]
+    assert posts == [{**line("06", 11, 7, 300), "total": ["300"]}]
+    assert [p for p in visited(seen) if p in HIDDEN_TARGETS] == []
+
+
+STEP_FAILURES = {  # the step: (page_vars set, routes added, the failing page's path, its marks)
+    "open_win_slip": ({"venue_name": "venue_h"}, {}, "/slip.html", ("合成メモ",)),
+    "reach_confirm": ({"list_total": "0"}, {}, "/purchase-list.html", ("合成直前メモ",)),
+    "submit": ({}, {"/purchase": "purchase-error.html"}, "/purchase", ("合成直前メモ",)),
+}
+
+
+@pytest.mark.parametrize("step", list(STEP_FAILURES))
+def test_a_failed_step_shows_the_page_and_its_last_dialog_and_never_a_credential(
+    step, site, routes, page_vars, private_data, caplog, monkeypatch
+):
+    """#1156, the owner's second patch: a failure at open_win_slip, reach_confirm or submit (the
+    fill's: the test above) ends with the page's shape, read in Chromium: its path, the text from
+    300 characters before its 合計 (not further), the last JavaScript dialog's message, each input
+    as type:name|ng-model with (hidden) when not shown and no type=hidden input; the page echoes
+    every credential (its title, the text before 合計, the dialog) and none is in the error, the
+    bet log, the timing file or the log records. open_win_slip and reach_confirm run under the
+    placer (paper), submit on the driver alone (the synthetic site: no money moves)."""
+    browser_or_skip()
+    caplog.set_level(logging.DEBUG)
+    base_url, seen = site
+    set_vars, more_routes, path, marks = STEP_FAILURES[step]
+    page_vars.update(set_vars)
+    routes.update({"/slip.html": "card.html", **more_routes})
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_FAIL)
+    post_utc = jst(DAY, 15, 25)
+    clock = FakeClock(post_utc - timedelta(minutes=3))
+
+    error: BaseException | None = None
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        try:
+            if step == "submit":
+                driver.login(pat.Credentials(**SECRETS))
+                driver.open_win_slip(RACE)
+                driver.fill(7, 100)
+                driver.reach_confirm(100)
+                driver.submit()
+            else:
+                pat.Placer(DAY, driver=driver, clock=clock).attempt(
+                    pat.Selection(race_id=RACE, horse_no=7, reason="flagged"),
+                    post_utc=post_utc,
+                    read_board=FakeBoards(clock, post_utc, lag_s=45.0),
+                    stake_yen=100,
+                    test=True,
+                )
+        except pat.PatError as exc:
+            error = exc
+
+    assert error is not None, f"{step} did not fail"
+    text = str(error)
+    wanted = ("合成お知らせ", *marks)  # the dialog's text, the text before 合計
+    assert names_shown(text, path) and [x for x in wanted if x not in text] == [], text
+    assert "合成遠方マーカー" not in text, "more than the text around 合計"
+    if step == "open_win_slip":  # the card's inputs, as the browser lists them
+        assert "racer1|vm.oHorseNoSelectInfo.horse1[1](hidden)" in text, text
+        assert "vm.nUnit" in text and not names_shown(text, "card_token"), text
+    posts = [p for m, p, _, _ in seen if (m, p) == ("POST", "/purchase")]
+    assert len(posts) == (1 if step == "submit" else 0)
+    assert secrets_in({"the error": text, **left_behind(private_data, caplog, error)}) == []
+
+
+def test_pat_check_hold_leaves_the_browser_to_the_owner_then_prints_the_page_and_fails(
+    site, routes, page_vars, tmp_path, monkeypatch
+):
+    """#1156: `pat check --hold N`, the owner's diagnostic: when the purchase list cannot be read
+    (no 合計金額 line) it prints the error, then `holding N s: the browser is yours`, sleeps N
+    seconds on its clock, prints `page after the hold: <shape>` and exits non-zero. Without
+    --hold it sleeps nothing. Neither presses 購入する; no credential is printed."""
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    page_vars["list_total"] = "0"
+    clocks: list[FakeClock] = []
+
+    class CheckClock(FakeClock):
+        """`pat check`'s clock: its sleeps recorded, none real."""
+
+        def __init__(self) -> None:
+            super().__init__(jst(DAY, 9, 0))
+            clocks.append(self)
+
+    monkeypatch.setattr(pat, "SystemClock", CheckClock)
+    race = ("--day", DAY.isoformat(), "--venue", "NAK", "--race", "1", "--horse", "1")
+
+    code, out = check_on(base_url, tmp_path, monkeypatch, TIMEOUT_FAIL, *race, "--hold", "7")
+    held = [s for c in clocks for s in c.slept]
+    clocks.clear()
+    plain_code, plain_out = check_on(base_url, tmp_path, monkeypatch, TIMEOUT_FAIL, *race)
+    plain_slept = [s for c in clocks for s in c.slept]
+
+    hold = "holding 7 s: the browser is yours"
+    before, _, after = out.partition(hold)
+    _, _, page_after = after.partition("page after the hold:")
+    assert code != 0 and hold in out, out
+    assert "/purchase-list.html" in before, out  # the error, with its page
+    assert "/purchase-list.html" in page_after, out
+    assert held == [7]
+    assert plain_code != 0 and "holding" not in plain_out and plain_slept == [], plain_out
+    assert len(lists_shown(seen)) == 2
+    assert [p for p in visited(seen) if p in NEVER_ASKED] == []
+    assert secrets_in({"pat check --hold": out, "pat check": plain_out}) == []

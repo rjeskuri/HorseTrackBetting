@@ -79,7 +79,14 @@ type, and the page's shape: its title, URL path (no query), each input's type an
 visible link's or button's text and title, each frame's name or src (no query); never an input's
 value, and every credential value masked (`***`) wherever the page echoes one. `pat check`,
 `Placer.attempt`, `Placer.run` and the refused line show that message; any other driver
-exception at the login shows its type only (its message may hold a credential).
+exception at the login shows its type only (its message may hold a credential). Every later
+step's error (#1156, the owner's second patch) ends with the page's shape too (`; page: ...`):
+each input as `type:name|ng-model`, `(hidden)` when not shown and no `type=hidden` input, the
+body's text from 300 characters before its first 合計 to 200 after, and the last JavaScript
+dialog's message (at most 200 characters). A failed fill names its stage (`[at horse]`,
+`[at amount]`, `[at set (セット)]`) and ends with the horse's row as HTML (at most 1,200
+characters). The driver keeps the login's credentials until it closes, only to mask them: no
+credential value reaches an error, a log line, the bet log or the timing file at any step.
 `Attempt.horse_no` is the slip's horse at the end (the one submitted).
 
 `Placer.run(races, board_for=..., flag_source=...)` first reconciles the day's open submissions
@@ -164,6 +171,10 @@ security add-generic-password -a "$USER" -s horsetrack-ipat-pars -w
 #    sale to the confirm screen, print the race, pool, horse, stake and total it read back and
 #    whether they are the bet, cancel it, read 投票内容照会. Never submits.
 horsetrack japan bets pat check --venue NAK --race 1 --horse 1
+#    The owner's diagnostic: --hold N, when the confirm screen cannot be read, prints the error,
+#    leaves the browser to the owner for N seconds, then prints the page's shape and fails. The
+#    command never clicks 購入する, with or without it.
+horsetrack japan bets pat check --venue NAK --race 1 --horse 1 --hold 120
 
 # 3. Optional paper rehearsal of the whole flow (unarmed: every attempt is paper).
 horsetrack japan bets pat run --day 2026-12-05 --venue NAK
@@ -228,19 +239,40 @@ until the owner's `pat check` confirms them. Verified by the owner's `pat check`
 `a[title="ログイン"]`; the member page's way on by `a[title*="ネット投票メニュー"]` or
 `a[title="ログイン"]`; the menu's 通常投票 by its title (`[title*="出馬表から馬を選択"]`) and its
 history as 投票履歴 (or a title holding 投票履歴を確認). The menu holds a hidden OK button, so the
-waits for the menu or an お知らせ OK see visible elements only (`>> visible=true`). The venue and
-race selection, the slip and the confirm screen are still unverified. The flow they assume:
+waits for the menu or an お知らせ OK see visible elements only (`>> visible=true`).
+
+Verified by the owner's second `pat check` on 2026-12-04 (#1156; NAK 1R horse 1, never
+submitted): after 通常投票 an in-page notice (no deposit yet) with このまま進む / 戻る, pressed on
+このまま進む when it shows within 4 s (that wait is paid in full when it does not); the selects
+`select-course-race-course`, `select-course-race-race` and `bet-basic-type`; the horse as a hidden
+`input[name="racer{n}"]` checkbox in its label, which a pointer click cannot reach, so it is
+clicked in-page and checked to have stayed checked; セット by its exact text
+(`button:text-is("セット")`; `has-text` matches the disabled 展開セット first), an in-page click
+the fallback; 入力終了 to the 購入予定リスト, which shows the line's row (`中山（土）1R …
+締切時刻：09:59`), its stake as an input in units of ¥100 followed by `00円`, `合計金額： 100円`
+with a full-width colon (`TOTAL_SHOWN` takes `：`, `:` or none), `合計金額入力` and 購入する,
+whose OK / キャンセル is an in-page modal (an HTML button, not a JavaScript dialog). Pages hold
+hidden OK, 取消 and メニューへ controls, so submit's OK and cancel's clicks and waits see visible
+elements only.
+
+Still unverified: the stake input's selector (`LINE_STAKE`: no name or ng-model is known, so it is
+the visible input in a table row whose next text is `00円`, never the 合計金額入力 input), the
+horse's place in the row (after 単勝, `LINE_HORSE`), submit's receipt (受付番号) and the cancel
+path (取消, then メニューへ). The flow they assume:
 
 1. INET-ID, then ログイン; 加入者番号, 暗証番号, P-ARS番号, then the menu (an お知らせ page's OK
    when shown).
 2. 通常投票, the venue (a button such as 中山（土）), the race (11R), 式別 単勝, the horse, the
    金額 (in units of ¥100 on the real site, so ¥100 is `1`), セット, 入力終了.
-3. The confirm screen: the venue name, the race (11R), 単勝, 馬番 then the horse number, 金額 then
-   the stake in yen, 合計金額 shown in yen (`HORSE_SHOWN`, `STAKE_SHOWN`, `TOTAL_SHOWN`), the
-   total entered, 購入する and its OK, then the 受付番号. A field it cannot read, or reads twice
-   with different values, is None and never matches the bet: the slip is cancelled (`refused`),
-   never submitted. If the real screen shows the stake in units of ¥100, the check refuses every
-   bet until the reader is fixed here.
+3. The confirm screen: the venue name, the race (11R), 単勝, the horse, the stake and 合計金額
+   in yen (`TOTAL_SHOWN`), the total entered, 購入する and its OK, then the 受付番号. On the
+   purchase list the horse comes from the line's row and the stake from its input (`LINE_STAKE`,
+   `LINE_HORSE`); on a screen without that input (the synthetic one) both from the text, 馬番 then
+   the horse number and 金額 then the stake in yen (`HORSE_SHOWN`, `STAKE_SHOWN`). A field it
+   cannot read, or reads twice with different values, is None and never matches the bet: the slip
+   is cancelled (`refused`), never submitted; two lines on the list read as None too.
+   Proposed follow-up #1158: read the row's 締切時刻 and take C from it, refusing the bet when it
+   disagrees with post - `placer_close_s`.
 4. The purchase history: 投票内容照会, read as one block per 受付番号 (`parse_history`).
 5. A refusal screen at the click: none is known yet, so the browser driver raises no
    `PatRejected`; any failure at the click reads `unconfirmed` and trips the kill switch.

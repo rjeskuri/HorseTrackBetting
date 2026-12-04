@@ -671,16 +671,21 @@ class FakePage:
     ``evaluate(script)``, ``set_default_timeout``, ``set_default_navigation_timeout``,
     ``wait_for_load_state`` and ``on`` (both no-ops).
 
-    No JavaScript runs. ``evaluate`` answers any script with the page's shape as the owner's
-    tested patch reads it (#1156): {``t``: the title, ``u``: the URL path, ``i``: ``type:name``
-    of each input and select, ``a``: ``A:<text>|<title>`` (``B:`` for a button) of each visible
-    link and button, text and title cut at 16 characters, at most 45, ``f``: each frame's name or
-    its absolute src}. A click on an element whose ``onclick`` calls ``send(`` submits its form
-    (else the page's first), a link with an ``href`` other than ``#`` or ``javascript:`` follows
-    it, a submit button submits its form; ``fill`` sets a value as a browser does (the HTML's
-    ``value`` attribute is left as served). Anything else raises ``Unsupported``. Its errors read
-    like Playwright's call log: the call, the locator and the page's URL, and a ``fill``'s
-    value."""
+    No JavaScript runs. ``evaluate(script)`` answers any script given no argument with the page's
+    shape as the owner's second patch reads it (#1156, tested on the real 即PAT on 2026-12-04):
+    {``t``: the title, ``u``: the URL path, ``i``: ``type:name|ng-model`` of each input and select
+    but a ``type=hidden`` one (the name, else the id, else ``?``; the ng-model attribute or
+    nothing), followed by ``(hidden)`` when the fake counts it not shown (its offsetParent null),
+    ``x``: the body's text, whitespace collapsed, from 300 characters before the first ``合計`` to
+    200 after it, or ``no 合計`` (hidden elements' text included: the fake has no layout),
+    ``a``: ``A:<text>|<title>`` (``B:`` for a button) of each visible link and button, text and
+    title cut at 16 characters, at most 45, ``f``: each frame's name or its absolute src}. A
+    script given an argument is not modelled (``Unsupported``). A click on an element whose
+    ``onclick`` calls ``send(`` submits its form (else the page's first), a link with an ``href``
+    other than ``#`` or ``javascript:`` follows it, a submit button submits its form; ``fill``
+    sets a value as a browser does (the HTML's ``value`` attribute is left as served). Anything
+    else raises ``Unsupported``. Its errors read like Playwright's call log: the call, the locator
+    and the page's URL, and a ``fill``'s value."""
 
     ORIGIN = "https://pat.invalid/"
 
@@ -715,22 +720,36 @@ class FakePage:
         return self._html
 
     def evaluate(self, expression: str, arg: Any = None) -> dict[str, Any]:
+        if arg is not None:
+            raise Unsupported(
+                f"FakePage.evaluate(script, {arg!r}): only the page-shape script, given no "
+                "argument, is modelled"
+            )
+
         def kind(e: Element) -> str:
             if e.tag == "select":
                 return "select-multiple" if "multiple" in e.attrs else "select-one"
             return e.attrs.get("type", "").lower() or "text"
 
+        def field(e: Element) -> str:
+            name = e.attrs.get("name") or e.attrs.get("id") or "?"
+            shown = "" if e.visible() else "(hidden)"
+            return f"{kind(e)}:{name}|{e.attrs.get('ng-model', '')}{shown}"
+
         def label(e: Element) -> str:
             return f"{e.tag[0].upper()}:{_norm(e.text)[:16]}|{e.attrs.get('title', '')[:16]}"
 
+        body = _norm(next((e.text for e in self._elements if e.tag == "body"), ""))
+        k = body.find("合計")
         return {
             "t": self.title(),
             "u": urlsplit(self._url).path,
             "i": [
-                f"{kind(e)}:{e.attrs.get('name') or e.attrs.get('id') or '?'}"
+                field(e)
                 for e in self._elements
-                if e.tag in ("input", "select")
+                if e.tag in ("input", "select") and kind(e) != "hidden"
             ],
+            "x": "no 合計" if k < 0 else body[max(0, k - 300) : k + 200],
             "a": [label(e) for e in self._elements if e.tag in ("a", "button") and e.visible()][
                 :45
             ],

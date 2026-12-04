@@ -1,0 +1,118 @@
+<!-- synthetic (合成): a 即PAT-like race card after 通常投票, in the shapes the owner's run of 2026-12-04 saw (#1156); every word and value invented. A notice (戻る, このまま進む) covers the page until このまま進む; then the venue, race and 式別 selects; each horse a hidden checkbox racer{n} (id no{n}) inside its label with a styled span, under a cover that takes pointer clicks; horse 9 is scratched (its box does not stay checked; its row is long and echoes the subscriber number); the stake in units of ¥100; a disabled 展開セット before セット; 入力終了 goes to /purchase-list.html with the lines set. An alert on load and the title and the 合計 line echo the credentials last posted. The test server fills {{notice}} ("1": the notice shows), {{venue_name}} (the venue select's name) and {{inetid}}, {{subscriber_no}}, {{pin}}, {{pars}}. -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 出馬表 {{inetid}} 様</title>
+<style>
+  #card { display: none; }
+  #notice { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); z-index: 20; }
+  .horses { position: relative; }
+  .horses .cover { position: absolute; inset: 0; z-index: 10; }
+  label .check { display: inline-block; width: 18px; height: 18px; border: 1px solid #555; }
+  input:checked + .check { background: #2b5f8a; }
+</style>
+</head>
+<body>
+<header><a href="/menu.html">メニューへ</a></header>
+<main>
+  <div id="notice" style="display:none">
+    <p>合成のお知らせ：「入金指示」を行ってください。</p>
+    <button type="button" onclick="location.href='/back.html'">戻る</button>
+    <button type="button" onclick="proceed()">このまま進む</button>
+  </div>
+  <div id="card">
+    <h1>出馬表</h1>
+    <input type="hidden" name="card_token" value="tokC7731">
+    <label for="select-course-race-course">競馬場</label>
+    <select id="select-course-race-course" name="{{venue_name}}">
+      <option value="">選択してください</option>
+      <option value="06">中山</option>
+      <option value="09">阪神</option>
+      <option value="07">中京</option>
+    </select>
+    <label for="select-course-race-race">レース</label>
+    <select id="select-course-race-race" name="race">
+      <option value="">選択してください</option>
+      <option value="1">1R</option>
+      <option value="2">2R</option>
+      <option value="3">3R</option>
+      <option value="4">4R</option>
+      <option value="5">5R</option>
+      <option value="6">6R</option>
+      <option value="7">7R</option>
+      <option value="8">8R</option>
+      <option value="9">9R</option>
+      <option value="10">10R</option>
+      <option value="11">11R</option>
+      <option value="12">12R</option>
+    </select>
+    <label for="bet-basic-type">式別</label>
+    <select id="bet-basic-type">
+      <option value="">選択してください</option>
+      <option value="1">単勝</option>
+      <option value="2">複勝</option>
+      <option value="5">馬連</option>
+    </select>
+    <div class="horses">
+      <table><tbody id="horses"></tbody></table>
+      <div class="cover"></div>
+    </div>
+    <label for="unit">金額</label>
+    <input id="unit" type="number" min="1" ng-model="vm.nUnit"> 00円
+    <button type="button" disabled>展開セット</button>
+    <button type="button" onclick="setLine()">セット</button>
+    <button type="button" onclick="finish()">入力終了</button>
+    <p>合成メモ 会員 {{pin}} 様 投票合計 <span id="sum">0</span>円</p>
+  </div>
+</main>
+<script>
+  const SCRATCHED = 9;
+  const rows = [];
+  for (let n = 1; n <= 12; n++) {
+    const out = n === SCRATCHED;
+    const guard = out ? ' onclick="return false"' : "";
+    const echo = out ? ' title="会員 {{subscriber_no}} 様"' : "";
+    const note = out ? "出走取消 " + "合成備考".repeat(400) : "";
+    rows.push(
+      `<tr${echo}><td><label for="no${n}"><input type="checkbox" id="no${n}" name="racer${n}"` +
+        ` ng-model="vm.oHorseNoSelectInfo.horse1[${n}]" style="display:none"${guard}>` +
+        `<span class="check"></span></label></td><td>${n}</td><td>合成ホース${n}</td>` +
+        `<td>${note}</td></tr>`
+    );
+  }
+  document.getElementById("horses").innerHTML = rows.join("");
+
+  function proceed() {
+    document.getElementById("notice").style.display = "none";
+    document.getElementById("card").style.display = "block";
+  }
+  if ("{{notice}}" === "1") document.getElementById("notice").style.display = "block";
+  else proceed();
+  window.addEventListener("load", () => alert("合成お知らせ 会員 {{pars}} 様、発売中です。"));
+
+  const lines = [];
+  function setLine() {
+    const boxes = [...document.querySelectorAll('input[type="checkbox"][name^="racer"]')];
+    const horses = boxes.filter((e) => e.checked).map((e) => e.name.slice(5));
+    const units = document.getElementById("unit").value;
+    if (!horses.length || !units) return;
+    lines.push({ horses: horses.join(","), units });
+    const sum = lines.reduce((s, l) => s + 100 * Number(l.units), 0);
+    document.getElementById("sum").textContent = String(sum);
+  }
+  function finish() {
+    const q = new URLSearchParams({
+      venue: document.getElementById("select-course-race-course").value,
+      race: document.getElementById("select-course-race-race").value,
+      pool: document.getElementById("bet-basic-type").value,
+    });
+    for (const l of lines) {
+      q.append("horses", l.horses);
+      q.append("units", l.units);
+    }
+    location.href = "/purchase-list.html?" + q.toString();
+  }
+</script>
+</body>
+</html>
