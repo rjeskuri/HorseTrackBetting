@@ -155,3 +155,79 @@ None filed by this PR. Candidates for the orchestrator:
 - The Forecast hedges, measured once #833 projects the exacta board, as `japan-hedge-same-race-v2`.
 - The day-level hedge (#1030) and the race-type search (#1031, #1032) read this family's ledger.
 - A rerun on stack v3 (#1027) once it is the live pointer's stack, as a new family.
+
+# Experiment report: the day-level hedge, E15 beside the strongest upside (Japan, #1030)
+
+Ticket #1030 (epic #1022). The owner's variant (b) of 2026-11-30: "E15 bets across the day steady the bankroll
+while upside bets go where the model is strongest." The family `japan-hedge-day-v1` puts plain E15's tickets and
+one upside source's tickets on the same race days and measures the day: return per ¥100, the daily P&L's spread
+and the max drawdown of the cumulative daily P&L, beside the upside alone and E15 alone on the same days.
+**Nothing is adopted** (D16, D17, D19): every portfolio and comparator is a registry record and a leaderboard
+row; no holdout is opened and no stake follows.
+
+**Every figure is withheld (D21).** The sources' bet ledgers are built on JRA-VAN boards and dividends; this
+section gives no return, interval, spread, drawdown, sign or count of days or bets.
+
+**Status: pre-registered, not yet run.** On 2026-12-05 the E15 source's ledger exists
+(`japan-coplacer-refine-v1`) but the plan family on the live pointer's stack has no bet ledger yet. The run, on
+the owner's Mac: `uv run horsetrack japan plans-run ledger --family <the plan family>`, then
+`uv run horsetrack japan hedge-day freeze` and `uv run horsetrack japan hedge-day run`.
+
+## Method (#1030)
+
+- **Sources, read and never re-scored.** E15 is `coplacer_refine.PLAIN` (Place on the Win ranks 2 and 3 behind a
+  favourite at or under 1.5) at T-11 or T-6, read from `japan-coplacer-refine-v1`'s bet ledger (#1023). The
+  upside is an upside-only plan (pool, no cover, k) of #815's grid, for every pool (Win, Place, Quinella,
+  Bracket quinella) and k in {1.25, 1.5, 2.0} at the same checkpoint, read from the bet ledger of the plan family
+  of `plans_run.FAMILIES` on the stack the live pointer names at freeze, flat only as its live fit is (#1065).
+  `freeze` records both families and the spec hashes they are frozen with and refuses while either is not
+  frozen; the run reads only those two ledger files and only those options (never a placebo twin), wherever the
+  pointer has moved since. A ticket pays `100 x paid / stake` per ¥100, its ledger's settlement.
+- **The day.** Each race day's tickets in post-time order across venues (the post time from the JRA-VAN store's
+  races), at one post time E15's tickets first, then the upside's; each ticket at betting.yaml's flat stake, one
+  that would take the day past the ¥30,000 cap skipped and counted (`hedge_run.day_metrics`). The upside alone
+  and E15 alone are capped the same way on their own tickets.
+- **The same days.** All three sides are measured on the union of the days either source bets, a side without a
+  ticket on a day counting 0 there, so the daily SDs and drawdowns compare like with like.
+- **Per variant.** Each side's return per ¥100 (D7's meeting bootstrap), daily P&L SD and max drawdown; the
+  portfolio's mean per-day P&L less the upside alone's with a seeded race-day bootstrap at D7's level (the cap
+  acts per day, so the day is the unit), and the ratio of the daily P&L SDs.
+
+## Hypothesis (#1030)
+
+The null, the starting point: no portfolio returns more than its stake at the final dividends. The owner's case
+is a steadier day: a portfolio whose SD ratio sits under 1 and whose drawdown sits under the upside alone's, at a
+per-day difference whose bounds include small losses only, would show E15 doing that work.
+
+## Variants tried (#1030)
+
+24 variants (4 pools x 3 k x 2 checkpoints), three records each (the portfolio, the upside alone, E15 alone): 72
+records. An upside source without a ticket is a failed record and an unmeasured row.
+
+## Run (#1030)
+
+Not yet run (the upside source's ledger is not written). To be filled in with the git sha, the frozen spec hash,
+the two source families and hashes, the record count and the private report path.
+
+## Alternatives rejected and why (#1030)
+
+- **Re-scoring the plans and E15 on the store:** the ledgers already hold every settled ticket of the frozen
+  families; reading them keeps one settlement per ticket and keeps this family from searching anything new.
+- **Every E15 ticket before any upside ticket of the day:** a bettor meets the races in post-time order; the cap
+  must bind as it would on the day.
+- **The comparators on their own days:** an upside that bets fewer days would show a smaller spread for no reason
+  but fewer days; the union keeps each comparison on one calendar.
+- **A meeting bootstrap for the per-day difference:** the cap couples a day's venues, so the day is the unit.
+
+## Leaderboard rows (#1030)
+
+`leaderboard_backfill` reads every `japan-hedge-day-*` record as one row, option
+`japan-hedge-day-v1/<portfolio|upside|cover>|<pool>|k<k>@T-<11|6>`, kind `rule` for the portfolio and
+`comparator` for the upside alone and E15 alone, selection `predicted_final@T-11` or `@T-6`; each measured record
+also gives the descriptive rows `<option>/pnl_sd_yen` and `<option>/max_drawdown_yen` (yen, never ranked). Built
+on JRA-VAN, they are listed by option id only (D21), in the private `reports/leaderboard-japan.md`.
+
+## Follow-ups (#1030)
+
+None filed by this PR. Candidates: the plan family's ledger and the run of record; a rerun on stack v3 (#1027) as
+`japan-hedge-day-v2`.
