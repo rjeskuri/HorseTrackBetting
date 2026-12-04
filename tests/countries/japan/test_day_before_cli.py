@@ -499,18 +499,35 @@ def test_log_day_the_evening_before_logs_the_night_from_the_sales_open(
     assert any(at(SUN, 0, 0) <= t <= at(SUN, 5, 0) for t in times), "nothing logged overnight"
     assert not paths.odds_snapshot_path("jra", SAT.isoformat(), "TOK").exists()
 
-    # Bracket quinella every round: each tier-1 snapshot holds it, as the page prints it.
+    # Bracket quinella every round: each tier-1 capture holds every tier-1 pool, BRACKET_QUINELLA
+    # as the page prints it. #1103's stamp polls are the other members of the log: the race's
+    # 単勝・複勝 page alone ({WIN, PLACE}), only inside logger.yaml's stamp_polls window
+    # (post - from_min to post - until_min), and the night run makes them on the race date too.
     members = tier1_members(SUN, "KYO")
     assert len(members) == len(times)
+    sp = shipped()["stamp_polls"]
+    poll_from = race.post_utc - timedelta(minutes=float(sp["from_min"]))
+    poll_until = race.post_utc - timedelta(minutes=float(sp["until_min"]))
+    full, polls = [], []
     for member in members:
-        assert {r["pool"] for r in member} == set(TIER1), {r["pool"] for r in member}
+        pools = {r["pool"] for r in member}
+        if pools == {"WIN", "PLACE"}:
+            t = instant(member[0]["snapshot_utc"])
+            assert poll_from <= t <= poll_until, f"a Win/Place-only member at {hhmm(t)}"
+            polls.append(member)
+            continue
+        assert pools == set(TIER1), pools
+        full.append(member)
+    assert polls, "no stamp poll of KYO race 1 between its T-12 and T-4"
+    assert full, "no tier-1 capture of the night"
+    for member in full:
         boards, totals = bracket(member)
         assert boards == {race.race_id: dbl.exotic_expected(race, BQ)}
         assert totals == {race.race_id: [dbl.exotic_tickets(race, BQ) * dbl.UNIT_STAKE]}
 
     # Unchanged boards (the same 発表 clock and prices every round): every round fetched every
     # page and wrote all its rows, with its own snapshot_utc, in the format of any capture.
-    night = [m for m in members if instant(m[0]["snapshot_utc"]) < first_window(SUN)]
+    night = [m for m in full if instant(m[0]["snapshot_utc"]) < first_window(SUN)]
     assert len(night) >= 2
     first = price_board(night[0])
     keys = {r["pool"]: set(r) for r in night[0]}
@@ -522,10 +539,13 @@ def test_log_day_the_evening_before_logs_the_night_from_the_sales_open(
     assert stamps == sorted(set(stamps)), "two captures share a snapshot_utc"
     for kind in (*dbl.KINDS, BQ):
         fetched = len(site.times_of(world.odds_link(SUN, "KYO", 1, kind)))
-        assert fetched >= len(members), f"{kind}: {fetched} fetches for {len(members)} snapshots"
+        # every tier-1 capture fetched every page; each stamp poll the Win/Place page once more
+        want = len(full) + (len(polls) if kind == "winplace" else 0)
+        assert fetched >= want, f"{kind}: {fetched} fetches for {want} snapshots"
     [line] = [x for x in health_lines() if x.startswith(f"{SUN.isoformat()} KYO ")]
     fields = dict(f.split("=", 1) for f in line.split()[2:])
-    assert int(fields["snapshots"]) == len(members), line
+    # the health line counts every capture written to the odds log, stamp polls included (#1103)
+    assert int(fields["snapshots"]) == len(full) + len(polls), line
     assert (fields["failures"], fields["wrong_meeting"], fields["stopped"]) == ("0", "0", "ended")
     assert not [x for x in health_lines() if x.startswith("ALERT")], health_lines()
 

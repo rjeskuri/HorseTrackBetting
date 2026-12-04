@@ -382,10 +382,14 @@ def expected(board: str, k: int) -> list[dict]:
     return out
 
 
-def check_bets(got: list[dict], board: str, k: int, where: str = "") -> None:
+def check_bets(got: list[dict], board: str | None, k: int, where: str = "") -> None:
     """`got` (the best_bets list) against `expected(board, k)`: the same tickets once each, ranks
     1..n in order of shrunk return (a tie compared as a set), each ticket's best row with its
-    figures, its duplicates under it and its highlight."""
+    figures, its duplicates under it and its highlight. Board None (#1103: the stamped T-k board is
+    not fetched yet): no bet at all."""
+    if board is None:
+        assert got == [], f"{where}: bets without the stamped board: {got[:2]}"
+        return
     want = expected(board, k)
     rows = {r.option_id: r for r in scored_rows(k)}
     keys = [(e["pool"], e["combination"]) for e in got]
@@ -433,6 +437,19 @@ def rid(venue: str, no: int) -> str:
 
 POSTS = {("TOK", 1): jst(10, 5), ("TOK", 2): jst(10, 40), ("KYO", 3): jst(10, 20),
          ("KYO", 4): jst(10, 55)}  # fmt: skip
+# #1103: the pages stamped at a T-11 or T-6 minute (page clock = the stamp, a whole minute),
+# fetched 45 s after it: (venue, race no, board, stamp JST). Each is the board that was already
+# showing then, so the final checkpoint's boards are as before; KYO 3's 10:19 and 10:24 pages are
+# its delayed post's T-11 and T-6 (DELAYED_TIMELINE).
+STAMP_LAG = timedelta(seconds=45)
+STAMPED = [
+    ("TOK", 1, "A", jst(9, 54)),  # T-11, ready 9:54:45
+    ("TOK", 1, "A", jst(9, 59)),  # T-6, ready 9:59:45
+    ("KYO", 3, "A", jst(10, 9)),  # T-11, ready 10:09:45
+    ("KYO", 3, "B", jst(10, 14)),  # T-6, ready 10:14:45
+    ("KYO", 3, "B", jst(10, 19)),  # the delayed post's T-11
+    ("KYO", 3, "B", jst(10, 24)),  # the delayed post's T-6
+]
 # (venue, race no, board, capture time JST)
 CAPTURES = [
     ("TOK", 1, "A", jst(9, 25)),
@@ -455,41 +472,53 @@ def races() -> dict[tuple[str, int], Race]:
 def write_day(logged_days: int = 5) -> SyntheticDay:
     """The odds logs and post-time sidecars of the two-venue day under the data dir, and the live
     nowcast's manifest (`write_live_manifest(logged_days)`). Every capture's page clock
-    (source_update_utc) is 10 s before its fetch."""
+    (source_update_utc) is 10 s before its fetch; the STAMPED pages' is their stamp, fetched
+    STAMP_LAG after it (#1103)."""
     known = races()
     day = SyntheticDay(DAY, list(known.values()))
-    for venue, no, board, at in sorted(CAPTURES, key=lambda c: c[3]):
-        race = known[(venue, no)]
-        day.capture(Race(DAY, venue, no, race.post, BASES[board]), at.astimezone(UTC), 1.0)
+    pages = [(at, venue, no, board, None) for venue, no, board, at in CAPTURES]
+    pages += [(stamp + STAMP_LAG, venue, no, board, stamp) for venue, no, board, stamp in STAMPED]
+    for at, venue, no, board, stamp in sorted(pages, key=lambda c: c[0]):
+        race = Race(DAY, venue, no, known[(venue, no)].post, BASES[board])
+        if stamp is None:
+            day.capture(race, at.astimezone(UTC), 1.0)
+            continue
+        rows = capture_rows(race, at.astimezone(UTC), 1.0)
+        for r in rows:
+            r["source_update_utc"] = stamp.astimezone(UTC).isoformat()
+        odds_log.append_capture(log_path(DAY, venue), rows)
+        day.rows.extend(rows)
     write_live_manifest(logged_days)
     return day
 
 
-# (venue, now JST, race no or None, checkpoint, frozen, board). The board at T-k is the latest
-# capture whose page clock is at or before post - k among those fetched by now (#818).
+# (venue, now JST, race no or None, checkpoint, frozen, board). #1103: at T-11 and T-6 the board
+# is the page stamped post - k from its fetch on (STAMPED), and None (no bet) before it is
+# fetched; at the final checkpoint the latest capture whose page clock is at or before post - k
+# among those fetched by now (#818).
 TIMELINE = [
-    ("TOK", jst(9, 54), 1, 11, False, "A"),  # post - 11 exactly: still T-11
-    ("TOK", jst(9, 58, 59), 1, 11, False, "A"),  # post - 6:01
-    ("TOK", jst(9, 59), 1, 6, False, "A"),  # post - 6 exactly: T-6
-    ("TOK", jst(10, 0), 1, 6, False, "A"),
-    ("TOK", jst(10, 2), 1, 6, False, "A"),  # B (page clock post - 3:40) is after post - 6
+    ("TOK", jst(9, 54), 1, 11, False, None),  # post - 11 exactly: T-11 not fetched yet
+    ("TOK", jst(9, 58, 59), 1, 11, False, "A"),  # post - 6:01: the page stamped 9:54
+    ("TOK", jst(9, 59), 1, 6, False, None),  # post - 6 exactly: T-6, not fetched yet
+    ("TOK", jst(10, 0), 1, 6, False, "A"),  # the page stamped 9:59, fetched 9:59:45
+    ("TOK", jst(10, 2), 1, 6, False, "A"),  # B (stamped 10:01) is after post - 6
     ("TOK", jst(10, 3), 1, 2, True, "B"),  # post - 2 exactly: the final checkpoint, frozen
     ("TOK", jst(10, 4), 1, 2, True, "B"),  # C (page clock post - 1:40) does not count
     ("TOK", jst(10, 4, 59), 1, 2, True, "B"),
-    ("TOK", jst(10, 5), 2, 11, False, "A"),  # TOK 1's post: the tab moves on
-    ("KYO", jst(9, 54), 3, 11, False, "A"),
+    ("TOK", jst(10, 5), 2, 11, False, None),  # TOK 1's post: the tab moves on; post - 35
+    ("KYO", jst(9, 54), 3, 11, False, None),  # post - 26: no page stamped 10:09 yet
     ("KYO", jst(10, 13), 3, 11, False, "A"),  # B (page clock post - 8:10) is after post - 11
     ("KYO", jst(10, 16), 3, 6, False, "B"),
     ("KYO", jst(10, 19, 59), 3, 2, True, "B"),
-    ("KYO", jst(10, 20), 4, 11, False, "A"),  # KYO 3's post
+    ("KYO", jst(10, 20), 4, 11, False, None),  # KYO 3's post; KYO 4 at post - 35
 ]
 DELAYED_KYO3 = jst(10, 30)  # KYO 3 delayed by ten minutes
 DELAYED_TIMELINE = [
-    ("KYO", jst(10, 20), 3, 11, False, "B"),  # the old post: still KYO 3; B before post - 11
-    ("KYO", jst(10, 27), 3, 6, False, "B"),
+    ("KYO", jst(10, 20), 3, 11, False, "B"),  # the old post: still KYO 3; the page stamped 10:19
+    ("KYO", jst(10, 27), 3, 6, False, "B"),  # the page stamped 10:24
     ("KYO", jst(10, 28), 3, 2, True, "B"),  # the delayed post - 2: frozen
-    ("KYO", jst(10, 30), 4, 11, False, "A"),  # the delayed post
-    ("TOK", jst(10, 20), 2, 11, False, "A"),  # the other venue is not moved
+    ("KYO", jst(10, 30), 4, 11, False, None),  # the delayed post
+    ("TOK", jst(10, 20), 2, 11, False, None),  # the other venue is not moved
 ]
 
 
@@ -545,7 +574,10 @@ def write_live_manifest(logged_days: int, fit_id: str = FIT_ID) -> Path:
 #
 # HAN 1 (post 11:00 JST): captures whose page clock (source_update_utc) lags their fetch by up to
 # 50 s, so the latest capture by page clock at or before post - k differs from the latest fetched
-# by post - k and from the board as of now. (board, fetched, page clock), in fetch order:
+# by post - k and from the board as of now. #1103: at T-11 and T-6 the board is the page stamped
+# post - k, its page clock floored to the minute: no page is stamped 10:49 (T-11), so T-11 has no
+# board at any time (never page 2's 10:48 board); page 5 (10:54:20) is the page stamped 10:54
+# (T-6), from its fetch at 10:55:00. (board, fetched, page clock), in fetch order:
 PAGE_POST = jst(11, 0)
 PAGE_CAPTURES = [
     ("A", jst(10, 47, 0), jst(10, 46, 50)),  # 1
@@ -556,13 +588,14 @@ PAGE_CAPTURES = [
     ("B", jst(10, 58, 40), jst(10, 57, 50)),  # 6: page clock before post - 2, fetched after
     ("A", jst(10, 58, 50), jst(10, 58, 30)),  # 7: page clock after post - 2
 ]
-# (now, checkpoint, frozen, board by page clock); the comments name what the latest capture
-# fetched by post - k and the board as of now would show instead
+# (now, checkpoint, frozen, board); the comments name what #818's page-clock rule showed
 PAGE_TIMELINE = [
-    (jst(10, 49, 15), 11, False, "A"),  # 2 not fetched yet: 1
-    (jst(10, 53, 0), 11, False, "B"),  # by fetch time: 1 (A); as of now: 3 (A)
-    (jst(10, 54, 10), 6, False, "A"),  # 4 not fetched yet: 3
-    (jst(10, 56, 0), 6, False, "B"),  # by fetch time: 3 (A); as of now: 5 (A)
+    (jst(10, 49, 15), 11, False, None),  # page clock: 1 (A); nothing is stamped 10:49
+    (jst(10, 53, 0), 11, False, None),  # page clock: 2 (B), stamped 10:48: an older board
+    (jst(10, 54, 10), 6, False, None),  # page clock: 3 (A); 5 not fetched yet
+    (jst(10, 54, 59), 6, False, None),  # page clock: 4 (B); 5 fetched at 10:55:00
+    (jst(10, 55, 0), 6, False, "A"),  # 5, stamped 10:54, at its fetch
+    (jst(10, 56, 0), 6, False, "A"),  # page clock: 4 (B)
     (jst(10, 58, 30), 2, True, "A"),  # 6 not fetched yet: 5
     (jst(10, 59, 0), 2, True, "B"),  # by fetch time: 5 (A); as of now: 7 (A)
 ]

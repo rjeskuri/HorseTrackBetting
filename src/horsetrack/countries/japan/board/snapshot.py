@@ -19,14 +19,19 @@ Rules (docs/specs/board-at-t.md):
   is available at its snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes
   before the post is on no board; logged rows keep their fetch time. `history_checkpoint` names
   the history boards T-11 and T-6 by their stamps, `live_checkpoint` the logged ones by the page's
-  clock.
+  clock (kept for the late-window studies).
+- Live T-11 and T-6 by their stamp (#1103): `live_checkpoint_by_stamp` reads a logged row's stamp
+  as its page clock floored to the minute; the board named T-k is the one stamped floor(post - k),
+  the history checkpoint's definition, from the first fetch of a WIN row stamped then
+  (`ready_utc`). Before that fetch, and for good when that stamp never appears, there is no board:
+  never an older one.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -74,6 +79,8 @@ class RaceBoard:
     scratched: frozenset[int]
     quinella: dict[tuple[int, int], float] = field(default_factory=dict)  # (a, b), a < b
     bracket: dict[tuple[int, int], float] = field(default_factory=dict)  # brackets (x, y), x <= y
+    stamp_utc: datetime | None = None  # #1103: the stamp a live T-k board is named by
+    ready_utc: datetime | None = None  # #1103: the first fetch of a page with that stamp
 
     @property
     def starters(self) -> int:
@@ -365,6 +372,50 @@ def live_checkpoint(
         and clock <= cutoff
     ]
     return board_at(seen, race_id, now, post_utc=post_utc)
+
+
+def minute_of(t: datetime) -> datetime:
+    """`t` floored to the minute: a page clock's stamp (JRA prints HH時MM分)."""
+    return t.replace(second=0, microsecond=0)
+
+
+def page_stamp(row: dict[str, Any]) -> datetime | None:
+    """The stamp of a logged row: its page clock (`_page_clock`) floored to the minute."""
+    clock = _page_clock(row)
+    return None if clock is None else minute_of(clock)
+
+
+def live_checkpoint_by_stamp(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    now: datetime,
+) -> RaceBoard | None:
+    """The logged board named T-k by its stamp (#1103), as `history_checkpoint` names the history
+    boards: S = floor(post - k min); among the race's rows fetched at or before `now` and stamped
+    (`page_stamp`) at or before S, per price the latest by fetch time (`board_at` at `now`), with
+    `stamp_utc` S and `ready_utc` the first fetch of a WIN row stamped S. None until such a row is
+    fetched by `now`, whatever older boards were: never a fallback to an older board. Rows without
+    a fetch time are left out."""
+    stamp = minute_of(post_utc - timedelta(minutes=k))
+    seen: list[dict[str, Any]] = []
+    ready: datetime | None = None
+    for row in rows:
+        if row.get("race_id") != race_id:
+            continue
+        fetched = _instant(row.get("fetched_utc"))
+        at = page_stamp(row)
+        if fetched is None or fetched > now or at is None or at > stamp:
+            continue
+        seen.append(row)
+        if at == stamp and row.get("pool") == WIN and (ready is None or fetched < ready):
+            ready = fetched
+    if ready is None:
+        return None
+    board = board_at(seen, race_id, now, post_utc=post_utc)
+    return None if board is None else replace(board, stamp_utc=stamp, ready_utc=ready)
 
 
 def final_board(
