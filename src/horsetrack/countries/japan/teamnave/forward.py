@@ -6,12 +6,14 @@ days included, every pulled kind, through `fetch.run` and so under its lock (a s
 fetch refuses, nothing sent). A day pulled before it settles (SETTLE_AT JST the next day: the
 LAST-ODDS board can come late) is noted in `raw/teamnave/_early.json`; the first run after it
 settles requests every race and kind of that day again (`fetch.run(refresh=True)`), and the day
-leaves the note once that run goes through and fails nothing but ret NOT_HELD refusals.
+leaves the note once that run goes through with nothing failed (a permanent no-race is not a
+failure).
 
-A ret NOT_HELD reply (Team-Nave does not hold the race: a meeting cancelled after its card) to a
-race that is over is permanent: it never stops a run (`fetch.run(refusals_final=True)`), and a
-race x kind refused so REFUSALS times (`refused_for_good`) is not asked for again. Any other
-failure (HTTP 5xx, a timeout, ret -205) is asked for again by the next run, #1129's stops kept.
+`fetch.run`'s rules hold here too (#1137): an abandoned race is never listed or asked for, and a
+ret -100 reply (Team-Nave has no such race: a meeting cancelled after its card) is a permanent
+no-race, recorded once, outside the error streak and not asked for again, the settle refresh
+included, unless `retry_permanent`. Any other failure (HTTP 5xx, a timeout, ret -205) is asked
+for again by the next run, #1129's stops kept.
 
 `install` writes and loads the LaunchAgent that runs `fetch --days new` and then `build`, daily at
 EVENING (about 30 minutes after the last race) and at SETTLE_AT, JST, in the Mac's local zone.
@@ -28,25 +30,22 @@ import pwd
 import shlex
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as dtime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
 import pyarrow.parquet as pq
 
 from horsetrack.core import env, paths
-from horsetrack.countries.japan.teamnave import cache, fetch, tables
+from horsetrack.countries.japan.teamnave import fetch, tables
 
 LABEL = "horsetrack.japan.teamnave-fetch"
 EVENING = dtime(17, 15)  # JST: the last JRA post is about 16:45 at the latest
 EVENING_AFTER = timedelta(minutes=30)  # today is listed once its last post is this far past
 SETTLE_AT = dtime(9, 0)  # JST, the day after the race day
 EARLY = "_early.json"  # under raw/teamnave: days pulled before they settled
-REFUSALS = 2  # ret NOT_HELD replies on a race that is over after which it is not asked again
 
 
 # ------------------------------------------------------------------ the days
@@ -99,36 +98,6 @@ def _save_early(days: set[date]) -> None:
     os.replace(tmp, path)
 
 
-def refused_for_good(races: pd.DataFrame) -> set[tuple[str, str]]:
-    """The (race_id, kind) of `races` that this package's failure record shows refused with ret
-    NOT_HELD at least REFUSALS times once the race was over: recorded EVENING_AFTER or more after
-    its post (a post that does not read: on a later JST day than the race day). The bridge's
-    error record is not read."""
-    path = paths.raw_dir(fetch.SOURCE) / cache.FAILURES
-    if races.empty or not path.is_file():
-        return set()
-    over: dict[tuple[str, str, str], tuple[str, datetime]] = {}
-    for race_id, post in zip(races["race_id"], races["post_time_local"], strict=True):
-        item = cache.race(str(race_id))
-        at = fetch.post_utc(item.day, post)
-        next_day = datetime.combine(item.day + timedelta(days=1), dtime(0), fetch.TOKYO)
-        after = at + EVENING_AFTER if at is not None else next_day
-        over[(item.opdt, item.rcs, item.rno)] = (item.race_id, after)
-    counts: Counter[tuple[str, str]] = Counter()
-    for text in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            line = json.loads(text)
-            found = over.get((line["opdt"], line["rcs"], line["rno"]))
-            at = datetime.fromisoformat(line["utc"])
-        except (ValueError, TypeError, KeyError):
-            continue
-        if found is None or line.get("ret") != fetch.NOT_HELD or at.tzinfo is None:
-            continue
-        if at >= found[1]:
-            counts[(found[0], str(line.get("kind")))] += 1
-    return {key for key, n in counts.items() if n >= REFUSALS}
-
-
 def fetch_new(
     start: date = fetch.FIRST_DAY,
     end: date | None = None,
@@ -136,6 +105,7 @@ def fetch_new(
     kinds: Iterable[str] | None = None,
     credentials: Callable[[], tuple[str, str]],
     echo: Callable[[str], None] | None = None,
+    retry_permanent: bool = False,
 ) -> list[fetch.RunReport]:
     """`fetch --days new` (see the module docstring): the reports of its `fetch.run` calls, the
     new days' first. Stop (from `fetch.run`) when another Team-Nave fetch holds the lock."""
@@ -147,14 +117,13 @@ def fetch_new(
     early |= {day for day in set(new["race_date"]) if now < settles(day)}
     due = {day for day in early if settles(day) <= now}
     again = races[races["race_date"].isin(list(due))]
-    given_up = refused_for_good(pd.concat([new, again]))
-    reports = [fetch.run(new, kinds=kinds, credentials=credentials, echo=echo, skip=given_up,
-                         refusals_final=True)]  # fmt: skip
+    reports = [fetch.run(new, kinds=kinds, credentials=credentials, echo=echo,
+                         retry_permanent=retry_permanent)]  # fmt: skip
     if due and reports[0].stopped is None:
         report = fetch.run(again, kinds=kinds, credentials=credentials, echo=echo, refresh=True,
-                           skip=given_up, refusals_final=True)  # fmt: skip
+                           retry_permanent=retry_permanent)  # fmt: skip
         reports.append(report)
-        if report.stopped is None and report.failed == report.refused:
+        if report.stopped is None and report.failed == 0:
             early -= due
     if early or _early_path().is_file():
         _save_early(early)

@@ -55,6 +55,9 @@ def fetch_command(
     kinds: str | None = typer.Option(
         None, "--kinds", help=f"Kinds to pull, e.g. TAN,FUKU; default: {','.join(fetch.PULLED)}."
     ),
+    retry_permanent: bool = typer.Option(
+        False, "--retry-permanent", help="Ask again for races the vendor answered ret -100."
+    ),
     days: str | None = typer.Option(
         None,
         "--days",
@@ -62,7 +65,8 @@ def fetch_command(
         "is 30 minutes past), and a day pulled before it settled again (the nightly agent).",
     ),
 ) -> None:
-    """Pull the odds history of every JRA race in the range into raw/teamnave/odds/."""
+    """Pull the odds history of every JRA race in the range into raw/teamnave/odds/; abandoned
+    races are counted, never asked for."""
     wanted = _kinds(kinds)
     first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
     if days is not None and days != "new":
@@ -70,13 +74,22 @@ def fetch_command(
     try:
         if days == "new":
             reports = forward.fetch_new(
-                first, last, kinds=wanted, credentials=fetch.keychain_credentials, echo=typer.echo
+                first,
+                last,
+                kinds=wanted,
+                credentials=fetch.keychain_credentials,
+                echo=typer.echo,
+                retry_permanent=retry_permanent,
             )
         else:
-            races = fetch.race_list(first, last)
+            races = fetch.race_list(first, last, include_abandoned=True)
             reports = [
                 fetch.run(
-                    races, kinds=wanted, credentials=fetch.keychain_credentials, echo=typer.echo
+                    races,
+                    kinds=wanted,
+                    credentials=fetch.keychain_credentials,
+                    echo=typer.echo,
+                    retry_permanent=retry_permanent,
                 )
             ]
     except (fetch.Stop, cache.CacheError, OSError, ValueError, RuntimeError) as exc:
@@ -87,10 +100,10 @@ def fetch_command(
 
 @teamnave_app.command("status")
 def status_command(start: str = START, end: str | None = END) -> None:
-    """Races pulled, empty, failed, pending and not pulled, by kind and year."""
+    """Races pulled, empty, failed, pending, abandoned, no race and not pulled, by kind and year."""
     first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
     try:
-        frame = fetch.status(fetch.race_list(first, last))
+        frame = fetch.status(fetch.race_list(first, last, include_abandoned=True))
     except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
     typer.echo(frame.to_string(index=False) if len(frame) else "no race in the range")
@@ -112,7 +125,7 @@ def coverage_command(start: str = START, end: str | None = END) -> None:
     """Write the private coverage report under $HORSETRACK_DATA_DIR/reports/."""
     first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
     try:
-        path = coverage.write(fetch.race_list(first, last))
+        path = coverage.write(fetch.race_list(first, last, include_abandoned=True))
     except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
     typer.echo(f"wrote {path}")

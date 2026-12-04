@@ -127,7 +127,9 @@ def render(races: pd.DataFrame) -> str:
         "## Races pulled per year and kind",
         "",
         "pulled: a reply with rows; empty: a reply with none (the pool not sold); failed: no "
-        "reply, a failure recorded; pending: neither; not_pulled: SANTAN (#1131).",
+        "reply, a failure recorded; pending: neither; abandoned: a race jravan marks abandoned "
+        "(never asked for); no_race: the vendor answered ret -100, no such race (#1137); "
+        "not_pulled: SANTAN (#1131). Vendor gaps are in the next table.",
         "",
         *_markdown(pulled),
         "",
