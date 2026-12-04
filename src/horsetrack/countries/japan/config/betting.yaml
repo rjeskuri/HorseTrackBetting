@@ -4,6 +4,10 @@
 # owner decision, not a code change.
 day_cap_yen: 30000
 flat_stake_yen: 1000
+# Research scoring's race-day cap (betting/day_cap.py). D19 as amended 2026-12-05 (owner, #1162):
+# none. A watch-confirm (protocol 1), mining-confirmation, plans or hedge family records it when
+# frozen and keeps it; day_cap.py names the studies that still cap. The limits above are unchanged.
+research_day_cap_yen: null
 
 # The 即PAT placer (countries/japan/bets/pat.py, #1111) reads the two limits above and the keys below.
 # Owner decision 2026-12-04 (#1111): 100 yen a placer test bet, at most 6 test bets a day; played bets

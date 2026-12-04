@@ -824,7 +824,9 @@ def _score(v: _Variant, scope: np.ndarray, table, races: mi._Races, meetings, sp
         ratio = wc._ratio(elig)
         chosen = elig.loc[ratio >= k]
         bets = wc._bets(chosen)
-        capped = day_cap.cap_bets(bets, checkpoint=CONFIRM, ratio=wc._ratio(chosen))
+        capped = day_cap.cap_bets(
+            bets, checkpoint=CONFIRM, ratio=wc._ratio(chosen), cap_yen=day_cap.CAP_YEN
+        )
         kept = capped.bets.reset_index(drop=True)
         summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
         summary |= mining.cap_figures(bets, capped)
@@ -1074,7 +1076,7 @@ def _record(s: _Scored, accuracy, spec, spec_hash, sha, level) -> RunRecord:
             "pairings": pairings,
         }
         | v.params
-        | mining.cap_params(summary)
+        | mining.cap_params(summary, cap_yen=day_cap.CAP_YEN)
     )
     return RunRecord(
         hypothesis_id=f"P{spec.ticket}",

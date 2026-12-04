@@ -703,7 +703,7 @@ def _records(study, spec, spec_hash, sources, sha):
                 "spec_hash": spec_hash,
             }
             | v.params
-            | mining.cap_params(v.summary)
+            | mining.cap_params(v.summary, cap_yen=study.cap_yen)
         )
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",

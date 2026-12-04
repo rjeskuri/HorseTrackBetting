@@ -97,6 +97,7 @@ sys.path.insert(0, str(TESTS / "countries" / "japan" / "research"))
 sys.path.insert(0, str(TESTS / "countries" / "japan" / "frame"))
 import ensemble_support as S  # noqa: E402
 import watch_confirm_support as W  # noqa: E402
+from day_cap_support import legacy_hash, legacy_placebo_body  # noqa: E402
 
 UTC = timezone.utc
 STAKE, CAP = 1000, 30000  # countries/japan/config/betting.yaml (owner, #453)
@@ -433,11 +434,18 @@ OLD_FAMILIES = {
 
 
 def v1_hashes() -> dict[str, str]:
+    """The bodies as frozen: watch-confirm's less the research cap a family frozen since #1162
+    records."""
+    watch, flat = wc.watch_spec(), wc.flat_watch_spec()
     return {
-        "watch_confirm": _spec_hash(wc.family_spec(wc.watch_spec())),
-        "watch_confirm_flat": _spec_hash(wc.family_spec(wc.flat_watch_spec())),
-        "placebo": _spec_hash(wc.placebo_family_spec(wc.watch_spec())),
-        "placebo_flat": _spec_hash(wc.placebo_family_spec(wc.flat_watch_spec())),
+        "watch_confirm": legacy_hash(wc.family_spec(watch)),
+        "watch_confirm_flat": legacy_hash(wc.family_spec(flat)),
+        "placebo": _spec_hash(
+            legacy_placebo_body(wc.placebo_family_spec(watch), wc.family_spec(watch))
+        ),
+        "placebo_flat": _spec_hash(
+            legacy_placebo_body(wc.placebo_family_spec(flat), wc.family_spec(flat))
+        ),
         "board_shape": _spec_hash(bs.family_spec(bs.shape_spec())),
         "move_interaction": _spec_hash(mi.family_spec(mi.move_spec())),
     }
