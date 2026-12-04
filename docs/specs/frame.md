@@ -629,8 +629,9 @@ what the rest of this section describes, rule 2's differences listed here:
 
 - **Rule 2's lag** is Team-Nave's own, calibrated on the logger overlap by
   `horsetrack japan teamnave parity` (docs/specs/teamnave.md) and read first through
-  `teamnave.parity.load_lag()` (`$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`; without it
-  `TeamNaveLagUnknown` before any Team-Nave file is opened). The JRA-VAN lag file is never read.
+  `teamnave.parity.load_lag()` (`$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`, an input
+  of the build record; without it `TeamNaveLagUnknown` before any Team-Nave file is opened). The
+  JRA-VAN lag file is never read.
 - **Rule 2's board at k**: each pool's board is the one `board.availability.board_available`
   names on the race's rows of that pool at the decision post - k + `lag_s`, cutoff post - k (a
   row out at stamp + `lag_s`; docs/specs/board-at-t.md): the latest priced board stamped by the

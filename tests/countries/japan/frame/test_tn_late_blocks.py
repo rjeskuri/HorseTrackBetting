@@ -71,6 +71,7 @@ Ticket #1147 (the one availability rule with Team-Nave's own lag) amends the con
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 from dataclasses import dataclass, field
@@ -92,7 +93,7 @@ from horsetrack.countries.japan.teamnave.tables import SCHEMA as TN_SCHEMA
 # (its own block: the package this ticket extends sorts the same before and after)
 from horsetrack.countries.japan.frame import blocks as frame_blocks
 from horsetrack.countries.japan.frame.blocks import spine as spine_block
-from horsetrack.countries.japan.frame.build import build_year
+from horsetrack.countries.japan.frame.build import BUILD_DIR, build_year
 from horsetrack.countries.japan.frame.check import check_frame
 from horsetrack.countries.japan.frame.load import load_frame
 from horsetrack.countries.japan.frame.mask import decision_times, mask_at
@@ -805,6 +806,30 @@ def test_rule_2_reads_team_naves_lag_file_and_never_the_jravan_one(
             build_year(YEAR, blocks=["tn_late_t6"])
         for kind, spy in spies.items():
             assert not spy.opened, f"{kind} was opened before the missing lag stopped the build"
+
+
+def test_rule_2_build_record_names_team_naves_lag_file_as_an_input(data: Path) -> None:
+    """frame.md: the lag file is an input of the build record (the same inputs give the same
+    bytes). Rule 2's record names Team-Nave's lag file with its sha256 and never the JRA-VAN one;
+    a new calibration (`teamnave parity` rewriting the file) changes the recorded hash with the
+    avail columns. Rule 1's record names the JRA-VAN lag file and never Team-Nave's."""
+    tn_key, jv_key = f"reports/{TN_LAG_FILE}", "reports/jravan-board-lag.json"
+    one = (RA.race_id, RA.horses[0])
+    seen = {}
+    for lag in (TN_A, TN_B):
+        rows = built(data, lag, ks=(6, 2))
+        digest = hashlib.sha256((data / "reports" / TN_LAG_FILE).read_bytes()).hexdigest()
+        for name in ("tn_late_t6", "tn_late_t2"):
+            inputs = fs.read_json(frame_dir() / BUILD_DIR / f"{name}-{YEAR}.json")["inputs"]
+            assert inputs.get(tn_key) == {"sha256": digest, "of": "file"}, (name, sorted(inputs))
+            assert jv_key not in inputs, (name, sorted(inputs))
+        seen[lag] = (digest, utc_of(col(rows[6][one], 6, "avail_utc")))
+    assert seen[TN_A][0] != seen[TN_B][0] and seen[TN_A][1] != seen[TN_B][1], seen
+    built(data, LAG_A, rule=1, ks=(6,))
+    inputs = fs.read_json(frame_dir() / BUILD_DIR / f"tn_late_t6-{YEAR}.json")["inputs"]
+    jv_digest = hashlib.sha256((data / "reports" / "jravan-board-lag.json").read_bytes())
+    assert inputs.get(jv_key) == {"sha256": jv_digest.hexdigest(), "of": "file"}, sorted(inputs)
+    assert tn_key not in inputs, sorted(inputs)
 
 
 def test_the_frozen_rule_1_blocks_keep_the_jravan_lag_and_the_old_picks(data: Path) -> None:

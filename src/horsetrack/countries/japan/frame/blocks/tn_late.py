@@ -21,8 +21,8 @@ Both rules:
 
 Rule 2 (#1147, the one availability rule with Team-Nave's own lag):
 - The lag is Team-Nave's calibrated lag, `teamnave.parity.load_lag()` (the private
-  `reports/teamnave-board-lag.json`), read first: a missing file stops the build
-  (`TeamNaveLagUnknown`) before any day is read. The JRA-VAN lag file is never read.
+  `reports/teamnave-board-lag.json`, an input of the build), read first: a missing file stops the
+  build (`TeamNaveLagUnknown`) before any day is read. The JRA-VAN lag file is never read.
 - Each pool's board is the one `board.availability.board_available` names on the race's rows of
   that pool at the decision post - k + lag_s, cutoff post - k (a row out at its stamp + lag_s):
   the latest priced board stamped by the cutoff, repeated polls of one stamp one board (its last
@@ -69,7 +69,7 @@ from horsetrack.countries.japan.board.availability import (
 )
 from horsetrack.countries.japan.board.snapshot import BoardLag
 from horsetrack.countries.japan.frame.blocks import captures
-from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, count, read_year
+from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, add_input, count, read_year
 from horsetrack.countries.japan.teamnave import parity, tables
 from horsetrack.countries.japan.teamnave.gaps import vendor_gap
 
@@ -571,10 +571,18 @@ def _day_rows_2(
 # --------------------------------------------------------------------------- the block
 
 
+def _teamnave_lag() -> parity.TeamNaveLag:
+    """Team-Nave's lag (`parity.load_lag()`, TeamNaveLagUnknown without it), its file made an
+    input of the build."""
+    lag = parity.load_lag()
+    add_input(parity.lag_path())
+    return lag
+
+
 def _build(k: int, year: int, spine: pd.DataFrame, rule: int = 2) -> pd.DataFrame:
     name = f"tn_late_t{k}"
     # a missing lag file (BoardLagUnknown, TeamNaveLagUnknown) stops the build before any day
-    lag = captures.board_lag() if rule == 1 else parity.load_lag()
+    lag = captures.board_lag() if rule == 1 else _teamnave_lag()
     day_rows = _day_rows if rule == 1 else _day_rows_2
     types = _suffix_types(rule)
     races = _races(spine, year)
