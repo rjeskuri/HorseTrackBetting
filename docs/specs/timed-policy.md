@@ -11,8 +11,10 @@ called by `bets/pat.py`.
 #1141's protocol: a board's **stamp**, the **decision time**, and **C**, 即PAT's close for the race.
 
 - **C** = post - `placer_close_s` (betting.yaml, 60 s, read through `pat.load_placer_limits`), or a
-  close injected per race (`close_utc`, `TimedSession(closes=...)`). Taking C from the purchase
-  list's 締切時刻 is #1158's.
+  close injected per race (`close_utc`, `TimedSession(closes=...)`). #1158's placer checks C
+  against the purchase list's 締切時刻 and refuses a bet when they disagree; the timed slip's
+  confirm check is `pat._mismatch` alone (race, pool, horse, stake and total), so that check
+  applies once committed revisions are connected to the placer (Deferred).
 - **D** = C - M, the decision cutoff. M is `margin_s` in `config/timed_policy.yaml` (20 s), never
   below `margin_floor_s` (15 s); `TimedConfig` refuses a margin under its floor or a floor of 0.
   Every value there carries the file's `version`, and every revision and registry record names it.
