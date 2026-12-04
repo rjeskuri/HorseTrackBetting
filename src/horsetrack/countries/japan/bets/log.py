@@ -80,6 +80,7 @@ STANDING = (PLACED, UNCONFIRMED)  # a submission's outcome whose money moved, or
 SUBMITTED = (SUBMITTING, *STANDING, REJECTED)  # the lines of a submission: its key is taken
 BETTING_KEYS = frozenset({"day_cap_yen", "flat_stake_yen"})
 PLACER_CONFIG_PREFIX = "placer_"  # betting.yaml's keys of the placer, read by bets/pat.py
+RESEARCH_CONFIG_KEY = "research_day_cap_yen"  # research scoring's (betting/day_cap.py), no bet's
 ADDED = ("seq", "written_utc", "day_status", "over_cap", "off_flat")
 LINE_KEYS = frozenset({"seq", "prev_sha256", "record", "sha256"})
 FORMAT_1_LINE_KEYS = frozenset({"seq", "prev_sha256", "record"})  # a565ac0's line, read only
@@ -189,9 +190,11 @@ class _State:
 
 def load_limits() -> Limits:
     """The committed day cap and flat stake, from countries/japan/config/betting.yaml (its
-    ``placer_*`` keys are the placer's, read by ``bets/pat.py``)."""
+    ``placer_*`` keys are the placer's, read by ``bets/pat.py``, and ``research_day_cap_yen`` is
+    research scoring's, read by ``betting/day_cap.py``)."""
     raw = load_country_yaml(COUNTRY, "betting")
     own = {key for key in raw if not str(key).startswith(PLACER_CONFIG_PREFIX)}
+    own.discard(RESEARCH_CONFIG_KEY)
     if not {"day_cap_yen"} <= own <= BETTING_KEYS:
         raise ValueError(f"betting.yaml takes day_cap_yen and flat_stake_yen, got {sorted(own)}")
     return Limits(day_cap_yen=raw["day_cap_yen"], flat_stake_yen=raw.get("flat_stake_yen"))

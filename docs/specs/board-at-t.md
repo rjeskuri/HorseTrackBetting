@@ -98,7 +98,9 @@ pool's close behind both.
   floored to the minute. Repeated polls of one stamp are one board, per combination its latest
   row out by the decision.
 - A row is out at its `fetched_utc`, else at its stamp + `lag_s`; a board at its first row's. The
-  lag is the caller's, per source (JRA-VAN history: the lag file; our logs: 0, the fetch time).
+  lag is the caller's, per source (JRA-VAN history: the JRA-VAN lag file; Team-Nave history:
+  Team-Nave's own calibrated lag, `teamnave.parity.load_lag()`, #1147; our logs: 0, the fetch
+  time).
 - Both predicates first: the eligible boards are those stamped at or before the cutoff and out by
   the decision, inclusive (out exactly at the decision counts). The choice is made among them
   only, so a newer board not yet out is never waited for and a late response carrying an older
@@ -111,7 +113,20 @@ pool's close behind both.
   built from, or only a `skip_reason`.
 
 `pick_board(stamp -> availability, decision_utc=, cutoff_utc=)` is the choice on boards already
-known to be priced; the Team-Nave blocks apply it to the store's snapshot stamps.
+known to be priced; the frozen rule 1 of the Team-Nave blocks applies it to the store's snapshot
+stamps.
+
+Readers moved onto it by #1147 (each older reader kept as a rule, so frozen builds and studies
+stay reproducible):
+
+- the Team-Nave blocks `tn_late_t<k>` (rule 2, docs/specs/frame.md): each pool's
+  `board_available` board at decision post - k + Team-Nave's lag, cutoff post - k, the previous
+  Win board and the 10-minute path from the boards out by the same decision;
+- `teamnave.parity.checkpoint_agreement` (rule 2, docs/specs/teamnave.md): availability parity,
+  each side's `board_available` board at decision post - k + Team-Nave's lag;
+- `models.v0.nowcast_t6_v2.nowcast_t6_live` (rule 2): the T-11 and T-6 boards
+  `live_checkpoint_by_stamp`'s at `now`, the packs on the rows out by `now`, each at its stamp
+  (rule 1, the older reader: the page clock with no lag).
 
 ## Final-state rule
 

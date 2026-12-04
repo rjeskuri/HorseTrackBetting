@@ -54,7 +54,9 @@ and the favourite's direction (`fav_dir_*`, the family spec). One record per var
 variant the export `$HORSETRACK_DATA_DIR/features/japan/nowcast_t6_v2/<variant>.parquet` and a
 manifest; a private report through `write_report`. `run` refuses before it reads a day file, a store
 table or the stack export unless the family is frozen with its spec; holdout days are dropped by
-file name, never opened (D14). `nowcast_t6_live` gives the live-computable columns (display-only).
+file name, never opened (D14). `nowcast_t6_live` gives the live-computable columns (display-only),
+its boards by default (rule 2, #1147) through the one availability rule (`board_available`, as
+`snapshot.live_checkpoint_by_stamp` names them), rule 1 the older page-clock reader.
 """
 
 from __future__ import annotations
@@ -92,6 +94,7 @@ from horsetrack.core.eval.registry import (
     write_summary,
 )
 from horsetrack.core.eval.reports import write_report
+from horsetrack.countries.japan.board.availability import minute_of, stamp_of
 from horsetrack.countries.japan.board.snapshot import (
     BRACKET,
     PLACE,
@@ -102,6 +105,7 @@ from horsetrack.countries.japan.board.snapshot import (
     board_at,
     history_checkpoint,
     live_checkpoint,
+    live_checkpoint_by_stamp,
     load_board_lag,
 )
 from horsetrack.countries.japan.models.stacking import InvalidProvenance
@@ -481,16 +485,19 @@ def _pair_rows(race_id: str, b6: RaceBoard, b11: RaceBoard | None) -> list:
     return out
 
 
-def _race_packs(race_id: str, rows: list[dict], *, post_utc: datetime, lag: BoardLag):
+def _race_packs(
+    race_id: str, rows: list[dict], *, post_utc: datetime, lag: BoardLag, rule: int = 1
+):
     """One race's board columns of the runners on its T-6 Win board, its cross-pool panel and
-    pair rows; None without a T-6 Win board."""
+    pair rows; None without a T-6 Win board. `rule`: the T-11 and T-6 boards'
+    (`history_checkpoint`'s; 1 as frozen, 2 each pool's `board_available` board)."""
     shift = timedelta(seconds=lag.lag_s)
     read = {k: post_utc - timedelta(minutes=k) + shift for k in (T20, T11, T6)}
-    b6 = history_checkpoint(rows, race_id, post_utc=post_utc, k=T6, lag=lag)
+    b6 = history_checkpoint(rows, race_id, post_utc=post_utc, k=T6, lag=lag, rule=rule)
     o6 = t6._priced(b6)
     if not o6:
         return None
-    b11 = history_checkpoint(rows, race_id, post_utc=post_utc, k=T11, lag=lag)
+    b11 = history_checkpoint(rows, race_id, post_utc=post_utc, k=T11, lag=lag, rule=rule)
     light = [r for r in rows if r["pool"] in (WIN, PLACE) or r["combination"] == POOL_TOTAL]
     b20 = board_at(light, race_id, read[T20], post_utc=post_utc, jravan_lag=lag)
     horses = sorted(o6)
@@ -554,9 +561,9 @@ def _lookup(race_ids, horses, frame: pd.DataFrame, columns: Sequence[str]) -> di
     return out
 
 
-def _packs_frame(frame: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
+def _packs_frame(frame: pd.DataFrame, *, lag: BoardLag, rule: int = 1) -> pd.DataFrame:
     """The board columns (and Q_COLUMNS) of every runner on a T-6 Win board in `frame` (the rows of
-    one day file, `_ROW_COLUMNS`), by (race_id, horse_no)."""
+    one day file, `_ROW_COLUMNS`), by (race_id, horse_no); `rule` `_race_packs`'."""
     prices = frame[(frame["combination"] != POOL_TOTAL) & frame["pool"].isin([WIN, PLACE])]
     posts = v0_folds._post_times(prices)
     by_race = _row_dicts(_readable(frame, posts, lag))
@@ -568,7 +575,7 @@ def _packs_frame(frame: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
     pairs: list = []
     for race_id in sorted(by_race):
         post_utc = pd.Timestamp(posts[race_id]).to_pydatetime()
-        got = _race_packs(race_id, by_race[race_id], post_utc=post_utc, lag=lag)
+        got = _race_packs(race_id, by_race[race_id], post_utc=post_utc, lag=lag, rule=rule)
         if got is None:
             continue
         race_columns, race_panel, race_pairs = got
@@ -768,6 +775,24 @@ def day_rows(
 
 # --------------------------------------------------------------------------- the live columns
 
+LIVE_RULES = (1, 2)  # nowcast_t6_live's reader: 1 the page clock with no lag, 2 board_available
+
+
+def _stamped_live_rows(
+    rows: Iterable[Mapping[str, Any]], *, post_utc: datetime, now: datetime, cutoff: datetime
+) -> list[dict]:
+    """Rule 2's pack rows: the race's logged rows out (first fetched) by `now` and stamped (page
+    clock to the minute, `availability.stamp_of`) by `cutoff`, in fetch order, each read at its
+    stamp with no fetch time: with no lag, `board_available` then names the boards it names at
+    `now` on the logged rows (a board out at its first fetch, per price its latest poll out)."""
+    out = []
+    for r in rows:
+        fetched, stamp = _instant(r.get("fetched_utc")), stamp_of(r)
+        if fetched is not None and stamp is not None and fetched <= now and stamp <= cutoff:
+            out.append((fetched, {**{c: r.get(c) for c in _ROW_COLUMNS}, "snapshot_utc": stamp,
+                                  "fetched_utc": None, "post_utc": post_utc}))  # fmt: skip
+    return [row for _, row in sorted(out, key=lambda pair: pair[0])]
+
 
 def nowcast_t6_live(
     rows: Iterable[Mapping[str, Any]],
@@ -777,26 +802,42 @@ def nowcast_t6_live(
     post_utc: datetime,
     now: datetime,
     bands: Sequence[float] | None = None,
+    rule: int = 2,
 ) -> pd.DataFrame:
-    """#1050's live features (its `nowcast_t6_live` on the logged T-11 and T-6 boards,
-    `live_checkpoint` at `now`) and every pack column computable live from the race's logged rows:
-    the rows fetched by `now` whose page clock is at or before post - 6 min, each read at its page
-    clock (the history rule with no lag). MODEL_VIEW's columns (`NOT_LIVE`) are NaN; RECENCY has
-    no row column. A jump card gives no row. Display-only."""
+    """#1050's live features (its `nowcast_t6_live` on the logged T-11 and T-6 boards) and every
+    pack column computable live from the race's logged rows, under `rule` (LIVE_RULES):
+    - 2 (#1147, the default): the T-11 and T-6 boards are the one availability rule's
+      (`snapshot.live_checkpoint_by_stamp` at `now`, `board_available` at decision `now`, cutoff
+      floor(post - k), a page stamped by its page clock floored to the minute and out at its first
+      fetch), none and no row before the wall clock post - 6; the packs read the rows fetched by
+      `now` stamped by floor(post - 6 min), each at its stamp, the T-11 and T-6 boards each pool's
+      `board_available` board (`history_checkpoint` rule 2 with no lag).
+    - 1 (the older reader, kept): `live_checkpoint` at `now`; the packs read the rows fetched by
+      `now` whose page clock is at or before post - 6 min, each at its page clock (the history
+      rule with no lag).
+    MODEL_VIEW's columns (`NOT_LIVE`) are NaN; RECENCY has no row column. A jump card gives no
+    row. Display-only."""
+    if rule not in LIVE_RULES:
+        raise ValueError(f"rule must be one of {LIVE_RULES}, got {rule!r}")
     rows = [r for r in rows if r.get("race_id") == race_id]
-    b11 = live_checkpoint(rows, race_id, post_utc=post_utc, k=T11, now=now)
-    b6 = live_checkpoint(rows, race_id, post_utc=post_utc, k=T6, now=now)
+    checkpoint = live_checkpoint if rule == 1 else live_checkpoint_by_stamp
+    b11 = checkpoint(rows, race_id, post_utc=post_utc, k=T11, now=now)
+    b6 = checkpoint(rows, race_id, post_utc=post_utc, k=T6, now=now)
     base = t6._empty_features() if b6 is None else t6.nowcast_t6_live(b11, b6, card, bands=bands)
     cutoff = post_utc - timedelta(minutes=T6)
     seen = []
-    for r in rows:
-        fetched = _instant(r.get("fetched_utc"))
-        clock = _instant(r.get("source_update_utc")) or _instant(r.get("snapshot_utc"))
-        if fetched is not None and clock is not None and fetched <= now and clock <= cutoff:
-            seen.append({**{c: r.get(c) for c in _ROW_COLUMNS}, "snapshot_utc": clock,
-                         "fetched_utc": None, "post_utc": post_utc})  # fmt: skip
+    if rule == 1:
+        for r in rows:
+            fetched = _instant(r.get("fetched_utc"))
+            clock = _instant(r.get("source_update_utc")) or _instant(r.get("snapshot_utc"))
+            if fetched is not None and clock is not None and fetched <= now and clock <= cutoff:
+                seen.append({**{c: r.get(c) for c in _ROW_COLUMNS}, "snapshot_utc": clock,
+                             "fetched_utc": None, "post_utc": post_utc})  # fmt: skip
+    elif b6 is not None:
+        seen = _stamped_live_rows(rows, post_utc=post_utc, now=now, cutoff=minute_of(cutoff))
     frame = pd.DataFrame(seen, columns=_ROW_COLUMNS)
-    packs = _packs_frame(frame, lag=BoardLag(lag_s=0, post_close_min=0)) if seen else None
+    lag = BoardLag(lag_s=0, post_close_min=0)
+    packs = _packs_frame(frame, lag=lag, rule=rule) if seen else None
     out = base.assign(race_id=race_id)
     for name, values in (
         _lookup(out["race_id"], out["horse_no"], packs, BOARD_COLUMNS).items()
