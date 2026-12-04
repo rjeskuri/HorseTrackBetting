@@ -1,0 +1,39 @@
+# Team-Nave GAMBLE-OS odds history (#1129; docs/specs/teamnave.md). Read with
+# `core.config.load_country_yaml("japan", "teamnave")` by `countries/japan/teamnave/`.
+
+# The fetch's pace (teamnave/fetch.py through core.ingest): the licence allows one connection from
+# one machine, so requests go one at a time, about 0.4 s apart from start to start (the owner's
+# estimate of 2026-12-04: about 0.3 s between requests). A stop on 401, 403 or 429; five failed
+# requests in a row open the circuit. Change the pace here.
+http:
+  hosts:
+    default: {requests_per_second: 2.5, jitter: 0.0}
+    api.gamble-os.net: {requests_per_second: 2.5, jitter: 0.0}
+  max_retries: 2
+  backoff_base_s: 2.0
+  timeout_s: 120
+  circuit_breaker: {stop_on_status: [401, 403, 429], max_consecutive_failures: 5}
+
+# The vendor's documented history gaps, as published on its help_attention page (read 2026-12-04,
+# https://www.team-nave.com/system/jp/products/kboddsapi/help_attention.html), read by
+# `teamnave/gaps.py::vendor_gap`. `final_only`: only the final odds exist; `partial`: the history
+# has a hole (`window`, JST, as the vendor states it). `from`/`to` are race days, both inclusive;
+# `day` is one race day. Without `venue` and `race_no` a gap covers every race of its days. A gap
+# is missing data, never "no change".
+vendor_gaps:
+  - {gap: final_only, from: 2000-01-05, to: 2020-09-21}
+  - {gap: final_only, from: 2022-06-18, to: 2022-07-10}
+  - {gap: final_only, day: 2022-07-31}
+  - {gap: final_only, day: 2022-10-08}
+  - {gap: final_only, day: 2023-05-07}
+  - {gap: final_only, day: 2023-12-28}
+  - {gap: final_only, day: 2024-02-10}
+  - {gap: final_only, day: 2025-07-26}
+  - {gap: partial, day: 2024-07-27, venue: NII, race_no: 12, window: "18:01-18:24"}
+  - {gap: partial, day: 2024-10-20, window: "02:40-11:00"}
+  - {gap: partial, day: 2024-11-03, window: "15:39-16:16"}
+  - {gap: partial, day: 2024-11-17, window: "15:06-16:03"}
+  - {gap: partial, day: 2024-11-24, window: "15:45-16:14"}
+  - {gap: partial, day: 2025-07-27, window: "10:00-10:45"}
+  - {gap: partial, day: 2026-11-07, window: "from 22:30 the day before until just before the final odds"}
+  - {gap: partial, day: 2026-11-08, window: "from the start of advance sales until 24:20"}

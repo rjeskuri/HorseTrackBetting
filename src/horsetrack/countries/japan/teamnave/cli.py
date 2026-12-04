@@ -1,0 +1,98 @@
+"""`horsetrack japan teamnave fetch|status|build|coverage` (#1129; docs/specs/teamnave.md)."""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+
+import typer
+
+from horsetrack.countries.japan.teamnave import cache, coverage, fetch, tables
+
+EXIT_ERROR = 1
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+teamnave_app = typer.Typer(
+    no_args_is_help=True, help="Team-Nave GAMBLE-OS odds history (#1129): fetch, status, build."
+)
+
+START = typer.Option(fetch.FIRST_DAY.isoformat(), "--start", help="First race day (YYYY-MM-DD).")
+END = typer.Option(None, "--end", help="Last race day (YYYY-MM-DD); default: the latest.")
+
+
+def _day(text: str, hint: str) -> date:
+    try:
+        if not _DATE.fullmatch(text):
+            raise ValueError(text)
+        return date.fromisoformat(text)
+    except ValueError:
+        raise typer.BadParameter("a date as YYYY-MM-DD", param_hint=hint) from None
+
+
+def _kinds(text: str | None) -> list[str]:
+    if text is None:
+        return list(fetch.PULLED)
+    try:
+        return fetch.pulled_kinds(k for k in text.split(",") if k.strip())
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--kinds") from None
+
+
+def _fail(exc: Exception) -> typer.Exit:
+    typer.echo(f"ERROR {' '.join(str(exc).split())[:300]}", err=True)
+    return typer.Exit(EXIT_ERROR)
+
+
+@teamnave_app.command("fetch")
+def fetch_command(
+    start: str = START,
+    end: str | None = END,
+    kinds: str | None = typer.Option(
+        None, "--kinds", help=f"Kinds to pull, e.g. TAN,FUKU; default: {','.join(fetch.PULLED)}."
+    ),
+) -> None:
+    """Pull the odds history of every JRA race in the range into raw/teamnave/odds/."""
+    wanted = _kinds(kinds)
+    first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
+    try:
+        races = fetch.race_list(first, last)
+        report = fetch.run(
+            races, kinds=wanted, credentials=fetch.keychain_credentials, echo=typer.echo
+        )
+    except (fetch.Stop, cache.CacheError, OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    if report.stopped:
+        raise typer.Exit(EXIT_ERROR)
+
+
+@teamnave_app.command("status")
+def status_command(start: str = START, end: str | None = END) -> None:
+    """Races pulled, empty, failed, pending and not pulled, by kind and year."""
+    first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
+    try:
+        frame = fetch.status(fetch.race_list(first, last))
+    except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    typer.echo(frame.to_string(index=False) if len(frame) else "no race in the range")
+
+
+@teamnave_app.command("build")
+def build_command() -> None:
+    """Build teamnave_odds (processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet)."""
+    try:
+        written = tables.build()
+    except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    for (kind, year), rows in written.items():
+        typer.echo(f"  {tables.table_path(kind, year)}: {rows} rows")
+
+
+@teamnave_app.command("coverage")
+def coverage_command(start: str = START, end: str | None = END) -> None:
+    """Write the private coverage report under $HORSETRACK_DATA_DIR/reports/."""
+    first, last = _day(start, "--start"), (None if end is None else _day(end, "--end"))
+    try:
+        path = coverage.write(fetch.race_list(first, last))
+    except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    typer.echo(f"wrote {path}")
