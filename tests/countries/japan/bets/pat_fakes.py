@@ -8,6 +8,7 @@ import error a red run reports is the test module's own.
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -231,11 +232,16 @@ HISTORY_MODES = ("true", "missing", "other_horse", "other_stake", "other_race", 
 
 def confirm_shown(**fields: Any) -> Any:
     """What a confirm screen shows, as ``pat.ConfirmShown(race_id, pool, horse_no, stake_yen,
-    total_yen)`` (#1146). While the placer has no ConfirmShown yet (#1111's placer read the total
-    alone), the total alone, so a red run fails on the placer's behaviour, not here."""
+    total_yen, close_utc)`` (#1146; ``close_utc``, the purchase list's 締切時刻 as an aware
+    datetime or None when not read, #1158). While the placer has no ConfirmShown yet (#1111's
+    placer read the total alone), the total alone; while its ConfirmShown has no ``close_utc``
+    (before #1158), the screen without it. Either way a red run fails on the placer's behaviour,
+    not here."""
     pat = _pat()
     if not hasattr(pat, "ConfirmShown"):
         return fields["total_yen"]
+    if "close_utc" not in {f.name for f in dataclasses.fields(pat.ConfirmShown)}:
+        fields.pop("close_utc", None)
     return pat.ConfirmShown(**fields)
 
 
@@ -249,7 +255,10 @@ class FakeDriver:
     (not logged in), ``menu`` (no slip open), ``slip``, ``filled`` or ``confirm``.
 
     ``confirm_total`` replaces the total every confirm screen shows; ``confirm_shows`` maps the
-    n-th confirm screen of this driver (from 0) to the fields it shows otherwise. ``on_submit()``
+    n-th confirm screen of this driver (from 0) to the fields it shows otherwise.
+    ``close_shown(race_id)`` is the 締切時刻 the purchase list shows for the slip's race (#1158),
+    an aware datetime, or None when the screen shows none to read; without it every screen's
+    ``close_utc`` is None (not read). ``on_submit()``
     runs at the click, before anything else (a test copying the bet log as the click found it).
     ``submit_raises``: the click goes through, then the page fails (ConnectionError); with
     ``submit_error`` that exception is raised instead. ``submit_rejects``: 即PAT refuses the
@@ -269,6 +278,7 @@ class FakeDriver:
         submit_rejects: bool = False,
         on_submit: Callable[[], None] | None = None,
         login_error: Callable[[Any], str] | None = None,
+        close_shown: Callable[[str], datetime | None] | None = None,
     ):
         assert history_mode in HISTORY_MODES
         self.clock = clock
@@ -281,6 +291,7 @@ class FakeDriver:
         self.submit_rejects = submit_rejects
         self.on_submit = on_submit
         self.login_error = login_error
+        self.close_shown = close_shown
         self.state = "out"
         self.slip: dict[str, Any] = {}
         self.calls: list[Call] = []
@@ -331,13 +342,14 @@ class FakeDriver:
         n = len(self.confirmed)
         self.confirmed.append(dict(self.slip))
         self.state = "confirm"
-        stake = self.slip["stake_yen"]
+        stake, race_id = self.slip["stake_yen"], self.slip["race_id"]
         shown = {
-            "race_id": self.slip["race_id"],
+            "race_id": race_id,
             "pool": "WIN",
             "horse_no": self.slip["horse_no"],
             "stake_yen": stake,
             "total_yen": stake if self.confirm_total is None else self.confirm_total,
+            "close_utc": None if self.close_shown is None else self.close_shown(race_id),
         }
         shown.update(self.confirm_shows.get(n, {}))
         return confirm_shown(**shown)

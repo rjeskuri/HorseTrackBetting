@@ -8,11 +8,15 @@ the owner does all three.
 Two times bound an attempt (#1146): C, 即PAT's close, post - ``placer_close_s`` (JRA: 即PAT sells
 each race until 1 minute before its post), and D, the cutoff, C - ``placer_margin_s``; the margin
 covers the click to the receipt and the history read. No irreversible step starts after D and the
-scheduled post time is kept: a delayed post never buys time.
+scheduled post time is kept: a delayed post never buys time. C is checked against the 締切時刻 that
+即PAT's purchase list shows for the slip (#1158): further from C than ``CLOSE_TOLERANCE``, or not
+read, and the bet is refused, armed or paper, and nothing submitted; within it, C stays
+post - ``placer_close_s``.
 
 The flow of one attempt (``Placer.attempt``): check the guardrails, log in on first need (the four
 Keychain items, ``read_credentials``), pre-fill the Win slip to the confirm screen with the total
-entered and check that screen's race, pool, horse, stake and total (``ConfirmShown``). Then read
+entered and check that screen's race, pool, horse, stake, total and 締切時刻 (``ConfirmShown``).
+Then read
 the race's public JRA Win odds page (``jra_win_board``, through ``horsetrack.core.ingest``) at most
 once a second from T-1:36, never starting a read at or after D or one not expected to end by D; a
 response ending after D is late and supplies no board. The decision board is the newest stamp
@@ -94,6 +98,9 @@ SECURITY = "/usr/bin/security"
 PICK_BEFORE = timedelta(minutes=3)
 POLL_FROM = timedelta(seconds=96)
 POLL_GAP = timedelta(seconds=1)
+# The 締切時刻 the purchase list shows (JST HH:MM) may sit this far from C and still be C (#1158):
+# under a minute, so a whole-minute disagreement is refused, while a C with seconds still matches.
+CLOSE_TOLERANCE = timedelta(seconds=30)
 RECEIPT_NOTE = re.compile(r"受付番号 ([0-9A-Za-z]+)")  # a receipt in a bet-log line's note
 
 PAPER, REFUSED, CANCELLED = "paper", "refused", "cancelled"
@@ -174,13 +181,15 @@ class Attempt:
 @dataclass(frozen=True)
 class ConfirmShown:
     """What a confirm screen shows: the race, the pool, the horse number, the bet's stake and the
-    合計金額, in yen; None for a field the driver could not read (never a match)."""
+    合計金額, in yen, and the purchase list's 締切時刻 as an aware instant (#1158); None for a field
+    the driver could not read (never a match)."""
 
     race_id: str | None
     pool: str | None
     horse_no: int | None
     stake_yen: int | None
     total_yen: int | None
+    close_utc: datetime | None = None
 
 
 class PatDriver(Protocol):
@@ -490,6 +499,26 @@ def _mismatch(shown: Any, race_id: str, horse_no: int, stake_yen: int) -> str | 
     return f"the confirm screen shows {'; '.join(wrong)}" if wrong else None
 
 
+def _jst_clock(at: datetime, day: date) -> str:
+    """``at`` on the JST wall clock, HH:MM (HH:MM:SS with seconds), dated when not ``day``."""
+    local = at.astimezone(JST)
+    text = local.strftime("%H:%M:%S" if local.second or local.microsecond else "%H:%M") + " JST"
+    return text if local.date() == day else f"{local.date().isoformat()} {text}"
+
+
+def _close_disagrees(shown: Any, close_utc: datetime) -> str | None:
+    """Why the 締切時刻 the confirm screen's purchase list shows is not C, ``close_utc`` (#1158):
+    further from it than ``CLOSE_TOLERANCE``, or not read (never a match); else None."""
+    day = close_utc.astimezone(JST).date()
+    meant = f"C {_jst_clock(close_utc, day)} (post - placer_close_s)"
+    at = getattr(shown, "close_utc", None)
+    if at is None:
+        return f"the purchase list's 締切時刻 was not read; {meant}"
+    if abs(at - close_utc) > CLOSE_TOLERANCE:
+        return f"the purchase list shows 締切時刻 {_jst_clock(at, day)}, not {meant}"
+    return None
+
+
 def _receipts(note: Any) -> set[str]:
     """The 受付番号 a bet-log line's note names."""
     return set(RECEIPT_NOTE.findall(note)) if isinstance(note, str) else set()
@@ -659,9 +688,10 @@ class Placer:
 
     def _fill(self, t: _Try, horse_no: int) -> str | None:
         """Fill the slip for ``horse_no`` up to the confirm screen with the total entered, and
-        check what that screen shows: the pre-fill (login on first need) or, once a slip is
-        filled, a re-fill (that slip cancelled first). Why the screen is not the bet, or None. A
-        driver failure is logged refused and raised as a PatError."""
+        check what that screen shows (``_mismatch``, then its 締切時刻 against C,
+        ``_close_disagrees``): the pre-fill (login on first need) or, once a slip is filled, a
+        re-fill (that slip cancelled first). Why the screen is not the bet, or None. A driver
+        failure is logged refused and raised as a PatError."""
         timing = t.timing
         refill = timing["slip_ready_utc"] is not None
         start, shown, failure = None, None, None
@@ -695,7 +725,8 @@ class Placer:
         else:
             timing["slip_ready_utc"] = _iso(ready)
         t.fill_s = max(t.fill_s, (ready - start).total_seconds())
-        return _mismatch(shown, t.selection.race_id, horse_no, t.stake)
+        wrong = _mismatch(shown, t.selection.race_id, horse_no, t.stake)
+        return wrong or _close_disagrees(shown, t.close)
 
     def _sleep_until(self, at: datetime) -> None:
         left = (at - self.clock.now()).total_seconds()
@@ -1075,6 +1106,9 @@ TOTAL_SHOWN = re.compile(r"合計金額\s*([0-9,]+)\s*円")
 HORSE_SHOWN = re.compile(r"馬番\D{0,12}?([0-9]{1,2})(?![0-9])")
 STAKE_SHOWN = re.compile(r"(?<!合計)金額[^0-9\n]{0,12}([0-9][0-9,]*)")
 RECEIPT_SHOWN = re.compile(r"受付番号\D{0,12}?([0-9]+)")
+# The purchase list's 締切時刻 (#1158), as the owner's real-site session showed it on 2026-12-04
+# (`締切時刻：09:59`): JST HH:MM on the race day, either colon full-width or ASCII.
+CLOSE_SHOWN = re.compile(r"締切時刻\s*[：:]\s*([0-9]{1,2})\s*[：:]\s*([0-9]{2})(?![0-9])")
 UNIT_YEN = 100
 
 
@@ -1098,6 +1132,19 @@ def _one_number(pattern: re.Pattern, text: str) -> int | None:
     """The one number ``pattern`` finds in ``text``; None when it finds none, or two that differ."""
     found = {int(value.replace(",", "")) for value in pattern.findall(text)}
     return found.pop() if len(found) == 1 else None
+
+
+def _close_shown(text: str, day: date) -> datetime | None:
+    """The one 締切時刻 in ``text`` (``CLOSE_SHOWN``, JST on ``day``) as an aware UTC instant; None
+    when none is shown, two differ, or it is no time of day."""
+    found = {(int(hour), int(minute)) for hour, minute in CLOSE_SHOWN.findall(text)}
+    if len(found) != 1:
+        return None
+    hour, minute = found.pop()
+    try:
+        return datetime(day.year, day.month, day.day, hour, minute, tzinfo=JST).astimezone(UTC)
+    except ValueError:
+        return None
 
 
 def parse_history(text: str, day: date) -> list[Purchase]:
@@ -1258,11 +1305,13 @@ class PlaywrightDriver:
 
     def reach_confirm(self, total_yen: int) -> ConfirmShown:
         """Press 入力終了, enter the total and read back what the confirm screen shows: the race
-        (its venue name and race number on the screen), 単勝, the horse, the stake and the
-        合計金額. A field not read is None, which the placer never takes for the bet."""
+        (its venue name and race number on the screen), 単勝, the horse, the stake, the
+        合計金額 and the purchase list's 締切時刻 on the race day. A field not read is None, which
+        the placer never takes for the bet."""
         race_id = self._race_id or ""
         venue, race = _venue_and_race(race_id)
         name = _venue_names()[venue]
+        day = date.fromisoformat(race_id.split(":")[1])
 
         def go() -> ConfirmShown:
             self._on("finish").first.click()
@@ -1278,6 +1327,7 @@ class PlaywrightDriver:
                 horse_no=_one_number(HORSE_SHOWN, text),
                 stake_yen=_one_number(STAKE_SHOWN, text),
                 total_yen=_one_number(TOTAL_SHOWN, text),
+                close_utc=_close_shown(text, day),
             )
 
         return self._step("reach the confirm screen", go)
@@ -1459,6 +1509,9 @@ def check_command(
                 )
                 wrong = _mismatch(shown, rid, horse, limits.test_stake_yen)
                 typer.echo(wrong or "the confirm screen is the bet")
+                close = shown.close_utc  # printed only: `pat check` knows no post time (#1158)
+                read = "not read" if close is None else f"{close.astimezone(JST):%H:%M} JST"
+                typer.echo(f"締切時刻 {read}")
                 driver.cancel()
                 typer.echo("cancelled: nothing submitted")
             entries = driver.history()

@@ -326,7 +326,20 @@ def touch_kill_switch(day: date = DAY) -> Path:
     return path
 
 
-def make(clock: FakeClock, limits=None, **driver_kw) -> tuple[pat.Placer, FakeDriver]:
+def make(
+    clock: FakeClock, limits=None, *, posts: dict | None = None, **driver_kw
+) -> tuple[pat.Placer, FakeDriver]:
+    """A placer over a fake driver whose purchase list shows each race's 締切時刻 as C (#1158),
+    post - ``close_s``: the post from ``posts`` ({race_id: post_utc}), else ``post(n)`` of its
+    race number. A test passing ``close_shown`` shows its own."""
+    close_s = CLOSE_S if limits is None else limits.close_s
+    schedule = dict(posts or {})
+
+    def close_shown(race_id: str) -> datetime:
+        at = schedule.get(race_id) or post(int(race_id[-2:]))
+        return at - timedelta(seconds=close_s)
+
+    driver_kw.setdefault("close_shown", close_shown)
     driver = FakeDriver(clock, **driver_kw)
     return pat.Placer(DAY, driver=driver, clock=clock, limits=limits), driver
 
@@ -840,6 +853,168 @@ def test_a_confirm_screen_that_does_not_show_the_bet_cancels(shown, screen):
         assert shows(result.reason, str(meant)), result.reason
 
 
+# ---------------------------------------------------------------- the 締切時刻 shown (#1158)
+#
+# ``ConfirmShown.close_utc``: the 締切時刻 the purchase list shows for the slip's race (the page's
+# JST HH:MM on the race day) as an aware datetime, None when it was not read. The placer compares
+# it with C, post - ``placer_close_s``: further apart than ``pat.CLOSE_TOLERANCE`` (a timedelta),
+# or not read, and the bet is refused, armed or paper, on every confirm screen of the attempt: the
+# slip cancelled, nothing submitted, one bet-log line ``refused`` whose reason names 締切時刻 and
+# both times. Within the tolerance the attempt is #1146's.
+
+
+def names_time(text: str | None, at: datetime) -> bool:
+    """Whether ``text`` names the instant ``at`` to the minute: its JST wall clock or its UTC
+    time, HH:MM."""
+    return any(at.astimezone(tz).strftime("%H:%M") in (text or "") for tz in (JST, UTC))
+
+
+def assert_refused_for_the_close(result, driver: FakeDriver, n: int) -> None:
+    """Race n's attempt refused over its 締切時刻: no click, the slip cancelled, one bet-log line
+    ``refused`` (no intent written) naming 締切時刻, nothing staked, no kill switch."""
+    assert result.outcome == "refused", (result.outcome, result.reason)
+    assert "締切時刻" in (result.reason or ""), result.reason
+    assert driver.submitted == [] and "submit" not in driver.names()
+    assert driver.cancelled and at_rest(driver)
+    [line] = placer_records()
+    assert (line["race_id"], line["attempt"]) == (rid(n), "refused")
+    assert "締切時刻" in line.get("note", ""), line
+    assert log_of().staked_yen() == 0
+    [timing] = timing_records()
+    assert (timing["race_id"], timing["outcome"], timing["submit_utc"]) == (rid(n), "refused", None)
+    assert "締切時刻" in (timing["reason"] or "")
+    assert not pat.kill_switch_path(DAY).exists()
+
+
+@pytest.mark.parametrize("armed", [True, False], ids=["armed", "unarmed"])
+@pytest.mark.parametrize(
+    ("n", "close_s", "shift_s", "past_tolerance"),
+    [
+        # the 締切時刻 shown: C + shift_s, or C -/+ (CLOSE_TOLERANCE + 1 s) for past_tolerance -/+1
+        pytest.param(1, 60, -60, 0, id="1-min-earlier"),  # 即PAT closing 2 minutes before the post
+        pytest.param(4, 60, 60, 0, id="1-min-later"),
+        pytest.param(7, 60, -120, 0, id="2-min-earlier"),
+        pytest.param(9, 60, 300, 0, id="5-min-later"),
+        pytest.param(11, 60, -3600, 0, id="1-hour-earlier"),
+        pytest.param(2, 60, 86_400, 0, id="the-next-day-at-the-same-clock"),
+        pytest.param(6, 120, 60, 0, id="the-1-min-close-under-a-120s-placer-close"),
+        pytest.param(3, 60, 0, -1, id="just-past-the-tolerance-earlier"),
+        pytest.param(5, 60, 0, 1, id="just-past-the-tolerance-later"),
+    ],
+)
+def test_a_close_time_that_disagrees_with_c_refuses_the_bet_and_submits_nothing(
+    n, close_s, shift_s, past_tolerance, armed
+):
+    if armed:
+        arm()
+    if past_tolerance:
+        shift = past_tolerance * (pat.CLOSE_TOLERANCE + SECOND)
+    else:
+        shift = timedelta(seconds=shift_s)
+    c = close_at(n, close_s)
+    shown = c + shift
+    clock = FakeClock(t_minus(n, 180))
+    limits = None if close_s == CLOSE_S else placer_limits(close_s=close_s)
+    placer, driver = make(clock, limits, close_shown=lambda race_id: shown)
+
+    # without the 締切時刻 this is a clean attempt: 5 every board's favourite, post - 2 seen by D
+    result, _ = attempt_race(placer, clock, n, horse=5, lag=36.0)
+
+    assert_refused_for_the_close(result, driver, n)
+    if not past_tolerance and abs(shift) < timedelta(days=1):  # whole minutes apart on one day
+        assert names_time(result.reason, shown), result.reason
+        assert names_time(result.reason, c), result.reason
+
+
+@pytest.mark.parametrize(
+    ("n", "armed"),
+    [
+        pytest.param(1, True, id="armed"),
+        pytest.param(5, False, id="unarmed"),
+        pytest.param(10, True, id="armed-another-race"),
+    ],
+)
+def test_a_close_time_not_read_is_refused_never_taken_for_a_match(n, armed):
+    if armed:
+        arm()
+    clock = FakeClock(t_minus(n, 180))
+    placer, driver = make(clock, close_shown=lambda race_id: None)
+
+    result, _ = attempt_race(placer, clock, n, horse=5, lag=36.0)
+
+    assert_refused_for_the_close(result, driver, n)
+
+
+@pytest.mark.parametrize(
+    ("shown_s", "armed"),
+    [
+        # what the re-fill's purchase list shows, as seconds after C (None: not read)
+        pytest.param(-60, True, id="1-min-earlier-armed"),
+        pytest.param(None, True, id="not-read-armed"),
+        pytest.param(None, False, id="not-read-unarmed"),
+    ],
+)
+def test_the_close_time_is_checked_again_on_the_refilled_slip(shown_s, armed):
+    if armed:
+        arm()
+    n = 8
+    clock = FakeClock(t_minus(n, 180))
+    shown = None if shown_s is None else close_at(n) + timedelta(seconds=shown_s)
+    # screen 0, the pre-fill on 1, shows C; screen 1, the re-fill on post - 3's favourite 6
+    placer, driver = make(clock, confirm_shows={1: {"close_utc": shown}})
+
+    result, _ = attempt_race(placer, clock, n, horse=1, odds=moving_odds(post(n)))
+
+    assert len(driver.confirmed) == 2, driver.confirmed
+    assert driver.confirmed[1]["horse_no"] == FAV_BY_K[3]
+    assert_refused_for_the_close(result, driver, n)
+
+
+@pytest.mark.parametrize(
+    ("n", "close_s", "tolerances", "armed"),
+    [
+        # the 締切時刻 shown = C + tolerances x CLOSE_TOLERANCE
+        pytest.param(2, 60, 0, True, id="equal-armed"),
+        pytest.param(3, 60, 0, False, id="equal-unarmed"),
+        pytest.param(6, 60, -1, True, id="the-tolerance-earlier-armed"),
+        pytest.param(8, 60, 1, False, id="the-tolerance-later-unarmed"),
+        pytest.param(12, 60, 1, True, id="the-tolerance-later-armed"),
+        pytest.param(10, 120, 0, False, id="equal-under-a-120s-placer-close"),
+    ],
+)
+def test_a_close_time_matching_c_changes_nothing_in_the_attempt(n, close_s, tolerances, armed):
+    if armed:
+        arm()
+    c = close_at(n, close_s)
+    shown = c + tolerances * pat.CLOSE_TOLERANCE
+    clock = FakeClock(t_minus(n, 180))
+    limits = None if close_s == CLOSE_S else placer_limits(close_s=close_s)
+    placer, driver = make(clock, limits, close_shown=lambda race_id: shown)
+
+    result, _ = attempt_race(placer, clock, n, horse=5, lag=36.0)
+
+    assert "締切時刻" not in (result.reason or ""), result.reason
+    assert not pat.kill_switch_path(DAY).exists()
+    [timing] = timing_records()
+    if tolerances == 0:  # C and D as #1146 sets them
+        assert close(utc(timing["close_utc"]), c)
+        assert close(utc(timing["cutoff_utc"]), c - timedelta(seconds=MARGIN_S))
+    bet = {"race_id": rid(n), "horse_no": 5, "stake_yen": TEST_STAKE, "total_yen": TEST_STAKE}
+    if armed:  # placed on the post - 2 board, as without a 締切時刻
+        assert (result.outcome, result.horse_no, result.reason) == ("placed", 5, None)
+        assert driver.submitted == [bet]
+        assert attempts() == ["prepared", "submitting", "placed"]
+        assert log_of().staked_yen() == TEST_STAKE
+        assert timing["decision_minutes"] == 2
+    else:  # paper: filled, polled to D, cancelled
+        assert result.outcome == "paper", (result.outcome, result.reason)
+        assert driver.submitted == [] and "submit" not in driver.names()
+        assert driver.confirmed == [bet]
+        assert len(driver.cancelled) == 1 and at_rest(driver)
+        assert attempts() == ["paper"]
+        assert log_of().staked_yen() == 0
+
+
 @pytest.mark.parametrize(
     ("seeded", "outcomes"),
     [
@@ -1279,7 +1454,7 @@ def test_the_run_picks_each_bet_at_t_minus_3_and_decides_on_the_board_seen_by_th
 
     arm()
     clock = FakeClock(jst(DAY, 10, 20))
-    placer, driver = make(clock)
+    placer, driver = make(clock, posts=races)
     boards = {
         race: FakeBoards(clock, at, lag_s=45.0, odds=odds_for(race)) for race, at in races.items()
     }

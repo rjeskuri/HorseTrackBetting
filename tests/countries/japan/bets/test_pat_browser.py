@@ -143,3 +143,33 @@ def test_the_playwright_driver_runs_a_paper_attempt_on_the_synthetic_site(
     for _, path, query, _ in seen:
         for secret in SECRETS.values():
             assert secret not in path and secret not in str(query), "a credential in a URL"
+
+
+def test_the_driver_reads_the_purchase_lists_close_time_back(site, tmp_path, monkeypatch):
+    """#1158: ``reach_confirm`` returns the 締切時刻 the synthetic purchase list shows for the
+    slip's race (中山 1R `締切時刻：09:59`, 11R `15:24`) as ``ConfirmShown.close_utc``, an aware
+    datetime on the race day, and None for a race whose list shows none (東京's)."""
+    browser_or_skip()
+    base_url, seen = site
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str((tmp_path / "data").resolve()))
+    cases = [  # (race, horse, the 締切時刻 the list shows)
+        (RACE, 7, jst(DAY, 15, 24)),
+        (f"jra:{DAY.isoformat()}:NAK:01", 3, jst(DAY, 9, 59)),
+        (f"jra:{DAY.isoformat()}:TOK:11", 2, None),
+    ]
+
+    shown = []
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        driver.login(pat.Credentials(**SECRETS))
+        for race_id, horse, _ in cases:
+            driver.open_win_slip(race_id)
+            driver.fill(horse, 100)
+            shown.append(driver.reach_confirm(100))
+            driver.cancel()
+
+    for (race_id, horse, expected), screen in zip(cases, shown, strict=True):
+        assert (screen.race_id, screen.horse_no, screen.total_yen) == (race_id, horse, 100)
+        assert screen.close_utc == expected, (race_id, screen.close_utc)
+        if expected is not None:
+            assert screen.close_utc.utcoffset() is not None
+    assert "/purchase" not in [path for _, path, _, _ in seen]

@@ -1,4 +1,4 @@
-<!-- synthetic: a 即PAT-like confirm screen (the slip's bet, its total, 合計金額入力, 購入する, 取消); invented for the placer's paper test (#1111) -->
+<!-- synthetic: a 即PAT-like confirm screen (the slip's bet, its 締切時刻, its total, 合計金額入力, 購入する, 取消); invented for the placer's paper test (#1111) -->
 <!doctype html>
 <html lang="ja">
 <head><meta charset="utf-8"><title>合成投票サイト 投票内容確認</title></head>
@@ -12,6 +12,7 @@
       <tr><th>式別</th><td id="bet-pool"></td></tr>
       <tr><th>馬番</th><td id="bet-horse"></td></tr>
       <tr><th>金額</th><td id="bet-amount"></td></tr>
+      <tr><td colspan="2" id="bet-close"></td></tr>
     </tbody>
   </table>
   <p>合計金額 <span id="total"></span>円</p>
@@ -40,6 +41,14 @@
     "total": q.get("amount") || "0",
   };
   for (const [id, text] of Object.entries(shown)) document.getElementById(id).textContent = text;
+  // The purchase-list row's 締切時刻 (#1158), in the real row's form `締切時刻：09:59`: an invented
+  // schedule of 中山's races; a venue without one shows no 締切時刻.
+  const closes = {
+    "06": {"1": "09:59", "2": "10:29", "3": "10:59", "4": "11:29", "5": "12:19", "6": "12:49",
+           "7": "13:19", "8": "13:49", "9": "14:19", "10": "14:49", "11": "15:24", "12": "15:59"},
+  };
+  const close = (closes[q.get("venue")] || {})[q.get("race")];
+  if (close) document.getElementById("bet-close").textContent = "締切時刻：" + close;
   for (const name of ["venue", "race", "pool", "horse", "amount"]) {
     document.getElementById("f-" + name).value = q.get(name) || "";
   }
