@@ -888,8 +888,8 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Sha
             if s.error or s.policy.rule == "placebo":
                 continue
             own = {s.policy.name: (int(s.summary["n_bets"]), float(s.summary["return_per_100"]))}
-            held = nulls.placebo_entries(runs, own, spec.null_seeds)[s.policy.name]
-            s.params["nulls"] = {"placebo_full": held} | s.params.get("nulls", {})
+            entry = nulls.placebo_entries(runs, own, spec.null_seeds)[s.policy.name]
+            s.params["nulls"] = {"placebo_full": entry} | s.params.get("nulls", {})
     incumbent = scored[0].kept
     for s in scored[1:]:
         if not s.error:

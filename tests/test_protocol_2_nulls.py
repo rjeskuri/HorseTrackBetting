@@ -118,6 +118,11 @@ placebo family read no spine: on a data directory whose spine join would fail th
 record scored. `move_interaction.real_rows` already merges the spine and the boards into its rows
 (#1068): pinned as it stands.
 
+The counts. A protocol-2 board-shape or move-interaction run's `counts["holdout days dropped"]`,
+and that line of its private report, is the int `watch_confirm._development` returns for its frame
+or rows (the holdout days it dropped), never a null's entry, here on a world with one race day
+copied onto the first holdout days of the committed definition.
+
 The worlds: #1141's synthetic watch-confirm world (`watch_confirm_support.make_world`, its stack
 folds 2020-Q1 to 2021-Q2) with a race-day spine for the day cap, every winner paying `DIVIDEND`
 and a `win_odds` column built so the band settles the answer: at T-6 the winner at `ODDS_WON`
@@ -767,6 +772,62 @@ def test_protocol_1_records_carry_none_of_it(null_runs, world, tmp_path):
     assert records and all(r.status == "scored" for r in records), [r.status for r in records]
     for key in ("nulls", "p_against_cash", "bets_needed", "return_per_100_capped"):
         assert not any(key in r.params for r in records), key
+
+
+def first_holdout_days(n: int) -> list[date]:
+    """The first n holdout race days of the committed definition, from its start (2026-11-28)."""
+    day, out = date(2026, 11, 28), []
+    while len(out) < n:
+        if is_holdout_day("japan", day):
+            out.append(day)
+        day += timedelta(days=1)
+    return out
+
+
+def with_holdout_days(frame: pd.DataFrame, n: int) -> pd.DataFrame:
+    """`frame` plus its first race day's rows copied onto each of the first n holdout days (ids
+    tagged, post times moved with the day): rows a run drops before it reads anything else."""
+    first = min(frame["race_date"])
+    src = frame.loc[(frame["race_date"] == first).to_numpy()]
+    copies = []
+    for i, day in enumerate(first_holdout_days(n)):
+        tag = f"H{i}-"
+        copies.append(
+            src.assign(
+                race_id=tag + src["race_id"].astype(str),
+                horse_id=tag + src["horse_id"].astype(str),
+                meeting_id=tag + src["meeting_id"].astype(str),
+                race_date=day,
+                post_utc=src["post_utc"] + pd.Timedelta(days=(day - first).days),
+            )
+        )
+    return pd.concat([frame, *copies], ignore_index=True)
+
+
+@pytest.mark.parametrize(("study", "n_held"), [("board_shape", 2), ("move_interaction", 3)])
+def test_a_protocol_2_run_counts_the_holdout_days_it_dropped(world, tmp_path, study, n_held):
+    """A protocol-2 board-shape or move-interaction run on a frame (rows) holding n_held holdout
+    days reports, in its counts and in its private report, the days the development split dropped:
+    an int, never the last policy's placebo_full entry its null loop builds."""
+    if study == "board_shape":
+        frame = with_holdout_days(world.frame, n_held)
+        data = S.World(frame=frame, members=world.members)
+    else:
+        frame = data = with_holdout_days(move_rows(), n_held)
+    assert wc._development(frame)[1] == n_held, "premise: the copies sit on holdout days"
+    with pytest.MonkeyPatch.context() as mp:
+        spec, registry, result = run_study(study, tmp_path, data, mp)
+    records = registry.records(spec.family_id)
+    assert any(is_win_policy(study, r) and "nulls" in r.params for r in records), (
+        f"premise: {study} scored a Win policy and built its nulls"
+    )
+    dropped = result.counts["holdout days dropped"]
+    assert not isinstance(dropped, dict), (study, "a null's entry, not a count", dropped)
+    assert isinstance(dropped, int) and not isinstance(dropped, bool), (study, dropped)
+    assert dropped == n_held, (study, dropped)
+    lines = Path(result.report).read_text(encoding="utf-8").splitlines()
+    said = [line for line in lines if line.startswith("- holdout days dropped:")]
+    assert said == [f"- holdout days dropped: {n_held}"], (study, said)
 
 
 # =========================================================================== 4. uncapped headline

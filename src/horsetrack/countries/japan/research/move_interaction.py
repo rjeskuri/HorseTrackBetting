@@ -1354,8 +1354,8 @@ def _run(rows, spec, registry, out_dir, spec_hash) -> MoveResult:
         runs = _placebo_null(dev, races, spec, wins)
         for v, s in wins.items():
             own = {v: (int(s.summary["n_bets"]), float(s.summary["return_per_100"]))}
-            held = nulls.placebo_entries(runs, own, spec.null_seeds)[v]
-            s.nulls = {"placebo_full": held} | (s.nulls or {})
+            entry = nulls.placebo_entries(runs, own, spec.null_seeds)[v]
+            s.nulls = {"placebo_full": entry} | (s.nulls or {})
     pairs = _pairings(spec, scored)
     rows_out = []
     for variant, against in pairs:
