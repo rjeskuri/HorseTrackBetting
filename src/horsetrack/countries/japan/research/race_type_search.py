@@ -44,14 +44,38 @@ rest "confirmation". Each option splits its own quarters.
   and writes the private report through `write_report`.
 
 A survivor passes either screen (BH on either p); task 10's confirmation applies the frozen bar.
+
+The confirmation half (#1032; the owner's tiered bar, epic #1022's second-round answers):
+
+- `confirmation_spec(spec, discovery, *, n_boot)`: the plain-JSON body frozen on
+  `<family_id>-confirmation` before any confirmation-window read: the real run's tested cells per
+  option, the survivors with their screens, the bar and its tiers, the minimums (`min_races`,
+  `min_meetings`) and the bootstrap (meeting, D7's level, one-sided, n_boot, the spec's seed);
+- `confirm(bets, labels, spec, discovery, *, registry, out_dir, n_boot, stacks)`: `discover`'s
+  refusals, an option without an entry in `stacks` (the stack member it reads, None for no model)
+  and a family not frozen with exactly that body (`mining.FamilyNotFrozen`) refused before
+  anything is recorded or written; per option its confirmation-window races only, per tested cell
+  the return per ¥100, the meeting-clustered SE, and one meeting bootstrap per option for the
+  return's one-sided bounds and the paired bounds of the cell less the option's other races; one
+  record per option (`return_per_100[<cell>]`, `se_per_100[<cell>]`, `n_meetings[<cell>]`,
+  `gain_per_100[<cell>]`); each survivor's status ('provisional' under a minimum, else
+  'confirmed' when the bar freezes the break-even tier and the lower bound is above 100, else
+  'promising' when it freezes the paired tier and the paired lower bound is above 0, else
+  'not_confirmed') and `live` (no model, or the stack is the 'member' of the live fit current.json's
+  'ensemble' entry names); the short list `out_dir/short-list-<hash12>.json`, the private report
+  and current.json's 'race_types' entry {file, spec_hash}, its other entries untouched.
+- `stack_win_bets(stack, frame, *, ks)`: a stack export's Win rows as ledger bets
+  (`mining.win_bets` at each k), one option `japan-<stack>-win/k<k>@T-<checkpoint>` per k.
 """
 
 from __future__ import annotations
 
 import hashlib
 import itertools
+import json
 import math
-from collections.abc import Sequence
+import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -63,6 +87,7 @@ import typer
 from horsetrack.core import env, paths
 from horsetrack.core.eval.fdr import benjamini_hochberg, shuffle_within_race
 from horsetrack.core.eval.holdout import is_holdout_day
+from horsetrack.core.eval.leaderboard import PREDICTED_FINAL_SELECTIONS
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _canonical, _spec_hash
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.research import mining, race_types
@@ -223,23 +248,25 @@ def _refuse(bets: pd.DataFrame, labels: pd.DataFrame, spec: SearchSpec, out_dir:
         raise ValueError(f"no bet of the spec's option(s) {absent}")
 
 
-def _discovery_races(bets: pd.DataFrame, labels: pd.DataFrame, spec: SearchSpec) -> pd.DataFrame:
-    """One row per (option, race) of each option's discovery window: stake and paid summed over
-    its tickets, its meeting, race day, checkpoint, placebo flag and labels. The confirmation
-    window's bets are dropped before any of their stake or paid is read."""
+def _window_races(
+    bets: pd.DataFrame, labels: pd.DataFrame, spec: SearchSpec, window: str = DISCOVERY
+) -> pd.DataFrame:
+    """One row per (option, race) of each option's `window` (discovery or, #1032, confirmation):
+    stake and paid summed over its tickets, its meeting, race day, checkpoint, placebo flag and
+    labels. The other window's bets are dropped before any of their stake or paid is read."""
     keep = bets["option_id"].astype(str).isin(set(spec.options)).to_numpy()
     scope = bets.loc[keep, ["option_id", "race_date"]]
-    early = (split_quarters(scope, spec.discovery_share) == DISCOVERY).to_numpy()
-    index = scope.index[early]
+    inside = (split_quarters(scope, spec.discovery_share) == window).to_numpy()
+    index = scope.index[inside]
     rows = bets.loc[index, ["option_id", "race_id", "race_date", "meeting_id", "checkpoint"]]
     rows = rows.astype({"option_id": str, "race_id": str})
     money = bets.loc[index, ["stake", "paid"]].astype("float64")
     if money.isna().any().any() or rows["meeting_id"].isna().any():
-        raise ValueError("a discovery bet has no stake, paid or meeting_id")
+        raise ValueError(f"a {window} bet has no stake, paid or meeting_id")
     if (money["stake"] <= 0).any():
-        raise ValueError("a discovery bet has a stake that is not positive")
+        raise ValueError(f"a {window} bet has a stake that is not positive")
     if rows["checkpoint"].isna().any():
-        raise ValueError("a discovery bet has no checkpoint")
+        raise ValueError(f"a {window} bet has no checkpoint")
     frame = rows.assign(
         checkpoint=rows["checkpoint"].astype("int64"),
         race_date=[mining._as_day(v) for v in rows["race_date"]],
@@ -271,12 +298,12 @@ def _discovery_races(bets: pd.DataFrame, labels: pd.DataFrame, spec: SearchSpec)
     if unlabelled.any():
         first = joined.loc[unlabelled, ["race_id", "checkpoint"]].iloc[0].tolist()
         raise ValueError(
-            f"{int(unlabelled.sum())} discovery race(s) without a label at their checkpoint "
+            f"{int(unlabelled.sum())} {window} race(s) without a label at their checkpoint "
             f"(first {first})"
         )
     joined = joined.drop(columns="_merge")
     if joined[list(spec.columns)].isna().any().any():
-        raise ValueError("a discovery race has a missing label value")
+        raise ValueError(f"a {window} race has a missing label value")
     for column in spec.columns:
         joined[column] = joined[column].astype(str)
     return joined
@@ -560,7 +587,7 @@ def discover(
     out_dir = Path(out_dir)
     _check_spec(spec)
     _refuse(bets, labels, spec, out_dir)
-    races = _discovery_races(bets, labels, spec)
+    races = _window_races(bets, labels, spec)
 
     families = {stage: f"{spec.family_id}-{stage}" for stage in ("discovery", "placebo-discovery")}
     hashes = {}
@@ -610,6 +637,515 @@ def discover(
     )
 
 
+# --------------------------------------------------------------------------- confirmation (#1032)
+
+STATUSES = ("confirmed", "promising", "provisional", "not_confirmed")
+TIERS = {
+    "break_even": ("confirmed",),
+    "beats_all_races": ("promising",),
+    "both": ("confirmed", "promising"),
+}
+STATUS_RULES = {
+    "confirmed": "the cell's confirmation return per 100 yen has its one-sided meeting-bootstrap "
+    "lower bound (D7's level) above 100; only under a bar freezing the break-even tier",
+    "promising": "not confirmed, and the paired lower bound of the cell's confirmation return "
+    "less the option's other confirmation races' is above 0; only under a bar freezing the "
+    "paired tier",
+    "provisional": "fewer confirmation races than min_races or meetings than min_meetings, "
+    "whatever its figures",
+    "not_confirmed": "any other survivor",
+}
+CONFIRM_METHOD = (
+    "per option, its confirmation quarters' races (tickets summed per race) labelled at its "
+    "checkpoint; per tested cell of the discovery's real run: the return per 100 yen over its "
+    "races, the meeting-clustered SE, and from one meeting bootstrap per option (multinomial "
+    "weights over its confirmation meetings, a seed per option from the spec's) the return's "
+    "one-sided bounds and the paired bounds of the cell's return less the option's other races'; "
+    "a tested cell with no confirmation race is kept, unmeasured"
+)
+LIVE = (
+    "an option needing no model (stack None) is live; one reading a stack is live only when that "
+    "stack is the 'member' of the live fit current.json's 'ensemble' entry names at confirmation"
+)
+_FIGURES = ("return_per_100", "se_per_100", "ci_lo", "ci_hi", "gain_per_100", "gain_lo", "gain_hi")
+
+
+@dataclass(frozen=True)
+class SearchConfirmation:
+    """One row per (option, tested cell) with its confirmation figures, the short list (one
+    entry per real survivor), its file, the pointer that names it and the private report."""
+
+    table: pd.DataFrame
+    short_list: list[dict]
+    path: Path
+    pointer: Path
+    report: Path
+
+
+def _tested(discovery: SearchDiscovery) -> pd.DataFrame:
+    table = discovery.table
+    return table[(table["run"] == REAL) & table["tested"].astype(bool)]
+
+
+def _check_n_boot(n_boot: int) -> None:
+    if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 1:
+        raise ValueError(f"n_boot must be a positive integer, got {n_boot!r}")
+
+
+def confirmation_spec(spec: SearchSpec, discovery: SearchDiscovery, *, n_boot: int = 1000) -> dict:
+    """The confirmation stage's spec (plain JSON), to freeze on `<family_id>-confirmation`."""
+    _check_spec(spec)
+    _check_n_boot(n_boot)
+    tested = _tested(discovery)
+    survivors = [
+        {
+            "option_id": str(s.option_id),
+            "cell": str(s.cell),
+            "bh_break_even": bool(s.bh_break_even),
+            "bh_beats_all_races": bool(s.bh_beats_all_races),
+        }
+        for s in discovery.survivors
+    ]
+    return _spec_dict(spec, CONFIRMATION) | {
+        "method": CONFIRM_METHOD,
+        "discovery_method": METHOD,
+        "discovery_spec_hash": _spec_hash(_spec_dict(spec, "discovery")),
+        "discovery_tested": int(discovery.tested),
+        "cells": {
+            o: sorted(str(c) for c in tested.loc[tested["option_id"] == o, "cell"])
+            for o in spec.options
+        },
+        "survivors": sorted(survivors, key=lambda s: (s["option_id"], s["cell"])),
+        "window": "each option's confirmation quarters (the split above); its discovery-window "
+        "bets are never read",
+        "tiers": {tier: tier in TIERS[spec.bar] for tier in ("confirmed", "promising")},
+        "statuses": dict(STATUS_RULES),
+        "minimums": {"min_races": int(spec.min_races), "min_meetings": int(spec.min_meetings)},
+        "bootstrap": {
+            "unit": "meeting",
+            "level": mining._ci_level(),
+            "sided": "one-sided",
+            "n_boot": n_boot,
+            "seed": int(spec.seed),
+        },
+        "live": LIVE,
+        "holdout": "a bet on a holdout day refuses the run (D14); LockedHoldout is never opened",
+    }
+
+
+def _ledger(bets: pd.DataFrame, spec: SearchSpec) -> dict[str, dict]:
+    """Each option's ledger identity: family, pool ('+'-joined when several), its one
+    checkpoint, the leaderboard selection and whether it is a placebo twin."""
+    keep = bets["option_id"].astype(str).isin(set(spec.options)).to_numpy()
+    rows = bets.loc[keep, ["option_id", "family_id", "pool", "checkpoint", "placebo"]]
+    rows = rows.astype({"option_id": str, "family_id": str, "pool": str}).drop_duplicates()
+    out = {}
+    for option, mine in rows.groupby("option_id", sort=False):
+        families, checkpoints = set(mine["family_id"]), {int(k) for k in mine["checkpoint"]}
+        if len(families) != 1 or len(checkpoints) != 1:
+            raise ValueError(f"option {option} has several families or checkpoints: refused")
+        k = checkpoints.pop()
+        selection = f"predicted_final@T-{k}"
+        out[str(option)] = {
+            "family": families.pop(),
+            "pool": "+".join(sorted(set(mine["pool"]))),
+            "checkpoint": k,
+            "selection": selection if selection in PREDICTED_FINAL_SELECTIONS else "decision_time",
+            "placebo": bool(mine["placebo"].astype(bool).any()),
+        }
+    return out
+
+
+def _quantiles(values: np.ndarray, level: float) -> tuple[float, float]:
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        return math.nan, math.nan
+    lo, hi = np.quantile(finite, [1.0 - level, level])
+    return float(lo), float(hi)
+
+
+def _bounds(inside, stake, paid, meeting, weights: np.ndarray, level: float) -> dict[str, float]:
+    """The cell's one-sided bounds and its paired gain over the option's other races with its
+    bounds, one set of meeting weights (n_boot x meetings) for both sides."""
+    n = weights.shape[1]
+    sums = weights @ np.column_stack(
+        [
+            np.bincount(meeting[mask], weights=x[mask], minlength=n)
+            for mask in (inside, ~inside)
+            for x in (stake, paid)
+        ]
+    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ret = 100.0 * sums[:, 1] / sums[:, 0]
+        gain = ret - 100.0 * sums[:, 3] / sums[:, 2]
+    out = dict.fromkeys(("gain_per_100", "gain_lo", "gain_hi"), math.nan)
+    out["ci_lo"], out["ci_hi"] = _quantiles(ret, level)
+    if (~inside).any():
+        cell = float(paid[inside].sum()) / float(stake[inside].sum())
+        rest = float(paid[~inside].sum()) / float(stake[~inside].sum())
+        out["gain_per_100"] = 100.0 * (cell - rest)
+        out["gain_lo"], out["gain_hi"] = _quantiles(gain, level)
+    return out
+
+
+def _confirm_option(
+    sub: pd.DataFrame, cells: list[str], spec: SearchSpec, *, n_boot: int, level: float, seed: int
+) -> list[dict]:
+    """One row per tested cell of one option, on its confirmation races `sub`."""
+    stake = sub["stake"].to_numpy(dtype=np.float64)
+    paid = sub["paid"].to_numpy(dtype=np.float64)
+    meeting, meetings = pd.factorize(sub["meeting_id"], sort=True)
+    found = dict(_cells(sub, spec)) if len(sub) else {}
+    weights = None
+    out = []
+    for cell in cells:
+        row = {"cell": cell, "n_races": 0, "n_meetings": 0} | dict.fromkeys(_FIGURES, math.nan)
+        positions = found.get(cell)
+        if positions is not None:
+            if weights is None:
+                m = len(meetings)
+                draws = np.random.default_rng(seed).multinomial(m, np.full(m, 1.0 / m), n_boot)
+                weights = draws.astype(np.float64)
+            inside = np.zeros(len(sub), dtype=bool)
+            inside[positions] = True
+            stats = _cell_stats(inside, stake, paid, meeting, len(meetings))
+            row |= {
+                "n_races": len(positions),
+                "n_meetings": len(np.unique(meeting[positions])),
+                "return_per_100": stats["return_per_100"],
+                "se_per_100": stats["se_per_100"],
+            } | _bounds(inside, stake, paid, meeting, weights, level)
+        out.append(row)
+    return out
+
+
+def _status(row: Mapping, spec: SearchSpec) -> str:
+    """A survivor's status under the frozen bar (module docstring)."""
+    if row["n_races"] < spec.min_races or row["n_meetings"] < spec.min_meetings:
+        return "provisional"
+    tiers = TIERS[spec.bar]
+    if "confirmed" in tiers and row["ci_lo"] > 100.0:  # NaN never clears
+        return "confirmed"
+    if "promising" in tiers and row["gain_lo"] > 0.0:
+        return "promising"
+    return "not_confirmed"
+
+
+def _plain(value) -> float | None:
+    return float(value) if value is not None and math.isfinite(float(value)) else None
+
+
+def _short_list(table, spec, discovery, ledger, stacks, member) -> list[dict]:
+    by_key = {(r["option_id"], r["cell"]): r for r in table.to_dict("records")}
+    out = []
+    for s in discovery.survivors:
+        row, info, stack = by_key[(s.option_id, s.cell)], ledger[s.option_id], stacks[s.option_id]
+        out.append(
+            {
+                "option_id": s.option_id,
+                "cell": s.cell,
+                **{k: info[k] for k in ("family", "pool", "checkpoint", "selection")},
+                "status": _status(row, spec),
+                "discovery": {
+                    "return_per_100": float(s.return_per_100),
+                    "n_races": int(s.n_races),
+                    "bh_break_even": bool(s.bh_break_even),
+                    "bh_beats_all_races": bool(s.bh_beats_all_races),
+                },
+                "confirmation": {
+                    "n_races": int(row["n_races"]),
+                    "n_meetings": int(row["n_meetings"]),
+                    **{k: _plain(row[k]) for k in _FIGURES},
+                },
+                "stack": stack,
+                "live": bool(stack is None or stack == member),
+            }
+        )
+    return out
+
+
+def _confirmation_records(table, spec, discovery, ledger, *, family, spec_hash, sha, level):
+    """One record per option of the spec, its metrics per tested cell with a confirmation race."""
+    for option in spec.options:
+        mine = table[table["option_id"] == option]
+        info = ledger[option]
+        metrics = []
+        for r in mine.itertuples(index=False):
+            n = int(r.n_races)
+            if n == 0:
+                continue
+            metrics += [
+                FoldMetric(
+                    CONFIRMATION,
+                    f"return_per_100[{r.cell}]",
+                    float(r.return_per_100),
+                    _plain(r.ci_lo),
+                    _plain(r.ci_hi),
+                    n,
+                ),
+                FoldMetric(
+                    CONFIRMATION, f"se_per_100[{r.cell}]", float(r.se_per_100), None, None, n
+                ),
+                FoldMetric(
+                    CONFIRMATION, f"n_meetings[{r.cell}]", float(r.n_meetings), None, None, n
+                ),
+            ]
+            if math.isfinite(r.gain_per_100):
+                gain = (float(r.gain_per_100), _plain(r.gain_lo), _plain(r.gain_hi))
+                metrics.append(FoldMetric(CONFIRMATION, f"gain_per_100[{r.cell}]", *gain, n))
+        params = {
+            "option_id": option,
+            "option_placebo": info["placebo"],
+            "ledger_family": info["family"],
+            "pool": info["pool"],
+            "checkpoint": info["checkpoint"],
+            "selection": info["selection"],
+            "cells": [str(c) for c in mine["cell"]],
+            "variants_searched": int(discovery.tested),
+            "ci_level": level,
+            "spec_hash": spec_hash,
+        }
+        yield RunRecord(
+            hypothesis_id=f"P{spec.ticket}",
+            family_id=family,
+            variant=option,
+            ticket=int(spec.ticket),
+            git_sha=sha,
+            data_builds={},
+            sources=SOURCES,
+            fold_scheme=f"confirmation:after-first-{float(spec.discovery_share)}-of-each-"
+            "option's-quarters",
+            components={"harness": "research/race_type_search.py", "stage": CONFIRMATION},
+            params=params,
+            metrics=tuple(metrics),
+            status="scored",
+        )
+
+
+def _live_member() -> str | None:
+    """The 'member' of the live fit current.json's 'ensemble' entry names; None without a
+    pointer, an entry or the fit file."""
+    from horsetrack.countries.japan.research.coplacer_refine import live_stack
+
+    try:
+        return live_stack()
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _confirmation_report(spec, table, short_list, ledger, stacks, member, ids) -> str:
+    counts = {s: sum(e["status"] == s for e in short_list) for s in STATUSES}
+    lines = [
+        f"# Race-type search confirmation: {spec.family_id} (#1032)",
+        "",
+        f"- split: {SPLIT}; share {spec.discovery_share}",
+        f"- method: {CONFIRM_METHOD}",
+        f"- bar: {spec.bar}, tiers {', '.join(TIERS[spec.bar])}; minimum {spec.min_races} races "
+        f"and {spec.min_meetings} meetings",
+        f"- live stack (current.json's ensemble member): {member or 'none'}; {LIVE}",
+        f"- registry runs {len(ids)}; tested (option, cell) {len(table)}, with a confirmation "
+        f"race {int((table['n_races'] > 0).sum())}",
+        f"- short list: {len(short_list)} survivors; "
+        + ", ".join(f"{s} {n}" for s, n in counts.items()),
+        "",
+        "## Short list",
+        "",
+        "| option | cell | status | live | stack | discovery ¥100 | races | confirmation ¥100 | "
+        "lo | races | meetings | vs other races | lo |",
+        "|" + "---|" * 13,
+    ]
+    for e in short_list:
+        d, c = e["discovery"], e["confirmation"]
+        lines.append(
+            f"| {e['option_id']} | {e['cell']} | {e['status']} | {'yes' if e['live'] else 'no'} | "
+            f"{e['stack'] or '-'} | {mining._fmt(d['return_per_100'])} | {d['n_races']} | "
+            f"{mining._fmt(c['return_per_100'])} | {mining._fmt(c['ci_lo'])} | {c['n_races']} | "
+            f"{c['n_meetings']} | {mining._fmt(c['gain_per_100'])} | {mining._fmt(c['gain_lo'])} |"
+        )
+    lines += ["", "## Every tested cell", "", "| option | twin | stack | cell | races | meetings "]
+    lines[-1] += "| ¥100 | lo | hi | se | vs other races | lo | hi |"
+    lines.append("|" + "---|" * 13)
+    for r in table.itertuples(index=False):
+        figures = " | ".join(
+            mining._fmt(getattr(r, k))
+            for k in ("return_per_100", "ci_lo", "ci_hi", "se_per_100", "gain_per_100")
+        )
+        lines.append(
+            f"| {r.option_id} | {'yes' if ledger[r.option_id]['placebo'] else 'no'} | "
+            f"{stacks[r.option_id] or '-'} | {r.cell} | {r.n_races} | {r.n_meetings} | {figures} "
+            f"| {mining._fmt(r.gain_lo)} | {mining._fmt(r.gain_hi)} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _read_pointer() -> tuple[Path, dict]:
+    from horsetrack.countries.japan.models.v0.loader import current_pointer
+
+    pointer = current_pointer()
+    current = json.loads(pointer.read_text(encoding="utf-8")) if pointer.exists() else {}
+    if not isinstance(current, dict):
+        raise ValueError(f"{pointer}: expected a JSON object naming the fit files")
+    return pointer, current
+
+
+def confirm(
+    bets: pd.DataFrame,
+    labels: pd.DataFrame,
+    spec: SearchSpec,
+    discovery: SearchDiscovery,
+    *,
+    registry: Registry,
+    out_dir: Path | str,
+    n_boot: int = 1000,
+    stacks: Mapping[str, str | None],
+) -> SearchConfirmation:
+    """The confirmation stage of `spec` and `discovery` on the ledgers (module docstring)."""
+    out_dir = Path(out_dir)
+    _check_spec(spec)
+    unnamed = [o for o in spec.options if o not in stacks]
+    if unnamed:
+        raise ValueError(f"no stack (or None) named for option(s) {unnamed[:3]}: nothing written")
+    _refuse(bets, labels, spec, out_dir)
+    family = f"{spec.family_id}-{CONFIRMATION}"
+    spec_hash = _spec_hash(confirmation_spec(spec, discovery, n_boot=n_boot))
+    frozen = registry.frozen_spec_hash(family)
+    if frozen != spec_hash:
+        state = "not frozen" if frozen is None else f"frozen with another spec ({frozen})"
+        raise mining.FamilyNotFrozen(
+            f"family {family!r} is {state}: freeze confirmation_spec(spec, discovery) on it first"
+        )
+    ledger = _ledger(bets, spec)
+    pointer, current = _read_pointer()
+    races = _window_races(bets, labels, spec, CONFIRMATION)
+    tested = _tested(discovery)
+    level = mining._ci_level()
+    groups = races.groupby("option_id", sort=False).indices
+    rows = []
+    for option in spec.options:
+        at = groups.get(option)
+        sub = races.iloc[at if at is not None else []].reset_index(drop=True)
+        cells = sorted(str(c) for c in tested.loc[tested["option_id"] == option, "cell"])
+        seed = _option_seed(spec.seed, f"{CONFIRMATION}:{option}")
+        made = _confirm_option(sub, cells, spec, n_boot=n_boot, level=level, seed=seed)
+        rows += [{"option_id": option} | row for row in made]
+    columns = ["option_id", "cell", "n_races", "n_meetings", *_FIGURES]
+    table = pd.DataFrame(rows, columns=columns).astype({"n_races": "int64", "n_meetings": "int64"})
+    del races
+
+    member = _live_member()
+    short_list = _short_list(table, spec, discovery, ledger, stacks, member)
+    sha = mining._commit()
+    records = _confirmation_records(
+        table, spec, discovery, ledger, family=family, spec_hash=spec_hash, sha=sha, level=level
+    )
+    ids = _append_family(registry, family, list(records))
+    body = {
+        "family_id": family,
+        "spec_hash": spec_hash,
+        "bar": spec.bar,
+        "live_stack": member,
+        "git_sha": sha,
+        "statuses": dict(STATUS_RULES),
+        "entries": short_list,
+    }
+    text = json.dumps(body, indent=2, sort_keys=True) + "\n"
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    path = write_report(out_dir / f"short-list-{digest}.json", text, sources=SOURCES)
+    stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
+    report = write_report(
+        out_dir / f"{family}-{stamp}.md",
+        _confirmation_report(spec, table, short_list, ledger, stacks, member, ids),
+        sources=SOURCES,
+    )
+    where = os.path.relpath(path.resolve(), pointer.parent.resolve())
+    current["race_types"] = {"file": where, "spec_hash": spec_hash}
+    write_report(pointer, json.dumps(current, indent=2) + "\n", sources=())
+    return SearchConfirmation(
+        table=table, short_list=short_list, path=path, pointer=pointer, report=report
+    )
+
+
+# --------------------------------------------------------------------------- the stack's Win rows
+
+STACK_FRAME = (
+    "race_id",
+    "horse_id",
+    "horse_no",
+    "race_date",
+    "meeting_id",
+    "checkpoint",
+    "won",
+    "win_dividend",
+    "ln_q_proj",
+    mining.STARTER,
+)
+
+
+def stack_family(stack: str) -> str:
+    """The ledger family of a stack's Win rows, `japan-<stack>-win`."""
+    return f"japan-{stack}-win"
+
+
+def stack_win_bets(
+    stack: pd.DataFrame, frame: pd.DataFrame, *, ks: Sequence[float]
+) -> pd.DataFrame:
+    """A stack export's rows (members '<stack>-t<k>') joined to the frame's runners at that
+    checkpoint as ledger bets: per k one option '<stack_family>/k<k>@T-<checkpoint>', a Win ticket
+    on every runner with p / exp(ln_q_proj) >= k (`mining.win_bets`), combination its horse
+    number, paid its win dividend per 100 yen when it won, the stake back when it was scratched
+    after the decision, else 0."""
+    grid = [float(k) for k in ks]
+    if not grid or len(set(grid)) < len(grid) or not all(math.isfinite(k) and k > 0 for k in grid):
+        raise ValueError(f"the k grid must be distinct positive numbers, got {ks!r}")
+    missing = [c for c in ("race_id", "horse_id", "member", "p") if c not in stack.columns]
+    missing += [c for c in STACK_FRAME if c not in frame.columns]
+    if missing:
+        raise KeyError(f"the stack export or the frame lacks {missing}")
+    parsed = stack["member"].astype(str).str.extract(r"^(?P<stem>.+)-t(?P<k>\d+)$")
+    if parsed.isna().any().any():
+        raise ValueError("a stack row's member is not '<stack>-t<checkpoint>'")
+    rows = pd.DataFrame(
+        {
+            "race_id": stack["race_id"].astype(str).to_numpy(),
+            "horse_id": stack["horse_id"].astype(str).to_numpy(),
+            "p": stack["p"].to_numpy(dtype=float),
+            "stem": parsed["stem"].astype(str).to_numpy(),
+            "checkpoint": parsed["k"].astype("int64").to_numpy(),
+        }
+    )
+    runners = frame.loc[:, list(STACK_FRAME)].astype(
+        {"race_id": str, "horse_id": str, "checkpoint": "int64"}
+    )
+    joined = rows.merge(
+        runners, on=["race_id", "horse_id", "checkpoint"], how="inner", validate="one_to_one"
+    )
+    parts = []
+    for (stem, cp), sub in joined.groupby(["stem", "checkpoint"], sort=True):
+        family = stack_family(str(stem))
+        for k in grid:
+            bets = mining.win_bets(sub.reset_index(drop=True), k=k)
+            parts.append(
+                pd.DataFrame(
+                    {
+                        "family_id": family,
+                        "option_id": f"{family}/k{k:g}@T-{int(cp)}",
+                        "race_id": bets["race_id"].to_numpy(),
+                        "race_date": bets["race_date"].to_numpy(),
+                        "meeting_id": bets["meeting_id"].astype(str).to_numpy(),
+                        "checkpoint": int(cp),
+                        "pool": "WIN",
+                        "combination": [str(int(n)) for n in bets["horse_no"]],
+                        "stake": bets["stake"].to_numpy(dtype=float),
+                        "paid": bets["payout"].to_numpy(dtype=float),
+                        "placebo": False,
+                    }
+                )
+            )
+    if not parts:
+        return pd.DataFrame(columns=list(LEDGER_COLUMNS))
+    return pd.concat(parts, ignore_index=True).loc[:, list(LEDGER_COLUMNS)]
+
+
 # --------------------------------------------------------------------------- the command
 
 DEFAULT_FAMILY = "japan-race-type-search-v1"
@@ -626,6 +1162,130 @@ def _split_list(text: str) -> list[str]:
 
 def _years(days: Sequence[date]) -> list[int]:
     return sorted({d.year for d in days})
+
+
+def _read_bets(ledgers: str, options: Sequence[str] | None) -> pd.DataFrame:
+    """The ledgers' rows (`--ledgers`, default every ledger under reports/ledgers), kept to
+    `options` when given; exit 1 without a ledger."""
+    from horsetrack.countries.japan.research.bet_ledger import read_ledgers
+
+    files = [Path(p) for p in _split_list(ledgers)] or sorted(
+        (paths.reports_dir() / "ledgers").glob("*.parquet")
+    )
+    if not files:
+        typer.echo("stopped: no bet ledger found", err=True)
+        raise typer.Exit(1)
+    return read_ledgers(files, options=options)
+
+
+def search_spec(registry: Registry, family: str) -> SearchSpec:
+    """The search's spec as `<family>-discovery` froze it; `mining.FamilyNotFrozen` unless that
+    family is frozen with exactly the spec this code writes for it."""
+    frozen = registry.frozen_spec(f"{family}-discovery")
+    if frozen is None:
+        raise mining.FamilyNotFrozen(f"{family}-discovery is not frozen: run `race-types discover`")
+    keys = ("min_races", "min_meetings", "discovery_share", "fdr_q", "bar", "seed", "crossings")
+    spec = SearchSpec(
+        family_id=family,
+        ticket=int(frozen["ticket"]),
+        options=tuple(frozen["options"]),
+        columns=tuple(frozen["columns"]),
+        **{k: frozen[k] for k in keys},
+    )
+    if _spec_hash(_spec_dict(spec, "discovery")) != _spec_hash(frozen):
+        raise mining.FamilyNotFrozen(f"{family}-discovery is frozen with a spec this code differs")
+    return spec
+
+
+def discovery_from_registry(registry: Registry, spec: SearchSpec) -> SearchDiscovery:
+    """The discovery as its records of `spec` hold it: every tested (option, cell) of both runs,
+    the real run's survivors, its tested count and the placebos' survivor counts (no report)."""
+    tables = {}
+    for stage, run in (("discovery", REAL), ("placebo-discovery", LABEL_PLACEBO)):
+        digest = _spec_hash(_spec_dict(spec, stage))
+        rows = {}
+        for record in registry.records(f"{spec.family_id}-{stage}"):
+            params = record.params
+            if params.get("spec_hash") != digest:
+                continue
+            m = {x.metric: x for x in record.metrics if x.fold == FOLD}
+            rows[(params["option_id"], params["cell"])] = {
+                "run": run,
+                "option_id": str(params["option_id"]),
+                "placebo": bool(params["option_placebo"]),
+                "cell": str(params["cell"]),
+                "tested": True,
+                "n_races": int(m["return_per_100"].n),
+                "n_meetings": int(m["n_meetings"].value),
+                **{s: float(m[s].value) if s in m else math.nan for s in _STATS},
+                "bh_break_even": bool(m["bh_break_even"].value),
+                "bh_beats_all_races": bool(m["bh_beats_all_races"].value),
+            }
+        tables[stage] = pd.DataFrame(list(rows.values()), columns=list(TABLE_COLUMNS))
+    real, placebo = tables["discovery"], tables["placebo-discovery"]
+    if real.empty:
+        raise ValueError(f"{spec.family_id}-discovery holds no record of its frozen spec")
+    kept = real[_kept(real) & ~real["placebo"].astype(bool)]
+    return SearchDiscovery(
+        table=pd.concat([real, placebo], ignore_index=True),
+        survivors=[
+            Survivor(
+                option_id=r.option_id,
+                cell=r.cell,
+                n_races=int(r.n_races),
+                return_per_100=float(r.return_per_100),
+                bh_break_even=bool(r.bh_break_even),
+                bh_beats_all_races=bool(r.bh_beats_all_races),
+            )
+            for r in kept.itertuples(index=False)
+        ],
+        tested=len(real),
+        placebo_survivors={
+            "label_permutation": int((_kept(placebo) & ~placebo["placebo"].astype(bool)).sum()),
+            "within_race_twin": int((_kept(real) & real["placebo"].astype(bool)).sum()),
+        },
+    )
+
+
+def option_stacks(bets: pd.DataFrame, registry: Registry) -> dict[str, str | None]:
+    """The stack member each ledger option reads, None for one needing no model: a plan family's
+    stack (`plans_run.FAMILIES`); none for a co-placer variant without a stack filter ('|k-@') or
+    a hedge's cover alone ('cover|'); else the 'stack' member its family's frozen spec names
+    (the co-placer, the hedge, a stack's Win rows); ValueError for a family naming none."""
+    from horsetrack.countries.japan.research import plans_run
+
+    out: dict[str, str | None] = {}
+    pairs = bets.loc[:, ["option_id", "family_id"]].astype(str).drop_duplicates()
+    for option, family in zip(pairs["option_id"], pairs["family_id"], strict=True):
+        variant = option.removeprefix(f"{family}/")
+        if family in plans_run.FAMILIES:
+            out[option] = plans_run.PlanFamily(**plans_run.FAMILIES[family]).stack
+            continue
+        if (family.startswith("japan-coplacer-refine-") and "|k-@" in variant) or (
+            family.startswith("japan-hedge-same-race-") and variant.startswith("cover|")
+        ):
+            out[option] = None
+            continue
+        named = (registry.frozen_spec(family) or {}).get("stack")
+        stack = named.get("member") if isinstance(named, dict) else None
+        if not isinstance(stack, str) or not stack:
+            raise ValueError(f"option {option}: its family {family} names no stack")
+        out[option] = stack
+    return out
+
+
+def _labels(bets: pd.DataFrame, labels: str, share: float | None = None) -> pd.DataFrame:
+    """`--labels`' parquet, else race_types.history_labels for the years of the bets (with
+    `share`, of their confirmation window only) at their checkpoints, after `_refuse_unboarded`."""
+    if labels:
+        return pd.read_parquet(labels)
+    _refuse_unboarded(bets)
+    if share is not None:
+        window = split_quarters(bets.loc[:, ["option_id", "race_date"]], share)
+        bets = bets.loc[(window == CONFIRMATION).to_numpy()]
+    days = [mining._as_day(v) for v in pd.unique(bets["race_date"])]
+    checkpoints = sorted({int(k) for k in pd.unique(bets["checkpoint"])})
+    return race_types.history_labels(_years(days), checkpoints=checkpoints)
 
 
 def _refuse_unboarded(bets: pd.DataFrame) -> None:
@@ -679,24 +1339,11 @@ def discover_command(
     """Freeze and run the discovery stage on the private bet ledgers: every option's early
     quarters by race type, both placebos, the registry records and the private report."""
     from horsetrack.core.eval.registry import default_registry
-    from horsetrack.countries.japan.research.bet_ledger import read_ledgers
 
-    files = [Path(p) for p in _split_list(ledgers)] or sorted(
-        (paths.reports_dir() / "ledgers").glob("*.parquet")
-    )
-    if not files:
-        typer.echo("stopped: no bet ledger found", err=True)
-        raise typer.Exit(1)
     wanted = _split_list(options) or None
-    bets = read_ledgers(files, options=wanted)
+    bets = _read_bets(ledgers, wanted)
     chosen = tuple(wanted or sorted(set(bets["option_id"].astype(str))))
-    if labels:
-        known = pd.read_parquet(labels)
-    else:
-        _refuse_unboarded(bets)
-        days = [mining._as_day(v) for v in pd.unique(bets["race_date"])]
-        checkpoints = sorted({int(k) for k in pd.unique(bets["checkpoint"])})
-        known = race_types.history_labels(_years(days), checkpoints=checkpoints)
+    known = _labels(bets, labels)
     spec = SearchSpec(
         family_id=family,
         ticket=1031,
@@ -719,3 +1366,108 @@ def discover_command(
     typer.echo(f"options {len(chosen)}; tested (option, cell) {result.tested}")
     typer.echo(f"survivors {len(result.survivors)}; placebo survivors {result.placebo_survivors}")
     typer.echo(f"report {result.report}")
+
+
+FAMILY_OPTION = typer.Option(DEFAULT_FAMILY, help="The search family's id.")
+
+
+@race_types_app.command("freeze")
+def freeze_command(
+    family: str = FAMILY_OPTION,
+    n_boot: int = typer.Option(1000, help="Bootstrap replicates of the confirmation bounds."),
+) -> None:
+    """#1032: freeze `<family>-confirmation` on the frozen discovery's records (the survivors,
+    every tested cell, the bar, the minimums and the bootstrap) before any confirmation read."""
+    from horsetrack.core.eval.registry import default_registry
+
+    registry = default_registry(COUNTRY)
+    try:
+        spec = search_spec(registry, family)
+        discovery = discovery_from_registry(registry, spec)
+        body = confirmation_spec(spec, discovery, n_boot=n_boot)
+        digest = registry.freeze_family(f"{family}-{CONFIRMATION}", body)
+    except (ValueError, KeyError) as exc:
+        typer.echo(f"stopped: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"frozen {family}-{CONFIRMATION} {digest}; bar {spec.bar}")
+    typer.echo(f"survivors {len(discovery.survivors)} of {discovery.tested} tested (option, cell)")
+
+
+@race_types_app.command("confirm")
+def confirm_command(
+    family: str = FAMILY_OPTION,
+    ledgers: str = typer.Option("", help="Comma-separated ledger paths; default every ledger."),
+    labels: str = typer.Option(
+        "", help="A parquet of race_types.history_labels; default built for the confirmation years."
+    ),
+) -> None:
+    """#1032: confirm the frozen discovery on each option's later quarters: the registry records,
+    the private short list and report, and current.json's 'race_types' entry."""
+    from horsetrack.core.eval.registry import default_registry
+
+    registry = default_registry(COUNTRY)
+    try:
+        spec = search_spec(registry, family)
+        discovery = discovery_from_registry(registry, spec)
+        frozen = registry.frozen_spec(f"{family}-{CONFIRMATION}")
+        if frozen is None:
+            raise mining.FamilyNotFrozen(f"{family}-{CONFIRMATION} is not frozen: run `freeze`")
+        bets = _read_bets(ledgers, spec.options)
+        result = confirm(
+            bets,
+            _labels(bets, labels, spec.discovery_share),
+            spec,
+            discovery,
+            registry=registry,
+            out_dir=paths.reports_dir() / "race-types",
+            n_boot=int(frozen["bootstrap"]["n_boot"]),
+            stacks=option_stacks(bets, registry),
+        )
+    except (ValueError, KeyError) as exc:
+        typer.echo(f"stopped: {exc}", err=True)
+        raise typer.Exit(1) from None
+    counts = {s: sum(e["status"] == s for e in result.short_list) for s in STATUSES}
+    live = sum(bool(e["live"]) for e in result.short_list)
+    typer.echo(f"tested (option, cell) {len(result.table)}; short list {len(result.short_list)}")
+    typer.echo(f"statuses {counts}; live {live}")
+    typer.echo(f"short list {result.path}\npointer {result.pointer}\nreport {result.report}")
+
+
+@race_types_app.command("stack-ledger")
+def stack_ledger_command(
+    stack: str = typer.Option(..., help="The stack's member stem, e.g. stack_c4_v2."),
+    ks: str = typer.Option("1.1,1.25,1.5,2", help="The k grid (the stacks' own, ensemble.py)."),
+    end: str = typer.Option("", help="The mining frame's last day (YYYY-MM-DD); default today."),
+) -> None:
+    """#1032: freeze `japan-<stack>-win` (the stack, the k grid, the bets) and write the private
+    ledger of the stack's Win rows (`stack_win_bets` on its export and #811's mining frame)."""
+    from horsetrack.core.eval.registry import default_registry
+    from horsetrack.countries.japan.research import market_form_run, plans_run
+    from horsetrack.countries.japan.research.bet_ledger import write_ledger
+
+    grid = [float(k) for k in _split_list(ks)]
+    family = stack_family(stack)
+    body = {
+        "ticket": 1032,
+        "family_id": family,
+        "stack": {
+            "member": stack,
+            "read": "plans_run.load_stack: <member>-t11 and -t6, numbered from the store's runners",
+        },
+        "frame": "market_form_run.load_frame: #811's mining frame (holdout days left out)",
+        "ks": grid,
+        "bets": mining.BETS + "; the stake back on a runner scratched after the decision",
+        "options": f"{family}/k<k>@T-<checkpoint>, pool WIN, combination the horse number",
+    }
+    registry = default_registry(COUNTRY)
+    digest = registry.freeze_family(family, body)
+    export, unnumbered = plans_run.load_stack(stack)
+    frame, _ = market_form_run.load_frame(end=date.fromisoformat(end) if end else date.today())
+    numbers = export.loc[:, ["race_id", "horse_id", "horse_no"]].drop_duplicates()
+    columns = [c for c in STACK_FRAME if c != "horse_no"]
+    frame = frame.loc[:, columns].merge(numbers, on=["race_id", "horse_id"], how="inner")
+    bets = stack_win_bets(export, frame, ks=grid)
+    del frame
+    path = write_ledger(bets, family_id=family, spec_hash=digest)
+    typer.echo(f"frozen {family} {digest}; stack rows without a store runner {unnumbered}")
+    typer.echo(f"options {bets['option_id'].nunique()}; tickets {len(bets)}; ledger {path}")

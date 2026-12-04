@@ -81,6 +81,13 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   Forecast hedge unmeasured with its note); a record with day metrics also gives one descriptive
   row '<family>/<variant>/<metric>' per day metric (the daily P&L's SD, the max drawdown, the
   worst day, the median and worst intra-day drawdown), its value in yen, never ranked.
+- every #1032 race-type search confirmation family ('japan-race-type-search-*-confirmation', one
+  run per ledger option): one segment row per tested cell of the discovery's real run,
+  '<family>/<option>/<cell>', segment the cell, kind 'cell' ('comparator' for a placebo twin),
+  variants_searched the discovery family's count, measured from 'return_per_100[<cell>]' on the
+  confirmation window (n in races) with 'se_per_100[<cell>]' and 'n_meetings[<cell>]'; a cell
+  without a confirmation race is unmeasured with its note. The discovery families are the core's
+  unmeasured rows.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -97,6 +104,7 @@ from functools import cache, partial
 
 from horsetrack.core import config
 from horsetrack.core.eval.leaderboard import (
+    ACCEPTED_SELECTIONS,
     KINDS,
     PREDICTED_FINAL_SELECTIONS,
     Adapter,
@@ -746,6 +754,53 @@ def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     return rows
 
 
+# #1032's race-type search confirmation families, one record per ledger option.
+_RACE_TYPE_PREFIX = "japan-race-type-search-"
+_RACE_TYPE_SUFFIX = "-confirmation"
+
+
+def _race_type_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A confirmation record as one segment row per tested cell of params['cells'],
+    '<family>/<option>/<cell>' (kind 'cell', 'comparator' for a placebo twin), variants_searched
+    the discovery family's count (params['variants_searched']), measured from its confirmation
+    'return_per_100[<cell>]' (one-sided bounds, n in races), 'se_per_100[<cell>]' and
+    'n_meetings[<cell>]'; a cell without one is unmeasured, its reason in ``note``."""
+    params = record.params
+    option, cells = params.get("option_id"), params.get("cells")
+    if not _text(option) or not isinstance(cells, list) or not all(_text(c) for c in cells):
+        return []
+    searched = params.get("variants_searched")
+    if isinstance(searched, bool) or not isinstance(searched, int) or searched < 1:
+        searched = size
+    selection = params.get("selection")
+    pool = params.get("pool") if _text(params.get("pool")) else None
+    found = {m.metric: m for m in record.metrics if m.fold == "confirmation"}
+    rows = []
+    for cell in cells:
+        metric, se = found.get(f"return_per_100[{cell}]"), found.get(f"se_per_100[{cell}]")
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{record.family_id}/{option}/{cell}",
+                family_id=record.family_id,
+                ticket=record.ticket,
+                kind="comparator" if params.get("option_placebo") is True else "cell",
+                pool=pool,
+                segment=cell,
+                rule=f"{option} on the races labelled {cell} at T-{params.get('checkpoint')}",
+                selection=selection if selection in ACCEPTED_SELECTIONS else "unknown",
+                sources=tuple(record.sources),
+                variants_searched=searched,
+                status=record.status,
+                se_per_100=None if se is None else se.value,
+                n_meetings=_whole(found.get(f"n_meetings[{cell}]")),
+                payout_rate=_pool_rate(pool),
+                note=None if metric is not None else "no confirmation race in this cell",
+                **_measured(metric, params.get("ci_level")),
+            )
+        )
+    return rows
+
+
 # --------------------------------------------------------------------------- watch list (#1045)
 
 # research/watch_confirm.py's families, one record per variant.
@@ -997,8 +1052,9 @@ class _Adapters(Mapping):
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
     gradient-boosting family, ``_plans_rows`` for every #816 plan family,
     ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions
-    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family and
-    ``_hedge_rows`` for every #1029 same-race hedge family, each by its prefix."""
+    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family,
+    ``_hedge_rows`` for every #1029 same-race hedge family and ``_race_type_rows`` for every
+    #1032 race-type search confirmation family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -1025,6 +1081,12 @@ class _Adapters(Mapping):
             return _coplacer_refine_rows
         if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):
             return _hedge_rows
+        if (
+            isinstance(family_id, str)
+            and family_id.startswith(_RACE_TYPE_PREFIX)
+            and family_id.endswith(_RACE_TYPE_SUFFIX)
+        ):
+            return _race_type_rows
         raise KeyError(family_id)
 
     def __iter__(self):
