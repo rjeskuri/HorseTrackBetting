@@ -717,16 +717,18 @@ _HEDGE_DAY_ROWS = {
 }
 
 
-def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+def _hedge_rows(
+    record: RunRecord, size: int, *, day_rows: Mapping[str, str] = _HEDGE_DAY_ROWS
+) -> list[LeaderboardRow]:
     """A hedge record as its plan row; with an 'n_days' metric, also one descriptive row
-    '<family>/<variant>/<metric>' per day metric of ``_HEDGE_DAY_ROWS``, unmeasured where the
-    record has none (under two days for the SD, no day for the rest)."""
+    '<family>/<variant>/<metric>' per day metric of `day_rows`, unmeasured where the record has
+    none (under two days for the SD, no day for the rest)."""
     rows = _plans_rows(record, size)
     found = _development(record)
     if not rows or "n_days" not in found:
         return rows
     main = rows[0]
-    for name, text in _HEDGE_DAY_ROWS.items():
+    for name, text in day_rows.items():
         metric = found.get(name)
         rows.append(
             LeaderboardRow(
@@ -749,6 +751,16 @@ def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
             )
         )
     return rows
+
+
+# #1030's day-level hedge families (research/hedge_day.py), one record per variant x role (the
+# portfolio a rule, the upside alone and E15 alone comparators), read as hedge records with the
+# daily P&L SD and the max drawdown over the portfolio's days as descriptive rows.
+_HEDGE_DAY_PREFIX = "japan-hedge-day-"
+_hedge_day_rows = partial(
+    _hedge_rows,
+    day_rows={name: _HEDGE_DAY_ROWS[name] for name in ("pnl_sd_yen", "max_drawdown_yen")},
+)
 
 
 # --------------------------------------------------------------------------- watch list (#1045)
@@ -1018,8 +1030,9 @@ class _Adapters(Mapping):
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
     gradient-boosting family, ``_plans_rows`` for every #816 plan family,
     ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions
-    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family and
-    ``_hedge_rows`` for every #1029 same-race hedge family, each by its prefix."""
+    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family,
+    ``_hedge_rows`` for every #1029 same-race hedge family and ``_hedge_day_rows`` for every
+    #1030 day-level hedge family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -1050,6 +1063,8 @@ class _Adapters(Mapping):
             return _coplacer_refine_rows
         if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):
             return _hedge_rows
+        if isinstance(family_id, str) and family_id.startswith(_HEDGE_DAY_PREFIX):
+            return _hedge_day_rows
         raise KeyError(family_id)
 
     def __iter__(self):
