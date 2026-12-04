@@ -858,3 +858,254 @@ def test_install_agent_writes_a_plist_fetching_new_days_then_building_twice_a_da
     evening = times - {9 * 60}
     assert len(evening) == 1, sorted(times)
     assert 16 * 60 + 45 <= evening.pop() <= 18 * 60, sorted(times)
+
+
+# ---------------------------------------------------------------------------------------------
+# `fetch --days new` as the LaunchAgent runs it (`fetch --days new && build`) on a moving clock:
+# a meeting Team-Nave always refuses, transient failures, and the evening and settle runs
+# ---------------------------------------------------------------------------------------------
+# Contract pinned here (review round of PR #1139):
+#   Permanent refusal: Team-Nave answers a race it does not hold (a meeting cancelled after its
+#   card reached the jravan races table) `{"ret": -100, "msg": "Parameters error."}` for every
+#   kind. A ret -100 reply for a race whose day is over is permanent: it never stops the run
+#   (no MAX_ERROR_STREAK stop, no `stopped`, exit 0), and once a run has recorded it, `--days new`
+#   asks for that race x kind at most once more (a bounded retry) and never after.
+#   Transient: an HTTP 5xx, a timeout, or ret -205 (the licence in use) is never permanent: #1129's
+#   stops are kept (ret -205 at once, MAX_ERROR_STREAK failures in a row) and a later `--days new`
+#   asks for the failed race x kind again.
+#   Settling: a day pulled before 09:00 JST the next day is noted in raw/teamnave/_early.json;
+#   the first `--days new` at or after then re-requests every race x kind of it and the day
+#   leaves the note, a permanently refused race not holding it there.
+
+REFUSAL = {"ret": -100, "msg": "Parameters error."}
+LICENCE = {"ret": -205, "msg": "Authentication license quantity over error."}
+DAY_1, DAY_2 = date(2026, 12, 5), date(2026, 12, 6)  # DAY_2 a holdout day (the real rule's too)
+CANCELLED = [f"jra:2026-12-05:CKY:{n:02d}" for n in range(1, 7)]  # first in race_id order
+GOOD_1 = ["jra:2026-12-05:NAK:01", "jra:2026-12-05:NAK:02"]
+GOOD_2 = ["jra:2026-12-06:NAK:01", "jra:2026-12-06:NAK:11"]
+
+
+class ScriptedApi(FakeApi):
+    """FakeApi plus scripted trouble: every kind of a race in `refused` answers ret -100; a
+    (race, kind) in `trouble` answers "503" (HTTP 503), "timeout" (a read timeout) or "ret-205"
+    (once, then served). Every attempt is a hit, retries included."""
+
+    def __init__(self, now: Callable[[], datetime]) -> None:
+        super().__init__(now)
+        self.refused: set[str] = set()
+        self.trouble: dict[tuple[str, str], str] = {}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        served = super().handler(request)  # checks the login, records the hit
+        key = self.hits[-1]
+        if key[0] in self.refused:
+            return httpx.Response(200, json=REFUSAL)
+        trouble = self.trouble.get(key)
+        if trouble == "503":
+            return httpx.Response(503, text="synthetic: service unavailable")
+        if trouble == "timeout":
+            raise httpx.ReadTimeout("synthetic: read timed out", request=request)
+        if trouble == "ret-205":
+            del self.trouble[key]
+            return httpx.Response(200, json=LICENCE)
+        return served
+
+
+@dataclass
+class Moving:
+    """The wall clock, set by the test between runs; injected sleeps advance it and a monotonic
+    clock that never goes back."""
+
+    at: datetime
+    t: float = 0.0
+    mono: float = 10_000.0
+
+    def now(self) -> datetime:
+        return self.at + timedelta(seconds=self.t)
+
+    def sleep(self, seconds: float) -> None:
+        self.t += max(0.0, float(seconds))
+        self.mono += max(0.0, float(seconds))
+
+    def monotonic(self) -> float:
+        return self.mono
+
+    def set(self, at: datetime) -> None:
+        self.at, self.t = at, 0.0
+
+
+@dataclass
+class Agent:
+    """The LaunchAgent's job through the CLI: `fetch --days new`, then `build` when it exits 0."""
+
+    box: Box
+    api: ScriptedApi
+    clock: Moving
+    runner: CliRunner
+
+    def run(self, at: datetime) -> tuple[int, set[tuple[str, str]]]:
+        """(the fetch's exit code, the (race, kind) requested by this run)."""
+        from horsetrack.cli import app
+
+        self.clock.set(at)
+        first = len(self.api.hits)
+        fetched = self.runner.invoke(app, ["japan", "teamnave", "fetch", "--days", "new"])
+        sent = set(self.api.hits[first:])
+        if fetched.exit_code == 0:
+            self.box.load("tables")  # the holdout stand-in on the build
+            built = self.runner.invoke(app, ["japan", "teamnave", "build"])
+            assert built.exit_code == 0, built.output
+        return fetched.exit_code, sent
+
+    def noted(self, day: date) -> bool:
+        """Whether raw/teamnave/_early.json notes `day`."""
+        path = self.box.data / "raw" / "teamnave" / "_early.json"
+        return path.is_file() and day.isoformat() in path.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def agent(box: Box) -> Agent:
+    fetch = box.load("fetch")
+    clock = Moving(NOW)
+    api = ScriptedApi(clock.now)
+    box.monkeypatch.setattr(fetch, "utc_now", clock.now)
+    box.monkeypatch.setattr(fetch, "keychain_credentials", lambda: (CLUB, PASSWORD))
+    real_run = fetch.run
+
+    def offline_run(races: pd.DataFrame, **kwargs: Any) -> Any:
+        kwargs.update(credentials=lambda: (CLUB, PASSWORD),
+                      transport=httpx.MockTransport(api.handler), now=clock.now,
+                      sleep=clock.sleep, clock=clock.monotonic,
+                      free_bytes=lambda path: PLENTY)  # fmt: skip
+        return real_run(races, **kwargs)
+
+    box.monkeypatch.setattr(fetch, "run", offline_run)
+    return Agent(box, api, clock, CliRunner())
+
+
+def every_kind(races: list[str]) -> set[tuple[str, str]]:
+    return {(race_id, kind) for race_id in races for kind in PULLED}
+
+
+@pytest.mark.parametrize(
+    "good_on_day_1", [GOOD_1, []], ids=["one-venue-cancelled", "day-cancelled"]
+)
+def test_a_meeting_team_nave_always_refuses_neither_stops_the_nightly_pull_nor_is_asked_forever(
+    agent: Agent, good_on_day_1: list[str]
+) -> None:
+    """12-05's CKY meeting (6 races, first in race_id order, so 5 refusals come in a row) answers
+    ret -100 to every kind. The nightly job still exits 0, pulls every kind of 12-05's other
+    venue and of the newer day 12-06 (a holdout day), and its build lands both days (12-06
+    flagged); a day that only the cancelled meeting raced stays out of the table. The refused
+    races are asked for at most once more, and the run after that sends nothing at all."""
+    box, api = agent.box, agent.api
+    box.held.add(DAY_2)
+    write_races(box.data, [(r, "15:30") for r in (*CANCELLED, *good_on_day_1, *GOOD_2)])
+    api.refused = set(CANCELLED)
+    good = every_kind([*good_on_day_1, *GOOD_2])
+    refused = every_kind(CANCELLED)
+
+    code, sent = agent.run(NOW)
+    assert code == 0, "a permanently refused meeting stopped the nightly fetch"
+    assert good <= sent, f"not requested: {sorted(good - sent)}"
+    assert sent <= good | refused
+    want_days = {DAY_2: True, **({DAY_1: False} if good_on_day_1 else {})}
+    assert table_days(box.data) == want_days
+
+    code, again = agent.run(NOW + timedelta(hours=7))
+    assert code == 0
+    assert again <= refused, f"a pulled race asked again: {sorted(again - refused)}"
+    retried = [key for key in api.hits if key in refused]
+    assert all(retried.count(key) <= 2 for key in refused), "a refusal asked for over two runs"
+
+    code, third = agent.run(NOW + timedelta(days=1))
+    assert code == 0
+    assert third == set(), f"the refused races are asked for again and again: {sorted(third)}"
+    assert table_days(box.data) == want_days
+
+
+@pytest.mark.parametrize("trouble", ["503", "timeout", "ret-205"])
+def test_a_transient_failure_is_never_taken_as_permanent_and_is_asked_again(
+    agent: Agent, trouble: str
+) -> None:
+    """12-05 (6 NAK races, every kind answering normally) with TAN failing transiently over two
+    nightly runs: HTTP 503 or a timeout on every race (5 failures in a row: #1129's stop), or
+    ret -205 on the first race (the licence in use: a stop at once). Each of those runs stops
+    and exits non-zero, so the job does not build. Once Team-Nave answers again, the third run
+    still asks for every race x kind that failed (two recorded failures make nothing
+    permanent), pulls the day and exits 0; the build lands it and a rerun sends nothing."""
+    box, api = agent.box, agent.api
+    races = [f"jra:2026-12-05:NAK:{n:02d}" for n in range(1, 7)]
+    write_races(box.data, [(r, "15:30") for r in races])
+    keys = {(races[0], "TAN")} if trouble == "ret-205" else {(r, "TAN") for r in races}
+    failed: set[tuple[str, str]] = set()
+    sent_all: set[tuple[str, str]] = set()
+    for at in (NOW, NOW + timedelta(hours=7)):
+        api.trouble = dict.fromkeys(keys, trouble)
+        code, sent = agent.run(at)
+        assert code != 0, "a transient failure did not stop the run"
+        assert sent & keys, "no failing race and kind was requested"
+        failed |= sent & keys
+        sent_all |= sent
+        assert table_days(box.data) == {}
+
+    api.trouble.clear()
+    code, again = agent.run(NOW + timedelta(days=1))
+    assert code == 0
+    assert failed <= again, f"a transient failure not asked again: {sorted(failed - again)}"
+    assert every_kind(races) <= sent_all | again
+    assert table_days(box.data) == {DAY_1: False}
+
+    code, last = agent.run(NOW + timedelta(days=1, hours=7))
+    assert code == 0 and last == set()
+
+
+# Today 2026-12-05: its last post 16:30 JST, so it is listed from 17:00 JST.
+TODAY_POSTS = {"jra:2026-12-05:NAK:01": "10:05", "jra:2026-12-05:NAK:11": "15:25",
+               "jra:2026-12-05:HSN:12": "16:30"}  # fmt: skip
+TODAY_REFUSED = "jra:2026-12-05:CKY:01"  # a race of a meeting cancelled after its card
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["all-served", "one-race-refused"])
+def test_the_evening_run_pulls_today_and_the_settle_run_pulls_it_again_once(
+    agent: Agent, refused: bool
+) -> None:
+    """Today is listed only once every post is 30 minutes past: the run at 16:55 JST sends
+    nothing; at 17:00 it asks for every race x kind of today and notes the day as early. A run
+    at 08:59 JST the next day sends nothing; the first at 09:00 asks for every race x kind of
+    the day again (the settle refresh) and the day leaves the note; the run after sends nothing.
+    A race Team-Nave refuses (ret -100) on that day neither stops a run nor keeps the day noted,
+    so the settle refresh does not repeat."""
+    box, api = agent.box, agent.api
+    posts = dict(TODAY_POSTS)
+    if refused:
+        posts[TODAY_REFUSED] = "10:10"
+        api.refused = {TODAY_REFUSED}
+    write_races(box.data, list(posts.items()))
+    served = every_kind(list(TODAY_POSTS))
+    allowed = every_kind(list(posts))
+
+    code, sent = agent.run(jst(2026, 12, 5, 16, 55))
+    assert code == 0 and sent == set(), "today listed before its last post was 30 minutes past"
+    assert not agent.noted(DAY_1)
+
+    code, sent = agent.run(jst(2026, 12, 5, 17, 0))
+    assert code == 0
+    assert served <= sent <= allowed, sorted(served ^ (sent & served))
+    assert agent.noted(DAY_1), "a day pulled before it settled is not noted"
+    assert table_days(box.data) == {DAY_1: False}
+
+    code, sent = agent.run(jst(2026, 12, 6, 8, 59))
+    assert code == 0 and sent == set(), "a request before the day settled"
+    assert agent.noted(DAY_1)
+
+    code, sent = agent.run(jst(2026, 12, 6, 9, 0))
+    assert code == 0
+    assert served <= sent <= allowed, f"the settle refresh missed {sorted(served - sent)}"
+    assert not agent.noted(DAY_1), "the day stays noted after its settle refresh"
+
+    code, sent = agent.run(jst(2026, 12, 6, 17, 15))
+    assert code == 0 and sent == set(), f"the settle refresh repeats: {sorted(sent)}"
+    code, sent = agent.run(jst(2026, 12, 7, 9, 0))
+    assert code == 0 and sent == set()
+    assert table_days(box.data) == {DAY_1: False}

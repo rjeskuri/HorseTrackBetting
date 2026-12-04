@@ -165,8 +165,21 @@ nothing sent. It is the only Team-Nave client the agent starts.
 - Settling: a day pulled before 09:00 JST the next day (its LAST-ODDS board can come late) is
   noted in `raw/teamnave/_early.json`. The first `--days new` at or after that time requests every
   race and kind of the day again (`fetch.run(refresh=True)`: a ret 0 reply replaces the cached one,
-  a failure leaves it), and the day leaves the note once that run sends and fails nothing. A rerun
-  with every day settled and in the table sends nothing.
+  a failure leaves it), and the day leaves the note once that run goes through (no stop) and
+  fails nothing but ret -100 refusals. A rerun with every day settled and in the table sends
+  nothing.
+- Refused races: Team-Nave answers a race it does not hold (a meeting cancelled after its card
+  reached the jravan races table) `ret -100 "Parameters error."` for every kind. In `--days new`
+  a ret -100 reply to a race that is over is permanent: it is recorded in `_failures.jsonl` as any
+  failure, but it never stops the run (it does not count toward the five failures in a row) and,
+  once `_failures.jsonl` holds two such replies for a race x kind, each recorded at least 30
+  minutes after the race's post (a post that does not read: on a later JST day), `--days new`
+  asks for it no more (`forward.refused_for_good`): one retry at most after the first. A day only
+  refused races ran stays out of the table without being asked for again, and a refused race does
+  not keep a day in `_early.json`. Every other failure (HTTP 5xx, a timeout, ret -205) is
+  transient: #1129's stops stay (ret -205 at once, five failures in a row) and the next run asks
+  for it again, however many times it has failed. A plain `fetch` keeps #1129's rule: every
+  failure, ret -100 included, is asked for again by the next run.
 
 `horsetrack japan teamnave install-agent` (`forward.install`, run by the owner) writes
 `~/Library/LaunchAgents/horsetrack.japan.teamnave-fetch.plist` and loads it with `launchctl

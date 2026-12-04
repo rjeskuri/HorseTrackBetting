@@ -25,7 +25,7 @@ import subprocess
 import time
 from base64 import b64encode
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -57,6 +57,7 @@ STATES = ("pulled", "empty", "failed", "pending", "not_pulled")
 MIN_FREE_BYTES = 40 * 10**9
 WINDOW = (dtime(6, 0), dtime(8, 0))  # maintenance, JST: start inclusive, end exclusive
 LICENCE_IN_USE = -205
+NOT_HELD = -100  # "Parameters error.": no such race there (a meeting cancelled after its card)
 MAX_ERROR_STREAK = 5
 KEYCHAIN_SERVICE = "horsetrack-teamnave"
 SECURITY = "/usr/bin/security"  # absolute: no `security` earlier on PATH sees the lookup
@@ -80,6 +81,8 @@ class RunReport:
     sent: int = 0  # race x kind requested
     pulled: int = 0  # ret 0 replies cached (a pool not sold too; `status` tells them apart)
     failed: int = 0  # recorded failed
+    refused: int = 0  # of `failed`, ret NOT_HELD replies
+    skipped: int = 0  # race x kind in `skip`, not asked for
     stopped: str | None = None
 
 
@@ -306,10 +309,15 @@ def run(
     free_bytes: Callable[[str | Path], int] = disk_free,
     echo: Callable[[str], None] | None = None,
     refresh: bool = False,
+    skip: Collection[tuple[str, str]] = (),
+    refusals_final: bool = False,
 ) -> RunReport:
     """Pull every race of `races` (a `race_id` column) and kind not yet cached (see the module
     docstring); with `refresh` (#1132's settle run) every race and kind, a ret 0 reply replacing
-    the cached one and a failure leaving it as it was. ValueError for an unknown kind or race id
+    the cached one and a failure leaving it as it was. A (race_id, kind) in `skip` is not asked
+    for (#1132: one Team-Nave refuses for good). With `refusals_final` (#1132's forward path, whose
+    races are all over) a ret NOT_HELD reply is recorded as failed but neither counts toward
+    MAX_ERROR_STREAK nor resets the count. ValueError for an unknown kind or race id
     and Stop when another run is running, before anything is sent; every other stop is the
     report's `stopped`."""
 
@@ -322,15 +330,19 @@ def run(
     targets = cache.races(races)
     raw = paths.raw_dir(SOURCE)
     report = RunReport()
+    left_out = set(skip)
     with _exclusive(raw):
         todo = []
         for kind in wanted:
             for item in targets:
-                if not refresh and item.path(raw, kind).is_file():
+                if (item.race_id, kind) in left_out:
+                    report.skipped += 1
+                elif not refresh and item.path(raw, kind).is_file():
                     report.cached += 1
                 else:
                     todo.append((item, kind))
-        say(f"teamnave fetch: {len(todo)} to request, {report.cached} already cached")
+        given_up = f", {report.skipped} refused for good" if report.skipped else ""
+        say(f"teamnave fetch: {len(todo)} to request, {report.cached} already cached{given_up}")
         if not todo:
             return report
         data = paths.data_dir()
@@ -375,7 +387,10 @@ def run(
                     streak = 0
                     continue
                 report.failed += 1
-                streak += 1
+                if ret == NOT_HELD:
+                    report.refused += 1
+                if not (refusals_final and ret == NOT_HELD):
+                    streak += 1
                 cache.record_failure(raw, {"opdt": item.opdt, "rcs": item.rcs, "rno": item.rno,
                                            "kind": kind, "ret": ret, "msg": reason,
                                            "utc": now().isoformat(timespec="seconds")})  # fmt: skip
