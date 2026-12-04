@@ -84,6 +84,21 @@ Pinned (#1156, the owner's second patch):
   ``holding N s: the browser is yours``, sleeps N seconds through its clock (``pat.SystemClock()``,
   replaced here), prints ``page after the hold: <shape>`` and exits non-zero; without ``--hold``
   it sleeps nothing. Neither asks to buy.
+
+Pinned (#1156, the owner's revise of the round-2 review, before he arms on 2026-12-05):
+- Finding 1: `pat check` whose read-back is not the bet (its horse, stake, race or total None, or
+  a field that differs) exits non-zero and prints the page's shape (each input as
+  ``type:name|ng-model``, the line's row text), no credential in it; with ``--hold N`` it holds
+  on that read-back as on an exception. A read-back that is the bet exits 0 and never holds.
+- Finding 2: the race is read from the line's own row (its venue name and ``{race}R``), never
+  from the rest of the page: ``list-over-card.html`` shows every venue and race elsewhere.
+- Finding 3: ``submit`` presses the visible 購入する; the list holds a hidden one earlier in the
+  page (to ``/hidden-buy.html``), never clicked.
+- Finding 4: ``list-over-card.html``, the list as an in-page modal over the card whose
+  ``vm.nUnit`` stake input (holding 5) sits in a table row followed by ``00円``, reads its one
+  line. Finding 5: a list of two lines reads no horse and no stake, or fails: never the bet.
+The list's row is varied by ``page_vars`` (``row_place``, ``row_horse``, ``row_units``,
+``row_note``, ``extra_line``, ``second_total``: purchase-list.html's comment).
 """
 
 from __future__ import annotations
@@ -398,7 +413,13 @@ def line(venue_code: str, race: int, horse: int, stake_yen: int) -> dict:
 
 
 NEVER_ASKED = ("/purchase", "/purchase-asked.html")  # 購入する's fetch, the modal OK's post
-HIDDEN_TARGETS = ("/hidden-ok.html", "/hidden-cancel.html", "/hidden-menu.html", "/back.html")
+HIDDEN_TARGETS = (
+    "/hidden-ok.html",
+    "/hidden-cancel.html",
+    "/hidden-buy.html",
+    "/hidden-menu.html",
+    "/back.html",
+)
 PURCHASE_CASES = [  # (venue, its code, race, horse, stake in yen, the notice shown)
     ("NAK", "06", 1, 1, 100, "1"),
     ("HSN", "09", 11, 7, 300, "0"),
@@ -506,12 +527,14 @@ def test_a_horse_whose_box_does_not_stay_checked_stops_the_fill_at_the_horse_sta
     assert secrets_in({"the error": text, **left_behind(private_data, caplog, info.value)}) == []
 
 
-def test_submit_presses_the_visible_ok_of_the_modal_and_reads_the_receipt(
+def test_submit_presses_the_visible_buy_then_the_modals_ok_and_reads_the_receipt(
     site, routes, monkeypatch
 ):
-    """#1156: after 購入する the purchase list asks in an in-page modal (OK / キャンセル) while a
-    hidden OK sits earlier in the page: ``submit`` presses the modal's OK, which posts the line
-    and the total entered, and returns the 受付番号. The synthetic site only: no money moves."""
+    """#1156: a hidden 購入する and a hidden OK sit earlier in the purchase list than the visible
+    ones (finding 3 of the round-2 review): ``submit`` presses the visible 購入する within the
+    driver's wait, then the in-page modal's OK (OK / キャンセル), which posts the line and the
+    total entered, and returns the 受付番号; neither hidden control is clicked. The synthetic
+    site only: no money moves."""
     browser_or_skip()
     base_url, seen = site
     routes.update({"/slip.html": "card.html", "/purchase": "receipt.html"})
@@ -635,3 +658,180 @@ def test_pat_check_hold_leaves_the_browser_to_the_owner_then_prints_the_page_and
     assert len(lists_shown(seen)) == 2
     assert [p for p in visited(seen) if p in NEVER_ASKED] == []
     assert secrets_in({"pat check --hold": out, "pat check": plain_out}) == []
+
+
+# ------------------------------- the round-2 review's findings (#1156, the owner's revise)
+
+VENUE_NAMES = {"NAK": "中山", "HSN": "阪神", "CKY": "中京"}  # the jra config's, as the list shows
+ROW_ECHO = "会員 {{subscriber_no}} 様"  # a row's last cell, echoing the subscriber number posted
+TIMEOUT_ROOMY = 15_000  # the waits of a test whose pages are right; its red state waits none out
+LIST_OVER_CARD = "list-over-card.html"
+
+
+def check_clocks(monkeypatch) -> list[FakeClock]:
+    """`pat check`'s clocks (``pat.SystemClock()`` replaced): their sleeps recorded, none real."""
+    clocks: list[FakeClock] = []
+
+    class CheckClock(FakeClock):
+        def __init__(self) -> None:
+            super().__init__(jst(DAY, 9, 0))
+            clocks.append(self)
+
+    monkeypatch.setattr(pat, "SystemClock", CheckClock)
+    return clocks
+
+
+CHECK_READS = {  # name: (the bet: venue, race, horse; the list's page_vars; --hold N, or None)
+    "the bet": (("NAK", 1, 1), {}, 4),
+    "horse None: no horse in the row": (("HSN", 11, 7), {"row_horse": ""}, 6),
+    "stake None: the row's input empty": (("NAK", 1, 1), {"row_units": ""}, None),
+    "race None: the row at 阪神 3R": (("CKY", 3, 12), {"row_place": "阪神（土）3R"}, None),
+    "total None: two 合計金額 that differ": (("HSN", 11, 7), {"second_total": "300"}, None),
+    "horse 4, the row's, not 7": (("HSN", 11, 7), {"row_horse": "4"}, 3),
+}
+
+
+def test_pat_check_fails_on_a_read_back_that_is_not_the_bet_shows_the_page_and_holds(
+    site, routes, page_vars, tmp_path, monkeypatch
+):
+    """#1156, review finding 1: `pat check --venue V --race R --horse H` whose purchase list
+    reads back a None horse, stake, race or total, or a horse that is not the bet's, exits
+    non-zero and prints the page's shape: the 合計金額入力 input as ``type:name|ng-model``, and
+    the line's row text (its venue and race, 締切時刻), never a credential (the row echoes the
+    subscriber number). With ``--hold N`` it holds on that read-back as on an exception (``holding
+    N s: the browser is yours``, N seconds on its clock, ``page after the hold:``); without it,
+    it sleeps nothing. A read-back that is the bet exits 0 and never holds. None asks to buy."""
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    clocks = check_clocks(monkeypatch)
+    defaults = dict(page_vars)
+
+    problems: dict[str, tuple[list[str], str]] = {}
+    for name, ((venue, race, horse), row_vars, hold) in CHECK_READS.items():
+        page_vars.clear()
+        page_vars.update({**defaults, "row_note": ROW_ECHO, **row_vars})
+        clocks.clear()
+        bet = ("--day", DAY.isoformat(), "--venue", venue, "--race", str(race))
+        held = () if hold is None else ("--hold", str(hold))
+        code, out = check_on(
+            base_url, tmp_path, monkeypatch, TIMEOUT_ROOMY, *bet, "--horse", str(horse), *held
+        )
+        slept = [s for c in clocks for s in c.slept]
+        place = row_vars.get("row_place", f"{VENUE_NAMES[venue]}（土）{race}R")
+        wrong = [f"a credential: {k}" for k in secrets_in({"": out})]
+        if name == "the bet":
+            if code != 0 or "the confirm screen is the bet" not in out:
+                wrong.append(f"not read as the bet (exit {code})")
+            if slept or "holding" in out:
+                wrong.append(f"held on the bet (slept {slept})")
+        else:
+            if code == 0:
+                wrong.append("exit 0")
+            shape = ("total-input|vm.cAmountTotal", place, "締切時刻：09:59")
+            if [x for x in shape if x not in out]:
+                wrong.append(f"the page's shape lacks {[x for x in shape if x not in out]}")
+            if hold is None and (slept or "holding" in out):
+                wrong.append(f"held without --hold (slept {slept})")
+            hold_line = f"holding {hold} s: the browser is yours"
+            if hold is not None and (slept != [hold] or hold_line not in out):
+                wrong.append(f"did not hold {hold} s (slept {slept})")
+            if hold is not None and "page after the hold:" not in out:
+                wrong.append("no page after the hold")
+        if wrong:
+            problems[name] = (wrong, out[-1200:])
+
+    assert problems == {}
+    assert len(lists_shown(seen)) == len(CHECK_READS)
+    assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []
+
+
+ROW_READS = {  # name: (the list page, the bet: venue, race, horse, stake; page_vars; it reads)
+    "over the card: the bet's row, 中山 11R": (LIST_OVER_CARD, ("NAK", 11, 7, 100), {}, "the bet"),
+    "over the card: the bet's row, 阪神 3R, ¥300": (
+        LIST_OVER_CARD,
+        ("HSN", 3, 12, 300),
+        {},
+        "the bet",
+    ),
+    "over the card: a row of 中山 11R, the bet 1R": (
+        LIST_OVER_CARD,
+        ("NAK", 1, 7, 100),
+        {"row_place": "中山（土）11R"},
+        ("NAK", 11),
+    ),
+    "over the card: a row of 阪神 11R, the bet 中山": (
+        LIST_OVER_CARD,
+        ("NAK", 11, 7, 100),
+        {"row_place": "阪神（土）11R"},
+        ("HSN", 11),
+    ),
+    "two lines": ("purchase-list.html", ("CKY", 3, 5, 200), {"extra_line": "8:3"}, "no line"),
+}
+
+
+def misread(shown: object, race_id: str, horse: int, stake: int, reads: object) -> str | None:
+    """Why ``shown`` (a ``ConfirmShown``, or the ``PatError`` reach_confirm raised) is not what
+    the list's row says, or None. A PatError refuses the slip, which is right for every row that
+    is not the bet."""
+    if reads == "the bet":
+        want = pat.ConfirmShown(race_id, "WIN", horse, stake, stake)
+        return None if shown == want else f"read {shown!r}, not the bet {want!r}"
+    if isinstance(shown, pat.PatError):
+        return None
+    if reads == "no line":
+        one = (shown.horse_no, shown.stake_yen) != (None, None)
+        return f"read a line of two: {shown!r}" if one else None
+    other = f"jra:{DAY.isoformat()}:{reads[0]}:{reads[1]:02d}"
+    if shown.race_id in (None, other):
+        return None
+    return f"read the race {shown.race_id}; the row is {other}"
+
+
+def test_the_purchase_list_is_read_from_the_lines_own_row_never_the_page_around_it(
+    site, routes, page_vars, monkeypatch
+):
+    """#1156, review findings 2, 4 and 5: the list as an in-page modal over the card, the card's
+    venue and race buttons and selects (every venue, 1R to 12R) and its vm.nUnit input (holding
+    5, in a table row followed by 00円) still shown: the bet's row reads as the bet (the race, the
+    horse, the stake from the row's own input, the total); a row of another race (中山 11R for a
+    1R bet) or another venue (阪神 for 中山) reads that race or None, never the bet's, whatever
+    the card shows; a list of two lines reads no horse and no stake. A row that is not the bet
+    may instead fail reach_confirm (the slip refused). Every slip is cancelled; none asks to buy."""
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_ROOMY)
+    defaults = dict(page_vars)
+
+    problems: dict[str, str] = {}
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        driver.login(pat.Credentials(**SECRETS))
+        for name, (page, (venue, race, horse, stake), row_vars, reads) in ROW_READS.items():
+            routes["/purchase-list.html"] = page
+            page_vars.clear()
+            page_vars.update({**defaults, **row_vars})
+            race_id = f"jra:{DAY.isoformat()}:{venue}:{race:02d}"
+            try:
+                driver.open_win_slip(race_id)
+                driver.fill(horse, stake)
+            except pat.PatError as exc:
+                problems[name] = f"stopped before the list: {exc}"
+                break
+            try:
+                shown: object = driver.reach_confirm(stake)
+            except pat.PatError as exc:
+                shown = exc
+            problem = misread(shown, race_id, horse, stake, reads)
+            if problem:
+                problems[name] = problem
+            try:
+                driver.cancel()
+            except pat.PatError as exc:
+                problems[f"{name}: cancel"] = str(exc)
+                break
+
+    assert problems == {}
+    assert len(lists_shown(seen)) == len(ROW_READS)
+    assert visited(seen).count("/list-cancelled.html") == len(ROW_READS)
+    assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []

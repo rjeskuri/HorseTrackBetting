@@ -1105,9 +1105,10 @@ SELECTORS: dict[str, str] = {
 # A page's shape for a failed step (#1156, the owner's second patch, run on the real 即PAT on
 # 2026-12-04): its title, path, each input and select but a type=hidden one as type:name|ng-model
 # with (hidden) when not shown, the body's text from 300 characters before its first 合計 to 200
-# after, each visible link's or button's text and title, each frame's name or src; no value. A cut
-# never splits a run of letters and digits, so a credential the page echoes is whole, for
-# ``_scrub`` to mask, or left out.
+# after, the text of each table row holding 締切時刻 (a purchase list's line: the innermost such
+# row, at most 5 of 300 characters), each visible link's or button's text and title, each frame's
+# name or src; no value. A cut never splits a run of letters and digits, so a credential the page
+# echoes is whole, for ``_scrub`` to mask, or left out.
 PAGE_SHAPE_JS = r"""() => {
   const w = /[0-9A-Za-z]/;
   const clip = (s, n) => {
@@ -1125,6 +1126,9 @@ PAGE_SHAPE_JS = r"""() => {
       .map(e => (e.type||'') + ':' + (e.name||e.id||'?') + '|' + (e.getAttribute('ng-model')||'')
         + (e.offsetParent ? '' : '(hidden)')),
     x: k < 0 ? 'no 合計' : t.slice(lo, hi),
+    r: [...document.querySelectorAll('tr')].filter(e => (e.innerText||'').includes('締切時刻')
+        && ![...e.querySelectorAll('tr')].some(d => (d.innerText||'').includes('締切時刻')))
+      .map(e => clip(e.innerText.replace(/\s+/g, ' ').trim(), 300)).slice(0, 5),
     a: [...document.querySelectorAll('a,button')].filter(e => e.offsetParent !== null)
       .map(e => e.tagName[0] + ':' + clip((e.innerText||'').replace(/\s+/g,' ').trim(), 16)
         + '|' + clip(e.title, 16)).slice(0,45),
@@ -1149,11 +1153,14 @@ SET_CLICK_MS = 3_000  # then an in-page click
 # The purchase list's line (#1156, the owner's screenshot of 2026-12-04): its stake an input showing
 # the units of ¥100 followed by 00円 (`1` is ¥100), its horse in the row's text after the 式別.
 # UNVERIFIED on the real 即PAT: the input's name and ng-model are unknown, so it is matched by its
-# place, a visible input in a table row whose next text is 00円, never by an invented name; the
-# 合計金額入力 input, outside the row, is left out. The horse's place in the row is a guess too.
+# place, a visible input whose next text is 00円 in a table row (its nearest) holding 締切時刻,
+# never by an invented name; the 合計金額入力 input, outside the row, is left out, and so is the
+# card's own stake input (vm.nUnit, in a row followed by 00円 too) when the list shows over the
+# card. The race, 単勝 and the horse are read from that row's text alone (#1156, the round-2
+# review). The horse's place in the row is a guess too.
 LINE_STAKE = (
     "xpath=//tr//input[not(@type='hidden')][not(@ng-model='vm.cAmountTotal')]"
-    "[not(@name='total')]"
+    "[not(@name='total')][not(@ng-model='vm.nUnit')][ancestor::tr[1][contains(., '締切時刻')]]"
     "[starts-with(normalize-space(following::text()[normalize-space()][1]), '00円')]"
 )
 WIN_LABEL = "単勝"
@@ -1342,11 +1349,13 @@ class PlaywrightDriver:
 
             alert = None if self._last_dialog is None else hide(self._last_dialog)
             inputs = [hide(x) for x in info["i"]]
+            rows = [hide(x) for x in info.get("r", [])]  # a shape without rows shows none
             links = [hide(x) for x in info["a"]]
             frames = [hide(re.split(r"[?#]", str(x))[0]) for x in info["f"]]
             return (
                 f"title={hide(info['t'])!r} path={hide(info['u'])} alert={alert!r} "
-                f"inputs={inputs} text={hide(info['x'])!r} links={links} frames={frames}"
+                f"inputs={inputs} text={hide(info['x'])!r} rows={rows} links={links} "
+                f"frames={frames}"
             )
         except Exception as exc:
             return f"(page unreadable: {type(exc).__name__})"
@@ -1477,10 +1486,11 @@ class PlaywrightDriver:
     def reach_confirm(self, total_yen: int) -> ConfirmShown:
         """Press 入力終了, enter the total and read back what the confirm screen shows: the race
         (its venue name and race number on the screen), 単勝, the horse, the stake and the
-        合計金額. On the real purchase list (購入予定リスト) the horse is read from the line's row
-        and the stake from its input (``LINE_STAKE``); else (the synthetic confirm screen) both
-        from the screen's text. A field not read is None, which the placer never takes for the
-        bet."""
+        合計金額. On the real purchase list (購入予定リスト) the race, 単勝 and the horse are read
+        from the line's own row and the stake from its input (``LINE_STAKE``), never from the
+        page around it (a card under the list shows every venue and race); else (the synthetic
+        confirm screen) all from the screen's text. A field not read is None, which the placer
+        never takes for the bet."""
         race_id = self._race_id or ""
         venue, race = _venue_and_race(race_id)
         name = _venue_names()[venue]
@@ -1491,16 +1501,17 @@ class PlaywrightDriver:
             body = self._page.locator("body")
             body.filter(has_text=TOTAL_SHOWN).wait_for()
             text = body.inner_text()
-            race_shown = re.search(RACE_TEXT.format(race=race), text) is not None
             line = self._page.locator(f"{LINE_STAKE} >> visible=true")
             if line.count() == 0:  # the confirm screen's text: 馬番 and 金額
+                where = text
                 horse, stake = _one_number(HORSE_SHOWN, text), _one_number(STAKE_SHOWN, text)
-            else:
-                horse, stake = self._line_bet(line)
+            else:  # the line's own row, never the page around it
+                where, horse, stake = self._line_bet(line)
+            race_shown = re.search(RACE_TEXT.format(race=race), where) is not None
             self._on("total_input").first.fill(str(total_yen))
             return ConfirmShown(
-                race_id=race_id if name in text and race_shown else None,
-                pool=POOL if WIN_LABEL in text else None,
+                race_id=race_id if name in where and race_shown else None,
+                pool=POOL if WIN_LABEL in where else None,
                 horse_no=horse,
                 stake_yen=stake,
                 total_yen=_one_number(TOTAL_SHOWN, text),
@@ -1508,21 +1519,22 @@ class PlaywrightDriver:
 
         return self._step("reach the confirm screen", go)
 
-    def _line_bet(self, line: Any) -> tuple[int | None, int | None]:
-        """The purchase list's one line: (its horse, from the row's text after 単勝; its stake in
-        yen, from the row's input in units of ¥100). More than one line is never the bet."""
+    def _line_bet(self, line: Any) -> tuple[str, int | None, int | None]:
+        """The purchase list's one line: (its row's text; its horse, from that text after 単勝;
+        its stake in yen, from the row's input in units of ¥100). More than one line is never the
+        bet: no text, no horse, no stake."""
         if line.count() != 1:
-            return None, None
+            return "", None, None
         units = line.first.input_value().strip()
         row = line.first.locator("xpath=ancestor::tr[1]").inner_text()
         stake = int(units) * UNIT_YEN if units.isdecimal() else None
-        return _one_number(LINE_HORSE, row), stake
+        return row, _one_number(LINE_HORSE, row), stake
 
     def submit(self) -> str:
         def go() -> str:
             self._accept_dialogs = True
             try:
-                self._on("purchase").first.click()
+                self._shown("purchase").first.click()  # never a hidden 購入する earlier
                 receipt = self._page.locator("body").filter(has_text=RECEIPT_SHOWN)
                 ok = self._shown("purchase_ok").first  # never a hidden OK earlier in the page
                 receipt.or_(ok).first.wait_for(state="visible")
@@ -1662,6 +1674,14 @@ def run_command(
         typer.echo(f"{result.race_id} horse {result.horse_no}: {result.outcome}{extra}")
 
 
+def _hold(driver: PlaywrightDriver, clock: Clock, hold: int) -> None:
+    """`pat check --hold N`: leave the browser to the owner for N seconds, then print the page."""
+    if hold:
+        typer.echo(f"holding {hold} s: the browser is yours", err=True)
+        clock.sleep(hold)  # the owner looks; this command never clicks 購入する
+        typer.echo(f"page after the hold: {driver._page_shape()}", err=True)
+
+
 @pat_app.command("check")
 def check_command(
     venue: Annotated[
@@ -1675,8 +1695,9 @@ def check_command(
         int,
         typer.Option(
             "--hold",
-            help="The owner's diagnostic: when the confirm screen cannot be read, keep the "
-            "browser open this many seconds for the owner, then print the page. Never buys.",
+            help="The owner's diagnostic: when the confirm screen cannot be read or is not the "
+            "bet, keep the browser open this many seconds for the owner, then print the page. "
+            "Never buys.",
         ),
     ] = 0,
 ) -> None:
@@ -1700,11 +1721,9 @@ def check_command(
                 try:
                     shown = driver.reach_confirm(limits.test_stake_yen)
                 except PatError as exc:
-                    if not hold:
-                        raise
-                    typer.echo(f"{exc}\nholding {hold} s: the browser is yours", err=True)
-                    clock.sleep(hold)  # the owner looks; this command never clicks 購入する
-                    typer.echo(f"page after the hold: {driver._page_shape()}", err=True)
+                    if hold:
+                        typer.echo(str(exc), err=True)
+                        _hold(driver, clock, hold)
                     raise
                 typer.echo(
                     f"{rid} horse {horse}: the confirm screen shows {shown.race_id} {shown.pool} "
@@ -1712,9 +1731,15 @@ def check_command(
                     f"in {_seconds(start, clock.now()):.1f} s"
                 )
                 wrong = _mismatch(shown, rid, horse, limits.test_stake_yen)
-                typer.echo(wrong or "the confirm screen is the bet")
+                if wrong is None:
+                    typer.echo("the confirm screen is the bet")
+                else:  # a field not read, or not the bet's, is an error with the page (#1156)
+                    typer.echo(f"{wrong}; page: {driver._page_shape()}", err=True)
+                    _hold(driver, clock, hold)
                 driver.cancel()
                 typer.echo("cancelled: nothing submitted")
+                if wrong is not None:
+                    raise PatError("the confirm screen is not the bet")
             entries = driver.history()
             typer.echo(f"投票内容照会: {len(entries)} Win bets read")
             for p in entries:
