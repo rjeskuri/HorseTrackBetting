@@ -1,4 +1,4 @@
-<!-- synthetic: (合成) a 即PAT-like 購入予定リスト after 入力終了, in the shapes of the owner's screenshot of 2026-12-04 (#1156); every word and value invented. One row per line set, read from the query: 1 / 通常, the venue and race (中山（土）1R), the 式別 and the horse, 締切時刻, then the stake as an unnamed text input in units of ¥100 followed by 00円, a calculator button, 修正 and 削除. Below the rows: 合計金額： (a full-width colon) and the total in yen, 合計金額入力： with an input of its own, 購入する (it asks in an in-page modal, OK / キャンセル; OK posts /purchase) and 取消 (to /list-cancelled.html). Earlier in the page: a hidden お知らせ with its own OK, 取消 and 購入する (to /hidden-buy.html), other 金額 text (ご利用可能金額), a far marker and a near one (the text window around 合計). The title and the near marker echo the credentials last posted. The test server fills {{list_total}} ("1": the 合計金額 line shows) and {{inetid}}, {{pin}}; and, when a test sets them (the review's findings, #1156), {{row_place}}, {{row_horse}}, {{row_units}} (the first row's venue and race text, horse and stake input instead of the query's), {{row_note}} (a last cell's text in each row), {{extra_line}} (horse:units, a second line) and {{second_total}} (a second 合計金額 line). -->
+<!-- synthetic: (合成) a 即PAT-like 購入予定リスト after 入力終了, in the shapes of the owner's screenshot of 2026-12-04 (#1156); every word and value invented. One row per line set, read from the query: 1 / 通常, the venue and race (中山（土）1R), the 式別 and the horse, 締切時刻 (the race's, from an invented schedule of 中山, 阪神 and 中京: 中山 1R 締切時刻：09:59; #1158), then the stake as an unnamed text input in units of ¥100 followed by 00円, a calculator button, 修正 and 削除. Below the rows: 合計金額： (a full-width colon) and the total in yen, 合計金額入力： with an input of its own, 購入する (it asks in an in-page modal, OK / キャンセル; OK posts /purchase) and 取消 (to /list-cancelled.html). Earlier in the page: a hidden お知らせ with its own OK, 取消 and 購入する (to /hidden-buy.html), other 金額 text (ご利用可能金額), a far marker and a near one (the text window around 合計). The title and the near marker echo the credentials last posted. The test server fills {{list_total}} ("1": the 合計金額 line shows) and {{inetid}}, {{pin}}; and, when a test sets them (the review's findings, #1156), {{row_place}}, {{row_horse}}, {{row_units}} (the first row's venue and race text, horse and stake input instead of the query's), {{row_note}} (a last cell's text in each row), {{extra_line}} (horse:units, a second line) and {{second_total}} (a second 合計金額 line); and {{row_close}} (the first row's text after 締切時刻：, instead of the schedule's, #1158). -->
 <!doctype html>
 <html lang="ja">
 <head>
@@ -51,6 +51,18 @@
   const given = (v) => !v.startsWith("{{");
   const ROW_PLACE = "{{row_place}}", ROW_HORSE = "{{row_horse}}", ROW_UNITS = "{{row_units}}";
   const ROW_NOTE = "{{row_note}}", EXTRA_LINE = "{{extra_line}}", SECOND_TOTAL = "{{second_total}}";
+  const ROW_CLOSE = "{{row_close}}";
+  // Each race's 締切時刻 (#1158), in the real row's form `締切時刻：09:59`: an invented schedule by
+  // venue code, 1R to 12R; a venue without one shows 締切時刻 with no time.
+  const CLOSES = {
+    "06": ["09:59", "10:29", "10:59", "11:29", "12:19", "12:49",
+           "13:19", "13:49", "14:19", "14:49", "15:24", "15:59"],
+    "09": ["10:09", "10:39", "11:09", "11:39", "12:29", "12:59",
+           "13:29", "13:59", "14:29", "15:04", "15:44", "16:19"],
+    "07": ["09:49", "10:19", "10:49", "11:19", "12:09", "12:39",
+           "13:09", "13:39", "14:09", "14:39", "15:09", "15:49"],
+  };
+  const close = (CLOSES[q.get("venue")] || [])[Number(q.get("race")) - 1] || "";
   if (given(EXTRA_LINE)) {
     const [h, u] = EXTRA_LINE.split(":");
     horses.push(h);
@@ -66,7 +78,7 @@
     return (
       `<tr><td>${i + 1}<br>通常</td><td>${place}</td>` +
       `<td>${POOLS[q.get("pool")] || ""}</td><td>${first && given(ROW_HORSE) ? ROW_HORSE : h}</td>` +
-      `<td>締切時刻：09:59</td>` +
+      `<td>締切時刻：${first && given(ROW_CLOSE) ? ROW_CLOSE : close}</td>` +
       `<td><input type="text" value="${first && given(ROW_UNITS) ? ROW_UNITS : units[i]}" size="3">` +
       ` 00円 <button type="button">電卓</button></td>` +
       `<td><button type="button">修正</button><button type="button">削除</button></td>` +
