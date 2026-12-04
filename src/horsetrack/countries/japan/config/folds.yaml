@@ -12,3 +12,12 @@ folds:
   window: expanding
   embargo_days: 7
   anchor_month: 1
+
+# warmups: D9 as amended 2026-12-04 (owner; #1142), read by
+# horsetrack.core.eval.folds.load_country_warmups. Units are the scheme's unit (quarters). Members
+# keep folds.min_train (22); the level-2 stack (any model trained on members' out-of-fold
+# predictions) needs stack_min_train quarters of member predictions, and a crowd-only late layer
+# (inputs only odds boards) its own registered warm-up of at least late_min_train quarters.
+warmups:
+  stack_min_train: 8
+  late_min_train: 8
