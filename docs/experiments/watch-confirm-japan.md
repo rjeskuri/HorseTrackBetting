@@ -247,3 +247,128 @@ re-run of #1045 on the refreshed stack is not part of this ticket.
 
 None filed by this PR. Candidate: re-run `japan-watch-confirm-v1` on the refreshed stack (as `-v2`) so each pair
 shares inputs.
+
+## #1148: the protocol-2 reruns (#1141's evaluation protocol v2)
+
+Ticket #1148 (#1141 part three, epic #1136). #1045's watch list and #1064's full-model placebo re-run under the
+evaluation protocol v2 as four new families, each frozen before any scored read: `japan-watch-confirm-p2` (all
+races, the twin of `japan-watch-confirm-v1`), `japan-watch-confirm-p2-flat` (flat races only, #1065),
+`japan-watch-confirm-placebo-p2` and `japan-watch-confirm-placebo-p2-flat`. Modules `research/watch_confirm.py`
+and `research/nulls.py`, command `horsetrack japan watch-confirm freeze|run --protocol 2`. The v1 and #1077
+records stay on the record unchanged. **Every figure is withheld (D21).** Each headline figure beside the old
+version's, its change, and the counts of rows above 100 old and new are in the private report
+`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`, written through `core.eval.reports.write_report`.
+
+### Owner decisions used
+
+- The owner's decisions on #1148 (2026-12-05): the headline comparator is the odds-matched null, plus the
+  absolute return against cash (no bet); the uncapped return is primary and the ¥30,000-capped one descriptive;
+  the report says which objective `walk_forward_k` optimises; it gives the bets a +5% edge needs at the observed
+  variance (target edge 5%; Win break-even p / q̂_final >= 1.25); every existing row above 100 is unconfirmed until
+  this run.
+- D19 as amended 2026-12-05 (the flat ¥1,000 stake of `config/betting.yaml`, no race-day cap in research
+  scoring), D7, D9, D14 (holdout days dropped by name, `LockedHoldout` never opened), D16 and D17, D21.
+
+### What protocol 2 changes
+
+- **Selection under train_end.** Every selection step for a stack fold (each walk-forward k, the watch's k_w, the
+  rank threshold) reads only the earlier folds' rows on race days at or before that fold's `Fold.train_end`. v1
+  read every earlier fold up to the fold label.
+- **The objective.** `walk_forward_k` picks, per checkpoint, the k of 1.00 to 1.30 by 0.01 with the highest return
+  per ¥100 (`mean`) or the highest one-sided meeting-bootstrap lower bound (`lower`) of the earlier folds' uncapped
+  Win bets at p / q_proj >= k, among the ks with at least 150 such bets; the watch's k_w uses `mean`. v1 picked on
+  uncapped bets too: #1045's runs predate the day cap (#1066) and were also scored uncapped at ¥100, while #1077's
+  placebo was picked uncapped and scored after the ¥30,000 cap. Under protocol 2 both the selection and the
+  headline are uncapped.
+- **Scoring.** Every bet at ¥1,000, uncapped: the return per ¥100 with its one-sided meeting-bootstrap interval and
+  its p against cash. The same bets after the ¥30,000 day cap are reported beside it, descriptive only.
+- **Nulls.** Each Win policy is read against the odds-matched null (per seed, as many random runners per stack
+  fold x Win odds band as the policy bet there, banded at Win odds 2, 3, 5, 10, 20 and 50 on the decision board)
+  and the placebo_full null (the policy and every selection step rerun on the within-race permuted residual), over
+  20 seeds (1148 to 1167). With 20 seeds an empirical p cannot fall below 1/21 (about 0.048): p <= 0.05 means the
+  policy beat every seed, and about one policy in 21 does so by chance. The within-race shuffled-p placebo rows are
+  descriptive and carry no null.
+- **Power.** Each row gives the bets a one-sided 5% test with 80% power needs to detect +5% at its per-bet SD.
+
+### Hypothesis
+
+As frozen on the specs: the v2 stack's Win rule returns more than its stake at some walk-forward k, and a T-11 flag
+the crowd's money backs by T-6 returns more than the flag alone on the same races, beyond the crowd's move and a
+shuffled p; read now against the owner's comparator, cash and the odds-matched null. The null, the starting point:
+no rule beats the takeout or random runners at the same prices, and v1's rows above 100 were selection and chance.
+The placebo families: with the residual permuted within race, no variant returns more than the real model's.
+
+### Variants tried
+
+#1045's 873 variants in each real family (the fixed-k curve, walk-forward and rank picks under both objectives,
+watch and confirm, the shuffled-p placebo, the T-6 flags and the crowd move) and #1064's 210 `placebo_full`
+variants in each placebo family. Frozen at git `da59b48` before any scored read, spec sha256 prefixes
+`accace19488b` (`-p2`), `ccf1ba9c460f` (`-p2-flat`), `87f0235ead0d` (`-placebo-p2`) and `a4ce2d39bc87`
+(`-placebo-p2-flat`). `japan-watch-confirm-v1-flat` was never frozen or run, so the flat family is set beside v1 on
+all races, which is not like for like; the all-race family is.
+
+Runs on the local store, failures included, development days only (no holdout day read):
+
+1. At `da59b48`, `run --protocol 2` for p2-flat and p2: each crashed in about 20 seconds in the board-price join
+   (a FileNotFoundError on a `board_t11` year file the join did not need), before the recorded path. **Neither
+   attempt left a registry record.** Fixed in `79a65bb`: the join reads only the decision rows (T-11 and T-6 with a
+   finite ln_q_proj), and a failed join is now a failed-run record.
+2. At `79a65bb`, p2-flat: 873 records, 178 of them failed. The descriptive ¥30,000 cap could not order a race day,
+   because the bets lacked the post time, venue, race and horse number. Fixed in `9e7c543`: under protocol 2 a cap
+   that cannot be applied no longer fails the variant (its capped figure is None and its record's notes say why),
+   and the spine is joined from the master frame's spine block. These records are kept; the leaderboard reads each
+   variant's latest record.
+3. At `9e7c543` on 2026-12-05, every variant scored, 0 failed: p2-flat 873 records (43 minutes, 2.0 GB peak), p2
+   873 records (45 minutes), placebo-p2-flat and placebo-p2 210 records each (11 minutes each).
+
+Private run reports under `$HORSETRACK_DATA_DIR/reports/watch-confirm/`:
+`japan-watch-confirm-p2-flat-2b03e1793d9a556d.md`, `japan-watch-confirm-p2-aff9320a4a676e72.md`,
+`japan-watch-confirm-placebo-p2-flat-d332051bca064a95.md` and `japan-watch-confirm-placebo-p2-e434383f20f9566e.md`
+(`japan-watch-confirm-p2-flat-db0b018c9d4f9974.md` is the `79a65bb` run's); the bet ledgers
+`reports/ledgers/japan-watch-confirm-<family suffix>-<spec hash>.parquet`. Intervals withheld (D21).
+
+### Alternatives rejected and why
+
+- **Running `japan-watch-confirm-v1-flat` first, for a like-for-like flat comparison:** it would be a protocol-1
+  family frozen after the protocol meant to replace it. The all-race pair is like for like, and the flat family
+  stands on its own nulls.
+- **More than 20 null seeds:** the protocol fixes 20 (`nulls.NULL_SEEDS`); a lower floor than 1/21 needs a new
+  frozen spec. Each p is read with that floor stated.
+- **The capped figure as the headline:** the owner's decision of 2026-12-05 makes it descriptive.
+- **Reading a row above 100 on a handful of bets as a lead:** the private report shows each such row with its n and
+  interval, and its best pick is taken among rows with at least 30 bets.
+
+### What this rules out
+
+Withheld (D21). Per family, the private report gives the incumbent (#1045's frozen point,
+`watch_confirm@T-6|r100q0|kwwf|m>0.02`), the best row by uncapped return among rows with at least 30 bets, and
+every row whose uncapped interval's lower bound clears 100. Each comes with its bets, interval, p against cash, both
+nulls' means and p, the bets for +5% and the capped return, beside the old version's figure for the same variant and
+the change. It adds the incumbent's k_w picks per fold old and new, every old row above 100 re-measured, the counts
+of rows above 100 old and new and of rows that beat both cash and the odds-matched null, and a reading against the
+owner's +5% target and the 1.25 break-even. This is a measurement, not a verdict: nothing is adopted or rejected.
+
+Limits, stated so the rows are not over-read:
+
+- Neither null's p can go below 1/21; among hundreds of variants some reach that floor by chance.
+- The flat family is compared with v1 on all races (above).
+- The change from v1 is the rerun's, not a decomposition: the private report sets the incumbent's picks old and
+  new side by side, but the two runs' inputs are not proven identical.
+
+### Leaderboard rows
+
+`leaderboard_backfill` reads the new families by the `japan-watch-confirm-` prefix, as it reads v1: one Win row per
+variant, `japan-watch-confirm-p2[-flat]/<variant>` (kind `rule` or `comparator`) and
+`japan-watch-confirm-placebo-p2[-flat]/<variant>` (comparator), with each pairing as a descriptive
+`<option>/vs-watch-only` row. The core takes each option's latest record, so the `9e7c543` records supersede the
+`79a65bb` ones, and each row carries the record's protocol 2. A row's return is the protocol-2 headline (uncapped).
+Built on JRA-VAN, the rows are listed by option id only and unranked here (D21). A leaderboard row carries neither
+null's p nor the p against cash: the leaderboard has no field for them. Neither leaderboard is regenerated by this
+change.
+
+### Follow-ups filed
+
+To be filed:
+
+- Carry protocol 2's odds-matched and placebo_full p and the p against cash onto the leaderboard rows.
+  `leaderboard_backfill` reads the `-p2` families, but only their headline return.
