@@ -73,6 +73,9 @@ UTC = timezone.utc
 REPO = Path(__file__).resolve().parents[4]
 JAPAN_CONFIG = REPO / "src" / "horsetrack" / "countries" / "japan" / "config"
 BETS_PACKAGE = REPO / "src" / "horsetrack" / "countries" / "japan" / "bets"
+# The 即PAT placer (#1111), the bet-placement module D19's 2026-12-01 amendment (#1093) allows:
+# the only module of the package the no-placement scan below exempts.
+PLACER = BETS_PACKAGE / "pat.py"
 ZERO = "0" * 64
 DEV_DAY = date(2026, 11, 22)  # before the holdout start: development by any reading
 CAP = 30_000
@@ -1596,6 +1599,8 @@ def test_nothing_in_the_bets_package_can_place_a_bet():
     modules = sorted(BETS_PACKAGE.rglob("*.py"))
     assert {p.name for p in modules} >= {"__init__.py", "log.py"}
     for module_path in modules:
+        if module_path == PLACER:  # D19 as amended 2026-12-01 (#1093): the one placement module
+            continue
         rel = module_path.relative_to(REPO / "src").with_suffix("")
         module = ".".join(rel.parts)
         names = imported_names(module_path.read_text(encoding="utf-8"), module)

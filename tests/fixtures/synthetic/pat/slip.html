@@ -1,0 +1,54 @@
+<!-- synthetic: a 即PAT-like 通常投票 slip (venue, race, 式別, 馬番, 金額); invented for the placer's paper test (#1111) -->
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>合成投票サイト 通常投票</title></head>
+<body>
+<main>
+  <h1>通常投票</h1>
+  <form method="get" action="/confirm.html">
+    <label for="venue">競馬場</label>
+    <select id="venue" name="venue">
+      <option value="">選択してください</option>
+      <option value="05">東京</option>
+      <option value="06">中山</option>
+      <option value="07">中京</option>
+      <option value="08">京都</option>
+      <option value="09">阪神</option>
+    </select>
+    <label for="race">レース</label>
+    <select id="race" name="race">
+      <option value="">選択してください</option>
+      <option value="1">1R</option>
+      <option value="2">2R</option>
+      <option value="3">3R</option>
+      <option value="4">4R</option>
+      <option value="5">5R</option>
+      <option value="6">6R</option>
+      <option value="7">7R</option>
+      <option value="8">8R</option>
+      <option value="9">9R</option>
+      <option value="10">10R</option>
+      <option value="11">11R</option>
+      <option value="12">12R</option>
+    </select>
+    <label for="pool">式別</label>
+    <select id="pool" name="pool">
+      <option value="">選択してください</option>
+      <option value="1">単勝</option>
+      <option value="2">複勝</option>
+      <option value="3">枠連</option>
+      <option value="5">馬連</option>
+      <option value="7">ワイド</option>
+      <option value="6">馬単</option>
+      <option value="8">3連複</option>
+      <option value="9">3連単</option>
+    </select>
+    <label for="horse">馬番</label>
+    <input id="horse" name="horse" type="number" min="1" max="18">
+    <label for="amount">金額（円）</label>
+    <input id="amount" name="amount" type="number" min="100" step="100">
+    <button type="submit">入力終了</button>
+  </form>
+</main>
+</body>
+</html>

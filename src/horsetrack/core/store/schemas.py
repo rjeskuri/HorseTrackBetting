@@ -201,6 +201,12 @@ _SPECS = (
 TABLES: dict[str, TableSpec] = {spec.name: spec for spec in _SPECS}
 TABLE_NAMES: tuple[str, ...] = tuple(TABLES)
 
+# Tables a country module writes under a source's processed dir whose columns are that module's,
+# not declared above (no read_table, rebuild-type or availability contract): name -> key.
+# jrdb_horse_pedigree: JRDB UKC merged over the netkeiba horse_pedigree, written by `horsetrack
+# japan jrdb build` (countries/japan/jrdb/tables.py, #752), so horse_pedigree stays netkeiba's.
+BESIDE_TABLES: dict[str, tuple[str, ...]] = {"jrdb_horse_pedigree": ("horse_id",)}
+
 # The columns only some sources fill (null for the others); the rest of the schema is required.
 # The store rebuild check accepts one that is new and all null (scripts/check_store_rebuild.py).
 OPTIONAL_COLUMNS: dict[str, tuple[str, ...]] = {

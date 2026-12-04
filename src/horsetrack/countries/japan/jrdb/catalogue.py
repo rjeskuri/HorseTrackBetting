@@ -109,7 +109,7 @@ GLOSS = {
 PARSED = {fam: table for table, fams in tables.TABLES.items() for fam in fams}
 PARSED |= {fam: table for table, (fam, _) in tables.KEYED.items()}  # BAC, KAB (#910)
 PARSED |= {fam: table for table, fam in tables.PAIRS.items() if fam not in PARSED}  # OW, OU (#924)
-PARSED[pedigree.UKC_FAMILY] = "horse_pedigree"
+PARSED[pedigree.UKC_FAMILY] = pedigree.JRDB_HORSE_PEDIGREE  # #752: its own table
 PARSED["CHA"] = "jrdb_workouts"
 
 # code -> (action, why). Actions: fetch1 (first wave), fetch2 (second wave), fetch3 (optional),

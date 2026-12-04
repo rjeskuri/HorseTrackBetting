@@ -11,9 +11,12 @@ beside the original. For jra the JRDB build runs too, on `raw/jrdb` and `jrdb/sp
 same way, and `processed/jra/upcoming` (the cards the JRDB build joins) is linked when the data dir
 has it, inside a real `processed/jra` folder. Then every table of `processed/<source>` is compared
 with its rebuild by `compare_tables`: row count, column set, Arrow types and a content hash of the
-rows sorted by the table's key (`schemas.TABLES[name].sort_by`). A work dir inside the data dir (or
-the reverse) is refused, and the data dir's `raw/<source>`, `processed/<source>` (and the JRDB
-folders) are fingerprinted (path, size, mtime) before and after: a change fails the run.
+rows sorted by the table's key (`schemas.TABLES[name].sort_by`, or `schemas.BESIDE_TABLES[name]`
+for jrdb_horse_pedigree, the JRDB build's UKC merge, #752; a copy made before #752 holds that merge
+as horse_pedigree, so its horse_pedigree no longer matches the netkeiba rebuild). A work dir inside
+the data dir (or the reverse) is refused, and the data dir's `raw/<source>`, `processed/<source>`
+(and the JRDB folders) are fingerprinted (path, size, mtime) before and after: a change fails the
+run.
 
 Prints one line per table and no row contents; jrdb_* lines carry no row counts (licensed data).
 `--compare-only` compares an earlier run's work dir again without building. Exit status: 0 when
@@ -358,6 +361,7 @@ def main(argv: list[str] | None = None) -> int:
             for line in rebuild(work, args.source, args.workers):
                 print(line)
         tables = {name: spec.sort_by for name, spec in schemas.TABLES.items()}
+        tables |= schemas.BESIDE_TABLES  # jrdb_horse_pedigree, the JRDB build's merge (#752)
         copied, rebuilt = data / "processed" / args.source, work / "processed" / args.source
         result = compare_stores(copied, rebuilt, tables, schemas.OPTIONAL_COLUMNS)
     except Refused as exc:
