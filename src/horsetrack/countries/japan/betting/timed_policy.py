@@ -36,8 +36,7 @@ its own fold, boards never mixed across scenarios), settles the committed, simul
 tickets at the final Win dividend, uncapped unless ``cap_yen`` is passed (#1162), and
 ``record_history_replay`` writes one registry record per scenario, read by the leaderboard as
 '<family>/<policy>@timed:<scenario>'. Until #1135's pooled forecast lands, the forecast is #1091's
-carried v2 T-6 forecast, named as such in every revision and record. Spec:
-docs/specs/timed-policy.md.
+carried v2 T-6 forecast, named as such in every revision and record.
 """
 
 from __future__ import annotations
