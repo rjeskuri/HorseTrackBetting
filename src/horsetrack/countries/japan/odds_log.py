@@ -3,7 +3,8 @@
 `odds_snapshots/jra/<YYYY-MM-DD>/<VENUE>.jsonl.gz` holds one gzip member per capture, one JSON
 object per line; pool totals are rows whose `combination` is "__pool__". Each meeting's post times
 sit beside the log in `<VENUE>.races.json`, and the instant each race's official result was first
-seen published in `<VENUE>.results.json` (ticket #225). The row keys and the sidecar shapes are in
+seen published in `<VENUE>.results.json` (ticket #225); the logger's day-level events (#1107) are
+JSON lines in `events.jsonl` beside them. The row keys and the sidecar shapes are in
 docs/specs/odds-log.md.
 """
 
@@ -14,7 +15,7 @@ import json
 import logging
 import os
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -61,6 +62,18 @@ def append_capture(path: Path, rows: Iterable[dict[str, Any]]) -> int:
         fh.flush()
         os.fsync(fh.fileno())
     return len(rows)
+
+
+def append_event(path: Path, event: Mapping[str, Any]) -> None:
+    """Append one event (ticket #1107: the logger's final_board and final_board_missed) as one
+    plain JSON line, instants as ISO UTC, in one write, fsynced."""
+    line = json.dumps(dict(event), default=_json_value, separators=(",", ":")) + "\n"
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab") as fh:
+        fh.write(line.encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 # zlib is fed bounded chunks, so a member's unused_data is at most one chunk and a scan stays linear

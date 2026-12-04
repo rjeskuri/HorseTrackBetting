@@ -13,6 +13,7 @@ and Quinella print one figure. A scratched horse (取消 / 除外) keeps its Win
 per unit stake) becomes a pool-total row: `combination` "__pool__", `investment` = tickets x unit
 stake (yen); a cell that is no whole number of tickets gives its pool no row and costs the page
 none of its prices (`votes_investment`, which exotic_pages reads 発売票数 with too; ticket #802).
+Win and Place totals carry `tickets`, the whole number printed, when asked (ticket #1107).
 The pages print 発売票数 only once a race's sales have closed. Changes from HKTrack:
 (a) `source_update_utc` is the page's clock (HH時MM分) on the Tokyo date of `fetched_utc`, or the
     day before when that would be later than `fetched_utc`; null when the page prints no clock
@@ -42,6 +43,7 @@ RESULTS_PATH = "/JRADB/accessS.html"  # the result pages (and the レース結�
 SCRATCHED = "SCR"  # status_raw of a scratched horse's line
 SCRATCH_WORDS = ("取消", "除外")
 PAIR_POOLS = ("QUINELLA", "QUINELLA_PLACE")
+SALES_POOLS = ("WIN", "PLACE")  # pool totals that also carry `tickets`, the count printed (#1107)
 
 _DO_ACTION = re.compile(
     r"doAction\(\s*'(/JRADB/[A-Za-z0-9]+\.html)'\s*,\s*'([0-9A-Za-z]+/[0-9A-F]{2})'\s*\)"
@@ -292,9 +294,11 @@ def odds_rows(
     *,
     snapshot_utc: datetime,
     fetched_utc: datetime,
+    tickets: bool = False,
 ) -> list[dict[str, Any]]:
     """The rows of `pools` on one odds page (単勝・複勝, 馬連 or ワイド) plus their pool totals.
-    `snapshot_utc` is the capture's (one for every page of it), `fetched_utc` this page's."""
+    `snapshot_utc` is the capture's (one for every page of it), `fetched_utc` this page's.
+    `tickets`: the Win and Place totals also carry `tickets`, the 発売票数 printed (#1107)."""
     state_node = doc.select_one(_REFRESH_TIME)
     state = clean(state_node.get_text(" ")) if state_node is not None else ""
     base = {
@@ -332,11 +336,14 @@ def odds_rows(
             if status != SCRATCHED:
                 pair = f"{min(first, second)},{max(first, second)}"
                 rows += [row(pool, pair, low, high, status) for pool in pair_pools]
-    return rows + _pool_totals(doc, base, pools)
+    return rows + _pool_totals(doc, base, pools, tickets)
 
 
-def _pool_totals(doc: BeautifulSoup, base: dict[str, Any], pools: list[str]) -> list[dict]:
-    """発売票数: tickets sold per pool (one ticket = one unit stake) -> money in the pool."""
+def _pool_totals(
+    doc: BeautifulSoup, base: dict[str, Any], pools: list[str], tickets: bool = False
+) -> list[dict]:
+    """発売票数: tickets sold per pool (one ticket = one unit stake) -> money in the pool. With
+    `tickets`, the Win and Place rows also carry the whole number printed (ticket #1107)."""
     config = _config()
     out = []
     for tr in doc.select(_VOTES_ROW):
@@ -345,16 +352,17 @@ def _pool_totals(doc: BeautifulSoup, base: dict[str, Any], pools: list[str]) -> 
             continue
         investment = votes_investment(tr.td.get_text(), pool.code)
         if investment is not None:
-            out.append(
-                {
-                    **base,
-                    "pool": pool.code,
-                    "combination": POOL_TOTAL,
-                    "odds": None,
-                    "status_raw": None,
-                    "investment": investment,
-                }
-            )
+            total = {
+                **base,
+                "pool": pool.code,
+                "combination": POOL_TOTAL,
+                "odds": None,
+                "status_raw": None,
+                "investment": investment,
+            }
+            if tickets and pool.code in SALES_POOLS:  # a whole number: votes_investment read it
+                total["tickets"] = _int(tr.td.get_text().replace(",", ""))
+            out.append(total)
     return out
 
 

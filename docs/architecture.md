@@ -276,6 +276,8 @@ so it is on a board from its stamp plus the measured lag, and a row stamped with
 minute: the race-day T-11 and T-6 boards are the pages stamped post - 11 and post - 6, the
 history's definition, from their first fetch (#1103; no board, and no decision, until then), and
 the logger polls the Win/Place page after each minute mark from T-12 to T-4 to fetch them early.
+From post − 1:40 to post − 0:55 its final tier polls the next race's Win/Place page every 1.5 s
+on the link cached from the race list until the board stamped post − 2 shows (#1107).
 The final checkpoint is decision.yaml's `primary_min` (T-2), where /best reads T-6's rows on the
 T-2 board.
 
