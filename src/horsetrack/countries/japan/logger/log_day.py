@@ -127,6 +127,7 @@ EXIT_ERROR = 1
 # The owner's rule (#358): every race at least every 5 minutes until its T-15, at the race date's
 # fine grain from there. The hot window (hot_races.within_min, 20) is what gives the fine grain.
 FINE_FROM_MIN = 15
+WIN_PLACE = ("WIN", "PLACE")  # #1103's stamp polls: the 単勝・複勝 page, one per race
 
 
 class _Usage(ValueError):
@@ -229,6 +230,16 @@ class JraSite:
 
     def capture_cards(self, venue: str, races: list[int]) -> CardCapture:
         return capture_cards(self.fetcher, self.race_date, venue, races=races, now=self.now)
+
+    def capture_win_place(self, venue: str, races: list[int]) -> MeetingCapture:
+        """#1103's stamp poll: the races' 単勝・複勝 pages, the WIN and PLACE rows of the pools
+        logged (`--pools`); with neither logged, no request and no row."""
+        pools = [p for p in WIN_PLACE if p in self.pools]
+        if not pools:
+            return MeetingCapture([], self.now(), 0)
+        return capture_meeting(
+            self.fetcher, self.race_date, venue, pools, races=races, now=self.now
+        )
 
     def published_results(self, venue: str) -> set[int]:
         return published_results(self.fetcher, self.race_date, venue)

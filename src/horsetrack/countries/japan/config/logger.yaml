@@ -112,6 +112,21 @@ max_wrong_meeting: 3
 # of a day with a block. Without the ladder (NAR's below): cooldown_min null stops the host for
 # the day, N resumes once after N minutes, and a marker line keeps a restart from sending.
 on_block: {cooldown_min: 15, resume_requests_per_second: 1.0, ladder: true}
+# Stamp polls (ticket #1103): a live T-11 or T-6 board is the page stamped post - 11 or post - 6,
+# and JRA publishes a page 45-110 s (median 79 s) after its stamp minute (docs/ledger.md), so a
+# decision is only as fresh as our first fetch of it. For each race, from the minute mark at
+# post - from_min, the race's 単勝・複勝 page is fetched offsets_s seconds after every minute mark
+# while mark + offset <= post - until_min, on top of tier 1, through the same Fetcher (the day's
+# rate above; never faster). `requests`: one poll call's cost, the odds menu and the race list
+# (navigation) and the one Win/Place page per race. At most one race of each venue is in its window
+# at a time (posts ~30 min apart), so three venues cost 3 x 3 x 3 = 27 requests a minute, a fifth of
+# the 150 the 2.5 req/s allows; tier 1's rounds leave room for them. Without this key: no polls.
+# JRA only: NAR never inherits it.
+stamp_polls:
+  from_min: 12
+  until_min: 4
+  offsets_s: [45, 57, 69]
+  requests: {navigation: 2, per_race: 1}
 # Result publication (ticket #225): each venue's レース結果 race list is polled at most every every_s
 # from its first post to its last post + until_min (past the odds' end), and each race's first
 # sighting of its official result is kept in <VENUE>.results.json beside the odds log. every_s 60

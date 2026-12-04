@@ -11,6 +11,11 @@ Rules (docs/specs/board-feed.md):
   on each race). Each is the latest row, among those captured by now, whose page clock
   (`source_update_utc`, else `snapshot_utc`) is at or before post - k; null before then or
   without a post time. Moves are on `odds`; the T-20 -> final move is tfinal / t20 - 1.
+  #1103: `t11_odds` and `t6_odds` are taken by their stamp instead, as the history checkpoints
+  are (`snapshot.live_checkpoint_by_stamp`): a row's stamp is its page clock floored to the
+  minute, and the reference is the latest row (capture order) stamped at or before
+  S = floor(post - k), once a WIN row of the race stamped S is available by now (its fetch
+  time, else its capture time); null until then, and for good when S never appears.
 - A runner whose current WIN or PLACE row is `SCR` is scratched on every combination of its race
   that contains its number, listed or not since.
 - The feed is JSON-ready and carries prices only: no probability, value or bet field.
@@ -33,9 +38,12 @@ from typing import Any
 from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board.snapshot import (
     SCRATCHED,
+    _available,
     _page_clock,
     jra_day_dir,
     load_decision_grid,
+    minute_of,
+    page_stamp,
     post_times_for,
 )
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
@@ -53,6 +61,7 @@ T11 = timedelta(minutes=11)
 T6 = timedelta(minutes=6)
 # the references a line carries before the final one, each filled at its cutoff (#819)
 REFERENCES = (("t20_odds", T20), ("t11_odds", T11), ("t6_odds", T6))
+STAMPED = frozenset({"t11_odds", "t6_odds"})  # #1103: taken by their stamp, not the page clock
 FINAL_REFERENCE = "tfinal_odds"  # at post - final_min
 
 _instant = odds_log._instant
@@ -131,6 +140,45 @@ def _reference(
     return before[-1] if before and _priced(before[-1]) else None
 
 
+def _stamped_reference(
+    history: list[tuple[datetime, dict[str, Any]]], stamp: datetime | None, now_utc: datetime
+) -> dict[str, Any] | None:
+    """#1103: the latest row (capture order) available by now and stamped at or before `stamp`,
+    when it is priced; None without `stamp` (the race's board stamped then is not in yet)."""
+    if stamp is None:
+        return None
+    before = [
+        row
+        for _, row in history
+        if (at := page_stamp(row)) is not None
+        and at <= stamp
+        and (available := _available(row)) is not None
+        and available <= now_utc
+    ]
+    return before[-1] if before and _priced(before[-1]) else None
+
+
+def _stamps(
+    rows: list[tuple[datetime, dict[str, Any]]], post_utc: datetime | None, now_utc: datetime
+) -> dict[str, datetime | None]:
+    """#1103: field -> S = floor(post - k) of each stamped reference once a WIN row of the race
+    stamped S is available by now, else None (never an older stamp)."""
+    out: dict[str, datetime | None] = {field: None for field in STAMPED}
+    if post_utc is None:
+        return out
+    wanted = {
+        minute_of(post_utc - offset): field for field, offset in REFERENCES if field in STAMPED
+    }
+    for _, row in rows:
+        at = page_stamp(row)
+        if row.get("pool") != "WIN" or at not in wanted:
+            continue
+        available = _available(row)
+        if available is not None and available <= now_utc:
+            out[wanted[at]] = at
+    return out
+
+
 def checkpoint_at(
     post_utc: datetime | None, now_utc: datetime, offset: timedelta
 ) -> datetime | None:
@@ -144,17 +192,23 @@ def _row_feed(
     morning_end: datetime,
     cutoffs: dict[str, datetime | None],
     scratched: bool = False,
+    stamps: dict[str, datetime | None] | None = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """One combination's line from its rows in capture order (at the same instant, log order),
-    with its references at `cutoffs` (field -> post - offset, or None while ahead); `scratched`
-    when one of its runners is out of the race."""
+    with its references at `cutoffs` (field -> post - offset, or None while ahead), those of
+    `stamps` (field -> the stamp, or None while not in, #1103) by their stamp; `scratched` when
+    one of its runners is out of the race."""
     _, current = history[-1]
     morning = next(
         (row for at, row in history if morning_start <= at < morning_end and _priced(row)), None
     )
     refs = {}
     for field, at in cutoffs.items():
-        ref = _reference(history, at)
+        if stamps is not None and field in stamps and now_utc is not None:
+            ref = _stamped_reference(history, stamps[field], now_utc)
+        else:
+            ref = _reference(history, at)
         refs[field] = None if ref is None else ref.get("odds")
     morning_odds = None if morning is None else morning.get("odds")
     t20_odds, tfinal_odds = refs["t20_odds"], refs[FINAL_REFERENCE]
@@ -253,6 +307,7 @@ def _race_feed(
         for field, offset in references(final_minutes)
     }
     ordered = sorted(rows, key=lambda pair: pair[0])  # stable: log order within an instant
+    stamps = _stamps(ordered, post_utc, now_utc)
     histories: dict[str, dict[Any, list[tuple[datetime, dict[str, Any]]]]] = {}
     for at, row in ordered:
         pool, combination = row.get("pool"), row.get("combination")
@@ -279,6 +334,8 @@ def _race_feed(
                     morning_end,
                     cutoffs,
                     scratched=bool(_runners(c) & out_runners),
+                    stamps=stamps,
+                    now_utc=now_utc,
                 )
                 for c in sorted(histories[pool], key=_combination_order)
             ],
