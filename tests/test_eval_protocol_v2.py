@@ -561,6 +561,12 @@ def _heavy(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _board_odds(frame: pd.DataFrame) -> pd.DataFrame:
+    """#1148: each row's Win price on its checkpoint's board, which a protocol-2 run needs for its
+    odds-matched null: the crowd's share at that checkpoint (ln_q_proj) at `_dividend`'s 80%."""
+    return frame.assign(win_odds=0.8 / np.exp(frame["ln_q_proj"].to_numpy(dtype=float)))
+
+
 def run_world() -> S.World:
     base = W.make_world(seed=1141, late=False)
     frames, members = [base.frame], [base.members]
@@ -572,7 +578,7 @@ def run_world() -> S.World:
                            races_per_meeting=n)  # fmt: skip
         frames.append(_relabel(one.frame, tag))
         members.append(_relabel(one.members, tag))
-    frame = _heavy(_spine(pd.concat(frames, ignore_index=True)))
+    frame = _board_odds(_heavy(_spine(pd.concat(frames, ignore_index=True))))
     return S.World(frame=frame, members=pd.concat(members, ignore_index=True))
 
 
