@@ -239,8 +239,8 @@ rejected.
 prefix: one Win row per variant `japan-move-interaction-p2/<variant>` and one descriptive row per pairing
 `<option>/vs:<against>`, never ranked, each with the record's protocol 2 and the protocol-2 headline (uncapped) as its
 return. The `e05ffd0` records supersede the `9e7c543` ones as each option's latest. Withheld (D21): listed by option
-id only. A row carries neither null's p nor the p against cash (to be filed, as in the watch-confirm section).
+id only. A row carries neither null's p nor the p against cash (#1177, as in the watch-confirm section).
 
 ### Follow-ups filed
 
-None new: #1100 and #1101 stay open, and the leaderboard follow-up is the one listed in the watch-confirm section.
+None new: #1100 and #1101 stay open, and the leaderboard follow-up is #1177, listed in the watch-confirm section.

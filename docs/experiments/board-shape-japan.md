@@ -166,8 +166,8 @@ counts of rows above 100 old and new. Neither null's p can go below 1/21. Nothin
 Win row per variant `japan-board-shape-p2/<variant>` (the nine above), selection `predicted_final@T-6`, the record's
 protocol 2, and the protocol-2 headline (uncapped) as its return. The `e05ffd0` records supersede the `9e7c543` ones
 as each option's latest. Withheld (D21): listed by option id only. A row carries neither null's p nor the p against
-cash (to be filed, as in the watch-confirm section).
+cash (#1177, as in the watch-confirm section).
 
 ### Follow-ups filed
 
-None new; the leaderboard follow-up is the one listed in the watch-confirm section.
+None new; the leaderboard follow-up is #1177, listed in the watch-confirm section.

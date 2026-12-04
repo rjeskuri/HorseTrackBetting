@@ -368,7 +368,7 @@ change.
 
 ### Follow-ups filed
 
-To be filed:
+Filed as a proposed ticket under epic #1136:
 
-- Carry protocol 2's odds-matched and placebo_full p and the p against cash onto the leaderboard rows.
+- #1177: Carry protocol 2's odds-matched and placebo_full p and the p against cash onto the leaderboard rows.
   `leaderboard_backfill` reads the `-p2` families, but only their headline return.
