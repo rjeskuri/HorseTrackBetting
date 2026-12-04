@@ -42,8 +42,10 @@ board stamped at or before `cutoff_utc` (default `decision_utc`) and available b
 non-empty text, with no odds and every time None). `snapshot.history_checkpoint` and
 `snapshot.live_checkpoint_by_stamp` name their T-k boards by it (cutoff post - k): with the
 minute post - k missing both give the board of the minute before, its `RaceBoard.stamp_utc`
-that board's stamp and the new `RaceBoard.age_s` 60. The Team-Nave blocks `tn_late_t<k>` pick
-what it picks at decision post - k + lag_s, cutoff post - k.
+that board's stamp and the new `RaceBoard.age_s` 60. Live decides at now only from the wall
+clock post - k on (the history at post - k + lag): before it `live_checkpoint_by_stamp` is None.
+The Team-Nave blocks `tn_late_t<k>` pick what it picks at decision post - k + lag_s, cutoff
+post - k.
 
 The nulls, `horsetrack.countries.japan.research.nulls` (`MIN_SEEDS == 20`; fewer distinct seeds
 is a ValueError):
@@ -984,6 +986,31 @@ def test_history_and_live_name_the_same_board_when_the_minute_is_missing():
                 assert one.avail_utc == at(used, LIVE_LAG), (k, pool, name, one.avail_utc)
                 assert one.age_s == pytest.approx(60.0), (k, pool, name, one.age_s)
                 assert by_runner(one.odds) == prices(pool, used), (k, pool, name)
+
+
+def test_the_live_checkpoint_is_decided_from_the_wall_clock_post_minus_k_on():
+    """#1141 review: live_checkpoint_by_stamp decides T-k at now only from the wall clock post - k
+    on (the history decides at post - k + lag): before it, a second, a minute or five minutes
+    early, there is no board (None) though older pages were fetched; from it on, the latest page
+    stamped by post - k out by now (fetched lag s after its stamp), its stamp, age and ready time
+    (the minutes 9 and 6 are missing)."""
+    logged = live_board_rows(LIVE_LAG)
+    for k in (11, 6):
+        start = at(k)
+        for now in (at(k, -1), at(k + 1), at(k + 5)):
+            where = (k, now)
+            assert own_pick(WIN_MIN, start, now, LIVE_LAG) is not None, where  # premise
+            got = snapshot.live_checkpoint_by_stamp(logged, RACE, post_utc=POST, k=k, now=now)
+            assert got is None, (where, got and got.stamp_utc)
+        for now in (start, at(k, LIVE_LAG), at(k, LIVE_LAG + 61), at(2), POST):
+            where = (k, now)
+            m = own_pick(WIN_MIN, start, now, LIVE_LAG)
+            got = snapshot.live_checkpoint_by_stamp(logged, RACE, post_utc=POST, k=k, now=now)
+            assert got is not None, where
+            assert got.stamp_utc == at(m), (where, got.stamp_utc, at(m))
+            assert got.ready_utc == at(m, LIVE_LAG), (where, got.ready_utc)
+            assert got.age_s == pytest.approx((start - at(m)).total_seconds()), (where, got.age_s)
+            assert got.win == prices("WIN", m), (where, got.win)
 
 
 def _tn_board_rows(tn, race) -> list[dict]:

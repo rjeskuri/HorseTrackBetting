@@ -27,8 +27,9 @@ Rules (docs/specs/board-at-t.md):
   that is out by the decision (history: stamp + lag_s, decision post - k + lag_s; live: its first
   fetch, decision now). With the minute post - k missing that is the board of the minute before
   (or older), carrying its `stamp_utc`, `ready_utc` (when it was out) and `age_s` (the cutoff less
-  the stamp); live, None only while no WIN page stamped by floor(post - k) has been fetched. This
-  replaces #1103's wait for the page stamped exactly floor(post - k).
+  the stamp); live, decided from the wall clock post - k on: None before it and while no WIN page
+  stamped by floor(post - k) has been fetched. This replaces #1103's wait for the page stamped
+  exactly floor(post - k).
 """
 
 from __future__ import annotations
@@ -455,8 +456,12 @@ def live_checkpoint_by_stamp(
     fetch): each pool's `board_available` board (`history_checkpoint`'s rule 2), so the page
     stamped floor(post - k) from its first fetch on, before that, or when it never appears, the
     latest older page fetched, with the newer known scratches. `stamp_utc` is the WIN board's
-    stamp S, `ready_utc` its first fetch and `age_s` floor(post - k) - S. None while no priced WIN
-    page stamped by floor(post - k) has been fetched."""
+    stamp S, `ready_utc` its first fetch and `age_s` floor(post - k) - S. None before the wall
+    clock post - k (the T-k decision is made from then on, as the feed's references; the history
+    decides at post - k + lag) and while no priced WIN page stamped by floor(post - k) has been
+    fetched."""
+    if now < post_utc - timedelta(minutes=k):
+        return None
     cutoff = minute_of(post_utc - timedelta(minutes=k))
     race = [
         row

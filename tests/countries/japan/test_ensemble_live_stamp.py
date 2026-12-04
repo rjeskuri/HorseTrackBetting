@@ -13,10 +13,11 @@ Contract pinned here (`horsetrack.countries.japan.board.ensemble_live.member_inp
   floor(post - k) is fetched, or when it never is, they are the history features of the boards
   without the pages not fetched by `now` (as the history reads a missing capture): never a page
   stamped after post - k.
-- A ValueError is raised only while no page of the race stamped at or before floor(post - k) has
-  been fetched. When `now` is at or after post - 2 min, its text holds "board not available" and
-  the decision is logged: a log record (INFO or above) whose message holds "board not available"
-  and the race_id.
+- The T-k inputs are decided from the wall clock post - k on: before it a ValueError (no inputs
+  yet), whatever older pages are in. From it on a ValueError is raised only while no page of the
+  race stamped at or before floor(post - k) has been fetched. When `now` is at or after post - 2
+  min, its text holds "board not available" and the decision is logged: a log record (INFO or
+  above) whose message holds "board not available" and the race_id.
 
 The day is test_ensemble_live.py's (`setup_day`: captures, card log and jravan store, every
 stamp a whole minute), its odds logs written again as our logger writes them: each page fetched
@@ -242,3 +243,29 @@ def test_no_page_by_the_cutoff_is_board_not_available(caplog):
         el.DAY, *other, now=el.POSTS[other] - timedelta(minutes=2), checkpoint=6
     )
     check_equal(got, other, 6, day, (other, 6))
+
+
+def test_before_post_minus_k_there_are_no_t_k_inputs():
+    """#1141 review: the T-k inputs are decided from the wall clock post - k on (the history
+    decides at post - k + lag): a second, a minute or twenty minutes before post - k there are
+    none (a ValueError), though pages of the race stamped before post - k are in; at post - k they
+    are the history features of the boards fetched by then."""
+    day = stamped_day()
+    for key in KEYS:
+        post = el.POSTS[key]
+        for k in (11, 6):
+            start = post - timedelta(minutes=k)
+            for early in (timedelta(seconds=1), timedelta(minutes=1), timedelta(minutes=20)):
+                now = start - early
+                where = (key, k, now)
+                seen = [
+                    c.stamp
+                    for c in day.captures[key]
+                    if c.stamp <= start and c.stamp + timedelta(seconds=LAG_S) <= now
+                ]
+                assert seen, where  # premise: an older page of the race is in by now
+                with pytest.raises(ValueError):
+                    got = member_inputs_live(el.DAY, *key, now=now, checkpoint=k)
+                    raise AssertionError(f"{where}: T-{k} inputs before post - {k}: {len(got)}")
+            got = member_inputs_live(el.DAY, *key, now=start, checkpoint=k)
+            check_equal(got, key, k, as_fetched(day, key, start), (key, k, "at post - k"))

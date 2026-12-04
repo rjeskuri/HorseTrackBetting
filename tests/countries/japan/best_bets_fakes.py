@@ -493,9 +493,10 @@ def write_day(logged_days: int = 5) -> SyntheticDay:
 
 
 # (venue, now JST, race no or None, checkpoint, frozen, board). #1141 (one availability rule): at
-# T-11 and T-6 the board is the latest page stamped at or before post - k fetched by now: the page
-# stamped post - k from its fetch on (STAMPED), an older page before it; at the final checkpoint
-# the latest capture whose page clock is at or before post - k among those fetched by now (#818).
+# T-11 and T-6 the board is decided from the wall clock post - k on (before it None: awaited, no
+# bet), the latest page stamped at or before post - k fetched by now: the page stamped post - k
+# from its fetch on (STAMPED), an older page before it; at the final checkpoint the latest capture
+# whose page clock is at or before post - k among those fetched by now (#818).
 TIMELINE = [
     ("TOK", jst(9, 54), 1, 11, False, "A"),  # post - 11: 9:54's page not in; the 9:25 capture
     ("TOK", jst(9, 58, 59), 1, 11, False, "A"),  # post - 6:01: the page stamped 9:54
@@ -505,20 +506,20 @@ TIMELINE = [
     ("TOK", jst(10, 3), 1, 2, True, "B"),  # post - 2 exactly: the final checkpoint, frozen
     ("TOK", jst(10, 4), 1, 2, True, "B"),  # C (page clock post - 1:40) does not count
     ("TOK", jst(10, 4, 59), 1, 2, True, "B"),
-    ("TOK", jst(10, 5), 2, 11, False, "A"),  # TOK 1's post: the tab moves on; its 10:00 capture
-    ("KYO", jst(9, 54), 3, 11, False, "A"),  # post - 26: no page stamped 10:09 yet; 9:40's
+    ("TOK", jst(10, 5), 2, 11, False, None),  # TOK 1's post: the tab moves on; post - 35: awaited
+    ("KYO", jst(9, 54), 3, 11, False, None),  # post - 26: before post - 11, never its 9:40 capture
     ("KYO", jst(10, 13), 3, 11, False, "A"),  # B (page clock post - 8:10) is after post - 11
     ("KYO", jst(10, 16), 3, 6, False, "B"),
     ("KYO", jst(10, 19, 59), 3, 2, True, "B"),
-    ("KYO", jst(10, 20), 4, 11, False, "A"),  # KYO 3's post; KYO 4 at post - 35: its 10:15
+    ("KYO", jst(10, 20), 4, 11, False, None),  # KYO 3's post; KYO 4 at post - 35: awaited
 ]
 DELAYED_KYO3 = jst(10, 30)  # KYO 3 delayed by ten minutes
 DELAYED_TIMELINE = [
     ("KYO", jst(10, 20), 3, 11, False, "B"),  # the old post: still KYO 3; the page stamped 10:19
     ("KYO", jst(10, 27), 3, 6, False, "B"),  # the page stamped 10:24
     ("KYO", jst(10, 28), 3, 2, True, "B"),  # the delayed post - 2: frozen
-    ("KYO", jst(10, 30), 4, 11, False, "A"),  # the delayed post: KYO 4's 10:15 capture
-    ("TOK", jst(10, 20), 2, 11, False, "A"),  # the other venue is not moved
+    ("KYO", jst(10, 30), 4, 11, False, None),  # the delayed post: KYO 4 at post - 25, awaited
+    ("TOK", jst(10, 20), 2, 11, False, None),  # the other venue is not moved: post - 20, awaited
 ]
 
 

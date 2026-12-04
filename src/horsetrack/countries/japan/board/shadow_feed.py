@@ -143,6 +143,27 @@ def _finite(value: float | None) -> float | None:
 # ---------------------------------------------------------------- the logs, read on
 
 
+class _StampBoard:
+    """One stamp's board of one pool as read so far (#1141): per board key its latest row
+    available (`rows`), its first row available (`first`, the board's ready time) and how many
+    of `rows` are priced (`priced`)."""
+
+    __slots__ = ("first", "rows", "priced")
+
+    def __init__(self, entry: Entry) -> None:
+        self.first, self.rows, self.priced = entry, {}, 0
+
+    def offer(self, key: tuple, entry: Entry) -> None:
+        if entry[:2] < self.first[:2]:
+            self.first = entry
+        current = self.rows.get(key)
+        if current is not None and entry[:2] < current[:2]:
+            return
+        was = current is not None and snapshot._priced(current[2])
+        self.priced += int(snapshot._priced(entry[2])) - int(was)
+        self.rows[key] = entry
+
+
 class _DayRows:
     """The rows a board as of now needs, per race: the latest row per board key available by the
     last now, plus every row available after it (a replay's later captures). For the odds ladder
@@ -153,10 +174,12 @@ class _DayRows:
     (`refs`). For the places paid (#506) it keeps, per race, its earliest WIN capture available by
     now, the runners not SCR on it and every runner on it (`_starters` reads them). For each rung
     that is a history checkpoint (11, 6; #1103) it keeps, per board key, the latest row available
-    by now stamped (`snapshot.page_stamp`) at or before floor(post - k) (`stamp_refs`) and, per
-    stamp at or before it, the first WIN row available (`stamp_first`, #1141: each board's ready
-    time): what `snapshot.live_checkpoint_by_stamp` reads. A clock that goes back, a change of
-    post times or of the rungs reads the logs again from the start."""
+    by now with a fetch time, per pool, the boards (`_StampBoard`) of the stamps
+    (`snapshot.page_stamp`) at or before floor(post - k) from the pool's latest priced one on
+    (`stamp_boards`, #1141: an older stamp is never chosen again, so a late response carrying one
+    never rolls the board back nor leaves a partial board): what `stamp_rows` gives
+    `snapshot.live_checkpoint_by_stamp`. A clock that goes back, a change of post times or of the
+    rungs reads the logs again from the start."""
 
     def __init__(
         self,
@@ -182,10 +205,9 @@ class _DayRows:
         # (`capture_minutes`) and by page clock (`rungs`)
         self.refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
         self.clock_refs: dict[str, dict[int, dict[tuple, tuple[datetime, int, dict]]]] = {}
-        # #1103: race_id -> k -> board key -> entry, by stamp; #1141: race_id -> k -> stamp -> the
-        # first WIN entry of each stamp at or before floor(post - k)
-        self.stamp_refs: dict[str, dict[int, dict[tuple, Entry]]] = {}
-        self.stamp_first: dict[str, dict[int, dict[datetime, Entry]]] = {}
+        # #1103, #1141: race_id -> k -> pool -> stamp -> its board, the stamps at or before
+        # floor(post - k) from the pool's latest priced one on
+        self.stamp_boards: dict[str, dict[int, dict[str, dict[datetime, _StampBoard]]]] = {}
         self.final_snaps: dict[str, set[datetime]] = {}  # captures holding a final row
         self.finals: dict[str, list[dict[str, Any]]] = {}  # their rows, once available
         # race_id -> (its earliest WIN capture, the runners not SCR on it, every runner on it)
@@ -244,9 +266,12 @@ class _DayRows:
         self._note_stamp(race_id, key, entry, post)
 
     def _note_stamp(self, race_id: str, key: tuple, entry: Entry, post: datetime) -> None:
-        """#1103's bookkeeping (`stamp_refs`, `stamp_first`) for a row now available."""
+        """#1103's and #1141's bookkeeping (`stamp_boards`) for a row now available: for each
+        history checkpoint k it joins its stamp's board when stamped at or before floor(post - k)
+        and not older than its pool's latest priced stamp; a stamp with a price drops the older
+        ones (`availability.board_available` takes the latest priced board out by now)."""
         stamp = snapshot.page_stamp(entry[2])
-        if stamp is None:
+        if stamp is None or odds_log._instant(entry[2].get("fetched_utc")) is None:
             return
         for k in self.rungs:
             if k not in snapshot.HISTORY_CHECKPOINTS:
@@ -254,14 +279,26 @@ class _DayRows:
             wanted = snapshot.minute_of(post - timedelta(minutes=k))
             if stamp > wanted:
                 continue
-            slot = self.stamp_refs.setdefault(race_id, {}).setdefault(k, {})
-            current = slot.get(key)
-            if current is None or entry[:2] >= current[:2]:
-                slot[key] = entry
-            if key[0] == WIN:  # #1141: each stamp's first WIN entry, its board's ready time
-                first = self.stamp_first.setdefault(race_id, {}).setdefault(k, {})
-                if stamp not in first or entry[:2] < first[stamp][:2]:
-                    first[stamp] = entry
+            by_k = self.stamp_boards.setdefault(race_id, {}).setdefault(k, {})
+            boards = by_k.setdefault(key[0], {})
+            if any(s > stamp and b.priced for s, b in boards.items()):  # a late older stamp
+                continue
+            board = boards.setdefault(stamp, _StampBoard(entry))
+            board.offer(key, entry)
+            if board.priced:
+                for older in [s for s in boards if s < stamp]:
+                    del boards[older]
+
+    def stamp_rows(self, race_id: str, k: int) -> list[dict[str, Any]]:
+        """The rows `stamp_boards` keeps for the race at T-k, in the order they were read: each
+        kept board's rows and its first row (its ready time)."""
+        entries = {
+            entry[1]: entry[2]
+            for boards in self.stamp_boards.get(race_id, {}).get(k, {}).values()
+            for board in boards.values()
+            for entry in (board.first, *board.rows.values())
+        }
+        return [entries[seq] for seq in sorted(entries)]
 
     def post_of(self, race_id: str) -> datetime | None:
         parts = race_id.split(":")

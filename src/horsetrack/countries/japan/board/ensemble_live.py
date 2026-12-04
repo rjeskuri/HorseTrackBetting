@@ -24,8 +24,9 @@ shadow log, and nothing places or sizes a bet.
   stamped at or before floor(post - k), the history checkpoint's, among the pages fetched by
   `now` (#1141, one availability rule: until the page stamped floor(post - k) is fetched, or when
   it never is, the inputs read the older pages fetched, as the history reads a missing capture).
-  While no WIN row of the race stamped at or before floor(post - k) has been fetched by `now`
-  (`snapshot.live_checkpoint_by_stamp`'s rule), or without a post time, it raises ValueError.
+  Before the wall clock post - k, while no WIN row of the race stamped at or before floor(post -
+  k) has been fetched by `now` (`snapshot.live_checkpoint_by_stamp`'s rule), or without a post
+  time, it raises ValueError.
   From the final checkpoint (post - decision.yaml's primary_min) on, the error says "board not
   available" and the skipped decision is logged.
 - `ensemble_p(inputs, fit, *, q_proj)`: the stack's P(win) over the horses of `q_proj` (horse ->
@@ -214,9 +215,13 @@ def _check_stamped(
     rows: list[dict[str, Any]], race_id: str, post: datetime, k: int, now: datetime
 ) -> None:
     """#1141 (`snapshot.live_checkpoint_by_stamp`'s rule, `availability.board_available` at
-    decision now, cutoff floor(post - k)): ValueError unless a WIN page of the race stamped at or
-    before floor(post - k) is among `rows` (those fetched by now). From the final checkpoint on its
-    text says BOARD_NOT_AVAILABLE and the skipped decision is logged."""
+    decision now, cutoff floor(post - k)): ValueError before the wall clock post - k (the T-k
+    inputs are decided from then on) and unless a WIN page of the race stamped at or before
+    floor(post - k) is among `rows` (those fetched by now). From the final checkpoint on its text
+    says BOARD_NOT_AVAILABLE and the skipped decision is logged."""
+    if now < post - timedelta(minutes=k):
+        start = (post - timedelta(minutes=k)).astimezone(_JST).strftime("%H:%M:%S")
+        raise ValueError(f"{race_id}: no T-{k} inputs before post - {k} ({start} JST)")
     stamp = minute_of(post - timedelta(minutes=k))
     if board_available(rows, race_id, WIN, now, lag_s=0, cutoff_utc=stamp).stamp_utc is not None:
         return

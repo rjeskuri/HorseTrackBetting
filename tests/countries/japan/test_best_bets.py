@@ -37,9 +37,10 @@ test_best_bets_page.py):
   read it, so a delayed post counts, is after now()) as {"race": {"race_id", "race_no",
   "post_utc"} or None, "checkpoint_min", "frozen", "measured_at", "cells", "best_bets",
   "unmatched", "by_pool"}. The board at T-11 and T-6 is `snapshot.live_checkpoint_by_stamp`'s
-  (#1141: the latest page stamped, its page clock floored to the minute, at or before post - k
-  that was fetched by now: the page stamped post - k from its first fetch on, an older page
-  before it; the decision moment it carries is test_best_bets_stamp.py's); at the final
+  (#1141: none before the wall clock post - k, no bet; from it on the latest page stamped, its
+  page clock floored to the minute, at or before post - k that was fetched by now: the page
+  stamped post - k from its first fetch on, an older page before it; the decision moment it
+  carries is test_best_bets_stamp.py's); at the final
   checkpoint `snapshot.live_checkpoint` (#818): the latest capture whose page clock
   (source_update_utc) is at or before post - k among those fetched by now(). Either is projected
   with `models.nowcast`; `frozen` is false at T-11 and T-6 and true at the final checkpoint.

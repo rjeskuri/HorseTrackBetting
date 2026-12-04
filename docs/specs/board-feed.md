@@ -469,10 +469,12 @@ by_pool: [...], plans: [...]}` (`plans`: see "Plans" below, #820).
   T-`final_min` from post - `final_min` on; `final_min` is decision.yaml's `primary_min` (2 today),
   read at every build, so another final checkpoint is a config change.
 - The board: at T-11 and T-6, `snapshot.live_checkpoint_by_stamp` (#1103; #1141 the one
-  availability rule): the latest page stamped at or before floor(post - k) (its page clock
-  floored to the minute) out by now, the stamped minute's page from its first fetch on, an older
-  page's while that one is missing (provisional, `frozen: false`); until a page stamped by then
-  is fetched there is no board, no best bet and a `note` saying the stamped page is awaited. The
+  availability rule): from the wall clock post - k on, the latest page stamped at or before
+  floor(post - k) (its page clock floored to the minute) out by now, whole in every pool (a late
+  response carrying an older stamp never rolls it back), the stamped minute's page from its
+  first fetch on, an older page's while that one is missing (provisional, `frozen: false`);
+  before post - k, and until a page stamped by then is fetched, there is no board, no best bet
+  and a `note` saying why, the decision moment "... awaited". The
   payload carries the race's decision moment: `board_stamp_utc` (the stamp),
   `board_ready_utc` (that page's first fetch) and `decision_moment`, "T-6 board (stamped
   10:54) ready at 10:55:45" in Japan time; both instants null and the text "... awaited" while

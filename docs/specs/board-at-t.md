@@ -79,7 +79,8 @@ post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
     floor(post - k) from its first fetch on; before that, and for good when that page never
     appears (the page went from the minute before to a later one), the latest older page
     fetched. `stamp_utc` is the WIN board's stamp, `ready_utc` its first fetch and `age_s`
-    floor(post - k) less the stamp. None while no priced WIN page stamped by floor(post - k) has
+    floor(post - k) less the stamp. Live decides from the wall clock post - k on (the history at
+    post - k + lag_s): None before it, and while no priced WIN page stamped by floor(post - k) has
     been fetched. (#1103 waited for the page stamped floor(post - k) and never fell back; that
     left no board when the minute was missing.) JRA publishes a page 45 to 110 s after its stamp
     minute (docs/ledger.md), so the board available at the wall clock post - k carries an older
