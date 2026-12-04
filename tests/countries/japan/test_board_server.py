@@ -682,11 +682,11 @@ def stamped_capture(
 @pytest.mark.parametrize("cutoff_min", [11, 6], ids=["T-11", "T-6"])
 @pytest.mark.parametrize("race", sorted(CUTOFF_RACES), ids=lambda r: f"{r[0]}{r[1]}")
 def test_t11_and_t6_fill_from_the_page_stamped_at_their_cutoff(serve, clock, race, cutoff_min):
-    """#1103 (was #819's fill at the cutoff without a log write): the T-11 and T-6 references are
-    the page stamped post - k. Past the cutoff with no such page they stay empty, never the
-    post - 20m10s capture before it; the log write of the page stamped post - k (fetched 79 s
-    after its stamp) fills them with that page's odds on the next poll, and a later page, stamped
-    a minute after, does not replace them."""
+    """#1103 (was #819's fill at the cutoff without a log write), as #1141 amends it: the T-11 and
+    T-6 references are empty before the cutoff; past it, the latest page stamped at or before
+    post - k fetched by then: the post - 20m10s capture while the page stamped post - k is not in;
+    the log write of that page (fetched 79 s after its stamp) fills them with its odds on the next
+    poll, and a later page, stamped a minute after, does not replace them."""
     venue, no = race
     post, (_, at_t20, _) = CUTOFF_RACES[race]
     cutoff = post - timedelta(minutes=cutoff_min)
@@ -708,7 +708,7 @@ def test_t11_and_t6_fill_from_the_page_stamped_at_their_cutoff(serve, clock, rac
     assert passed.status == 200
     for i, combination in enumerate(("1", "2")):
         line = win_line(passed.json(), venue, no, combination)
-        assert line[field] is None, ("an older board, not the stamped one", combination, line)
+        assert line[field] == at_t20[i], ("the latest page by the cutoff", combination, line)
         assert line["t20_odds"] == at_t20[i], (combination, line)
 
     fetched = cutoff + timedelta(seconds=79)

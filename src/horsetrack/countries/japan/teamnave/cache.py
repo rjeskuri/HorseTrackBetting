@@ -6,7 +6,9 @@ bytes unchanged, zstd level 19, at `raw/teamnave/odds/<YYYY-MM-DD>/<rcs>-<rno>-<
 pulled reply, whoever wrote it. An entry of `raw/teamnave/odds/` that is not a date (the bridge's
 `_errors.jsonl`, a `_quarantine/`) is never a race day, and nothing under it is a reply. Failures
 are recorded as JSON lines `{opdt, rcs, rno, kind, ret, msg, utc}` in `raw/teamnave/_failures.jsonl`
-(this package's) beside the bridge's `odds/_errors.jsonl` (read, never written).
+(this package's) beside the bridge's `odds/_errors.jsonl` (read, never written). A ret -100 reply
+(no such race, #1137) is a line with `"permanent": true`; a race and kind whose last line in this
+package's record is permanent is a permanent no-race (`permanent_failures`).
 """
 
 from __future__ import annotations
@@ -162,21 +164,28 @@ def record_failure(raw: Path, line: dict[str, object]) -> None:
         os.fsync(out.fileno())
 
 
+def _failure_lines(path: Path) -> Iterator[tuple[tuple[str, str, str, str], dict[str, object]]]:
+    """(key, line) of each readable line of a failure record, in order; others skipped."""
+    if not path.is_file():
+        return
+    for text in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            line = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(line, dict):
+            key = tuple(line.get(k) for k in ("opdt", "rcs", "rno", "kind"))
+            if all(isinstance(part, str) for part in key):
+                yield key, line  # type: ignore[misc]
+
+
 def recorded_failures(raw: Path) -> set[tuple[str, str, str, str]]:
     """(opdt, rcs, rno, kind) of every failure in this package's record and the bridge's; a line
     that does not read is skipped."""
-    out = set()
-    for name in (FAILURES, BRIDGE_ERRORS):
-        path = raw / name
-        if not path.is_file():
-            continue
-        for text in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                line = json.loads(text)
-            except ValueError:
-                continue
-            if isinstance(line, dict):
-                key = tuple(line.get(k) for k in ("opdt", "rcs", "rno", "kind"))
-                if all(isinstance(part, str) for part in key):
-                    out.add(key)  # type: ignore[arg-type]
-    return out
+    return {key for name in (FAILURES, BRIDGE_ERRORS) for key, _ in _failure_lines(raw / name)}
+
+
+def permanent_failures(raw: Path) -> set[tuple[str, str, str, str]]:
+    """(opdt, rcs, rno, kind) whose last line in this package's record is `"permanent": true`."""
+    last = {key: line.get("permanent") is True for key, line in _failure_lines(raw / FAILURES)}
+    return {key for key, permanent in last.items() if permanent}

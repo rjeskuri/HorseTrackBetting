@@ -617,11 +617,39 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
 
 ## The Team-Nave late-board blocks
 
-`blocks/tn_late.py` (#1130), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10, 9, 8, 7, 6,
-5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board stamped at or before post -
-k min, from the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21).
-Rule `avail` (`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the
-history starts 2020-09-26), source `teamnave`.
+`blocks/tn_late.py` (#1130, #1147), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10, 9, 8,
+7, 6, 5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board at post - k min, from
+the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21). Rule `avail`
+(`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the history starts
+2020-09-26), source `teamnave`.
+
+**Rules** (`tn_late.RULES`, `tn_late.block(k, rule=...)`). The registered blocks are rule 2's
+(#1147); rule 1 (#1130 with #1141's interim pick) is kept so frozen builds stay reproducible and is
+what the rest of this section describes, rule 2's differences listed here:
+
+- **Rule 2's lag** is Team-Nave's own, calibrated on the logger overlap by
+  `horsetrack japan teamnave parity` (docs/specs/teamnave.md) and read first through
+  `teamnave.parity.load_lag()` (`$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`, an input
+  of the build record; without it `TeamNaveLagUnknown` before any Team-Nave file is opened). The
+  JRA-VAN lag file is never read.
+- **Rule 2's board at k**: each pool's board is the one `board.availability.board_available`
+  names on the race's rows of that pool at the decision post - k + `lag_s`, cutoff post - k (a
+  row out at stamp + `lag_s`; docs/specs/board-at-t.md): the latest priced board stamped by the
+  cutoff, repeated polls of one stamp one board (its last poll's prices), a page without a price
+  passed over, the runners a passed-over page names scratched staying scratched (`_scratched`,
+  their odds null). Win and Place are named apart; Place never moves a Win column.
+- **Rule 2's columns** are rule 1's and `_win_avail_utc` (the Win board's stamp + `lag_s`),
+  `_place_stamp_utc`, `_place_age_s` ((post - k) - the Place stamp, seconds) and
+  `_place_avail_utc` (the Place stamp + `lag_s`), null without that pool's board. `_stamp_utc`,
+  `_age_s`, `_prev_*`, `_n_snapshots_10m` and `_post_close` are Win's (the Place board's stamp
+  and age for a race with no Win board); `_avail_utc` (the mask's) is the later of the two
+  availabilities. `_prev_stamp_utc` and `_prev_win_odds` are the board `board_available` names at
+  the same decision with the cutoff one minute before the Win stamp (another stamp, never another
+  poll); `_n_snapshots_10m` counts the distinct priced Win boards out by the decision stamped in
+  (post - k - 10 min, post - k]; `_post_close` is "the named board is out (stamp + `lag_s`) at or
+  after the post", the board kept.
+
+Rule 1:
 
 - **Reads**: the lag file first (`captures.board_lag()`, `board.snapshot.load_board_lag()` of
   `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`, an input of the build; without it
@@ -636,6 +664,10 @@ history starts 2020-09-26), source `teamnave`.
   Each pool's board is its latest snapshot stamped at or before post - k (post the spine's
   `post_utc`), Win and Place picked independently, so their stamps may differ. Never a later
   stamp, a label snapshot or another k's board. A runner is its row's `combination` as horse_no.
+  #1141 (interim, replaced by rule 2): the stamp is picked by the one availability rule
+  (`board.availability.pick_board`, docs/specs/board-at-t.md), stamps floored to the minute, out
+  at stamp + the JRA-VAN lag file's `lag_s` by the decision post - k + `lag_s`; the last snapshot
+  of that stamp is the board, whatever its prices.
 - **Columns** of `tn_late_t<k>` after the keys, per runner:
   - `_stamp_utc` (timestamp[us, UTC]): the race's picked Win snapshot's stamp (the Place one's for
     a race with no Win board at k); `_age_s` (float64): (post - k min) - `_stamp_utc` in seconds;

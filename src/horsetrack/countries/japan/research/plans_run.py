@@ -45,10 +45,12 @@ refuses one that was not flat only as the family is (`StackExportMismatch`, a fa
 after the freeze): a flat family never scores on a stack fitted on jump races, nor a historical
 family (or #1028's co-placer refinement, `load_stack`'s default) on a flat-only one.
 
-#1066's day cap: per variant, a race day's tickets (the races of a day come together) are capped
-at ¥30,000 over every venue before they are scored or written (`betting.day_cap`: decided at the
-T-k board's post_utc - k, then venue and race number from the race_id, a race's tickets by model /
-crowd chance, then the combination's first number); `return_per_100` and its counts are the kept
+#1066's day cap, a family's frozen spec's `research_day_cap_yen` (#1162: none for a family frozen
+since; ¥30,000 for one frozen before, its spec without the key): under a cap, per variant, a race
+day's tickets (the races of a day come together) are capped over every venue before they are
+scored or written (`betting.day_cap`: decided at the T-k board's post_utc - k, then venue and race
+number from the race_id, a race's tickets by model / crowd chance, then the combination's first
+number); `return_per_100` and its counts are the kept
 tickets', `return_per_100_uncapped`, `cap_days_bound` and `cap_tickets_dropped` descriptive
 beside them, on the row and the record's params with `day_cap`. A #1033 segment family is capped
 the same way over the races it scores. The pairings and the against comparison (below) stay
@@ -226,7 +228,9 @@ def family_spec(**names: Any) -> dict[str, Any]:
     return _spec(PlanFamily(**names))
 
 
-def _spec(fam: PlanFamily) -> dict[str, Any]:
+def _spec(fam: PlanFamily, record: Mapping | None = None) -> dict[str, Any]:
+    """`fam`'s spec; `record` is its day-cap record (`day_cap.cap_record`), betting.yaml's
+    research cap without."""
     family, stack = fam.family_id, fam.stack
     spec = {
         "family_id": family,
@@ -343,11 +347,15 @@ def _spec(fam: PlanFamily) -> dict[str, Any]:
         }
     if fam.flat_only:  # #1065; absent otherwise, so v1's, v2's and #1033's specs are unchanged
         spec["flat_only"] = True
-    return spec
+    return spec | (day_cap.cap_record() if record is None else record)
 
 
-def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
-    if registry.frozen_spec_hash(fam.family_id) != _spec_hash(_spec(fam)):
+def _check_frozen(registry: Registry, fam: PlanFamily) -> tuple[str, int | None]:
+    """The family's frozen spec hash and the race-day cap its frozen body means (#1162), else
+    `FamilyNotFrozen`."""
+    body = _spec(fam, day_cap.cap_record(registry.frozen_spec(fam.family_id)))
+    held = registry.frozen_spec_hash(fam.family_id)
+    if held != _spec_hash(body):
         named = [(V2, " --v2"), *((names, f" --segment {n}") for n, names in SEGMENTS.items())]
         flags = {PlanFamily(**k): flag for names, flag in named for k in (names, flat_names(names))}
         flag = flags.get(fam, "") + ("" if fam.flat_only else " --no-flat-only")
@@ -355,6 +363,7 @@ def _check_frozen(registry: Registry, fam: PlanFamily) -> None:
             f"{fam.family_id} is not frozen with its spec: run `horsetrack japan plans-run "
             f"freeze{flag}` first; nothing was read"
         )
+    return held, day_cap.frozen_cap(body)
 
 
 # --------------------------------------------------------------------------- the stack's p
@@ -541,18 +550,21 @@ def _close_day(
     day: date,
     buffer: Mapping[tuple[PlanSpec, int, bool], list[tuple]],
     ledger: Callable[[pd.DataFrame], Any] | None,
+    cap_yen: int | None,
 ) -> None:
-    """One race day's tickets per variant capped at the race-day cap (`betting.day_cap`, decided
-    at post - k), the kept ones gathered per race into `got.bets` and handed to `ledger`."""
+    """One race day's tickets per variant capped at `cap_yen` (None: no cap; `betting.day_cap`,
+    decided at post - k), the kept ones gathered per race into `got.bets` and handed to
+    `ledger`."""
     rows = []
     for (spec, k, placebo), tickets in buffer.items():
         key = (spec, k, placebo)
         staked = sum(t[8] for t in tickets)
         acc = got.uncapped[key]
         acc[0], acc[1] = acc[0] + staked, acc[1] + sum(t[9] for t in tickets)
-        if staked > day_cap.CAP_YEN:  # under the cap nothing is dropped: skip the frame
+        # under the cap nothing is dropped: skip the frame
+        if cap_yen is not None and staked > cap_yen:
             frame = pd.DataFrame(tickets, columns=list(_TICKET)).assign(race_date=day)
-            capped = day_cap.cap_bets(frame, checkpoint=k, ratio=frame["ratio"])
+            capped = day_cap.cap_bets(frame, checkpoint=k, ratio=frame["ratio"], cap_yen=cap_yen)
             got.dropped[key] += capped.tickets_dropped
             got.days_bound[key] += capped.days_bound
             tickets = [tickets[i] for i in capped.bets.index]
@@ -591,7 +603,7 @@ def run_study(
     report and records are the same without it. `**names`: the family (`**V2` for #835's), v1
     without."""
     fam = PlanFamily(**names)
-    _check_frozen(registry, fam)
+    digest, cap_yen = _check_frozen(registry, fam)
     out_dir = Path(out_dir)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository; write under the data dir")
@@ -606,6 +618,7 @@ def run_study(
         nowcast_for=nowcast_for,
         ordering_for=ordering_for,
         seed=seed,
+        cap_yen=cap_yen,
         ledger=ledger,
         against=rival,
     )
@@ -645,9 +658,10 @@ def run_study(
     against = [] if fam.against is None else _against(fam, got.versus, boot)
     fits = {"nowcast": sorted(got.nowcast_fits), "ordering": sorted(got.ordering_fits)}
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    digest = _spec_hash(_spec(fam))
     report_path = out_dir / f"plans-run-japan-{digest[:12]}-{stamp}.md"
-    text = _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against)
+    text = _report(
+        fam, rows, pairings, counts, fits, digest, seed, n_boot, against, cap_yen=cap_yen
+    )
     write_report(report_path, text, sources=SOURCES)
     builds = {
         "nowcast": f"nowcast-v0-folds@{_sha256(_canonical(fits['nowcast']))[:16]}",
@@ -665,7 +679,18 @@ def run_study(
         notes[JUMP_NOTE] = str(counts[JUMPS_DROPPED])
     run_ids = {
         variant: registry.append(
-            _record(fam, row, gains.get(variant), fits, builds, git_sha, level, notes, versus)
+            _record(
+                fam,
+                row,
+                gains.get(variant),
+                fits,
+                builds,
+                git_sha,
+                level,
+                notes,
+                versus,
+                cap_yen=cap_yen,
+            )
         )
         for variant, row in by_variant.items()
     }
@@ -764,14 +789,15 @@ def _score(
     nowcast_for: Callable[[date], NowcastV0],
     ordering_for: Callable[[date], OrderingFit],
     seed: int,
+    cap_yen: int | None,
     ledger: Callable[[pd.DataFrame], Any] | None = None,
     against: Mapping[str, list[tuple]] | None = None,
 ) -> _Scored:
-    """Every plan settled on every race at T-11 and T-6 (module docstring), capped per race day
-    and variant once the day's races are read (the races of a day come together, else
-    ValueError), each day's kept tickets handed to `ledger` when given; with `against` (the
-    against stack's rows), each plan built from them too on the races scored (uncapped, as the
-    pairings)."""
+    """Every plan settled on every race at T-11 and T-6 (module docstring), capped at `cap_yen`
+    (None: no cap) per race day and variant once the day's races are read (the races of a day
+    come together, else ValueError), each day's kept tickets handed to `ledger` when given; with
+    `against` (the against stack's rows), each plan built from them too on the races scored
+    (uncapped, as the pairings)."""
     got = _Scored()
     paired, counts, scored = got.paired, got.counts, got.scored
     nowcast_fits, ordering_fits, used_p = got.nowcast_fits, got.ordering_fits, got.used_p
@@ -786,7 +812,7 @@ def _score(
             continue
         if race.race_date != day:
             if day is not None:
-                _close_day(got, fam, day, buffer, ledger)
+                _close_day(got, fam, day, buffer, ledger, cap_yen)
                 closed.add(day)
                 buffer.clear()
             if race.race_date in closed:
@@ -859,7 +885,7 @@ def _score(
                         b_cost, b_ret = settled[upside][:2]
                         paired[(cover, k)].append((race.meeting_id, b_cost, b_ret, a_cost, a_ret))
     if day is not None:
-        _close_day(got, fam, day, buffer, ledger)
+        _close_day(got, fam, day, buffer, ledger, cap_yen)
     counts["race: scored"] = len(scored)
     return got
 
@@ -874,6 +900,8 @@ def _record(
     level: float,
     notes: dict[str, str],
     versus: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    cap_yen: int | None,
 ) -> RunRecord:
     n = row["n_bets"]
     vs = (versus or {}).get(row["variant"])  # #1033: the against stack's plan, same races
@@ -909,7 +937,7 @@ def _record(
         "ci_level": level,
         "nowcast_fit_ids": list(fits["nowcast"]),
         "ordering_fit_ids": list(fits["ordering"]),
-        "day_cap": day_cap.CAP_YEN,
+        "day_cap": cap_yen,
         **{name: row[name] for name in day_cap.FIGURES},
     }
     if fam.segment is not None:  # #1033: the leaderboard row's race type; v1's and v2's have none
@@ -1180,12 +1208,12 @@ def write_family_ledger(
         raise ValueError(f"no plan family {family_id!r} (have {', '.join(FAMILIES)})")
     registry = default_registry(COUNTRY) if registry is None else registry
     fam = PlanFamily(**FAMILIES[family_id])
-    _check_frozen(registry, fam)
+    spec_hash, cap_yen = _check_frozen(registry, fam)
     inputs, _ = _history_inputs(fam, against=False)  # the family's own tickets only
     stack = _stack_rows(inputs.pop("oof_p"), fam)
-    spec_hash = _spec_hash(_spec(fam))
     with bet_ledger.open_ledger(family_id=fam.family_id, spec_hash=spec_hash) as writer:
-        _score(inputs.pop("races"), stack, fam, **inputs, seed=seed, ledger=writer.add)
+        given = inputs | {"seed": seed, "cap_yen": cap_yen, "ledger": writer.add}
+        _score(given.pop("races"), stack, fam, **given)
     return writer.path, writer.rows
 
 
@@ -1196,7 +1224,7 @@ def _bounds(lo: float | None, hi: float | None) -> str:
     return "—" if lo is None or hi is None else f"[{pf._num(lo)}, {pf._num(hi)}]"
 
 
-def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against=()) -> str:
+def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against=(), *, cap_yen) -> str:
     measured = [r for r in rows if r["return_per_100"] is not None]
     versus = []
     if against:
@@ -1242,10 +1270,10 @@ def _report(fam, rows, pairings, counts, fits, digest, seed, n_boot, against=())
         "",
         f"{len(PLAN_GRID)} plans x {len(CHECKPOINTS)} checkpoints, each with its placebo twin "
         f"(the stack's p shuffled within the race) = {len(rows)} rows, {len(measured)} with a "
-        f"bet; every row, failures included. The figures are the tickets kept by the "
-        f"{day_cap.CAP_YEN} yen race-day cap (D19, per variant over every venue in decision-time "
-        "order); the uncapped return, the days the cap bound and the tickets it dropped are "
-        "descriptive:",
+        f"bet; every row, failures included. The figures are the tickets kept under "
+        f"{day_cap.cap_text(cap_yen)} (D19; a cap is per variant over every venue in "
+        "decision-time order); the uncapped return, the days a cap bound and the tickets it "
+        "dropped are descriptive:",
         "",
         "| Variant | Bets | Tickets | Meetings | Staked | Returned | Per 100 | CI | Uncapped | "
         "Days capped | Dropped |",

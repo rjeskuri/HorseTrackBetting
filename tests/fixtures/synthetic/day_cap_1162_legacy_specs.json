@@ -1,0 +1,139 @@
+{
+ "about": "Synthetic test data, not a scraped or licensed file. Frozen family spec bodies as built before ticket #1162, generated mechanically at git af19d81; do not edit by hand. hedge:hedge_run.family_spec of hedge_run_support.STACK.",
+ "hedge": {
+  "family_id": "japan-hedge-same-race-v1",
+  "study": "hedge",
+  "ticket": 1029,
+  "hypothesis_id": "P1029",
+  "sources": [
+   "jravan",
+   "jra"
+  ],
+  "hypothesis": "E15's Place cover plus an upside around the favourite where the stack rates it at least k x the crowd, read on its walk-forward fold's predicted final board at T-11 or T-6, returns more than its stake at the real final dividends under the flat stake and the race-day cap, with a smaller daily spread and drawdown than the upside alone and more than the same hedge on a shuffled p; the null, the starting point: no hedge beats the takeout, the cover alone or its placebo",
+  "grid": [
+   {
+    "upside_pool": "QUINELLA",
+    "k": 1.1
+   },
+   {
+    "upside_pool": "QUINELLA",
+    "k": 1.25
+   },
+   {
+    "upside_pool": "QUINELLA",
+    "k": 1.5
+   },
+   {
+    "upside_pool": "QUINELLA",
+    "k": 2.0
+   },
+   {
+    "upside_pool": "QUINELLA_PLACE",
+    "k": 1.1
+   },
+   {
+    "upside_pool": "QUINELLA_PLACE",
+    "k": 1.25
+   },
+   {
+    "upside_pool": "QUINELLA_PLACE",
+    "k": 1.5
+   },
+   {
+    "upside_pool": "QUINELLA_PLACE",
+    "k": 2.0
+   },
+   {
+    "upside_pool": "FORECAST",
+    "k": 1.1
+   },
+   {
+    "upside_pool": "FORECAST",
+    "k": 1.25
+   },
+   {
+    "upside_pool": "FORECAST",
+    "k": 1.5
+   },
+   {
+    "upside_pool": "FORECAST",
+    "k": 2.0
+   }
+  ],
+  "unmeasured": {
+   "pools": [
+    "FORECAST"
+   ],
+   "why": "unmeasured: no projected exacta board until #833"
+  },
+  "cover": "E15, #798's rule e15:PLACE:ranks2-3:fav-le1.5: the projected Win board's runners by ascending price, ties to the lower horse number; fires when at least three are priced and the favourite is at or under 1.5; Place on ranks 2 and 3. No E15, no hedge",
+  "upside": "every pair of the spec's pool holding the favourite and another runner priced on the T-k board whose model and crowd chances both exist and model >= k x crowd; Quinella and Wide pairs ascending, Forecast pairs in finishing order, (fav, x) and (x, fav) each on its own chances (betting.hedge.build_hedge)",
+  "stack": {
+   "member": "stack_c4_v2",
+   "rows": [
+    "stack_c4_v2-t11",
+    "stack_c4_v2-t6"
+   ],
+   "chosen": "the export of the family whose live fit current.json's 'ensemble' entry names at freeze (the fit file's 'member'); a later pointer does not move this family: a rerun on another stack is a new family",
+   "read": "plans_run.load_stack: features/japan/members/<member>-t<k>.parquet numbered from processed/jravan/runners.parquet; only <member>-t<k> at T-k",
+   "out_of_fold": "every stack row of a race read has member_fold and a member_train_end before the race day, else the run is refused (stacking.InvalidProvenance)",
+   "runners": "the stack's p (finite, positive) of the runners on the T-k board, renormalised by shadow_values.model_probabilities"
+  },
+  "chances": {
+   "model": "Quinella plans.model_chances('QUINELLA', p, ordering, starters=priced plus scratched on the T-k board, brackets=the race's); Wide hedge.wide_chances(p, ordering, starters=the same)",
+   "crowd": "Quinella plans.crowd_chances('QUINELLA', projected board, ordering): the projected Quinella board's normalised 1/odds (the v0 nowcast has no Quinella cell, so the T-k board's); Wide hedge.wide_chances(q, ordering, starters=the same), q the projected Win board's normalised 1/odds",
+   "ordering": "OrderingFolds.for_date of #797's per-fold fits (plans_run.load_ordering_folds: the manifest created last), never the in-sample fit behind current.json"
+  },
+  "nowcast": {
+   "variant": "full-era",
+   "per_race": "FoldNowcasts.nowcast_for: the fit of the fold whose test window holds the race day"
+  },
+  "projection": "predicted_final.project_board of the board named T-k with the race's fold fit (#798's)",
+  "checkpoints_min": [
+   11,
+   6
+  ],
+  "selection_labels": [
+   "predicted_final@T-11",
+   "predicted_final@T-6"
+  ],
+  "races": "#798's: predicted_final_inputs.race_inputs over v2_day_files from the first nowcast fold's test start with the Quinella and bracket rows (plans_run.race_inputs), under the lag file; a race is scored at T-k when its fold has a nowcast and an ordering fit (a KeyError from either: not scored), it has a PLACE dividends row, a T-k board and the stack's p for a runner on that board; races without an ordering fit are not scored",
+  "comparators": {
+   "cover": "E15's Place tickets alone, once per checkpoint: every hedge's cover, on exactly the scored races where E15 fires",
+   "upside": "each measured hedge's upside alone, on the same races (a race whose plan has no upside: no bet)",
+   "placebo": "each measured hedge with the model's chances from the stack's p permuted among the T-k runners of each race (plans_run._shuffled: numpy default_rng([seed, first 8 bytes of sha256(race_id), k])), the crowd's unchanged, on the same races"
+  },
+  "stake": "betting.yaml's flat_stake_yen and day_cap_yen (bets.log.load_limits), read at every run and recorded on each record; never in this spec. Every ticket stakes the flat stake; nothing here sizes or places a bet (D19)",
+  "cap": "per record and race day (every venue together) the tickets in post-time order, a stable sort keeping each race's cover before its upside; a ticket that would take the day's stake past the cap is skipped and counted, one that reaches it exactly is placed",
+  "settlement": "each ticket returns its paying dividends row per 100 yen, the stake on an is_refund row, else 0 (spread_scan._settle, as #713)",
+  "metrics": {
+   "return_per_100": "100 x returned / staked over the record's placed tickets; none without one (an unmeasured row, a failed record); n in races",
+   "ci": "D7 meeting bootstrap (predicted_final._bootstrap): one-sided, none under two meetings",
+   "level": 0.95,
+   "days": "per race day staked, returned, P&L, tickets placed and skipped and the intra-day drawdown (the largest fall of the day's cumulative P&L over its settlement steps in post-time order from its running peak, the peak from 0; a step is the day's placed tickets sharing a post time, their P&L summed, so a race's cover and upside and races at one post settle together; a skipped ticket is in no step)",
+   "pnl_sd_yen": "the sample SD (ddof 1) of the daily P&L; none under two days",
+   "max_drawdown_yen": "the largest fall of the cumulative daily P&L in date order from its running peak, the peak from 0",
+   "worst_day_yen": "the lowest daily P&L",
+   "intraday": "the median and the largest of the days' intra-day drawdowns",
+   "run_of_record": {
+    "seed": 20261201,
+    "n_boot": 1000
+   }
+  },
+  "ledger": "every placed ticket of every measured record, #1023's columns ['family_id', 'option_id', 'race_id', 'race_date', 'meeting_id', 'checkpoint', 'pool', 'combination', 'stake', 'paid', 'placebo'], at reports/ledgers/<family_id>-<spec_hash[:12]>.parquet under the data directory; option_id '<family>/<variant>', checkpoint k, pool PLACE for a cover ticket and the upside's for an upside one",
+  "holdout": "is_holdout_day days are dropped before their fold is asked; LockedHoldout is never opened",
+  "failures": "a variant without a bet is a failed record and an unmeasured row; a run that breaks after the freeze appends one failed record 'run'",
+  "leaderboard": "one row per record '<family>/<variant>' (kind rule for a hedge, comparator for the cover, upside and placebo), selection predicted_final@T-k, withheld (D21); one descriptive row '<family>/<variant>/<metric>' per day metric ('pnl_sd_yen', 'max_drawdown_yen', 'worst_day_yen', 'median_intraday_drawdown_yen', 'worst_intraday_drawdown_yen') of each measured record",
+  "verdicts": "none: every variant is a ranked row (owner reframe, 2026-11-27)",
+  "folds": {
+   "unit": "quarter",
+   "test_length": 1,
+   "step": 1,
+   "min_train": 22,
+   "window": "expanding",
+   "embargo_days": 7,
+   "anchor_month": 1
+  },
+  "fold_scheme": "walk_forward:quarter:expanding:embargo7"
+ }
+}

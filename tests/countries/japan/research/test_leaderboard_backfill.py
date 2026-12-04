@@ -764,7 +764,10 @@ def test_win5_bins_are_shown_but_not_ranked(reg):
     ranked = {r.row.option_id: r.rank for r in rank(rows)}
     text = render_markdown(rows, title="Japan leaderboard", public=True)
 
-    assert ranked[f"{FAMILY_L}/{rule}"] == 1, "the ticket rule ranks first though it returns less"
+    # #1161: the ticket rule carries no se (no CI on its rule return), so it is listed unranked;
+    # no WIN5 bin is ranked either, so none outranks it
+    assert f"{FAMILY_L}/{rule}" in ranked and ranked[f"{FAMILY_L}/{rule}"] is None
+    assert all(r is None for r in ranked.values()), ranked
     for fold, value, lo, _ in WIN5_BINS:
         option = f"{WIN5}/pool-level[carryover {fold}]"
         assert ranked[option] is None
@@ -871,7 +874,9 @@ def test_exacta_returns_become_measured_forecast_cells(reg):
         assert row.variants_searched == reg.family_size(family)
         assert row.descriptive is False, "a box return per ¥100 is a ticket return: ranked"
         assert row.licensed is False and not row.withheld
-        assert isinstance(ranks[option], int), option
+        # #1161: ranked from 1,000 races (no meetings given here); the 310-race cell is listed
+        assert isinstance(ranks[option], int) == (n >= 1000), option
+        assert option in ranks
 
 
 def test_an_exacta_cell_of_one_meeting_keeps_its_return_without_bounds(reg):

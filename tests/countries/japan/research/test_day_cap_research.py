@@ -1,36 +1,46 @@
-"""Ticket #1066: the ¥30,000 race-day cap (D19) applied before settlement in the research policies
-that bet: `research/watch_confirm.py`, `research/mining.py`'s confirmation Win bets and
-`research/plans_run.py`.
+"""Tickets #1066 and #1162: the race-day cap in the research policies that bet:
+`research/watch_confirm.py` (its placebo too), `research/mining.py`'s confirmation Win bets,
+`research/plans_run.py` and, in test_hedge_run.py, `research/hedge_run.py`.
 
-Contract pinned here (beside ``betting.day_cap.apply_day_cap``, test_day_cap.py):
+#1162 (the owner, 2026-12-05, amending D19): research scoring has no race-day cap; a family frozen
+at a cap keeps it. Contract pinned here (day_cap_support.py, beside test_day_cap.py):
 
-- A policy's tickets are capped per race day over every venue before they are settled or written
-  to a ledger: in the day's order of decision time (the race's post time less the checkpoint's k
-  minutes), then venue and race number, then the higher ratio and the lower horse number, the
-  tickets are kept while the day's stake stays within 30,000 yen (300 tickets of 100 yen).
+- A family's cap is its frozen spec body's ``research_day_cap_yen``: a body frozen by the default
+  path records betting.yaml's (committed null: no cap); one frozen with whole yen is capped at
+  them; one without the key was frozen before #1162, passes the run's frozen check as built then
+  and is capped at 30,000 yen. The run reads the frozen body: betting.yaml changed after the freeze
+  moves no family.
+- The protocol-2 families are outside this (#1148 scores them): their bodies and runs are as
+  before #1162, whatever ``research_day_cap_yen`` says (the run in test_eval_protocol_v2.py).
+- A capped policy's tickets are capped per race day over every venue before they are settled or
+  written to a ledger: in the day's order of decision time (the race's post time less the
+  checkpoint's k minutes), then venue and race number, then the higher ratio and the lower horse
+  number, the tickets are kept while the day's stake stays within the cap. An uncapped policy
+  keeps them all.
 - The harness frames (watch_confirm's and mining's: one row per race x horse x checkpoint) carry
   the spine's ``post_utc`` (tz-aware UTC), ``venue``, ``race_no`` and ``horse_no``; plans_run's
   races carry the post time on their boards (``RaceBoard.post_utc``).
-- The scored figures are the capped ones: n_bets, the return per 100 yen and its bounds, the
+- The scored figures are the kept bets': n_bets, the return per 100 yen and its bounds, the
   record's ``return_per_100`` metric and so the leaderboard row, the ledger's bets.
 - The uncapped figure stays a descriptive one, and each variant reports where the cap bound:
   ``return_per_100_uncapped`` (None or NaN without a bet), ``cap_days_bound`` (the race days
-  where a ticket was dropped) and ``cap_tickets_dropped``, as columns of the run's table
-  (watch_confirm's ``WatchResult.table``, mining's ``Confirmation.table``) or keys of the run's
-  row dicts (plans_run's ``StudyResult.rows``), and on each variant's record, in its params or as
-  a metric of that name.
-- Every record of a run carries ``params["day_cap"] == 30000``.
+  where a ticket was dropped; 0 without a cap) and ``cap_tickets_dropped``, as columns of the
+  run's table (watch_confirm's ``WatchResult.table``, mining's ``Confirmation.table``) or keys of
+  the run's row dicts (plans_run's ``StudyResult.rows``), and on each variant's record, in its
+  params or as a metric of that name.
+- Every record of a run carries ``params["day_cap"]``, the cap used (None without one).
 
-The existing synthetic worlds never reach 300 bets on a day, so their tests see the capped and
-the uncapped figures agree. Each test here adds one heavy race day of two (watch_confirm, mining)
-or four (plans_run) venues whose posts interleave, so the day's decision order is neither the
-venue order nor the race-id order. Every value is synthetic (D21).
+The existing synthetic worlds never reach 300 bets on a day. Each test here adds one heavy race
+day of two (watch_confirm, mining) or four (plans_run) venues whose posts interleave, so the day's
+decision order is neither the venue order nor the race-id order. Every value is synthetic (D21).
 """
 
 from __future__ import annotations  # noqa: I001 (the support modules sort as third-party)
 
+import contextlib
 import itertools
 import math
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -43,6 +53,7 @@ import mining_confirm_support as C
 import mining_discovery_support as D
 import plans_run_support as P
 import watch_confirm_support as W
+from day_cap_support import KEY, legacy_body, legacy_placebo_body, research_config
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.registry import Registry
@@ -59,6 +70,7 @@ MINING_HEAVY_RACES = 70  # mining: ten runners a race, so fewer races reach the 
 WATCH_K_GRID = (1.0, 1.25, 2.0, 3.0)  # the heavy day binds the low ks only
 BASE_VENUE = "05"
 DESCRIPTIVE = ("return_per_100_uncapped", "cap_days_bound", "cap_tickets_dropped")
+MOVED = 5000  # a research cap written into betting.yaml after a family was frozen
 
 
 def _forbid_holdout(mp: pytest.MonkeyPatch) -> None:
@@ -76,6 +88,48 @@ def new_registry(root: Path) -> Registry:
 
 def members_dir(data_dir: Path) -> Path:
     return data_dir / "features" / "japan" / "members"
+
+
+# --------------------------------------------------------------------------- how a family is frozen
+
+
+@dataclass(frozen=True)
+class Mode:
+    """How a family was frozen and what its run must cap at."""
+
+    name: str
+    cap: int | None  # yen a race day; None: no cap
+    frozen_under: int | None = None  # betting.yaml's research cap at the freeze, None: committed
+    run_under: int | None = None  # ... at the run
+
+
+def modes(own: int) -> list:
+    """The default freeze (no cap), the same with betting.yaml capped afterwards, a body frozen
+    before #1162 (30,000) and a family frozen at `own` yen."""
+    table = (
+        Mode("new", None),
+        Mode("new-config-moved", None, run_under=MOVED),
+        Mode("legacy", CAP_YEN, run_under=MOVED),
+        Mode("frozen-with-a-cap", own, frozen_under=own),
+    )
+    return [pytest.param(m, id=m.name) for m in table]
+
+
+def configured(root: Path, value: int | None):
+    return contextlib.nullcontext() if value is None else research_config(root, value)
+
+
+def freeze_body(registry: Registry, family: str, mode: Mode, root: Path, build, old=None):
+    """Freeze `family` as `mode` says: `build()`'s body under the mode's betting.yaml, which it
+    must record, or the body from before #1162 (`old(build())`, default `legacy_body`)."""
+    with configured(root / f"freeze-{family}", mode.frozen_under):
+        body = build()
+        if mode.name == "legacy":
+            body = (old or legacy_body)(body)
+        else:
+            assert KEY in body, f"a family frozen from now on records {KEY}"
+            assert body[KEY] == mode.frozen_under, (mode.name, body[KEY])
+        registry.freeze_family(family, body)
 
 
 # --------------------------------------------------------------------------- the heavy day
@@ -117,11 +171,11 @@ def with_spine(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def own_cap(
-    rows: pd.DataFrame, *, checkpoint: int, ratio: np.ndarray, bet: np.ndarray
+    rows: pd.DataFrame, *, checkpoint: int, ratio: np.ndarray, bet: np.ndarray, cap: int | None
 ) -> np.ndarray:
     """The kept mask of the 100-yen tickets `bet` on `rows`, from first principles: per race day,
     in the order of post_utc - checkpoint minutes, venue, race_no, the higher ratio, the lower
-    horse_no, while the day's stake stays within the cap."""
+    horse_no, while the day's stake stays within `cap` yen (None: every ticket)."""
     keyed = pd.DataFrame(
         {
             "day": [str(d) for d in rows["race_date"]],
@@ -139,7 +193,7 @@ def own_cap(
     ordered = keyed.sort_values(["day", "decision", "venue", "race_no", "neg_ratio", "horse_no"])
     rank = ordered.groupby("day").cumcount().to_numpy()
     kept = np.zeros(len(rows), dtype=bool)
-    kept[ordered["at"].to_numpy()] = rank < CAP_YEN // int(STAKE)
+    kept[ordered["at"].to_numpy()] = True if cap is None else rank < cap // int(STAKE)
     return kept
 
 
@@ -181,6 +235,13 @@ def metric(record, name: str):
     return found[0] if found else None
 
 
+def per_day_most(rows: pd.DataFrame, bet: np.ndarray) -> int:
+    """The most tickets `bet` places on one race day."""
+    if not bet.any():
+        return 0
+    return int(pd.Series(rows["race_date"].astype(str).to_numpy()[bet]).value_counts().max())
+
+
 def same(a, b, rel: float = 1e-9) -> bool:
     if a is None or (isinstance(a, float) and math.isnan(a)):
         return b is None or (isinstance(b, float) and math.isnan(b))
@@ -211,14 +272,8 @@ def watch_world() -> S.World:
     return S.World(frame=frame, members=pd.concat(members, ignore_index=True))
 
 
-def test_watch_confirm_scores_the_capped_bets(tmp_path):
-    from horsetrack.countries.japan.research import watch_confirm as wc
-
-    world = watch_world()
-    data_dir = tmp_path / "data"
-    files = S.write_members(world.members, tmp_path / "inputs")
-    registry = new_registry(tmp_path)
-    spec = wc.watch_spec(
+def own_watch_spec(wc):
+    return wc.watch_spec(
         stack=E.ensemble_spec(**{**E.V2, "members": (S.BOARD, S.FORM)}),
         points=((1.0, False),),
         k_grid=WATCH_K_GRID,
@@ -228,17 +283,48 @@ def test_watch_confirm_scores_the_capped_bets(tmp_path):
         n_boot=30,
         seed=1066,
     )
+
+
+@pytest.mark.parametrize("mode", modes(own=20_000))
+def test_watch_confirm_scores_at_its_frozen_cap(mode, tmp_path):
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    world = watch_world()
+    data_dir = tmp_path / "data"
+    files = S.write_members(world.members, tmp_path / "inputs")
+    registry = new_registry(tmp_path)
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
         _forbid_holdout(mp)
-        wc.freeze(registry, spec)
-        result = wc.run(
-            files, frame=world.frame, spec=spec, registry=registry, out_dir=data_dir / "reports"
-        )
+        with configured(tmp_path / "cfg-freeze", mode.frozen_under):
+            spec = own_watch_spec(wc)
+            body = wc.family_spec(spec)
+            placebo = wc.placebo_family_spec(spec)
+            if mode.name == "legacy":
+                registry.freeze_family(spec.family_id, legacy_body(body))
+                registry.freeze_family(placebo["family_id"], legacy_placebo_body(placebo, body))
+            else:
+                for frozen in (body, placebo):
+                    assert KEY in frozen, f"a family frozen from now on records {KEY}"
+                    assert frozen[KEY] == mode.frozen_under, (mode.name, frozen[KEY])
+                wc.freeze(registry, spec)  # the default freeze paths
+                wc.freeze_placebo(registry, spec)
+        with configured(tmp_path / "cfg-run", mode.run_under):
+            spec = own_watch_spec(wc)  # built again, as the command builds it at the run
+            result = wc.run(
+                files, frame=world.frame, spec=spec, registry=registry,
+                out_dir=data_dir / "reports",
+            )  # fmt: skip
+            placebo_result = wc.run_placebo(
+                files, frame=world.frame, spec=spec, registry=registry,
+                out_dir=data_dir / "reports",
+            )  # fmt: skip
 
     records = [r for r in registry.records() if r.family_id == spec.family_id]
     scored = [r for r in records if r.status == "scored"]
-    assert scored and all(r.params.get("day_cap") == CAP_YEN for r in scored)
+    assert scored
+    for r in scored:
+        assert "day_cap" in r.params and r.params["day_cap"] == mode.cap, r.variant
     table = result.table.set_index("variant")
     for column in DESCRIPTIVE:
         assert column in table.columns, f"the run's table has no {column}"
@@ -246,7 +332,7 @@ def test_watch_confirm_scores_the_capped_bets(tmp_path):
     ledger = pd.read_parquet(result.ledger)
     options = ledger["option_id"].astype(str).to_numpy()
 
-    bound, unbound = 0, 0
+    bound, unbound, heavy = 0, 0, 0
     for r in (r for r in scored if r.params.get("rule") == "fixed_k"):
         cp, k = int(r.params["checkpoint"]), float(r.params["k"])
         export = S.read_export(members_dir(data_dir), str(r.params["member"]))
@@ -254,7 +340,9 @@ def test_watch_confirm_scores_the_capped_bets(tmp_path):
         ratio = W.ratio(rows)
         assert S.closest_ratio_gap(rows, k) > 1e-9, "premise: no ratio sits on k"
         bet = ratio >= k
-        want = own_summary(rows, bet, own_cap(rows, checkpoint=cp, ratio=ratio, bet=bet))
+        kept = own_cap(rows, checkpoint=cp, ratio=ratio, bet=bet, cap=mode.cap)
+        want = own_summary(rows, bet, kept)
+        heavy += per_day_most(rows, bet) > CAP_YEN // int(STAKE)
         if want["cap_tickets_dropped"]:
             bound += 1
             assert want["return_per_100"] != pytest.approx(want["return_per_100_uncapped"])
@@ -277,10 +365,14 @@ def test_watch_confirm_scores_the_capped_bets(tmp_path):
         sub = ledger.loc[options == f"{r.family_id}/{r.variant}"]
         assert len(sub) == want["n_bets"], r.variant
         assert float(sub["paid"].sum()) == pytest.approx(want["paid"]), r.variant
-    assert bound >= 2 and unbound >= 1, "premise: the heavy day binds some ks and not others"
+    assert heavy >= 2, "premise: the heavy day stakes past 30,000 yen at some ks"
+    if mode.cap is None:
+        assert bound == 0
+    else:
+        assert bound >= 2 and unbound >= 1, "premise: the heavy day binds some ks and not others"
 
     # a T-6 rule without a model (every runner whose share rose) is capped on the same day:
-    # its bets are each day's first 300 at most, whichever of a race's runners the cut keeps
+    # its bets are each day's first cap / 100 at most, whichever of a race's runners the cut keeps
     move = next(r for r in scored if r.params.get("rule") == "crowd_move")
     point = next(r for r in scored if r.params.get("rule") == "fixed_k")
     member = str(point.params["member"]).replace("-t11", "-t{}").replace("-t6", "-t{}")
@@ -295,11 +387,61 @@ def test_watch_confirm_scores_the_capped_bets(tmp_path):
     )
     rose = (both["ln_q_proj_6"] - both["ln_q_proj"]).to_numpy() > float(move.params["c"])
     per_day = pd.Series(rose).groupby(both["race_date"].astype(str).to_numpy()).sum()
-    assert per_day.max() > 300, "premise: the crowd's move bets past the cap on the heavy day"
-    capped = int(np.minimum(per_day.to_numpy(), 300).sum())
+    assert per_day.max() > 300, "premise: the crowd's move bets past 30,000 yen on the heavy day"
+    limit = len(rose) if mode.cap is None else mode.cap // int(STAKE)
+    capped = int(np.minimum(per_day.to_numpy(), limit).sum())
     assert int(metric(move, "n_bets").value) == capped
     assert int(record_field(move, "cap_tickets_dropped")) == int(rose.sum()) - capped
-    assert int(record_field(move, "cap_days_bound")) == int((per_day > 300).sum())
+    assert int(record_field(move, "cap_days_bound")) == int((per_day > limit).sum())
+
+    # #1064's placebo family, a family of its own with the same rule for its cap
+    fakes = [r for r in registry.records() if r.family_id == placebo["family_id"]]
+    assert fakes and all(r.status == "scored" for r in fakes)
+    bets = pd.read_parquet(placebo_result.ledger)
+    most = bets.groupby([bets["option_id"].astype(str), bets["race_date"].astype(str)]).size()
+    dropped = 0
+    for r in fakes:
+        assert "day_cap" in r.params and r.params["day_cap"] == mode.cap, r.variant
+        dropped += int(record_field(r, "cap_tickets_dropped"))
+        n = int(metric(r, "n_bets").value)
+        assert len(bets.loc[bets["option_id"].astype(str) == f"{r.family_id}/{r.variant}"]) == n
+    if mode.cap is None:
+        assert dropped == 0
+        assert most.max() > CAP_YEN // int(STAKE), "premise: a placebo day stakes past 30,000"
+    else:
+        assert dropped > 0 and most.max() == mode.cap // int(STAKE)
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["all-races", "flat"])
+def test_a_protocol_2_watch_body_takes_no_research_cap(flat, tmp_path):
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    def bodies() -> tuple[dict, dict]:
+        spec = wc.flat_watch_spec(protocol=2) if flat else wc.watch_spec(protocol=2)
+        return wc.family_spec(spec), wc.placebo_family_spec(spec)
+
+    committed = bodies()
+    for body in committed:
+        assert KEY not in body, body["family_id"]
+        assert body["day_cap_yen"] == CAP_YEN, body["family_id"]  # betting.yaml's day_cap_yen
+    for value in (MOVED, 45_000):
+        with research_config(tmp_path / f"research-{value}", value):
+            assert bodies() == committed, value
+
+
+def test_a_protocol_2_watch_run_refuses_a_day_cap_it_was_not_frozen_with(tmp_path, monkeypatch):
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    _forbid_holdout(monkeypatch)
+    registry = new_registry(tmp_path)
+    wc.freeze(registry, wc.watch_spec(protocol=2))
+    with pytest.raises(wc.FamilyNotFrozen):
+        wc.run(
+            {}, frame=pd.DataFrame(), spec=wc.watch_spec(protocol=2, day_cap_yen=12_000),
+            registry=registry, out_dir=tmp_path / "data" / "reports",
+        )  # fmt: skip
+    assert not list(registry.records())
 
 
 # --------------------------------------------------------------------------- mining
@@ -319,13 +461,15 @@ def mining_frame() -> pd.DataFrame:
     return with_spine(pd.concat(parts, ignore_index=True))
 
 
-def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
+@pytest.mark.parametrize("mode", modes(own=20_000))
+def test_mining_confirmation_scores_at_its_frozen_cap(mode, tmp_path):
     from horsetrack.countries.japan.research import mining
 
     frame = mining_frame()
     spec = C.spec("japan-mining-1066-cap")
     registry = new_registry(tmp_path)
     data_dir = tmp_path / "data"
+    family = f"{spec.family_id}-confirmation"
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
         _forbid_holdout(mp)
@@ -333,11 +477,14 @@ def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
             C.early(frame), spec, registry=registry, out_dir=data_dir / "reports"
         )
         assert C.survivor_set(discovery) == C.SURVIVORS  # the premise: the planted features
-        family = f"{spec.family_id}-confirmation"
-        registry.freeze_family(family, mining.confirmation_spec(spec, discovery, n_boot=40))
-        result = mining.confirm(
-            frame, spec, discovery, registry=registry, out_dir=data_dir / "reports", n_boot=40
-        )
+        freeze_body(
+            registry, family, mode, tmp_path,
+            lambda: mining.confirmation_spec(spec, discovery, n_boot=40),
+        )  # fmt: skip
+        with configured(tmp_path / "cfg-run", mode.run_under):
+            result = mining.confirm(
+                frame, spec, discovery, registry=registry, out_dir=data_dir / "reports", n_boot=40
+            )
 
     table = result.table
     for column in DESCRIPTIVE:
@@ -347,7 +494,7 @@ def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
         for r in registry.records()
         if r.family_id == family
     }
-    bound, unbound = 0, 0
+    bound, unbound, heavy = 0, 0, 0
     for row in table.itertuples(index=False):
         if row.status != "scored":
             continue
@@ -357,7 +504,9 @@ def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
         ratio = rows["p"].to_numpy(dtype=float) / np.exp(rows["ln_q_proj"].to_numpy(dtype=float))
         assert C.closest_ratio_gap(rows, k) > 1e-7, "premise: no ratio sits on k"
         bet = ratio >= k
-        want = own_summary(rows, bet, own_cap(rows, checkpoint=cp, ratio=ratio, bet=bet))
+        kept = own_cap(rows, checkpoint=cp, ratio=ratio, bet=bet, cap=mode.cap)
+        want = own_summary(rows, bet, kept)
+        heavy += per_day_most(rows, bet) > CAP_YEN // int(STAKE)
         key = (str(row.run), cp, k)
         if want["cap_tickets_dropped"]:
             bound += 1
@@ -371,7 +520,7 @@ def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
             assert same(getattr(row, name), want[name]), (key, name)
 
         record = records[key]
-        assert record.params.get("day_cap") == CAP_YEN, key
+        assert "day_cap" in record.params and record.params["day_cap"] == mode.cap, key
         if want["n_bets"]:
             got = metric(record, "return_per_100")
             assert got is not None and same(got.value, want["return_per_100"]), key
@@ -379,7 +528,11 @@ def test_mining_confirmation_scores_the_capped_win_bets(tmp_path):
             assert int(metric(record, "n_bets").value) == want["n_bets"], key
         for name in DESCRIPTIVE:
             assert same(record_field(record, name), want[name]), (key, name)
-    assert bound >= 1 and unbound >= 1, "premise: the heavy day binds some ks and not others"
+    assert heavy >= 1, "premise: the heavy day stakes past 30,000 yen at some k"
+    if mode.cap is None:
+        assert bound == 0
+    else:
+        assert bound >= 1 and unbound >= 1, "premise: the heavy day binds some ks and not others"
 
 
 # --------------------------------------------------------------------------- plans_run
@@ -525,28 +678,30 @@ def hand_paid(pool: str, combo: tuple, hit: bool) -> float:
     return 0.0
 
 
-def test_plans_run_scores_the_capped_tickets(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", modes(own=24_000))
+def test_plans_run_scores_at_its_frozen_cap(mode, tmp_path, monkeypatch):
     from horsetrack.countries.japan.research import plans_run
 
     monkeypatch.setenv(P.DATA_VAR, str(tmp_path / "data"))
     _forbid_holdout(monkeypatch)
     world, card = plan_world(), plan_card()
     registry = P.temp_registry(tmp_path)
-    registry.freeze_family(plans_run.FAMILY, plans_run.family_spec())
+    freeze_body(registry, plans_run.FAMILY, mode, tmp_path, plans_run.family_spec)
     flat = P.make_nowcast(0.0, "synthetic-flat")  # mu = 0 everywhere: projected = observed
     fit = P.ordering_fit("2020Q1")
     handed: list[pd.DataFrame] = []
-    result = plans_run.run_study(
-        races=plan_races(world, card),
-        oof_p=plan_oof(card),
-        nowcast_for=lambda day: flat,
-        ordering_for=lambda day: fit,
-        registry=registry,
-        out_dir=tmp_path / "data" / "reports",
-        seed=P.SEED,
-        n_boot=P.N_BOOT,
-        ledger=handed.append,
-    )
+    with configured(tmp_path / "cfg-run", mode.run_under):
+        result = plans_run.run_study(
+            races=plan_races(world, card),
+            oof_p=plan_oof(card),
+            nowcast_for=lambda day: flat,
+            ordering_for=lambda day: fit,
+            registry=registry,
+            out_dir=tmp_path / "data" / "reports",
+            seed=P.SEED,
+            n_boot=P.N_BOOT,
+            ledger=handed.append,
+        )
     rows = {
         (
             r["pool"],
@@ -559,20 +714,25 @@ def test_plans_run_scores_the_capped_tickets(tmp_path, monkeypatch):
     }
     ledger = pd.concat(handed, ignore_index=True)
     records = {r.variant: r for r in registry.records() if r.family_id == plans_run.FAMILY}
-    assert records and all(r.params.get("day_cap") == CAP_YEN for r in records.values())
+    assert records
+    for r in records.values():
+        assert "day_cap" in r.params and r.params["day_cap"] == mode.cap, r.variant
 
     by_post = sorted(card, key=lambda race: (race[1], race[3]))  # each day by its posts
-    bound = 0
+    limit = math.inf if mode.cap is None else mode.cap // int(STAKE)
+    busy = sum(race[1] == BUSY_DAY for race in card)
+    bound, heavy = 0, 0
     for (pool, cover_n, k), tickets in hand_tickets().items():
         per_race = len(tickets)
+        heavy += per_race * busy > CAP_YEN // int(STAKE)
         kept_races, dropped, days_bound = [], 0, set()
         spent: dict[date, int] = {}
         for _, day, _, _, hit in by_post:
-            if spent.get(day, 0) + per_race <= CAP_YEN // int(STAKE):
+            if spent.get(day, 0) + per_race <= limit:
                 spent[day] = spent.get(day, 0) + per_race
                 kept_races.append(hit)
             else:  # the day is full: every later race of it is dropped whole
-                assert spent.get(day, 0) == CAP_YEN // int(STAKE), "premise: cut on a race edge"
+                assert spent.get(day, 0) == limit, "premise: cut on a race edge"
                 dropped += per_race
                 days_bound.add(day)
         each = {hit: sum(hand_paid(pool, c, hit) for c in tickets) for hit in (True, False)}
@@ -602,4 +762,5 @@ def test_plans_run_scores_the_capped_tickets(tmp_path, monkeypatch):
             assert len(sub) == n_tickets, where
             assert float(sub["paid"].sum()) == pytest.approx(returned), where
             assert set(sub["race_date"].map(str)) <= {str(BUSY_DAY), str(QUIET_DAY)}
-    assert bound >= 3, "premise: the busy day binds several plans"
+    assert heavy >= 3, "premise: several plans stake past 30,000 yen on the busy day"
+    assert bound == 0 if mode.cap is None else bound >= 3, bound

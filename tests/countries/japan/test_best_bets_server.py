@@ -224,7 +224,7 @@ def test_best_bets_is_gated_by_the_token(serve, clock):
     granted = best(srv, "TOK", "&t=" + ACCESS)
     check(granted, "TOK", 1, 11, False, "A")
     cookie = granted.headers["Set-Cookie"].split(";")[0]
-    # KYO 3 at post - 22: T-11, its page stamped 10:09 not fetched yet (#1103): no bet
+    # KYO 3 at post - 22: T-11 is decided from post - 11 on (#1141): awaited, no bet
     check(best(srv, "KYO", headers={"Cookie": cookie}), "KYO", 3, 11, False, None)
 
 
