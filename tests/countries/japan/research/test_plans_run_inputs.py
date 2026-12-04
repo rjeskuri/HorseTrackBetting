@@ -74,8 +74,10 @@ JST = timezone(timedelta(hours=9))
 LAG = BoardLag(lag_s=75, post_close_min=2)
 FINAL_MIN = -1.0  # the final capture, a minute after the post
 STUDY_STAMPS = (13, 11, 9, 6, 3)  # T-11 and T-6 read the captures stamped 11 and 6 under LAG
-RUN = ["japan", "plans-run", "run"]
-FREEZE = ["japan", "plans-run", "freeze"]
+# #1065: P.FAMILY (v1) is the historical path, named by `--no-flat-only`; the flag-less
+# default is the flat-only family (test_plans_run.py)
+RUN = ["japan", "plans-run", "run", "--no-flat-only"]
+FREEZE = ["japan", "plans-run", "freeze", "--no-flat-only"]
 IN_SAMPLE = "synthetic-ordering-in-sample"  # fitted on every day: never a race's ordering
 STACK_FILES = "stack_c4_v1-t*.parquet"
 N_RECORDS = 2 * len(PLAN_GRID) * len(P.CHECKPOINTS)  # every variant x checkpoint, placebo too

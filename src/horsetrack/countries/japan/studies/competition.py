@@ -23,6 +23,11 @@ in the REFF_WINDOW_DAYS before the fold's first day, 00:00 JST) and an unconnect
 (`reff_buckets`; 05 H12, the precision weighting itself is #98's E41). A failure of the R_eff stage
 fails the REFF record alone: the four variants still score.
 
+The run also writes the per-runner out-of-fold export (#751) for #98's meld: race_id, horse_id,
+race_date, oof_fold (the outer quarter's test_start) and each fitted variant's u and se_u
+(`member_export`), under `$HORSETRACK_DATA_DIR/features/japan/` named by the report's stem, with
+its sha256 in every record's data_builds (EXPORT).
+
 The sire is JRA-VAN's, so every figure is withheld (D21): the report goes under the data dir
 through `write_report`, the records carry the source `jravan` and the committed summary withholds
 them. The spec is frozen before any row is read; holdout days are never read; nothing is adopted
@@ -80,6 +85,7 @@ FAMILY_ID = "japan-c2-competition-final-win"
 SOURCES = ("jra", "jravan")
 BOOTSTRAP_SEED = 531  # reproducibility only; scoring.yaml signs no seed
 ARTIFACTS = "competition_artifacts"  # the data_builds entry naming a run's report stem
+EXPORT = "competition_export"  # the data_builds entry naming the export and its sha256 (#751)
 POOLED = ability.POOLED  # #92's pooled member: the base every variant adds terms to
 TERMS = ("field_mean", "field_max", competition.INTERACTION)
 COMBINED = "field_all"
@@ -399,9 +405,9 @@ def score_variants(
 
 
 def variant_members(level1, members, states, outer, selection, log=print):
-    """Each VARIANTS member's u on the outer folds' test rows (NaN elsewhere): the base's
-    AbilityModel at the fold's selection with the variant's terms added; and each failed
-    variant's error (its u is left out)."""
+    """Each VARIANTS member's u and se_u on the outer folds' test rows (NaN elsewhere): the
+    base's AbilityModel at the fold's selection with the variant's terms added; and each failed
+    variant's error (its u and se are left out)."""
     numeric = pd.DataFrame(  # #92's level1_grid encoding: ids as codes
         {
             col: pd.factorize(level1[col].to_numpy(dtype=object))[0]
@@ -412,6 +418,7 @@ def variant_members(level1, members, states, outer, selection, log=print):
     )
     field: dict[float, pd.DataFrame] = {}
     u = {name: np.full(len(level1), np.nan) for name in VARIANTS}
+    se = {name: np.full(len(level1), np.nan) for name in VARIANTS}
     errors: dict[str, str] = {}
     for fold, pick in zip(outer, selection, strict=True):
         drift, scale = pick["drift_var_per_day"], pick["scale"]
@@ -430,12 +437,30 @@ def variant_members(level1, members, states, outer, selection, log=print):
                 k=3, discounts=w, entity_cols=ability.ENTITIES, features=[ability.RATING, *terms]
             )
             try:
-                u[name][fold.test_idx] = model.fit(train).predict(test)["u"].to_numpy()
+                pred = model.fit(train).predict(test)
+                u[name][fold.test_idx] = pred["u"].to_numpy()
+                se[name][fold.test_idx] = pred["se_u"].to_numpy()
             except Exception as exc:  # a failed variant is a failed record, never dropped
                 errors[name] = f"{type(exc).__name__}: {exc}"
         state = f"failed {sorted(errors)}" if errors else "fitted"
         log(f"  variants on {fold.test_start}: {state}")
-    return {n: v for n, v in u.items() if n not in errors}, errors
+    kept = [n for n in VARIANTS if n not in errors]
+    return {n: u[n] for n in kept}, {n: se[n] for n in kept}, errors
+
+
+def member_export(level1: pd.DataFrame, u: dict, se: dict, outer) -> pd.DataFrame:
+    """Each member's u and se_u per level-1 runner in an outer fold's test rows (positions):
+    race_id, horse_id, race_date, oof_fold (the fold's test_start), u_<name>, se_u_<name>."""
+    fold_of = np.full(len(level1), None, dtype=object)
+    for fold in outer:
+        fold_of[fold.test_idx] = fold.test_start.isoformat()
+    keep = fold_of != None  # noqa: E711
+    out = level1.loc[keep, ["race_id", "horse_id", "race_date"]].reset_index(drop=True)
+    out["oof_fold"] = pd.Series(fold_of[keep], dtype="string")
+    for name, v in u.items():
+        out[f"u_{name}"] = np.asarray(v, dtype=float)[keep]
+        out[f"se_u_{name}"] = np.asarray(se[name], dtype=float)[keep]
+    return out
 
 
 def member_rows(price: pd.DataFrame, level1: pd.DataFrame, u: dict, first) -> tuple:
@@ -467,8 +492,9 @@ def load_inputs(log=print) -> ability.Inputs:
     return ability.load_inputs(log=log)
 
 
-def compute_study(inputs: ability.Inputs, spec: dict, scheme, log=print) -> Study:
-    """Every variant on `inputs`. Pure: no file or registry I/O."""
+def compute_study(inputs: ability.Inputs, spec: dict, scheme, log=print) -> tuple:
+    """Every variant on `inputs`, and the out-of-fold export (`member_export`). Pure: no file
+    or registry I/O."""
     level1, price = inputs.level1, inputs.price
     counts = dict(inputs.counts)
     fold_scheme = "walk_forward:" + json.dumps(spec["folds"], sort_keys=True)
@@ -486,7 +512,8 @@ def compute_study(inputs: ability.Inputs, spec: dict, scheme, log=print) -> Stud
     u = {POOLED: ability.level1_members(level1, grid, outer, selection)[0][POOLED]}
     del grid
     log(f"variant fits on {len(outer)} outer folds")
-    fitted, errors = variant_members(level1, members, states, outer, selection, log=log)
+    fitted, se, errors = variant_members(level1, members, states, outer, selection, log=log)
+    export = member_export(level1, fitted, se, outer)
     u |= fitted
 
     folds2 = walk_forward(price["race_date"], scheme=scheme)
@@ -505,7 +532,7 @@ def compute_study(inputs: ability.Inputs, spec: dict, scheme, log=print) -> Stud
     study.counts = counts | member_counts | study.counts
     study.counts["variant_level1_failures"] = len(errors)
     study.tables["selection"] = selection
-    return study
+    return study, export
 
 
 # --------------------------------------------------------------------------- the run
@@ -572,14 +599,19 @@ def artifact_stem(spec_hash: str, builds: dict) -> str:
     return f"competition-{COUNTRY}-{spec_hash[:12]}-{digest[:12]}"
 
 
-def _record(variant: Variant, git_sha: str, builds: dict, spec_hash: str, *, artifacts=True):
-    """The variant's registry record; `artifacts=False` for an aborted run (no report)."""
+def _record(
+    variant: Variant, git_sha: str, builds: dict, spec_hash: str, *, artifacts=True, export=None
+):
+    """The variant's registry record; `artifacts=False` for an aborted run (no report);
+    `export`: the export's path and sha256 (EXPORT)."""
     params = dict(variant.params) | {"spec_sha256": spec_hash}
     if variant.error:
         params["error"] = variant.error
     data_builds = dict(builds)
     if artifacts:
         data_builds[ARTIFACTS] = f"reports/{COUNTRY}@{artifact_stem(spec_hash, builds)}"
+    if export is not None:
+        data_builds[EXPORT] = export
     return RunRecord(
         hypothesis_id=variant.hypothesis_id,
         family_id=FAMILY_ID,
@@ -618,8 +650,9 @@ def write_committed_summary(registry) -> None:
 
 
 def run_study(*, out_dir: Path | None = None, log=print) -> dict:
-    """Freeze the spec, read Japan's development data, score every variant, append the
-    records and write the private report and the committed summary."""
+    """Freeze the spec, read Japan's development data, score every variant, write the export,
+    append the records (each citing the export's sha256) and write the private report and the
+    committed summary."""
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     scheme = load_country_scheme(COUNTRY)
     spec = build_spec(scheme, {**bootstrap_settings(), "seed": BOOTSTRAP_SEED})
@@ -628,7 +661,7 @@ def run_study(*, out_dir: Path | None = None, log=print) -> dict:
     git_sha = _git_sha()
     builds = {**store_builds(), **ability.pedigree_build()}
     try:
-        study = compute_study(load_inputs(log=log), spec, scheme, log=log)
+        study, export = compute_study(load_inputs(log=log), spec, scheme, log=log)
     except Exception as exc:
         fold_scheme = "walk_forward:" + json.dumps(spec["folds"], sort_keys=True)
         for hypothesis, name in PLANNED:
@@ -644,22 +677,30 @@ def run_study(*, out_dir: Path | None = None, log=print) -> dict:
         write_committed_summary(registry)
         raise
 
+    stem = artifact_stem(spec_hash, builds)
+    # The export first, under the data dir (D21): every record cites its sha256.
+    export_path = paths.data_dir() / "features" / COUNTRY / f"{stem}.parquet"
+    export_path.parent.mkdir(parents=True, exist_ok=True)
+    export.to_parquet(export_path, index=False)
+    export_sha = hashlib.sha256(export_path.read_bytes()).hexdigest()
+    cited = f"features/{COUNTRY}/{export_path.name}@sha256:{export_sha}"
+
     blank = {_run_id(dataclasses.replace(r, git_sha="")): r for r in registry.records(FAMILY_ID)}
     record_ids, appended = {}, []
     for variant in study.variants:
-        record = _record(variant, git_sha, builds, spec_hash)
+        record = _record(variant, git_sha, builds, spec_hash, export=cited)
         same = blank.get(_run_id(dataclasses.replace(record, git_sha="")))
         if same is None:
             record_ids[variant.name] = registry.append(record)
             appended.append(variant.name)
         else:  # the same run reproduced at another commit
             record_ids[variant.name] = _run_id(same)
-    stem = artifact_stem(spec_hash, builds)
     about = {
         "family": f"`{FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "base": f"`{ability.FAMILY_ID}`'s pooled member",
         "git": git_sha,
         "data": ", ".join(builds.values()),
+        "export": f"`{cited}`",
         "records": f"{len(appended)} appended; {len(record_ids) - len(appended)} already held",
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -679,6 +720,7 @@ def run_study(*, out_dir: Path | None = None, log=print) -> dict:
         "spec_hash": spec_hash,
         "artifact_stem": stem,
         "report_path": str(report),
+        "export_path": str(export_path),
         "registry_path": str(registry.path),
         "records_appended": len(appended),
         "record_ids": {name: rid[:16] for name, rid in record_ids.items()},

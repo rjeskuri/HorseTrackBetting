@@ -322,8 +322,12 @@ def pool_total(board: Board, pool: str, i: int) -> float:
     return float(base[pool] + 10_000 * i + 100 * board.race_no)
 
 
-def board_rows(board: Board) -> list[dict]:
-    """Every day-file row of `board`'s captures, in `logger.compact.SCHEMA`'s columns."""
+def board_rows(
+    board: Board, mark: str = "SCR", mark_pools: tuple[str, ...] = ("WIN", "PLACE")
+) -> list[dict]:
+    """Every day-file row of `board`'s captures, in `logger.compact.SCHEMA`'s columns. A scratched
+    runner's rows in `mark_pools` carry `mark` as status_raw with null odds (our logger writes
+    'SCR', JRA-VAN history '****' or '----'); its rows in the other pools stay priced."""
     post = board.post_utc
     venue = fs.venue_of(board.race_id)
     horses = range(1, len(board.horses) + 1)
@@ -353,15 +357,19 @@ def board_rows(board: Board) -> list[dict]:
                     base
                     | {"pool": "WIN", "combination": str(h)}
                     | (
-                        {"odds": None, "status_raw": "SCR"}
-                        if scr
+                        {"odds": None, "status_raw": mark}
+                        if scr and "WIN" in mark_pools
                         else {"odds": win_odds(board, h, i)}
                     )
                 )
             rows.append(
                 base
                 | {"pool": "PLACE", "combination": str(h)}
-                | ({"odds": None, "status_raw": "SCR"} if scr else {"odds": lo, "odds_hi": hi})
+                | (
+                    {"odds": None, "status_raw": mark}
+                    if scr and "PLACE" in mark_pools
+                    else {"odds": lo, "odds_hi": hi}
+                )
             )
         for a in horses:
             for b in horses:
@@ -384,16 +392,17 @@ def board_rows(board: Board) -> list[dict]:
     return rows
 
 
-def day_rows() -> list[dict]:
-    rows = [r for b in BOARDS for r in board_rows(b)]
+def day_rows(mark: str = "SCR", mark_pools: tuple[str, ...] = ("WIN", "PLACE")) -> list[dict]:
+    rows = [r for b in BOARDS for r in board_rows(b, mark, mark_pools)]
     rows.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
     return rows
 
 
-def write_day(data: Path) -> None:
+def write_day(data: Path, rows: list[dict] | None = None) -> None:
     path = data / "processed" / "jravan" / "odds_timeseries" / "2025-03-01.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.Table.from_pylist(day_rows(), schema=SCHEMA), path)
+    table = pa.Table.from_pylist(day_rows() if rows is None else rows, schema=SCHEMA)
+    pq.write_table(table, path)
 
 
 def write_lag(data: Path, lag: BoardLag) -> None:
@@ -686,6 +695,68 @@ def test_a_runner_scratched_at_the_checkpoint_has_no_price_and_scratched_true(da
             mate = rows[f"board_{cp}"][(R11.race_id, other)]
             assert bool(col(mate, cp, "scratched")) is False, (cp, other)
             assert not missing(col(mate, cp, "win_odds")), (cp, other)
+
+
+# JRA-VAN history marks a scratch '****' (cancelled after sale) or '----' (cancelled before sale),
+# padded to the field width in the raw record; '0000' is no votes, not a scratch (#1038)
+SCRATCH_MARKS = [
+    ("****", ("WIN", "PLACE")),
+    ("----", ("WIN", "PLACE")),
+    (" ****", ("WIN", "PLACE")),
+    ("---- ", ("WIN", "PLACE")),
+    ("****", ("WIN",)),
+    ("----", ("WIN",)),
+    (" ----  ", ("WIN",)),
+    ("****", ("PLACE",)),
+    ("----", ("PLACE",)),
+    ("  ****", ("PLACE",)),
+    ("SCR", ("WIN",)),  # our logger's text: still a scratch
+    ("SCR", ("PLACE",)),
+]
+
+
+@pytest.mark.parametrize(("mark", "pools"), SCRATCH_MARKS)
+def test_a_jravan_scratch_mark_in_win_or_place_sets_scratched(
+    data: Path, mark: str, pools: tuple[str, ...]
+) -> None:
+    write_day(data, day_rows(mark, pools))
+    rows = built(data, LAG_3)
+    horse = R11.horses[2]  # scratched from 06:12Z: on the boards at t20, t11 and t6
+    for cp in CPS:
+        stamp = STAMPS[cp][R11.race_id]
+        want = R11.scratched(3, stamp)
+        row = rows[f"board_{cp}"][(R11.race_id, horse)]
+        label = (cp, mark, pools)
+        assert bool(col(row, cp, "scratched")) is want, label
+        # a scratched runner is unpriced in every pool, even where its own row still has a price
+        if want:
+            for suffix in ("win_odds", "place_lo", "place_hi"):
+                assert missing(col(row, cp, suffix)), (*label, suffix)
+        else:
+            assert col(row, cp, "win_odds") == pytest.approx(
+                win_odds(R11, 3, R11.index(stamp)), rel=1e-6
+            ), label
+        for other in (R11.horses[0], R11.horses[1], R11.horses[3]):
+            mate = rows[f"board_{cp}"][(R11.race_id, other)]
+            assert bool(col(mate, cp, "scratched")) is False, (*label, other)
+            assert not missing(col(mate, cp, "win_odds")), (*label, other)
+    # the other races have no scratch
+    for cp in CPS:
+        for board in (R01, R05):
+            for h in board.horses:
+                row = rows[f"board_{cp}"][(board.race_id, h)]
+                assert bool(col(row, cp, "scratched")) is False, (cp, board.race_id, mark)
+
+
+@pytest.mark.parametrize("pools", [("WIN",), ("PLACE",), ("WIN", "PLACE")])
+def test_a_no_votes_row_is_not_a_scratch(data: Path, pools: tuple[str, ...]) -> None:
+    write_day(data, day_rows("0000", pools))
+    rows = built(data, LAG_3)
+    horse = R11.horses[2]
+    for cp in CPS:
+        row = rows[f"board_{cp}"][(R11.race_id, horse)]
+        assert row[f"has_board_{cp}"] == 1, cp
+        assert bool(col(row, cp, "scratched")) is False, (cp, pools)
 
 
 def test_no_capture_before_the_checkpoint_gives_has_zero_and_nulls(data: Path) -> None:

@@ -55,7 +55,37 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   included): one row '<family>/<variant>', kind, rule and note from its params, selection
   ``predicted_final@T-k``, measured from its development 'return_per_100' (n in races) and
   'n_meetings'; a cover + upside variant also gives its gain over upside only as one descriptive
-  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked).
+  row '<family>/<variant>/vs-upside-only' (a difference, shown and never ranked). Segment
+  'all', or for a #1033 segment family's record its params['segment'] {column: value} as
+  'column:value' joined by '&' (as Family P's), on every row of the record.
+- every #1045 watch-list family ('japan-watch-confirm-*', one run per variant): one Win row
+  '<family>/<variant>', kind, rule text and selection (``predicted_final@T-k``, the decision
+  checkpoint) from its params, measured from its walk-forward 'return_per_100' (n in bets) and
+  'n_meetings', variants_searched the family's size plus the exploratory reads its spec counts;
+  a watch-and-confirm or placebo variant also gives its gain over watch-only as one descriptive
+  row '<family>/<variant>/vs-watch-only'. A v1 `placebo` record with still_flagged (T-11 p
+  shuffled, the real T-6 ratio read) has its rule texts relabelled with that estimand (#1064).
+- every #1068 move-interaction family ('japan-move-interaction-*', one run per variant): its Win
+  row as a watch-list record's, and one descriptive row '<family>/<variant>/vs:<against>' per
+  entry of params['pairings'] from 'gain_per_100:<against>' (n in races).
+- every #1069 absorption-interactions family ('japan-absorption-interactions-*', one run per
+  variant): read as a #1045 watch-list record, its pairing row '<family>/<variant>/vs-incumbent'.
+- every #1072 board-shape family ('japan-board-shape-*', one run per variant): read as a
+  watch-list record (no pairing row).
+- every #1073 late-confirm family ('japan-late-confirm-*', one run per variant): read as a #1068
+  move-interaction record (its Win row and a '/vs:<against>' row per pairing), the update
+  variants' selection ``decision_time`` accepted beside ``predicted_final@T-k``.
+- every #1070 late-innovation family ('japan-late-innovation-*', one run per variant): read as a
+  #1068 move-interaction record (its Win row and a '/vs:<against>' row per return pairing).
+- every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
+  checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
+  the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
+  row '<family>/<variant>/vs-plain-e15'.
+- every #1029 same-race hedge family ('japan-hedge-same-race-*', one run per variant x
+  checkpoint: hedge, cover, upside and placebo): read as a #816 plan record (n in races, a
+  Forecast hedge unmeasured with its note); a record with day metrics also gives one descriptive
+  row '<family>/<variant>/<metric>' per day metric (the daily P&L's SD, the max drawdown, the
+  worst day, the median and worst intra-day drawdown), its value in yen, never ranked.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -583,8 +613,8 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _measured(metric: FoldMetric | None, level: object) -> dict:
-    """A metric's value, bounds (both or none) and n in races, for a row's fields."""
+def _measured(metric: FoldMetric | None, level: object, unit: str = "races") -> dict:
+    """A metric's value, bounds (both or none) and n in `unit`, for a row's fields."""
     if metric is None:
         return {}
     ci = metric.lo is not None and metric.hi is not None
@@ -594,18 +624,25 @@ def _measured(metric: FoldMetric | None, level: object) -> dict:
         ci_hi=metric.hi if ci else None,
         ci_level=level if ci else None,
         n=metric.n,
-        n_unit="races",
+        n_unit=unit,
     )
 
 
-def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+def _plans_rows(
+    record: RunRecord,
+    size: int,
+    *,
+    selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS,
+    pairing_option: str = _PAIRING_OPTION,
+) -> list[LeaderboardRow]:
     """A plan record as its row, '<family>/<variant>', kind, rule and note from its params,
     measured from its development 'return_per_100' and 'n_meetings', unmeasured (no bet) without
     one; with params['pairing'], the cover + upside gain over upside only as one descriptive row,
-    '<family>/<variant>/vs-upside-only', from 'gain_per_100'. None for a malformed record."""
+    '<family>/<variant>/vs-upside-only' (`pairing_option`), from 'gain_per_100'. None for a
+    malformed record or a selection not in `selections`."""
     params = record.params
     selection, kind, rule = params.get("selection"), params.get("kind"), params.get("rule")
-    if selection not in PREDICTED_FINAL_SELECTIONS or kind not in KINDS or not _text(rule):
+    if selection not in selections or kind not in KINDS or not _text(rule):
         return []
     pool = params.get("pool") if _text(params.get("pool")) else None
     note = params.get("note") if _text(params.get("note")) else None
@@ -616,11 +653,13 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
     level = params.get("ci_level")
     found = _development(record)
     option = f"{record.family_id}/{record.variant}"
+    segment = params.get("segment")  # #1033: a segment family's race type, {column: value}
+    named = isinstance(segment, Mapping) and segment
     common = dict(
         family_id=record.family_id,
         ticket=record.ticket,
         pool=pool,
-        segment="all",
+        segment="&".join(f"{k}:{v}" for k, v in segment.items()) if named else "all",
         selection=selection,
         sources=tuple(record.sources),
         variants_searched=size,
@@ -644,7 +683,7 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
         gain = found.get("gain_per_100")
         rows.append(
             LeaderboardRow(
-                option_id=f"{option}/{_PAIRING_OPTION}",
+                option_id=f"{option}/{pairing_option}",
                 kind="other",
                 rule=pairing["rule"],
                 descriptive=True,  # a difference of two returns, not a return: never ranked
@@ -654,6 +693,203 @@ def _plans_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
             )
         )
     return rows
+
+
+# #1028's co-placer refinement families, one record per variant (x checkpoint) and placebo twin,
+# read as plan records: the 10am family's selection is decision_time, a pairing is vs plain E15.
+_COPLACER_REFINE_PREFIX = "japan-coplacer-refine-"
+_coplacer_refine_rows = partial(
+    _plans_rows,
+    selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time"),
+    pairing_option="vs-plain-e15",
+)
+
+
+# #1029's same-race hedge families, one record per variant x checkpoint, read as plan records;
+# a record's day metrics (research/hedge_run.py's day_metrics, yen) as descriptive rows.
+_HEDGE_PREFIX = "japan-hedge-same-race-"
+_HEDGE_DAY_ROWS = {
+    "pnl_sd_yen": "the sample SD of the daily P&L, yen",
+    "max_drawdown_yen": "the largest fall of the cumulative daily P&L from its peak, yen",
+    "worst_day_yen": "the lowest daily P&L, yen",
+    "median_intraday_drawdown_yen": "the median of the days' intra-day drawdowns, yen",
+    "worst_intraday_drawdown_yen": "the largest intra-day drawdown, yen",
+}
+
+
+def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A hedge record as its plan row; with an 'n_days' metric, also one descriptive row
+    '<family>/<variant>/<metric>' per day metric of ``_HEDGE_DAY_ROWS``, unmeasured where the
+    record has none (under two days for the SD, no day for the rest)."""
+    rows = _plans_rows(record, size)
+    found = _development(record)
+    if not rows or "n_days" not in found:
+        return rows
+    main = rows[0]
+    for name, text in _HEDGE_DAY_ROWS.items():
+        metric = found.get(name)
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{main.option_id}/{name}",
+                family_id=main.family_id,
+                ticket=main.ticket,
+                kind="other",
+                pool=main.pool,
+                segment=main.segment,
+                rule=f"{main.rule}: {text}",
+                selection=main.selection,
+                sources=main.sources,
+                variants_searched=main.variants_searched,
+                status=main.status,
+                return_per_100=None if metric is None else metric.value,
+                n=None if metric is None else metric.n,
+                n_unit=None if metric is None else "days",
+                descriptive=True,  # yen, not a return per ¥100: shown, never ranked
+                note="yen at the flat stake" if metric is not None else "no value",
+            )
+        )
+    return rows
+
+
+# --------------------------------------------------------------------------- watch list (#1045)
+
+# research/watch_confirm.py's families, one record per variant.
+_WATCH_CONFIRM_PREFIX = "japan-watch-confirm-"
+_BOARD_SHAPE_PREFIX = "japan-board-shape-"  # research/board_shape.py (#1072), the same records
+_WATCH_CONFIRM_FOLD = "walk_forward"
+_WATCH_PAIRING_OPTION = "vs-watch-only"
+# #1069: research/absorption_interactions.py's families, in #1045's record format, each candidate
+# paired with the incumbent (#1045's frozen watch-confirm) rather than with watch-only.
+_ABSORPTION_INTERACTIONS_PREFIX = "japan-absorption-interactions-"
+_INCUMBENT_PAIRING_OPTION = "vs-incumbent"
+# #1064: v1's `placebo` shuffled only the T-11 p, so its still-flagged variants select on the real
+# model's T-6 ratio. Their rows keep their figures and are relabelled at read time (the registry is
+# append-only); the m > c-only placebo rows read only the crowd's move at T-6 and stay nulls.
+_V1_STILL_ESTIMAND = (
+    "estimand: randomised T-11 watch, then the real T-6 selection (#1064; not a null): "
+)
+
+
+def _watch_relabel(record: RunRecord, text: str) -> str:
+    """`text` (a row's rule) with the v1 still-flagged placebo's estimand named first."""
+    params = record.params
+    if params.get("rule") == "placebo" and params.get("still_flagged") is True:
+        return _V1_STILL_ESTIMAND + text
+    return text
+
+
+def _watch_confirm_rows(
+    record: RunRecord, size: int, *, selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS
+) -> list[LeaderboardRow]:
+    """A watch-and-confirm record as its Win row '<family>/<variant>': kind, rule text
+    (params['description']), pool and selection from its params, measured from its walk-forward
+    'return_per_100' (n in bets) and 'n_meetings', unmeasured (no bet, or the error) without one;
+    variants_searched the family's size plus params['exploratory_variants'], the reads before the
+    freeze. With params['pairing'], the gain over watch-only on the races the watch bet as one
+    descriptive row '<family>/<variant>/vs-watch-only' from 'gain_per_100' (n in races). None
+    for a malformed record: the core's unmeasured row."""
+    params = record.params
+    selection, kind, rule = params.get("selection"), params.get("kind"), params.get("description")
+    explored = params.get("exploratory_variants")
+    if selection not in selections or kind not in KINDS or not _text(rule):
+        return []
+    if isinstance(explored, bool) or not isinstance(explored, int) or explored < 0:
+        return []
+    pool = params.get("pool") if _text(params.get("pool")) else None
+    found = {m.metric: m for m in record.metrics if m.fold == _WATCH_CONFIRM_FOLD}
+    metric, level = found.get("return_per_100"), params.get("ci_level")
+    error = (record.notes or {}).get("error")
+    option = f"{record.family_id}/{record.variant}"
+    common = dict(
+        family_id=record.family_id,
+        ticket=record.ticket,
+        pool=pool,
+        segment="all",
+        selection=selection,
+        sources=tuple(record.sources),
+        variants_searched=size + explored,
+        status=record.status,
+    )
+    rows = [
+        LeaderboardRow(
+            option_id=option,
+            kind=kind,
+            rule=_watch_relabel(record, rule),
+            n_meetings=_whole(found.get("n_meetings")),
+            payout_rate=_pool_rate(pool),
+            note=None if metric is not None else (error if _text(error) else "no bet"),
+            **_measured(metric, level, unit="bets"),
+            **common,
+        )
+    ]
+    pairing = params.get("pairing")
+    if isinstance(pairing, Mapping) and _text(pairing.get("rule")):
+        gain = found.get("gain_per_100")
+        incumbent = record.family_id.startswith(_ABSORPTION_INTERACTIONS_PREFIX)
+        suffix = _INCUMBENT_PAIRING_OPTION if incumbent else _WATCH_PAIRING_OPTION
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{option}/{suffix}",
+                kind="other",
+                rule=_watch_relabel(record, pairing["rule"]),
+                descriptive=True,  # a difference of two returns, not a return: never ranked
+                note=None if gain is not None else "no paired race",
+                **_measured(gain, level),
+                **common,
+            )
+        )
+    return rows
+
+
+# research/move_interaction.py's families (#1068), one record per variant.
+_MOVE_INTERACTION_PREFIX = "japan-move-interaction-"
+# the main row's measured fields, cleared on a pairing row before its own are set
+_MEASURED_FIELDS = ("return_per_100", "ci_lo", "ci_hi", "ci_level", "se_per_100", "n", "n_unit")
+
+
+def _move_interaction_rows(
+    record: RunRecord, size: int, *, selections: tuple[str, ...] = PREDICTED_FINAL_SELECTIONS
+) -> list[LeaderboardRow]:
+    """A move-interaction record's Win row (``_watch_confirm_rows``) and one descriptive row
+    '<family>/<variant>/vs:<against>' per params['pairings'] entry, its gain over that record on
+    the races both are scored on ('gain_per_100:<against>', n in races); none without the Win
+    row: the core's unmeasured row."""
+    rows = _watch_confirm_rows(record, size, selections=selections)
+    if not rows:
+        return []
+    main, level = rows[0], record.params.get("ci_level")
+    found = {m.metric: m for m in record.metrics if m.fold == _WATCH_CONFIRM_FOLD}
+    for pairing in record.params.get("pairings") or ():
+        if not isinstance(pairing, Mapping) or not _text(pairing.get("against")):
+            continue
+        against, rule = pairing["against"], pairing.get("rule")
+        gain = found.get(f"gain_per_100:{against}")
+        rows.append(
+            dataclasses.replace(
+                main,
+                option_id=f"{main.option_id}/vs:{against}",
+                kind="other",
+                rule=rule if _text(rule) else f"{record.variant} less {against}",
+                descriptive=True,  # a difference of two returns, not a return: never ranked
+                n_meetings=None,
+                payout_rate=None,
+                note=None if gain is not None else "no paired race",
+                **(dict.fromkeys(_MEASURED_FIELDS) | _measured(gain, level)),
+            )
+        )
+    return rows
+
+
+# research/late_confirm.py's families (#1073), one record per variant in the move-interaction
+# format: the incumbent at predicted_final@T-6, every update variant at decision_time (the board at
+# post - k beside the T-6 projection).
+_LATE_CONFIRM_PREFIX = "japan-late-confirm-"
+_late_confirm_rows = partial(
+    _move_interaction_rows, selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time")
+)
+# research/late_innovation.py's families (#1070), one record per variant in the move-interaction
+# format at predicted_final@T-6 (#1050's projection the offset).
+_LATE_INNOVATION_PREFIX = "japan-late-innovation-"
 
 
 # --------------------------------------------------------------------------- Family L, #82 (#466)
@@ -780,8 +1016,10 @@ class _Adapters(Mapping):
     """``LEGACY_ADAPTERS``, ``_exacta_rows`` for every #131 exacta family,
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
-    gradient-boosting family and ``_plans_rows`` for every #816 plan family, each by its
-    prefix."""
+    gradient-boosting family, ``_plans_rows`` for every #816 plan family,
+    ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions
+    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family and
+    ``_hedge_rows`` for every #1029 same-race hedge family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -798,6 +1036,20 @@ class _Adapters(Mapping):
             return _mining_rows
         if isinstance(family_id, str) and family_id.startswith(_PLANS_PREFIX):
             return _plans_rows
+        if isinstance(family_id, str) and family_id.startswith(
+            (_WATCH_CONFIRM_PREFIX, _ABSORPTION_INTERACTIONS_PREFIX, _BOARD_SHAPE_PREFIX)
+        ):
+            return _watch_confirm_rows
+        if isinstance(family_id, str) and family_id.startswith(
+            (_MOVE_INTERACTION_PREFIX, _LATE_INNOVATION_PREFIX)
+        ):
+            return _move_interaction_rows
+        if isinstance(family_id, str) and family_id.startswith(_LATE_CONFIRM_PREFIX):
+            return _late_confirm_rows
+        if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
+            return _coplacer_refine_rows
+        if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):
+            return _hedge_rows
         raise KeyError(family_id)
 
     def __iter__(self):

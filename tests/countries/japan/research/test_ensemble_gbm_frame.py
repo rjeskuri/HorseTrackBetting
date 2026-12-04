@@ -120,6 +120,7 @@ def family_frames(
             "win_dividend": base["win_dividend"].astype("float64"),
             "era_pre_reform": base["era_pre_reform"].astype(bool),
             "horse_no": horse_no.astype("int64").to_numpy(),
+            "starter": base["starter"].astype(bool),  # #1067: harness_frame's starter column
         }
     )
     for name in FLOW:
@@ -144,6 +145,7 @@ def family_frames(
         ln_q_final=base["ln_q_final"].to_numpy(dtype=float),
         ln_q_proj=base["ln_q_proj"].to_numpy(dtype=float),
         win_dividend=base["win_dividend"].to_numpy(dtype=float),
+        starter=base["starter"].astype(bool).to_numpy(),  # #1067: build_frame's starter column
     )
     form = form.loc[~form["race_id"].isin(form_missing)].reset_index(drop=True)
     return base, flow, form, flow_missing, form_missing
@@ -365,6 +367,124 @@ def test_a_holdout_day_in_either_frame_stays_refused(tmp_path, monkeypatch):
             n_boot=20,
         )
     assert registry.records(G.FAMILY) == []
+
+
+# --------------------------------------------------------------------------- #1067: late scratches
+#
+# Both family frames carry ``starter`` (``mining.CONFIRM_REQUIRED``), and so does the joined frame:
+# False for a runner on the T-k field scratched after T-k (won False, ln_q_final and win_dividend
+# NaN). ``run`` fits each fold on the starters, a race with a late scratch staying in the fit,
+# predicts every decision row, and settles a bet on a late scratch as a refund (the table's
+# ``n_refunds``).
+
+Q_LATE = 0.08  # the late scratch's share of its race's projected board
+
+
+def _with_late_scratches(frame: pd.DataFrame, every: int = 4) -> pd.DataFrame:
+    """The joined frame with one runner ``<race>-HX`` added to every `every`-th race at each
+    checkpoint, scratched after T-k: starter False, won False, ln_q_final and win_dividend NaN,
+    ln_q_proj ln 0.08 with the race's others scaled by 0.92, and the planted features at values
+    the model rates highly (win_flow_share_15 3, jockey_ae_90 -3)."""
+    races = list(dict.fromkeys(frame["race_id"]))[::every]
+    hit = frame["race_id"].isin(races).to_numpy()
+    proj = frame["ln_q_proj"].to_numpy(dtype=float).copy()
+    proj[hit] = proj[hit] + np.log1p(-Q_LATE)
+    first = frame.loc[hit].drop_duplicates(["race_id", "checkpoint"])
+    n = len(first)
+    extra = first.assign(
+        horse_id=(first["race_id"].astype(str) + "-HX").to_numpy(),
+        won=np.zeros(n, dtype=bool),
+        ln_q_final=np.full(n, np.nan),
+        ln_q_proj=np.full(n, np.log(Q_LATE)),
+        win_dividend=np.full(n, np.nan),
+        starter=np.zeros(n, dtype=bool),
+        win_flow_share_15=np.full(n, 3.0, dtype=np.float32),
+        jockey_ae_90=np.full(n, -3.0, dtype=np.float32),
+    )
+    out = pd.concat([frame.assign(ln_q_proj=proj), extra], ignore_index=True)
+    return out.sort_values(KEY, kind="stable").reset_index(drop=True)
+
+
+def _own_settle(rows: pd.DataFrame, k: float) -> tuple[int, int, float]:
+    """(bets, refunds, return per 100 yen) of Win 100 yen at p / exp(ln_q_proj) >= k: a winner
+    pays win_dividend, a late scratch its stake back, any other runner 0."""
+    ratio = rows["p"].to_numpy(dtype=float) / np.exp(rows["ln_q_proj"].to_numpy(dtype=float))
+    bet = ratio >= k
+    n = int(bet.sum())
+    if n == 0:
+        return 0, 0, float("nan")
+    refund = bet & ~rows["starter"].to_numpy(dtype=bool)
+    won = bet & rows["won"].to_numpy(dtype=bool)
+    paid = float(np.nansum(rows["win_dividend"].to_numpy(dtype=float)[won]))
+    return n, int(refund.sum()), 100.0 * (paid + 100.0 * int(refund.sum())) / (100.0 * n)
+
+
+def test_a_late_scratch_stays_in_its_race_for_the_gbm_and_is_refunded(tmp_path):
+    """The joined frame carries starter. With late scratches added to a quarter of the races, the
+    real member's fit is the base frame's (it reads the starters, their races kept), so p is
+    unchanged on every scored race without one; a scored race with one predicts it too, p summing
+    to 1 over the decision rows; and the bets on it are refunds, counted in the table."""
+    _, flow, form, _, _ = family_frames(seed=8135, checkpoints=(11,))
+    frame = G.joined_frame(flow, form)
+    assert "starter" in frame.columns, "the joined frame carries starter"
+    assert frame["starter"].astype(bool).all()
+    late = _with_late_scratches(frame)
+    touched = set(late.loc[~late["starter"].to_numpy(dtype=bool), "race_id"])
+
+    spec = _small_spec()
+    (variant,) = G.variants(spec)
+    name = G.member_name(variant, "real", 11)
+    runs = {}
+    for label, the_frame in (("base", frame), ("late", late)):
+        data_dir = tmp_path / label / "data"
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+            _forbid_holdout(mp)
+            result = G.run(
+                the_frame,
+                spec,
+                registry=_registry(tmp_path / label),
+                out_dir=data_dir / "reports",
+                n_boot=20,
+            )
+        preds = pd.read_parquet(result.members[name]).astype({"race_id": str, "horse_id": str})
+        runs[label] = (result, preds)
+    base_p, late_p = runs["base"][1], runs["late"][1]
+
+    scored_touched = touched & set(base_p["race_id"])
+    assert scored_touched and touched - set(base_p["race_id"]), "premise: train and scored"
+    hx = late_p.loc[late_p["horse_id"].str.endswith("-HX")]
+    assert set(hx["race_id"]) == scored_touched, "each scored late scratch is predicted"
+    sums = late_p.groupby("race_id")["p"].sum().to_numpy(dtype=float)
+    np.testing.assert_allclose(sums, 1.0, atol=1e-9)
+    plain = base_p.loc[~base_p["race_id"].isin(touched)].merge(
+        late_p.loc[~late_p["race_id"].isin(touched)],
+        on=["race_id", "horse_id"],
+        suffixes=("_base", "_late"),
+        validate="1:1",
+    )
+    assert len(plain) == int((~base_p["race_id"].isin(touched)).sum()) > 0
+    np.testing.assert_allclose(
+        plain["p_late"].to_numpy(float),
+        plain["p_base"].to_numpy(float),
+        rtol=1e-6,
+        atol=1e-9,
+        err_msg="a late scratch elsewhere moved the fit",
+    )
+
+    table = runs["late"][0].table
+    assert "n_refunds" in table.columns, "the table counts the refunds"
+    rows = late.loc[late["checkpoint"].astype(int) == 11].merge(
+        late_p[["race_id", "horse_id", "p"]], on=["race_id", "horse_id"], validate="1:1"
+    )
+    refunds = 0
+    for row in table.loc[table["run"] == "real"].itertuples(index=False):
+        n, refunded, per_100 = _own_settle(rows, float(row.k))
+        assert int(row.n_bets) == n and int(row.n_refunds) == refunded, row.k
+        if n:
+            assert float(row.return_per_100) == pytest.approx(per_100, rel=1e-9), row.k
+        refunds += refunded
+    assert refunds > 0, "premise: the late scratches the model rates highly are bet"
 
 
 # --------------------------------------------------------------------------- the command

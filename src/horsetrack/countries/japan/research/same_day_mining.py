@@ -26,9 +26,10 @@ over a race's priced runners (O the final Win price), per runner of the target r
   them;
 - `draw_bias_today`, `style_bias_today`: at the target's venue and surface, the readable
   finishers' score (nf - pos) / (nf - 1) - 0.5 (#138's track_bias score) at the runner's draw
-  third (#129's thirds over the race's declared runners), or at its expected style (the card's
-  `style`; the readable finishers' style from their first-corner position, `_style_code`'s
-  rule), summed over (count + BIAS_PRIOR): a mean shrunk toward no bias;
+  third (#129's thirds over the race's declared runners as known at t, #1067: a runner priced
+  on the T-k board counts though the card flags it scratched later), or at its expected style
+  (the card's `style`; the readable finishers' style from their first-corner position,
+  `_style_code`'s rule), summed over (count + BIAS_PRIOR): a mean shrunk toward no bias;
 - `style_ae_today`: the market's calibration error by running style earlier on the card: at the
   venue and surface, (wins + 1) / (sum q + 1) of the readable starters of the runner's style.
 
@@ -278,6 +279,19 @@ def _board_q(runners: pd.DataFrame, board: pd.DataFrame | None) -> tuple[np.ndar
     return q.reindex(horse).to_numpy(dtype=float), horse == fav
 
 
+def _declared_at(runners: pd.DataFrame, board: pd.DataFrame | None, card_n: float) -> float:
+    """The race's declared runners as known at t (#1067): the card's `is_scratched` is the final
+    state, so a runner priced on the T-k board counts (it is scratched after t, if at all) and
+    one flagged and off the board does not; without a board, the card's count `card_n`."""
+    if board is None or board.empty or "is_scratched" not in runners:
+        return card_n
+    horse, odds = _num(board["horse_no"]), _num(board["win_odds"])
+    priced = horse[np.isfinite(horse) & (odds > 0)]
+    on_board = np.isin(_num(runners["horse_no"]), priced)
+    scratched = runners["is_scratched"].astype("boolean").fillna(False).to_numpy(dtype=bool)
+    return float((~scratched | on_board).sum())
+
+
 def _evaluate(
     day: _Day, runners: pd.DataFrame, races: pd.DataFrame, race_id: str, t_ns: int, board
 ) -> dict[str, np.ndarray]:
@@ -328,7 +342,7 @@ def _evaluate(
 
     here = rr & (day.vs[day.r_race] == races.at[race_id, "vs"])
     scored = here & np.isfinite(day.r_y)
-    declared = float(races.at[race_id, "n"])
+    declared = _declared_at(runners, board, float(races.at[race_id, "n"]))
     draw3 = _draw_third(_num(runners["draw"]), np.full(n, declared))
     style = _styles(runners)
     draw_bias, style_bias, style_ae = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)

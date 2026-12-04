@@ -99,6 +99,7 @@ def make_frame(
                     "ln_q_proj": proj,
                     "win_dividend": dividend,
                     "era_pre_reform": np.full(n, day < C.REFORM_DAY, dtype=bool),
+                    "starter": np.ones(n, dtype=bool),  # #1067: every runner here started
                 }
                 for name in names:
                     part[name] = values[name].astype(np.float32)

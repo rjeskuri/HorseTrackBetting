@@ -1,0 +1,60 @@
+# The race type known at decision time (ticket #1023, epic #1022), read by
+# countries/japan/research/race_types.py through core.config.load_country_yaml.
+#
+# These bands are pre-registration choices: each study that reads them freezes this file's sha256
+# in its spec. An edit is another set of bands, so a study frozen on the old file is not re-run on
+# the new one.
+#
+# Keys:
+#   class_group:     the card's race_class (jravan/races.py CONDITION_CLASSES and GRADES) -> group.
+#   debut_maiden:    the class groups labelled "yes"; every other known group is "no".
+#   distance_band:   [upper edge in metres, band], ascending; a distance at or below an edge takes
+#                    its band; above the last edge, `above`.
+#   field_band:      the runners priced on the checkpoint's Win board, edges as distance_band.
+#   fav_band:        the lowest Win price on the checkpoint's board, edges as distance_band.
+#   going:           the card's going (released at post - 60 min) -> label.
+#   handicap:        the card's weight_type values labelled "yes"; every other value is "no".
+# A missing card value, an unlisted code, or a board without a Win price labels "unknown".
+
+class_group:
+  DEBUT: debut
+  MAIDEN: maiden
+  C1: c1
+  C2: c2
+  C3: c3
+  OP: open
+  L: open
+  G1: graded
+  G2: graded
+  G3: graded
+
+debut_maiden: [debut, maiden]
+
+distance_band:
+  edges:
+    - [1400, sprint]
+    - [1800, mile]
+    - [2200, middle]
+  above: long
+
+field_band:
+  edges:
+    - [8, small]
+    - [12, mid]
+  above: large
+
+fav_band:
+  edges:
+    - [1.5, le1.5]
+    - [2.0, 1.5-2.0]
+    - [3.0, 2.0-3.0]
+    - [5.0, 3.0-5.0]
+  above: gt5.0
+
+going:
+  GOOD: good
+  GOOD TO YIELDING: yielding
+  SOFT: soft
+  HEAVY: heavy
+
+handicap: [handicap]

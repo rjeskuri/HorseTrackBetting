@@ -666,34 +666,67 @@ def test_a_poll_after_the_configured_final_cutoff_fills_it_without_a_log_write(
         assert line["tfinal_odds"] == want_odds[i], (combination, line)
 
 
+def stamped_capture(
+    venue: str, at: datetime, stamp: datetime, win: dict[tuple[int, str], float]
+) -> None:
+    """Append one capture fetched at `at` of a page whose clock reads `stamp` (HH時MM分)."""
+    rows = []
+    for (no, combo), odds in win.items():
+        row = price(rid(venue, no), "WIN", combo, odds, at)
+        row["source_update_utc"] = stamp.astimezone(UTC).isoformat()
+        row["status_raw"] = f"{stamp.hour:02d}時{stamp.minute:02d}分現在"
+        rows.append(row)
+    odds_log.append_capture(log_path(venue), rows)
+
+
 @pytest.mark.parametrize("cutoff_min", [11, 6], ids=["T-11", "T-6"])
 @pytest.mark.parametrize("race", sorted(CUTOFF_RACES), ids=lambda r: f"{r[0]}{r[1]}")
-def test_a_poll_after_t11_or_t6_fills_its_reference_without_a_log_write(
-    serve, clock, race, cutoff_min
-):
-    """#819 (was #499's T-10 and T-5): the T-11 and T-6 references fill at their cutoffs as T-20
-    and the final do, without a log write (the latest capture at or before both is the
-    post - 20m10s one)."""
+def test_t11_and_t6_fill_from_the_page_stamped_at_their_cutoff(serve, clock, race, cutoff_min):
+    """#1103 (was #819's fill at the cutoff without a log write): the T-11 and T-6 references are
+    the page stamped post - k. Past the cutoff with no such page they stay empty, never the
+    post - 20m10s capture before it; the log write of the page stamped post - k (fetched 79 s
+    after its stamp) fills them with that page's odds on the next poll, and a later page, stamped
+    a minute after, does not replace them."""
     venue, no = race
     post, (_, at_t20, _) = CUTOFF_RACES[race]
     cutoff = post - timedelta(minutes=cutoff_min)
     field = f"t{cutoff_min}_odds"
+    # the odds of the page stamped at the cutoff and of the next one, unlike any other capture
+    on_stamp = tuple(round(o * 0.9 + cutoff_min / 10, 2) for o in at_t20)
+    next_page = tuple(round(o * 0.8, 2) for o in on_stamp)
     log_cutoff_day()
     clock.set(cutoff - timedelta(seconds=5))
     srv = serve(min_rebuild_s=0)
 
     before = get(srv, "/feed")
     assert before.status == 200
-    etag = before.headers["ETag"]
     for combination in ("1", "2"):
-        line = win_line(before.json(), venue, no, combination)
-        assert line[field] is None, (combination, line)
+        assert win_line(before.json(), venue, no, combination)[field] is None
 
-    clock.set(cutoff + timedelta(seconds=5))  # the cutoff passed; still no log write
-    after = get(srv, "/feed", {"If-None-Match": etag})
+    clock.set(cutoff + timedelta(seconds=5))  # the cutoff passed; the stamped page is not in
+    passed = get(srv, "/feed")
+    assert passed.status == 200
+    for i, combination in enumerate(("1", "2")):
+        line = win_line(passed.json(), venue, no, combination)
+        assert line[field] is None, ("an older board, not the stamped one", combination, line)
+        assert line["t20_odds"] == at_t20[i], (combination, line)
 
-    assert after.status == 200, f"the T-{cutoff_min} column stays empty after its cutoff"
-    assert after.headers["ETag"] != etag
+    fetched = cutoff + timedelta(seconds=79)
+    stamped_capture(venue, fetched, cutoff, {(no, "1"): on_stamp[0], (no, "2"): on_stamp[1]})
+    clock.set(fetched + timedelta(seconds=1))
+    filled = get(srv, "/feed", {"If-None-Match": passed.headers["ETag"]})
+    assert filled.status == 200, f"the page stamped T-{cutoff_min} did not reach the feed"
+    for i, combination in enumerate(("1", "2")):
+        line = win_line(filled.json(), venue, no, combination)
+        assert line[field] == on_stamp[i], (combination, line)
+        assert line["odds"] == on_stamp[i], (combination, line)
+
+    later = fetched + timedelta(minutes=1)
+    stamped_capture(venue, later, cutoff + timedelta(minutes=1),
+                    {(no, "1"): next_page[0], (no, "2"): next_page[1]})  # fmt: skip
+    clock.set(later + timedelta(seconds=1))
+    after = get(srv, "/feed")
     for i, combination in enumerate(("1", "2")):
         line = win_line(after.json(), venue, no, combination)
-        assert line[field] == at_t20[i], (combination, line)
+        assert line["odds"] == next_page[i], (combination, line)
+        assert line[field] == on_stamp[i], (combination, line)

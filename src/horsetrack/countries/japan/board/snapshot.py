@@ -19,14 +19,19 @@ Rules (docs/specs/board-at-t.md):
   is available at its snapshot_utc + lag_s, and one stamped fewer than post_close_min minutes
   before the post is on no board; logged rows keep their fetch time. `history_checkpoint` names
   the history boards T-11 and T-6 by their stamps, `live_checkpoint` the logged ones by the page's
-  clock.
+  clock (kept for the late-window studies).
+- Live T-11 and T-6 by their stamp (#1103): `live_checkpoint_by_stamp` reads a logged row's stamp
+  as its page clock floored to the minute; the board named T-k is the one stamped floor(post - k),
+  the history checkpoint's definition, from the first fetch of a WIN row stamped then
+  (`ready_utc`). Before that fetch, and for good when that stamp never appears, there is no board:
+  never an older one.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +44,10 @@ from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 FINAL_TEXT = "最終オッズ"
 SCRATCHED = "SCR"
+# a WIN or PLACE status_raw (stripped of padding) that scratches the runner: our logger's 'SCR' and
+# JRA-VAN history's cancel marks, '****' (after sale) and '----' (before sale); '0000' (no votes) is
+# none. Defined here, not in frame.checkpoints, which imports this module.
+SCRATCH_TEXTS = (SCRATCHED, "****", "----")
 WIN, PLACE, WIDE = "WIN", "PLACE", "QUINELLA_PLACE"
 QUINELLA, BRACKET = "QUINELLA", "BRACKET_QUINELLA"
 _PRICE_POOLS = (WIN, PLACE, WIDE)
@@ -70,6 +79,8 @@ class RaceBoard:
     scratched: frozenset[int]
     quinella: dict[tuple[int, int], float] = field(default_factory=dict)  # (a, b), a < b
     bracket: dict[tuple[int, int], float] = field(default_factory=dict)  # brackets (x, y), x <= y
+    stamp_utc: datetime | None = None  # #1103: the stamp a live T-k board is named by
+    ready_utc: datetime | None = None  # #1103: the first fetch of a page with that stamp
 
     @property
     def starters(self) -> int:
@@ -162,8 +173,14 @@ def _is_final(row: dict[str, Any]) -> bool:
     return any(FINAL_TEXT in (row.get(field) or "") for field in ("page_state", "status_raw"))
 
 
+def _is_scratch_row(row: dict[str, Any]) -> bool:
+    """True where the row's status_raw, stripped of padding, is one of `SCRATCH_TEXTS`."""
+    status = row.get("status_raw")
+    return isinstance(status, str) and status.strip() in SCRATCH_TEXTS
+
+
 def _priced(row: dict[str, Any]) -> bool:
-    return row.get("odds") is not None and row.get("status_raw") != SCRATCHED
+    return row.get("odds") is not None and not _is_scratch_row(row)
 
 
 def _pool_rows_final(rows: Iterable[dict[str, Any]], pool: str) -> bool:
@@ -203,14 +220,14 @@ def _build(
     scratched = frozenset(
         runner
         for (pool, runner), (_, row) in prices.items()
-        if pool in (WIN, PLACE) and row.get("status_raw") == SCRATCHED
+        if pool in (WIN, PLACE) and _is_scratch_row(row)
     )
     win: dict[int, float] = {}
     place: dict[int, tuple[float, float | None]] = {}
     wide: dict[tuple[int, int], tuple[float, float | None]] = {}
     used: list[datetime] = []  # availability of the rows the board shows, SCR rows included
     for (pool, combination), (available, row) in prices.items():
-        if pool in (WIN, PLACE) and row.get("status_raw") == SCRATCHED:
+        if pool in (WIN, PLACE) and _is_scratch_row(row):
             used.append(available)
             continue
         if not _priced(row):
@@ -355,6 +372,50 @@ def live_checkpoint(
         and clock <= cutoff
     ]
     return board_at(seen, race_id, now, post_utc=post_utc)
+
+
+def minute_of(t: datetime) -> datetime:
+    """`t` floored to the minute: a page clock's stamp (JRA prints HH時MM分)."""
+    return t.replace(second=0, microsecond=0)
+
+
+def page_stamp(row: dict[str, Any]) -> datetime | None:
+    """The stamp of a logged row: its page clock (`_page_clock`) floored to the minute."""
+    clock = _page_clock(row)
+    return None if clock is None else minute_of(clock)
+
+
+def live_checkpoint_by_stamp(
+    rows: Iterable[dict[str, Any]],
+    race_id: str,
+    *,
+    post_utc: datetime,
+    k: int,
+    now: datetime,
+) -> RaceBoard | None:
+    """The logged board named T-k by its stamp (#1103), as `history_checkpoint` names the history
+    boards: S = floor(post - k min); among the race's rows fetched at or before `now` and stamped
+    (`page_stamp`) at or before S, per price the latest by fetch time (`board_at` at `now`), with
+    `stamp_utc` S and `ready_utc` the first fetch of a WIN row stamped S. None until such a row is
+    fetched by `now`, whatever older boards were: never a fallback to an older board. Rows without
+    a fetch time are left out."""
+    stamp = minute_of(post_utc - timedelta(minutes=k))
+    seen: list[dict[str, Any]] = []
+    ready: datetime | None = None
+    for row in rows:
+        if row.get("race_id") != race_id:
+            continue
+        fetched = _instant(row.get("fetched_utc"))
+        at = page_stamp(row)
+        if fetched is None or fetched > now or at is None or at > stamp:
+            continue
+        seen.append(row)
+        if at == stamp and row.get("pool") == WIN and (ready is None or fetched < ready):
+            ready = fetched
+    if ready is None:
+        return None
+    board = board_at(seen, race_id, now, post_utc=post_utc)
+    return None if board is None else replace(board, stamp_utc=stamp, ready_utc=ready)
 
 
 def final_board(

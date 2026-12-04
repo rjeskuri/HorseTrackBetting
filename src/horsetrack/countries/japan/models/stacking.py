@@ -11,15 +11,23 @@ member must have trained no later than the fold's own training data, or a member
 the test window would score it. `check_level2` runs the checks alone, for a caller that fits its
 own way (the #87 study, `studies.meta`).
 
-- `join_members(frame, folds, predictions, *, members)`: `frame` is the store's level-2 rows
+- `join_members(frame, folds, predictions, *, members, absent="drop")`: `frame` is the store's
+  level-2 rows
   (`race_id`, `horse_id`, `race_date`, ...) on a unique index; `folds` are `core.eval.folds.Fold`s
   as positions into it. `predictions` is long, one row per (race_id, horse_id, member) with
   `logp`, `member_fold` (the member fold it is out of) and `member_train_end` (the last day the
   member model trained on), and optionally `p`, the probability itself, which the provenance
-  carries beside the row's key for a caller that normalises the file's own values. A race is kept
-  only when every row of it has every member's `logp`.
-- `fold_windows(level2)`: per fold, the first and last race day of its joined training rows, the
-  seasons between them as `studies.meta` counts D9's, the training races and whether D9 is met.
+  carries beside the row's key for a caller that normalises the file's own values. With
+  `absent="drop"` (the default) a race is kept only when every row of it has every member's
+  `logp`. With `absent="zero"` (#1026) a member with no prediction for any runner of a race gives
+  each runner logp 0.0, a race constant the within-race softmax ignores, and each such runner one
+  provenance row with `member_fold` `ABSENT` and no `member_train_end`; a member predicting only
+  part of a race still drops it. An `ABSENT` row is exempt from the provenance checks only while
+  the frame holds that member at exactly 0.0 on every runner of the race (a race constant carries
+  nothing to leak), so the label never passes for a present prediction.
+- `fold_windows(level2)`: per fold, the first and last race day of its joined training rows with
+  at least one member present, the seasons between them as `studies.meta` counts D9's, those
+  training races and whether D9 is met.
 """
 
 from __future__ import annotations
@@ -40,6 +48,8 @@ KEY = ["race_id", "horse_id"]
 PROVENANCE = ("member_fold", "member_train_end")
 ROW = "row"  # the provenance column holding the frame's index label
 CARRIED = ("p",)  # prediction columns the provenance carries when given
+ABSENT = "absent"  # the member_fold of a member's provenance row on a race it does not cover
+ABSENT_MODES = ("drop", "zero")
 
 
 class IneligibleFold(ValueError):
@@ -85,8 +95,11 @@ def join_members(
     predictions: pd.DataFrame,
     *,
     members: Sequence[str],
+    absent: str = "drop",
 ) -> Level2:
     """The level-2 rows with every member's prediction (see the module doc)."""
+    if not isinstance(absent, str) or absent not in ABSENT_MODES:
+        raise ValueError(f"absent must be one of {ABSENT_MODES}, got {absent!r}")
     members = tuple(members)
     if not members or len(set(members)) != len(members):
         raise ValueError(f"members must be distinct and at least one, got {members!r}")
@@ -106,6 +119,11 @@ def join_members(
         raise ValueError("a (race_id, horse_id, member) prediction occurs more than once")
     logp = preds.pivot(index=KEY, columns="member", values="logp").reindex(columns=list(members))
     joined = frame.join(logp, on=KEY)
+    filled = pd.DataFrame(False, index=joined.index, columns=list(members))
+    if absent == "zero":
+        for m in members:
+            filled[m] = joined[m].isna().groupby(joined["race_id"]).transform("all").astype(bool)
+            joined[m] = joined[m].mask(filled[m], 0.0)
     complete = joined[list(members)].notna().all(axis=1)
     kept_races = complete.groupby(joined["race_id"]).transform("all").to_numpy()
     level2 = joined.loc[kept_races]
@@ -126,8 +144,73 @@ def join_members(
     rows = level2[KEY].assign(**{ROW: level2.index})
     carried = [c for c in CARRIED if c in preds.columns]
     provenance = rows.merge(preds[[*KEY, "member", *PROVENANCE, *carried]], on=KEY, how="inner")
-    provenance = provenance[[ROW, *KEY, "member", *PROVENANCE, *carried]].reset_index(drop=True)
+    provenance = provenance[[ROW, *KEY, "member", *PROVENANCE, *carried]]
+    provenance = _with_absent(provenance, level2, filled.loc[kept_races], members)
     return Level2(frame=level2, folds=remapped, provenance=provenance, members=members)
+
+
+def _with_absent(
+    provenance: pd.DataFrame, level2: pd.DataFrame, filled: pd.DataFrame, members: tuple[str, ...]
+) -> pd.DataFrame:
+    """`provenance` with one ABSENT row per filled (row, member), ordered by row then member;
+    as it was when nothing was filled."""
+    if not filled.to_numpy().any():
+        return provenance.reset_index(drop=True)
+    parts = []
+    for m in members:
+        hit = filled[m].to_numpy(dtype=bool)
+        if hit.any():
+            rows = level2.loc[hit, KEY]
+            parts.append(rows.assign(**{ROW: rows.index, "member": m, "member_fold": ABSENT}))
+    added = pd.concat(parts, ignore_index=True)
+    ends = provenance["member_train_end"].dtype
+    timed = pd.api.types.is_datetime64_any_dtype(ends)
+    added["member_train_end"] = pd.Series(
+        pd.NaT if timed else None, index=added.index, dtype=ends if timed else object
+    )
+    for column in provenance.columns.difference(added.columns):
+        added[column] = np.nan
+    out = pd.concat([provenance, added[list(provenance.columns)]], ignore_index=True)
+    position = pd.Series(np.arange(len(level2)), index=level2.index)
+    order = np.lexsort(
+        (
+            pd.Categorical(out["member"], categories=list(members)).codes,
+            position.loc[out[ROW]].to_numpy(),
+        )
+    )
+    return out.iloc[order].reset_index(drop=True)
+
+
+def _absent(level2: Level2) -> np.ndarray:
+    """Per provenance row, whether it is an ABSENT row the frame bears out: its member is exactly
+    0.0 on every runner of its race. An ABSENT label on any other row is not absence."""
+    prov = level2.provenance
+    labelled = prov["member_fold"].astype(str).eq(ABSENT).to_numpy()
+    out = np.zeros(len(prov), dtype=bool)
+    if not labelled.any():
+        return out
+    frame = level2.frame
+    for m in level2.members:
+        hit = labelled & (prov["member"] == m).to_numpy()
+        if not hit.any() or m not in frame.columns:
+            continue
+        zero = pd.Series(frame[m].to_numpy(dtype=float) == 0.0, index=frame.index)
+        whole = zero.groupby(frame["race_id"]).transform("all").astype(bool)
+        out[hit] = whole.reindex(prov.loc[hit, ROW], fill_value=False).to_numpy(dtype=bool)
+    return out
+
+
+def _present_rows(level2: Level2) -> np.ndarray:
+    """Per frame row, whether at least one member is present there (not every one ABSENT)."""
+    prov = level2.provenance
+    present = np.ones(len(level2.frame), dtype=bool)
+    if ROW not in prov.columns or "member_fold" not in prov.columns:
+        return present
+    gone = prov.loc[_absent(level2), ROW]
+    if gone.empty:
+        return present
+    every = gone.value_counts().reindex(level2.frame.index, fill_value=0)
+    return every.to_numpy() < len(level2.members)
 
 
 def _remap(new_pos: np.ndarray, idx: np.ndarray) -> np.ndarray:
@@ -138,8 +221,10 @@ def _remap(new_pos: np.ndarray, idx: np.ndarray) -> np.ndarray:
 def fold_windows(level2: Level2, *, min_seasons: float = D9_MIN_SEASONS) -> list[FoldWindow]:
     """Each fold's joined training window against `min_seasons`; never raises on a short one."""
     out = []
+    present = _present_rows(level2)
     for fold in level2.folds:
-        train = level2.frame.iloc[fold.train_idx]
+        idx = np.asarray(fold.train_idx, dtype=int)
+        train = level2.frame.iloc[idx[present[idx]]]
         days = pd.to_datetime(train["race_date"])
         first, last = (None, None) if train.empty else (days.min().date(), days.max().date())
         years = 0.0 if first is None else season_years(first, last)
@@ -170,12 +255,24 @@ def _check_provenance(level2: Level2) -> None:
         )
     )
     labels = level2.frame.index[used]
-    prov = level2.provenance.loc[level2.provenance[ROW].isin(labels)]
+    in_use = level2.provenance[ROW].isin(labels).to_numpy()
+    prov = level2.provenance.loc[in_use]
     counts = prov.groupby(ROW)["member"].nunique().reindex(labels, fill_value=0)
     if (counts < len(level2.members)).any():
         raise InvalidProvenance(
             f"{int((counts < len(level2.members)).sum())} used rows lack a member's provenance"
         )
+    # an ABSENT row the frame bears out carries no prediction; every other row is checked in full
+    absent = _absent(level2)[in_use]
+    forged = prov["member_fold"].astype(str).eq(ABSENT).to_numpy() & ~absent
+    if forged.any():
+        bad = prov.loc[forged].iloc[0]
+        raise InvalidProvenance(
+            f"{int(forged.sum())} used member predictions are labelled {ABSENT!r} where the "
+            f"member predicts the race, e.g. member {bad['member']!r} on {bad['race_id']} "
+            f"{bad['horse_id']}"
+        )
+    prov = prov.loc[~absent]
     race_day = pd.to_datetime(level2.frame.loc[prov[ROW], "race_date"]).dt.normalize().to_numpy()
     trained_to = pd.to_datetime(prov["member_train_end"]).dt.normalize().to_numpy()
     fold_name = prov["member_fold"]

@@ -19,7 +19,13 @@ shadow log, and nothing places or sizes a bet.
     holdout days dropped), prior `market_form_run.PRIOR`. Without a card row for a runner its form
     columns are NaN. The prepared runs are kept for one (data dir, race day, store files) at a
     time, so a day's later calls do not read the store again.
-  Before post - checkpoint, or without a post time, it raises ValueError: there is no T-k board.
+  A logged row's stamp is its page clock floored to the minute (`snapshot.page_stamp`, #1103),
+  never its fetch time: the panel's captures are those stamps, so the T-k board is the board
+  stamped at or before floor(post - k), the history checkpoint's. Until a WIN row of the race
+  stamped floor(post - k) has been fetched by `now` (`snapshot.live_checkpoint_by_stamp`'s rule),
+  or without a post time, it raises ValueError: there is no T-k board, and never an older one.
+  From the final checkpoint (post - decision.yaml's primary_min) on, the error says "board not
+  available" and the skipped decision is logged.
 - `ensemble_p(inputs, fit, *, q_proj)`: the stack's P(win) over the horses of `q_proj` (horse ->
   projected Win chance, normalised here), `fit` the live fit's JSON (`EnsembleEntry.fit`), the
   checkpoint the inputs' own. Each member m reads its live fit `fit["member_fits"][m][str(k)]`,
@@ -28,11 +34,20 @@ shadow log, and nothing places or sizes a bet.
   sum beta (x - mean) / std. The stack is `models.meta`'s MetaFit of `fit["checkpoints"][str(k)]`
   at q over those logp, every `era_pre_reform` segment 0 (live days are post-reform, D10).
   `MissingInput` (a ValueError, its text the status the feed shows) when the stack or a member
-  has no live fit at k, or a horse of q_proj lacks a finite input a member reads.
+  has no live fit at k, or a horse of q_proj lacks a finite input a member reads. A fit made with
+  absent "zero" (#1026, the fit JSON's top-level "absent") reads a member with a live fit but no
+  input for any runner (every feature NaN or not in the inputs) as logp 0.0 on each, as the
+  history's `stacking.join_members(..., absent="zero")` does; input for part of the race raises.
+- `entry_for(models, labels)` (#1033): the live entry whose fit `ensemble_p` reads for one race,
+  `labels` its `research.race_types.segment_labels` at the checkpoint (or None): the first entry
+  of `models.ensemble_segments` whose every (column, value) pair the labels match (the debut and
+  maiden stack for a race labelled debut_maiden "yes"), else the all-race `models.ensemble`
+  (None without one, and for `models` None).
 """
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -46,8 +61,12 @@ from horsetrack.core import paths
 from horsetrack.countries.japan import odds_log
 from horsetrack.countries.japan.board.snapshot import (
     HISTORY_CHECKPOINTS,
+    WIN,
     jra_day_dir,
     load_board_lag,
+    load_decision_grid,
+    minute_of,
+    page_stamp,
     post_times_for,
 )
 from horsetrack.countries.japan.frame.blocks.captures import panel_values
@@ -79,6 +98,9 @@ _PANEL_TYPES = {
 }
 _LOG_SUFFIX = ".jsonl.gz"
 _CARD_SUFFIX = ".cards.jsonl.gz"
+_JST = timezone(timedelta(hours=9))  # Japan keeps no daylight saving time
+
+log = logging.getLogger(__name__)
 
 
 class MissingInput(ValueError):
@@ -126,8 +148,9 @@ def _card(path: Path, race_id: str, now: datetime) -> pd.DataFrame:
 
 
 def _day_rows(rows: list[dict[str, Any]], post: datetime) -> pd.DataFrame:
-    """Logged rows in the history day file's columns (`frame.blocks.captures._DAY_COLUMNS`)."""
-    stamps = [odds_log._instant(r.get("snapshot_utc")) for r in rows]
+    """Logged rows in the history day file's columns (`frame.blocks.captures._DAY_COLUMNS`), each
+    row's snapshot_utc its stamp (`snapshot.page_stamp`, #1103), as a history row's is."""
+    stamps = [page_stamp(r) for r in rows]
     rows = [r for r, s in zip(rows, stamps, strict=True) if s is not None]
     stamps = [s for s in stamps if s is not None]
 
@@ -181,6 +204,25 @@ def _history(race_date: date) -> market_form.History:
 
 # ---------------------------------------------------------------- the inputs
 
+BOARD_NOT_AVAILABLE = "board not available"
+
+
+def _check_stamped(
+    rows: list[dict[str, Any]], race_id: str, post: datetime, k: int, now: datetime
+) -> None:
+    """#1103: ValueError unless a WIN row of the race stamped floor(post - k) is among `rows` (those
+    fetched by now). From the final checkpoint on its text says BOARD_NOT_AVAILABLE and the
+    skipped decision is logged."""
+    stamp = minute_of(post - timedelta(minutes=k))
+    if any(r.get("pool") == WIN and page_stamp(r) == stamp for r in rows):
+        return
+    hhmm = stamp.astimezone(_JST).strftime("%H:%M")
+    if now >= post - timedelta(minutes=load_decision_grid().primary):
+        log.info("%s: T-%d %s (no page stamped %s JST was fetched): decision skipped", race_id, k,
+                 BOARD_NOT_AVAILABLE, hhmm)  # fmt: skip
+        raise ValueError(f"{race_id}: T-{k} {BOARD_NOT_AVAILABLE} (no page stamped {hhmm})")
+    raise ValueError(f"{race_id}: the T-{k} board stamped {hhmm} is not fetched yet")
+
 
 def member_inputs_live(
     race_date: date, venue: str, race_no: int, *, now: datetime, checkpoint: int
@@ -194,12 +236,10 @@ def member_inputs_live(
     post = post_times_for(race_date, venue).get(int(race_no))
     if post is None:
         raise ValueError(f"{race_id}: no post time")
-    if now < post - timedelta(minutes=k):
-        raise ValueError(f"{race_id}: {now.isoformat()} is before T-{k}")
     folder = jra_day_dir(race_date)
-    card = _card(folder / f"{venue}{_CARD_SUFFIX}", race_id, now)
-
     rows = _fetched_by(odds_log.read_rows(folder / f"{venue}{_LOG_SUFFIX}"), race_id, now)
+    _check_stamped(rows, race_id, post, k, now)
+    card = _card(folder / f"{venue}{_CARD_SUFFIX}", race_id, now)
     runners = card.loc[card["horse_id"].notna(), ["race_id", "horse_no", "horse_id"]]
     panel = panel_values(_day_rows(rows, post), load_board_lag(), runners)
     panel = panel.loc[:, list(PANEL_COLUMNS)].astype(_PANEL_TYPES)
@@ -226,6 +266,17 @@ def member_inputs_live(
 # ---------------------------------------------------------------- the stack
 
 
+def entry_for(models: Any, labels: Mapping[str, str] | None) -> Any:
+    """The segment entry whose pairs `labels` all match, else the all-race entry (docstring)."""
+    if models is None:
+        return None
+    for entry in (getattr(models, "ensemble_segments", None) or {}).values():
+        pairs = getattr(entry, "segment", ())
+        if labels and pairs and all(labels.get(column) == value for column, value in pairs):
+            return entry
+    return models.ensemble
+
+
 def _checkpoint(inputs: pd.DataFrame) -> int:
     values = pd.unique(pd.to_numeric(inputs["checkpoint"], errors="coerce"))
     if len(values) != 1 or not np.isfinite(values[0]):
@@ -233,10 +284,18 @@ def _checkpoint(inputs: pd.DataFrame) -> int:
     return int(values[0])
 
 
-def _member_logp(name: str, member: Mapping, rows: pd.DataFrame, ln_q: np.ndarray) -> np.ndarray:
-    """A member's log P(win) over `rows` as `mining._member` predicts, era_pre_reform 0."""
+def _member_logp(
+    name: str, member: Mapping, rows: pd.DataFrame, ln_q: np.ndarray, *, zero: bool = False
+) -> np.ndarray:
+    """A member's log P(win) over `rows` as `mining._member` predicts, era_pre_reform 0; with
+    `zero`, 0.0 on every row when the member has no input for any of them."""
     features = list(member["features"])
     missing = [f for f in features if f not in rows.columns]
+    if zero and features:
+        have = [f for f in features if f in rows.columns]
+        given = rows[have].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        if np.isnan(given).all():
+            return np.zeros(len(rows), dtype=float)
     if missing:
         raise MissingInput(f"no {name} input {missing[0]}")
     x = rows[features].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
@@ -271,12 +330,13 @@ def ensemble_p(
         raise ValueError("the inputs hold a horse twice")
     rows = inputs.assign(horse_no=numbers).set_index("horse_no").reindex(horses)
     member_fits = fit.get("member_fits") or {}
+    zero = fit.get("absent", "drop") == "zero"  # #1026: written by research.ensemble.fit_live
     frame = pd.DataFrame({"race_id": ["live"] * len(horses)})
     for name in spec.members:
         member = (member_fits.get(name) or {}).get(str(k))
         if not isinstance(member, Mapping):
             raise MissingInput(f"no live fit for {name} at T-{k}")
-        frame[name] = _member_logp(name, member, rows, ln_q)
+        frame[name] = _member_logp(name, member, rows, ln_q, zero=zero)
     for column in spec.segment_cols:
         if column not in LIVE_SEGMENTS:
             raise ValueError(f"no live value for the segment column {column!r}")

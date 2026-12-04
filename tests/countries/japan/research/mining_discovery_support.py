@@ -2,7 +2,8 @@
 
 One row per race x horse x checkpoint, in the columns the discovery stage reads: race_id,
 horse_id, race_date, meeting_id, checkpoint, won, ln_q_final, ln_q_proj, win_dividend (per 100
-yen, NaN when the horse lost), era_pre_reform and the feature columns (float32).
+yen, NaN when the horse lost), era_pre_reform, starter (#1067: True, every runner here started)
+and the feature columns (float32).
 
 Each race draws its crowd's final chances q from a softmax of N(0, 1) logits and its winner from
 softmax(slope * ln q + sum of the planted effects), slope 1 on and after the 2014-06-07 takeout
@@ -108,6 +109,7 @@ def make_frame(
                     "ln_q_proj": proj,
                     "win_dividend": dividend,
                     "era_pre_reform": np.full(n, pre, dtype=bool),
+                    "starter": np.ones(n, dtype=bool),  # #1067: every runner here started
                 }
                 for name in [f.name for f in features] + ([fav] if fav else []):
                     part[name] = values[(name, cp)].astype(np.float32)

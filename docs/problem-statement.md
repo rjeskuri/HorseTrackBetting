@@ -547,6 +547,25 @@ stake; no code places a bet. The flat stake is the owner's, in `countries/japan/
 flagged. A bet on a holdout day is logged and counts toward the cap, but is settled only when the owner opens the
 holdout (D14 unchanged). A look-ahead option may be played through its board-at-t proxy, labelled as such.
 
+Amended 2026-12-01 (owner): played bets may be placed by code through the owner's own 即PAT account, under the
+guardrails below. Hand placement stays allowed. Everything else in D19 as amended on 2026-11-27 is unchanged: the flat
+stake (`betting.yaml`), no Kelly or bankroll-scaled stake, at most ¥30,000 per race day over all venues, every bet
+logged and joined to the final dividends. The guardrails are owner defaults the owner can change:
+
+- **Credentials:** the 即PAT credentials live in the macOS Keychain only, never in a file, `.env`, a command line, a
+  log or the repository.
+- **Paper mode by default:** the placer runs in paper mode unless the owner arms it for that race day with a command
+  the owner runs. Arming expires at the end of the day.
+- **Stakes and cap:** the flat stake per ticket and the ¥30,000 race-day cap are checked before every submission, and
+  reconciled against the account's purchase history after each one. The owner deposits no more than the day's cap.
+- **One submission per bet:** one submission per (race, pool, combination, decision) key. A response that cannot be
+  confirmed in the purchase history halts all placement for the day (kill switch), and nothing is retried blind.
+- **Owner's whitelist:** only options the owner whitelists in config are placed (for example, a confirmed
+  watch-and-confirm cell).
+- **Logging:** every attempt, placed or refused, goes into the hash-chained bet log.
+- **JRA's terms first:** no live placement before a review of JRA's 即PAT terms of use on automated access, recorded
+  on the ticket that builds the placer.
+
 ## 7. Out of scope
 
 What the brief fixes:
@@ -559,6 +578,12 @@ What the brief fixes:
   - Amended 2026-11-27: no rule is adopted any more (D16 as amended), and real-money staking is in scope only as D19
     as amended sets it: small flat stakes on the top-ranked options, placed by hand by the owner, at most ¥30,000 per
     race day, every bet logged. No code places a bet.
+  - Amended 2026-12-01 (owner): code may place played bets through the owner's own 即PAT account under D19's
+    2026-12-01 guardrails: Keychain-only credentials; paper mode unless the owner arms it for the day; the flat stake
+    and the ¥30,000 race-day cap checked before and reconciled after each submission; one submission per bet key, with
+    a kill switch and no blind retry; only the owner's whitelisted options; every attempt in the hash-chained bet log;
+    JRA's 即PAT terms reviewed before any live placement. Hand placement stays allowed, and the rest of D19 as amended
+    2026-11-27 is unchanged.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
@@ -638,7 +663,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D16 | Evidence that adopts a model (the adoption threshold) | Nothing adopted or rejected: every option, model and member is a leaderboard row ranked by its shrunk return per ¥100 at the final price, with its CI and the variants searched; log-loss gain, encompassing weight and full-stack gain are reported diagnostics (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D17 | Multiple-testing policy | Shrinkage of the ranking (#78 within a study, per pool across studies) and the variants searched beside every row; SPA, StepM and FDR reported diagnostics only; every variant registered before scoring (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D18 | Two families of betting rules with separate evidence standards, or one | One leaderboard: a loss-avoidance rule and its stated alternative are each a row, the paired difference beside them; no holdout return needed before play (amended 2026-11-27, epic #447) | 6. Adoption rule |
-| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; no code places a bet (amended 2026-11-27, epic #447) | 6. Adoption rule |
+| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; code may place played bets under the 2026-12-01 guardrails (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) | 6. Adoption rule |
 | D20 | NAR tracks in or out of scope | Later, as an extension with its own ticket; this statement is JRA-only | 7. Out of scope |
 | D21 | Licensed-source figures in the public repo; amending this statement | Never; factual corrections logged without sign-off, decision changes need owner sign-off | 8. Governance |
 

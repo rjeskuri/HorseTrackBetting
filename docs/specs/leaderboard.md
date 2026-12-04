@@ -81,8 +81,19 @@ also its 'all' row's; variants share races), so the shrinkage is a ranking devic
 inference: no CI, test or claim is built on it. The formulas and their numerically stable form
 are in the module docstring.
 
+`pool_heterogeneity(rows)` returns, per pool, the fit `shrink` makes over the same rows
+(`PoolFit`: k, Cochran's Q, tau^2, and mu, the pooled mean at that tau^2; a pool of one has Q 0,
+tau^2 0 and mu its own return). The same DerSimonian-Laird computation serves both.
+
+Where tau^2 is 0 (Q <= k - 1) the pool pools completely: every row's shrunk value is exactly mu.
+
 `rank` orders the measured rows that are not descriptive by shrunk value (else raw return)
-descending, ties by raw return descending then option id, ranked 1..k; the measured descriptive
+descending. Rows with an equal shrunk value (exact float equality, which complete pooling gives)
+order by their one-sided lower bound, highest first: `ci_lo`, else `return - z * se` at the
+row's own `ci_level` with `z = norm.ppf(ci_level)`; a row with no bound (no `ci_lo`, and no
+`ci_level` or no se) sorts after one that has it. Remaining ties go by raw return descending
+then option id; rows with distinct shrunk values, and rows with no bound or se, rank as before.
+Ranks run 1..k; the measured descriptive
 rows follow, unranked, by family id then option id; unmeasured rows come last, unranked, by
 family id then option id (an unmeasured descriptive row has no value to show and sorts with
 them). Option ids must be unique. Both Markdown texts keep descriptive rows out of the ranked
@@ -164,6 +175,12 @@ convention (#451 backfills them).
   and family only. The public variants total still counts withheld families, so the search the
   multiple-testing count discloses is not understated. The public Japan leaderboard is
   `docs/leaderboard/japan.md` (#452).
+- The pooling line: both texts show, outside the table and before it, one line per pool of the
+  shown rows (`- TRIO: k 3, Q 0.08, tau² 0; complete pooling: every shrunk value is the pool
+  mean`). The sentence appears where tau² is exactly 0 and the pool has more than one row (a
+  pool of one says it keeps its raw return). The public text computes the lines from
+  `public_view(rows)` alone, so a pool with only withheld rows has no public line and no
+  withheld row's k, Q or tau² reaches it.
 - The Capacity column: privately the median capacity stake at each edge, or the row's capacity
   note; publicly `withheld (D21)` for every row that carries a capacity (the depth table is
   JRA-VAN), or the note. The flat stake it is read against is `flat_stake_yen` in
