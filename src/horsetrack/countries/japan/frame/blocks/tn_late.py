@@ -221,7 +221,8 @@ def _picks(rows: pd.DataFrame, races: pd.DataFrame, k: int, lag: BoardLag) -> pd
     snaps["pos"] = snaps.groupby("race_id").cumcount()
     cut = snaps["post_utc"] - timedelta(minutes=k)
     eligible = snaps.loc[snaps["stamp_utc"] <= cut]
-    chosen = snaps["race_id"].map(_chosen(snaps, k, lag))
+    # reindex, not Series.map: pandas 3 casts an empty mapper (no race with a board) to float64
+    chosen = _chosen(snaps, k, lag).reindex(snaps["race_id"]).set_axis(snaps.index)
     on = snaps.loc[(snaps["stamp_utc"].dt.floor("min") == chosen).to_numpy(dtype=bool)]
     picked = on.groupby("race_id").tail(1)[["race_id", "seq", "stamp_utc", "pos"]]
     window = eligible.loc[eligible["stamp_utc"] > cut.loc[eligible.index] - WINDOW]
