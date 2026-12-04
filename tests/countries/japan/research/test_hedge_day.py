@@ -49,6 +49,8 @@ The pre-registration
   refuses (a ValueError or RuntimeError, nothing frozen) when either source family is not frozen
   in the registry. Once frozen, the family reads the sources named at freeze, wherever the
   pointer moves.
+- D19 as amended 2026-12-05 (#1162): the frozen spec body records "research_day_cap_yen",
+  betting.yaml's at the freeze (``day_cap.cap_record``; committed null: no cap).
 
 The run
 - ``run_study(*, registry, out_dir, post_times, seed, n_boot)``. ``post_times`` is the seam for
@@ -66,9 +68,13 @@ The run
   variants are never read. Each ticket's paid_per_100 is 100 x paid / stake of its ledger row.
 - A source ticket whose race has no post time: the run raises (ValueError or KeyError) and no
   record is scored (a failed record is appended). A missing source ledger likewise.
-- It reads betting.yaml's flat stake and day cap (``bets.log.load_limits``) at every run.
+- It reads betting.yaml's flat stake (``bets.log.load_limits``) at every run. Its race-day cap is
+  the frozen spec's "research_day_cap_yen" (``day_cap.frozen_cap``; null: no cap, nothing
+  skipped): betting.yaml's research cap moved after the freeze and its played ``day_cap_yen``
+  never move the run's cap.
 - Records, one per variant x role, ``params`` holding "role" ("portfolio", "upside", "cover"),
-  "upside_pool", "k", "checkpoint_min", "stake_yen" and "cap_yen". Development metrics
+  "upside_pool", "k", "checkpoint_min", "stake_yen" and "cap_yen" (None without a cap).
+  Development metrics
   (fold "development"): "return_per_100" (a failed record has none: an upside source with no
   ticket), "n_days", "staked_yen", "returned_yen", "n_tickets", "n_skipped", "pnl_sd_yen" (the
   sample SD of the daily P&L over the variant's days, zeros included; absent under two days) and
@@ -92,9 +98,9 @@ temp directory.
 from __future__ import annotations  # noqa: I001
 
 import json
+import math
 import random
 import re
-import shutil
 import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -105,12 +111,13 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from horsetrack.core import config as core_config
 from horsetrack.core import paths
 from horsetrack.core.eval.registry import Registry, _spec_hash
 from horsetrack.countries.japan.betting.plans import PLAN_GRID, PlanSpec
 from horsetrack.countries.japan.research import bet_ledger, coplacer_refine, plans_run
 from horsetrack.countries.japan.research.leaderboard_backfill import legacy_rows
+
+from day_cap_support import KEY, research_config
 
 DATA_VAR = paths.DATA_DIR_VAR
 UTC = timezone.utc
@@ -130,7 +137,8 @@ LEDGER_KS = (1.1, 1.25, 1.5, 2.0)  # the plan ledger's upside-only k (1.1 is no 
 VARIANTS = tuple((pool, k, ck) for pool in POOLS for k in KS for ck in CHECKPOINTS)
 SIDES = ("portfolio", "upside", "cover")
 KIND = {"portfolio": "rule", "upside": "comparator", "cover": "comparator"}
-PATCHED = (500, 2000)  # the run's betting.yaml: four tickets a race day
+PATCHED = (500, 2000)  # the flat stake and the research cap at the freeze: four tickets a day
+PLAYED_CAP = 30000  # betting.yaml's played day_cap_yen in every copy: never the run's cap
 LEDGER_STAKE = 100.0  # both source families stake 100 yen a ticket
 PLANTED = 99_990.0  # every decoy ticket's paid: reading one moves every total
 SEED, N_BOOT = 20261202, 200
@@ -457,6 +465,11 @@ def expected(stake: float, cap: float) -> dict[tuple, Want]:
 RIGHT = expected(*PATCHED)
 
 
+def skipped(want: dict[tuple, Want]) -> float:
+    """Every side's skipped tickets over every variant."""
+    return sum(w.sides[s]["n_skipped"] for w in want.values() for s in SIDES)
+
+
 def _check_world() -> None:
     """The world tells the readings apart."""
     stake, cap = PATCHED
@@ -596,20 +609,11 @@ def build_world(
     return World(root, data, registry, ledgers, cover_path, upside_path)
 
 
-def _config_copy(root: Path, *, stake: int, cap: int) -> Path:
-    """Every country's config folder copied under `root`, japan's betting.yaml rewritten."""
-    countries = Path(core_config._COUNTRIES)
-    for folder in sorted(countries.glob("*/config")):
-        shutil.copytree(folder, root / folder.parent.name / "config")
-    (root / "japan" / "config" / "betting.yaml").write_text(
-        f"day_cap_yen: {cap}\nflat_stake_yen: {stake}\n", encoding="utf-8"
-    )
-    return root
-
-
-def _clear_config() -> None:
-    core_config.load_country_yaml.cache_clear()
-    core_config.load_source.cache_clear()
+def config(root: Path, research: int | None, *, stake: int = PATCHED[0]):
+    """The configs copied under `root` (a new folder) and read inside the block: japan's
+    betting.yaml at flat stake `stake`, research cap `research` (None: null) and the played cap
+    PLAYED_CAP."""
+    return research_config(root, research, flat_stake_yen=stake, day_cap_yen=PLAYED_CAP)
 
 
 class PostTimes:
@@ -686,23 +690,17 @@ def _metrics(record) -> dict:
 @pytest.fixture(scope="module")
 def world_run(tmp_path_factory) -> Run:
     root = tmp_path_factory.mktemp("hedge-day").resolve()
-    countries = _config_copy(root / "countries", stake=PATCHED[0], cap=PATCHED[1])
-    try:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setenv(DATA_VAR, str(root / "data"))
-            mp.setattr(core_config, "_COUNTRIES", countries)
-            _clear_config()
-            world = build_world(root)
-            _forbid_rescoring(mp)
-            read = _spy_reads(mp)
-            posts = PostTimes()
-            out_dir = world.data / "reports" / "hedge-day"
-            hd().run_study(registry=world.registry, out_dir=out_dir, post_times=posts, seed=SEED,
-                           n_boot=N_BOOT)  # fmt: skip
-            records = world.registry.records(FAMILY)
-            rows = {r.option_id: r for r in legacy_rows(world.registry) if r.family_id == FAMILY}
-    finally:
-        _clear_config()
+    with pytest.MonkeyPatch.context() as mp, config(root / "countries", PATCHED[1]):
+        mp.setenv(DATA_VAR, str(root / "data"))
+        world = build_world(root)
+        _forbid_rescoring(mp)
+        read = _spy_reads(mp)
+        posts = PostTimes()
+        out_dir = world.data / "reports" / "hedge-day"
+        hd().run_study(registry=world.registry, out_dir=out_dir, post_times=posts, seed=SEED,
+                       n_boot=N_BOOT)  # fmt: skip
+        records = world.registry.records(FAMILY)
+        rows = {r.option_id: r for r in legacy_rows(world.registry) if r.family_id == FAMILY}
     return Run(world, out_dir, records, rows, read, posts)
 
 
@@ -725,9 +723,9 @@ def test_a_day_combines_e15_and_upside_bets_in_post_time_order_under_the_cap(
     across venues (a shared post time: E15's first) at the flat stake, skipping a ticket past the
     cap: the hand values at two stakes and caps, whatever order the rows come in. In the run,
     each variant's portfolio is plain E15 at its checkpoint with its upside-only plan, at
-    betting.yaml's stake and cap as read (here 500 yen and 2,000 a day, so the cap binds), the
-    reference's tickets, skips and returns; a ticket whose race has no post time stops the run
-    with nothing scored."""
+    betting.yaml's flat stake and the frozen spec's research cap (here 500 yen and 2,000 a day,
+    so the cap binds; betting.yaml's played 30,000 would not), the reference's tickets, skips and
+    returns; a ticket whose race has no post time stops the run with nothing scored."""
     module = hd()
     cover, upside = tickets_frame(HAND_COVER), tickets_frame(HAND_UPSIDE, pool="QUINELLA")
     for limits in HAND:
@@ -747,9 +745,13 @@ def test_a_day_combines_e15_and_upside_bets_in_post_time_order_under_the_cap(
     with pytest.raises(ValueError):
         module.day_portfolio(no_post, upside, stake_yen=1000, cap_yen=3000)
 
-    # the run: every variant's portfolio at betting.yaml's patched stake and cap
-    records = by_key(request.getfixturevalue("world_run"))
+    # the run: every variant's portfolio at betting.yaml's stake and the frozen research cap
+    world_run = request.getfixturevalue("world_run")
+    records = by_key(world_run)
     stake, cap = PATCHED
+    assert skipped(expected(stake, PLAYED_CAP)) == 0 < skipped(RIGHT), "premise"
+    held = world_run.world.registry.frozen_spec(FAMILY)
+    assert held.get(KEY, "no key") == cap, "the freeze records betting.yaml's research cap"
     for variant in VARIANTS:
         record = records[("portfolio", *variant)]
         assert record.params["stake_yen"] == stake and record.params["cap_yen"] == cap, variant
@@ -763,21 +765,53 @@ def test_a_day_combines_e15_and_upside_bets_in_post_time_order_under_the_cap(
                if k[0] == "portfolio") >= 6  # fmt: skip
 
     # a source ticket's race without a post time: the run stops, nothing scored
-    countries = _config_copy(tmp_path / "countries", stake=stake, cap=cap)
     monkeypatch.setenv(DATA_VAR, str(tmp_path / "data"))
-    try:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(core_config, "_COUNTRIES", countries)
-            _clear_config()
-            world = build_world(tmp_path)
-            with pytest.raises((ValueError, KeyError)):
-                module.run_study(registry=world.registry, out_dir=tmp_path / "data" / "out",
-                                 post_times=PostTimes(missing=("A3",)), seed=SEED,
-                                 n_boot=N_BOOT)  # fmt: skip
-    finally:
-        _clear_config()
+    with config(tmp_path / "countries", cap, stake=stake):
+        world = build_world(tmp_path)
+        with pytest.raises((ValueError, KeyError)):
+            module.run_study(registry=world.registry, out_dir=tmp_path / "data" / "out",
+                             post_times=PostTimes(missing=("A3",)), seed=SEED,
+                             n_boot=N_BOOT)  # fmt: skip
     statuses = [r.status for r in world.registry.records(FAMILY)]
     assert "scored" not in statuses and "failed" in statuses, statuses
+
+
+@pytest.mark.parametrize(
+    ("at_freeze", "at_run"),
+    ((PATCHED[1], None), (None, PATCHED[1])),
+    ids=("frozen-2000-run-null", "frozen-null-run-2000"),
+)
+def test_the_run_takes_its_cap_from_the_frozen_spec(at_freeze, at_run, tmp_path, monkeypatch):
+    """#1162: the freeze records betting.yaml's research cap in FAMILY's spec body, and the run
+    caps at the frozen body's, whatever betting.yaml's research cap says by then and never at
+    its played day_cap_yen (30,000): frozen at 2,000 and run under
+    null, the capped reference; frozen under null (the committed default) and run under 2,000,
+    no cap (cap_yen None, nothing skipped, the uncapped reference)."""
+    module = hd()
+    stake = PATCHED[0]
+    want = expected(stake, math.inf if at_freeze is None else at_freeze)
+    moved = expected(stake, math.inf if at_run is None else at_run)
+    assert skipped(want) != skipped(moved), "premise: the two caps score differently"
+    monkeypatch.setenv(DATA_VAR, str(tmp_path / "data"))
+    with config(tmp_path / "at-freeze", at_freeze):
+        world = build_world(tmp_path)
+    assert world.registry.frozen_spec(FAMILY).get(KEY, "no key") == at_freeze
+    with config(tmp_path / "at-run", at_run):
+        module.run_study(registry=world.registry, out_dir=tmp_path / "data" / "out",
+                         post_times=PostTimes(), seed=SEED, n_boot=N_BOOT)  # fmt: skip
+    records = {_key(r): r for r in world.registry.records(FAMILY)}
+    assert len(records) == len(VARIANTS) * len(SIDES), len(records)
+    for variant in VARIANTS:
+        for side in SIDES:
+            record, expect = records[(side, *variant)], want[variant].sides[side]
+            assert record.params["stake_yen"] == stake, (variant, side)
+            assert record.params["cap_yen"] == at_freeze, (variant, side, record.params)
+            if expect["return_per_100"] is None:
+                assert record.status == "failed", (variant, side)
+                continue
+            got = _metrics(record)
+            for name in ("staked_yen", "returned_yen", "n_tickets", "n_skipped"):
+                assert got[name].value == pytest.approx(expect[name], abs=1e-6), (variant, name)
 
 
 def test_upside_only_and_e15_only_days_are_the_comparators_on_the_same_days(request):

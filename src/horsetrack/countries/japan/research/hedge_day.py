@@ -15,20 +15,24 @@ ledger starts years before the stack's out-of-fold p, and a flat plan family nev
 race, so its ledger holds none and E15's jump-race tickets drop with them.
 
 `day_portfolio(cover, upside, *, stake_yen, cap_yen)`: three sides through `hedge_run.day_metrics`
-at the flat stake under the race-day cap, the portfolio (both sources' tickets), the upside alone
-and the cover alone. Each race day's tickets in post-time order across venues, at one post time
-the cover's tickets first, then the upside's, each in its own order; a ticket that would take the
-day past the cap skipped and counted. One row per race day either source bets (the comparators on
-the portfolio's days, 0 where a side has no ticket). `compare_days`: the mean per-day P&L
-difference portfolio less upside alone with a seeded race-day bootstrap (D7's level; the cap acts
-per day, so the day is the unit), and the ratio of the daily P&L SDs.
+at the flat stake under the race-day cap, if any (None: no cap), the portfolio (both sources'
+tickets), the upside alone and the cover alone. Each race day's tickets in post-time order across
+venues, at one post time the cover's tickets first, then the upside's, each in its own order; a
+ticket that would take the day past the cap skipped and counted. One row per race day either
+source bets (the comparators on the portfolio's days, 0 where a side has no ticket).
+`compare_days`: the mean per-day P&L difference portfolio less upside alone with a seeded race-day
+bootstrap (D7's level; a cap acts per day, so the day is the unit), and the ratio of the daily P&L
+SDs.
 
 `freeze` (family `FAMILY`): the E15 source and the plan family of `plans_run.FAMILIES` on the live
 pointer's stack, flat only as its live fit is (`hedge_run.live_flat_only`), each with the spec hash
 it is frozen with; it refuses while either is not frozen. `run_study` refuses (`FamilyNotFrozen`)
 before it reads anything unless `FAMILY` is frozen with its spec, reads only those two ledgers at
-those hashes (wherever the pointer has moved since), betting.yaml's flat stake and cap at every
-run (`bets.log.load_limits`, never in the spec), appends one licensed record per variant x role
+those hashes (wherever the pointer has moved since), betting.yaml's flat stake at every run
+(`bets.log.load_limits`, never in the spec); the cap is the frozen spec's (none under amended D19:
+its `research_day_cap_yen`, betting.yaml's at the freeze, `day_cap.cap_record`, read back with
+`day_cap.frozen_cap`; neither betting.yaml's later research cap nor its played `day_cap_yen` sets
+it). It appends one licensed record per variant x role
 (a side without a ticket a failed record; a run that breaks after the freeze one failed 'run'
 record) and writes a private report through `write_report`. `leaderboard_backfill` reads each
 record as one return row (the portfolio a rule, the upside and the cover comparators) and each
@@ -64,6 +68,7 @@ from horsetrack.core.eval.registry import (
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, write_report
 from horsetrack.countries.japan.bets.log import load_limits
+from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.betting.plans import PLAN_GRID, PlanSpec
 from horsetrack.countries.japan.research import bet_ledger, coplacer_refine, hedge_run, plans_run
 from horsetrack.countries.japan.research import predicted_final as pf
@@ -123,7 +128,7 @@ def _sides(
     upside: pd.DataFrame,
     *,
     stake_yen: float,
-    cap_yen: float,
+    cap_yen: float | None,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, DayMetrics]]:
@@ -155,7 +160,7 @@ def _day_frame(metrics: Mapping[str, DayMetrics]) -> pd.DataFrame:
 
 
 def day_portfolio(
-    cover: pd.DataFrame, upside: pd.DataFrame, *, stake_yen: float, cap_yen: float
+    cover: pd.DataFrame, upside: pd.DataFrame, *, stake_yen: float, cap_yen: float | None
 ) -> pd.DataFrame:
     """The portfolio, the upside alone and the cover alone per race day (module docstring):
     race_date and `<side>_<column>` for every side and `DAY_COLUMNS`. ValueError for a ticket
@@ -240,11 +245,18 @@ VARIANTS: tuple[Variant, ...] = tuple(
 
 
 def family_spec(
-    *, cover_family: str, cover_hash: str, upside_family: str, upside_hash: str
+    *,
+    cover_family: str,
+    cover_hash: str,
+    upside_family: str,
+    upside_hash: str,
+    record: Mapping | None = None,
 ) -> dict:
     """The family's plain-JSON spec on the two source families and the spec hashes they are
-    frozen with, frozen before any read. The flat stake and the cap are not in it: betting.yaml is
-    read at every run."""
+    frozen with, frozen before any read. The flat stake is not in it: betting.yaml is read at
+    every run. `record` is its day-cap record (`day_cap.cap_record`), betting.yaml's research cap
+    without; an empty one gives the body as built before #1162, capped at betting.yaml's
+    `day_cap_yen`."""
     for name, value in (("cover family", cover_family), ("upside family", upside_family)):
         if not isinstance(value, str) or not value.strip() or "/" in value:
             raise ValueError(f"the {name} must be a family id, got {value!r}")
@@ -254,6 +266,14 @@ def family_spec(
     if upside_family not in plans_run.FAMILIES:
         raise ValueError(f"{upside_family!r} is no plan family of plans_run.FAMILIES")
     plan = plans_run.PlanFamily(**plans_run.FAMILIES[upside_family])
+    record = day_cap.cap_record() if record is None else record
+    past = (  # frozen before #1162: its text, byte for byte
+        "betting.yaml's cap skipped and counted (hedge_run.day_metrics)"
+        if day_cap.KEY not in record
+        else "the family's race-day cap, if any, skipped and counted (hedge_run.day_metrics); "
+        "the cap is research_day_cap_yen, betting.yaml's at the freeze (D19 as amended "
+        "2026-12-05; null: no cap, no ticket skipped)"
+    )
     spec = {
         "family_id": FAMILY,
         "study": STUDY,
@@ -288,7 +308,7 @@ def family_spec(
         "holds no jump race, so E15's jump-race tickets drop too",
         "order": "each race day's tickets in post-time order across venues, at one post time the "
         "cover's first, then the upside's, each in its ledger order; a ticket that would take the "
-        "day past betting.yaml's cap skipped and counted (hedge_run.day_metrics)",
+        "day past " + past,
         "comparators": "the upside alone and the cover alone on the portfolio's days (the union "
         "of the days either source bets within the universe), 0 on a day a side has no ticket",
         "metrics": "return per 100 yen with D7's meeting bootstrap; per side the daily P&L's "
@@ -302,6 +322,7 @@ def family_spec(
         "rule, the upside and the cover comparators, selection predicted_final@T-<c>, withheld "
         "(D21); descriptive rows '<option>/pnl_sd_yen' and '<option>/max_drawdown_yen'",
         "verdicts": "none: every variant is a ranked row (owner reframe, 2026-11-27)",
+        **record,
     }
     return coplacer_refine._plain(spec)
 
@@ -362,7 +383,8 @@ def frozen_sources(registry: Registry) -> Frozen:
             "upside_hash": upside["spec_hash"],
         }
         held = registry.frozen_spec_hash(FAMILY)
-        same = held is not None and held == _spec_hash(family_spec(**names))
+        record = day_cap.cap_record(spec)  # the frozen body's own (#1162)
+        same = held is not None and held == _spec_hash(family_spec(**names, record=record))
     except (TypeError, KeyError, ValueError):
         same = False
     if not same:
@@ -561,7 +583,9 @@ def run_study(
         limits = load_limits()  # betting.yaml, at every run
         if limits.flat_stake_yen is None:
             raise ValueError("betting.yaml has no flat_stake_yen: the hedge stakes the flat stake")
-        stake, cap = limits.flat_stake_yen, limits.day_cap_yen
+        stake = limits.flat_stake_yen
+        # the frozen spec's research cap; one frozen before #1162 keeps betting.yaml's day cap
+        cap = day_cap.frozen_cap(registry.frozen_spec(FAMILY), legacy=limits.day_cap_yen)
         cover_options = sorted({v.cover_option(frozen.cover_family) for v in VARIANTS})
         upside_options = sorted({v.upside_option(frozen.upside_family) for v in VARIANTS})
         cover_rows = _read(frozen.cover_family, frozen.cover_hash, cover_options)
@@ -675,14 +699,14 @@ def _report(rows, frozen: Frozen, counts, stake, cap, seed, n_boot) -> str:
         f"- spec hash `{frozen.spec_hash}`; seed {seed}, {n_boot} bootstrap replicates",
         f"- E15 source `{frozen.cover_family}` @ `{frozen.cover_hash[:12]}`; upside source "
         f"`{frozen.upside_family}` @ `{frozen.upside_hash[:12]}`",
-        f"- betting.yaml as read: flat stake ¥{stake}, race-day cap ¥{cap}",
+        f"- flat stake ¥{stake} (betting.yaml as read); {day_cap.cap_text(cap)} (the frozen spec)",
         *(f"- {name}: {value}" for name, value in sorted(counts.items())),
         "",
         f"## Every variant ({len(rows)}, three records each)",
         "",
-        "Return per ¥100 at the final dividends (the ledgers' paid) under the race-day cap; the "
-        "per-day difference is the portfolio's daily P&L less the upside alone's, with its "
-        "race-day bootstrap bounds; yen at the flat stake.",
+        "Return per ¥100 at the final dividends (the ledgers' paid) under "
+        f"{day_cap.cap_text(cap)}; the per-day difference is the portfolio's daily P&L less the "
+        "upside alone's, with its race-day bootstrap bounds; yen at the flat stake.",
         "",
         "E15 dropped: the variant's E15 tickets outside the upside source's scored races, in no "
         "side.",
@@ -736,7 +760,8 @@ def freeze_command() -> None:
 @hedge_day_app.command("run")
 def run_command() -> None:
     """Score every portfolio and its comparators from the frozen sources' ledgers at
-    betting.yaml's flat stake and cap: one record each and the private report; `freeze` first."""
+    betting.yaml's flat stake under the frozen spec's cap, if any: one record each and the
+    private report; `freeze` first."""
     try:
         result = run_study(
             registry=default_registry(COUNTRY),

@@ -184,9 +184,11 @@ the owner's Mac: `uv run horsetrack japan plans-run ledger --family <the plan fa
   frozen; the run reads only those two ledger files and only those options (never a placebo twin), wherever the
   pointer has moved since. A ticket pays `100 x paid / stake` per ¥100, its ledger's settlement.
 - **The day.** Each race day's tickets in post-time order across venues (the post time from the JRA-VAN store's
-  races), at one post time E15's tickets first, then the upside's; each ticket at betting.yaml's flat stake, one
-  that would take the day past the ¥30,000 cap skipped and counted (`hedge_run.day_metrics`). The upside alone
-  and E15 alone are capped the same way on their own tickets.
+  races), at one post time E15's tickets first, then the upside's; each ticket at betting.yaml's flat stake. The
+  cap is the frozen spec's (none under amended D19): its `research_day_cap_yen`, betting.yaml's at the freeze
+  (#1162, committed null), never betting.yaml's later research cap or its played `day_cap_yen`. Under a cap a
+  ticket that would take the day past it is skipped and counted (`hedge_run.day_metrics`), and the upside alone
+  and E15 alone are capped the same way on their own tickets; under none no ticket is skipped.
 - **The upside source's races.** E15's ledger starts in 2020, the stack's out-of-fold p (which every upside plan
   needs) only in 2025, and a flat plan family scores no jump race. So the scored universe is the upside source's:
   a race x checkpoint with any row of the plan family's ledger at that checkpoint (any option, placebo twins
@@ -197,8 +199,8 @@ the owner's Mac: `uv run horsetrack japan plans-run ledger --family <the plan fa
   universe, a side without a ticket on a day counting 0 there, so the daily SDs and drawdowns compare like with
   like.
 - **Per variant.** Each side's return per ¥100 (D7's meeting bootstrap), daily P&L SD and max drawdown; the
-  portfolio's mean per-day P&L less the upside alone's with a seeded race-day bootstrap at D7's level (the cap
-  acts per day, so the day is the unit), and the ratio of the daily P&L SDs.
+  portfolio's mean per-day P&L less the upside alone's with a seeded race-day bootstrap at D7's level (a cap,
+  if any, acts per day, so the day is the unit), and the ratio of the daily P&L SDs.
 
 ## Hypothesis (#1030)
 
@@ -220,8 +222,8 @@ the two source families and hashes, the record count and the private report path
 
 - **Re-scoring the plans and E15 on the store:** the ledgers already hold every settled ticket of the frozen
   families; reading them keeps one settlement per ticket and keeps this family from searching anything new.
-- **Every E15 ticket before any upside ticket of the day:** a bettor meets the races in post-time order; the cap
-  must bind as it would on the day.
+- **Every E15 ticket before any upside ticket of the day:** a bettor meets the races in post-time order; a cap,
+  if the frozen spec has one, must bind as it would on the day.
 - **The comparators on their own days:** an upside that bets fewer days would show a smaller spread for no reason
   but fewer days; the union keeps each comparison on one calendar.
 - **The union of every day either source bets:** E15 bets years the upside could not be scored, so most days would
@@ -229,7 +231,8 @@ the two source families and hashes, the record count and the private report path
   forced zeros.
 - **The upside variant's own bet days as the universe:** a race the plan family scored but where this upside plan
   chose not to bet is a day the bettor would still play E15; any ledger row of the family marks a scorable race.
-- **A meeting bootstrap for the per-day difference:** the cap couples a day's venues, so the day is the unit.
+- **A meeting bootstrap for the per-day difference:** a cap couples a day's venues, and the per-day P&L sums
+  them, so the day is the unit.
 
 ## Leaderboard rows (#1030)
 
