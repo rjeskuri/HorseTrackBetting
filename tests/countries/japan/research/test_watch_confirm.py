@@ -103,6 +103,7 @@ import pytest
 
 import ensemble_support as S
 import watch_confirm_support as W
+from day_cap_support import KEY, legacy_hash
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.folds import load_country_scheme, walk_forward
@@ -965,11 +966,12 @@ GOLDEN_1045_HASH = "9c63938def5efee299755cb78c54820b3a514e060acc748e0c916c11cdad
 def test_watch_confirm_scores_flat_races_only(tmp_path):
     from typer.testing import CliRunner
 
-    from horsetrack.core.eval.registry import _spec_hash, default_registry
+    from horsetrack.core.eval.registry import default_registry
     from horsetrack.countries.japan.research import market_form_run
 
     module = wc()
-    assert _spec_hash(module.family_spec(module.watch_spec())) == GOLDEN_1045_HASH
+    # #1045's frozen body, less the research cap a family frozen now records (#1162)
+    assert legacy_hash(module.family_spec(module.watch_spec())) == GOLDEN_1045_HASH
 
     world = W.make_world(seed=1065, late=False)
     data_dir = tmp_path / "data"
@@ -997,10 +999,13 @@ def test_watch_confirm_scores_flat_races_only(tmp_path):
     frozen = registry.frozen_spec(FLAT_FAMILY)
     assert frozen is not None, f"{FLAT_FAMILY} is not frozen by the default freeze"
     assert frozen.get("flat_only") is True
+    assert KEY in frozen and frozen[KEY] is None, "#1162: the default freeze, no research cap"
     assert registry.frozen_spec_hash(W.FAMILY) is None, "the flat run froze #1045's family"
     assert not [r for r in registry.records() if r.family_id == W.FAMILY]
     records = [r for r in registry.records() if r.family_id == FLAT_FAMILY]
     assert any(r.params.get("rule") == "fixed_k" for r in records), "no variant recorded"
+    for r in records:
+        assert "day_cap" in r.params and r.params["day_cap"] is None, r.variant
     assert S.recorded_jump_counts(records) & excluded, (
         f"no record carries the jump races excluded ({sorted(excluded)})"
     )

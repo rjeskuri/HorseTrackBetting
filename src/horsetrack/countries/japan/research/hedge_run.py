@@ -11,12 +11,14 @@ per checkpoint: it is every hedge's cover), the upside alone, and a placebo (the
 stack's p shuffled within the race). The Forecast hedges are recorded unmeasured: no projected
 exacta board until #833.
 
-Every ticket stakes betting.yaml's flat stake under its race-day cap (`bets.log.load_limits`, read
-at every run, never in the spec): each record's tickets per race day in post-time order across
-venues, a ticket that would pass the cap skipped and counted (`day_metrics`), settled at the final
-dividends as #713 settles them (`spread_scan._settle`). Per record: the return per ¥100 with D7's
-meeting bootstrap, the SD of the daily P&L, the max drawdown of the cumulative daily P&L, the worst
-day and the median and worst intra-day drawdown.
+Every ticket stakes betting.yaml's flat stake (`bets.log.load_limits`, read at every run, never in
+the spec), settled at the final dividends as #713 settles them (`spread_scan._settle`). The day cap
+is the frozen spec's `research_day_cap_yen` (#1162: none for a family frozen since; one frozen
+before, its spec without the key, keeps betting.yaml's `day_cap_yen`, read at every run): under a
+cap each record's tickets per race day in post-time order across venues, a ticket that would pass
+it skipped and counted (`day_metrics`). Per record: the return per ¥100 with D7's meeting
+bootstrap, the SD of the daily P&L, the max drawdown of the cumulative daily P&L, the worst day and
+the median and worst intra-day drawdown.
 
 `run_study` refuses (`FamilyNotFrozen`) before it reads anything unless the family is frozen with
 its spec (`freeze`: on the stack whose live fit current.json's "ensemble" entry names), refuses an
@@ -69,7 +71,7 @@ from horsetrack.core.eval.registry import (
 )
 from horsetrack.core.eval.reports import LicensedOutputInRepo, write_report
 from horsetrack.countries.japan.bets.log import load_limits
-from horsetrack.countries.japan.betting import hedge, plans
+from horsetrack.countries.japan.betting import day_cap, hedge, plans
 from horsetrack.countries.japan.betting.formations import TicketSet
 from horsetrack.countries.japan.betting.hedge import FORECAST, QUINELLA, WIDE, HedgeSpec
 from horsetrack.countries.japan.board.snapshot import PLACE
@@ -108,8 +110,9 @@ class FamilyNotFrozen(pf.FamilyNotFrozen):
 
 @dataclass(frozen=True, eq=False)
 class DayMetrics:
-    """One record's tickets under the flat stake and the race-day cap (`day_metrics`); `placed`
-    the positions in the bets of the placed tickets, in post-time order."""
+    """One record's tickets under the flat stake and the run's race-day cap, if any
+    (`day_metrics`); `placed` the positions in the bets of the placed tickets, in post-time
+    order."""
 
     days: pd.DataFrame
     placed: tuple[int, ...]
@@ -142,17 +145,20 @@ def day_metrics(
     bets: pd.DataFrame,
     *,
     stake_yen: float,
-    cap_yen: float,
+    cap_yen: float | None,
     seed: int = DEFAULT_SEED,
     n_boot: int = DEFAULT_N_BOOT,
 ) -> DayMetrics:
     """Every candidate ticket of `bets` (race_date, post_time, meeting_id, paid_per_100) at the
     flat `stake_yen`, each race day's tickets in post-time order (a stable sort), a ticket that
-    would take the day's stake past `cap_yen` skipped; the totals, D7's meeting bootstrap of the
-    return and the day metrics (module docstring). A day's drawdown runs over its settlement steps:
-    the placed tickets sharing a post time settle at once and form one step, their P&L summed."""
-    stake, cap = float(stake_yen), float(cap_yen)
-    if not (math.isfinite(stake) and stake > 0 and math.isfinite(cap) and cap >= 0):
+    would take the day's stake past `cap_yen` skipped (None: no cap, none skipped); the totals,
+    D7's meeting bootstrap of the return and the day metrics (module docstring). A day's drawdown
+    runs over its settlement steps: the placed tickets sharing a post time settle at once and form
+    one step, their P&L summed."""
+    stake = float(stake_yen)
+    cap = math.inf if cap_yen is None else float(cap_yen)
+    bounded = cap_yen is None or math.isfinite(cap)
+    if not (math.isfinite(stake) and stake > 0 and bounded and cap >= 0):
         raise ValueError(
             f"the stake must be positive and the cap finite, got {stake_yen}, {cap_yen}"
         )
@@ -289,14 +295,25 @@ VARIANTS: tuple[Variant, ...] = tuple(
 # --------------------------------------------------------------------------- the pre-registration
 
 
-def family_spec(stack: str, *, flat_only: bool = False) -> dict:
+def family_spec(stack: str, *, flat_only: bool = False, record: Mapping | None = None) -> dict:
     """The family's plain-JSON spec on the stack whose member stem is `stack` (its export's
     members `<stack>-t11` and `<stack>-t6`), frozen before any scored read; `flat_only` (#1065)
-    adds "flat_only": true and how a flat run reads the stack and leaves jump races out, else the
-    spec is as before #1065. The flat stake and the cap are not in it: betting.yaml is read at
-    every run."""
+    adds "flat_only": true and how a flat run reads the stack and leaves jump races out. The flat
+    stake is not in it: betting.yaml is read at every run. `record` is its day-cap record
+    (`day_cap.cap_record`), betting.yaml's research cap without; an empty one gives the body as
+    built before #1162, capped at betting.yaml's `day_cap_yen`."""
     if not isinstance(stack, str) or not stack.strip() or "/" in stack:
         raise ValueError(f"the stack must be a member stem, got {stack!r}")
+    record = day_cap.cap_record() if record is None else record
+    before = day_cap.KEY not in record  # frozen before #1162: its text, byte for byte
+    capped = "the race-day cap" if before else "the family's race-day cap, if any"
+    read = "flat_stake_yen and day_cap_yen" if before else "flat_stake_yen"
+    which = (
+        ""
+        if before
+        else "the cap is research_day_cap_yen, betting.yaml's at the freeze (D19 as amended "
+        "2026-12-05; null: no cap, no ticket skipped); under one, "
+    )
     spec = {
         "family_id": FAMILY,
         "study": STUDY,
@@ -306,7 +323,7 @@ def family_spec(stack: str, *, flat_only: bool = False) -> dict:
         "hypothesis": "E15's Place cover plus an upside around the favourite where the stack "
         "rates it at least k x the crowd, read on its walk-forward fold's predicted final board "
         "at T-11 or T-6, returns more than its stake at the real final dividends under the flat "
-        "stake and the race-day cap, with a smaller daily spread and drawdown than the upside "
+        f"stake and {capped}, with a smaller daily spread and drawdown than the upside "
         "alone and more than the same hedge on a shuffled p; the null, the starting point: no "
         "hedge beats the takeout, the cover alone or its placebo",
         "grid": [{"upside_pool": s.upside_pool, "k": s.k} for s in hedge.HEDGE_GRID],
@@ -367,12 +384,13 @@ def family_spec(stack: str, *, flat_only: bool = False) -> dict:
             "among the T-k runners of each race (plans_run._shuffled: numpy default_rng([seed, "
             "first 8 bytes of sha256(race_id), k])), the crowd's unchanged, on the same races",
         },
-        "stake": "betting.yaml's flat_stake_yen and day_cap_yen (bets.log.load_limits), read at "
+        "stake": f"betting.yaml's {read} (bets.log.load_limits), read at "
         "every run and recorded on each record; never in this spec. Every ticket stakes the flat "
         "stake; nothing here sizes or places a bet (D19)",
-        "cap": "per record and race day (every venue together) the tickets in post-time order, a "
-        "stable sort keeping each race's cover before its upside; a ticket that would take the "
-        "day's stake past the cap is skipped and counted, one that reaches it exactly is placed",
+        "cap": f"{which}per record and race day (every venue together) the tickets in post-time "
+        "order, a stable sort keeping each race's cover before its upside; a ticket that would "
+        "take the day's stake past the cap is skipped and counted, one that reaches it exactly "
+        "is placed",
         "settlement": "each ticket returns its paying dividends row per 100 yen, the stake on an "
         "is_refund row, else 0 (spread_scan._settle, as #713)",
         "metrics": {
@@ -422,7 +440,7 @@ def family_spec(stack: str, *, flat_only: bool = False) -> dict:
             "every record's notes (ensemble.JUMP_NOTE); the cover, the upside alone and the "
             "placebo on the same races as the hedge"
         )
-    return json.loads(json.dumps(spec))  # tuples to lists: what the registry stores
+    return json.loads(json.dumps(spec | record))  # tuples to lists: what the registry stores
 
 
 def live_flat_only(registry: Registry) -> bool:
@@ -455,7 +473,9 @@ def frozen_stack(registry: Registry) -> tuple[str, bool]:
     stack = named.get("member") if isinstance(named, dict) else None
     flat = isinstance(spec, dict) and spec.get("flat_only") is True
     try:
-        same = registry.frozen_spec_hash(FAMILY) == _spec_hash(family_spec(stack, flat_only=flat))
+        record = day_cap.cap_record(spec)  # the frozen body's own (#1162)
+        body = family_spec(stack, flat_only=flat, record=record)
+        same = registry.frozen_spec_hash(FAMILY) == _spec_hash(body)
     except ValueError:
         same = False
     if not same:
@@ -731,7 +751,9 @@ def run_study(
         limits = load_limits()  # betting.yaml, at every run
         if limits.flat_stake_yen is None:
             raise ValueError("betting.yaml has no flat_stake_yen: the hedge stakes the flat stake")
-        stake, cap = limits.flat_stake_yen, limits.day_cap_yen
+        stake = limits.flat_stake_yen
+        # the frozen spec's research cap; one frozen before #1162 keeps betting.yaml's day cap
+        cap = day_cap.frozen_cap(registry.frozen_spec(FAMILY), legacy=limits.day_cap_yen)
         rows = plans_run._stack_rows(stack, plans_run.PlanFamily(stack=stem))
         tally = _score(
             races,
@@ -899,14 +921,14 @@ def _report(stem, results, counts, fits, spec_hash, seed, n_boot, ledger, stake,
         f"- spec hash `{spec_hash}`; stack `{stem}`; {len(fits['nowcast'])} nowcast and "
         f"{len(fits['ordering'])} ordering fold fits (ids on the records); seed {seed}, "
         f"{n_boot} bootstrap replicates",
-        f"- betting.yaml as read: flat stake ¥{stake}, race-day cap ¥{cap}",
+        f"- flat stake ¥{stake} (betting.yaml as read); {day_cap.cap_text(cap)} (the frozen spec)",
         f"- ledger: {ledger}",
         *(f"- {name}: {value}" for name, value in sorted(counts.items())),
         "",
         f"## Every record ({len(results)}, {len(measured)} measured)",
         "",
         "Return per ¥100 at the final dividends with D7's one-sided meeting-bootstrap bounds; "
-        "yen at the flat stake under the race-day cap. The Forecast hedges are unmeasured "
+        f"yen at the flat stake under {day_cap.cap_text(cap)}. The Forecast hedges are unmeasured "
         f"({UNMEASURED}).",
         "",
         "| Variant | Races | Tickets | Skipped | Days | Meetings | Staked | Returned | Per 100 | "
@@ -953,8 +975,8 @@ def freeze_command() -> None:
 @hedge_app.command("run")
 def run_command() -> None:
     """Score every hedge, comparator and placebo at T-11 and T-6 on the local store at
-    betting.yaml's flat stake and cap: one record each, the private report and the bet ledger;
-    `freeze` first."""
+    betting.yaml's flat stake under the frozen spec's day cap: one record each, the private report
+    and the bet ledger; `freeze` first."""
     try:
         result, inputs = run_history()
     except (FamilyNotFrozen, FileNotFoundError, ValueError, KeyError) as exc:

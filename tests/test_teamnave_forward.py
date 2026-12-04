@@ -58,6 +58,35 @@ CLI       `horsetrack japan teamnave fetch --days new`: the races of `fetch.race
           `teamnave fetch --days new` then `teamnave build`) and loads it through
           `forward.launchctl`.
           `horsetrack japan teamnave parity`: `parity.run()` on the defaults.
+
+Ticket #1147 (the one availability rule, `board.availability.board_available`) amends parity:
+lag       `parity.lag_calibration(teamnave, logged, *, quantile=parity.ADVERSE_QUANTILE) -> dict`
+          (ADVERSE_QUANTILE 0.9): over the WIN boards both sources carry (the overlapping
+          (race_id, JRA stamp) pairs, whatever their prices), each board's lag the seconds from
+          its stamp to the logger's first fetch of it (`fetched_utc`, else `snapshot_utc`):
+          `lag_s` their median and `adverse_lag_s` their `quantile` (numpy, linear), `n_boards`
+          their count; no overlapping WIN board is a ValueError.
+          `parity.write_lag_file(calibration, path=None) -> Path` writes it as JSON through
+          `write_report` (default `$HORSETRACK_DATA_DIR/reports/teamnave-board-lag.json`,
+          `parity.LAG_FILE`; inside the repository `LicensedOutputInRepo`, no file);
+          `parity.load_lag(path=None)` reads it back as an object with `lag_s` and
+          `adverse_lag_s`; a missing file is `parity.TeamNaveLagUnknown`.
+parity    `checkpoint_agreement(teamnave, logged, posts, checkpoints=CHECKPOINTS, *, rule=2,
+          lag_s=None)`: rule 1 is #1132's stamp parity as above. Rule 2 (the default) is
+          availability parity at the decision post - k + lag_s, cutoff post - k: each side's
+          board is the one `board_available` names (Team-Nave's rows out at stamp + lag_s, the
+          logger's at their first fetch, `fetched_utc` else `snapshot_utc`), inclusive at the
+          decision; `teamnave_stamp` and `logged_stamp` those boards' stamps (NaT without one),
+          `same` their equality (neither side with a board: same), and `reason`: "logger_miss"
+          (Team-Nave's is the later and the logger never fetched that stamp), "late_publication"
+          (Team-Nave's is the later and the logger fetched that stamp only after the decision),
+          "teamnave_cadence" (the logger's is the later); `stamp_gap_min` as before.
+          `run(*, days=None, registry=None, path=None, rule=2)`: rule 2 calibrates the lag on the
+          run's development days (holdout days never read), writes the lag file beside the report
+          (`paths.reports_dir() / LAG_FILE`), scores availability parity at its `lag_s`
+          (`ParityRun.shares`) and at its `adverse_lag_s` (`ParityRun.adverse_shares`, the same
+          columns), and its record (a family of its own, never #1132's) carries `lag_s` and
+          `adverse_lag_s` in `params`; rule 1 is #1132's run, family `japan-teamnave-parity-v1`.
 """
 
 from __future__ import annotations
@@ -81,6 +110,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import httpx
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -344,12 +374,13 @@ AGREEMENT = {
 
 
 def test_the_checkpoint_agreement_takes_the_latest_stamp_at_or_before_post_minus_k() -> None:
-    """Per race and k, each side's latest board stamped <= post - k (boundary included), each
-    race on its own post; a disagreement says which side lacks the later board."""
+    """Rule 1 (#1132's stamp parity, kept for the frozen v1 family): per race and k, each side's
+    latest board stamped <= post - k (boundary included), each race on its own post; a
+    disagreement says which side lacks the later board."""
     parity = mod("parity")
     teamnave, logged = pair_frames()
 
-    got = parity.checkpoint_agreement(teamnave, logged, POSTS)
+    got = parity.checkpoint_agreement(teamnave, logged, POSTS, rule=1)
 
     rows = [r for r in got.to_dict("records") if str(r["pool"]) == "WIN"]
     by_key = {(str(r["race_id"]), int(r["k"])): r for r in rows}
@@ -390,6 +421,228 @@ def test_as_teamnave_keeps_only_the_captures_at_team_naves_stamps() -> None:
     got = parity.as_teamnave(rows, teamnave).reset_index(drop=True)
 
     pd.testing.assert_frame_equal(got[list(rows.columns)], want, check_dtype=False)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1147: Team-Nave's lag calibrated on the overlap; availability parity through board_available
+# ---------------------------------------------------------------------------------------------
+
+# (race, pool) -> Team-Nave's stamps, and the logger's first-fetch lag per stamp (minutes before
+# the post -> seconds), as pair_frames() writes them (A's m = 3 has no fetched_utc: its
+# snapshot_utc, 80 s; A's m = 6 is fetched again at 100 s, its first fetch 40 s)
+PAIR_TN = {(RA, "WIN"): A_TN_WIN, (RA, "QUINELLA_PLACE"): (6, 2), (RB, "WIN"): B_TN_WIN}
+PAIR_LOGGED = {
+    (RA, "WIN"): A_LAG,
+    (RA, "QUINELLA_PLACE"): {6: 42, 2: 58},
+    (RB, "WIN"): {m: B_LAG for m in B_LOG_WIN},
+}
+# the WIN boards both carry, by hand: A's 12, 10, 8 (prices differ: still the same stamp) and 6,
+# B's 12, 10 and 4; never Wide, never a board one side lacks, never a later fetch
+OVERLAP_LAGS = [A_LAG[12], A_LAG[10], A_LAG[8], A_LAG[6], B_LAG, B_LAG, B_LAG]
+
+
+def own_availability(
+    tn: tuple[int, ...], logged: dict[int, float], k: int, lag_s: float
+) -> tuple[int | None, int | None, str | None]:
+    """(Team-Nave's board, the logger's board, reason) at post - k, by the rule: Team-Nave's
+    latest stamp <= post - k (out at stamp + lag_s, so by post - k + lag_s); the logger's latest
+    stamp <= post - k first fetched by post - k + lag_s. Boards as minutes before the post."""
+    a = min((m for m in tn if m >= k), default=None)
+    b = min((m for m, s in logged.items() if m >= k and (m - k) * 60 + lag_s >= s), default=None)
+    if a == b:
+        return a, b, None
+    if b is None or (a is not None and a < b):  # Team-Nave's board is the later
+        return a, b, "late_publication" if a in logged else "logger_miss"
+    return a, b, "teamnave_cadence"
+
+
+# (race, pool, k) -> (Team-Nave's m, the logger's m, reason) at lag 40 s, by hand
+AVAILABILITY_40 = {
+    (RA, "WIN", 11): (12, 12, None),
+    (RA, "WIN", 6): (6, 6, None),  # the logger's post - 6 out 40 s after it: at the decision
+    (RA, "WIN", 5): (6, 6, None),  # post - 5 out only 65 s after it: post - 6 is what live had
+    (RA, "WIN", 4): (4, 5, "logger_miss"),
+    (RA, "WIN", 3): (4, 5, "logger_miss"),  # post - 3 out only 80 s after it
+    (RA, "WIN", 2): (2, 3, "logger_miss"),
+    (RA, "WIN", 1): (2, 3, "logger_miss"),  # post - 1 out only 50 s after it
+    (RA, "QUINELLA_PLACE", 11): (None, None, None),  # no board on either side: the same
+    (RA, "QUINELLA_PLACE", 6): (6, None, "late_publication"),  # logged 42 s after it
+    (RA, "QUINELLA_PLACE", 5): (6, 6, None),
+    (RA, "QUINELLA_PLACE", 4): (6, 6, None),
+    (RA, "QUINELLA_PLACE", 3): (6, 6, None),
+    (RA, "QUINELLA_PLACE", 2): (2, 6, "late_publication"),  # logged 58 s after it
+    (RA, "QUINELLA_PLACE", 1): (2, 2, None),
+    **{
+        (RB, "WIN", k): ((12 if k == 11 else 10 if k >= 5 else 4),) * 2 + (None,)
+        for k in CHECKPOINTS
+    },  # fmt: skip
+}
+
+
+@pytest.mark.parametrize("lag_s", [40, 30, 61, 90, 0])
+def test_the_checkpoint_agreement_compares_the_boards_available_by_the_decision(lag_s) -> None:
+    """Rule 2, the default: at post - k + lag_s each side's board is the one board_available names
+    (Team-Nave's out at stamp + lag_s, the logger's at its first fetch, inclusive at the decision);
+    a board the logger fetched only after the decision is a late publication, one it never had a
+    logger miss. By hand at 40 s; by the rule at the others."""
+    parity = mod("parity")
+    teamnave, logged = pair_frames()
+
+    got = parity.checkpoint_agreement(teamnave, logged, POSTS, lag_s=lag_s)
+
+    by_key = {(str(r["race_id"]), str(r["pool"]), int(r["k"])): r for r in got.to_dict("records")}
+    want = {
+        (race, pool, k): own_availability(tn, PAIR_LOGGED[(race, pool)], k, lag_s)
+        for (race, pool), tn in PAIR_TN.items()
+        for k in CHECKPOINTS
+    }
+    if lag_s == 40:
+        assert want == AVAILABILITY_40  # the rule as written above, against the hand table
+    assert set(by_key) == set(want) and len(got) == len(want)
+    for (race, pool, k), (tn_m, log_m, reason) in want.items():
+        row, where = by_key[(race, pool, k)], (race, pool, k, lag_s)
+        for name, m in (("teamnave_stamp", tn_m), ("logged_stamp", log_m)):
+            if m is None:
+                assert blank(row[name]), (where, name, row[name])
+            else:
+                assert utc(row[name]) == ts(before(race, m)), (where, name, row[name])
+        assert bool(row["same"]) is (reason is None), where
+        if reason is None:
+            assert blank(row["reason"]), (where, row["reason"])
+        else:
+            assert row["reason"] == reason, (where, row["reason"])
+        if tn_m is None or log_m is None:
+            assert blank(row["stamp_gap_min"]), (where, row["stamp_gap_min"])
+        else:  # the logger's stamp less Team-Nave's, in minutes
+            assert math.isclose(float(row["stamp_gap_min"]), tn_m - log_m), where
+    explicit = parity.checkpoint_agreement(teamnave, logged, POSTS, rule=2, lag_s=lag_s)
+    pd.testing.assert_frame_equal(explicit, got)
+
+
+def test_the_lag_is_calibrated_on_the_win_boards_both_sources_carry() -> None:
+    """lag_s is the median of the first-fetch lags of the WIN boards both sources carry (prices
+    aside), adverse_lag_s their 90th percentile by default or the quantile asked for; Wide, a
+    board one side lacks and a later fetch of a board count for nothing; no WIN board in common is
+    a ValueError."""
+    parity = mod("parity")
+    teamnave, logged = pair_frames()
+    lags = np.asarray(OVERLAP_LAGS, dtype=float)
+
+    got = parity.lag_calibration(teamnave, logged)
+
+    assert parity.ADVERSE_QUANTILE == 0.9
+    assert math.isclose(float(got["lag_s"]), float(np.median(lags)))  # 40
+    assert math.isclose(float(got["adverse_lag_s"]), float(np.percentile(lags, 90)))  # 61
+    assert int(got["n_boards"]) == len(OVERLAP_LAGS)
+    q75 = parity.lag_calibration(teamnave, logged, quantile=0.75)
+    assert math.isclose(float(q75["adverse_lag_s"]), float(np.percentile(lags, 75)))  # 50
+    assert math.isclose(float(q75["lag_s"]), float(np.median(lags)))
+    # another overlap, another lag: A's boards alone
+    alone = parity.lag_calibration(teamnave[teamnave["race_id"] == RA], logged)
+    a_lags = np.asarray([A_LAG[12], A_LAG[10], A_LAG[8], A_LAG[6]], dtype=float)
+    assert math.isclose(float(alone["lag_s"]), float(np.median(a_lags)))  # 50
+    assert int(alone["n_boards"]) == 4
+    lone = tn_frame(tn_rows(RA, "WIN", [(before(RA, 4), win_board(4))]))  # never logged
+    with pytest.raises(ValueError):
+        parity.lag_calibration(lone, logged)
+
+
+def test_the_lag_file_is_private_and_reads_back(box: Box) -> None:
+    """write_lag_file puts the calibration under $HORSETRACK_DATA_DIR/reports/ through
+    write_report (refused inside the repository), and load_lag reads lag_s and adverse_lag_s back;
+    without the file load_lag raises TeamNaveLagUnknown."""
+    parity = box.load("parity")
+    teamnave, logged = pair_frames()
+    calibration = parity.lag_calibration(teamnave, logged)
+    inside = box.repo / "docs" / parity.LAG_FILE
+    with pytest.raises(reports.LicensedOutputInRepo):
+        parity.write_lag_file(calibration, inside)
+    assert not inside.exists()
+    with pytest.raises(parity.TeamNaveLagUnknown):
+        parity.load_lag()
+
+    path = Path(parity.write_lag_file(calibration))
+
+    assert parity.LAG_FILE == "teamnave-board-lag.json"
+    assert path.resolve() == (box.data / "reports" / parity.LAG_FILE).resolve()
+    assert path.is_file()
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert math.isclose(float(stored["lag_s"]), 40.0)
+    assert math.isclose(float(stored["adverse_lag_s"]), 61.0)
+    loaded = parity.load_lag()
+    assert math.isclose(float(loaded.lag_s), 40.0)
+    assert math.isclose(float(loaded.adverse_lag_s), 61.0)
+    assert math.isclose(float(parity.load_lag(path).lag_s), 40.0)
+
+
+def test_on_team_naves_cadence_a_missing_minute_is_the_older_board_in_both_sources() -> None:
+    """The live series thinned to Team-Nave's stamps (`as_teamnave`; Team-Nave lacks post - 11,
+    - 6, - 5 and - 3): at post - k + Team-Nave's lag, the live board on the thinned rows
+    (board_available and live_checkpoint_by_stamp) is the older Team-Nave board, aged a minute or
+    more, the same stamp and prices Team-Nave's history names under its lag, where the unthinned
+    series has the minute itself. The board stamped post - 7, logged 100 s after it (past the
+    79 s lag), is the one place they part: availability parity calls it a late publication."""
+    from horsetrack.countries.japan.board import snapshot
+    from horsetrack.countries.japan.board.availability import board_available
+
+    parity = mod("parity")
+    lag_s, late = 79.0, {7: 100}
+    tn_m = (14, 12, 10, 8, 7, 4, 2)
+    teamnave = tn_frame(tn_rows(RA, "WIN", [(before(RA, m), win_board(m)) for m in tn_m]))
+    logged = pd.DataFrame(
+        [
+            row
+            for m in range(15, 0, -1)
+            for row in capture(
+                RA,
+                "WIN",
+                before(RA, m),
+                win_board(m),
+                before(RA, m) + timedelta(seconds=late.get(m, 45)),
+            )
+        ]  # fmt: skip
+    )
+    thinned = parity.as_teamnave(logged, teamnave)
+    kept = {utc(s) for s in thinned["source_update_utc"]}
+    assert kept == {ts(before(RA, m)) for m in tn_m}
+    live_rows, all_rows = thinned.to_dict("records"), logged.to_dict("records")
+    history = [
+        {"race_id": RA, "pool": "WIN", "combination": r["combination"], "odds": r["odds"],
+         "odds_hi": None, "status_raw": None, "snapshot_utc": r["stamp_utc"].to_pydatetime(),
+         "fetched_utc": None, "source_update_utc": None}
+        for r in teamnave.to_dict("records")
+    ]  # fmt: skip
+    # k -> the Team-Nave board (minutes before the post) at post - k, by hand
+    cases = {11: 12, 7: 7, 6: 7, 5: 7, 3: 4}
+    for k, m in cases.items():
+        cutoff = before(RA, k)
+        decide = cutoff + timedelta(seconds=lag_s)
+        tn_board = board_available(history, RA, "WIN", decide, lag_s=lag_s, cutoff_utc=cutoff)
+        assert tn_board.stamp_utc == before(RA, m), (k, tn_board.stamp_utc)
+        assert tn_board.age_s == pytest.approx(60.0 * (m - k)), k
+        full = board_available(all_rows, RA, "WIN", decide, lag_s=0, cutoff_utc=cutoff)
+        live_m = 8 if k == 7 else m  # post - 7 was logged 100 s after it: not out at + 79 s
+        full_m = live_m if k == 7 else k  # unthinned, the minute itself is there
+        assert full.stamp_utc == before(RA, full_m), (k, full.stamp_utc)
+        live = board_available(live_rows, RA, "WIN", decide, lag_s=0, cutoff_utc=cutoff)
+        assert live.stamp_utc == before(RA, live_m), (k, live.stamp_utc)
+        assert live.age_s == pytest.approx(60.0 * (live_m - k)), k
+        want = {int(c): p for c, p in win_board(live_m).items()}
+        assert {int(c): float(p) for c, p in live.odds.items()} == want, k
+        board = snapshot.live_checkpoint_by_stamp(live_rows, RA, post_utc=POST_A, k=k, now=decide)
+        assert board is not None and board.stamp_utc == before(RA, live_m), k
+        assert board.age_s == pytest.approx(60.0 * (live_m - k)) and board.win == want, k
+        if k != 7:
+            assert {int(c): float(p) for c, p in tn_board.odds.items()} == want, k
+
+    agreement = parity.checkpoint_agreement(teamnave, thinned, {RA: POST_A},
+                                            checkpoints=tuple(cases), lag_s=lag_s)  # fmt: skip
+    rows = {int(r["k"]): r for r in agreement.to_dict("records")}
+    assert set(rows) == set(cases)
+    for k in cases:
+        assert bool(rows[k]["same"]) is (k != 7), k
+    assert rows[7]["reason"] == "late_publication"
+    assert utc(rows[7]["logged_stamp"]) == ts(before(RA, 8))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -554,7 +807,9 @@ def post_of(race_id: str) -> datetime:
     return jst(day.year, day.month, day.day, hh, mm)
 
 
-def put_run_data(box: Box) -> None:
+def put_run_data(box: Box, lag_of: Callable[[str, int], float] | None = None) -> None:
+    """The run's days; each logged board first fetched `lag_of(race_id, m)` seconds after its
+    stamp (50 s when None)."""
     box.held.add(HELD_DAY)
     write_races(box.data, list(RUN_POSTS.items()))
     meetings: dict[tuple[date, str], dict[int, datetime]] = {}
@@ -566,8 +821,9 @@ def put_run_data(box: Box) -> None:
         path = paths.odds_snapshot_path("jra", day, venue)
         for m in sorted(logged, reverse=True):
             at = post - timedelta(minutes=m)
+            lag = 50.0 if lag_of is None else lag_of(race_id, m)
             odds_log.append_capture(path, capture(race_id, "WIN", at, win_board(m),
-                                                  at + timedelta(seconds=50)))  # fmt: skip
+                                                  at + timedelta(seconds=lag)))  # fmt: skip
         odds_log.append_capture(path, capture(race_id, "WIN", None, win_board(0),
                                               post + timedelta(minutes=3)))  # fmt: skip
         meetings.setdefault((day_of(race_id), venue), {})[int(race_no)] = post
@@ -664,6 +920,75 @@ def test_the_parity_command_runs_on_the_logged_days_and_appends_a_record(box: Bo
     assert result.exit_code == 0, result.output
     assert len(registry.records()) == count + 1
     assert list((box.data / "reports").rglob("*")), "no private report written"
+
+
+# #1147: the logger's first-fetch lag per (race, m) on the run's days. The WIN boards both
+# sources carry on the development days (A: 12, 10, 8, 6; B: 12, 10, 4; C: 12, 6) have these
+# lags; every other logged board (logged only, and the holdout and pre-2026-11-21 races) 500 s,
+# so counting one of them would move the median. Sorted: 30 35 40 45 79 85 95 100 110: median
+# 79, 90th percentile 100 + 0.2 x 10 = 102.
+RUN_LAGS = {(RA, 12): 45, (RA, 10): 79, (RA, 8): 85, (RA, 6): 40, (RB, 12): 30, (RB, 10): 35,
+            (RB, 4): 110, (RC, 12): 100, (RC, 6): 95}  # fmt: skip
+RUN_LAG, RUN_ADVERSE = 79.0, 102.0
+
+
+def run_lag(race_id: str, m: int) -> float:
+    return float(RUN_LAGS.get((race_id, m), 500))
+
+
+def run_shares(lag_s: float) -> dict[int, int]:
+    """Races (A, B, C) agreeing per k under availability parity at `lag_s`, by the rule."""
+    out = {k: 0 for k in CHECKPOINTS}
+    for race_id in (RA, RB, RC):
+        tn, logged = RUN_BOARDS[race_id]
+        lags = {m: run_lag(race_id, m) for m in logged}
+        for k in CHECKPOINTS:
+            out[k] += own_availability(tn, lags, k, lag_s)[2] is None
+    return out
+
+
+def test_the_parity_run_calibrates_team_naves_lag_and_scores_availability_parity_at_it(
+    box: Box,
+) -> None:
+    """Rule 2 (the default run): the lag calibrated on the development days' common WIN boards
+    (the holdout day never read) is written privately beside the report (lag_s 79, adverse_lag_s
+    102), availability parity is scored at lag_s (`shares`) and at adverse_lag_s
+    (`adverse_shares`), and the record, of a family other than #1132's, carries both lags. Rule 1
+    reruns #1132's stamp parity under its own v1 family."""
+    put_run_data(box, run_lag)
+    parity = box.load("parity")
+    registry = default_registry("japan")
+    nominal, adverse = run_shares(RUN_LAG), run_shares(RUN_ADVERSE)
+    # by hand: {11: 3, 6: 2, 5: 3, 4: 1, 3: 2, 2: 1, 1: 1} and C's post - 6 (95 s) counted at 102
+    assert nominal == {11: 3, 6: 2, 5: 3, 4: 1, 3: 2, 2: 1, 1: 1}
+    assert adverse == {**nominal, 6: 3}
+    assert nominal != RUN_SHARES  # premise: availability parity is not stamp parity here
+
+    result = parity.run()
+
+    lag_file = box.data / "reports" / parity.LAG_FILE
+    stored = json.loads(lag_file.read_text(encoding="utf-8"))
+    assert math.isclose(float(stored["lag_s"]), RUN_LAG)
+    assert math.isclose(float(stored["adverse_lag_s"]), RUN_ADVERSE)
+    assert int(stored["n_boards"]) == len(RUN_LAGS)
+    assert math.isclose(float(parity.load_lag().adverse_lag_s), RUN_ADVERSE)
+    for got, want in ((result.shares, nominal), (result.adverse_shares, adverse)):
+        win = {int(r["k"]): r for r in got.to_dict("records") if r["pool"] == "WIN"}
+        assert set(win) == set(CHECKPOINTS)
+        for k, agree in want.items():
+            assert (int(win[k]["races"]), int(win[k]["agree"])) == (3, agree), (k, want)
+    record = registry.records()[-1]
+    assert record.family_id != "japan-teamnave-parity-v1"
+    assert math.isclose(float(record.params["lag_s"]), RUN_LAG)
+    assert math.isclose(float(record.params["adverse_lag_s"]), RUN_ADVERSE)
+    registry_text = registry.path.read_text(encoding="utf-8")
+    assert HELD_DAY.isoformat() not in registry_text and RH not in registry_text
+
+    frozen = parity.run(rule=1)
+
+    win = {int(r["k"]): r for r in frozen.shares.to_dict("records") if r["pool"] == "WIN"}
+    assert {k: int(win[k]["agree"]) for k in CHECKPOINTS} == RUN_SHARES
+    assert registry.records()[-1].family_id == "japan-teamnave-parity-v1"
 
 
 # ---------------------------------------------------------------------------------------------

@@ -91,7 +91,7 @@ import math
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
@@ -1345,3 +1345,117 @@ def test_holdout_days_are_dropped(ran):
     for record in ran.records:
         text = json.dumps(record.params, default=str)
         assert not [d for d in HELD if d.isoformat() in text], record.variant
+
+
+# ---------------------------------------------------------------- #1147: the live reader's rule
+
+# `nowcast_t6_live(rows, race_id, card, *, post_utc, now, bands=None, rule=2)`. Rule 2 (the
+# default) reads the T-6 and T-11 boards through the one availability rule
+# (`board.availability.board_available`, as `snapshot.live_checkpoint_by_stamp` names them): at
+# decision `now`, cutoff floor(post - k), a logged page stamped by its page clock floored to the
+# minute and out at its first fetch; before the wall clock post - 6 there is no T-6 board and no
+# row. Rule 1 is the older reader, kept: the rows fetched by `now` with a page clock at or before
+# post - k, read at that clock with no lag. Expected values come from the pages below by those
+# rules, never from the module.
+
+LIVE_RACE = "jra:2025-06-01:TOK:05"  # synthetic
+LIVE_POST = datetime(2025, 6, 1, 6, 0, tzinfo=timezone.utc)
+LIVE_RUNNERS = (1, 2, 3, 4, 5, 6)
+LIVE_PAGES = (25, 20, 15, 12, 11, 10, 8, 7, 6, 5, 4, 3, 2)  # minutes before the post; 9 missing
+LIVE_CLOCK_S, LIVE_FETCH_S = 23, 70  # each page's clock and first fetch after its stamp minute
+LIVE_CARD = {"race_class": "未勝利", "surface": TURF, "distance_m": 1600, "venue": "TOK",
+             "race_no": 5, "post_time_local": "2025-06-01T15:00:00+09:00"}  # fmt: skip
+
+
+def live_at(minutes: float, seconds: float = 0.0) -> datetime:
+    return LIVE_POST - timedelta(minutes=minutes) + timedelta(seconds=seconds)
+
+
+def live_win(h: int, m: int) -> float:
+    return round(1.8 + 1.7 * h + 0.04 * m * (7 - h), 2)
+
+
+def live_total(pool: str, m: int) -> float:
+    return (4.0e7 if pool == WIN else 2.5e7) * (1.0 + 0.03 * (30 - m))
+
+
+def live_rows() -> list[dict]:
+    """The logger's rows: one Win and one Place page per stamp, each with its pool total."""
+    out = []
+    for m in LIVE_PAGES:
+        fetched = live_at(m, LIVE_FETCH_S).isoformat()
+        base = {"race_id": LIVE_RACE, "snapshot_utc": fetched, "fetched_utc": fetched,
+                "source_update_utc": live_at(m, LIVE_CLOCK_S).isoformat(),
+                "post_utc": LIVE_POST.isoformat(), "status_raw": None}  # fmt: skip
+        for h in LIVE_RUNNERS:
+            lo = round(1.1 + 0.3 * h + 0.01 * m, 2)
+            out.append({**base, "pool": WIN, "combination": str(h), "odds": live_win(h, m),
+                        "odds_hi": None, "investment": None})  # fmt: skip
+            out.append({**base, "pool": PLACE, "combination": str(h), "odds": lo,
+                        "odds_hi": round(lo + 0.5, 2), "investment": None})  # fmt: skip
+        for pool in (WIN, PLACE):
+            out.append({**base, "pool": pool, "combination": POOL_TOTAL, "odds": None,
+                        "odds_hi": None, "investment": live_total(pool, m)})  # fmt: skip
+    return out
+
+
+def live_pick(k: int, now: datetime, rule: int) -> int | None:
+    """The page (minutes before the post) a rule reads as the T-k board at `now`."""
+    fetched = [m for m in LIVE_PAGES if live_at(m, LIVE_FETCH_S) <= now]
+    if rule == 2:  # stamp (the clock's minute) by post - k, out by now; decided from post - k on
+        if now < live_at(k):
+            return None
+        ok = [m for m in fetched if m >= k]
+    else:  # the clock itself by post - k
+        ok = [m for m in fetched if live_at(m, LIVE_CLOCK_S) <= live_at(k)]
+    return min(ok) if ok else None
+
+
+def live_ln_q(m: int) -> dict[int, float]:
+    inv = {h: 1.0 / live_win(h, m) for h in LIVE_RUNNERS}
+    total = sum(inv.values())
+    return {h: math.log(v / total) for h, v in inv.items()}
+
+
+# (now, rule) -> the T-6 and T-11 pages read, by hand: the post - 6 page (clock post - 5:37) is
+# after post - 6 to rule 1 but stamped post - 6 to rule 2, out at post - 4:50
+LIVE_CASES = {
+    (live_at(6, LIVE_FETCH_S), 2): (6, 11),
+    (live_at(6, LIVE_FETCH_S), 1): (7, 12),
+    (live_at(6, LIVE_FETCH_S - 1), 2): (7, 11),  # a second before post - 6's first fetch
+    (live_at(6, LIVE_FETCH_S - 1), 1): (7, 12),
+    (live_at(2), 2): (6, 11),
+    (live_at(2), 1): (7, 12),
+    (live_at(6, -30), 2): (None, 11),  # before the wall clock post - 6: no T-6 board, no row
+    (live_at(6, -30), 1): (8, 12),  # post - 7 fetched only at post - 5:50
+}
+
+
+@pytest.mark.parametrize(("now", "rule"), list(LIVE_CASES), ids=lambda v: str(v))
+def test_the_live_reader_reads_the_boards_the_rule_names(v2, now, rule):
+    """Rule 2 (the default): the T-6 and T-11 boards are board_available's at `now` (the page
+    stamped post - k from its first fetch on); rule 1, the older reader kept, reads the page
+    clocks with no lag. #1050's features (ln O_T6, the move m) and the T-6 board's Win pool
+    (vol_win_ln_t6, and its growth from T-11) come from the boards the rule names; before the wall
+    clock post - 6 rule 2 gives no row."""
+    m6, m11 = LIVE_CASES[(now, rule)]
+    assert (m6, m11) == (live_pick(6, now, rule), live_pick(11, now, rule))  # the table, by rule
+    kw = {} if rule == 2 else {"rule": 1}
+    got = v2.nowcast_t6_live(
+        live_rows(), LIVE_RACE, LIVE_CARD, post_utc=LIVE_POST, now=now, bands=BANDS, **kw
+    )
+    if m6 is None:
+        assert len(got) == 0, got
+        return
+    got = got.sort_values("horse_no").reset_index(drop=True)
+    assert [int(h) for h in got["horse_no"]] == list(LIVE_RUNNERS)
+    q6, q11 = live_ln_q(m6), live_ln_q(m11)
+    for i, h in enumerate(LIVE_RUNNERS):
+        where = (now, rule, h)
+        assert float(got["ln_o_t6"].iloc[i]) == pytest.approx(math.log(live_win(h, m6))), where
+        assert float(got["m"].iloc[i]) == pytest.approx(q6[h] - q11[h], abs=1e-9), where
+        p6, p11 = live_total(WIN, m6), live_total(WIN, m11)
+        assert float(got["vol_win_ln_t6"].iloc[i]) == pytest.approx(math.log(p6)), where
+        assert float(got["vol_win_growth_late"].iloc[i]) == pytest.approx(
+            math.log(p6 / p11), abs=1e-9
+        ), where

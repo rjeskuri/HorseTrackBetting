@@ -1515,7 +1515,7 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
             "pairings": pairings,
         }
         | p.params
-        | wc.cap_params(spec, summary)
+        | wc.cap_params(spec, summary, cap_yen=spec.day_cap_yen)
         | ({"nulls": s.nulls} if s.nulls is not None else {})
     )
     if "description" in params:

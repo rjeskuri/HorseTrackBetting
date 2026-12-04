@@ -1,0 +1,24 @@
+<!-- synthetic: a 即PAT-like member page (加入者番号, 暗証番号, P-ARS番号) whose next control is a text-less link with a title only; invented for #1156 -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 会員確認</title>
+<script>
+function send() { document.forms[0].submit(); }
+</script>
+</head>
+<body>
+<main>
+  <form name="member" method="post" action="/menu.html">
+    <label for="subscriber-no">加入者番号</label>
+    <input id="subscriber-no" name="subscriber_no" type="text" autocomplete="off">
+    <label for="pin">暗証番号</label>
+    <input id="pin" name="pin" type="password" autocomplete="off">
+    <label for="pars">P-ARS番号</label>
+    <input id="pars" name="pars" type="password" autocomplete="off">
+    <a href="#" onclick="send()" title="ネット投票メニューへ" style="display:inline-block;width:160px;height:28px;background:#2b5f8a">&nbsp;</a>
+  </form>
+</main>
+</body>
+</html>
