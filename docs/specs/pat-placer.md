@@ -72,8 +72,15 @@ Both keys are in `countries/japan/config/betting.yaml`, read as `PlacerLimits.cl
    is retried: `unconfirmed`. Its stake counts toward the cap, since money may have moved.
 
 A driver failure before the click (the login, a selector not found) is logged `refused` and stops
-the run with its step named; the login's error shows its type only (its message may hold a
-credential). `Attempt.horse_no` is the slip's horse at the end (the one submitted).
+the run with its step named. The browser login's error (#1156) names the login step it stopped at
+(`INET-ID field`, `INET-ID login button`, `subscriber-number field`, `PIN field`, `P-ARS field`,
+`member login button`, `menu or notice after login`, `menu (通常投票)`), the browser's exception
+type, and the page's shape: its title, URL path (no query), each input's type and name, each
+visible link's or button's text and title, each frame's name or src (no query); never an input's
+value, and every credential value masked (`***`) wherever the page echoes one. `pat check`,
+`Placer.attempt`, `Placer.run` and the refused line show that message; any other driver
+exception at the login shows its type only (its message may hold a credential).
+`Attempt.horse_no` is the slip's horse at the end (the one submitted).
 
 `Placer.run(races, board_for=..., flag_source=...)` first reconciles the day's open submissions
 (below), logs in once, walks `{race_id: post_utc}` in post order, and at each race's T-3 reads its
@@ -216,7 +223,13 @@ The browser driver (`PlaywrightDriver`) keeps the site's address, `PAT_BASE_URL`
 (`https://www.ipat.jra.go.jp/`), and every selector, `SELECTORS`, in one place in `pat.py`. Each
 selector's first alternative is the synthetic site's (`tests/fixtures/synthetic/pat/`, driven by
 the `local` test); the rest are **unverified guesses** about the real 即PAT from public write-ups,
-until the owner's `pat check` confirms them. The flow they assume:
+until the owner's `pat check` confirms them. Verified by the owner's `pat check` on 2026-12-04
+(#1156; login ok, 投票内容照会 read): the INET-ID page's ログイン is a text-less link matched by
+`a[title="ログイン"]`; the member page's way on by `a[title*="ネット投票メニュー"]` or
+`a[title="ログイン"]`; the menu's 通常投票 by its title (`[title*="出馬表から馬を選択"]`) and its
+history as 投票履歴 (or a title holding 投票履歴を確認). The menu holds a hidden OK button, so the
+waits for the menu or an お知らせ OK see visible elements only (`>> visible=true`). The venue and
+race selection, the slip and the confirm screen are still unverified. The flow they assume:
 
 1. INET-ID, then ログイン; 加入者番号, 暗証番号, P-ARS番号, then the menu (an お知らせ page's OK
    when shown).

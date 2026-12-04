@@ -42,10 +42,11 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Protocol
+from urllib.parse import quote, quote_plus
 
 import typer
 
@@ -122,6 +123,34 @@ class Credentials:
         return "Credentials(<four Keychain items, not shown>)"
 
     __str__ = __repr__
+
+
+MASKED = "***"
+
+
+def _scrub(text: str, credentials: Credentials) -> str:
+    """``text`` with every credential masked wherever it shows: as is, in any case, URL-encoded or
+    escaped, longest first and with the letters and digits around it, so neither a short value nor
+    two overlapping ones leave a part of one. A text that would still hold one is withheld."""
+    forms: set[str] = set()
+    for value in astuple(credentials):
+        if value:
+            forms |= {
+                value,
+                repr(value)[1:-1],
+                quote(value),
+                quote(value, safe=""),
+                quote_plus(value),
+            }
+    if not forms:
+        return text
+    either = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
+    pattern = re.compile(f"[0-9A-Za-z]*(?:{either})[0-9A-Za-z]*", re.IGNORECASE)
+    for _ in range(3):
+        text, found = pattern.subn(MASKED, text)
+        if not found:
+            return text
+    return "(withheld: it would show a credential)"
 
 
 @dataclass(frozen=True)
@@ -634,21 +663,22 @@ class Placer:
     # -------------------------------------------------- the driver
 
     def _login(self) -> None:
-        """Log in once a session. A failure is a PatError naming only its type: the driver's own
-        message may hold a credential, so it is dropped with no chained cause."""
+        """Log in once a session. A failure is a PatError with no chained cause: the driver's own
+        PatError keeps its message (the step and the page's fields), every credential masked;
+        any other exception's message may hold a credential, so only its type is named."""
         if self._login_ok is not None:
             return
         credentials = read_credentials()
         failure = None
         try:
             self.driver.login(credentials)
+        except PatError as exc:
+            failure = _scrub(str(exc), credentials)
         except Exception as exc:
-            failure = type(exc).__name__
+            failure = f"the 即PAT login failed ({type(exc).__name__}); its message is not shown"
         del credentials
         if failure is not None:
-            raise PatError(
-                f"the 即PAT login failed ({failure}); its message is not shown"
-            ) from None
+            raise PatError(failure) from None
         self._login_ok = self.clock.now()
 
     def _cancel(self) -> None:
@@ -1029,22 +1059,29 @@ class Placer:
 # The real 即PAT's address and every selector the driver uses, in one place. The first alternative
 # of each selector is the synthetic site's (tests/fixtures/synthetic/pat/, the `local` test); the
 # others are the real 即PAT's, UNVERIFIED guesses from public write-ups until the owner's
-# `pat check` confirms them (docs/specs/pat-placer.md). A mismatch is fixed here.
+# `pat check` confirms them (docs/specs/pat-placer.md). A mismatch is fixed here. The login and the
+# menu's title alternatives were verified by the owner's `pat check` on 2026-12-04 (#1156).
 PAT_BASE_URL = "https://www.ipat.jra.go.jp/"
 TIMEOUT_MS = 20_000
 SELECTORS: dict[str, str] = {
     "inet_id": 'input[name="inetid"]',
-    "inet_id_next": 'button:has-text("ログイン"), a:has-text("ログイン")',
+    "inet_id_next": 'button:has-text("ログイン"), a:has-text("ログイン"), a[title="ログイン"]',
     "subscriber_no": 'input[name="subscriber_no"], input[name="i"]',
     "pin": 'input[name="pin"], input[name="p"]',
     "pars": 'input[name="pars"], input[name="r"]',
     "member_next": (
         'button:has-text("ログイン"), a:has-text("ネット投票メニューへ"), '
-        'button:has-text("ネット投票メニューへ")'
+        'button:has-text("ネット投票メニューへ"), a[title*="ネット投票メニュー"], '
+        'a[title="ログイン"]'
     ),
     "notice_ok": 'button:has-text("OK")',  # an お知らせ page after the login, when shown
-    "menu_bet": 'a:has-text("通常投票"), button:has-text("通常投票")',
-    "menu_history": 'a:has-text("投票内容照会"), button:has-text("投票内容照会")',
+    "menu_bet": (
+        'a:has-text("通常投票"), button:has-text("通常投票"), [title*="出馬表から馬を選択"]'
+    ),
+    "menu_history": (
+        'a:has-text("投票内容照会"), button:has-text("投票内容照会"), [title*="投票履歴を確認"], '
+        'a:has-text("投票履歴"), button:has-text("投票履歴")'
+    ),
     "home": (
         'a:has-text("メニューへ"), button:has-text("メニューへ"), '
         'a:has-text("トップ"), button:has-text("トップ")'
@@ -1065,6 +1102,15 @@ SELECTORS: dict[str, str] = {
     "purchase_ok": 'button:has-text("OK")',
     "cancel": 'button:has-text("取消")',
 }
+# A page's shape for a login error (#1156, the owner's patch): its title, path, each input's type
+# and name, each visible link's or button's text and title, each frame's name or src; no value.
+PAGE_SHAPE_JS = r"""() => ({t: document.title, u: location.pathname,
+  i: [...document.querySelectorAll('input,select')]
+    .map(e => (e.type||'') + ':' + (e.name||e.id||'?')),
+  a: [...document.querySelectorAll('a,button')].filter(e => e.offsetParent !== null)
+    .map(e => e.tagName[0] + ':' + (e.innerText||'').replace(/\s+/g,' ').trim().slice(0,16)
+      + '|' + (e.title||'').slice(0,16)).slice(0,45),
+  f: [...document.querySelectorAll('iframe,frame')].map(f => f.name || f.src)})"""
 WIN_LABEL = "単勝"
 RACE_TEXT = r"(?<![0-9]){race}R"
 TOTAL_SHOWN = re.compile(r"合計金額\s*([0-9,]+)\s*円")
@@ -1128,7 +1174,8 @@ def parse_history(text: str, day: date) -> list[Purchase]:
 class PlaywrightDriver:
     """The 即PAT site in a Chromium driven by Playwright, headed by default so the owner can
     watch; a context manager. No tracing, video or screenshot. A failed step raises a PatError
-    naming the step (the login's: its exception type only)."""
+    naming the step (the login's: its exception type, the step it stopped at and the page's
+    shape, every credential masked)."""
 
     def __init__(self, base_url: str = PAT_BASE_URL, *, headless: bool = False):
         self.base_url = base_url
@@ -1196,29 +1243,69 @@ class PlaywrightDriver:
     def _first_of(self, first: str, second: str, **fmt: Any) -> bool:
         """Wait for either selector; whether the first is the one on the page."""
         either = f"{SELECTORS[first].format(**fmt)}, {SELECTORS[second].format(**fmt)}"
-        self._page.locator(either).first.wait_for(state="visible")
+        self._page.locator(f"{either} >> visible=true").first.wait_for(state="visible")
         return self._on(first, **fmt).count() > 0
 
     def _to_menu(self) -> None:
         if self._on("menu_bet").count() == 0 and self._on("home").count() > 0:
             self._on("home").first.click()
-        self._on("menu_bet").first.wait_for(state="visible")
+        self._page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(
+            state="visible"
+        )
+
+    def _page_shape(self, credentials: Credentials) -> str:
+        """The page's title, path, field names and link/button labels: never a value, and every
+        credential the page echoes masked (a frame's src without its query)."""
+        try:
+            info = self._page.evaluate(PAGE_SHAPE_JS)
+
+            def hide(text: Any) -> str:
+                return _scrub(str(text), credentials)
+
+            inputs = [hide(x) for x in info["i"]]
+            links = [hide(x) for x in info["a"]]
+            frames = [hide(re.split(r"[?#]", str(x))[0]) for x in info["f"]]
+            return (
+                f"title={hide(info['t'])!r} path={hide(info['u'])} inputs={inputs} "
+                f"links={links} frames={frames}"
+            )
+        except Exception as exc:
+            return f"(page unreadable: {type(exc).__name__})"
 
     def login(self, credentials: Credentials) -> None:
+        stage = ["open"]
+
         def go() -> None:
             page = self._page
             page.goto(self.base_url)
+            stage[0] = "INET-ID field"
             self._on("inet_id").first.fill(credentials.inet_id)
+            stage[0] = "INET-ID login button"
             self._on("inet_id_next").first.click()
+            stage[0] = "subscriber-number field"
             self._on("subscriber_no").first.fill(credentials.subscriber_no)
+            stage[0] = "PIN field"
             self._on("pin").first.fill(credentials.pin)
+            stage[0] = "P-ARS field"
             self._on("pars").first.fill(credentials.pars)
+            stage[0] = "member login button"
             self._on("member_next").first.click()
+            stage[0] = "menu or notice after login"
             if not self._first_of("menu_bet", "notice_ok"):
                 self._on("notice_ok").first.click()
-            self._on("menu_bet").first.wait_for(state="visible")
+            stage[0] = "menu (通常投票)"
+            self._page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(
+                state="visible"
+            )
 
-        self._step("login", go, secret=True)
+        failure = None
+        try:
+            self._step("login", go, secret=True)
+        except PatError as exc:
+            shape = self._page_shape(credentials)
+            failure = _scrub(f"{exc} at the {stage[0]}; page: {shape}", credentials)
+        if failure is not None:  # raised here, so no exception is chained to it
+            raise PatError(failure) from None
 
     def open_win_slip(self, race_id: str) -> None:
         venue, race = _venue_and_race(race_id)
