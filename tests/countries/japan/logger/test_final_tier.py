@@ -1,18 +1,19 @@
-"""The final-minute poller (ticket #1107): the board stamped post - 2, the last one visible before
-即PAT's T-1 close, fetched on first sight.
+"""The final-minute poller (tickets #1107, #1151): every board the race's page shows in the
+final window, polled to the window's close, every poll recorded.
 
 JRA's 単勝・複勝 page updates once a minute and shows a board 45-110 s after its stamp minute
-(#791's lag), so the board stamped post - 2 appears between post - 1:15 and post - 0:10. Our
-logger first saw it at a median of T-1.0. The `final` tier polls the next race's page every
-interval_s from post - from_s, one request a poll on the cached link (#1107's cache), until the
-page clock shows post - 2 or post - until_s comes.
+(#791's lag), so the board stamped post - 2 appears between post - 1:15 and post - 0:10. The
+`final` tier polls the page of each race in its window every interval_s from post - from_s, one
+request a poll on the cached link (#1107's cache), until post - until_s (#1151: no longer stopping
+at the post - 2 board), so a later or earlier board is never missed or mislabelled.
 
 Contract pinned here (the coder follows it), on top of test_tier2_cadence.py's (#1103):
 
 Config (logger.yaml's JRA schedule, its top level: `source_config(config, "jra")`)
 - `final: {from_s, until_s, interval_s}`, shipped {100, 55, 1.5}: post - 1:40 to post - 0:55, a
   poll every 1.5 s. The tests change every key: none may be a constant in the code. Without the
-  key: no final polls. JRA only: NAR never inherits it.
+  key: no final polls. JRA only: NAR never inherits it. The window's close post - until_s is the
+  polls' end; shipped, it is at or after 即PAT's close C = post - placer_close_s (betting.yaml).
 
 Site (horsetrack.countries.japan.logger.schedule's Site protocol)
 - `capture_final(venue, race) -> MeetingCapture`: one race's 単勝・複勝 page on its cached link
@@ -22,21 +23,33 @@ Site (horsetrack.countries.japan.logger.schedule's Site protocol)
   one Fetcher, so through the one per-host rate limit of `core.ingest`.
 
 The tier (run_day)
-- A race's window is [post - from_s, post - until_s]. At any instant the race polled is the one
-  whose post is earliest among the races whose window is open and whose post - 2 board has not
-  been fetched yet (the earlier post wins); no other race is polled by this tier.
-- Polls of one race start at least interval_s apart, and while a race is to be polled the logger
-  never waits with a poll due: every instant from a poll's start + interval_s to the next poll
-  (or the race's end) falls inside a site call in flight. A poll is due from the window's start.
-- The first poll whose page clock is post - 2 ends the race's polling. Its capture is written with
-  `store.write` at once (before any other site call), rows untouched (their fetch time is the
-  poll's), and `store.write_event({"event": "final_board", "race_id": ..., "stamp_utc":
-  post - 2, "fetched_utc": the poll's fetch time, ...})` is called, at once too.
+- A race's window is [post - from_s, post - until_s]; every race is polled from its window's start
+  to its close, whatever board it has seen (#1151). No race is polled outside its window.
+- Polls of one race start at least interval_s apart. A race's poll is due from its window's start,
+  then interval_s after its previous poll (sent or failed). While some race's poll is due the
+  logger never waits: every instant from a due poll to the race's next poll (or its close) falls
+  inside a site call in flight.
+- Overlapping windows share the host fairly (#1151): the poll sent is the one due longest, so no
+  race is polled while another race in its window has had a poll due since an earlier instant
+  (round robin at equal intervals; equal due instants: either). No race in its window waits long
+  while others are polled.
+- Every poll whose page clock is new to the race's final polls (the first one included) has its
+  capture written with `store.write` at once (before any other site call), rows untouched (their
+  fetch time is the poll's), and `store.write_event({"event": "board", "race_id": ...,
+  "stamp_utc": the page clock, "fetched_utc": the poll's fetch time, "post_utc": post})`, at once
+  too. A poll showing a page clock already seen gets no board event.
+- The first board stamped post - 2 or later also gets one `store.write_event({"event":
+  "final_board", "race_id": ..., "stamp_utc": ..., "fetched_utc": ..., ...})` (#1107's readers).
 - A race whose post - 2 board was not seen by post - until_s gets one
   `store.write_event({"event": "final_board_missed", "race_id": ..., ...})`, after its last poll
   and before its post; no final_board event.
+- Every poll is recorded (#1151), unchanged and failed ones included, at once (before the next
+  site call), one record per poll in the order sent: `store.write_event({"event": "final_poll",
+  "race_id": ..., "post_utc": post, "request_utc": the clock as the poll is sent, "response_utc":
+  the clock as its reply (or its error) comes back, "stamp_utc": the page clock seen, None for a
+  failed poll, "ok": False for a failed poll, else True})`. A failed poll is retried at the next.
 - The day's rate holds: every call at the day's rate, through the same site as the other tiers,
-  calls never overlapping; tier 1's bounds (#387) still hold.
+  calls never overlapping; tier 1's bounds (#387) still hold on the shipped schedule.
 
 Store
 - `log_day.OddsLogStore.write_event(event)` appends the event as one JSON line (instants as ISO
@@ -45,8 +58,9 @@ Store
 
 Everything but the JraSite and the store runs on test_five_minute_floor.py's fake clock, site and
 store (`ff`), on #358's card, so no real time passes. The fake page shows the board stamped m from
-m + lag on, the lag scripted per race (LAGS), so whether a race's post - 2 board could be seen is
-worked out here from the polls the logger sent, never from the code under test.
+m + lag on, the lag scripted per race (LAGS), so which boards a race's polls could see is worked
+out here from the polls the logger sent, never from the code under test. A run may make every n-th
+final poll fail (sent in full, then raising FetchError or ValueError).
 """
 
 from __future__ import annotations
@@ -79,6 +93,7 @@ import test_tier2_cadence as tc
 FINAL = "final"
 SHIPPED = {"from_s": 100.0, "until_s": 55.0, "interval_s": 1.5}
 POST_MINUS_2 = timedelta(minutes=2)
+POST_MINUS_3 = timedelta(minutes=3)
 # Seconds from a board's stamp minute to its page, per race (#791: 45-110 s). Under the shipped
 # until_s (55 s) a board stamped post - 2 can be seen only with a lag up to 65 s.
 LAGS = (45.0, 95.0, 50.0, 110.0, 70.0, 47.0, 88.0, 55.0)
@@ -86,6 +101,9 @@ VENUE_ORDER = ("TOK", "KYO", "FKS")  # ff.card's venues
 EPS = timedelta(seconds=1e-3)
 OWNER_RPS = ff.OWNER_RPS
 UTC = timezone.utc
+# No race in its window waits longer than this between its polls (start to first, last to close
+# included): a few polls of the other open races plus one long tier-1 call in flight (#1151).
+STARVE_S = 20.0
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +145,10 @@ def duration(call: ff.Call) -> timedelta:
     return timedelta(seconds=call.requests / call.rps) if call.requests else timedelta(0)
 
 
+def near(a: datetime, b: datetime) -> bool:
+    return abs(a - b) <= EPS
+
+
 # ---------------------------------------------------------------- the fake site and store
 
 
@@ -154,10 +176,21 @@ class FinalSite(tc.StampSite):
 @dataclass
 class FinalNet(tc.StampNet):
     site_of: list = field(default_factory=list)  # the site of each of `calls`, in order
+    fail_final: int = 0  # every n-th final poll fails (sent in full, then raising); 0: none
+    final_sent: int = 0
 
     def resume(self, rate: float) -> FinalSite:
         self.made.append((self.clock.t, float(rate)))
         return FinalSite(self, float(rate))
+
+    def failure(self, kind: str) -> BaseException | None:
+        if kind != FINAL:
+            return super().failure(kind)
+        self.final_sent += 1
+        if not self.fail_final or self.final_sent % self.fail_final:
+            return None
+        # alternately an HTTP 500 and a parser error; never a block (CircuitOpen)
+        return ff.FAILURES[(self.final_sent // self.fail_final - 1) % 2]()
 
 
 class EventStore(ff.FakeStore):
@@ -177,10 +210,10 @@ class EventStore(ff.FakeStore):
         self.events.append((self.clock.t, dict(event)))
 
 
-def simulate(meetings, cfg: dict, marker: Path) -> ff.Run:
+def simulate(meetings, cfg: dict, marker: Path, fail_final: int = 0) -> ff.Run:
     """A race day from 07:00 to its end on FinalSite at jra.yaml's rate (venue_rates applies)."""
     clock = ff.Clock(ff.jst(7, 0))
-    net = FinalNet(clock, meetings, cfg)
+    net = FinalNet(clock, meetings, cfg, fail_final=fail_final)
     clock.net = net
     store = EventStore(clock)
     summary = run_day(ff.DAY, FinalSite(net, ff.jra_rate()), store, config=cfg, now=clock.now,
@@ -201,17 +234,21 @@ def with_final(cfg: dict, final: dict) -> dict:
 
 RUNS = {
     # the shipped schedule on #358's three-venue card
-    "shipped-3": (shipped_cfg, lambda: ff.card(3, *ff.CARDS["358"])),
+    "shipped-3": (shipped_cfg, lambda: ff.card(3, *ff.CARDS["358"]), 0),
     # every key changed: a later close lets a 70 s lag through, a slower poll, an earlier open
     "changed-2": (
         lambda: with_final(shipped_cfg(), {"from_s": 110, "until_s": 30, "interval_s": 2.0}),
         lambda: ff.card(2, *ff.CARDS["358"]),
+        0,
     ),
     # posts two minutes apart and five-minute windows: two or three races in the window at once
     "overlap-3": (
         lambda: with_final(shipped_cfg(), {"from_s": 300, "until_s": 55, "interval_s": 1.5}),
         lambda: ff.card(3, [(9, 50), (9, 52), (9, 54)], 34, races=4),
+        0,
     ),
+    # the shipped schedule, every third final poll failing
+    "flaky-2": (shipped_cfg, lambda: ff.card(2, *ff.CARDS["358"]), 3),
 }
 _CACHE: dict[str, ff.Run] = {}
 
@@ -223,8 +260,8 @@ def root(tmp_path_factory) -> Path:
 
 def run_of(name: str, root: Path) -> ff.Run:
     if name not in _CACHE:
-        cfg, meetings = RUNS[name]
-        _CACHE[name] = simulate(meetings(), cfg(), root / f"jra-block-{name}.txt")
+        cfg, meetings, fail = RUNS[name]
+        _CACHE[name] = simulate(meetings(), cfg(), root / f"jra-block-{name}.txt", fail)
     return _CACHE[name]
 
 
@@ -237,13 +274,21 @@ class Window:
     race: int
     post: datetime
     start: datetime  # post - from_s
-    close: datetime  # post - until_s
-    seen: ff.Call | None  # the first final poll in the window whose page showed post - 2
-    end: datetime  # when the race stops being polled: seen.t, else close
+    close: datetime  # post - until_s: the race's polls run to here
+    seen: ff.Call | None  # the first good final poll in the window whose page showed post - 2
+
+    @property
+    def key(self) -> tuple[str, tuple[int]]:
+        return (self.venue, (self.race,))
 
 
 def finals(run: ff.Run) -> list[ff.Call]:
+    """Every final poll sent, good or failed, in order."""
     return [c for c in run.net.calls if c.kind == FINAL and not c.refused]
+
+
+def polls_of(run: ff.Run, w: Window) -> list[ff.Call]:
+    return [c for c in finals(run) if (c.venue, c.races) == w.key]
 
 
 def windows(run: ff.Run, fin: dict) -> list[Window]:
@@ -254,23 +299,13 @@ def windows(run: ff.Run, fin: dict) -> list[Window]:
             start = post - timedelta(seconds=float(fin["from_s"]))
             close = post - timedelta(seconds=float(fin["until_s"]))
             seen = next(
-                (c for c in polls if c.venue == venue and c.races == (n,)
+                (c for c in polls if c.venue == venue and c.races == (n,) and c.ok
                  and start - EPS <= c.t <= close + EPS
                  and shown_stamp(c.t, venue, n) >= post - POST_MINUS_2),
                 None,
             )  # fmt: skip
-            out.append(Window(venue, n, post, start, close, seen, seen.t if seen else close))
+            out.append(Window(venue, n, post, start, close, seen))
     return out
-
-
-def ahead_of(wins: list[Window], w: Window, t: datetime) -> Window | None:
-    """Why polling `w` at `t` is wrong: `w` itself when its window is not open or it is done,
-    else a race with an earlier post open and not done at `t`; None when `w` is the race due.
-    An instant within EPS of a window's edge counts either way."""
-    if not w.start - EPS <= t <= w.end + EPS:
-        return w
-    earlier = [x for x in wins if x.post < w.post and x.start + EPS < t < x.end - EPS]
-    return min(earlier, key=lambda x: x.post, default=None)
 
 
 def busy_spans(run: ff.Run) -> list[tuple[datetime, datetime]]:
@@ -298,55 +333,95 @@ def covered(spans, lo: datetime, hi: datetime) -> bool:
     return cur >= hi - EPS
 
 
-def stretches(wins: list[Window]) -> list[tuple[datetime, datetime]]:
-    """The spans in which some race is to be polled, merged."""
-    spans = sorted((w.start, w.end) for w in wins if w.end >= w.start)
-    out: list[list[datetime]] = []
-    for a, b in spans:
-        if out and a <= out[-1][1] + EPS:
-            out[-1][1] = max(out[-1][1], b)
-        else:
-            out.append([a, b])
-    return [(a, b) for a, b in out]
-
-
 def final_breaks(run: ff.Run, fin: dict) -> list[str]:
     """Every break of the tier's rules (the module docstring), worked out from the calls."""
     interval = timedelta(seconds=float(fin["interval_s"]))
     wins = windows(run, fin)
+    by = {w.key: w for w in wins}
     polls = finals(run)
     out: list[str] = []
+    last: dict[tuple, datetime] = {}
+
+    def due(w: Window) -> datetime:
+        prev = last.get(w.key)
+        return w.start if prev is None else max(w.start, prev + interval)
+
     for c in polls:
         if len(c.races or ()) != 1:
             out.append(f"{ff.hhmm(c.t)} a final poll of {c.venue} races {c.races}: one race a poll")
             continue
-        w = next(x for x in wins if (x.venue, (x.race,)) == (c.venue, c.races))
-        wrong = ahead_of(wins, w, c.t)
-        if wrong is w:
-            out.append(f"{ff.hhmm(c.t)} polled {c.venue} {c.races[0]} outside its window or done")
-        elif wrong is not None:
-            out.append(f"{ff.hhmm(c.t)} polled {c.venue} {c.races[0]} while {wrong.venue}"
-                       f" {wrong.race} (post {ff.hhmm(wrong.post)}) was due")  # fmt: skip
-    last: dict[tuple, datetime] = {}
-    for c in polls:
-        key = (c.venue, c.races)
-        if key in last and c.t - last[key] < interval - EPS:
-            out.append(f"{ff.hhmm(c.t)} {c.venue} {c.races}: {ff.secs(c.t - last[key]):.2f} s"
+        w = by[(c.venue, c.races)]
+        if not w.start - EPS <= c.t <= w.close + EPS:
+            out.append(f"{ff.hhmm(c.t)} polled {c.venue} {c.races[0]} outside its window")
+        if w.key in last and c.t - last[w.key] < interval - EPS:
+            out.append(f"{ff.hhmm(c.t)} {c.venue} {c.races}: {ff.secs(c.t - last[w.key]):.2f} s"
                        f" after its previous poll")  # fmt: skip
-        last[key] = c.t
+        mine = due(w)
+        waited = [
+            x for x in wins
+            if x.key != w.key and x.start + EPS < c.t < x.close - EPS and due(x) < mine - EPS
+        ]  # fmt: skip
+        if waited:
+            x = min(waited, key=due)
+            out.append(f"{ff.hhmm(c.t)} polled {c.venue} {c.races[0]} (due {ff.hhmm(mine)}) while"
+                       f" {x.venue} {x.race} waited since {ff.hhmm(due(x))}")  # fmt: skip
+        last[w.key] = c.t
     spans = busy_spans(run)
-    for a, b in stretches(wins):
-        prev = a - interval
-        for q in [c.t for c in polls if a - EPS <= c.t <= b + EPS] + [b]:
-            due = prev + interval
-            if due < q - EPS and not covered(spans, due, q):
-                out.append(f"idle with a final poll due from {ff.hhmm(due)} to {ff.hhmm(q)}")
-            prev = max(prev, q)
+    for w in wins:
+        prev = None
+        for q in [c.t for c in polls_of(run, w)] + [w.close]:
+            at = w.start if prev is None else prev + interval
+            if at < q - EPS and not covered(spans, at, q):
+                out.append(f"idle with {w.venue} {w.race}'s final poll due from {ff.hhmm(at)}"
+                           f" to {ff.hhmm(q)}")  # fmt: skip
+            prev = q
     return out
 
 
 def events(run: ff.Run, kind: str) -> list[tuple[datetime, dict]]:
     return [(t, e) for t, e in run.store.events if e.get("event") == kind]
+
+
+def written_at(run: ff.Run, race_id: str, stamp: datetime, fetched: datetime) -> list[datetime]:
+    """When the store wrote a capture holding the race's rows of that page clock and fetch."""
+    return [
+        t
+        for t, (_, cap) in zip(run.store.write_at, run.store.writes, strict=True)
+        if any(r["race_id"] == race_id and r.get("source_update_utc") == stamp
+               and r.get("fetched_utc") == fetched for r in cap.rows)
+    ]  # fmt: skip
+
+
+def new_boards(run: ff.Run, w: Window) -> list[tuple[datetime, ff.Call]]:
+    """(page clock, the good poll that first showed it) of each board the race's polls saw."""
+    out: list[tuple[datetime, ff.Call]] = []
+    for c in polls_of(run, w):
+        stamp = shown_stamp(c.t, w.venue, w.race)
+        if c.ok and stamp not in {s for s, _ in out}:
+            out.append((stamp, c))
+    return out
+
+
+def assert_every_new_board_written(run: ff.Run, wins: list[Window]) -> None:
+    """Each board new to a race's final polls: written at once, rows as fetched, one board event
+    at once; no board event for a page clock already seen."""
+    boards = events(run, "board")
+    for w in wins:
+        race_id = rid(w.venue, w.race)
+        expected = new_boards(run, w)
+        mine = [(t, e) for t, e in boards if e.get("race_id") == race_id]
+        got = [(as_utc(e.get("stamp_utc")), as_utc(e.get("fetched_utc"))) for _, e in mine]
+        assert got == [(s, c.t) for s, c in expected], (
+            f"{race_id}: board events {[(ff.hhmm(a), ff.hhmm(b)) for a, b in got]}, the polls saw"
+            f" {[(ff.hhmm(s), ff.hhmm(c.t)) for s, c in expected]}"
+        )
+        for (t, e), (stamp, c) in zip(mine, expected, strict=True):
+            done = c.t + duration(c) + EPS
+            assert as_utc(e.get("post_utc")) == w.post, e
+            assert t <= done, f"{race_id}: the board event came at {ff.hhmm(t)}, not at once"
+            hits = written_at(run, race_id, stamp, c.t)
+            assert hits, f"{race_id}: the board {ff.hhmm(stamp)} polled at {ff.hhmm(c.t)} unwritten"
+            assert hits[0] <= done, f"{race_id}: written at {ff.hhmm(hits[0])}, not at once"
 
 
 def assert_first_sight_written(run: ff.Run, wins: list[Window]) -> None:
@@ -356,12 +431,7 @@ def assert_first_sight_written(run: ff.Run, wins: list[Window]) -> None:
     for w in (w for w in wins if w.seen is not None):
         c, stamp, race_id = w.seen, w.post - POST_MINUS_2, rid(w.venue, w.race)
         done = c.t + duration(c) + EPS
-        hits = [
-            t
-            for t, (_, cap) in zip(run.store.write_at, run.store.writes, strict=True)
-            if any(r["race_id"] == race_id and r.get("source_update_utc") == stamp
-                   and r.get("fetched_utc") == c.t for r in cap.rows)
-        ]  # fmt: skip
+        hits = written_at(run, race_id, stamp, c.t)
         assert hits, f"{race_id}: the post - 2 board polled at {ff.hhmm(c.t)} was not written"
         assert hits[0] <= done, f"{race_id}: written at {ff.hhmm(hits[0])}, not at once"
         mine = [(t, e) for t, e in boards if e.get("race_id") == race_id]
@@ -375,28 +445,74 @@ def assert_first_sight_written(run: ff.Run, wins: list[Window]) -> None:
     assert wrong == [], f"final_board events for boards never fetched: {wrong[:3]}"
 
 
+def assert_every_poll_recorded(run: ff.Run, wins: list[Window]) -> None:
+    """One final_poll record per poll sent, in order, at once: its request and response times,
+    the page clock it saw (None when it failed) and whether it failed."""
+    polls = finals(run)
+    recs = events(run, "final_poll")
+    assert len(recs) == len(polls), f"{len(recs)} final_poll records for {len(polls)} polls"
+    post = {w.key: w.post for w in wins}
+    for c, (t, e) in zip(polls, recs, strict=True):
+        race_id = rid(c.venue, c.races[0])
+        back = c.t + duration(c)
+        where = f"{race_id} poll at {ff.hhmm(c.t)}: {e}"
+        assert e.get("race_id") == race_id, where
+        assert as_utc(e.get("post_utc")) == post[(c.venue, c.races)], where
+        assert near(as_utc(e.get("request_utc")), c.t), where
+        assert near(as_utc(e.get("response_utc")), back), where
+        assert t <= back + EPS, f"{where}: recorded at {ff.hhmm(t)}, not at once"
+        assert e.get("ok") is c.ok, where
+        if c.ok:
+            assert as_utc(e.get("stamp_utc")) == shown_stamp(c.t, c.venue, c.races[0]), where
+        else:
+            assert e.get("stamp_utc") is None, where
+
+
+def longest_waits(run: ff.Run, wins: list[Window]) -> list[tuple[float, Window]]:
+    """Each race's longest stretch inside its window without a poll (start to first, between
+    polls, last to close), in seconds."""
+    out = []
+    for w in wins:
+        marks = [w.start] + [c.t for c in polls_of(run, w)] + [w.close]
+        out.append((max(ff.secs(b - a) for a, b in zip(marks, marks[1:], strict=False)), w))
+    return out
+
+
 # ---------------------------------------------------------------- the DoD
 
 
-def test_polls_only_the_next_race_until_the_post_minus_2_stamp(root):
+def test_every_race_is_polled_to_its_close_and_every_new_board_is_an_event(root):
     shipped = load_country_yaml("japan", "logger")
     cfg = shipped_cfg()
     fin = cfg.get("final")
     assert isinstance(fin, dict), f"logger.yaml ships no JRA `final` tier: {sorted(cfg)}"
     assert {k: float(fin.get(k, "nan")) for k in SHIPPED} == SHIPPED, fin
     assert "final" not in source_config(copy.deepcopy(shipped), "nar"), "JRA only"
+    close_s = float(load_country_yaml("japan", "betting")["placer_close_s"])
+    assert float(fin["until_s"]) <= close_s, "the polls end before 即PAT's close C"
 
-    for name in ("shipped-3", "overlap-3"):
+    for name in ("shipped-3", "changed-2", "overlap-3"):
         run = run_of(name, root)
         fin = run.cfg["final"]
         wins = windows(run, fin)
         assert finals(run), f"{name}: no final poll all day"
         breaks = final_breaks(run, fin)
         assert breaks == [], f"{name}: {len(breaks)} breaks: {breaks[:6]}"
-        polled = {(c.venue, c.races) for c in finals(run)}
-        unpolled = [(w.venue, w.race) for w in wins if (w.venue, (w.race,)) not in polled]
+        unpolled = [(w.venue, w.race) for w in wins if not polls_of(run, w)]
         assert unpolled == [], f"{name}: races never polled: {unpolled}"
         assert any(w.seen for w in wins), f"{name}: no post - 2 board seen all day"
+        # polling runs past the post - 2 board to the close: every race that first saw it at least
+        # interval_s before its close is polled again (one seen later cannot be, by the rules)
+        interval = timedelta(seconds=float(fin["interval_s"]))
+        room = [w for w in wins if w.seen is not None and w.close - w.seen.t >= interval + EPS]
+        assert room, f"{name}: no race saw its post - 2 board an interval before its close"
+        stopped = [
+            (w.venue, w.race, ff.hhmm(w.seen.t))
+            for w in room
+            if not any(c.t > w.seen.t + EPS for c in polls_of(run, w))
+        ]  # fmt: skip
+        assert stopped == [], f"{name}: polls stopped at the post - 2 board: {stopped[:4]}"
+        assert_every_new_board_written(run, wins)
         assert_first_sight_written(run, wins)
 
     # without the key, or on a site without capture_final, no final poll and tier 1 as before
@@ -411,43 +527,90 @@ def test_polls_only_the_next_race_until_the_post_minus_2_stamp(root):
     tc.assert_tier1_holds(old)
 
 
-def test_the_earlier_post_wins_when_two_races_are_in_the_window(root):
+def test_post_minus_3_then_post_minus_2_both_emit_and_polling_goes_on_to_the_close(root):
+    run = run_of("shipped-3", root)
+    fin = run.cfg["final"]
+    wins = windows(run, fin)
+    # under the shipped window (post - 1:40 to post - 0:55) a lag up to 50 s shows post - 3 at the
+    # window's start, post - 2 from post - 2 + lag (at least 15 s before the close), and post - 1
+    # only from post - 0:15, after the close
+    early = [w for w in wins if lag_of(w.venue, w.race) <= 50]
+    assert len(early) >= 6, f"the card has {len(early)} races with a lag up to 50 s"
+    boards = events(run, "board")
+    for w in early:
+        race_id = rid(w.venue, w.race)
+        stamps = [as_utc(e.get("stamp_utc")) for _, e in boards if e.get("race_id") == race_id]
+        assert stamps == [w.post - POST_MINUS_3, w.post - POST_MINUS_2], (
+            f"{race_id}: board events {[ff.hhmm(s) for s in stamps]}"
+        )
+        assert w.seen is not None, f"{race_id}: the post - 2 board was never polled"
+        after = [c for c in polls_of(run, w) if c.t > w.seen.t + EPS]
+        assert after, f"{race_id}: no poll after the post - 2 board at {ff.hhmm(w.seen.t)}"
+        last = max(c.t for c in after)
+        assert last <= w.close + EPS, f"{race_id}: polled at {ff.hhmm(last)}, after the close"
+        assert ff.secs(w.close - last) <= STARVE_S, (
+            f"{race_id}: the last poll at {ff.hhmm(last)}, {ff.secs(w.close - last):.1f} s"
+            f" before the close"
+        )
+        # the polls after post - 2 are unchanged boards: recorded, no new board event
+        unchanged = [c for c in after if c.ok]
+        assert unchanged, f"{race_id}: no good poll after post - 2"
+    assert_every_poll_recorded(run, wins)
+
+
+def test_overlapping_windows_are_polled_in_turn_and_none_is_starved(root):
     run = run_of("overlap-3", root)
     fin = run.cfg["final"]
     wins = windows(run, fin)
-    contested = [
-        c
-        for c in finals(run)
-        if any(w.start <= c.t <= w.close and (w.venue, (w.race,)) != (c.venue, c.races)
-               for w in wins)
+    pairs = [
+        (a, b) for a in wins for b in wins
+        if a.post < b.post and b.start + timedelta(seconds=30) < a.close
     ]  # fmt: skip
-    assert contested, "the card never put two races in the window at once"
-    for c in contested:
-        w = next(x for x in wins if (x.venue, (x.race,)) == (c.venue, c.races))
-        wrong = ahead_of(wins, w, c.t)
-        assert wrong is None, (
-            f"{ff.hhmm(c.t)} polled {c.venue} {c.races} while {wrong.venue} {wrong.race}"
-            f" (post {ff.hhmm(wrong.post)}) was due"
+    assert pairs, "the card never put two races in the window at once"
+    for a, b in pairs:
+        lo, hi = b.start, a.close  # both windows open
+        both = [c for c in finals(run) if lo <= c.t <= hi]
+        got = {(c.venue, c.races) for c in both}
+        assert a.key in got and b.key in got, (
+            f"{a.venue} {a.race} and {b.venue} {b.race} both open {ff.hhmm(lo)}-{ff.hhmm(hi)}:"
+            f" polled {sorted(got)}"
         )
-    first_poll = {}
-    for c in finals(run):
-        first_poll.setdefault((c.venue, c.races), c.t)
-    handed = [
-        w for w in wins
-        if first_poll.get((w.venue, (w.race,)), w.start) > w.start + timedelta(seconds=30)
-    ]  # fmt: skip
-    assert handed, "no race waited for an earlier post's race to be done"
-    assert final_breaks(run, fin) == []
+    waits = sorted(longest_waits(run, wins), key=lambda x: -x[0])
+    starved = [(w.venue, w.race, round(s, 1)) for s, w in waits if s > STARVE_S]
+    assert starved == [], f"races left unpolled over {STARVE_S} s in their window: {starved[:5]}"
+    assert final_breaks(run, fin) == [], final_breaks(run, fin)[:6]
+    assert_every_poll_recorded(run, wins)
 
 
-def test_stops_at_post_minus_55s_and_records_a_miss(root):
+def test_unchanged_and_failed_polls_are_recorded_with_their_times(root):
+    for name in ("flaky-2", "changed-2", "overlap-3"):
+        run = run_of(name, root)
+        fin = run.cfg["final"]
+        wins = windows(run, fin)
+        polls = finals(run)
+        firsts = {id(c) for w in wins for _, c in new_boards(run, w)}
+        unchanged = [c for c in polls if c.ok and id(c) not in firsts]
+        assert unchanged, f"{name}: no poll repeated a board"
+        assert_every_poll_recorded(run, wins)
+    run = run_of("flaky-2", root)
+    wins = windows(run, run.cfg["final"])
+    failed = [c for c in finals(run) if c.error is not None]
+    assert len(failed) >= 10, f"{len(failed)} failed final polls"
+    assert {c.error for c in failed} == {"FetchError", "ValueError"}, {c.error for c in failed}
+    # a failed poll is retried at the next and costs no board
+    assert final_breaks(run, run.cfg["final"]) == [], final_breaks(run, run.cfg["final"])[:6]
+    assert_every_new_board_written(run, wins)
+    assert_first_sight_written(run, wins)
+
+
+def test_records_a_miss_when_post_minus_2_never_shows_by_the_close(root):
     for name in ("shipped-3", "changed-2"):
         run = run_of(name, root)
         fin = run.cfg.get("final")
         assert isinstance(fin, dict), f"{name}: the schedule has no `final` tier"
         wins = windows(run, fin)
-        by = {(w.venue, w.race): w for w in wins}
-        late = [c for c in finals(run) if c.t > by[(c.venue, c.races[0])].close + EPS]
+        by = {w.key: w for w in wins}
+        late = [c for c in finals(run) if c.t > by[(c.venue, c.races)].close + EPS]
         assert late == [], f"{name}: polls after post - until_s: {late[:3]}"
         assert final_breaks(run, fin) == [], final_breaks(run, fin)[:6]
         missed = [w for w in wins if w.seen is None]
@@ -458,7 +621,7 @@ def test_stops_at_post_minus_55s_and_records_a_miss(root):
             race_id = rid(w.venue, w.race)
             mine = [t for t, e in misses if e.get("race_id") == race_id]
             assert len(mine) == 1, f"{name} {race_id}: {len(mine)} final_board_missed events"
-            last = max(c.t for c in finals(run) if (c.venue, c.races) == (w.venue, (w.race,)))
+            last = max(c.t for c in polls_of(run, w))
             assert last <= mine[0] <= w.post, (name, race_id, mine[0])
         seen_ids = {rid(w.venue, w.race) for w in seen}
         assert not [e for _, e in misses if e.get("race_id") in seen_ids], f"{name}: a miss seen"
