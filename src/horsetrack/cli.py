@@ -67,6 +67,7 @@ from horsetrack.countries.japan.logger.pull_vm import pull_vm_command
 from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
+from horsetrack.countries.japan.models.v0.nowcast_t6_v2 import nowcast_t6_v2_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_interactions import (
     absorption_interactions_app,
@@ -89,6 +90,7 @@ from horsetrack.countries.japan.research.hedge_run import hedge_app
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
 from horsetrack.countries.japan.research.jrdb_mining import jrdb_app as jrdb_mining_app
 from horsetrack.countries.japan.research.late_confirm import late_confirm_app
+from horsetrack.countries.japan.research.late_innovation import late_innovation_app
 from horsetrack.countries.japan.research.late_panel import late_panel_app
 from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.layoff_mining import layoff_app
@@ -144,6 +146,7 @@ japan.command("nowcast-study")(nowcast_study_command)
 japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
 japan.add_typer(nowcast_t6_app, name="nowcast-t6")
+japan.add_typer(nowcast_t6_v2_app, name="nowcast-t6-v2")
 japan.command("ordering-fit")(ordering_fit_command)
 japan.command("ability-study")(ability_study_command)
 japan.command("selection-run")(selection_run_command)
@@ -174,6 +177,7 @@ japan.add_typer(hedge_app, name="hedge")
 japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
 japan.add_typer(late_confirm_app, name="late-confirm")
+japan.add_typer(late_innovation_app, name="late-innovation")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")

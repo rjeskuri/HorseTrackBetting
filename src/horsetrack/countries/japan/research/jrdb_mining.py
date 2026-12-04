@@ -34,6 +34,13 @@ jrdb_pre_race (the `SOURCE_COLUMNS` only, never a tyb_ column), every null featu
 race's mean at the same checkpoint (`layoff_mining.fill_unknown`); the construction is frozen on
 `<FAMILY>-frame` (`frame_spec`) before any row is read. The command
 `horsetrack japan mining jrdb discover|freeze|confirm` runs it from FIRST_YEAR.
+
+v2 (#1042): v1's confirmation is recorded as failed, the unpenalised joint fit of its survivors
+being singular (collinear KKA counts) and impractically slow. `FAMILY_V2` confirms the same
+survivors (v1's saved discovery, no new discovery) on v1's frame construction (`<FAMILY>-frame`)
+with the conditional logit at the fixed ridge `RIDGE_V2`, its members `jrdb_v2-t<k>` and
+`jrdb_v2-placebo-t<k>` (`mining_spec_v2`). `freeze --v2` freezes `<FAMILY_V2>-confirmation`
+before its scored read and `confirm --v2` runs it; without `--v2` both commands are v1's.
 """
 
 from __future__ import annotations
@@ -59,6 +66,10 @@ FAMILY = "japan-mining-jrdb-v1"
 FRAME_FAMILY = f"{FAMILY}-frame"
 MEMBER = "jrdb_v1"
 TICKET = 823
+FAMILY_V2 = "japan-mining-jrdb-v2"  # v1's survivors confirmed at a fixed ridge (#1042)
+MEMBER_V2 = "jrdb_v2"
+TICKET_V2 = 1042
+RIDGE_V2 = 10.0
 CHECKPOINTS = (11, 6)
 FIRST_YEAR = 2010  # the ticket's span: jrdb_pre_race from 2010-01
 SOURCES = (*mining.SOURCES, "jrdb")  # JRA-VAN boards and JRDB's indices (D21)
@@ -224,6 +235,24 @@ def mining_spec(**overrides) -> mining.MiningSpec:
     return mining.MiningSpec(**(fields | overrides))
 
 
+def mining_spec_v2(**overrides) -> mining.MiningSpec:
+    """v2's spec (#1042): v1's with family FAMILY_V2, ticket and seed TICKET_V2, member MEMBER_V2
+    and ridge RIDGE_V2; `overrides` replace its fields."""
+    fields = {
+        "family_id": FAMILY_V2,
+        "ticket": TICKET_V2,
+        "seed": TICKET_V2,
+        "member": MEMBER_V2,
+        "ridge": RIDGE_V2,
+    }
+    return mining_spec(**(fields | overrides))
+
+
+def _member_for(spec: mining.MiningSpec) -> str:
+    """The members' stem of the spec's family: MEMBER_V2 for FAMILY_V2, else MEMBER."""
+    return MEMBER_V2 if spec.family_id == FAMILY_V2 else MEMBER
+
+
 def discover(
     frame: pd.DataFrame, spec: mining.MiningSpec, *, registry: Registry, out_dir: Path | str
 ) -> mining.Discovery:
@@ -240,11 +269,12 @@ def confirm(
     out_dir: Path | str,
     n_boot: int = 1000,
 ) -> mining.Confirmation:
-    """`mining.confirm` of `spec` with its members named `jrdb_v1-t<k>` and
-    `jrdb_v1-placebo-t<k>`, its records naming JRDB; the caller freezes
-    `<family_id>-confirmation` first."""
-    if spec.member != MEMBER:
-        spec = dataclasses.replace(spec, member=MEMBER)
+    """`mining.confirm` of `spec` with its members named `<stem>-t<k>` and
+    `<stem>-placebo-t<k>` (`jrdb_v2` for FAMILY_V2, else `jrdb_v1`), its records naming JRDB;
+    the caller freezes `<family_id>-confirmation` first."""
+    member = _member_for(spec)
+    if spec.member != member:
+        spec = dataclasses.replace(spec, member=member)
     return mining.confirm(
         frame,
         spec,
@@ -410,14 +440,20 @@ def discover_command(
     )
 
 
+V2_HELP = "v2 (#1042): v1's survivors confirmed at ridge RIDGE_V2, the members jrdb_v2."
+
+
 @jrdb_app.command("freeze")
 def freeze_command(
     n_boot: int = typer.Option(1000, "--n-boot", help="Bootstrap replicates of the confirmation."),
+    v2: bool = typer.Option(False, "--v2", help=V2_HELP),
 ) -> None:
-    """Freeze `<family>-confirmation` on the saved discovery (irreversible; again is a no-op)."""
+    """Freeze `<family>-confirmation` on v1's saved discovery (irreversible; again is a no-op);
+    with --v2, FAMILY_V2's."""
+    spec = mining_spec_v2() if v2 else mining_spec()
     discovery = flow.load_discovery(_discovery_path())
-    body = mining.confirmation_spec(mining_spec(), discovery, n_boot=n_boot)
-    family = f"{FAMILY}-{mining.CONFIRMATION}"
+    body = mining.confirmation_spec(spec, discovery, n_boot=n_boot)
+    family = f"{spec.family_id}-{mining.CONFIRMATION}"
     typer.echo(f"frozen {family} {default_registry('japan').freeze_family(family, body)}")
 
 
@@ -426,19 +462,27 @@ def confirm_command(
     first_year: int = typer.Option(FIRST_YEAR, "--first-year", help="The first race year read."),
     last_year: int = typer.Option(..., "--last-year", help="The last race year read."),
     n_boot: int = typer.Option(1000, "--n-boot", help="Bootstrap replicates (as frozen)."),
+    v2: bool = typer.Option(False, "--v2", help=V2_HELP),
 ) -> None:
     """Confirmation walk-forward from 2020-Q1 on the frozen spec; writes the member files
-    jrdb_v1-t<k> and jrdb_v1-placebo-t<k> (private) and the committed registry summary (the
-    licensed values withheld)."""
+    jrdb_v1-t<k> and jrdb_v1-placebo-t<k> (with --v2, jrdb_v2-...; private) and the committed
+    registry summary (the licensed values withheld)."""
     from horsetrack.countries.japan.studies.ability import write_committed_summary
 
-    spec, registry = mining_spec(), default_registry("japan")
+    spec, registry = (mining_spec_v2() if v2 else mining_spec()), default_registry("japan")
     discovery = flow.load_discovery(_discovery_path())
+    family = f"{spec.family_id}-{mining.CONFIRMATION}"
+    body = mining.confirmation_spec(spec, discovery, n_boot=n_boot)
+    if registry.frozen_spec_hash(family) != _spec_hash(body):  # before the hours of frame
+        raise mining.FamilyNotFrozen(f"family {family!r} is not frozen with this spec: freeze it")
     keep = [s.feature for s in discovery.survivors]
     frame = _frame(registry, "confirmation", flow._years(first_year, last_year), keep=keep)
     result = confirm(frame, spec, discovery, registry=registry, out_dir=_out_dir(), n_boot=n_boot)
     for name, path in result.members.items():
         typer.echo(f"member {name}: {path}")
     stages = ("discovery", "placebo-discovery", mining.CONFIRMATION, "frame")
-    write_committed_summary(registry, families=tuple(f"{FAMILY}-{s}" for s in stages))
+    families = tuple(f"{FAMILY}-{s}" for s in stages)
+    if v2:
+        families += (family,)
+    write_committed_summary(registry, families=families)
     typer.echo(f"{len(result.table)} rows; report {result.report}")

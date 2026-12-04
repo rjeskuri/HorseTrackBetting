@@ -34,6 +34,7 @@ venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`
 | `page_state` | text or null | optional; the page's selling state (absent in HKTrack logs) |
 | `source_update_utc` | ISO UTC text or null | the source's own "as of" time |
 | `investment` | number or null | pool-total rows only: the money in the pool |
+| `tickets` | integer | optional; JRA `WIN` and `PLACE` pool-total rows: the 発売票数 printed (#1107) |
 | `carryover` | number or null | optional; WIN5 rows only (race_id `jra:<YYYY-MM-DD>:WIN5`): the carryover in yen |
 | `legs` | list of text | optional; WIN5 rows only: the five designated races' race_ids, in leg order |
 
@@ -151,6 +152,18 @@ JRADB odds pages print 発売票数 only once a race's sales have closed:
   `__pool__` row. Coverage alone raises no ALERT. Over the VM's 2026-11-28 logs it reads
   `pool_totals=2156/16149` (KYO) and `pool_totals=2146/16074` (TOK). A source that prints the
   money before the close is follow-up #839 (proposed).
+
+## Events file (ticket #1107)
+
+Path: `events.jsonl` in the day's folder (`odds_snapshots/jra/<YYYY-MM-DD>/`), one per source and
+race date, appended by log-day's final tier (`OddsLogStore.write_event`): one JSON object per line,
+instants as ISO UTC text.
+
+- `{"event": "final_board", "race_id", "stamp_utc", "fetched_utc", "post_utc"}`: the first fetch
+  of the race's board stamped post − 2 (`stamp_utc`, its page clock; `fetched_utc`, the page's
+  fetch), written to the odds log at once.
+- `{"event": "final_board_missed", "race_id", "post_utc", "at_utc"}`: the board stamped post − 2
+  was not seen by post − `final.until_s` (logger.yaml).
 
 ## Post-time sidecar
 

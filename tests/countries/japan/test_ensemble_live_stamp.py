@@ -1,0 +1,193 @@
+"""The ensemble's live member inputs on the boards stamped T-11 and T-6 (ticket #1103; #814's
+contract in test_ensemble_live.py otherwise holds).
+
+Contract pinned here (`horsetrack.countries.japan.board.ensemble_live.member_inputs_live`):
+- A logged row's stamp is its page clock, `source_update_utc`, floored to the minute, never its
+  `snapshot_utc` or `fetched_utc`: the capture panel (`frame.blocks.captures.panel_values` and
+  the kept-capture rule) is built on those stamps, so the board features at T-k are the history
+  features of the boards stamped at or before post - k (`flow_features` on the same captures at
+  their stamps), whatever the page's publication lag.
+- The T-k inputs exist once the race's board stamped floor(post - k) has been fetched by `now`
+  (`snapshot.live_checkpoint_by_stamp`'s rule, board/test_feed.py). Before that a ValueError is
+  raised (no inputs yet), also after the wall clock post - k with older boards in the log: never
+  inputs read on an older board.
+- When `now` is at or after post - 2 min and that board was never fetched, the ValueError's text
+  holds "board not available" and the decision is logged: a log record (INFO or above) whose
+  message holds "board not available" and the race_id.
+
+The day is test_ensemble_live.py's (`setup_day`: captures, card log and jravan store, every
+stamp a whole minute), its odds logs written again as our logger writes them: each page fetched
+(`snapshot_utc` and `fetched_utc`) LAG_S seconds after its stamp, the page clock
+(`source_update_utc`) the stamp. Expected values
+come from test_ensemble_live.py's history path (`history_board`, `history_form`), never from the
+code under test.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+from datetime import timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from horsetrack.core import paths
+from horsetrack.countries.japan import odds_log
+from horsetrack.countries.japan.board.ensemble_live import member_inputs_live
+from horsetrack.countries.japan.research.market_form import FEATURES as FORM_COLUMNS
+from horsetrack.countries.japan.research.money_flow import FEATURE_COLUMNS as BOARD_COLUMNS
+
+# isort: split
+import test_ensemble_live as el
+
+LAG_S = 79  # the finding's median publication lag: the page stamped m is fetched at m + 79 s
+KEYS = (("TOK", 1), ("TOK", 2))  # the races with a card (form columns) and a post time
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch) -> Path:
+    d = (tmp_path / "data").resolve()
+    d.mkdir()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(d))
+    lag = paths.reports_dir() / "jravan-board-lag.json"
+    lag.parent.mkdir(parents=True, exist_ok=True)
+    lag.write_text(json.dumps({"lag_s": el.LAG.lag_s, "post_close_min": el.LAG.post_close_min}))
+    return d
+
+
+def logged(rid: str, c: el.Capture, fetched) -> list[dict]:
+    """test_ensemble_live's rows of one capture as our logger writes them: fetched at `fetched`,
+    the page clock the capture's stamp."""
+    out = []
+    for row in el.log_rows(rid, c):
+        row = dict(row, snapshot_utc=fetched.isoformat(), fetched_utc=fetched.isoformat())
+        row["source_update_utc"] = c.stamp.isoformat()
+        out.append(row)
+    return out
+
+
+def relog(day: el.Day, *, drop: set[tuple[tuple[str, int], float]] = frozenset()) -> None:
+    """Each venue's odds log written again, the pages in fetch order, each LAG_S after its stamp;
+    `drop` leaves out the pages of (race key, minutes before the post)."""
+    for venue in ("TOK", "KYO"):
+        path = el.log_path(venue)
+        path.unlink()
+        pages = []
+        for key, caps in day.captures.items():
+            if key[0] != venue:
+                continue
+            for c in caps:
+                minutes = (el.POSTS[key] - c.stamp) / timedelta(minutes=1)
+                if (key, minutes) in drop:
+                    continue
+                pages.append((c.stamp + timedelta(seconds=LAG_S), key, c))
+        for fetched, key, c in sorted(pages, key=lambda p: (p[0], p[1])):
+            odds_log.append_capture(path, logged(el.race_id(*key), c, fetched))
+
+
+def stamped_day(drop=frozenset()) -> el.Day:
+    day = el.setup_day()
+    for key in KEYS:
+        stamps = [c.stamp for c in day.captures[key]]
+        assert all(s.second == 0 and s.microsecond == 0 for s in stamps), key  # premise
+    relog(day, drop=drop)
+    return day
+
+
+def shifted(day: el.Day) -> el.Day:
+    """The same day with every capture at its fetch time: what a panel stamped by the logger's
+    capture time (not the page clock) would read."""
+    moved = {
+        key: [dataclasses.replace(c, stamp=c.stamp + timedelta(seconds=LAG_S)) for c in caps]
+        for key, caps in day.captures.items()
+    }
+    return dataclasses.replace(day, captures=moved)
+
+
+def check_equal(got: pd.DataFrame, key, k: int, day: el.Day, where) -> None:
+    assert isinstance(got, pd.DataFrame), where
+    assert sorted(got["horse_no"].astype(int)) == el.runners_of(key), where
+    assert set(got["checkpoint"].astype(int)) == {k}, where
+    got = got.assign(horse_no=got["horse_no"].astype(int)).set_index("horse_no")
+    board, form = el.history_board(day, key, k), el.history_form(day, key)
+    for h in el.runners_of(key):
+        for c in BOARD_COLUMNS:
+            assert el.same(got.at[h, c], board.at[h, c]), (
+                where,
+                h,
+                c,
+                got.at[h, c],
+                board.at[h, c],
+            )
+        for c in FORM_COLUMNS:
+            assert el.same(got.at[h, c], form.at[h, c]), (where, h, c, got.at[h, c], form.at[h, c])
+
+
+# ---------------------------------------------------------------- tests
+
+
+def test_live_inputs_are_read_on_the_boards_stamped_t11_and_t6():
+    """The pages are fetched 79 s after their stamp; the live T-11 and T-6 inputs equal the
+    history features of the boards stamped post - 11 and post - 6, not those of the captures as
+    fetched (premise: the two differ)."""
+    day = stamped_day()
+    late = shifted(day)
+    for key in KEYS:
+        for k in (11, 6):
+            where = (key, k)
+            assert el.frames_differ(
+                el.history_board(day, key, k), el.history_board(late, key, k), BOARD_COLUMNS
+            ), where  # premise: the fetch-time stamps read another board
+            got = member_inputs_live(
+                el.DAY, key[0], key[1], now=el.POSTS[key] - timedelta(minutes=3), checkpoint=k
+            )
+            check_equal(got, key, k, day, where)
+
+
+def test_no_inputs_until_the_stamped_board_is_fetched():
+    """From the wall clock post - k until the page stamped post - k is fetched (post - k + 79 s)
+    there are no T-k inputs, though older boards are in the log; from its fetch on they are the
+    stamped board's."""
+    day = stamped_day()
+    for key in KEYS:
+        post = el.POSTS[key]
+        for k in (11, 6):
+            ready = post - timedelta(minutes=k) + timedelta(seconds=LAG_S)
+            for now in (post - timedelta(minutes=k), post - timedelta(minutes=k, seconds=-40),
+                        ready - timedelta(seconds=1)):  # fmt: skip
+                with pytest.raises(ValueError):
+                    member_inputs_live(el.DAY, key[0], key[1], now=now, checkpoint=k)
+            got = member_inputs_live(el.DAY, key[0], key[1], now=ready, checkpoint=k)
+            check_equal(got, key, k, day, (key, k, "at its fetch"))
+
+
+def test_a_stamped_board_never_fetched_is_board_not_available(caplog):
+    """TOK 1's page stamped post - 6 never appeared (its post - 7 and post - 4 pages did): no T-6
+    inputs at any time, never the post - 7 board's; from post - 2 on the error says "board not
+    available" and the skipped decision is logged. T-11 and the other race are unaffected."""
+    key = ("TOK", 1)
+    day = stamped_day(drop={(key, 6.0)})
+    post, rid = el.POSTS[key], el.race_id(*key)
+    with pytest.raises(ValueError):
+        member_inputs_live(el.DAY, *key, now=post - timedelta(minutes=3), checkpoint=6)
+    for now in (post - timedelta(minutes=2), post - timedelta(minutes=1)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(ValueError, match="board not available"):
+                member_inputs_live(el.DAY, *key, now=now, checkpoint=6)
+        said = [
+            r for r in caplog.records
+            if r.levelno >= logging.INFO and "board not available" in r.getMessage()
+            and rid in r.getMessage()
+        ]  # fmt: skip
+        assert said, [r.getMessage() for r in caplog.records]
+    got = member_inputs_live(el.DAY, *key, now=post - timedelta(minutes=2), checkpoint=11)
+    check_equal(got, key, 11, day, (key, 11))
+    other = ("TOK", 2)
+    got = member_inputs_live(
+        el.DAY, *other, now=el.POSTS[other] - timedelta(minutes=2), checkpoint=6
+    )
+    check_equal(got, other, 6, day, (other, 6))

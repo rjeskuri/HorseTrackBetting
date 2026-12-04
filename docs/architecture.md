@@ -272,8 +272,14 @@ T-11 and T-6, in the history (where the nowcast, the members, the stack and the 
 measured) and on race day (where /best reads them). A JRA-VAN history row carries only its stamp,
 so it is on a board from its stamp plus the measured lag, and a row stamped within
 `post_close_min` of the post is on no board (owner decision 3a, `boards.jravan_boards` in
-`countries/japan/config/availability.yaml`); a logged row counts by its page clock. The final
-checkpoint is decision.yaml's `primary_min` (T-2), where /best reads T-6's rows on the T-2 board.
+`countries/japan/config/availability.yaml`); a logged row counts by its page clock floored to the
+minute: the race-day T-11 and T-6 boards are the pages stamped post - 11 and post - 6, the
+history's definition, from their first fetch (#1103; no board, and no decision, until then), and
+the logger polls the Win/Place page after each minute mark from T-12 to T-4 to fetch them early.
+From post − 1:40 to post − 0:55 its final tier polls the next race's Win/Place page every 1.5 s
+on the link cached from the race list until the board stamped post − 2 shows (#1107).
+The final checkpoint is decision.yaml's `primary_min` (T-2), where /best reads T-6's rows on the
+T-2 board.
 
 ```mermaid
 flowchart TD
@@ -282,7 +288,7 @@ flowchart TD
   lagr["board lag study"]
   lagf[("lag file<br>lag_s, post_close_min")]
   hcp["history checkpoints T-11, T-6<br>stamp + lag, no post-close board"]
-  lcp["race-day checkpoints T-11, T-6, final<br>page clock at or before post − k"]
+  lcp["race-day checkpoints T-11, T-6 by stamp (#1103),<br>final by page clock at or before post − k"]
   folds[("per-fold nowcast and ordering")]
   livenc[("live nowcast<br>current.json nowcast")]
   mine["mining members and<br>gradient-boosting variants"]
@@ -331,7 +337,7 @@ flowchart TD
 | odds log and card log | view 2a: the logger's every-pool grain from T-20 and the card captures (#800-#802) |
 | board lag study, lag file | `countries/japan/research/board_lag.py` (`horsetrack japan board-lag freeze\|run`, #791): each JRA-VAN WIN board matched to its first sighting in our logs; the lag file `reports/jravan-board-lag.json` under the data dir (D21), read by `load_board_lag` in `countries/japan/board/snapshot.py` |
 | history checkpoints | `countries/japan/board/snapshot.py` (`board_at` with `jravan_lag`, `history_checkpoint`, `HISTORY_CHECKPOINTS`, #792); the frame's board blocks `board_t11` and `board_t6` keep the same captures (`countries/japan/frame/checkpoints.py`, #899) |
-| race-day checkpoints | `countries/japan/board/snapshot.py` (`live_checkpoint`, #792): the latest of each price fetched by now whose page clock is at or before post − k; the final checkpoint is `checkpoint_for` in `countries/japan/board/best_bets.py` (#818) |
+| race-day checkpoints | `countries/japan/board/snapshot.py` (`live_checkpoint_by_stamp`, #1103: T-11 and T-6, the page stamped post − k from its first fetch; `live_checkpoint`, #792, the final: the latest of each price fetched by now whose page clock is at or before post − k); the final checkpoint is `checkpoint_for` in `countries/japan/board/best_bets.py` (#818) |
 | per-fold nowcast and ordering | `countries/japan/models/v0/nowcast_folds.py` (`horsetrack japan nowcast-fit --folds --variant {reform,full-era}`, #794; Quinella and bracket cells, #795), `countries/japan/models/v0/ordering.py` (`horsetrack japan ordering-fit --folds`, #797); under `models/japan/v0/` (view 1b) |
 | live nowcast | `countries/japan/models/v0/nowcast_folds.py` (`fit_live`, `nowcast-fit --live`, #796): Win and Place at T-11 and T-6 from the history, every other cell from our logged development days; current.json's "nowcast" names it, the replaced fit kept as "previous_nowcast" |
 | mining members and gradient-boosting variants | the mining harness `countries/japan/research/mining.py` (#807, #808; `core/eval/fdr.py`, #806) and its families (`money_flow.py`, `market_form_run.py`, `cross_pool_mining.py`, `same_day_mining.py`, `jrdb_mining.py`, `debut_mining.py`, `layoff_mining.py`, `absorption_mining.py`, `draw_mining.py` under `countries/japan/research/`), `countries/japan/research/ensemble_gbm.py` (#813); their out-of-fold rows under `features/japan/members/` |

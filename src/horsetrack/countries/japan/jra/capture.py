@@ -3,8 +3,10 @@
 
 Only the entry menus are fixed (出馬表, オッズ and レース結果); every other (path, cname) is
 read off a page already fetched. Every request is a FetchTask: POST, form body `cname=<code>`,
-mutable. Each call starts at its menu: nothing is remembered between calls. Pages are untrusted
-data, only parsed.
+mutable. Each call starts at its menu, except an odds capture given a link cache (ticket #1107,
+`capture_meeting`'s `links`): it keeps each race's odds links as the race list printed them and
+POSTs them directly on later calls, falling back to the walk when a cached page is not that race's.
+No checksum is ever computed. Pages are untrusted data, only parsed.
 
 Change from HKTrack, fixing (d): a page whose date line names another meeting raises WrongMeeting,
 and a meeting the menu does not list raises NotListed. HKTrack's `live_odds` swallowed both into
@@ -16,7 +18,7 @@ from __future__ import annotations
 import gzip
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -27,7 +29,7 @@ from bs4 import BeautifulSoup, Tag
 
 from horsetrack.core import paths
 from horsetrack.core.config import load_country_yaml, load_source
-from horsetrack.core.ingest.fetcher import Fetcher, FetchError
+from horsetrack.core.ingest.fetcher import CircuitOpen, Fetcher, FetchError
 from horsetrack.core.ingest.types import FetchTask, RawPage
 from horsetrack.countries.japan.jra import exotic_pages as ep
 from horsetrack.countries.japan.jra import official_card
@@ -44,6 +46,10 @@ RESULTS_MENU = op.Link(op.RESULTS_PATH, "pw01sli00/AF")  # レース結果: this
 ODDS_POOLS = ("WIN", "PLACE", "QUINELLA", "QUINELLA_PLACE", "BRACKET_QUINELLA")
 TIER2_POOLS = ("FORECAST", "TRIO", "TIERCE")  # ticket #130 (枠連 moved to tier 1 in #358)
 _BOARD_POOLS = ("BRACKET_QUINELLA", *TIER2_POOLS)  # pages read by exotic_pages, a pool each
+
+
+# (race date, venue, race) -> {pool: the odds page its race-list row links} (ticket #1107)
+Links = MutableMapping[tuple[date, str, int], dict[str, op.Link]]
 
 
 class WrongMeeting(RuntimeError):
@@ -248,10 +254,18 @@ def capture_meeting(
     races: Sequence[int] | None = None,
     now: Callable[[], datetime] = utc_now,
     raw_pages: str | None = None,
+    links: Links | None = None,
 ) -> MeetingCapture:
     """The odds rows of `pools` (of ODDS_POOLS) for every race of the meeting (or `races` only),
     in race-list order: the オッズ menu, the race list, then one request per distinct odds page of
-    each race. The BRACKET_QUINELLA page is read by `exotic_pages`, its rows in tier 2's shape
+    each race. With `links` (ticket #1107: a mutable mapping the caller keeps between calls, one
+    per logger run), every walk keeps each listed race's odds links in it as the race list printed
+    them, and a capture of `races` all of which are kept POSTs their pages directly: one request
+    per distinct page, no menu, no race list. A cached page that is not that race's (an error
+    page, another race's or another meeting's) drops the race's entry with a warning naming the
+    race and the cname, and the races not read yet are walked, the walk's links replacing the
+    stale ones (a walk that answers for another meeting raises WrongMeeting as ever). The
+    BRACKET_QUINELLA page is read by `exotic_pages`, its rows in tier 2's shape
     (#358). `raw_pages` "all" keeps each odds page body (see raw_odds_path), "none" nothing; None
     reads logger.yaml. A page that cannot be written never fails the capture: one warning is
     logged. Neither does a BRACKET_QUINELLA page that cannot be read (#800: an error page, an
@@ -276,10 +290,25 @@ def capture_meeting(
         _check_race(op.race_number(doc), number, what)
         rid = race_id(race_date, venue, number)
         return rows + op.odds_rows(
-            doc, rid, classic, snapshot_utc=snapshot_utc, fetched_utc=page.fetched_utc
+            doc, rid, classic, snapshot_utc=snapshot_utc, fetched_utc=page.fetched_utc, tickets=True
         )
 
-    return _capture(fetcher, race_date, venue, pools, ODDS_POOLS, races, now, raw_pages, read)
+    def check(page: RawPage, what: str, number: int, page_pools: list[str]) -> None:
+        """Raise unless `page` is race `number`'s of the meeting (a cached link's answer)."""
+        boards = [p for p in page_pools if p in _BOARD_POOLS]
+        if len(boards) == len(page_pools):  # a page read by exotic_pages only
+            board = ep.read_board(page.body, boards[0])
+            _verdict(board.meeting, race_date, venue, what)
+            _check_race(board.race_no, number, what)
+            return
+        doc = op.soup(page.body)
+        _check(doc, race_date, venue, what)
+        _check_race(op.race_number(doc), number, what)
+
+    return _capture(
+        fetcher, race_date, venue, pools, ODDS_POOLS, races, now, raw_pages, read,
+        links=links, check=check,
+    )  # fmt: skip
 
 
 def _board_rows(
@@ -359,9 +388,14 @@ def _capture(
     raw_pages: str | None,
     read: Callable[..., list[dict[str, Any]]],
     win5: Callable[[BeautifulSoup, datetime], list[dict[str, Any]]] | None = None,
+    *,
+    links: Links | None = None,
+    check: Callable[[RawPage, str, int, list[str]], None] | None = None,
 ) -> MeetingCapture:
     """The オッズ menu, the race list, then each distinct odds page of `pools` (of `known`) for the
-    races asked, `read(page, what, race_no, page_pools, snapshot_utc)` into rows; then `win5`."""
+    races asked, `read(page, what, race_no, page_pools, snapshot_utc)` into rows; then `win5`.
+    With `links` and `check` (#1107), cached races first, their pages checked by `check` (see
+    capture_meeting); the walk then reads only the races not read off the cache."""
     wanted = list(dict.fromkeys(pools))
     unknown = [p for p in wanted if p not in known]
     if unknown or not wanted:
@@ -372,28 +406,67 @@ def _capture(
         raise ValueError(f"raw_pages must be one of {RAW_PAGES}, not {raw_pages!r}")
     snapshot_utc = now()
     start = fetcher.requests_sent
-    menu, race_list = _race_list(fetcher, ODDS_MENU, "official_racelist", race_date, venue)
     rows: list[dict[str, Any]] = []
     unwritten: list[OSError] = []
-    for number, row in op.race_rows(race_list):
-        if races is not None and number not in races:
-            continue
-        offered = op.pool_links(row)
+
+    def on_pages(offered: dict[str, op.Link]) -> dict[op.Link, list[str]]:
         on_page: dict[op.Link, list[str]] = {}
         for pool in wanted:
             if pool in offered:
                 on_page.setdefault(offered[pool], []).append(pool)
-        for link, page_pools in on_page.items():
-            page = fetcher.fetch(task("official_odds", link, race_date.year))
-            if raw_pages == "all":  # kept before it is read: a page a parser fails on included
-                code = link.cname.split("/")[0]
+        return on_page
+
+    def fetch(link: op.Link, number: int, page_pools: list[str], cached: bool) -> list:
+        page = fetcher.fetch(task("official_odds", link, race_date.year))
+        what = f"odds page {link.cname}"
+        if cached and check is not None:  # a cached link's answer: checked before it is kept
+            check(page, what, number, page_pools)
+        if raw_pages == "all":  # kept before it is read: a page a parser fails on included
+            code = link.cname.split("/")[0]
+            try:
+                _keep_raw(raw_odds_path(race_date, venue, number, code, page.fetched_utc),
+                          page.body)  # fmt: skip
+            except OSError as err:
+                unwritten.append(err)
+        return read(page, what, number, page_pools, snapshot_utc)
+
+    walk, cached_all = races, False
+    if links is not None and check is not None and races is not None:
+        asked = sorted(set(races))  # race-list order, as a walk reads them
+        if asked and all((race_date, venue, n) in links for n in asked):
+            done: set[int] = set()
+            for number in asked:
+                key = (race_date, venue, number)
+                got: list[dict[str, Any]] = []
+                link = None
                 try:
-                    _keep_raw(raw_odds_path(race_date, venue, number, code, page.fetched_utc),
-                              page.body)  # fmt: skip
-                except OSError as err:
-                    unwritten.append(err)
-            rows += read(page, f"odds page {link.cname}", number, page_pools, snapshot_utc)
-    if win5 is not None:
+                    for link, page_pools in on_pages(links[key]).items():
+                        got += fetch(link, number, page_pools, cached=True)
+                except (FetchError, CircuitOpen):
+                    raise
+                except Exception as exc:  # not the race's page (parser errors included): walk
+                    links.pop(key, None)
+                    log.warning(
+                        "%s: cached odds page %s is not the race's (%r); dropped, walking the menu",
+                        race_id(race_date, venue, number), link.cname if link else "?", exc,
+                    )  # fmt: skip
+                    break
+                rows += got
+                done.add(number)
+            walk = [n for n in asked if n not in done]
+            cached_all = not walk
+    menu = None
+    if not cached_all:
+        menu, race_list = _race_list(fetcher, ODDS_MENU, "official_racelist", race_date, venue)
+        for number, row in op.race_rows(race_list):
+            offered = op.pool_links(row)
+            if links is not None:  # the walk's links replace any kept before (#1107)
+                links[(race_date, venue, number)] = offered
+            if walk is not None and number not in walk:
+                continue
+            for link, page_pools in on_pages(offered).items():
+                rows += fetch(link, number, page_pools, cached=False)
+    if win5 is not None and menu is not None:
         rows += win5(menu, snapshot_utc)
     if unwritten:
         log.warning(

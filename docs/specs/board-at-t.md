@@ -64,7 +64,22 @@ post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
   - `live_checkpoint(rows, race_id, post_utc=, k=, now=)`, a logged day's board: among the rows
     with a `fetched_utc` at or before `now` whose page clock (`source_update_utc`, else
     `snapshot_utc`) is at or before post - k min, the latest of each price by fetch time
-    (`board_at` at `now` on those rows). Rows without a fetch time are left out.
+    (`board_at` at `now` on those rows). Rows without a fetch time are left out. Kept as it is
+    for the late-window studies; the live path reads `live_checkpoint_by_stamp`.
+  - `live_checkpoint_by_stamp(rows, race_id, post_utc=, k=, now=)` (#1103), the live T-11 and
+    T-6 board, by the history's definition. The stamp of a board is the minute it shows: a
+    history row's `snapshot_utc` (JRA-VAN stamps whole minutes), a logged row's page clock
+    (`source_update_utc`, else `snapshot_utc`) floored to the minute (`page_stamp`; the page
+    prints HH時MM分). The board named T-k is the one stamped S = floor(post - k min), in history
+    and live alike: among the race's rows with a `fetched_utc` at or before `now` and stamped at
+    or before S, the latest of each price by fetch time, with `stamp_utc` S and `ready_utc` the
+    first fetch of a WIN row stamped S, the moment a decision can be made on it. None until such
+    a row is fetched, whatever older boards were, and for good when the page stamped S never
+    appears (the page went from the minute before to a later one): never a fallback to an older
+    board. JRA publishes a page 45 to 110 s after its stamp minute (docs/ledger.md), so the board
+    available at the wall clock post - k carries an older stamp; the logger polls the Win/Place
+    page after each minute mark from post - 12 to post - 4 (logger.yaml `stamp_polls`) so the
+    stamped page is fetched soon after it appears.
 
 ## Final-state rule
 

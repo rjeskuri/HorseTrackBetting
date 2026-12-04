@@ -35,7 +35,9 @@
  * and, at the final checkpoint, which rows it reads (`data-best-measured`: T-6's, with the logged
  * cells, #818). Above the next race, the payload's `plans` (#820): one plan per upcoming race in
  * the payload's order (data-best-plans, data-best-plan), its tickets, cost, figures and a
- * "provisional" label while the ensemble is; a race without a plan shows its reason.
+ * "provisional" label while the ensemble is; a race without a plan shows its reason. At T-11
+ * and T-6 the next race and each plan show their `decision_moment` (#1103, data-decision-moment):
+ * the stamped board's stamp and when it was fetched, or that it is awaited.
  * The race follows the URL hash as on the board page.
  * Values are gross return per 1 yen at the final price: information only, nothing here is a bet.
  * On a WIN5 day (#135) a line above the board, the element with data-win5, shows the shadow feed's
@@ -568,6 +570,14 @@
       : null;
   }
 
+  /* #1103: the payload's decision moment ("T-6 board (stamped 10:54) ready at 10:55:45", JST),
+   * a span; "" without one (the final checkpoint, an older server). */
+  function momentSpan(payload) {
+    var moment = own(payload, "decision_moment");
+    return typeof moment === "string" && moment
+      ? "<span data-decision-moment>" + esc(moment) + "</span>" : "";
+  }
+
   function planHead(entry) {
     var no = num(own(entry, "race_no"));
     var postMs = board.instantMs(own(entry, "post_utc"));
@@ -575,7 +585,8 @@
     return '<p class="meta mono"><span>' + esc(no === null ? own(entry, "race_id") : no + "R") +
       "</span>" + (postMs === null ? "" : "<span>Post " + esc(new Date(postMs + 9 * 3600 * 1000)
         .toISOString().slice(11, 16)) + " JST</span>") +
-      (k === null ? "" : "<span>" + esc(k) + " min checkpoint</span>") + "</p>";
+      (k === null ? "" : "<span>" + esc(k) + " min checkpoint</span>") + momentSpan(entry) +
+      "</p>";
   }
 
   function planHtml(entry, rank) {
@@ -665,7 +676,8 @@
       "<span>" + esc(no === null ? raceId : no + "R") + "</span>" +
       (postMs === null ? "" : "<span>Post " + esc(new Date(postMs + 9 * 3600 * 1000)
         .toISOString().slice(11, 16)) + " JST</span>") +
-      "<span data-best-checkpoint>" + esc(state) + "</span></p>" + measuredNote +
+      "<span data-best-checkpoint>" + esc(state) + "</span>" + momentSpan(best) + "</p>" +
+      measuredNote +
       '<p class="legend" data-best-rule>' + esc(BEST_RULE) + "</p>";
     var bets = bestBetsOf(best);
     var note = own(best, "note");
