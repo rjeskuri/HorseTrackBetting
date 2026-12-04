@@ -469,8 +469,10 @@ class _Level:
 
 
 def _carried(frame: pd.DataFrame) -> list[str]:
-    """`REQUIRED` and the spine columns the day cap orders by, when the frame has them (#1066)."""
-    return [*REQUIRED, *(c for c in day_cap.SPINE if c in frame.columns and c not in REQUIRED)]
+    """`REQUIRED` and the spine columns the day cap orders by (#1066) and the checkpoint board's
+    `win_odds` the protocol-2 odds-matched null bands by (#1148), when the frame has them."""
+    extra = (*day_cap.SPINE, "win_odds")
+    return [*REQUIRED, *(c for c in extra if c in frame.columns and c not in REQUIRED)]
 
 
 def _level1(frame: pd.DataFrame, checkpoint: int) -> pd.DataFrame:

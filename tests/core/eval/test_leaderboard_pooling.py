@@ -48,6 +48,10 @@ def make_row(
     sources: tuple[str, ...] = ("jra",),
     **extra,
 ) -> LeaderboardRow:
+    # #1161: a row ranks only with at least 1,000 bets or 100 meetings; these pooling rows stand
+    # for full-size options, so a measured row that names no size gets 240 meetings
+    if ret is not None and "n" not in extra and "n_meetings" not in extra:
+        extra["n_meetings"] = 240
     return LeaderboardRow(
         option_id=option_id,
         family_id=family,

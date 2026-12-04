@@ -472,7 +472,7 @@ def confirm_command(
     spec, registry = (mining_spec_v2() if v2 else mining_spec()), default_registry("japan")
     discovery = flow.load_discovery(_discovery_path())
     family = f"{spec.family_id}-{mining.CONFIRMATION}"
-    body = mining.confirmation_spec(spec, discovery, n_boot=n_boot)
+    body = mining.frozen_confirmation(registry, spec, discovery, n_boot=n_boot)
     if registry.frozen_spec_hash(family) != _spec_hash(body):  # before the hours of frame
         raise mining.FamilyNotFrozen(f"family {family!r} is not frozen with this spec: freeze it")
     keep = [s.feature for s in discovery.survivors]

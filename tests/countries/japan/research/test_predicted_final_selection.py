@@ -166,7 +166,8 @@ def test_the_shortlist_lists_predicted_final_rows_and_does_not_call_them_look_ah
     from horsetrack.countries.japan.bets.log import CapCheck, Limits
     from horsetrack.countries.japan.bets.shortlist import shortlist, shortlist_text
 
-    measured = {"se_per_100": 5.0, "n": 50, "n_unit": "races"}
+    # Big enough for #1161's rank gate (a positive se and 100 meetings), so every row ranks.
+    measured = {"se_per_100": 5.0, "n": 50, "n_unit": "races", "n_meetings": 150}
     rows = [
         row("pf/at-t2", "predicted_final@T-2", return_per_100=120.0, **measured),
         row("pf/at-t10", "predicted_final@T-10", return_per_100=110.0, **measured),

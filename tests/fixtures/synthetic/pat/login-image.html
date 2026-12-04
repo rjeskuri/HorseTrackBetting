@@ -1,0 +1,20 @@
+<!-- synthetic: a 即PAT-like INET-ID page whose login control is a text-less image link (title only, script posts the form); invented for #1156 -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 画像ログイン</title>
+<script>
+function send() { document.forms[0].submit(); }
+</script>
+</head>
+<body>
+<main>
+  <form name="entry" method="post" action="/member-title.html">
+    <label for="inet-id">INET-ID</label>
+    <input id="inet-id" name="inetid" type="text" autocomplete="off">
+    <a href="#" onclick="send()" title="ログイン" style="display:inline-block;width:96px;height:28px;background:#2b5f8a">&nbsp;</a>
+  </form>
+</main>
+</body>
+</html>

@@ -10,6 +10,9 @@ and a window the exclusion empties is dropped.
 
 The scheme itself (what a season is, the anchor month) is an owner decision and comes from config:
 the `folds:` section of countries/<country>/config/folds.yaml, read by `load_country_scheme`.
+Its `min_train` is the members' warm-up. The shorter warm-ups of D9 as amended 2026-12-04 (#1142),
+the level-2 stack's and a crowd-only late layer's, in the scheme's unit, are `Warmups`, from the
+same file's `warmups:` section, read by `load_country_warmups`.
 """
 
 from __future__ import annotations
@@ -78,12 +81,45 @@ class FoldScheme:
         return cls(**{n: fields[n] for n in names})
 
 
+@dataclass(frozen=True)
+class Warmups:
+    """The warm-ups beside the members' `min_train` (D9 as amended 2026-12-04, #1142), in the
+    scheme's unit: the level-2 stack's (any model trained on members' out-of-fold predictions)
+    and a crowd-only late layer's (a model whose inputs are only odds boards)."""
+
+    stack_min_train: int
+    late_min_train: int
+
+    def __post_init__(self) -> None:
+        for f in dataclasses.fields(self):
+            value = getattr(self, f.name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{f.name} must be an integer of at least 1, not {value!r}")
+
+    @classmethod
+    def from_mapping(cls, fields: Mapping[str, Any]) -> Warmups:
+        """The warm-ups from config; every field is required, none is defaulted."""
+        names = [f.name for f in dataclasses.fields(cls)]
+        missing = [n for n in names if n not in fields]
+        if missing:
+            raise ValueError(f"warmups lack field(s): {', '.join(missing)}")
+        unknown = sorted(set(fields) - set(names))
+        if unknown:
+            raise ValueError(f"warmups have unknown field(s): {', '.join(unknown)}")
+        return cls(**{n: fields[n] for n in names})
+
+
+def _section(config: Any, name: str, source: str) -> Mapping[str, Any]:
+    """The `name:` section of a parsed config; other sections are left alone."""
+    section = config.get(name) if isinstance(config, Mapping) else None
+    if not isinstance(section, Mapping):
+        raise ValueError(f"{source} has no `{name}:` mapping")
+    return section
+
+
 def _scheme_from_config(config: Any, source: str) -> FoldScheme:
-    """The scheme in the `folds:` section of a parsed config; other sections are left alone."""
-    folds = config.get("folds") if isinstance(config, Mapping) else None
-    if not isinstance(folds, Mapping):
-        raise ValueError(f"{source} has no `folds:` mapping")
-    return FoldScheme.from_mapping(folds)
+    """The scheme in the `folds:` section of a parsed config."""
+    return FoldScheme.from_mapping(_section(config, "folds", source))
 
 
 def load_scheme(path: str | Path) -> FoldScheme:
@@ -94,6 +130,18 @@ def load_scheme(path: str | Path) -> FoldScheme:
 def load_country_scheme(country: str) -> FoldScheme:
     """The scheme in the `folds:` section of countries/<country>/config/folds.yaml."""
     return _scheme_from_config(load_country_yaml(country, "folds"), f"{country} folds config")
+
+
+def load_warmups(path: str | Path) -> Warmups:
+    """The warm-ups in the `warmups:` section of a config file."""
+    config = yaml.safe_load(Path(path).read_text())
+    return Warmups.from_mapping(_section(config, "warmups", str(path)))
+
+
+def load_country_warmups(country: str) -> Warmups:
+    """The warm-ups in the `warmups:` section of countries/<country>/config/folds.yaml."""
+    config = load_country_yaml(country, "folds")
+    return Warmups.from_mapping(_section(config, "warmups", f"{country} folds config"))
 
 
 @dataclass(frozen=True, eq=False)

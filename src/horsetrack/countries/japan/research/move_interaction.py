@@ -49,6 +49,12 @@ as a metric), exports each stage's out-of-fold p as a member under `features/jap
 writes the private report through `write_report`. `leaderboard_backfill` reads each record as a
 Win row and each pairing as a descriptive row. `horsetrack japan move-interaction freeze|run`.
 Nothing here places or sizes a bet.
+
+`--protocol 2` (#1141, `move_spec(protocol=2)`): the family `P2_FAMILY`; the forecast and stage
+fits keep the fold label less the embargo, and every selection step (k_w, each stage's k, the
+selector, the recency half-life) reads only the earlier folds' rows on race days at or before the
+stack fold's train_end (the incumbent member's `member_train_end`); bets at betting.yaml's stake
+under its day cap; members `move_<design>_<move>_p2-t6`, v3's files left as written.
 """
 
 from __future__ import annotations
@@ -70,7 +76,7 @@ from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.models import meta
-from horsetrack.countries.japan.research import ensemble, mining
+from horsetrack.countries.japan.research import ensemble, mining, nulls
 from horsetrack.countries.japan.research import market_form as mf
 from horsetrack.countries.japan.research import watch_confirm as wc
 from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
@@ -78,6 +84,28 @@ from horsetrack.countries.japan.research.member_filter import Gain, paired_gain
 COUNTRY = "japan"
 TICKET = 1068
 FAMILY = "japan-move-interaction-v3"  # v1: no common race (`_defines_common`); v2: no embargo
+P2_FAMILY = "japan-move-interaction-p2"  # #1141: the evaluation protocol v2's rerun of v3
+# #1148: what each protocol-2 selection step maximises (nulls.spec_body's scoring.objective)
+P2_OBJECTIVE = (
+    "every selection step under protocol.embargo's train_ends: the watch's k_w the k with the "
+    "highest return per 100 yen ('mean') of the earlier folds' uncapped Win bets at the "
+    "incumbent's T-11 p / q_proj >= k over every T-11 row (watch_confirm.walk_forward_k; each at "
+    "win_dividend, a runner scratched after the decision refunded, no day cap), among the ks of "
+    "k_grid with at least n_min such bets (the first k on a tie; no k, so no bet in the fold, "
+    "without one); each stage's and C4's k the same on its eligible runners at p_stage / "
+    "q_proj6 >= k; the selector per stack fold the design record with the highest return per "
+    "100 yen of its earlier folds' uncapped bets, among those with at least n_min (the first in "
+    "record order on a tie; no pick, so no bet in the fold, when none qualifies); the recency "
+    "variant's half-life per fold the h of half_lives with the highest out-of-fold "
+    "log-likelihood per race over the earlier folds' races in its scope, the sum of ln p_stage "
+    "at each race's winner (a starter that won, p_stage defined under every h) over those "
+    "races: a fit of the winner, not a return (the first h on a tie; none, so no p and no bet "
+    "in the fold, without such a race); no lower bound, no capped figure"
+)
+P2_DESCRIPTIVE = (
+    "the placebos (role placebo: placebo_full of the incumbent's p, then the whole design) carry "
+    "no null; every other Win policy carries both"
+)
 DESIGNS = ("fixed_gate", "additive", "interaction")
 TERMS = {"additive": ("r11", "move"), "interaction": ("r11", "move", "r11:move")}
 MOVES = ("observed", "projected", "unexpected")
@@ -148,8 +176,15 @@ class MoveSpec:
     embargo_days: int = field(default_factory=_embargo_days)
     incumbent: str = INCUMBENT
     sources: tuple[str, ...] = field(default=("jravan", "jrdb"))
+    protocol: int = 1  # #1141: 2, the embargo in every selection and the played stake and cap
+    stake_yen: float = STAKE  # yen a bet (protocol 2: betting.yaml's flat_stake_yen)
+    day_cap_yen: int = day_cap.CAP_YEN  # a race day's cap (protocol 2: betting.yaml's)
+    null_seeds: tuple[int, ...] = nulls.NULL_SEEDS  # #1148: protocol 2's nulls, frozen there
+    odds_edges: tuple[float, ...] = nulls.ODDS_EDGES  # the odds-matched null's Win bands
 
     def __post_init__(self) -> None:
+        wc.check_protocol(self.protocol, self.stake_yen, self.day_cap_yen)
+        wc.check_nulls(self)
         designs = tuple(str(d) for d in self.designs)
         if not designs or len(set(designs)) != len(designs) or set(designs) - set(DESIGNS):
             raise ValueError(f"designs must be distinct, at least one, of {DESIGNS}: {designs}")
@@ -178,9 +213,22 @@ class MoveSpec:
         object.__setattr__(self, "sources", tuple(str(s) for s in self.sources))
 
 
-def move_spec(**overrides) -> MoveSpec:
-    """The family's default spec; `overrides` replace its fields."""
-    return MoveSpec(**overrides)
+def move_spec(protocol: int = 1, **overrides) -> MoveSpec:
+    """The family's default spec; `overrides` replace its fields. `protocol` 2 (#1141): the
+    family `P2_FAMILY` (ticket #1141) at the played stake and cap (`watch_confirm.played_stake`):
+    every selection step (k_w, a stage's k, the selector, the half-life) under the stack folds'
+    train_end; the forecast and stage fits keep the fold label less the embargo."""
+    if protocol == 2:
+        played = wc.played_stake()
+        overrides = {"family_id": P2_FAMILY, "ticket": wc.PROTOCOL_TICKET} | played | overrides
+    return MoveSpec(protocol=protocol, **overrides)
+
+
+def _stem(spec: MoveSpec, design: str, move: str, c4: bool) -> str:
+    """A stage's member stem: `move_<design>_<move>_v1` (`move_c4_v1`); protocol 2's `_p2`, its
+    stages fitted on the races its own k_w watches, never over v3's files."""
+    version = "v1" if spec.protocol == 1 else "p2"
+    return f"move_c4_{version}" if c4 else f"move_{design}_{move}_{version}"
 
 
 def counted_variants(spec: MoveSpec) -> int:
@@ -208,6 +256,41 @@ def _move_rows(spec: MoveSpec) -> list[str]:
 
 def family_spec(spec: MoveSpec) -> dict:
     """The plain-JSON spec frozen on `spec.family_id` before any scored read."""
+    body = _body(spec)
+    if spec.protocol == 2:  # #1141; absent otherwise, so v3's spec is unchanged
+        body["supersedes"] = (
+            "japan-move-interaction-v3 (kept on the record): its k_w, stage k, selector and "
+            "half-life picks read every earlier fold's rows, up to the fold label, past the stack "
+            "folds' train_end; here each reads only rows at or before its fold's train_end"
+        )
+        body["bets"] = (
+            f"Win {int(spec.stake_yen)} yen per bet settled at win_dividend, a runner scratched "
+            "after the decision refunded (mining.win_payout)"
+        )
+        body["day_cap"] = (
+            f"every bet scored uncapped (#1148); betting.day_cap.cap_bets at "
+            f"{int(spec.day_cap_yen)} yen per race day (decided at post - T-k, a race's tickets by "
+            "the higher ratio) gives the descriptive capped figures only; the pairings read the "
+            "uncapped bets"
+        )
+        body["members"] = (
+            "each stage's out-of-fold p_stage at features/japan/members/"
+            "move_<design>_<move>_p2-t6.parquet and move_c4_p2-t6.parquet (v3's _v1 files left "
+            "as written), member_fold the stack fold, member_train_end the last training race day"
+        )
+        body["training_window"] += (
+            "; the selection steps (k_w, each stage's k, the selector, the recency half-life) "
+            "read only the earlier folds' rows on race days at or before the stack fold's "
+            "train_end (the incumbent member's member_train_end)"
+        )
+        body["pairings"] = body["pairings"].replace("the capped bets", "the uncapped bets (#1148)")
+        # #1148: the nulls, uncapped; no bet ledger here
+        p2 = nulls.spec_body(spec, objective=P2_OBJECTIVE, descriptive=P2_DESCRIPTIVE, ledger=False)
+        body |= wc.protocol_body(spec) | p2
+    return body
+
+
+def _body(spec: MoveSpec) -> dict:
     counted = counted_variants(spec)
     moves = len(_move_rows(spec))
     era = 3 if _era_base(spec) else 0
@@ -641,15 +724,15 @@ def oof_stage(
     )[0]
 
 
-def stage_bets(table: pd.DataFrame, *, k) -> pd.DataFrame:
-    """Win bets on the rows with p_stage / exp(ln_q_proj6) >= k (a number or one per row; a NaN
-    k or p_stage never bets): the rows with stake, payout and refund."""
+def stage_bets(table: pd.DataFrame, *, k, stake: float = STAKE) -> pd.DataFrame:
+    """Win bets of `stake` yen on the rows with p_stage / exp(ln_q_proj6) >= k (a number or one
+    per row; a NaN k or p_stage never bets): the rows with stake, payout and refund."""
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = table["p_stage"].to_numpy(dtype=float) / np.exp(
             table["ln_q_proj6"].to_numpy(dtype=float)
         )
     k = np.broadcast_to(np.asarray(k, dtype=float), (len(table),))
-    return wc._bets(table.loc[ratio >= k])
+    return wc._bets(table.loc[ratio >= k], stake)
 
 
 # --------------------------------------------------------------------------- the policies
@@ -699,38 +782,59 @@ def _ok(picks: pd.DataFrame) -> dict[str, bool]:
     return {str(f): math.isfinite(float(k)) for f, k in pairs}
 
 
-def _wf(rows: pd.DataFrame, spec: MoveSpec) -> pd.DataFrame:
+def _wf(rows: pd.DataFrame, spec: MoveSpec, train_ends=None) -> pd.DataFrame:
     return wc.walk_forward_k(
-        rows, ks=spec.k_grid, n_min=spec.n_min, objective="mean", n_boot=spec.n_boot, seed=spec.seed
+        rows,
+        ks=spec.k_grid,
+        n_min=spec.n_min,
+        objective="mean",
+        n_boot=spec.n_boot,
+        seed=spec.seed,
+        train_ends=train_ends,
     )
 
 
 @dataclass(eq=False)
 class _World:
-    """One world's watch: the complete races' table, the watched runners, the k_w picks."""
+    """One world's watch: the complete races' table, the watched runners, the k_w picks and (#1141,
+    protocol 2) the stack folds' train_ends every selection step reads under."""
 
     table: pd.DataFrame
     watched: np.ndarray
     picks: pd.DataFrame
     races: _Races
+    train_ends: dict[str, date] | None = None
 
     @property
     def kw_ok(self) -> np.ndarray:
         return self.races.by_fold(_ok(self.picks))
 
 
-def _world(rows: pd.DataFrame, table: pd.DataFrame, races: _Races, spec: MoveSpec) -> _World:
+def _train_ends(rows: pd.DataFrame, spec: MoveSpec) -> dict[str, date] | None:
+    """#1141: protocol 2's fold train_ends from the incumbent member's member_train_end (the stack
+    folds' `Fold.train_end`); None under protocol 1."""
+    if spec.protocol == 1:
+        return None
+    if "member_train_end" not in rows.columns:
+        raise ValueError("protocol 2 needs the incumbent's member_train_end: the rows have none")
+    return wc.fold_train_ends(rows)
+
+
+def _world(
+    rows: pd.DataFrame, table: pd.DataFrame, races: _Races, spec: MoveSpec, train_ends=None
+) -> _World:
     """The watch on `rows` (T-11 every row: the incumbent's k_w) over the complete `table`."""
-    picks = _wf(rows.loc[rows["checkpoint"].to_numpy() == WATCH], spec)
+    picks = _wf(rows.loc[rows["checkpoint"].to_numpy() == WATCH], spec, train_ends)
     k_w = wc._fold_k(table["member_fold"], picks)
     watched = table["ratio_11"].to_numpy(dtype=float) >= k_w
-    return _World(table, watched, picks, races)
+    return _World(table, watched, picks, races, train_ends)
 
 
 def _gate(world: _World, variant: str, role: str, move: str, spec: MoveSpec, params: dict):
     t = world.table
     keep = world.watched & (t[move].to_numpy(dtype=float) > spec.move_c)
-    bets = wc._bets(t.loc[keep].assign(_by=t["ratio_6"].to_numpy(dtype=float)[keep]))
+    by = t["ratio_6"].to_numpy(dtype=float)[keep]
+    bets = wc._bets(t.loc[keep].assign(_by=by), spec.stake_yen)
     return _Policy(variant, role, CONFIRM, params, bets, world.kw_ok, picks=_picks(world.picks))
 
 
@@ -761,7 +865,7 @@ def _stage(
         scope = np.isin(race_ids, pd.unique(race_ids[world.watched]))
     sub = t.loc[scope].reset_index(drop=True)
     if recency:
-        p, fits, hl_picks = _recency_p(sub, design, move, spec, extra)
+        p, fits, hl_picks = _recency_p(sub, design, move, spec, extra, train_ends=world.train_ends)
         params = params | {"half_life_picks": hl_picks}
     else:
         p, fits = _oof(
@@ -772,11 +876,13 @@ def _stage(
     sub = sub.assign(p_stage=p)
     eligible = np.isfinite(p) & (np.ones(len(sub), bool) if every_race else world.watched[scope])
     elig = sub.loc[eligible]
-    picks = _wf(elig.assign(p=elig["p_stage"], ln_q_proj=elig["ln_q_proj6"]), spec)
+    picks = _wf(
+        elig.assign(p=elig["p_stage"], ln_q_proj=elig["ln_q_proj6"]), spec, world.train_ends
+    )
     k = wc._fold_k(elig["member_fold"], picks)
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = elig["p_stage"].to_numpy(dtype=float) / np.exp(elig["ln_q_proj6"].to_numpy(float))
-    bets = stage_bets(elig.assign(_by=ratio), k=k)
+    bets = stage_bets(elig.assign(_by=ratio), k=k, stake=spec.stake_yen)
     # available: the fold's k_w (watch) and k defined, and every runner of a scoped race priced
     priced = races.mask(sub.loc[np.isfinite(p), "race_id"])
     scoped = races.mask(sub["race_id"])
@@ -814,9 +920,12 @@ def _reform_params(fits: list[_FoldFit]) -> dict:
     return {"reform_term_dropped_folds": dropped, "reform_contrast": note}
 
 
-def _recency_p(sub, design, move, spec, extra) -> tuple[np.ndarray, list[_FoldFit], dict]:
+def _recency_p(
+    sub, design, move, spec, extra, *, train_ends=None
+) -> tuple[np.ndarray, list[_FoldFit], dict]:
     """The recency variant's p: per fold the half-life with the best out-of-fold log-likelihood
-    per race over the earlier folds (none, so no p, without an earlier fold)."""
+    per race over the earlier folds (none, so no p, without an earlier fold); with `train_ends`
+    (#1141) over the earlier folds' races on days at or before the fold's train_end only."""
     runs = {
         h: _oof(
             sub,
@@ -833,6 +942,8 @@ def _recency_p(sub, design, move, spec, extra) -> tuple[np.ndarray, list[_FoldFi
     winner = sub["won"].to_numpy(dtype=bool) & mining.starters(sub)
     order = sorted(set(folds))
     scored = np.logical_and.reduce([np.isfinite(p) for p, _ in runs.values()])
+    if train_ends is not None:
+        return _recency_embargoed(sub, runs, spec, folds, order, scored & winner, train_ends)
     ll = {h: {} for h in runs}
     for fold in order:
         at = (folds == fold) & scored & winner
@@ -857,9 +968,35 @@ def _recency_p(sub, design, move, spec, extra) -> tuple[np.ndarray, list[_FoldFi
     return p, fits, picks
 
 
-def _selector(candidates: list[_Policy], races: _Races, spec: MoveSpec) -> _Policy:
+def _recency_embargoed(sub, runs, spec, folds, order, winners, train_ends):
+    """#1141: `_recency_p` with each fold's half-life scored on the earlier folds' winners on race
+    days at or before its train_end (`watch_confirm.readable`), per race over those races."""
+    days = wc.race_days(sub["race_date"])
+    race_ids = sub["race_id"].to_numpy()
+    p = np.full(len(sub), np.nan)
+    picks: dict[str, float | None] = {}
+    fits: list[_FoldFit] = []
+    for fold in order:
+        at = wc.readable(folds, days, fold, train_ends) & winners
+        races = len(pd.unique(race_ids[at]))
+        if not races:
+            picks[fold] = None
+            continue
+        score = {h: float(np.log(runs[h][0][at]).sum()) / races for h in runs}
+        best = max(spec.half_lives, key=lambda h: (score[h], -spec.half_lives.index(h)))
+        picks[fold] = best
+        here = folds == fold
+        p[here] = runs[best][0][here]
+        fits += [f for f in runs[best][1] if f.fold == fold]
+    return p, fits, picks
+
+
+def _selector(
+    candidates: list[_Policy], races: _Races, spec: MoveSpec, *, train_ends=None
+) -> _Policy:
     """Per fold the candidate with the best earlier-folds uncapped return per 100 yen (at least
-    n_min bets; the first on a tie) and its bets in that fold."""
+    n_min bets; the first on a tie) and its bets in that fold; with `train_ends` (#1141) only the
+    earlier folds' bets on race days at or before the fold's train_end."""
     order = sorted(set(races.fold))
     parts, picks, ok = [], {}, {}
     avail = np.zeros(len(races.ids), dtype=bool)
@@ -867,7 +1004,8 @@ def _selector(candidates: list[_Policy], races: _Races, spec: MoveSpec) -> _Poli
         best, best_score = None, -math.inf
         for c in candidates:
             folds = c.bets["member_fold"].astype(str).to_numpy(dtype=object)
-            earlier = c.bets.loc[folds < fold]
+            days = wc.race_days(c.bets["race_date"]) if train_ends is not None else None
+            earlier = c.bets.loc[wc.readable(folds, days, fold, train_ends)]
             if len(earlier) < spec.n_min:
                 continue
             score = mining.per_100(earlier)
@@ -901,20 +1039,43 @@ class _Scored:
     summary: dict
     error: str = ""
     pairings: list[tuple[str, Gain, int]] = field(default_factory=list)
+    nulls: dict | None = None  # #1148: a protocol-2 Win policy's two nulls
 
 
-def _score(policy: _Policy, scored: np.ndarray, races: _Races, spec, level) -> _Scored:
+def _inside(policy: _Policy, scored: np.ndarray, races: _Races) -> pd.DataFrame:
+    """The policy's bets on the races it is scored on."""
+    bets = policy.bets
+    return bets.loc[scored[races.at(bets)]] if len(bets) else bets
+
+
+def _score(policy: _Policy, scored: np.ndarray, races: _Races, spec, level, pool=None) -> _Scored:
+    """Settle one variant on its scored races; protocol 2 (#1148): every bet scored, the capped
+    figures descriptive (one the cap cannot order fails no variant, `nulls.descriptive_cap`), and
+    with `pool` (the runners at its decision checkpoint on those races) a Win policy's
+    odds-matched null."""
+    p2, held = spec.protocol == 2, None
     try:
-        bets = policy.bets
-        inside = bets.loc[scored[races.at(bets)]] if len(bets) else bets
-        capped = day_cap.cap_bets(
-            inside, checkpoint=policy.checkpoint, ratio=inside["_by"].to_numpy(dtype=float)
+        inside = _inside(policy, scored, races)
+        capped = (nulls.descriptive_cap if p2 else day_cap.cap_bets)(
+            inside,
+            checkpoint=policy.checkpoint,
+            ratio=inside["_by"].to_numpy(dtype=float),
+            cap_yen=spec.day_cap_yen,
         )
-        kept = capped.bets.reset_index(drop=True)
-        summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
-        summary |= mining.cap_figures(inside, capped)
+        if p2:
+            kept = inside.reset_index(drop=True)
+            summary = nulls.uncapped_summary(
+                inside, capped, n_boot=spec.n_boot, level=level, seed=spec.seed
+            )
+            if pool is not None:
+                own = float(summary["return_per_100"])
+                held = {"odds_matched": pool.entry(kept, seeds=spec.null_seeds, own=own)}
+        else:
+            kept = capped.bets.reset_index(drop=True)
+            summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
+            summary |= mining.cap_figures(inside, capped)
     except Exception as exc:  # a variant that cannot be settled is a failed record
-        failed = dict(mining._NO_BET) | mining.NO_CAP
+        failed = dict(mining._NO_BET) | mining.NO_CAP | (nulls.NO_P2 if p2 else {})
         return _Scored(
             policy, scored, policy.bets.iloc[0:0], failed, f"{type(exc).__name__}: {exc}"
         )
@@ -922,7 +1083,7 @@ def _score(policy: _Policy, scored: np.ndarray, races: _Races, spec, level) -> _
     summary["races_scored"] = int(scored.sum())
     summary["races_bet"] = int(kept["race_id"].nunique()) if len(kept) else 0
     summary["abstentions"] = summary["races_scored"] - summary["races_bet"]
-    return _Scored(policy, scored, kept, summary)
+    return _Scored(policy, scored, kept, summary, nulls=held)
 
 
 def _pair(a: _Scored, b: _Scored, races: _Races, spec, level) -> tuple[Gain, int]:
@@ -991,7 +1152,33 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
     complete = _complete_races(full["race_id"].astype(str).to_numpy(dtype=object), ok)
     table = full.loc[complete].reset_index(drop=True)
     races = _Races(table)
-    real = _world(rows, table, races, spec)
+    ends = _train_ends(rows, spec)
+    real = _world(rows, table, races, spec, ends)
+    out, eras = _real_policies(real, spec)
+    fake_rows = wc.placebo_full(rows, seed=spec.seed)
+    fake = move_table(fake_rows, features=spec.features, embargo_days=spec.embargo_days)
+    fake = fake.loc[fake["race_id"].isin(races.ids)].reset_index(drop=True)
+    placebo = _world(fake_rows, fake, races, spec, ends)
+    for design in spec.designs:
+        params = {
+            "design": design,
+            "move": PRIMARY,
+            "description": "placebo (the stack's residual permuted within race, #1064): "
+            + _describe(design, PRIMARY, spec),
+        }
+        variant = f"placebo|{design}|{PRIMARY}"
+        if design == "fixed_gate":
+            out.append(_gate(placebo, variant, "placebo", PRIMARY, spec, params))
+        else:
+            out.append(_stage(placebo, variant, "placebo", design, PRIMARY, spec, params))
+    return out + eras, races, table
+
+
+def _real_policies(real: _World, spec: MoveSpec) -> tuple[list[_Policy], list[_Policy]]:
+    """Every policy but the placebos on one world's watch, each fit and pick made on its rows:
+    (the incumbent and watch-only, the design records, the selector and C4; the era variants).
+    The real run's world, and each seed's `placebo_full` world of the null (#1148)."""
+    races, ends, table = real.races, real.train_ends, real.table
     out: list[_Policy] = []
     picks = _picks(real.picks)
     out.append(
@@ -1006,7 +1193,8 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
                 "alone: Win ¥100 at T-11 on every runner with p / q_proj >= the walk-forward k_w",
             },
             wc._bets(
-                table.loc[real.watched].assign(_by=table["ratio_11"].to_numpy(float)[real.watched])
+                table.loc[real.watched].assign(_by=table["ratio_11"].to_numpy(float)[real.watched]),
+                spec.stake_yen,
             ),
             real.kw_ok,
         )
@@ -1040,7 +1228,7 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
             out.append(policy)
             if role == "design":
                 candidates.append(policy)
-    out.append(_selector(candidates, races, spec))
+    out.append(_selector(candidates, races, spec, train_ends=ends))
     out.append(
         _stage(
             real,
@@ -1059,22 +1247,7 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
             every_race=True,
         )
     )
-    fake_rows = wc.placebo_full(rows, seed=spec.seed)
-    fake = move_table(fake_rows, features=spec.features, embargo_days=spec.embargo_days)
-    fake = fake.loc[fake["race_id"].isin(races.ids)].reset_index(drop=True)
-    placebo = _world(fake_rows, fake, races, spec)
-    for design in spec.designs:
-        params = {
-            "design": design,
-            "move": PRIMARY,
-            "description": "placebo (the stack's residual permuted within race, #1064): "
-            + _describe(design, PRIMARY, spec),
-        }
-        variant = f"placebo|{design}|{PRIMARY}"
-        if design == "fixed_gate":
-            out.append(_gate(placebo, variant, "placebo", PRIMARY, spec, params))
-        else:
-            out.append(_stage(placebo, variant, "placebo", design, PRIMARY, spec, params))
+    by_era: list[_Policy] = []
     base = _era_base(spec)
     if base is not None:
         effect = "r11:move:year" if base == "interaction" else "move:year"
@@ -1096,8 +1269,42 @@ def _policies(rows: pd.DataFrame, spec: MoveSpec) -> tuple[list[_Policy], _Races
                     "effect_x_year": f", + {effect.replace(':', ' x ')}",
                 }[era],
             }
-            out.append(_stage(real, f"era|{era}", "era", base, PRIMARY, spec, params, **how))
-    return out, races, table
+            by_era.append(_stage(real, f"era|{era}", "era", base, PRIMARY, spec, params, **how))
+    return out, by_era
+
+
+def _placebo_null(rows, races: _Races, spec: MoveSpec, scored: dict) -> dict | str:
+    """#1148: the placebo_full null of every Win policy: per seed one `placebo_full` of the
+    incumbent's p at T-11 and T-6 (`rows`), the move table and the watch on it, then every policy
+    of `_real_policies` refitted and repicked on that world (each k_w, stage fit, stage k,
+    selector pick and half-life anew), its bets on the races its record is scored on, settled
+    uncapped (`nulls.placebo_full_runs`); its whole failure as a text."""
+    ends = _train_ends(rows, spec)
+
+    def policies(fake_rows: pd.DataFrame):
+        fake = move_table(fake_rows, features=spec.features, embargo_days=spec.embargo_days)
+        fake = fake.loc[fake["race_id"].isin(races.ids)].reset_index(drop=True)
+        main, eras = _real_policies(_world(fake_rows, fake, races, spec, ends), spec)
+        for policy in (*main, *eras):
+            if policy.variant in scored:
+                yield policy.variant, _inside(policy, scored[policy.variant].scored, races)
+
+    try:
+        return nulls.placebo_full_runs(rows, policies, seeds=spec.null_seeds)
+    except Exception as exc:  # every Win policy records it
+        return f"{type(exc).__name__}: {exc}"
+
+
+def _pool(rows, races: _Races, scored: np.ndarray, checkpoint: int, spec) -> nulls.OddsPool:
+    """#1148: the odds-matched null's candidates: every runner at `checkpoint` on the races
+    `scored` marks, with its board Win price."""
+    at = rows.loc[
+        (rows["checkpoint"].to_numpy() == checkpoint)
+        & rows["race_id"].astype(str).isin(races.ids[scored]).to_numpy()
+    ]
+    keep = ["race_id", "horse_id", "member_fold", wc.WIN_ODDS, "won", "win_dividend"]
+    keep += [mining.STARTER] if mining.STARTER in at.columns else []
+    return nulls.OddsPool(at[keep].reset_index(drop=True), spec.odds_edges)
 
 
 def _defines_common(policy: _Policy) -> bool:
@@ -1136,9 +1343,19 @@ def _run(rows, spec, registry, out_dir, spec_hash) -> MoveResult:
     defining = [p.avail for p in policies if _defines_common(p)]
     common = np.logical_and.reduce(defining) if defining else races.by_fold({})
     scored = {}
+    p2 = spec.protocol == 2
     for policy in policies:
         mask = common if _on_common(policy) else common & policy.avail
-        scored[policy.variant] = _score(policy, mask, races, spec, level)
+        win = p2 and policy.role != "placebo"  # #1148: a Win policy's odds-matched null
+        pool = _pool(dev, races, mask, policy.checkpoint, spec) if win else None
+        scored[policy.variant] = _score(policy, mask, races, spec, level, pool)
+    if p2:  # #1148: the placebo_full null of every Win policy, each refitted per seed
+        wins = {v: s for v, s in scored.items() if s.policy.role != "placebo" and not s.error}
+        runs = _placebo_null(dev, races, spec, wins)
+        for v, s in wins.items():
+            own = {v: (int(s.summary["n_bets"]), float(s.summary["return_per_100"]))}
+            entry = nulls.placebo_entries(runs, own, spec.null_seeds)[v]
+            s.nulls = {"placebo_full": entry} | (s.nulls or {})
     pairs = _pairings(spec, scored)
     rows_out = []
     for variant, against in pairs:
@@ -1210,7 +1427,7 @@ def _export(policies: list[_Policy], spec: MoveSpec) -> dict[str, Path]:
         if policy.member is None or policy.role not in ("design", "c4") or policy.member.empty:
             continue
         design, move = policy.params["design"], policy.params["move"]
-        stem = "move_c4_v1" if policy.role == "c4" else f"move_{design}_{move}_v1"
+        stem = _stem(spec, design, move, policy.role == "c4")
         name = f"{stem}-t{CONFIRM}"
         m = policy.member
         export = pd.DataFrame(
@@ -1267,7 +1484,8 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
             {
                 "against": against,
                 "rule": f"{p.variant} less {against} per ¥100 on the {races} "
-                "races both are scored on (capped bets, one meeting bootstrap)",
+                f"races both are scored on ({'uncapped' if spec.protocol == 2 else 'capped'} "
+                "bets, one meeting bootstrap)",
             }
         )
         if gain.gain is not None:
@@ -1284,7 +1502,7 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
             "kind": ROLE_KIND[p.role],
             "selection": f"predicted_final@T-{int(p.checkpoint)}",
             "pool": POOL,
-            "stake_yen": int(STAKE),
+            "stake_yen": int(spec.stake_yen),
             "ci_level": level,
             "incumbent_member": spec.incumbent,
             "exploratory_variants": EXPLORED,
@@ -1298,8 +1516,13 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
             "pairings": pairings,
         }
         | p.params
-        | mining.cap_params(summary)
+        | wc.cap_params(spec, summary, cap_yen=spec.day_cap_yen)
+        | ({"nulls": s.nulls} if s.nulls is not None else {})
     )
+    if "description" in params:
+        params["description"] = wc.stake_text(params["description"], spec.stake_yen)
+    if spec.protocol == 2:
+        params["protocol"] = 2
     return RunRecord(
         hypothesis_id=f"P{spec.ticket}",
         family_id=spec.family_id,
@@ -1317,7 +1540,7 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
         params=_clean(params),
         metrics=tuple(metrics),
         status="failed" if s.error else "scored",
-        notes={"error": s.error} if s.error else None,
+        notes=nulls.record_notes(s.summary, s.error),
     )
 
 
@@ -1414,14 +1637,22 @@ def _report(spec, spec_hash, scored, pairings, table, counts) -> str:
             f"| {fold} | {int(at.sum())} | {_fmt(vo)} | {_fmt(vu)} | "
             f"{_fmt(1 - vu / vo if vo > 0 else math.nan)} |"
         )
+    p2 = spec.protocol == 2
     lines += [
         "",
-        "## Every variant (capped at the race day, on its scored races)",
+        "## Every variant ("
+        + (
+            "every bet uncapped, protocol 2, #1148; capped: the race-day cap's, descriptive"
+            if p2
+            else "capped at the race day"
+        )
+        + ", on its scored races)",
         "",
         "| variant | role | status | available | scored | bet | abstained | bets | meetings | "
-        "return | lo | hi | uncapped | days capped | dropped |",
+        f"return | lo | hi | {'capped' if p2 else 'uncapped'} | days capped | dropped |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
+    beside = "return_per_100_capped" if p2 else "return_per_100_uncapped"
     for variant, s in scored.items():
         m = s.summary
         lines.append(
@@ -1429,9 +1660,12 @@ def _report(spec, spec_hash, scored, pairings, table, counts) -> str:
             f"{m.get('races_available', 0)} | {m.get('races_scored', 0)} | {m.get('races_bet', 0)} "
             f"| {m.get('abstentions', 0)} | {int(m['n_bets'])} | {int(m['n_meetings'])} | "
             f"{_fmt(m['return_per_100'])} | {_fmt(m['ci_lo'])} | {_fmt(m['ci_hi'])} | "
-            f"{_fmt(m['return_per_100_uncapped'])} | {int(m['cap_days_bound'])} | "
-            f"{int(m['cap_tickets_dropped'])} |"
+            f"{_fmt(m[beside])} | {nulls.count_text(m['cap_days_bound'])} | "
+            f"{nulls.count_text(m['cap_tickets_dropped'])} |"
         )
+    if p2:  # #1148
+        wins = [(v, s.summary, s.nulls) for v, s in scored.items() if s.nulls is not None]
+        lines += nulls.report_lines(wins)
     lines += [
         "",
         "## Pairings (variant less against per ¥100, one-sided meeting-bootstrap bounds)",
@@ -1553,8 +1787,11 @@ def real_rows(spec: MoveSpec, end: date | None = None) -> pd.DataFrame:
     if not all(p.exists() for p in files.values()):
         _write_incumbent(end)
     parts = []
+    columns = ["race_id", "horse_id", "p", "member_fold"]
+    if spec.protocol == 2:  # #1141: the stack folds' train_end, every selection step's embargo
+        columns.append("member_train_end")
     for cp, path in files.items():
-        member = pd.read_parquet(path, columns=["race_id", "horse_id", "p", "member_fold"])
+        member = pd.read_parquet(path, columns=columns)
         parts.append(member.assign(checkpoint=cp))
     members = pd.concat(parts, ignore_index=True).astype({"race_id": object, "horse_id": object})
     races = set(members["race_id"].astype(str))
@@ -1598,11 +1835,11 @@ move_interaction_app = typer.Typer(
 
 
 @move_interaction_app.command("freeze")
-def freeze_command() -> None:
+def freeze_command(protocol: int = wc.PROTOCOL_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
-    spec = move_spec()
+    spec = move_spec(protocol)
     typer.echo(f"frozen {spec.family_id} {freeze(default_registry(COUNTRY), spec)}")
 
 
@@ -1611,13 +1848,14 @@ def run_command(
     end: str = typer.Option(
         "", help="Last race day of the mining frame (YYYY-MM-DD); default today."
     ),
+    protocol: int = wc.PROTOCOL_OPTION,
 ) -> None:
     """Score every design, placebo, incumbent, selector, C4 and era variant on the incumbent's
     flat member, record one run per variant and write the private report; `freeze` first."""
     from horsetrack.core.eval.registry import default_registry
 
     registry = default_registry(COUNTRY)
-    spec = move_spec()
+    spec = move_spec(protocol)
     try:
         _check_frozen(registry, spec)
     except FamilyNotFrozen as exc:

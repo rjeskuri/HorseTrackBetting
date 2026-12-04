@@ -697,7 +697,12 @@ def _selector(candidates: list[_Variant], fold: pd.Series, n_min: int):
 
 def _settle(v: _Variant, spec: LeadSpec, level: float) -> None:
     bets = v.bets
-    capped = day_cap.cap_bets(bets, checkpoint=CONFIRM, ratio=bets["_order"].to_numpy(dtype=float))
+    capped = day_cap.cap_bets(
+        bets,
+        checkpoint=CONFIRM,
+        ratio=bets["_order"].to_numpy(dtype=float),
+        cap_yen=day_cap.CAP_YEN,
+    )
     v.kept = capped.bets.reset_index(drop=True)
     v.summary = wc._settle(v.kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
     v.summary |= mining.cap_figures(bets, capped)
@@ -861,7 +866,7 @@ def _record(v: _Variant, spec, spec_hash, sources, sha, level, common: dict) -> 
         **common,
         **v.extra,
         **_stability(v.kept),
-        **mining.cap_params(s),
+        **mining.cap_params(s, cap_yen=day_cap.CAP_YEN),
     }
     if v.pack is not None:
         params["pack"] = v.pack

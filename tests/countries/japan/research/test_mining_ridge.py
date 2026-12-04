@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 
 import mining_confirm_support as C
+from day_cap_support import legacy_hash
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.registry import Registry, _spec_hash
@@ -107,20 +108,20 @@ def _files(path: Path) -> list[Path]:
 
 @pytest.mark.parametrize("member", [None, "ridge_m"])
 def test_the_default_ridge_keeps_the_confirmation_spec_hash(member):
-    """MiningSpec's ridge defaults to RIDGE = 0.0, and a default spec's confirmation body is the
-    one before #1042 (same hash); an explicit ridge of 0 (an int) writes the float 0.0, the same
-    body."""
+    """MiningSpec's ridge defaults to RIDGE = 0.0, and a default spec's confirmation body, less
+    the research cap it records since #1162, is the one before #1042 (same hash); an explicit
+    ridge of 0 (an int) writes the float 0.0, the same body."""
     assert mining.RIDGE == 0.0
     spec = C.spec(FAMILY, member=member)
     assert spec.ridge == 0.0
     body = mining.confirmation_spec(spec, discovery(), n_boot=N_BOOT)
     assert body["ridge"] == 0.0 and isinstance(body["ridge"], float)
-    assert _spec_hash(body) == HASH_BEFORE[member]
+    assert legacy_hash(body) == HASH_BEFORE[member]
     explicit = mining.confirmation_spec(
         dataclasses.replace(spec, ridge=0), discovery(), n_boot=N_BOOT
     )
     assert isinstance(explicit["ridge"], float)
-    assert _spec_hash(explicit) == HASH_BEFORE[member]
+    assert legacy_hash(explicit) == HASH_BEFORE[member]
 
 
 @pytest.mark.parametrize("ridge", [0.5, 10.0, 250.0, 3])
