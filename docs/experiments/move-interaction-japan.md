@@ -179,9 +179,10 @@ Ticket #1148 (#1141 part three, epic #1136). #1068's eighteen variants re-run un
 `japan-move-interaction-v3` on the record, which is kept: v3's k_w, stage k, selector and half-life picks read every
 earlier fold's rows up to the fold label, past the stack folds' train_end. **Every figure is withheld (D21).** Each
 headline figure beside v3's, its change, and the counts of rows above 100 old and new are in the private report
-`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The owner's decisions on #1148 (2026-12-05) and the
-protocol's nulls, scoring and power figure are as set out in `docs/experiments/watch-confirm-japan.md` (#1148's
-section).
+`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The old figures are `japan-move-interaction-v3`'s
+latest and only run, #1068's at `6f52374`; v1 (`9123de8`) and v2 (`a156fc9`) stay on the record. The owner's
+decisions on #1148 (2026-12-05) and the protocol's nulls, scoring and power figure are as set out in
+`docs/experiments/watch-confirm-japan.md` (#1148's section).
 
 ### Hypothesis
 

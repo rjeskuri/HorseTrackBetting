@@ -112,7 +112,8 @@ Ticket #1148 (#1141 part three, epic #1136). #1072's nine variants re-run under 
 `japan-board-shape-p2`, command `horsetrack japan board-shape freeze|run --protocol 2`. `japan-board-shape-v1`'s
 records stay on the record unchanged. **Every figure is withheld (D21).** Each headline figure beside v1's, its
 change, and the counts of rows above 100 old and new are in the private report
-`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The owner's decisions on #1148 (2026-12-05) and the
+`$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`. The old figures are `japan-board-shape-v1`'s latest
+and only run, #1072's at `10db694`. The owner's decisions on #1148 (2026-12-05) and the
 protocol's nulls, scoring and power figure are as set out in `docs/experiments/watch-confirm-japan.md` (#1148's
 section).
 

@@ -258,6 +258,9 @@ and `research/nulls.py`, command `horsetrack japan watch-confirm freeze|run --pr
 records stay on the record unchanged. **Every figure is withheld (D21).** Each headline figure beside the old
 version's, its change, and the counts of rows above 100 old and new are in the private report
 `$HORSETRACK_DATA_DIR/reports/protocol-2-reruns-japan.md`, written through `core.eval.reports.write_report`.
+The old figures are `japan-watch-confirm-v1`'s latest run, #1067's rerun at `b6410c8`; #1045's original run at
+`d1c54de` stays on the record (a secondary column there), and the placebo families' old figures are
+`japan-watch-confirm-placebo-v1`'s latest and only run, #1077's at `7b7083c`.
 
 ### Owner decisions used
 
@@ -352,8 +355,8 @@ Limits, stated so the rows are not over-read:
 
 - Neither null's p can go below 1/21; among hundreds of variants some reach that floor by chance.
 - The flat family is compared with v1 on all races (above).
-- The change from v1 is the rerun's, not a decomposition: the private report sets the incumbent's picks old and
-  new side by side, but the two runs' inputs are not proven identical.
+- The change from v1 (its `b6410c8` run) is the protocol-2 rerun's, not a decomposition: the private report sets
+  the incumbent's picks old and new side by side, but the two runs' inputs are not proven identical.
 
 ### Leaderboard rows
 
