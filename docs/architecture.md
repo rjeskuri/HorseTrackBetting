@@ -175,6 +175,13 @@ flowchart TD
   fet --> olog
   logday --> health
   olog -->|"VM only"| pull --> vmdir
+  tnagent["teamnave agent (Mac)<br>17:15 and 09:00 JST (#1132)"]
+  tnfetch["teamnave fetch --days new,<br>then build"]
+  tnodds[("teamnave_odds")]
+  parity["teamnave parity<br>live vs Team-Nave per checkpoint"]
+  tnagent --> tnfetch --> tnodds
+  olog --> parity
+  tnodds --> parity
 ```
 
 | Box | Code |
@@ -189,6 +196,8 @@ flowchart TD
 | odds snapshot log | `countries/japan/odds_log.py`; spec `docs/specs/odds-log.md`. Each row keeps its page clock (`source_update_utc`), which names the T-11 and T-6 boards on race day (view 2c) |
 | health lines | `countries/japan/logger/health.py` |
 | pull-vm | `countries/japan/logger/pull_vm.py` |
+| teamnave agent, fetch --days new | `countries/japan/teamnave/forward.py` (`teamnave install-agent`; each new race day pulled after the day, today once its last post is 30 minutes past, a day pulled before 09:00 JST the next day pulled again; one Team-Nave fetch at a time by `fetch.py`'s lock), then `teamnave build`; spec `docs/specs/teamnave.md`, Forward capture |
+| teamnave parity | `countries/japan/teamnave/parity.py` (the logged boards against Team-Nave's by JRA stamp, the share of races whose latest board at post - k agrees, `stamp_gap_min`, `as_teamnave`; private report, one registry record per run) |
 
 ### 2b. From the board at t to the phone and the bet log
 
