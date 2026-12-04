@@ -1,0 +1,98 @@
+<!-- synthetic: (合成) a 即PAT-like 購入予定リスト after 入力終了, in the shapes of the owner's screenshot of 2026-12-04 (#1156); every word and value invented. One row per line set, read from the query: 1 / 通常, the venue and race (中山（土）1R), the 式別 and the horse, 締切時刻, then the stake as an unnamed text input in units of ¥100 followed by 00円, a calculator button, 修正 and 削除. Below the rows: 合計金額： (a full-width colon) and the total in yen, 合計金額入力： with an input of its own, 購入する (it asks in an in-page modal, OK / キャンセル; OK posts /purchase) and 取消 (to /list-cancelled.html). Earlier in the page: a hidden お知らせ with its own OK, 取消 and 購入する (to /hidden-buy.html), other 金額 text (ご利用可能金額), a far marker and a near one (the text window around 合計). The title and the near marker echo the credentials last posted. The test server fills {{list_total}} ("1": the 合計金額 line shows) and {{inetid}}, {{pin}}; and, when a test sets them (the review's findings, #1156), {{row_place}}, {{row_horse}}, {{row_units}} (the first row's venue and race text, horse and stake input instead of the query's), {{row_note}} (a last cell's text in each row), {{extra_line}} (horse:units, a second line) and {{second_total}} (a second 合計金額 line). -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 購入予定リスト {{inetid}} 様</title>
+<style>
+  #modal { position: fixed; top: 30%; left: 20%; background: #fff; border: 1px solid #333; z-index: 20; }
+</style>
+</head>
+<body>
+<main>
+  <p>合成遠方マーカー</p>
+  <p id="guide"></p>
+  <h1>購入予定リスト</h1>
+  <div class="stale" style="display:none">
+    <p>合成旧通知</p>
+    <button type="button" onclick="location.href='/hidden-ok.html'">OK</button>
+    <button type="button" onclick="location.href='/hidden-cancel.html'">取消</button>
+    <button type="button" onclick="location.href='/hidden-buy.html'">購入する</button>
+  </div>
+  <p>購入限度額 0円</p>
+  <p>合成ご利用可能金額：5,000円</p>
+  <table><tbody id="rows"></tbody></table>
+  <p>合成直前メモ 会員 {{pin}} 様</p>
+  <p id="total-line">合計金額： <span id="total"></span>円</p>
+  <p>合計金額入力：<input type="text" id="total-input" ng-model="vm.cAmountTotal">円 <button type="button">電卓</button></p>
+  <form name="order" method="post" action="/purchase">
+    <input type="hidden" name="venue">
+    <input type="hidden" name="race">
+    <input type="hidden" name="pool">
+    <input type="hidden" name="horses">
+    <input type="hidden" name="units">
+    <input type="hidden" name="total">
+  </form>
+  <button type="button" onclick="ask()">購入する</button>
+  <button type="button" onclick="location.href='/list-cancelled.html'">取消</button>
+  <div id="modal" style="display:none">
+    <p>投票内容と金額を送信してもよろしいですか？（合成）</p>
+    <button type="button" onclick="sendOrder()">OK</button>
+    <button type="button" onclick="document.getElementById('modal').style.display = 'none'">キャンセル</button>
+  </div>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const VENUES = { "05": "東京", "06": "中山", "07": "中京", "08": "京都", "09": "阪神" };
+  const POOLS = { "1": "単勝", "2": "複勝", "5": "馬連" };
+  const horses = q.getAll("horses");
+  const units = q.getAll("units");
+  // A test's overrides: a {{name}} the server left unfilled is not set ("" is set, and empty).
+  const given = (v) => !v.startsWith("{{");
+  const ROW_PLACE = "{{row_place}}", ROW_HORSE = "{{row_horse}}", ROW_UNITS = "{{row_units}}";
+  const ROW_NOTE = "{{row_note}}", EXTRA_LINE = "{{extra_line}}", SECOND_TOTAL = "{{second_total}}";
+  if (given(EXTRA_LINE)) {
+    const [h, u] = EXTRA_LINE.split(":");
+    horses.push(h);
+    units.push(u);
+  }
+  document.getElementById("guide").textContent = "合成のご案内です。".repeat(70);
+  let total = 0;
+  const rows = horses.map((h, i) => {
+    total += 100 * Number(units[i]);
+    const first = i === 0;
+    const place = first && given(ROW_PLACE)
+      ? ROW_PLACE : `${VENUES[q.get("venue")] || ""}（土）${q.get("race")}R`;
+    return (
+      `<tr><td>${i + 1}<br>通常</td><td>${place}</td>` +
+      `<td>${POOLS[q.get("pool")] || ""}</td><td>${first && given(ROW_HORSE) ? ROW_HORSE : h}</td>` +
+      `<td>締切時刻：09:59</td>` +
+      `<td><input type="text" value="${first && given(ROW_UNITS) ? ROW_UNITS : units[i]}" size="3">` +
+      ` 00円 <button type="button">電卓</button></td>` +
+      `<td><button type="button">修正</button><button type="button">削除</button></td>` +
+      `<td>${given(ROW_NOTE) ? ROW_NOTE : ""}</td></tr>`
+    );
+  });
+  document.getElementById("rows").innerHTML = rows.join("");
+  document.getElementById("total").textContent = total.toLocaleString("ja-JP");
+  if (given(SECOND_TOTAL)) {
+    const again = `<p>合計金額： ${SECOND_TOTAL}円</p>`;
+    document.getElementById("total-line").insertAdjacentHTML("afterend", again);
+  }
+  if ("{{list_total}}" !== "1") document.getElementById("total-line").remove();
+
+  function ask() {
+    fetch("/purchase-asked.html").catch(() => {});
+    document.getElementById("modal").style.display = "block";
+  }
+  function sendOrder() {
+    const f = document.forms.order;
+    for (const name of ["venue", "race", "pool"]) f.elements[name].value = q.get(name) || "";
+    f.elements.horses.value = horses.join(";");
+    f.elements.units.value = units.join(";");
+    f.elements.total.value = document.getElementById("total-input").value;
+    f.submit();
+  }
+</script>
+</body>
+</html>
