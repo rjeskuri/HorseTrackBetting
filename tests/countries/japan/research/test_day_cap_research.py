@@ -8,9 +8,10 @@ at a cap keeps it. Contract pinned here (day_cap_support.py, beside test_day_cap
 - A family's cap is its frozen spec body's ``research_day_cap_yen``: a body frozen by the default
   path records betting.yaml's (committed null: no cap); one frozen with whole yen is capped at
   them; one without the key was frozen before #1162, passes the run's frozen check as built then
-  and is capped at 30,000 yen (a protocol-2 body: its own ``day_cap_yen``, in
-  test_eval_protocol_v2.py). The run reads the frozen body: betting.yaml changed after the freeze
+  and is capped at 30,000 yen. The run reads the frozen body: betting.yaml changed after the freeze
   moves no family.
+- The protocol-2 families are outside this (#1148 scores them): their bodies and runs are as
+  before #1162, whatever ``research_day_cap_yen`` says (the run in test_eval_protocol_v2.py).
 - A capped policy's tickets are capped per race day over every venue before they are settled or
   written to a ledger: in the day's order of decision time (the race's post time less the
   checkpoint's k minutes), then venue and race number, then the higher ratio and the lower horse
@@ -409,6 +410,38 @@ def test_watch_confirm_scores_at_its_frozen_cap(mode, tmp_path):
         assert most.max() > CAP_YEN // int(STAKE), "premise: a placebo day stakes past 30,000"
     else:
         assert dropped > 0 and most.max() == mode.cap // int(STAKE)
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["all-races", "flat"])
+def test_a_protocol_2_watch_body_takes_no_research_cap(flat, tmp_path):
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    def bodies() -> tuple[dict, dict]:
+        spec = wc.flat_watch_spec(protocol=2) if flat else wc.watch_spec(protocol=2)
+        return wc.family_spec(spec), wc.placebo_family_spec(spec)
+
+    committed = bodies()
+    for body in committed:
+        assert KEY not in body, body["family_id"]
+        assert body["day_cap_yen"] == CAP_YEN, body["family_id"]  # betting.yaml's day_cap_yen
+    for value in (MOVED, 45_000):
+        with research_config(tmp_path / f"research-{value}", value):
+            assert bodies() == committed, value
+
+
+def test_a_protocol_2_watch_run_refuses_a_day_cap_it_was_not_frozen_with(tmp_path, monkeypatch):
+    from horsetrack.countries.japan.research import watch_confirm as wc
+
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    _forbid_holdout(monkeypatch)
+    registry = new_registry(tmp_path)
+    wc.freeze(registry, wc.watch_spec(protocol=2))
+    with pytest.raises(wc.FamilyNotFrozen):
+        wc.run(
+            {}, frame=pd.DataFrame(), spec=wc.watch_spec(protocol=2, day_cap_yen=12_000),
+            registry=registry, out_dir=tmp_path / "data" / "reports",
+        )  # fmt: skip
+    assert not list(registry.records())
 
 
 # --------------------------------------------------------------------------- mining

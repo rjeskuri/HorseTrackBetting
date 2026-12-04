@@ -25,15 +25,11 @@ Stake and cap as played. `watch_confirm.watch_spec(protocol=2, **overrides)`,
 `family_spec(spec)` (and watch_confirm's `placebo_family_spec(spec)`) carrying `"stake_yen"` and
 `"day_cap_yen"`, read from `countries/japan/config/betting.yaml` (`flat_stake_yen`,
 `day_cap_yen`) when the spec is made: 1000 and 30000 today. The v1 specs (and v3 for the move
-interaction) hash as they were frozen. Ticket #1162 (research scoring has no race-day cap): a
-newly frozen watch-confirm family, and its placebo, also records `"research_day_cap_yen"` (null:
-no cap; day_cap_support.py), the cap its run applies; a protocol-2 watch-confirm body without that
-key was frozen before and is capped at its own `day_cap_yen`; board-shape and move-interaction
-keep their bodies. A protocol-2 watch-confirm run settles every bet at that stake under its
-family's cap (the ledger's stake, the record's `stake_yen` and `day_cap`; 30 tickets a race day
-for the ¥30,000 families frozen before) and picks each fold's walk-forward k under the embargo
-(`params["picks"]`); a protocol-2 board-shape run picks each policy's k_w
-(`params["k_w_picks"]`) and the selector's policy (`params["picks"]`) under it too.
+interaction) hash as they were frozen. A protocol-2 watch-confirm run settles every bet at that
+stake under that cap (the ledger's stake, the record's `stake_yen`, at most 30 tickets a race
+day) and picks each fold's walk-forward k under the embargo (`params["picks"]`); a protocol-2
+board-shape run picks each policy's k_w (`params["k_w_picks"]`) and the selector's policy
+(`params["picks"]`) under it too.
 
 One availability rule. `horsetrack.countries.japan.board.availability.board_available(rows,
 race_id, pool, decision_utc, *, lag_s, cutoff_utc=None)`: among the race's rows of `pool`, a
@@ -67,7 +63,6 @@ Every value is synthetic; the data directory, registries and configs are tempora
 
 from __future__ import annotations
 
-import contextlib
 import math
 import shutil
 import sys
@@ -96,13 +91,7 @@ sys.path.insert(0, str(TESTS / "countries" / "japan" / "research"))
 sys.path.insert(0, str(TESTS / "countries" / "japan" / "frame"))
 import ensemble_support as S  # noqa: E402
 import watch_confirm_support as W  # noqa: E402
-from day_cap_support import (  # noqa: E402
-    KEY,
-    legacy_fixture,
-    legacy_hash,
-    legacy_placebo_body,
-    research_config,
-)
+from day_cap_support import legacy_hash, legacy_placebo_body  # noqa: E402
 
 UTC = timezone.utc
 STAKE, CAP = 1000, 30000  # countries/japan/config/betting.yaml (owner, #453)
@@ -439,7 +428,8 @@ OLD_FAMILIES = {
 
 
 def v1_hashes() -> dict[str, str]:
-    """The bodies as frozen: #1045's and #1064's less the research cap #1162 records."""
+    """The bodies as frozen: watch-confirm's less the research cap a family frozen since #1162
+    records."""
     watch, flat = wc.watch_spec(), wc.flat_watch_spec()
     return {
         "watch_confirm": legacy_hash(wc.family_spec(watch)),
@@ -481,10 +471,9 @@ def config_cache():
 def test_new_win_specs_carry_the_played_stake_and_cap(
     tmp_path, monkeypatch, config_cache, stake, cap
 ):
-    """Each rerun's spec (protocol 2) carries the stake betting.yaml holds when it is made (the
-    committed ¥1,000, and another written in its place), under a family id of its own; board-shape
-    and move-interaction the day cap too, while watch-confirm and its placebo record no research
-    cap (#1162); the specs frozen before keep their hashes, so their records stand."""
+    """Each rerun's spec (protocol 2) carries the stake and the day cap betting.yaml holds when it
+    is made (the committed ¥1,000 and ¥30,000, and another pair written in its place), under a
+    family id of its own; the specs frozen before keep their hashes, so their records stand."""
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
     if (stake, cap) != (STAKE, CAP):
         betting_config(tmp_path / "countries", monkeypatch, stake, cap)
@@ -501,12 +490,8 @@ def test_new_win_specs_carry_the_played_stake_and_cap(
     }
     for name, body in bodies.items():
         assert body.get("stake_yen") == stake, (name, body.get("stake_yen"))
+        assert body.get("day_cap_yen") == cap, (name, body.get("day_cap_yen"))
         assert body["family_id"] not in OLD_FAMILIES, (name, body["family_id"])
-    for name in ("watch_confirm", "placebo"):
-        assert KEY in bodies[name] and bodies[name][KEY] is None, (name, bodies[name].get(KEY))
-    for name in ("board_shape", "move_interaction"):  # frozen at the played cap, unchanged
-        assert bodies[name].get("day_cap_yen") == cap, (name, bodies[name].get("day_cap_yen"))
-        assert KEY not in bodies[name], name
     ids = [body["family_id"] for body in bodies.values()]
     assert len(set(ids)) == len(ids), ids
     for name, spec in new.items():
@@ -597,7 +582,7 @@ def run_world() -> S.World:
     return S.World(frame=frame, members=pd.concat(members, ignore_index=True))
 
 
-def v2_watch_spec(**overrides):
+def v2_watch_spec():
     return wc.watch_spec(
         protocol=2,
         stack=E.ensemble_spec(**{**E.V2, "members": (S.BOARD, S.FORM)}),
@@ -609,7 +594,6 @@ def v2_watch_spec(**overrides):
         n_boot=30,
         seed=1141,
         flat_only=False,
-        **overrides,
     )
 
 
@@ -620,13 +604,8 @@ def _forbid_holdout(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(holdout_module.LockedHoldout, "open", never)
 
 
-def run_watch(
-    root: Path, world: S.World, mp: pytest.MonkeyPatch, *, frozen: str = "new", own_cap=None
-):
-    """Freeze and run the protocol-2 watch-confirm family on `world` under `root`: by the default
-    freeze ("new"), as frozen before #1162 with its `day_cap_yen` at `own_cap` ("legacy", run
-    with a research cap of 5,000 in betting.yaml, which moves no frozen family), or frozen while
-    betting.yaml's research cap was `own_cap` ("capped")."""
+def run_watch(root: Path, world: S.World, mp: pytest.MonkeyPatch):
+    """Freeze and run the protocol-2 watch-confirm family on `world` under `root`."""
     data_dir = root / "data"
     mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
     _forbid_holdout(mp)
@@ -634,49 +613,24 @@ def run_watch(
     registry_path = root / "registry" / "japan.jsonl"
     registry_path.parent.mkdir(parents=True, exist_ok=True)
     registry = Registry(registry_path, holdout_log=root / "holdout.jsonl")
-    run_config = contextlib.nullcontext()
-    if frozen == "legacy":
-        spec = v2_watch_spec(day_cap_yen=own_cap)
-        # the body built at main for this spec; its day_cap_yen is the one number that varies
-        registry.freeze_family(
-            spec.family_id, legacy_fixture("watch_p2") | {"day_cap_yen": own_cap}
-        )
-        run_config = research_config(root / "countries-at-run", 5000)
-    elif frozen == "capped":
-        with research_config(root / "countries-at-freeze", own_cap):
-            body = wc.family_spec(v2_watch_spec())
-            assert body.get(KEY) == own_cap, body.get(KEY)
-            wc.freeze(registry, v2_watch_spec())
-    else:
-        wc.freeze(registry, v2_watch_spec())
-    with run_config:
-        spec = v2_watch_spec(**({"day_cap_yen": own_cap} if frozen == "legacy" else {}))
-        result = wc.run(
-            files, frame=world.frame, spec=spec, registry=registry, out_dir=data_dir / "reports"
-        )
+    spec = v2_watch_spec()
+    wc.freeze(registry, spec)
+    result = wc.run(
+        files, frame=world.frame, spec=spec, registry=registry, out_dir=data_dir / "reports"
+    )
     records = [r for r in registry.records() if r.family_id == spec.family_id]
     return spec, records, result, data_dir
 
 
-@pytest.mark.parametrize(
-    ("stake", "frozen", "cap"),
-    [
-        (STAKE, "new", None),  # the committed betting.yaml
-        (2000, "new", None),  # another stake, its day_cap_yen of 50,000 binding nothing
-        (STAKE, "legacy", CAP),
-        (STAKE, "legacy", 12000),
-        (STAKE, "capped", 12000),
-    ],
-)
-def test_a_31_bet_day_is_settled_under_the_familys_cap(
-    tmp_path, monkeypatch, config_cache, stake, frozen, cap
+@pytest.mark.parametrize(("stake", "cap"), [(STAKE, CAP), (2000, 50000)])
+def test_a_31_bet_day_keeps_30_bets_and_drops_the_winner_after_them(
+    tmp_path, monkeypatch, config_cache, stake, cap
 ):
     """The crowd-move rule (every runner whose share rose from T-11 to T-6) bets once in each of
-    the heavy day's 31 races. A newly frozen family has no research cap (#1162): all 31 are settled
-    and race 31's winner is paid, betting.yaml's day_cap_yen notwithstanding. A family frozen
-    before, or with a cap, settles only the first cap / stake of them in decision order (30 at
-    ¥1,000 under ¥30,000, 12 under ¥12,000), so race 31's winner is never paid. Every settled bet
-    of every variant stakes the played stake and pays its dividend times stake / 100."""
+    the heavy day's 31 races; at betting.yaml's stake under its cap only the first cap / stake of
+    them in decision order are settled (30 at ¥1,000 under ¥30,000; 25 at ¥2,000 under ¥50,000),
+    so race 31's winner is never paid. Every settled bet of every variant stakes the played stake
+    and pays its dividend times stake / 100; no variant keeps more than cap / stake a day."""
     world = run_world()
     frame = world.frame
     heavy = frame.loc[[d == HEAVY_DAY for d in frame["race_date"]]]
@@ -686,18 +640,16 @@ def test_a_31_bet_day_is_settled_under_the_familys_cap(
     winners = set(heavy.loc[heavy["won"].astype(bool), "horse_id"])
     assert winners & rose == {f"HV-{HEAVY_DAY.isoformat()}-R{HEAVY_RACES - 1:02d}-H00"}  # premise
 
-    if stake != STAKE:
-        betting_config(tmp_path / "countries", monkeypatch, stake, 50000)
-    spec, records, result, _ = run_watch(
-        tmp_path / "run", world, monkeypatch, frozen=frozen, own_cap=cap
-    )
-    keep = HEAVY_RACES if cap is None else cap // stake
+    if (stake, cap) != (STAKE, CAP):
+        betting_config(tmp_path / "countries", monkeypatch, stake, cap)
+    spec, records, result, _ = run_watch(tmp_path / "run", world, monkeypatch)
+    keep = cap // stake
 
     scored = [r for r in records if r.status == "scored"]
     assert scored, [r.status for r in records]
     for r in scored:
         assert r.params.get("stake_yen") == stake, (r.variant, r.params.get("stake_yen"))
-        assert "day_cap" in r.params and r.params["day_cap"] == cap, (r.variant, r.params)
+        assert r.params.get("day_cap") == cap, (r.variant, r.params.get("day_cap"))
 
     ledger = pd.read_parquet(result.ledger)
     assert len(ledger), "an empty ledger"
@@ -714,12 +666,7 @@ def test_a_31_bet_day_is_settled_under_the_familys_cap(
     assert np.allclose(joined["paid"].to_numpy(dtype=float), want), "a bet paid off its dividend"
     assert (joined["paid"] > 0).any(), "premise: some bet won"
     per_day = ledger.groupby([ledger["option_id"], ledger["race_date"].astype(str)]).size()
-    if cap is None:
-        assert per_day.max() * stake > CAP, "premise: some variant stakes past ¥30,000 on a day"
-        dropped = {r.params.get("cap_tickets_dropped") for r in scored}
-        assert dropped == {0}, dropped
-    else:
-        assert per_day.max() <= keep, per_day.sort_values().tail(3)
+    assert per_day.max() <= keep, per_day.sort_values().tail(3)
 
     crowd = ledger.loc[
         (ledger["option_id"] == f"{spec.family_id}/crowd_move@T-6|m>0")
@@ -728,10 +675,7 @@ def test_a_31_bet_day_is_settled_under_the_familys_cap(
     numbers = sorted(int(r.rsplit("-R", 1)[1]) + 1 for r in crowd["race_id"].astype(str))
     assert numbers == list(range(1, keep + 1)), numbers
     assert set(crowd["combination"]) <= rose
-    if cap is None:
-        assert float(crowd["paid"].sum()) > 0.0, "race 31's winner was dropped"
-    else:
-        assert float(crowd["paid"].sum()) == 0.0, "race 31's winner was settled"
+    assert float(crowd["paid"].sum()) == 0.0, "race 31's winner was settled"
 
 
 def _gap_winners(rows: pd.DataFrame) -> dict[str, str]:

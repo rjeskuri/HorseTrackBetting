@@ -1,9 +1,13 @@
-"""A race-day cap on a research policy's tickets (#1066), none for a family frozen since #1162.
+"""A race-day cap on a research policy's tickets (#1066).
 
-D19 as amended 2026-12-05 (owner): research scoring has no race-day cap. `research_cap_yen()`
-reads betting.yaml's `research_day_cap_yen` (committed null: no cap). A family frozen from now on
-records it in its spec body under that key (`cap_record`); a body without the key was frozen
-before the amendment and scores as it did then, at `CAP_YEN` or the cap it names (`frozen_cap`).
+D19 as amended 2026-12-05 (owner): research scoring has no race-day cap. In code (#1162),
+`research_cap_yen()` reads betting.yaml's `research_day_cap_yen` (committed null: no cap), and a
+family of watch_confirm's protocol 1 (its placebo too), mining's confirmation, plans_run or
+hedge_run frozen from then on records it in its spec body under that key (`cap_record`). A body of
+theirs without the key was frozen before and scores as it did then (`frozen_cap`: `CAP_YEN`; the
+hedge, betting.yaml's `day_cap_yen`). The other studies still cap: watch_confirm's protocol 2 at
+its spec's `day_cap_yen` (its uncapped scoring is #1148's), board_shape and move_interaction at
+theirs, late_confirm, late_innovation, cross_pool_lead and absorption_interactions at `CAP_YEN`.
 The live and played limits are `bets/log.py`'s and `bets/pat.py`'s, not set here.
 
 `apply_day_cap(bets, *, cap_yen)` (None: every ticket; omitted: `research_cap_yen()`) keeps, per
@@ -36,7 +40,7 @@ import pandas as pd
 
 from horsetrack.core.config import load_country_yaml
 
-CAP_YEN = 30000  # the cap of the families frozen before #1162 (D19 as amended 2026-11-27)
+CAP_YEN = 30000  # D19's cap of 2026-11-27: families frozen before #1162, and those still capped
 KEY = "research_day_cap_yen"  # betting.yaml's and a frozen family body's research cap (#1162)
 _CONFIGURED = object()  # an omitted `cap_yen`: `research_cap_yen()`
 ORDER = ("race_date", "decision_utc", "venue", "race_no", "ratio", "horse_no", "stake")
@@ -80,13 +84,11 @@ def cap_record(frozen: Mapping | None = None) -> dict:
     return {KEY: frozen[KEY]} if KEY in frozen else {}
 
 
-def frozen_cap(body: Mapping, *, legacy: int | None = None) -> int | None:
+def frozen_cap(body: Mapping, *, legacy: int = CAP_YEN) -> int | None:
     """The race-day cap a family's spec body means, in yen (None: no cap): its
     `research_day_cap_yen`. A body without the key was frozen before #1162 and is capped at
-    `legacy` when given, else at its own `day_cap_yen` (protocol 2), else at `CAP_YEN`."""
-    if KEY in body:
-        return _checked(body[KEY])
-    return legacy if legacy is not None else body.get("day_cap_yen", CAP_YEN)
+    `legacy`."""
+    return _checked(body[KEY]) if KEY in body else legacy
 
 
 def cap_text(cap_yen: int | None) -> str:

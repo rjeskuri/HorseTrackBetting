@@ -726,4 +726,7 @@ any change to a decision needs owner sign-off on a ticket.
 - 2026-12-05: D19 amended by the owner (ticket #1162): "get rid of the 30000 yen cap. If we truly had something
   working we would bet more." Research scoring has no race-day cap (`research_day_cap_yen: null` in
   `countries/japan/config/betting.yaml`; a family frozen with the cap keeps it). Flat stakes stay (¥1,000; no Kelly),
-  the live placer's limit stays the owner's to set in `betting.yaml`, and the rest of D19 is unchanged.
+  the live placer's limit stays the owner's to set in `betting.yaml`, and the rest of D19 is unchanged. In code, #1162
+  covers the protocol-1 watch-confirm (and placebo), mining-confirmation, plans and hedge families frozen from then on;
+  protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
+  cross-pool-lead and absorption-interactions still cap at ¥30,000.

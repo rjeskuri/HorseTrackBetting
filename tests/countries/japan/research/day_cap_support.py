@@ -2,14 +2,15 @@
 
 The owner's amendment of D19 (2026-12-05): research scoring has no race-day cap.
 `countries/japan/config/betting.yaml` holds `research_day_cap_yen: null`, and a family of
-watch_confirm (its placebo too), mining's confirmation, plans_run or hedge_run records the cap in
-its frozen spec body under that key (null or whole yen). A frozen body without the key was frozen
-before the amendment and scores as it did then.
+watch_confirm's protocol 1 (its placebo too), mining's confirmation, plans_run or hedge_run records
+the cap in its frozen spec body under that key (null or whole yen). A frozen body without the key
+was frozen before the amendment and scores as it did then. The protocol-2 studies are outside
+this ticket (#1148 scores them): their bodies carry no such key.
 
 - For watch_confirm's protocol-1 specs, mining's confirmation and plans_run, the pre-amendment
   body is a newly frozen body less the key (`legacy_body`; the hashes pinned from main prove it).
-- watch_confirm's protocol-2 body and hedge_run's body name the cap in their prose, so theirs are
-  kept as built at main in `LEGACY_SPECS` (`legacy_fixture`): a new body's text is free.
+- hedge_run's body names the cap in its prose, so it is kept as built at main in `LEGACY_SPECS`
+  (`legacy_fixture`): a new body's text is free.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def legacy_placebo_body(placebo: dict, parent: dict) -> dict:
 
 
 def legacy_fixture(name: str) -> dict:
-    """A body built at main before #1162: "watch_p2" or "hedge" (a fresh copy)."""
+    """A body built at main before #1162: "hedge" (a fresh copy)."""
     return json.loads(LEGACY_SPECS.read_text(encoding="utf-8"))[name]
 
 
