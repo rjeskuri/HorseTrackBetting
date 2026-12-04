@@ -1,5 +1,11 @@
 """#116's drift nowcast refitted per walk-forward fold at the boards' real ages (#794):
-`horsetrack japan nowcast-fit --folds --variant {reform,full-era}`.
+`horsetrack japan nowcast-fit --folds --variant {reform,full-era,full-era-2003}`.
+
+#1143: `full-era-2003` scores every walk-forward fold of the day files from the first
+(2003-10-04), from 2009-Q3, for the members trained from 2003: a fold with a training day on or
+after PRICE_ERA_START is full-era's fit (the same days, the same era term, so the same fit from
+2020-Q1); a fold trained on pre-2014 days alone fits their moves as they are. Its own family
+(`japan-v0-nowcast-folds-2003-v1`, `early_family_spec`) and folder, the other variants untouched.
 
 Day statistics (`day_stats`): per race and pool (WIN and PLACE by default; QUINELLA and
 BRACKET_QUINELLA when asked, #795, their pairs as the board's `quinella` and `bracket` key them)
@@ -144,7 +150,13 @@ PAIR_POOLS = (QUINELLA, BRACKET)
 DAY_POOLS = (*POOLS, *PAIR_POOLS)  # what day_stats can be asked for (#795: O2 and O1 boards)
 AGES = HISTORY_CHECKPOINTS  # (11, 6): the history boards' real ages, minutes from stamp to post
 REFORM, FULL_ERA = "reform", "full-era"
-VARIANTS = {REFORM: PRICE_ERA_START, FULL_ERA: None}  # each variant's first training day
+# #1143: full-era's fits on every walk-forward fold of the day files from the first (2003-10-04),
+# so the members trained from 2003 have a nowcast from 2009-Q3; a fold whose training days are all
+# pre-2014 fits them as they are (no era term to identify), the others as full-era's
+FULL_ERA_2003 = "full-era-2003"
+VARIANTS = {REFORM: PRICE_ERA_START, FULL_ERA: None, FULL_ERA_2003: None}  # first training day
+EARLY_FAMILY_ID = "japan-v0-nowcast-folds-2003-v1"  # FULL_ERA_2003's family (#1143)
+EARLY_TICKET = 1143
 LEVELS = (0.5, 0.9)  # the central PIT intervals whose coverage is reported
 Z95 = 1.959963984540054
 CACHE_RULE = "nowcast-folds-day-stats-v1"  # bump when the day rule changes: old caches go stale
@@ -546,9 +558,11 @@ def _history_sums(
     train_end: date,
     bands: tuple[float, ...],
     pools: tuple[str, ...] = POOLS,
+    era: bool = True,
 ):
     """The summed (n, sum y, sum y^2) per (pool, age, band) and per (pool, age) of the days on or
-    before `train_end`, each pre-2014 move less its (pool, age)'s era term, and the days that gave
+    before `train_end`, each pre-2014 move less its (pool, age)'s era term (none with `era`
+    False: the moves as they are, #1143's all-pre-2014 folds), and the days that gave
     each (pool, age) a pair. `pools` are the pools the sums may hold (a move of another is a
     ValueError): WIN and PLACE, and for the fold fits (#795) the optional pair pools, a pair pool
     `fold_era_offsets` drops left out. Raises ValueError without a WIN or PLACE pair, and
@@ -558,7 +572,9 @@ def _history_sums(
     for day in days:
         if stats[day].bands != bands:
             raise ValueError(f"{day}'s statistics use bands {stats[day].bands}, not {bands}")
-    offsets, dropped = fold_era_offsets({d: stats[d] for d in days}, train_end=train_end)
+    offsets, dropped = (
+        fold_era_offsets({d: stats[d] for d in days}, train_end=train_end) if era else ({}, ())
+    )
     cells_acc: dict[tuple, list] = {}
     totals_acc: dict[tuple, list] = {}
     pair_days: dict[tuple[str, int], set[str]] = {}
@@ -622,9 +638,11 @@ def fit_fold(
     wide: NowcastV0,
     bands: Sequence[float],
     prior_n: float,
+    era: bool = True,
 ) -> NowcastV0:
     """`NowcastV0.fit` on the moves of the days on or before `train_end`, each pre-2014 move less
-    its (pool, age)'s era term, from the days' sums; Wide from `wide` at each age's bucket. Raises
+    its (pool, age)'s era term (none with `era` False), from the days' sums; Wide from `wide` at
+    each age's bucket. Raises
     ValueError without a WIN or PLACE pair, and nowcast_store.MissingHorizons when WIN or PLACE
     has no pair at an age. Quinella and bracket sums (#795) are optional: fitted at the ages they
     have, and left out when `fold_era_offsets` drops their pool."""
@@ -632,7 +650,7 @@ def fit_fold(
     if prior_n < 0:
         raise ValueError(f"prior_n must be >= 0, got {prior_n}")
     cells_acc, totals_acc, pair_days = _history_sums(
-        stats, train_end=train_end, bands=bands, pools=DAY_POOLS
+        stats, train_end=train_end, bands=bands, pools=DAY_POOLS, era=era
     )
     cells, sigma0 = _shrunk(cells_acc, totals_acc, prior_n)
     grid = DecisionGrid(AGES, min(AGES))
@@ -685,22 +703,35 @@ class FoldNowcasts:
         bands: Sequence[float],
         prior_n: float,
     ) -> FoldNowcasts:
-        """One `fit_fold` per scored fold (the japan scheme over the days from PRICE_ERA_START) at
-        its train_end, on the variant's days; a fold that cannot be fitted keeps its error."""
+        """One `fit_fold` per scored fold (the japan scheme over the days from PRICE_ERA_START; for
+        FULL_ERA_2003 over every day) at its train_end, on the variant's days; a fold that cannot
+        be fitted keeps its error. A FULL_ERA_2003 fold trained on pre-2014 days alone takes no
+        era term."""
         if variant not in VARIANTS:
             raise ValueError(f"variant must be one of {list(VARIANTS)}, not {variant!r}")
-        scored = sorted(d for d in stats if not _is_pre_era(d))
-        pre = sorted(d for d in stats if _is_pre_era(d)) if variant == FULL_ERA else []
+        if variant == FULL_ERA_2003:
+            scored, pre = sorted(stats), []
+        else:
+            scored = sorted(d for d in stats if not _is_pre_era(d))
+            pre = sorted(d for d in stats if _is_pre_era(d)) if variant == FULL_ERA else []
         scheme = load_country_scheme(COUNTRY)
         out = []
         for fold in walk_forward([date.fromisoformat(d) for d in scored], scheme=scheme):
             train = [*pre, *(scored[i] for i in fold.train_idx)]
             test = [scored[i] for i in fold.test_idx]
             subset = {d: stats[d] for d in train}
+            era = not all(_is_pre_era(d) for d in train)
             try:
-                offsets, dropped = fold_era_offsets(subset, train_end=fold.train_end)
+                offsets, dropped = (
+                    fold_era_offsets(subset, train_end=fold.train_end) if era else ({}, ())
+                )
                 model = fit_fold(
-                    subset, train_end=fold.train_end, wide=wide, bands=bands, prior_n=prior_n
+                    subset,
+                    train_end=fold.train_end,
+                    wide=wide,
+                    bands=bands,
+                    prior_n=prior_n,
+                    era=era,
                 )
                 error = None
             except ValueError as exc:
@@ -995,6 +1026,29 @@ def family_spec(*, bands: Sequence[float], prior_n: float) -> dict:
     }
 
 
+def early_family_spec(*, bands: Sequence[float], prior_n: float) -> dict:
+    """FULL_ERA_2003's pre-registered spec (#1143), frozen on EARLY_FAMILY_ID before any day is
+    read: family_spec's fits on every walk-forward fold of the day files from the first."""
+    spec = family_spec(bands=bands, prior_n=prior_n)
+    return spec | {
+        "family_id": EARLY_FAMILY_ID,
+        "ticket": EARLY_TICKET,
+        "purpose": "walk-forward nowcasts from 2009-Q3 for the members trained from 2003 (#1143)",
+        "variants": {
+            FULL_ERA_2003: "training from the first day file; a fold with a day on or after "
+            f"{PRICE_ERA_START.isoformat()} shifts the pre-2014 moves by the least-squares era "
+            "offset per (pool, age) fitted with the band means (as full-era), a fold trained on "
+            "pre-2014 days alone fits them as they are (no era term)"
+        },
+        "scored_folds": "walk_forward over every development day from the first day file",
+    }
+
+
+def _family(variant: str) -> tuple[str, int]:
+    """The variant's registry family and ticket."""
+    return (EARLY_FAMILY_ID, EARLY_TICKET) if variant == FULL_ERA_2003 else (FAMILY_ID, TICKET)
+
+
 def _builds(days: Sequence[str], digests: Mapping[str, str]) -> dict[str, str]:
     """The data build of `days`: a digest of each day's name and content sha256."""
     digest = hashlib.sha256()
@@ -1018,18 +1072,20 @@ def _record(
     *, variant, status, params, builds, git_sha, wide_fit_id, metrics=(), fold="run"
 ) -> RunRecord:
     scheme = load_country_scheme(COUNTRY)
+    family, ticket = _family(variant)
+    first = "the first day file" if variant == FULL_ERA_2003 else PRICE_ERA_START.isoformat()
     return RunRecord(
         hypothesis_id=HYPOTHESIS_ID,
-        family_id=FAMILY_ID,
+        family_id=family,
         variant=f"{variant}:{fold}",
-        ticket=TICKET,
+        ticket=ticket,
         git_sha=git_sha,
         data_builds=builds,
         sources=(SOURCE,),
         fold_scheme=(
             f"walk_forward {scheme.unit} x{scheme.test_length} {scheme.window}, min_train "
             f"{scheme.min_train}, embargo {scheme.embargo_days} d, over the development days from "
-            f"{PRICE_ERA_START.isoformat()}"
+            f"{first}"
         ),
         components={"drift": "models.v0.nowcast_folds.fit_fold", "wide_fit": wide_fit_id},
         params=params,
@@ -1056,7 +1112,11 @@ def fit_folds(variant: str) -> dict:
     prior_n = float(cfg["prior_n"])
     lag = load_board_lag()
     registry = default_registry(COUNTRY)
-    registry.freeze_family(FAMILY_ID, family_spec(bands=bands, prior_n=prior_n))
+    family, ticket = _family(variant)
+    body = (early_family_spec if variant == FULL_ERA_2003 else family_spec)(
+        bands=bands, prior_n=prior_n
+    )
+    registry.freeze_family(family, body)
     files, held = development_files(variant)
     git_sha = _git_sha() or "unknown"
     common = {
@@ -1130,7 +1190,7 @@ def fit_folds(variant: str) -> dict:
             "test_days": len(fold.test_days),
             "fit_id": model.fit_id if model is not None else "",
         }
-        if variant == FULL_ERA:
+        if variant in (FULL_ERA, FULL_ERA_2003):
             params["era_offsets"] = _offsets_list(fold.era_offsets)
         if fold.dropped_pools:
             params["dropped_pools"] = list(fold.dropped_pools)
@@ -1158,7 +1218,7 @@ def fit_folds(variant: str) -> dict:
             "status": status,
             "run_id": _append(registry, record),
         }
-        if variant == FULL_ERA:
+        if variant in (FULL_ERA, FULL_ERA_2003):
             entry["era_offsets"] = _offsets_list(fold.era_offsets)
         if fold.dropped_pools:
             entry["dropped_pools"] = list(fold.dropped_pools)
@@ -1169,8 +1229,8 @@ def fit_folds(variant: str) -> dict:
 
     manifest = {
         "variant": variant,
-        "family_id": FAMILY_ID,
-        "ticket": TICKET,
+        "family_id": family,
+        "ticket": ticket,
         "max_board_age_s_applied": False,
         "max_board_age_s_note": MAX_BOARD_AGE_NOTE,
         "ages": list(AGES),
@@ -1178,7 +1238,9 @@ def fit_folds(variant: str) -> dict:
         "lag_file": str(paths.reports_dir() / LAG_FILE),
         "config": {"bands": list(bands), "prior_n": prior_n},
         "fold_scheme": dataclasses.asdict(load_country_scheme(COUNTRY)),
-        "scored_from": PRICE_ERA_START.isoformat(),
+        "scored_from": (entries[0]["test_start"] if entries else None)
+        if variant == FULL_ERA_2003
+        else PRICE_ERA_START.isoformat(),
         "train_from": files[0][0],
         "wide_fit_id": wide.fit_id,
         "wide_fit_file": source.fit_name,

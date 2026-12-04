@@ -249,13 +249,13 @@ def late_scratch_counts(frame: pd.DataFrame) -> dict[str, int]:
     return out
 
 
-def late_entries(proj: pd.DataFrame, end: date) -> pd.DataFrame | None:
-    """The card rows from PROJ_START to `end` that are no run (`mf.load_entries`) and are priced
-    on a projected T-k board: the runners scratched after a decision time (#1067); None without
-    a board."""
-    if proj.empty or end < PROJ_START:
+def late_entries(proj: pd.DataFrame, end: date, *, start: date = PROJ_START) -> pd.DataFrame | None:
+    """The card rows from `start` (PROJ_START; #1143's backfill frame from 2009-07-01) to `end`
+    that are no run (`mf.load_entries`) and are priced on a projected T-k board: the runners
+    scratched after a decision time (#1067); None without a board."""
+    if proj.empty or end < start:
         return None
-    entries = mf.load_entries(PROJ_START, end)
+    entries = mf.load_entries(start, end)
     number = pd.to_numeric(entries["horse_no"], errors="coerce").fillna(-1).astype("int64")
     entries = entries.assign(horse_no=number.to_numpy())
     on_board = proj[KEY].drop_duplicates().astype({"horse_no": "int64"})

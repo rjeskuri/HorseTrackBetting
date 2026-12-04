@@ -293,13 +293,29 @@ def _folds(days: np.ndarray) -> list[_Fold]:
     ]
 
 
-def _screen(subs: dict[int, tuple[pd.DataFrame, np.ndarray]], spec: MiningSpec, fold: _Fold):
-    """The discovery screen on the fold's training starters: one row per (checkpoint, feature),
-    BH over all of them."""
+def _lean(sub: pd.DataFrame, spec: MiningSpec) -> pd.DataFrame:
+    """The starter rows of a checkpoint with what the screen reads, race and meeting as integer
+    codes (the same groups as the ids, factorised once rather than per fold and feature)."""
+    starter = mining.starters(sub)
+    rows = sub.loc[starter]
+    return pd.DataFrame(
+        {
+            "race_id": pd.factorize(rows["race_id"].to_numpy())[0],
+            "meeting_id": pd.factorize(rows["meeting_id"].to_numpy())[0],
+            "won": rows["won"].to_numpy(dtype=bool),
+            "ln_q_final": rows["ln_q_final"].to_numpy(dtype=float),
+            ERA: rows[ERA].to_numpy(dtype=bool),
+            **{f: rows[f].to_numpy() for f in spec.features},
+        }
+    )
+
+
+def _screen(leans: dict[int, tuple[pd.DataFrame, np.ndarray]], spec: MiningSpec, fold: _Fold):
+    """The discovery screen on the fold's training starters (`_lean` rows and their days): one
+    row per (checkpoint, feature), BH over all of them."""
     rows = []
-    for cp, (sub, days) in subs.items():
-        at = np.isin(days, fold.train_days) & mining.starters(sub)
-        train = sub.loc[at]
+    for cp, (lean, days) in leans.items():
+        train = lean.loc[np.isin(days, fold.train_days)]
         for feature in spec.features:
             row = {"fold": fold.name, "checkpoint": int(cp), "feature": feature}
             try:
@@ -390,14 +406,14 @@ def _member(
             codes, has_x & np.isfinite(ln_q), starter
         )
         try:
-            mean, std, beta, gamma = mining._fit_fold(x, race, won, ln_q, era, train, ridge=ridge)
+            mean, std, beta, gamma = mining._fit_fold(x, codes, won, ln_q, era, train, ridge=ridge)
         except Exception as exc:  # a failed fit predicts nothing; the run goes on
             reason = f"fit failed, {type(exc).__name__}: {exc}"
             lost(np.unique(codes[test]), reason)
             notes.append(f"{fold.name}: {reason}")
             continue
         u = ln_proj[test] * (1.0 + gamma * era[test]) + ((x[test] - mean) / std) @ beta
-        logp = mining._log_softmax(u, race[test])
+        logp = mining._log_softmax(u, codes[test])
         at = np.flatnonzero(test)
         parts.append(
             pd.DataFrame(
@@ -632,7 +648,11 @@ def backfill(
         subs[int(cp)] = (data.loc[at].reset_index(drop=True), days[at])
     del data
 
-    screens = [_screen(subs, spec, fold) for fold in folds]
+    leans = {
+        cp: (_lean(sub, spec), days_cp[mining.starters(sub)]) for cp, (sub, days_cp) in subs.items()
+    }
+    screens = [_screen(leans, spec, fold) for fold in folds]
+    del leans
     selections = pd.concat(screens, ignore_index=True) if screens else pd.DataFrame()
     survivors: dict[tuple[str, int], list[str]] = {}
     for s in screens:

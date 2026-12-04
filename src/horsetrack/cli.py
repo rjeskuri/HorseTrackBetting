@@ -96,6 +96,7 @@ from horsetrack.countries.japan.research.late_window import late_window_app
 from horsetrack.countries.japan.research.layoff_mining import layoff_app
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
 from horsetrack.countries.japan.research.market_form_run import market_form_app
+from horsetrack.countries.japan.research.member_backfill_run import member_backfill_app
 from horsetrack.countries.japan.research.member_filter import member_filter_app
 from horsetrack.countries.japan.research.money_flow import money_flow_app
 from horsetrack.countries.japan.research.move_interaction import move_interaction_app
@@ -164,6 +165,7 @@ japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
 japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(market_form_app, name="market-form")
+japan.add_typer(member_backfill_app, name="member-backfill")
 japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
 japan.add_typer(plans_run_app, name="plans-run")
