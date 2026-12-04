@@ -1,0 +1,48 @@
+<!-- synthetic: a 即PAT-like confirm screen (the slip's bet, its total, 合計金額入力, 購入する, 取消); invented for the placer's paper test (#1111) -->
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>合成投票サイト 投票内容確認</title></head>
+<body>
+<main>
+  <h1>投票内容確認</h1>
+  <table>
+    <tbody>
+      <tr><th>競馬場</th><td id="bet-venue"></td></tr>
+      <tr><th>レース</th><td id="bet-race"></td></tr>
+      <tr><th>式別</th><td id="bet-pool"></td></tr>
+      <tr><th>馬番</th><td id="bet-horse"></td></tr>
+      <tr><th>金額</th><td id="bet-amount"></td></tr>
+    </tbody>
+  </table>
+  <p>合計金額 <span id="total"></span>円</p>
+  <form method="post" action="/purchase">
+    <input type="hidden" name="venue" id="f-venue">
+    <input type="hidden" name="race" id="f-race">
+    <input type="hidden" name="pool" id="f-pool">
+    <input type="hidden" name="horse" id="f-horse">
+    <input type="hidden" name="amount" id="f-amount">
+    <label for="total-input">合計金額入力</label>
+    <input id="total-input" name="total" type="number">
+    <button type="submit">購入する</button>
+  </form>
+  <button type="button" onclick="location.href='/cancel.html'">取消</button>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const venues = {"05": "東京", "06": "中山", "07": "中京", "08": "京都", "09": "阪神"};
+  const pools = {"1": "単勝", "2": "複勝", "3": "枠連", "5": "馬連", "7": "ワイド", "6": "馬単", "8": "3連複", "9": "3連単"};
+  const shown = {
+    "bet-venue": venues[q.get("venue")] || "",
+    "bet-race": (q.get("race") || "") + "R",
+    "bet-pool": pools[q.get("pool")] || "",
+    "bet-horse": q.get("horse") || "",
+    "bet-amount": q.get("amount") || "",
+    "total": q.get("amount") || "0",
+  };
+  for (const [id, text] of Object.entries(shown)) document.getElementById(id).textContent = text;
+  for (const name of ["venue", "race", "pool", "horse", "amount"]) {
+    document.getElementById("f-" + name).value = q.get(name) || "";
+  }
+</script>
+</body>
+</html>

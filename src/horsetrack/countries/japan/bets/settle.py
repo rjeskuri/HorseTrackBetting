@@ -8,7 +8,8 @@ settled here ('holdout'): the outcomes of holdout days stay behind ``LockedHoldo
 this module never opens. ``played_by_option`` sums the settled bets per leaderboard option, and
 ``day_dividends`` reads a development day's dividends from the jra store, with a refund row for
 each combination a runner scratched before the start returns (the store holds none). The format
-is in docs/specs/bet-log.md (Settlement). Nothing here writes a file.
+is in docs/specs/bet-log.md (Settlement). Nothing here writes a file. Of the 即PAT placer's lines
+(#1111) only a placed bet settles; its other attempts stay out of every total.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from horsetrack.countries.japan.bets.log import (
     _RACE_ID,
     COUNTRY,
     HOLDOUT,
+    PLACER,
     POOLS,
     SOURCE,
     WIN5,
@@ -45,6 +47,9 @@ WON, LOST, REFUNDED, UNSETTLED = "won", "lost", "refunded", "unsettled"
 OUTCOMES = (WON, LOST, REFUNDED, UNSETTLED, HOLDOUT)
 SETTLED = (WON, LOST)  # the bets a return is measured over
 PENDING = (UNSETTLED, HOLDOUT)  # the bets still waiting for an outcome
+# A placer line (bets/pat.py, #1111) that is not a placed bet is never settled: paper, refused and
+# cancelled attempts never went in, and an unconfirmed one is checked in 投票内容照会 by hand.
+NOT_PLACED, UNCONFIRMED = "not-placed", "unconfirmed"
 OFF_BOARD = "off-board"  # the option of the owner's own pick (a null option_id)
 DIVIDEND_COLUMNS = ["race_id", "pool", "combination", "dividend", "is_refund"]
 OPTION_COLUMNS = [
@@ -124,26 +129,41 @@ def _settled(stake: Any, paid: tuple[float | None, bool] | None, rows: Mapping |
     return WON, stake * dividend / 100
 
 
+def _unplaced(row: Mapping[str, Any]) -> str | None:
+    """The outcome of a placer line that is not a placed bet (``NOT_PLACED``, ``UNCONFIRMED``);
+    None for a placed one and for a hand-placed bet (no ``source``)."""
+    if row.get("source") != PLACER or row.get("attempt") == "placed":
+        return None
+    return UNCONFIRMED if row.get("attempt") == "unconfirmed" else NOT_PLACED
+
+
 def settle_bets(bets: pd.DataFrame, dividends: pd.DataFrame) -> pd.DataFrame:
     """``bets`` (``BetLog.read()`` rows) with ``outcome``, ``paid_yen`` and ``return_per_100``
     added, one row per bet in order. ``dividends`` has ``DIVIDEND_COLUMNS``, its race_id in the
     log's form (``jra:<day>:<VENUE>:<NN>``, ``jra:<day>:WIN5``), its dividend in yen per 100 yen.
     A bet labelled holdout, or of a day the committed holdout rule holds, is 'holdout' whatever
     ``dividends`` holds; ``paid_yen`` and ``return_per_100`` are null for it and for an
-    'unsettled' bet, and ``return_per_100`` is null for a refunded one."""
+    'unsettled' bet, and ``return_per_100`` is null for a refunded one. A placer line that is not
+    a placed bet is ``NOT_PLACED`` (paper, refused, cancelled) or ``UNCONFIRMED``, never settled,
+    and counted in none of ``totals``' figures."""
     out = bets.copy()
     records = out.to_dict("records")
+    unplaced = [_unplaced(row) for row in records]
     held = [
         row.get("day_status") == HOLDOUT or is_holdout_day(COUNTRY, _day_of(row["race_id"]))
         for row in records
     ]
     keys = [(_race_key(row["race_id"], row["pool"]), row["pool"]) for row in records]
-    wanted = {key for key, hold in zip(keys, held, strict=True) if not hold}
+    wanted = {
+        key for key, hold, skip in zip(keys, held, unplaced, strict=True) if not hold and not skip
+    }
     index = _paying_rows(dividends, wanted)
     outcomes: list[str] = []
     paid_yen: list[float | None] = []
-    for row, key, hold in zip(records, keys, held, strict=True):
-        if hold:
+    for row, key, hold, skip in zip(records, keys, held, unplaced, strict=True):
+        if skip is not None:
+            outcome, paid = skip, None
+        elif hold:
             outcome, paid = HOLDOUT, None
         else:
             rows = index.get(key)
