@@ -34,13 +34,20 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
   when `raw/jrdb/UKC/` holds readable deliveries (.zip, .txt), the build parses them, builds
   `pedigree.build_horse_pedigree`, merges it over the `horse_pedigree.parquet` already in
   `processed/jra` (the netkeiba one; absent or unreadable counts as none) with
-  `pedigree.merge_pedigree`, and writes it back: exactly `pedigree.OUTPUT_COLUMNS`, text columns
-  Arrow `string` and birth years `int64` whatever the data (the copied store's schema, so the #59
-  rebuild check matches). jrdb-build.json gets a `horse_pedigree` entry: `pedigree.coverage` of
-  the written table plus `ukc_rows`, `netkeiba_rows` (fallback rows kept) and `path`, and the
-  build prints a `horse_pedigree:` line. No UKC delivery (no folder, an empty one, or only .lzh):
-  horse_pedigree is neither created nor rewritten, the report has no such entry, and the build
-  still completes. A build that stops writes nothing.
+  `pedigree.merge_pedigree`, and writes the merged table to its own file, the jra store table
+  `pedigree.JRDB_HORSE_PEDIGREE` ("jrdb_horse_pedigree",
+  `store_tables.table_path("jra", "jrdb_horse_pedigree")` = `processed/jra/
+  jrdb_horse_pedigree.parquet`; #752, the owner's option (a) of 2026-12-01): exactly
+  `pedigree.OUTPUT_COLUMNS`, text columns Arrow `string` and birth years `int64` whatever the data
+  (the copied store's schema, so the #59 rebuild check matches). The netkeiba
+  `horse_pedigree.parquet` is never written by the build (E37's v3 spec reads it, D21): it keeps its
+  bytes, or stays absent, and the merge always layers that file, never the merged file of an earlier
+  build. jrdb-build.json gets a pedigree entry (keyed `horse_pedigree` or `jrdb_horse_pedigree`):
+  `pedigree.coverage` of the written table plus `ukc_rows`, `netkeiba_rows` (fallback rows kept)
+  and `path` (the merged file), and the build prints a `horse_pedigree:` (or
+  `jrdb_horse_pedigree:`) line. No UKC delivery (no folder, an empty one, or only .lzh): neither
+  file is created or rewritten, the report has no such entry, and the build still completes. A
+  build that stops writes nothing.
 - The jravan store (ticket #909): the JRDB rows also join to the jravan store's races and runners
   (`paths.processed_dir("jravan") / "races.parquet"`, `"runners.parquet"`: the store schemas,
   race ids in the jra store's format, `source_race_key` set) for every race the jra store does not
@@ -140,7 +147,7 @@ from horsetrack.core.store import tables as store_tables
 
 # isort: split
 # (its own block: ruff ranks a module that does not exist yet as third-party)
-from horsetrack.countries.japan.jrdb import tables
+from horsetrack.countries.japan.jrdb import catalogue, pedigree, tables
 
 # isort: split
 # (its own block: the sibling test module whose row-group helper is reused)
@@ -1376,6 +1383,7 @@ def test_a_holdout_day_is_read_from_neither_store(tmp_path: Path, monkeypatch) -
 # expected table is written out by hand from the merge rule in the module docstring.
 
 HORSE_PEDIGREE = "horse_pedigree"
+JRDB_HORSE_PEDIGREE = "jrdb_horse_pedigree"  # #752: the merged table's own file
 UKC_LAYOUT: list[tuple[str, int, str]] = [
     ("jrdb_horse_id", 8, "code"),
     ("horse_name", 20, "text"),
@@ -1475,6 +1483,29 @@ NETKEIBA_EXPECTED = {
     "2018105001": _ped("2018105001", "ｱｵｿﾞﾗ", "アオゾラ", "Dam N1", "dam n1", "DS N1", "ds n1"),
     "2017105002": _ped("2017105002", "Sire N2", "sire n2", "Dam N2", "dam n2", None, None),
 }
+# The netkeiba table after a re-scrape (#752): E unchanged (UKC still wins), N1's sire changed, N2
+# gone, N3 new. A merge that read the earlier merged file would keep N2 or N1's old sire.
+NETKEIBA_ROWS_V2 = [
+    NETKEIBA_ROWS[0],
+    {**NETKEIBA_ROWS[1], "sire_name": "ﾊﾙｶｾﾞ", "sire_name_norm": "stale again"},
+    {"horse_id": "2016105003", "sire_name": "Sire N3", "sire_name_norm": None,
+     "dam_name": "Dam N3", "dam_name_norm": "dam n3", "dam_sire_name": "DS N3",
+     "dam_sire_name_norm": "ds n3", "sire_id": "nk-s-3", "source_race_id": "nk-r-4"},
+]  # fmt: skip
+NETKEIBA_V2_EXPECTED = {
+    "2018105001": _ped("2018105001", "ﾊﾙｶｾﾞ", "ハルカゼ", "Dam N1", "dam n1", "DS N1", "ds n1"),
+    "2016105003": _ped("2016105003", "Sire N3", "sire n3", "Dam N3", "dam n3", "DS N3", "ds n3"),
+}
+# A merged file left by an earlier build, wrong on purpose: a horse in neither source and a UKC
+# horse with other values. The build must neither keep these rows nor layer them under UKC.
+STALE_MERGED = [
+    _ped("2010199999", "Stale Sire", "stale sire", "Stale Dam", "stale dam", "Stale DS",
+         "stale ds", ("0909", "0909"), (1990, 1991, 1980)),
+    _ped("2015104001", "Wrong", "wrong", "Wrong Dam", "wrong dam", "Wrong DS", "wrong ds",
+         ("9999", "9999"), (1900, 1900, 1900)),
+]  # fmt: skip
+# The columns only the UKC merge adds (D21: never in the netkeiba file E37 reads).
+UKC_ONLY_COLUMNS = ("sire_line_code", "dam_sire_line_code", *_YEARS, *_HOPS)
 
 
 def ukc_layout() -> list[tuple[str, int, int, str]]:
@@ -1515,16 +1546,29 @@ def write_ukc(data: Path, files: dict[str, list[dict[str, Any]]] = UKC_FILES) ->
 
 
 def pedigree_path() -> Path:
+    """The netkeiba horse_pedigree (E37 reads it): the build never writes it (#752)."""
     return paths.processed_dir("jra") / f"{HORSE_PEDIGREE}.parquet"
 
 
-def write_netkeiba_pedigree() -> None:
-    write_store_table(HORSE_PEDIGREE, [{"jurisdiction": "jra", **r} for r in NETKEIBA_ROWS])
+def merged_path() -> Path:
+    """Where the build writes UKC merged over netkeiba (#752, the owner's option (a))."""
+    return paths.processed_dir("jra") / f"{JRDB_HORSE_PEDIGREE}.parquet"
+
+
+def write_netkeiba_pedigree(rows: list[dict[str, Any]] = NETKEIBA_ROWS) -> None:
+    write_store_table(HORSE_PEDIGREE, [{"jurisdiction": "jra", **r} for r in rows])
+
+
+def pedigree_entry(report: dict[str, Any]) -> dict[str, Any]:
+    """jrdb-build.json's one pedigree entry, keyed by the old or the new table name."""
+    keys = [k for k in (HORSE_PEDIGREE, JRDB_HORSE_PEDIGREE) if k in report]
+    assert len(keys) == 1, keys
+    return report[keys[0]]
 
 
 def assert_pedigree(want: dict[str, dict[str, Any]]) -> None:
-    """The written horse_pedigree: the copied store's schema exactly, and these rows (any order)."""
-    path = pedigree_path()
+    """The written merged table: the copied store's schema exactly, and these rows (any order)."""
+    path = merged_path()
     assert path.exists(), f"{path} was not written"
     table = pq.read_table(path)
     assert [(f.name, f.type) for f in table.schema] == [(f.name, f.type) for f in COPY_SCHEMA]
@@ -1554,6 +1598,31 @@ def test_the_ukc_fixture_is_what_the_tests_claim() -> None:
     assert 0 < len(with_code) < len(UKC_EXPECTED)
     assert set(NETKEIBA_EXPECTED).isdisjoint(UKC_EXPECTED)
     assert {r["horse_id"] for r in NETKEIBA_ROWS} - set(NETKEIBA_EXPECTED) <= set(UKC_EXPECTED)
+    # #752: the re-scrape drops N2, changes N1 and adds N3; the stale file holds a horse in neither.
+    assert unicodedata.normalize("NFKC", "ﾊﾙｶｾﾞ") == "ハルカゼ"
+    assert set(NETKEIBA_V2_EXPECTED).isdisjoint(UKC_EXPECTED)
+    assert set(NETKEIBA_EXPECTED) - set(NETKEIBA_V2_EXPECTED) == {"2017105002"}
+    assert NETKEIBA_V2_EXPECTED["2018105001"] != NETKEIBA_EXPECTED["2018105001"]
+    nk_v2 = {r["horse_id"] for r in NETKEIBA_ROWS_V2}
+    assert nk_v2 - set(NETKEIBA_V2_EXPECTED) <= set(UKC_EXPECTED)
+    stale = {r["horse_id"] for r in STALE_MERGED}
+    assert stale - set(UKC_EXPECTED) - set(NETKEIBA_EXPECTED) - nk_v2 == {"2010199999"}
+    assert set(UKC_ONLY_COLUMNS).isdisjoint(schemas.TABLES[HORSE_PEDIGREE].columns)
+
+
+def test_the_merged_table_is_the_jra_store_table_jrdb_horse_pedigree(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#752 (the ruling on the name): the merged table is the jra store table
+    `pedigree.JRDB_HORSE_PEDIGREE`, at processed/jra/jrdb_horse_pedigree.parquet; the netkeiba table
+    merge_pedigree layers underneath stays `pedigree.HORSE_PEDIGREE`; the JRDB catalogue says UKC is
+    parsed into the merged table."""
+    world(tmp_path, monkeypatch)
+    assert pedigree.HORSE_PEDIGREE == HORSE_PEDIGREE
+    assert pedigree.JRDB_HORSE_PEDIGREE == JRDB_HORSE_PEDIGREE
+    assert store_tables.table_path("jra", pedigree.JRDB_HORSE_PEDIGREE) == merged_path()
+    assert store_tables.table_path("jra", pedigree.HORSE_PEDIGREE) == pedigree_path()
+    assert catalogue.PARSED[pedigree.UKC_FAMILY] == JRDB_HORSE_PEDIGREE
 
 
 def test_ukc_merges_over_the_netkeiba_pedigree(tmp_path: Path, monkeypatch) -> None:
@@ -1561,7 +1630,7 @@ def test_ukc_merges_over_the_netkeiba_pedigree(tmp_path: Path, monkeypatch) -> N
     latest data_date, line codes, birth years, paternal grandsire and great-grandsire) plus the
     netkeiba-only horses (names re-normalised, UKC-only columns null); a horse in both is UKC's;
     netkeiba-only columns (jurisdiction, sire_id, ...) are gone; a record without a valid id is
-    dropped. A second build over the merged table gives the same table."""
+    dropped. A second build gives the same table. (#752: in the merged file.)"""
     data = world(tmp_path, monkeypatch)
     write_day_files(["KYI", "SED"])
     write_ukc(data)
@@ -1575,18 +1644,83 @@ def test_ukc_merges_over_the_netkeiba_pedigree(tmp_path: Path, monkeypatch) -> N
     assert_pedigree(want)
 
 
+def test_the_netkeiba_pedigree_keeps_its_bytes_beside_the_merged_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#752 (the owner's option (a)): with UKC delivered and a netkeiba horse_pedigree on disk,
+    every build leaves horse_pedigree.parquet byte for byte as it was, with no UKC column (D21: E37
+    reads it), and writes the merge (UKC primary, netkeiba fallback rows, the UKC columns) to
+    jrdb_horse_pedigree.parquet."""
+    data = world(tmp_path, monkeypatch)
+    write_ukc(data)
+    write_netkeiba_pedigree()
+    before = pedigree_path().read_bytes()
+    for _ in range(2):
+        outcome = tables.run()
+        assert outcome.error is None, outcome.error
+        assert pedigree_path().read_bytes() == before
+        assert set(UKC_ONLY_COLUMNS).isdisjoint(pq.read_schema(pedigree_path()).names)
+        assert_pedigree({**UKC_EXPECTED, **NETKEIBA_EXPECTED})
+        assert set(UKC_ONLY_COLUMNS) <= set(pq.read_schema(merged_path()).names)
+
+
+def test_the_merge_layers_the_current_netkeiba_table(tmp_path: Path, monkeypatch) -> None:
+    """#752: each build layers the netkeiba horse_pedigree as it is now, never the merged file of an
+    earlier build: after a re-scrape the merge has the new netkeiba rows (N2 gone, N1's new sire, N3
+    added), and with the netkeiba table removed it is UKC alone, and no horse_pedigree is made."""
+    data = world(tmp_path, monkeypatch)
+    write_ukc(data)
+    write_netkeiba_pedigree()
+    build_ok()
+    assert_pedigree({**UKC_EXPECTED, **NETKEIBA_EXPECTED})
+
+    write_netkeiba_pedigree(NETKEIBA_ROWS_V2)
+    rescraped = pedigree_path().read_bytes()
+    build_ok()
+    assert_pedigree({**UKC_EXPECTED, **NETKEIBA_V2_EXPECTED})
+    assert pedigree_path().read_bytes() == rescraped
+
+    pedigree_path().unlink()
+    build_ok()
+    assert_pedigree(UKC_EXPECTED)
+    assert not pedigree_path().exists()
+
+
+@pytest.mark.parametrize("netkeiba", [True, False], ids=["netkeiba", "no-netkeiba"])
+def test_a_stale_merged_file_is_not_fed_back(tmp_path: Path, monkeypatch, netkeiba: bool) -> None:
+    """#752: a jrdb_horse_pedigree.parquet left by an earlier build (here a horse in neither source
+    and a UKC horse's wrong values) is replaced by UKC over the netkeiba table, never kept or
+    layered under UKC."""
+    data = world(tmp_path, monkeypatch)
+    write_ukc(data)
+    if netkeiba:
+        write_netkeiba_pedigree()
+    merged_path().parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(STALE_MERGED, schema=COPY_SCHEMA), merged_path())
+    outcome = tables.run()
+    assert outcome.error is None, outcome.error
+    assert_pedigree({**UKC_EXPECTED, **(NETKEIBA_EXPECTED if netkeiba else {})})
+    assert pedigree_path().exists() == netkeiba
+
+
 @pytest.mark.parametrize("existing", ["absent", "unreadable"])
 def test_ukc_without_a_netkeiba_pedigree_is_ukc_only(
     tmp_path: Path, monkeypatch, existing: str
 ) -> None:
-    """No horse_pedigree on disk, or one that is not a readable parquet: UKC's table alone."""
+    """No horse_pedigree on disk, or one that is not a readable parquet: UKC's table alone, in the
+    merged file; #752: no horse_pedigree is created, and an unreadable one keeps its bytes."""
     data = world(tmp_path, monkeypatch)
     write_ukc(data)
     if existing == "unreadable":
+        pedigree_path().parent.mkdir(parents=True, exist_ok=True)
         pedigree_path().write_bytes(b"not a parquet file")
     outcome = tables.run()
     assert outcome.error is None, outcome.error
     assert_pedigree(UKC_EXPECTED)
+    if existing == "absent":
+        assert not pedigree_path().exists()
+    else:
+        assert pedigree_path().read_bytes() == b"not a parquet file"
 
 
 def test_the_schema_holds_when_a_column_is_all_null(tmp_path: Path, monkeypatch) -> None:
@@ -1612,8 +1746,9 @@ def test_no_readable_ukc_delivery_leaves_horse_pedigree_alone(
     tmp_path: Path, monkeypatch, netkeiba: bool, ukc_folder: str
 ) -> None:
     """No UKC delivery (no folder, an empty one, or only a .lzh): the build succeeds, horse_pedigree
-    keeps its bytes (or is still absent), and the report has no horse_pedigree entry (the #186
-    skip entry is gone too). Then a readable UKC arrives and the next build merges it."""
+    keeps its bytes (or is still absent), no merged file is made, and the report has no pedigree
+    entry (the #186 skip entry is gone too). Then a readable UKC arrives and the next build merges
+    it into the merged file (#752), horse_pedigree still as it was."""
     data = world(tmp_path, monkeypatch)
     write_day_files(["KYI", "SED"])
     if ukc_folder != "absent":
@@ -1625,21 +1760,24 @@ def test_no_readable_ukc_delivery_leaves_horse_pedigree_alone(
     before = pedigree_path().read_bytes() if netkeiba else None
     build_ok()
     assert (pedigree_path().read_bytes() if pedigree_path().exists() else None) == before
+    assert not merged_path().exists()
     assert HORSE_PEDIGREE not in report_json()
+    assert JRDB_HORSE_PEDIGREE not in report_json()
     assert_table(PRE, {"KYI", "SED"})
 
     write_ukc(data)
     build_ok()
     assert_pedigree({**UKC_EXPECTED, **(NETKEIBA_EXPECTED if netkeiba else {})})
+    assert (pedigree_path().read_bytes() if pedigree_path().exists() else None) == before
 
 
 @pytest.mark.parametrize("netkeiba", [True, False], ids=["netkeiba", "no-netkeiba"])
 def test_the_report_gets_a_horse_pedigree_entry(
     tmp_path: Path, monkeypatch, netkeiba: bool
 ) -> None:
-    """jrdb-build.json's `horse_pedigree`: the coverage of the written table plus `ukc_rows`,
-    `netkeiba_rows` and `path` (and no `skipped`); the race tables' entries are still there; the
-    build prints a horse_pedigree line."""
+    """jrdb-build.json's pedigree entry: the coverage of the written table plus `ukc_rows`,
+    `netkeiba_rows` and `path` (#752: the merged file, jrdb_horse_pedigree.parquet), and no
+    `skipped`; the race tables' entries are still there; the build prints a pedigree line."""
     data = world(tmp_path, monkeypatch)
     write_day_files(["KYI", "SED"])
     write_ukc(data)
@@ -1647,7 +1785,8 @@ def test_the_report_gets_a_horse_pedigree_entry(
         write_netkeiba_pedigree()
     result = invoke_build()
     assert result.exit_code == 0 and "ERROR" not in result.output, result.output
-    assert any(line.strip().startswith("horse_pedigree:") for line in result.output.splitlines())
+    prefixes = (f"{HORSE_PEDIGREE}:", f"{JRDB_HORSE_PEDIGREE}:")
+    assert any(line.strip().startswith(prefixes) for line in result.output.splitlines())
     want = {**UKC_EXPECTED, **(NETKEIBA_EXPECTED if netkeiba else {})}
     with_code = sum(1 for r in want.values() if r["sire_line_code"] is not None)
     with_grandsire = sum(1 for r in want.values() if r["paternal_grandsire_name_norm"] is not None)
@@ -1655,7 +1794,7 @@ def test_the_report_gets_a_horse_pedigree_entry(
 
     report = report_json()
     assert {PRE, POST} <= set(report)
-    entry = report[HORSE_PEDIGREE]
+    entry = pedigree_entry(report)
     assert "skipped" not in entry
     assert entry["rows"] == len(want)
     assert entry["distinct_horse_ids"] == len(want)
@@ -1664,12 +1803,13 @@ def test_the_report_gets_a_horse_pedigree_entry(
     assert entry["with_sire_line_code"] == with_code
     assert entry["sire_line_code_rate"] == pytest.approx(with_code / len(want))
     assert entry["with_paternal_grandsire"] == with_grandsire
-    assert Path(entry["path"]) == pedigree_path()
+    assert Path(entry["path"]) == merged_path()
 
 
 def test_a_build_that_stops_leaves_horse_pedigree_alone(tmp_path: Path, monkeypatch) -> None:
     """A race family held only as .lzh stops the build: the netkeiba horse_pedigree keeps its bytes
-    though UKC is delivered. With the .zip in place the next build merges UKC."""
+    and no merged file is made though UKC is delivered. With the .zip in place the next build merges
+    UKC into the merged file (#752), horse_pedigree still as it was."""
     data = world(tmp_path, monkeypatch)
     write_day_files(["SED"])
     write_ukc(data)
@@ -1680,10 +1820,12 @@ def test_a_build_that_stops_leaves_horse_pedigree_alone(tmp_path: Path, monkeypa
     before = pedigree_path().read_bytes()
     assert invoke_build().exit_code == 1
     assert pedigree_path().read_bytes() == before
+    assert not merged_path().exists()
 
     write_day_files(["KYI"])
     build_ok()
     assert_pedigree({**UKC_EXPECTED, **NETKEIBA_EXPECTED})
+    assert pedigree_path().read_bytes() == before
 
 
 def _rebuild_script():
@@ -1707,7 +1849,8 @@ def _rebuild_script():
 
 def test_the_rebuild_check_matches_the_copied_horse_pedigree(tmp_path: Path, monkeypatch) -> None:
     """#59's comparison: a copy written the way HKTrack's build left it (UKC merged over netkeiba,
-    the copied schema) and this build's horse_pedigree compare as a match."""
+    the copied schema) and this build's merged table compare as a match (#752: the merge is now
+    jrdb_horse_pedigree.parquet; the netkeiba horse_pedigree is no longer the build's output)."""
     copied = tmp_path / "copy" / "processed" / "jra"
     copied.mkdir(parents=True)
     rows = [{**r} for r in {**UKC_EXPECTED, **NETKEIBA_EXPECTED}.values()]
@@ -1722,10 +1865,8 @@ def test_the_rebuild_check_matches_the_copied_horse_pedigree(tmp_path: Path, mon
 
     script = _rebuild_script()
     key = schemas.TABLES[HORSE_PEDIGREE].sort_by
-    diff = script.compare_tables(copied / "horse_pedigree.parquet", pedigree_path(), key=key)
+    diff = script.compare_tables(copied / "horse_pedigree.parquet", merged_path(), key=key)
     assert diff.failed_checks() == [], (diff.missing_columns, diff.extra_columns, diff.dtype_diffs)
-    lines, ok = script.compare_stores(copied, paths.processed_dir("jra"), {HORSE_PEDIGREE: key})
-    assert ok, lines
 
 
 # ------------------------------------------------------------------------------------------------

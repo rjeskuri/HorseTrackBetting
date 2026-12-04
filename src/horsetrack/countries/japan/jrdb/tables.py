@@ -45,9 +45,12 @@ archives (no reader) stops the build before anything is written; a .lzh beside a
 The UKC horse master (ticket #209) is read the same way from ``raw/jrdb/UKC/``. When it holds
 deliveries, ``pedigree.build_horse_pedigree`` of them is merged over the ``horse_pedigree`` already
 in ``processed/jra`` (the netkeiba one; absent or unreadable counts as none) with
-``pedigree.merge_pedigree`` and written back with ``PEDIGREE_SCHEMA``; the report gets a
-``horse_pedigree`` entry (``pedigree.coverage`` plus ``ukc_rows``, ``netkeiba_rows``, ``path``).
-No UKC delivery (or only .lzh ones): horse_pedigree is left alone and has no report entry.
+``pedigree.merge_pedigree`` and written with ``PEDIGREE_SCHEMA`` to its own table,
+``pedigree.JRDB_HORSE_PEDIGREE`` (#752): the netkeiba ``horse_pedigree`` is never written here
+(E37's public lineage study reads it, D21), and an earlier build's merged file is never read. The
+report gets a ``jrdb_horse_pedigree`` entry (``pedigree.coverage`` plus ``ukc_rows``,
+``netkeiba_rows``, ``path``). No UKC delivery (or only .lzh ones): neither file is touched and the
+report has no such entry.
 
 BAC and KAB (#910) are read the same way from ``raw/jrdb/BAC/`` and ``raw/jrdb/KAB/`` into two
 more tables of ``processed/jra``, declared in ``schemas.TABLES`` and written one row group per race
@@ -134,7 +137,7 @@ _LETTERS = re.compile(r"[A-Z]*")
 _SLOT = re.compile(r"(?P<stem>.*[^0-9_])_(?P<i>[0-9]+)(?:_(?P<j>[0-9]+))?")
 _KIND_TYPES = {"num": pa.float64(), "date": pa.date32(), "text": pa.string(), "code": pa.string()}
 _BIRTH_YEARS = ("sire_birth_year", "dam_birth_year", "dam_sire_birth_year")
-# The written horse_pedigree: HKTrack's (the copied store's) schema, whatever the data holds.
+# The written jrdb_horse_pedigree: HKTrack's (the copied store's) schema, whatever the data holds.
 PEDIGREE_SCHEMA = pa.schema(
     [(c, pa.int64() if c in _BIRTH_YEARS else pa.string()) for c in pedigree.OUTPUT_COLUMNS]
 )
@@ -525,7 +528,7 @@ def _rate(value: float) -> str:
 
 
 def _read_pedigree(path: Path) -> pd.DataFrame | None:
-    """The horse_pedigree already on disk, or None when there is none (or it is unreadable)."""
+    """The netkeiba horse_pedigree on disk, or None when there is none (or it is unreadable)."""
     if not path.exists():
         return None
     try:
@@ -542,13 +545,15 @@ class PedigreeBuild:
 
 
 def _build_pedigree() -> PedigreeBuild | None:
-    """UKC deliveries merged over the horse_pedigree on disk, or None without a UKC delivery."""
+    """UKC deliveries merged over the netkeiba horse_pedigree on disk, to be written to
+    jrdb_horse_pedigree, or None without a UKC delivery."""
     ukc = collect([pedigree.UKC_FAMILY]).deliveries.get(pedigree.UKC_FAMILY)
     if not ukc:
         return None
     table = pedigree.build_horse_pedigree(parse_deliveries(ukc))
-    path = store_tables.table_path(join.SOURCE, pedigree.HORSE_PEDIGREE)
-    merged = pedigree.merge_pedigree(table, _read_pedigree(path))
+    netkeiba = _read_pedigree(store_tables.table_path(join.SOURCE, pedigree.HORSE_PEDIGREE))
+    path = store_tables.table_path(join.SOURCE, pedigree.JRDB_HORSE_PEDIGREE)
+    merged = pedigree.merge_pedigree(table, netkeiba)
     frame = merged.reindex(columns=PEDIGREE_SCHEMA.names)
     data = pa.Table.from_pandas(frame, schema=PEDIGREE_SCHEMA, preserve_index=False)
     return PedigreeBuild(data, len(table), path)
@@ -620,15 +625,16 @@ def run() -> BuildOutcome:
         _write_atomic(ped.path, lambda tmp: pq.write_table(ped.table, tmp))
         cov = pedigree.coverage(ped.table.to_pandas())
         fallback = ped.table.num_rows - ped.ukc_rows
-        summary[pedigree.HORSE_PEDIGREE] = {
+        summary[pedigree.JRDB_HORSE_PEDIGREE] = {
             **cov,
             "ukc_rows": ped.ukc_rows,
             "netkeiba_rows": fallback,
             "path": str(ped.path),
         }
         outcome.lines.append(
-            f"  horse_pedigree: {cov['rows']} rows, {cov['distinct_horse_ids']} horses, "
-            f"{_rate(cov['sire_line_code_rate'])} with a sire-line code (UKC {ped.ukc_rows}, "
+            f"  {pedigree.JRDB_HORSE_PEDIGREE}: {cov['rows']} rows, "
+            f"{cov['distinct_horse_ids']} horses, {_rate(cov['sire_line_code_rate'])} with a "
+            f"sire-line code (UKC {ped.ukc_rows}, "
             f"netkeiba fallback {fallback}, paternal grandsire {cov['with_paternal_grandsire']})"
         )
     summary["archives"] = {"read": archives.read, "skipped": archives.skipped}
@@ -647,8 +653,8 @@ def _die(message: str) -> NoReturn:
 def build_command() -> None:
     """Parse the archives under raw/jrdb into processed/jra/jrdb_{pre,post}_race.parquet,
     jrdb_{races,meetings}.parquet and jrdb_{quinella,wide,exacta}_odds.parquet, joined to the jra
-    store, and the UKC horse master into
-    horse_pedigree.parquet; row counts and join rates in reports/jrdb-build.json."""
+    store, and the UKC horse master merged over the netkeiba horse_pedigree into
+    jrdb_horse_pedigree.parquet; row counts and join rates in reports/jrdb-build.json."""
     try:
         outcome = run()
     except (ValueError, LookupError, OSError, zipfile.BadZipFile) as exc:
