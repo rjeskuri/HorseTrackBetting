@@ -571,7 +571,8 @@ def _run(member_files, frame, events, spec, registry, out_dir, spec_hash, ledger
     values = _decision_events(events, both, am.FEATURES)
     candidates = _candidates(board, values, incumbent, spec)
 
-    study = wc._Study(spec, ledger, mining._ci_level())
+    # this family keeps the cap its frozen spec names, whatever research's is since (#1162)
+    study = wc._Study(spec, ledger, mining._ci_level(), cap_yen=day_cap.CAP_YEN)
     base = {"members": point_members, "ridge": ridge, "quadratic": quadratic}
     inc_params = base | {"k_w": "walk_forward", "c": CONFIRM_C, "picks": wc._picks_param(picks)}
     kept = {}
@@ -703,7 +704,7 @@ def _records(study, spec, spec_hash, sources, sha):
                 "spec_hash": spec_hash,
             }
             | v.params
-            | mining.cap_params(v.summary)
+            | mining.cap_params(v.summary, cap_yen=study.cap_yen)
         )
         yield RunRecord(
             hypothesis_id=f"P{spec.ticket}",

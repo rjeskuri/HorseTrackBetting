@@ -33,18 +33,20 @@ refund, its stake returned (`mining.win_payout`), counted in n_refunds:
   race at T-11, then every (d) variant) and `t6_flags` (T-6 ratio >= k_w alone).
 
 A rule reads only the rows at T-11 and T-6 and only p, ln_q_proj and the keys there; the outcome
-columns settle. Every variant's bets are capped at the ¥30,000 race day before settlement and the
-ledger (`betting.day_cap`, #1066): decided at post - T-k (T-6 for the paired rules), a race's
-tickets by the higher ratio (T-6's for the paired rules, the move for `crowd_move`); the scored
-figures are the kept bets', the uncapped return, the days the cap bound and the bets dropped
-descriptive beside them (the table and the record's params, with `day_cap`). A bet on a runner
-scratched after its decision counts against the day cap at its decision time and is refunded at
-settlement (#1067). The walk-forward picks and the pairing with watch-only read the uncapped
-bets. `why_t6` is the descriptive table behind "why T-6 is not better", in the private report and
-never ranked.
+columns settle. A family's race-day cap is its frozen body's `research_day_cap_yen` (#1162: a
+family frozen since has none; one frozen before keeps 30,000 yen, protocol 2 its `day_cap_yen`).
+Under a cap every variant's bets are capped before settlement and the ledger (`betting.day_cap`,
+#1066): decided at post - T-k (T-6 for the paired rules), a race's tickets by the higher ratio
+(T-6's for the paired rules, the move for `crowd_move`); the scored figures are the kept bets',
+the uncapped return, the days the cap bound and the bets dropped descriptive beside them (the
+table and the record's params, with `day_cap`). A bet on a runner scratched after its decision
+counts against the day cap at its decision time and is refunded at settlement (#1067). The
+walk-forward picks and the pairing with watch-only read the uncapped bets. `why_t6` is the
+descriptive table behind "why T-6 is not better", in the private report and never ranked.
 
 `run(member_files, *, frame, spec, registry, out_dir)` refuses (`FamilyNotFrozen`) before it reads
-anything unless `spec.family_id` is frozen with exactly `family_spec(spec)`; drops every holdout
+anything unless `spec.family_id` is frozen with exactly `family_spec(spec)` (its cap record the
+frozen body's own); drops every holdout
 day's rows (the holdout is never opened); appends one licensed record per variant (a failure after
 the freeze is a failed record); writes the private report through `write_report` and the bet
 ledger (#1023's columns) under `$HORSETRACK_DATA_DIR/reports/ledgers/`. `leaderboard_backfill`
@@ -66,7 +68,8 @@ joined, puts "flat_only": true on the frozen spec (the stack's hash then the fla
 jump races left out on every record's notes (`ensemble.JUMP_NOTE`), and writes its grid members
 under their own stems (`<stack>_flat_r<ridge>q<0|1>-t<k>`, `FLAT_STEM`), never over #1045's.
 Its placebo family (#1064) is `PLACEBO_FAMILY` + `ensemble.FLAT` on the same flat races
-(`placebo_family_id`). Left False, both specs are #1045's and #1064's byte for byte. The commands
+(`placebo_family_id`). Left False, both specs are #1045's and #1064's byte for byte (as frozen
+before #1162, which adds only the cap record to one frozen since). The commands
 are flat only by default (`flat_watch_spec`, `japan-watch-confirm-v1-flat` on
 `japan-ensemble-c4-v2-flat`); `--no-flat-only` is #1045's family and #1064's placebo.
 
@@ -74,9 +77,10 @@ The evaluation protocol v2 (#1141, `--protocol 2`, `watch_spec(protocol=2)`): th
 `P2_FAMILY` (+ `-flat`) and `P2_PLACEBO_FAMILY` (+ `-flat`), every walk-forward k for a stack
 fold read only from the earlier folds' rows on race days at or before that fold's train_end
 (`walk_forward_k(train_ends=)`, `readable`; the train_ends from the grid point's exports'
-`member_train_end`, `fold_train_ends`), and every bet at betting.yaml's flat stake under its day
-cap (`played_stake`, read when the spec is made, frozen in it). The protocol-1 specs are unchanged
-and their records stay.
+`member_train_end`, `fold_train_ends`), and every bet at betting.yaml's flat stake
+(`played_stake`, read when the spec is made, frozen in it) under the family's cap as above (a
+protocol-2 body frozen before #1162 carries betting.yaml's `day_cap_yen` as then read). The
+protocol-1 specs are unchanged and their records stay.
 """
 
 from __future__ import annotations
@@ -287,7 +291,9 @@ def played_stake() -> dict[str, int]:
 
 
 def protocol_body(spec) -> dict:
-    """#1141: what a protocol-2 spec adds to its frozen body (absent from protocol 1's)."""
+    """#1141: what a protocol-2 spec adds to its frozen body (absent from protocol 1's) when its
+    cap is `day_cap_yen`: board-shape's, move-interaction's and a watch-confirm family's frozen
+    before #1162 (`_protocol`)."""
     return {
         "protocol": {
             "version": 2,
@@ -300,6 +306,22 @@ def protocol_body(spec) -> dict:
         "stake_yen": int(spec.stake_yen),
         "day_cap_yen": int(spec.day_cap_yen),
     }
+
+
+def _protocol(spec, record: Mapping) -> dict:
+    """A watch-confirm protocol-2 body's protocol part for its day-cap `record`: `protocol_body`
+    for a family frozen before #1162 (no record), else without the played `day_cap_yen`, the cap
+    being the record's."""
+    body = protocol_body(spec)
+    if day_cap.KEY not in record:
+        return body
+    del body["day_cap_yen"]
+    body["protocol"]["stake"] = (
+        "every bet at stake_yen, read from countries/japan/config/betting.yaml (flat_stake_yen) "
+        "when the spec is made, under a race-day cap of research_day_cap_yen yen (null: none; "
+        "D19 as amended 2026-12-05); the protocol-1 records at 100 yen stay on the record"
+    )
+    return body
 
 
 def stake_text(text: str, stake_yen: float) -> str:
@@ -346,8 +368,10 @@ def rule_variants(spec: WatchConfirmSpec) -> int:
     return len(spec.points) * per_point + len(spec.move_c)
 
 
-def family_spec(spec: WatchConfirmSpec) -> dict:
-    """The plain-JSON spec frozen on `spec.family_id` before any scored read."""
+def family_spec(spec: WatchConfirmSpec, record: Mapping | None = None) -> dict:
+    """The plain-JSON spec frozen on `spec.family_id` before any scored read; `record` is its
+    day-cap record (`day_cap.cap_record`), betting.yaml's research cap without."""
+    record = day_cap.cap_record() if record is None else record
     stack = spec.stack
     level = mining._ci_level()
     run = rule_variants(spec)
@@ -429,8 +453,8 @@ def family_spec(spec: WatchConfirmSpec) -> dict:
         body["flat_only"] = True
     if spec.protocol == 2:  # #1141; absent otherwise, so the protocol-1 specs are unchanged
         body["bets"] = f"Win {int(spec.stake_yen)} yen per bet settled at win_dividend"
-        body |= protocol_body(spec)
-    return body
+        body |= _protocol(spec, record)
+    return body | record
 
 
 def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
@@ -438,12 +462,18 @@ def freeze(registry: Registry, spec: WatchConfirmSpec) -> str:
     return registry.freeze_family(spec.family_id, family_spec(spec))
 
 
-def _check_frozen(registry: Registry, spec: WatchConfirmSpec, *, placebo: bool = False) -> str:
-    family, body = (
-        (placebo_family_id(spec), placebo_family_spec(spec))
-        if placebo
-        else (spec.family_id, family_spec(spec))
-    )
+def _check_frozen(
+    registry: Registry, spec: WatchConfirmSpec, *, placebo: bool = False
+) -> tuple[str, int | None]:
+    """The family's frozen spec hash and the race-day cap its frozen body means (#1162), else
+    `FamilyNotFrozen`."""
+    family = placebo_family_id(spec) if placebo else spec.family_id
+    frozen = registry.frozen_spec(family)
+    record = day_cap.cap_record(frozen)
+    if spec.protocol == 2 and day_cap.KEY not in record:
+        # frozen before #1162: capped at its own day_cap_yen, not the one betting.yaml holds now
+        spec = replace(spec, day_cap_yen=(frozen or {}).get("day_cap_yen", spec.day_cap_yen))
+    body = placebo_family_spec(spec, record) if placebo else family_spec(spec, record)
     held = registry.frozen_spec_hash(family)
     if held is None or held != _spec_hash(body):
         flag = (" --placebo" if placebo else "") + ("" if spec.flat_only else " --no-flat-only")
@@ -451,7 +481,7 @@ def _check_frozen(registry: Registry, spec: WatchConfirmSpec, *, placebo: bool =
             f"{family} is not frozen with this spec: run `horsetrack japan watch-confirm "
             f"freeze{flag}` first; nothing was read"
         )
-    return held
+    return held, day_cap.frozen_cap(body)
 
 
 def placebo_family_id(spec: WatchConfirmSpec) -> str:
@@ -467,10 +497,12 @@ def placebo_variants(spec: WatchConfirmSpec) -> int:
     return len(spec.points) * len(_watch_ks(spec)) * len(_confirms(spec))
 
 
-def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
+def placebo_family_spec(spec: WatchConfirmSpec, record: Mapping | None = None) -> dict:
     """The plain-JSON spec of `PLACEBO_FAMILY` (#1064) for #1045's `spec`: `placebo_full` before
-    every (d) variant on the same stack, points and grids, frozen before any scored read."""
-    body = family_spec(spec)
+    every (d) variant on the same stack, points and grids, frozen before any scored read;
+    `record` as `family_spec`'s, the family named by 'of' built with it too."""
+    record = day_cap.cap_record() if record is None else record
+    body = family_spec(spec, record)
     run = placebo_variants(spec)
     pid = placebo_family_id(spec)
     placebo = {
@@ -519,8 +551,8 @@ def placebo_family_spec(spec: WatchConfirmSpec) -> dict:
         placebo["flat_only"] = True
     if spec.protocol == 2:  # #1141; absent otherwise
         placebo["ticket"] = PROTOCOL_TICKET
-        placebo |= protocol_body(spec)
-    return placebo
+        placebo |= _protocol(spec, record)
+    return placebo | record
 
 
 def freeze_placebo(registry: Registry, spec: WatchConfirmSpec) -> str:
@@ -1127,11 +1159,12 @@ def _pair(watch: pd.DataFrame, confirm: pd.DataFrame, spec, level: float) -> tup
 class _Study:
     """The variants of one run, each settled, its bets in the ledger."""
 
-    def __init__(self, spec: WatchConfirmSpec, ledger: _Ledger, level: float) -> None:
+    def __init__(
+        self, spec: WatchConfirmSpec, ledger: _Ledger, level: float, *, cap_yen: int | None
+    ) -> None:
         self.spec, self.ledger, self.level = spec, ledger, level
         self.variants: list[_Variant] = []
-        # a spec of another family (absorption_interactions') has no cap of its own: the default
-        self.cap_yen = getattr(spec, "day_cap_yen", day_cap.CAP_YEN)
+        self.cap_yen = cap_yen  # the family's frozen race-day cap (#1162); None: no cap
 
     def add(
         self, variant: str, rule: str, checkpoint: int, params: dict, make, by: str = "p"
@@ -1424,8 +1457,7 @@ def _records(study, spec, spec_hash, sources, sha, explored=EXPLORED) -> Iterato
                 "spec_hash": spec_hash,
             }
             | v.params
-            | mining.cap_params(v.summary)
-            | {"day_cap": int(spec.day_cap_yen)}
+            | mining.cap_params(v.summary, cap_yen=study.cap_yen)
         )
         if "description" in params:
             params["description"] = stake_text(params["description"], spec.stake_yen)
@@ -1484,7 +1516,7 @@ def run(
 ) -> WatchResult:
     """The family's run (module docstring)."""
     out_dir = Path(out_dir)
-    spec_hash = _check_frozen(registry, spec)
+    spec_hash, cap_yen = _check_frozen(registry, spec)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository (D21)")
     if spec.flat_only and "surface" not in frame.columns:
@@ -1494,19 +1526,19 @@ def run(
         spec.family_id,
     )
     try:
-        return _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger)
+        return _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger, cap_yen)
     except Exception as exc:
         ledger.discard()
         _failed(registry, spec, spec_hash, f"{type(exc).__name__}: {exc}")
         raise
 
 
-def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> WatchResult:
+def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger, cap_yen) -> WatchResult:
     dev, held = _development(frame)
     dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
-    study = _Study(spec, ledger, mining._ci_level())
+    study = _Study(spec, ledger, mining._ci_level(), cap_yen=cap_yen)
     members: dict[str, Path] = {}
     diagnostics, why, crowd = [], [], None
     for ridge, quadratic in spec.points:
@@ -1554,7 +1586,17 @@ def _run(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> Wat
     report = write_report(
         out_dir / f"{spec.family_id}-{stamp}.md",
         _report(
-            spec, spec_hash, present, missing, levels, table, why_table, diagnostics, counts, path
+            spec,
+            spec_hash,
+            present,
+            missing,
+            levels,
+            table,
+            why_table,
+            diagnostics,
+            counts,
+            path,
+            cap_yen=study.cap_yen,
         ),
         sources=_sources(present),
     )
@@ -1607,7 +1649,7 @@ def run_placebo(
     variant; one licensed record per variant, the private report and the bet ledger. A flat-only
     `spec` (#1065) runs `placebo_family_id(spec)` on its flat races, the jumps on the notes."""
     out_dir = Path(out_dir)
-    spec_hash = _check_frozen(registry, spec, placebo=True)
+    spec_hash, cap_yen = _check_frozen(registry, spec, placebo=True)
     if is_inside(out_dir, env.repo_root()):
         raise LicensedOutputInRepo(f"{out_dir} is inside the repository (D21)")
     if spec.flat_only and "surface" not in frame.columns:
@@ -1618,19 +1660,23 @@ def run_placebo(
         pspec.family_id,
     )
     try:
-        return _run_placebo(member_files, frame, pspec, registry, out_dir, spec_hash, ledger)
+        return _run_placebo(
+            member_files, frame, pspec, registry, out_dir, spec_hash, ledger, cap_yen
+        )
     except Exception as exc:
         ledger.discard()
         _failed(registry, pspec, spec_hash, f"{type(exc).__name__}: {exc}")
         raise
 
 
-def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger) -> WatchResult:
+def _run_placebo(
+    member_files, frame, spec, registry, out_dir, spec_hash, ledger, cap_yen
+) -> WatchResult:
     dev, held = _development(frame)
     dev, n_jumps = ensemble._flat(dev, spec.flat_only)
     present, missing, levels = _prepare(member_files, dev, spec.stack)
     del dev
-    study = _Study(spec, ledger, mining._ci_level())
+    study = _Study(spec, ledger, mining._ci_level(), cap_yen=cap_yen)
     diagnostics = []
     for ridge, quadratic in spec.points:
         points = _points(levels, present, ridge, quadratic, write=False, flat=spec.flat_only)
@@ -1698,6 +1744,7 @@ def _run_placebo(member_files, frame, spec, registry, out_dir, spec_hash, ledger
             counts,
             path,
             explored=0,
+            cap_yen=study.cap_yen,
         ),
         sources=sources,
     )
@@ -1722,6 +1769,8 @@ def _report(
     counts,
     ledger,
     explored=EXPLORED,
+    *,
+    cap_yen: int | None,
 ):
     stack = spec.stack
     lines = [
@@ -1757,9 +1806,9 @@ def _report(
         "## Every variant",
         "",
         "Return per ¥100 at win_dividend with its one-sided meeting-bootstrap bounds, on the bets "
-        f"kept by the {day_cap.CAP_YEN} yen race-day cap (D19; the uncapped return, the days the "
-        "cap bound and the tickets it dropped beside it, descriptive); the gain is the "
-        "confirmation less watch-only on the races the watch bet, uncapped (descriptive).",
+        f"kept under {day_cap.cap_text(cap_yen)} (D19; the uncapped return, the days a cap bound "
+        "and the tickets it dropped beside it, descriptive); the gain is the confirmation less "
+        "watch-only on the races the watch bet, uncapped (descriptive).",
         "",
         "| variant | status | bets | meetings | return | lo | hi | gain | lo | hi | races | "
         "uncapped | days capped | dropped |",

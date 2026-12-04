@@ -43,8 +43,9 @@ The pre-registration
 - ``family_spec(stack: str) -> dict``: plain JSON, the same on every call, naming the stack (the
   member stem: its export's members ``<stem>-t11`` and ``<stem>-t6``; another stack is another
   spec) and listing every ``betting.hedge.HEDGE_GRID`` variant as a mapping with "upside_pool" and
-  "k". The flat stake and the cap are not in it: betting.yaml is read at every run, and changing
-  it does not change the spec.
+  "k". The flat stake and the played day cap are not in it: betting.yaml is read at every run, and
+  changing them does not change the spec. It records "research_day_cap_yen" (#1162), betting.yaml's
+  at the freeze (committed null: no cap).
 - ``freeze(registry)``: reads ``$HORSETRACK_DATA_DIR/models/japan/v0/current.json``'s "ensemble"
   entry and its live fit file's "member" (the stack) and freezes ``FAMILY`` with
   ``family_spec(<that member>)``.
@@ -59,7 +60,10 @@ The run
   is frozen with exactly ``family_spec(<the stack its frozen spec names>)``; refuses an
   ``out_dir`` inside the repository (``LicensedOutputInRepo``) before anything is recorded; drops
   a holdout day's race before asking its fold (``LockedHoldout.open`` is never called). It reads
-  the flat stake and the day cap from betting.yaml (``bets.log.load_limits``) at every call.
+  the flat stake from betting.yaml (``bets.log.load_limits``) at every call; its day cap is the
+  frozen spec's "research_day_cap_yen" (null: none, no ticket skipped). A family frozen before
+  #1162, its body without that key, is accepted as it was built and keeps its rule: betting.yaml's
+  ``day_cap_yen`` at every call.
 - A race is scored at checkpoint k when its fold has a nowcast and an ordering fit (a KeyError
   from either lookup: not scored), it has a PLACE dividends row, a T-k board and stack p (finite,
   positive) for a runner on that board. No record bets anywhere else.
@@ -73,7 +77,8 @@ The run
   1/odds. Each spec's plan is ``hedge.build_hedge(spec, board=projected, model=..., crowd=...,
   starters=<the runners priced on the T-k board>)``.
 - Records, one per (variant, checkpoint), ``params`` holding "role", "upside_pool", "k",
-  "checkpoint_min", "selection" (``predicted_final@T-k``) and the "stake_yen" and "cap_yen" read:
+  "checkpoint_min", "selection" (``predicted_final@T-k``), the "stake_yen" read and the "cap_yen"
+  used (None without a cap):
   - role "hedge", one per HEDGE_GRID spec: each plan's cover then its upside;
   - role "cover", one per checkpoint ("upside_pool" and "k" None): the cover alone. Every measured
     hedge at k bets exactly the scored races where E15 fires, so these are its races too;
@@ -128,8 +133,8 @@ files and the data directory a temp directory.
 from __future__ import annotations  # noqa: I001
 
 import json
+import math
 import re
-import shutil
 import statistics
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -142,7 +147,7 @@ import pytest
 import yaml
 
 import hedge_run_support as H
-from horsetrack.core import config as core_config
+from day_cap_support import KEY, legacy_fixture, research_config
 from horsetrack.core.eval import holdout
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import Registry, _spec_hash, is_licensed_record
@@ -571,69 +576,91 @@ def study(tmp_path_factory) -> Run:
 # --------------------------------------------------------------------------- stake and cap
 
 
-def _config_copy(root: Path, *, stake: int, cap: int) -> Path:
-    """Every country's config folder copied under `root`, japan's betting.yaml rewritten."""
-    countries = Path(core_config._COUNTRIES)
-    for folder in sorted(countries.glob("*/config")):
-        shutil.copytree(folder, root / folder.parent.name / "config")
-    (root / "japan" / "config" / "betting.yaml").write_text(
-        f"day_cap_yen: {cap}\nflat_stake_yen: {stake}\n", encoding="utf-8"
-    )
-    return root
+def check_limits(run: Run, stake: int, cap: int | None, right) -> None:
+    """Every ticket at the flat stake, no day past `cap` (None: nothing skipped), both on every
+    record, and each measured record's tickets and counts as the reference `right` places them."""
+    ledger = run.ledger
+    assert len(ledger), "the ledger is empty"
+    assert (ledger["stake"].astype(float) == float(stake)).all(), "a ticket off the flat stake"
+    per_day = ledger.groupby(
+        [ledger["option_id"].astype(str), pd.to_datetime(ledger["race_date"]).dt.date]
+    )["stake"].sum()
+    if cap is not None:
+        assert (per_day <= cap).all(), per_day[per_day > cap]
+    for record in run.records:
+        assert record.params["stake_yen"] == stake, record.variant
+        assert "cap_yen" in record.params and record.params["cap_yen"] == cap, record.variant
+    for key in H.MEASURED_KEYS:
+        assert ledger_of(run, key) == want_ledger(right[key].placed, stake), key
+    measured = {record_key(r): r for r in run.records}
+    for key in H.MEASURED_KEYS:
+        metrics = {m.metric: m.value for m in measured[key].metrics if m.fold == "development"}
+        assert metrics["n_skipped"] == len(right[key].metrics.skipped), key
+        assert metrics["n_tickets"] == len(right[key].placed), key
 
 
-def test_stake_and_cap_are_read_from_betting_yaml(study, tmp_path, monkeypatch):
-    """The owner's betting.yaml (a flat 1,000 yen, at most 30,000 yen a race day) is what the run
-    stakes: every ticket at the flat stake, no day past the cap, both on every record. A run under
-    another betting.yaml (300 yen, 1,500 a day), after the first and on the same frozen spec,
-    stakes that instead and skips in post-time order across venues, a race's cover before its
-    upside: the values are read at every run, never fixed, and nothing else sizes a bet."""
+def skipped_of(right) -> int:
+    return sum(len(e.metrics.skipped) for e in right.values())
+
+
+def most_staked(right) -> float:
+    return max(d["staked_yen"] for e in right.values() for d in e.metrics.days)
+
+
+def test_a_new_family_has_no_cap_and_reads_the_stake_at_every_run(study, tmp_path, monkeypatch):
+    """#1162: a family frozen now records no research cap. Under the committed betting.yaml, and
+    again after betting.yaml moved (a 3,000 yen flat stake, its played cap still 30,000 and a
+    research cap of 5,000 written after the freeze), no ticket is skipped though a day stakes far
+    past 30,000 yen; the stake is read at every run and the spec does not move with it."""
     module = hr()
     committed = yaml.safe_load(BETTING_YAML.read_text(encoding="utf-8"))
     assert (committed["flat_stake_yen"], committed["day_cap_yen"]) == H.OWNER
+    spec = module.family_spec(H.STACK)
+    assert KEY in spec and spec[KEY] is None, "a family frozen now records no research cap"
 
-    def check(run: Run, limits: tuple[int, int], right) -> None:
-        stake, cap = limits
-        ledger = run.ledger
-        assert len(ledger), "the ledger is empty"
-        assert (ledger["stake"].astype(float) == float(stake)).all(), "a ticket off the flat stake"
-        per_day = ledger.groupby(
-            [ledger["option_id"].astype(str), pd.to_datetime(ledger["race_date"]).dt.date]
-        )["stake"].sum()
-        assert (per_day <= cap).all(), per_day[per_day > cap]
-        for record in run.records:
-            assert record.params["stake_yen"] == stake, record.variant
-            assert record.params["cap_yen"] == cap, record.variant
-        for key in H.MEASURED_KEYS:
-            assert ledger_of(run, key) == want_ledger(right[key].placed, stake), key
-        measured = {record_key(r): r for r in run.records}
-        for key in H.MEASURED_KEYS:
-            metrics = {m.metric: m.value for m in measured[key].metrics if m.fold == "development"}
-            assert metrics["n_skipped"] == len(right[key].metrics.skipped), key
-            assert metrics["n_tickets"] == len(right[key].placed), key
+    assert skipped_of(H.RIGHT) == 0, "premise: at the owner's stake no day reaches 30,000"
+    check_limits(study, H.OWNER[0], None, H.RIGHT)
 
-    check(study, H.OWNER, H.RIGHT)
-
-    spec = module.family_spec(H.STACK)  # frozen under the owner's betting.yaml
-    countries = _config_copy(tmp_path / "countries", stake=H.PATCHED[0], cap=H.PATCHED[1])
+    stake, played = 3000, H.OWNER[1]
+    right = H.expected((stake, math.inf))
+    assert most_staked(right) > played and skipped_of(H.expected((stake, played))) > 0, "premise"
     monkeypatch.setenv(H.DATA_VAR, str(tmp_path / "data"))
-    # the config readers cache per process; a run of the CLI is a process of its own
-    try:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(core_config, "_COUNTRIES", countries)
-            core_config.load_country_yaml.cache_clear()
-            core_config.load_source.cache_clear()
-            assert module.family_spec(H.STACK) == spec, "the spec moved with betting.yaml"
-            patched = run_main(tmp_path, spec=spec)
-    finally:
-        core_config.load_country_yaml.cache_clear()
-        core_config.load_source.cache_clear()
-    check(patched, H.PATCHED, H.PATCHED_RIGHT)
-    skipped = sum(
-        int(next(m.value for m in r.metrics if m.metric == "n_skipped")) for r in patched.records
-        if r.params["upside_pool"] != H.FORECAST
-    )  # fmt: skip
-    assert skipped == sum(len(e.metrics.skipped) for e in H.PATCHED_RIGHT.values()) > 0
+    with research_config(tmp_path / "moved", None, flat_stake_yen=stake, day_cap_yen=1500):
+        assert module.family_spec(H.STACK) == spec, "the spec moved with betting.yaml"
+    with research_config(tmp_path / "countries", 5000, flat_stake_yen=stake):
+        run = run_main(tmp_path, spec=spec)
+    check_limits(run, stake, None, right)
+
+
+@pytest.mark.parametrize("limits", (H.PATCHED, (3000, 30000)), ids=("300-1500", "3000-30000"))
+def test_a_family_frozen_before_1162_is_capped_at_betting_yamls_day_cap(
+    limits, tmp_path, monkeypatch
+):
+    """The body frozen before #1162 (built at main) still passes the run's frozen check and keeps
+    its rule: betting.yaml's flat stake and day cap read at the run, a ticket past the cap skipped
+    in post-time order across venues, a race's cover before its upside. A research cap in
+    betting.yaml moves nothing."""
+    stake, cap = limits
+    right = H.expected(limits)
+    assert skipped_of(right) > 0, "premise: the cap binds"
+    monkeypatch.setenv(H.DATA_VAR, str(tmp_path / "data"))
+    with research_config(tmp_path / "countries", 5000, flat_stake_yen=stake, day_cap_yen=cap):
+        run = run_main(tmp_path, spec=legacy_fixture("hedge"))
+    check_limits(run, stake, cap, right)
+
+
+def test_a_family_frozen_with_a_research_cap_keeps_it(tmp_path, monkeypatch):
+    """Frozen while betting.yaml's research cap was 5,000 yen, the family runs capped at 5,000
+    under the committed betting.yaml (research cap null, played cap 30,000)."""
+    module = hr()
+    with research_config(tmp_path / "countries", 5000):
+        spec = module.family_spec(H.STACK)
+    assert spec.get(KEY) == 5000, "the freeze records betting.yaml's research cap"
+    stake = H.OWNER[0]
+    right = H.expected((stake, 5000))
+    assert skipped_of(right) > 0, "premise: the cap binds"
+    monkeypatch.setenv(H.DATA_VAR, str(tmp_path / "data"))
+    check_limits(run_main(tmp_path, spec=spec), stake, 5000, right)
 
 
 # --------------------------------------------------------------------------- the comparators
@@ -1059,6 +1086,10 @@ def test_run_reads_the_flat_stack_the_pointer_names(flat_history):
     assert len(h.run.records) == len(H.KEYS)
     assert h.opened == []
     _same_ledger(h.run, H.FLAT_KEPT, leave_out=H.JUMP_RACES)
+    frozen = h.run.registry.frozen_spec(H.FAMILY)  # #1162: the default freeze, no research cap
+    assert KEY in frozen and frozen[KEY] is None
+    for record in h.run.records:
+        assert "cap_yen" in record.params and record.params["cap_yen"] is None, record.variant
 
 
 def test_a_flat_run_scores_no_jump_race_and_counts_them(flat_history):
