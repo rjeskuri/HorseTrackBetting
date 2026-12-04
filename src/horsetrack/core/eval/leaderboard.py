@@ -27,8 +27,15 @@ cannot order them: ``rank`` breaks that tie by the one-sided lower bound, and bo
 each pool's k, Q and tau^2 on a line of their own (``pool_heterogeneity``), saying "complete
 pooling" where tau^2 is 0. The public line is computed from the public rows alone.
 
-A pool of one keeps its raw return. A row without a pool or a positive se gets no shrunk value
-and ranks on its raw return. A descriptive row gets no shrunk value and is left out of its pool.
+A pool of one keeps its raw return. A row without a pool or a positive se gets no shrunk value. A
+descriptive row gets no shrunk value and is left out of its pool. ``shrink`` also sets each
+shrunk value's one-sided lower bound, ``shrunk_lo_per_100``, from Morris's variance of it.
+
+The ranking gate (#1161). ``rank`` ranks a measured, non-descriptive row only with a positive se
+and at least ``MIN_BETS`` bets or ``MIN_MEETINGS`` meetings (a row without a pool ranks on its
+raw return); every other row is listed, unranked, with its reason (``unranked_reason``). Each
+family carries ``family_spa_p``, its selection-adjusted SPA p against break-even
+(``snooping.spa_vs_break_even``), read from the registry and shown per family in both texts.
 
 Rows of one pool overlap: a segment's bets are also bets of the pool's 'all' row, and the variants
 of a family share races. DerSimonian-Laird assumes independent estimates, so here tau^2 is a
@@ -111,6 +118,17 @@ PREDICTED_FINAL_SELECTIONS = (
 ACCEPTED_SELECTIONS = (*SELECTIONS, *PREDICTED_FINAL_SELECTIONS)
 N_UNITS = ("bets", "races", "days")
 
+# #1161 (owner, 2026-12-05: "get rid of 1 bets on the leaderboard"): a measured row ranks only
+# with a positive se and at least ``MIN_BETS`` bets (n in bets or races) or ``MIN_MEETINGS``
+# meetings; every other row is listed unranked with one of these reasons.
+MIN_BETS = 1000
+MIN_MEETINGS = 100
+UNRANKED_UNMEASURED = "no measured return"
+UNRANKED_NO_SE = "no standard error"
+UNRANKED_UNDER_MINIMUM = "under the minimum size"
+UNRANKED_DESCRIPTIVE = "descriptive: not a return per ¥100 staked"
+_BET_UNITS = ("bets", "races")  # every race measured holds a bet
+
 _WRITER = "horsetrack.core.eval.leaderboard"
 _NONE = "—"
 _WITHHELD = "withheld (D21)"  # a capacity figure in the public text (D21)
@@ -123,6 +141,7 @@ _FLOATS = (
     "se_per_100",
     "payout_rate",
     "shrunk_per_100",
+    "shrunk_lo_per_100",
 )
 
 
@@ -168,6 +187,9 @@ class LeaderboardRow:
     odds_band: str | None = None
     capacity: tuple[tuple[float, float, float], ...] = ()
     capacity_note: str | None = None
+    shrunk_lo_per_100: float | None = None
+    family_spa_p: float | None = None
+    protocol: int | None = None
 
     def __post_init__(self) -> None:
         problem = self._problem()
@@ -226,6 +248,11 @@ class LeaderboardRow:
                 return f"{name} must be a non-blank string or None, got {value!r}"
         if self.capacity_note is not None and not isinstance(self.capacity_note, str):
             return "capacity_note must be a string or None"
+        p = self.family_spa_p
+        if p is not None and not (_finite_number(p) and 0 <= p <= 1):
+            return f"family_spa_p must be a number in [0, 1] or None, got {p!r}"
+        if self.protocol is not None and not (_is_int(self.protocol) and self.protocol >= 1):
+            return f"protocol must be an int of at least 1 or None, got {self.protocol!r}"
         return _capacity_problem(self.capacity)
 
     @property
@@ -282,6 +309,7 @@ def _capacity_problem(capacity: object) -> str | None:
 class RankedRow:
     rank: int | None
     row: LeaderboardRow
+    unranked_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -295,10 +323,15 @@ class PoolFit:
     mu: float
 
 
-def _dersimonian_laird(xs: list[float], variances: list[float]) -> tuple[PoolFit, list[float]]:
+def _dersimonian_laird(
+    xs: list[float], variances: list[float]
+) -> tuple[PoolFit, list[float], list[float]]:
+    """The pool's fit, each row's shrunk value and that value's variance (Morris):
+    se^2 (1 - B) + B^2 var(mu), B = se^2 / (se^2 + tau^2), var(mu) = 1 / sum(1 / (se^2 + tau^2)).
+    A pool of one keeps its own return and se^2."""
     k = len(xs)
     if k == 1:
-        return PoolFit(1, 0.0, 0.0, xs[0]), list(xs)
+        return PoolFit(1, 0.0, 0.0, xs[0]), list(xs), list(variances)
     w = [1.0 / v for v in variances]
     sw = sum(w)
     # The Context's formulas, arranged so that a pool mixing a near-exact row with ordinary ones
@@ -323,7 +356,9 @@ def _dersimonian_laird(xs: list[float], variances: list[float]) -> tuple[PoolFit
         1.0 / (v + tau2) for v in variances
     )
     shrunk = [mu + tau2 / (tau2 + v) * (x - mu) for x, v in zip(xs, variances, strict=True)]
-    return PoolFit(k, q, tau2, mu), shrunk
+    var_mu = 1.0 / sum(1.0 / (v + tau2) for v in variances)
+    posterior = [v * tau2 / (v + tau2) + (v / (v + tau2)) ** 2 * var_mu for v in variances]
+    return PoolFit(k, q, tau2, mu), shrunk, posterior
 
 
 def _pools(rows: list[LeaderboardRow]) -> tuple[dict[str, list[int]], dict[int, float]]:
@@ -354,21 +389,27 @@ def pool_heterogeneity(rows: Iterable[LeaderboardRow]) -> dict[str, PoolFit]:
 
 
 def shrink(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
-    """Copies of ``rows``, in order, with ``shrunk_per_100`` set per pool (any incoming value is
-    ignored); descriptive rows, and rows without a return, a pool or a positive se, get None and
-    are left out of their pool's estimate."""
+    """Copies of ``rows``, in order, with ``shrunk_per_100`` and its one-sided lower bound
+    ``shrunk_lo_per_100`` set per pool (any incoming values are ignored); descriptive rows, and
+    rows without a return, a pool or a positive se, get None and are left out of their pool's
+    estimate. The bound is shrunk - z * sqrt(the shrunk value's variance, ``_dersimonian_laird``)
+    at the row's own ``ci_level`` (None without one); a pool of one gives return - z * se."""
     rows = list(rows)
     pools, variances = _pools(rows)
     shrunk: list[float | None] = [None] * len(rows)
+    lower: list[float | None] = [None] * len(rows)
     for members in pools.values():
-        _, values = _dersimonian_laird(
+        _, values, posterior = _dersimonian_laird(
             [rows[i].return_per_100 for i in members], [variances[i] for i in members]
         )
-        for i, value in zip(members, values, strict=True):
+        for i, value, var in zip(members, values, posterior, strict=True):
             shrunk[i] = value
+            level = rows[i].ci_level
+            if level is not None:
+                lower[i] = value - float(norm.ppf(level)) * math.sqrt(var)
     return [
-        dataclasses.replace(row, shrunk_per_100=value)
-        for row, value in zip(rows, shrunk, strict=True)
+        dataclasses.replace(row, shrunk_per_100=value, shrunk_lo_per_100=lo)
+        for row, value, lo in zip(rows, shrunk, lower, strict=True)
     ]
 
 
@@ -391,14 +432,38 @@ def _lower_bound(row: LeaderboardRow) -> float | None:
     return row.return_per_100 - float(norm.ppf(row.ci_level)) * se
 
 
-def rank(rows: Iterable[LeaderboardRow]) -> list[RankedRow]:
-    """Measured rows by their shrunk value (else raw) descending; rows with an equal value (exact
-    float equality: under complete pooling every shrunk value is the same mu) by their one-sided
-    lower bound descending (``ci_lo``, else return - z * se at the row's own ``ci_level``, z =
-    norm.ppf(ci_level); a row with no bound after one that has it), then by raw return
-    descending then option id, ranked 1..k; then measured descriptive rows, unranked, by family
-    id then option id; then unmeasured rows (descriptive or not), unranked, by family id then
-    option id. The shrunk value on each row is used as it is: ``rank`` does not shrink."""
+def unranked_reason(
+    row: LeaderboardRow, *, min_bets: int = MIN_BETS, min_meetings: int = MIN_MEETINGS
+) -> str | None:
+    """Why ``rank`` gives ``row`` no rank, or None when it ranks: no measured return, a
+    descriptive row, no positive se, or fewer than ``min_bets`` bets (``n`` in bets or races) and
+    fewer than ``min_meetings`` meetings (a size the row does not give counts as 0)."""
+    if not row.measured:
+        return UNRANKED_UNMEASURED
+    if row.descriptive:
+        return UNRANKED_DESCRIPTIVE
+    se = row.se()
+    if se is None or not se > 0:
+        return UNRANKED_NO_SE
+    bets = row.n if row.n is not None and row.n_unit in _BET_UNITS else 0
+    if bets >= min_bets or (row.n_meetings or 0) >= min_meetings:
+        return None
+    return UNRANKED_UNDER_MINIMUM
+
+
+def rank(
+    rows: Iterable[LeaderboardRow], *, min_bets: int = MIN_BETS, min_meetings: int = MIN_MEETINGS
+) -> list[RankedRow]:
+    """The rows ``unranked_reason`` lets rank (measured, not descriptive, a positive se, at least
+    ``min_bets`` bets or ``min_meetings`` meetings) by their shrunk value (else raw) descending;
+    rows with an equal value (exact float equality: under complete pooling every shrunk value is
+    the same mu) by their one-sided lower bound descending (``ci_lo``, else return - z * se at the
+    row's own ``ci_level``, z = norm.ppf(ci_level); a row with no bound after one that has it),
+    then by raw return descending then option id, ranked 1..k. Then, unranked, each with its
+    reason: the other measured rows that are not descriptive in the same order, the measured
+    descriptive rows by family id then option id, and the unmeasured rows (descriptive or not) by
+    family id then option id. No row is dropped. The shrunk value on each row is used as it is:
+    ``rank`` does not shrink."""
     rows = list(rows)
     _refuse_duplicates(rows)
 
@@ -416,11 +481,16 @@ def rank(rows: Iterable[LeaderboardRow]) -> list[RankedRow]:
     def by_family(row: LeaderboardRow) -> tuple[str, str]:
         return (row.family_id, row.option_id)
 
-    ranked = sorted((r for r in rows if r.measured and not r.descriptive), key=key)
+    reasons = {
+        r.option_id: unranked_reason(r, min_bets=min_bets, min_meetings=min_meetings) for r in rows
+    }
+    plain = sorted((r for r in rows if r.measured and not r.descriptive), key=key)
+    ranked = [r for r in plain if reasons[r.option_id] is None]
+    listed = [r for r in plain if reasons[r.option_id] is not None]
     descriptive = sorted((r for r in rows if r.measured and r.descriptive), key=by_family)
     unmeasured = sorted((r for r in rows if not r.measured), key=by_family)
     return [RankedRow(i, r) for i, r in enumerate(ranked, start=1)] + [
-        RankedRow(None, r) for r in (*descriptive, *unmeasured)
+        RankedRow(None, r, reasons[r.option_id]) for r in (*listed, *descriptive, *unmeasured)
     ]
 
 
@@ -481,14 +551,47 @@ _COLUMNS = (
     "Return per ¥100 staked",
     "CI",
     "Shrunk",
+    "Shrunk lower bound",
     "n",
     "Variants searched",
     "Sources",
     "Capacity (median ¥ per edge)",
 )
 _ALIGN = (
-    "---:", "---", "---", "---", "---", "---", "---:", "---", "---:", "---:", "---:", "---", "---",
+    "---:", "---", "---", "---", "---", "---", "---:", "---", "---:", "---:", "---:", "---:", "---",
+    "---",
 )  # fmt: skip
+# #1161: every non-descriptive row the ranked table does not hold, with its reason and no rank.
+_UNRANKED_HEADING = "## Listed, not ranked"
+_UNRANKED_COLUMNS = (
+    "Option",
+    "Reason",
+    "Kind",
+    "Pool",
+    "Segment",
+    "Selection",
+    "Return per ¥100 staked",
+    "CI",
+    "n",
+    "Meetings",
+    "Variants searched",
+    "Sources",
+    "Capacity (median ¥ per edge)",
+)
+_UNRANKED_ALIGN = (
+    "---", "---", "---", "---", "---", "---", "---:", "---", "---:", "---:", "---:", "---", "---",
+)  # fmt: skip
+_FAMILIES_HEADING = "## Families"
+_FAMILIES_COLUMNS = (
+    "Family",
+    "Variants searched",
+    "Rows",
+    "Ranked",
+    "Protocol",
+    "SPA p vs break-even (selection-adjusted)",
+)
+_FAMILIES_ALIGN = ("---", "---:", "---:", "---:", "---", "---:")
+_WITHHELD_P = "withheld"  # a mixed family's p in the public text: no digit of a licensed figure
 # The descriptive section's table: no Shrunk column (a descriptive row is never shrunk), and a
 # Rank column that always shows ``_NONE``, so each row reads as unranked.
 _DESCRIPTIVE_HEADING = "## Descriptive, not ranked"
@@ -506,7 +609,7 @@ _DESCRIPTIVE_COLUMNS = (
     "Sources",
     "Capacity (median ¥ per edge)",
 )
-_DESCRIPTIVE_ALIGN = _ALIGN[:8] + _ALIGN[9:]  # _ALIGN without Shrunk's
+_DESCRIPTIVE_ALIGN = _ALIGN[:8] + _ALIGN[10:]  # _ALIGN without the two Shrunk columns'
 
 
 def _yen(stake: float) -> str:
@@ -555,14 +658,62 @@ def _pool_lines(shown: list[LeaderboardRow]) -> list[str]:
     return lines
 
 
-def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool) -> str:
+def _meetings_cell(row: LeaderboardRow) -> str:
+    return _NONE if row.n_meetings is None else str(row.n_meetings)
+
+
+def _family_lines(
+    rows: list[LeaderboardRow], shown: list[LeaderboardRow], ordered: list[RankedRow], public: bool
+) -> list[str]:
+    """One line per family of ``shown``: its variants searched, rows shown, rows ranked, the
+    protocols of its rows (none recorded reads 1) and its SPA p against break-even (the largest
+    its rows carry, "—" without one; in public, "withheld" for a family with any withheld row)."""
+    mixed = {r.family_id for r in rows if r.withheld}
+    ranked = {ranked.row.option_id for ranked in ordered if ranked.rank is not None}
+    families: dict[str, list[LeaderboardRow]] = {}
+    for row in shown:
+        families.setdefault(row.family_id, []).append(row)
+    lines = []
+    for family, members in sorted(families.items()):
+        ps = [r.family_spa_p for r in members if r.family_spa_p is not None]
+        if public and family in mixed:
+            p = _WITHHELD_P
+        else:
+            p = f"{max(ps):.4f}" if ps else _NONE
+        protocols = ", ".join(str(v) for v in sorted({r.protocol or 1 for r in members}))
+        lines.append(
+            _table_line(
+                (
+                    f"`{_cell(family)}`",
+                    str(max(r.variants_searched for r in members)),
+                    str(len(members)),
+                    str(sum(r.option_id in ranked for r in members)),
+                    protocols,
+                    p,
+                )
+            )
+        )
+    return lines
+
+
+def render_markdown(
+    rows: Iterable[LeaderboardRow],
+    *,
+    title: str,
+    public: bool,
+    min_bets: int = MIN_BETS,
+    min_meetings: int = MIN_MEETINGS,
+) -> str:
     """The leaderboard as Markdown: shrunk and ranked over every row, or, when ``public``, over
     the public view alone, with the withheld rows listed by option id and family only; the
     Capacity column is ``_capacity``'s.
 
-    The ranked table holds the rows that are not descriptive (ranked, then unmeasured); the
+    The ranked table holds the rows ``rank`` ranks under ``min_bets`` and ``min_meetings``, each
+    with its shrunk value and the shrunk value's lower bound; every other row that is not
+    descriptive follows in `## Listed, not ranked` with its reason and its return; the
     descriptive rows follow in their own section, unranked, in ``rank``'s order (measured by
-    family id then option id, then unmeasured); the public withheld list comes last."""
+    family id then option id, then unmeasured); then one line per family with its SPA p against
+    break-even; the public withheld list comes last."""
     rows = list(rows)
     _refuse_duplicates(rows)
     shown = public_view(rows) if public else shrink(rows)
@@ -571,13 +722,16 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
         "",
         f"Written by `{_WRITER}`; do not edit by hand.",
         "",
-        "Rows rank by expected return per ¥100 staked at the final price, shrunk toward their "
-        "pool's own mean (DerSimonian-Laird) or raw where a row has no standard error, highest "
-        "first; rows with no measured return come last, unranked. Descriptive rows (a "
-        "measurement that is not a return per ¥100 staked on a ticket, such as a pool-level "
-        "value) are not ranked: they are left out of the shrinkage and shown with their value "
-        "and bounds in their own section after the ranked table. Each CI bound is one-sided at "
-        "the level shown.",
+        "Rows rank by expected return per ¥100 actually staked at the final price, shrunk toward "
+        "their pool's own mean (DerSimonian-Laird), highest first, with the shrunk value's "
+        "one-sided lower bound beside it. A row ranks only with a positive standard error and "
+        f"at least {min_bets:,} bets (or races) or {min_meetings:,} meetings; every other row "
+        "stays on the record, listed after the ranked table with its reason (no measured return, "
+        "no standard error, or under the minimum size). Descriptive rows (a measurement that is "
+        "not a return per ¥100 staked on a ticket, such as a pool-level value or a statistic "
+        "that counts stake back on a skipped race) are not ranked: they are left out of the "
+        "shrinkage and shown with their value and bounds in their own section. Each CI bound is "
+        "one-sided at the level shown.",
         "",
         # Over every row, withheld ones included, public or not, by the ticket's decision (#449,
         # Context): a public-only total would understate the search. No other figure of a
@@ -608,16 +762,16 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
             *pool_lines,
             "",
         ]
-    ordered = rank(shown)
+    ordered = rank(shown, min_bets=min_bets, min_meetings=min_meetings)
     lines += [_table_line(_COLUMNS), _table_line(_ALIGN)]
     for ranked in ordered:
         row = ranked.row
-        if row.descriptive:
+        if ranked.rank is None:
             continue
         lines.append(
             _table_line(
                 (
-                    _NONE if ranked.rank is None else str(ranked.rank),
+                    str(ranked.rank),
                     _cell(row.option_id),
                     row.kind,
                     _cell(row.pool or ""),
@@ -626,6 +780,7 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
                     _figure(row.return_per_100),
                     _ci(row),
                     _figure(row.shrunk_per_100),
+                    _figure(row.shrunk_lo_per_100),
                     _n(row),
                     str(row.variants_searched),
                     _cell(", ".join(row.sources)),
@@ -633,6 +788,31 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
                 )
             )
         )
+    listed = [r for r in ordered if r.rank is None and not r.row.descriptive]
+    if listed:
+        lines += ["", _UNRANKED_HEADING, ""]
+        lines += [_table_line(_UNRANKED_COLUMNS), _table_line(_UNRANKED_ALIGN)]
+        for ranked in listed:
+            row = ranked.row
+            lines.append(
+                _table_line(
+                    (
+                        _cell(row.option_id),
+                        _cell(ranked.unranked_reason or ""),
+                        row.kind,
+                        _cell(row.pool or ""),
+                        _cell(row.segment),
+                        row.selection,
+                        _figure(row.return_per_100),
+                        _ci(row),
+                        _n(row),
+                        _meetings_cell(row),
+                        str(row.variants_searched),
+                        _cell(", ".join(row.sources)),
+                        _capacity(row, public=public),
+                    )
+                )
+            )
     descriptive = [ranked.row for ranked in ordered if ranked.row.descriptive]
     if descriptive:
         lines += ["", _DESCRIPTIVE_HEADING, ""]
@@ -656,6 +836,22 @@ def render_markdown(rows: Iterable[LeaderboardRow], *, title: str, public: bool)
                     )
                 )
             )
+    family_lines = _family_lines(rows, shown, ordered, public)
+    if family_lines:
+        lines += [
+            "",
+            _FAMILIES_HEADING,
+            "",
+            "Per family: its variants searched, its rows shown and ranked, the evaluation protocol "
+            "of its runs (a run that records none is protocol 1) and its selection-adjusted SPA "
+            "p-value against break-even (Hansen's SPA on per-meeting sums, raised for variants "
+            "the family searched beyond those measured; `docs/specs/leaderboard.md`), or — where "
+            "the family recorded none.",
+            "",
+            _table_line(_FAMILIES_COLUMNS),
+            _table_line(_FAMILIES_ALIGN),
+            *family_lines,
+        ]
     if public:
         withheld = sorted((r for r in rows if r.withheld), key=lambda r: (r.family_id, r.option_id))
         lines += ["", "## Withheld (D21)", ""]
@@ -709,13 +905,22 @@ def from_json(text: str) -> list[LeaderboardRow]:
 
 
 def write_leaderboard(
-    path: Path, rows: Iterable[LeaderboardRow], *, title: str, public: bool
+    path: Path,
+    rows: Iterable[LeaderboardRow],
+    *,
+    title: str,
+    public: bool,
+    min_bets: int = MIN_BETS,
+    min_meetings: int = MIN_MEETINGS,
 ) -> Path:
-    """Render and write through ``write_report`` with the union of the rendered rows' sources:
-    every row when private, the public rows when public. A path inside the repository is refused
-    when any rendered row is withheld, by its sources or by its licensed mark."""
+    """Render (``render_markdown`` with the minima) and write through ``write_report`` with the
+    union of the rendered rows' sources: every row when private, the public rows when public. A
+    path inside the repository is refused when any rendered row is withheld, by its sources or by
+    its licensed mark."""
     rows = list(rows)
-    text = render_markdown(rows, title=title, public=public)
+    text = render_markdown(
+        rows, title=title, public=public, min_bets=min_bets, min_meetings=min_meetings
+    )
     rendered = [r for r in rows if not r.withheld] if public else rows
     sources = tuple(sorted({s for r in rendered for s in r.sources}))
     if any(r.withheld for r in rendered):
@@ -735,6 +940,7 @@ Adapter = Callable[[RunRecord, int], list[LeaderboardRow]]
 BLOCK_FIELDS = ("kind", "pool", "rule", "selection", "payout_rate", "ci_level", "n_unit")
 _DEVELOPMENT = "development"
 _ALL = "all"
+FAMILY_SPA_METRIC = "family_spa_p"  # #1161: a family's selection-adjusted SPA p; gives no row
 _CONVENTION_METRIC = re.compile(r"(return_per_100|se_per_100|n_meetings)(?:\[(.+)\])?")
 
 
@@ -891,7 +1097,10 @@ def rows_from_registry(
     keeps its earlier row. Every
     row carries the family size as its variants searched, the run's ticket, sources and status
     (old 'rejected' and 'adopted' runs read like 'scored'), and ``licensed`` as
-    ``is_licensed_record`` (an adapter's row also keeps its own True).
+    ``is_licensed_record`` (an adapter's row also keeps its own True), the run's
+    ``params['protocol']`` as ``protocol`` when it is an int (#1141), and, on every row of a
+    family, ``family_spa_p`` from the latest development ``family_spa_p`` metric any of its
+    non-holdout runs recorded (#1161; the metric gives no row).
     """
     adapters = adapters or {}
     # one read of the registry; a family's size counts every run of it, holdout runs included
@@ -902,11 +1111,33 @@ def rows_from_registry(
         if record.holdout_open is None:
             families.setdefault(record.family_id, []).append(record)
     latest: dict[str, LeaderboardRow] = {}
+    spa_p: dict[str, float] = {}
     for family_id, runs in families.items():
         size = variant_count(all_runs[family_id])
         adapter = adapters.get(family_id)
         for record in runs:
             made, problem = _record_rows(record, size, adapter)
+            protocol = _protocol(record)
             for row in made or [_unmeasured_row(record, size, problem)]:
-                latest[row.option_id] = row
-    return list(latest.values())
+                latest[row.option_id] = dataclasses.replace(row, protocol=row.protocol or protocol)
+            p = _family_spa_p(record)
+            if p is not None:
+                spa_p[family_id] = p
+    return [dataclasses.replace(r, family_spa_p=spa_p.get(r.family_id)) for r in latest.values()]
+
+
+def _protocol(record: RunRecord) -> int | None:
+    """The evaluation protocol the run records in ``params['protocol']`` (#1141), or None."""
+    value = record.params.get("protocol")
+    return value if _is_int(value) and value >= 1 else None
+
+
+def _family_spa_p(record: RunRecord) -> float | None:
+    """The run's last development ``family_spa_p`` metric in [0, 1], or None."""
+    found = None
+    for metric in record.metrics:
+        value = metric.value
+        if metric.fold == _DEVELOPMENT and metric.metric == FAMILY_SPA_METRIC:
+            if _finite_number(value) and 0 <= value <= 1:
+                found = float(value)
+    return found

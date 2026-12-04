@@ -17,6 +17,7 @@ decisions (08 §5.2, §9.6, §9.9) and have no defaults: callers pass them from 
 evaluation config.
 """
 
+import math
 from collections.abc import Collection
 from dataclasses import dataclass
 from numbers import Integral, Real
@@ -231,6 +232,80 @@ def spa(
         pvalue_upper=float(p["upper"]),
         n_rules=rules.shape[1],
         family_size=family_size,
+        n_clusters=len(rules),
+    )
+
+
+def _inherited(p: float, ratio: float) -> float:
+    """``p`` raised for ``ratio`` = variants searched / variants measured >= 1, Šidák-style:
+    1 - (1 - p)^ratio. Equal to ``p`` at ratio 1, never below it, within [0, 1]."""
+    if ratio == 1 or p <= 0:
+        return p
+    if p >= 1:
+        return 1.0
+    return min(1.0, max(p, -math.expm1(ratio * math.log1p(-p))))
+
+
+def spa_vs_break_even(
+    returns: pd.DataFrame,
+    *,
+    clusters: pd.Series,
+    order: pd.Series,
+    block_size: float,
+    n_boot: int,
+    seed: int,
+    variants_searched: int,
+) -> SPAResult:
+    """A family's selection-adjusted SPA p-value against break-even (#1161).
+
+    ``returns`` holds each race's (or bet's) return per ¥100 staked, one column per measured
+    variant. The losses ``100 - return`` are summed per cluster (a meeting) in date order and
+    tested with ``spa``'s stationary bootstrap against a benchmark of 0, i.e. "no variant returns
+    more than its stake"; each p-value is (k + 1) / (n_boot + 1) for arch's k / n_boot, so it is
+    never 0. ``variants_searched`` (the family size, inherited variants included)
+    must be at least the number of columns; when it is larger each p-value is raised by
+    ``_inherited`` for the variants searched but not measured here. ``family_size`` is
+    ``variants_searched``, ``n_rules`` the columns tested."""
+    columns = list(returns.columns)
+    if not columns:
+        raise ValueError("returns have no variant column")
+    if len(set(columns)) != len(columns):
+        raise ValueError("returns have duplicate columns")
+    if (
+        isinstance(variants_searched, bool)
+        or not isinstance(variants_searched, Integral)
+        or variants_searched < len(columns)
+    ):
+        raise ValueError(
+            f"variants_searched must be a whole number of at least {len(columns)} (the variants "
+            f"measured), got {variants_searched!r}"
+        )
+    losses = 100.0 - returns.astype(float)
+    benchmark = pd.Series(0.0, index=returns.index)
+    bench, rules = _cluster_series(benchmark, losses, clusters, order)
+    test = SPA(
+        bench,
+        rules,
+        block_size=_block_size(block_size),
+        reps=n_boot,
+        bootstrap="stationary",
+        seed=seed,
+    )
+    test.compute()
+    ratio = int(variants_searched) / len(columns)
+
+    def adjusted(name: str) -> float:
+        # arch's p is k / n_boot; (k + 1) / (n_boot + 1) keeps a bootstrap p-value off 0
+        # (Davison and Hinkley 1997, Phipson and Smyth 2010), within 1 / (n_boot + 1) of arch's
+        p = (float(test.pvalues[name]) * n_boot + 1.0) / (n_boot + 1.0)
+        return _inherited(p, ratio)
+
+    return SPAResult(
+        pvalue=adjusted("consistent"),
+        pvalue_lower=adjusted("lower"),
+        pvalue_upper=adjusted("upper"),
+        n_rules=len(columns),
+        family_size=int(variants_searched),
         n_clusters=len(rules),
     )
 
