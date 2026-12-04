@@ -143,6 +143,7 @@ def make_row(option_id: str, **overrides) -> LeaderboardRow:
         "se_per_100": 3.0,
         "n": 500,
         "n_unit": "bets",
+        "n_meetings": 150,  # #1161: ranked only from 1,000 bets or 100 meetings
         "payout_rate": 0.8,
     }
     fields.update(overrides)

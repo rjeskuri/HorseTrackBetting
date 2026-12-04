@@ -319,8 +319,9 @@ _PIPE = re.compile(r"(?<!\\)\|")
 
 
 def tables(text: str) -> list[dict[str, str]]:
-    """Every row of the Markdown tables before the public withheld list, by column name, with
-    escaped pipes restored."""
+    """Every option row of the Markdown tables before the public withheld list (a table with an
+    Option column: since #1161 the ranked, unranked and descriptive tables; not the families'
+    SPA table), by column name, with escaped pipes restored."""
     found: list[dict[str, str]] = []
     columns: list[str] | None = None
     lines = text.split("## Withheld (D21)", 1)[0].splitlines()
@@ -334,7 +335,7 @@ def tables(text: str) -> list[dict[str, str]]:
             if columns is None:
                 columns = cells
                 i += 1  # the alignment line
-            else:
+            elif "Option" in columns:
                 found.append(dict(zip(columns, cells, strict=True)))
         i += 1
     return found
@@ -1209,15 +1210,18 @@ def test_the_command_writes_the_private_reports_under_the_data_dir(data, tmp_pat
     # the private text is task 2's rendering of every row, withheld ones with their figures
     assert text == render_markdown(rows, title=title_of(text), public=False)
     assert "84.00" in text and f"{META}/meta-a" in text
-    ranked = [(r["Rank"], r["Option"]) for r in tables(text)]
-    assert ranked[:5] == [
+    listed = [r for r in tables(text) if "Option" in r]
+    ranked = [(r["Rank"], r["Option"]) for r in listed if r.get("Rank", "").isdigit()]
+    assert ranked == [
         ("1", TICKET_ID),  # WIN, shrunk with flat:all toward their pool's mean, still above it
         ("2", f"{CONVENTION}/flat:all"),
         ("3", QUINELLA_ID),  # a pool of one keeps its raw return
-        ("4", f"{FAMILY_L}/{L_VARIANT}"),  # TRIO, no se: raw
-        ("5", f"{FAMILY_L}/{L_VARIANT}/comparator"),
     ]
-    assert {option for r, option in ranked[5:] if r == "—"} == {
+    # #1161: the Family L rows (TRIO, no se) no longer rank on their raw return; they are listed
+    # unranked beside the unmeasured rows
+    assert {r["Option"] for r in listed if not r.get("Rank", "").isdigit()} == {
+        f"{FAMILY_L}/{L_VARIANT}",
+        f"{FAMILY_L}/{L_VARIANT}/comparator",
         f"{CONVENTION}/flat:failed",
         f"{META}/meta-a",
         EMPTY_ID,
@@ -1256,7 +1260,9 @@ def test_the_private_json_carries_the_shrunk_values_the_markdown_shows(
     shown = {
         r["Option"]: r["Shrunk"]
         for r in tables((data / "reports" / "leaderboard-japan.md").read_text(encoding="utf-8"))
+        if "Shrunk" in r
     }
+    assert rankable <= set(shown), "the ranked rows show their shrunk value"
     for option, value in got.items():
         if option in shown:
             assert shown[option] == ("—" if value is None else f"{value:.2f}"), option
@@ -1341,7 +1347,9 @@ def test_the_committed_public_leaderboard_holds_public_rows_only():
     withheld = withheld_list(text)
     for row in tables(text):
         sources = (
-            () if row["Sources"] == "—" else tuple(s.strip() for s in row["Sources"].split(","))
+            ()
+            if row.get("Sources", "—") == "—"
+            else tuple(s.strip() for s in row["Sources"].split(","))
         )
         assert not is_withheld(sources), f"{row['Option']} names a withheld source"
         assert row["Option"] not in withheld, f"{row['Option']} is both shown and withheld"

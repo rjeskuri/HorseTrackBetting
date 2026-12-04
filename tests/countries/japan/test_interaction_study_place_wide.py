@@ -317,10 +317,20 @@ def test_the_records_give_each_member_a_ranked_place_and_wide_row(scored, tmp_pa
             row = ranked.get(f"{FAMILY}/{v.name}")
             assert row is not None, (member, pool, sorted(ranked))
             assert row.row.pool == pool and row.row.measured, (member, pool, row.row)
-            assert row.rank is not None, (member, pool)
+            # #1161: ranked only with a positive se and 1,000 bets or 100 meetings; else listed
+            assert (row.rank is not None) == big_enough(row.row), (member, pool, row.row)
     for pool in POOLS:
         in_pool = [r for r in ranked.values() if r.row.pool == pool and r.rank is not None]
-        assert len(in_pool) == len(data["p"]), pool
+        assert len(in_pool) == sum(
+            big_enough(r.row) for r in ranked.values() if r.row.pool == pool
+        ), pool
+
+
+def big_enough(row) -> bool:
+    """#1161's rule for a measured row: a positive se and at least 1,000 bets or 100 meetings."""
+    se = row.se()
+    bets = row.n if row.n is not None and row.n_unit in ("bets", "races") else 0
+    return se is not None and se > 0 and (bets >= 1000 or (row.n_meetings or 0) >= 100)
 
 
 # ---------------------------------------------------------------------------------------------
