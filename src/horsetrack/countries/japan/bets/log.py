@@ -13,6 +13,12 @@ in format 1, ``{seq, prev_sha256, record}``, is read and continued, append-only,
 a file may start with a run of format-1 lines, and once a format-2 line appears every later line is
 format 2. Both chain alike. A format-1 record is checked as a565ac0 checked a bet (no store order,
 no repeated-number rule, no WIN5 day key) and must have been written before ``FORMAT_2_SINCE``.
+
+The 即PAT placer (``bets/pat.py``, #1111) writes a format-2 line for every attempt, with ``source``
+``placer``, ``test``, ``attempt`` and ``decision``: only an attempt that moved money, or may have
+(``placed``, ``unconfirmed``), counts toward the day's staked total; a paper, refused or cancelled
+attempt records what was tried and stakes nothing. A hand-placed record carries none of these keys
+and counts as before.
 """
 
 from __future__ import annotations
@@ -50,7 +56,15 @@ DEVELOPMENT = "development"
 FIRST_SEQ = 1
 ZERO_SHA = "0" * 64
 REQUIRED = ("race_id", "pool", "combination", "stake_yen", "placed_utc")
-OPTIONAL = ("option_id", "note")
+PLACER = "placer"  # the ``source`` of the 即PAT placer's lines (bets/pat.py, #1111)
+PLACER_KEYS = ("source", "test", "attempt", "decision")
+OPTIONAL = ("option_id", "note", *PLACER_KEYS)
+# A placer line's ``attempt``: filled and cancelled unarmed (paper), a guardrail failed, no green
+# light in time, submitted and confirmed in the purchase history, submitted and not confirmed.
+ATTEMPTS = ("paper", "refused", "cancelled", "placed", "unconfirmed")
+STAKED_ATTEMPTS = ("placed", "unconfirmed")  # money moved, or may have: counted toward the cap
+BETTING_KEYS = frozenset({"day_cap_yen", "flat_stake_yen"})
+PLACER_CONFIG_PREFIX = "placer_"  # betting.yaml's keys of the placer, read by bets/pat.py
 ADDED = ("seq", "written_utc", "day_status", "over_cap", "off_flat")
 LINE_KEYS = frozenset({"seq", "prev_sha256", "record", "sha256"})
 FORMAT_1_LINE_KEYS = frozenset({"seq", "prev_sha256", "record"})  # a565ac0's line, read only
@@ -109,11 +123,19 @@ class _State:
 
 
 def load_limits() -> Limits:
-    """The committed day cap and flat stake, from countries/japan/config/betting.yaml."""
+    """The committed day cap and flat stake, from countries/japan/config/betting.yaml (its
+    ``placer_*`` keys are the placer's, read by ``bets/pat.py``)."""
     raw = load_country_yaml(COUNTRY, "betting")
-    if not {"day_cap_yen"} <= set(raw) <= {"day_cap_yen", "flat_stake_yen"}:
-        raise ValueError(f"betting.yaml takes day_cap_yen and flat_stake_yen, got {sorted(raw)}")
+    own = {key for key in raw if not str(key).startswith(PLACER_CONFIG_PREFIX)}
+    if not {"day_cap_yen"} <= own <= BETTING_KEYS:
+        raise ValueError(f"betting.yaml takes day_cap_yen and flat_stake_yen, got {sorted(own)}")
     return Limits(day_cap_yen=raw["day_cap_yen"], flat_stake_yen=raw.get("flat_stake_yen"))
+
+
+def stakes_money(record: dict[str, Any]) -> bool:
+    """Whether a record counts toward the day's staked total: a hand-placed bet (no ``attempt``),
+    or a placer attempt that was submitted (``STAKED_ATTEMPTS``)."""
+    return "attempt" not in record or record["attempt"] in STAKED_ATTEMPTS
 
 
 def _check_day(day: Any) -> None:
@@ -240,6 +262,25 @@ def _refusal(bet: Any, day: date, *, format_1: bool = False) -> str | None:
     note = bet.get("note")
     if note is not None and not isinstance(note, str):
         return f"has a note that is neither text nor null: {note!r}"
+    if any(key in bet for key in PLACER_KEYS):
+        return _placer_refusal(bet, format_1=format_1)
+    return None
+
+
+def _placer_refusal(bet: dict, *, format_1: bool) -> str | None:
+    """Why the placer keys of ``bet`` are not those of a placer line, or None."""
+    if format_1:
+        return f"has the placer's keys, which format 1 never wrote: {', '.join(PLACER_KEYS)}"
+    if bet.get("source") != PLACER:
+        return f"has placer keys without the source {PLACER!r}: {bet.get('source')!r}"
+    attempt = bet.get("attempt")
+    if not isinstance(attempt, str) or attempt not in ATTEMPTS:
+        return f"has an attempt other than {', '.join(ATTEMPTS)}: {attempt!r}"
+    if type(bet.get("test")) is not bool:
+        return f"has a test that is not true or false: {bet.get('test')!r}"
+    decision = bet.get("decision")
+    if decision is not None and (not isinstance(decision, str) or not decision.strip()):
+        return f"has a decision that is neither non-blank text nor null: {decision!r}"
     return None
 
 
@@ -308,7 +349,7 @@ def _parse(raw: bytes, path: Path, day: date) -> _State:
         prev = _sha(line)
     return _State(
         records=records,
-        staked_yen=sum(record["stake_yen"] for record in records),
+        staked_yen=sum(record["stake_yen"] for record in records if stakes_money(record)),
         held=any(record["day_status"] == HOLDOUT for record in records),
         next_seq=FIRST_SEQ + len(lines),
         last_sha=prev,
@@ -435,7 +476,8 @@ class BetLog:
                 "seq": state.next_seq,
                 "written_utc": datetime.now(timezone.utc).isoformat(),
                 "day_status": self._status(state),
-                "over_cap": state.staked_yen + stake > self._limits.day_cap_yen,
+                "over_cap": stakes_money(bet)
+                and state.staked_yen + stake > self._limits.day_cap_yen,
                 "off_flat": self._off_flat(stake),
             }
             body = {"seq": state.next_seq, "prev_sha256": state.last_sha, "record": record}
@@ -454,5 +496,6 @@ class BetLog:
         return [dict(record) for record in self._load().records]
 
     def staked_yen(self) -> int:
-        """The day's staked total, every bet in the file counted."""
+        """The day's staked total, every bet in the file counted (a placer attempt only once
+        submitted: ``stakes_money``)."""
         return self._load().staked_yen
