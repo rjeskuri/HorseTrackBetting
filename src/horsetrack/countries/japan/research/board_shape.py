@@ -1169,13 +1169,15 @@ def run_command(
     registry = default_registry(COUNTRY)
     spec = shape_spec(protocol)
     try:
-        _check_frozen(registry, spec)
+        spec_hash = _check_frozen(registry, spec)
     except FamilyNotFrozen as exc:
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
     frame, files, _ = ensemble._real_inputs(date.fromisoformat(end) if end else None, v2=True)
     if protocol == 2:  # #1148: the odds-matched null's board prices
-        frame = wc.with_board_odds(frame)
+        frame = wc.board_odds_or_failed(
+            frame, lambda error: _failed(registry, spec, spec_hash, error)
+        )
     result = run(
         files,
         frame=frame,

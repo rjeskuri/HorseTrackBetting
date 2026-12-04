@@ -2000,35 +2000,58 @@ def _report(
 
 
 def with_board_odds(frame: pd.DataFrame) -> pd.DataFrame:
-    """#1148: `frame` given `WIN_ODDS` in place (no copy of the frame), each T-11 and T-6 row's
-    Win price on that checkpoint's board (the master frame's `board_t11` / `board_t6` blocks, the
-    boards move_interaction's observed move reads), NaN at any other checkpoint or for a runner
-    its board lacks: the decision board, no price after it. Read column-scoped, a block and a
-    year at a time."""
+    """#1148: `frame` given `WIN_ODDS` in place (no copy of the frame), each decision row's Win
+    price on its checkpoint's board (the master frame's `board_t11` / `board_t6` blocks, the
+    boards move_interaction's observed move reads), NaN for a runner its board lacks: the
+    decision board, no price after it. A decision row is a T-11 or T-6 row with a finite
+    ln_q_proj; every other row (another or a NaN checkpoint, the form history's rows without a
+    projected price) gets NaN, and only the decision rows' years are read, column-scoped, a block
+    and a year at a time. A block year that cannot be read or joined (a missing file, no price
+    column, a duplicate runner) raises a ValueError naming the block and the year."""
     from horsetrack.countries.japan.frame.spec import frame_dir
 
     root = frame_dir() / "runners"
-    years = sorted({mining._as_day(v).year for v in pd.unique(frame["race_date"])})
-    races = pd.Index(pd.unique(frame["race_id"].astype(str)))
     checkpoint = frame["checkpoint"].to_numpy()
+    projected = np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float, na_value=np.nan))
+    codes, days = pd.factorize(frame["race_date"])
+    years = np.array([*(mining._as_day(v).year for v in days), -1], dtype=int)[codes]
     odds = np.full(len(frame), np.nan)
     for cp in CHECKPOINTS:
         name = f"board_t{cp}"
-        parts = []
-        for year in years:
-            part = pq.read_table(
-                root / name / f"{year}.parquet",
-                columns=["race_id", "horse_id", f"{name}_win_odds"],
-            ).to_pandas()
-            parts.append(part.loc[part["race_id"].astype(str).isin(races)])
-        board = pd.concat(parts, ignore_index=True).astype({"race_id": str, "horse_id": str})
-        at = np.flatnonzero(checkpoint == cp)
-        keys = frame.iloc[at][["race_id", "horse_id"]].astype(str).reset_index(drop=True)
-        got = keys.merge(board, on=["race_id", "horse_id"], how="left", validate="many_to_one")
-        odds[at] = got[f"{name}_win_odds"].to_numpy(dtype=float)
-        del board, parts, got
+        decision = (checkpoint == cp) & projected & (codes >= 0)
+        for year in sorted(set(years[decision].tolist())):
+            at = np.flatnonzero(decision & (years == year))
+            keys = frame.iloc[at][["race_id", "horse_id"]].astype(str).reset_index(drop=True)
+            path = root / name / f"{year}.parquet"
+            try:
+                part = pq.read_table(
+                    path, columns=["race_id", "horse_id", f"{name}_win_odds"]
+                ).to_pandas()
+                part = part.astype({"race_id": str, "horse_id": str})
+                part = part.loc[part["race_id"].isin(set(keys["race_id"]))]
+                got = keys.merge(
+                    part, on=["race_id", "horse_id"], how="left", validate="many_to_one"
+                )
+            except Exception as exc:
+                raise ValueError(
+                    f"{WIN_ODDS} from the {name} block, year {year} ({path}): "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+            odds[at] = got[f"{name}_win_odds"].to_numpy(dtype=float)
+            del part, got
     frame[WIN_ODDS] = odds
     return frame
+
+
+def board_odds_or_failed(frame: pd.DataFrame, failed: Callable[[str], None]) -> pd.DataFrame:
+    """#1148: `with_board_odds(frame)` for a protocol-2 command; a join that raises calls
+    `failed` with the error (the family's failed record) and re-raises, so the run never starts
+    and the command exits non-zero."""
+    try:
+        return with_board_odds(frame)
+    except Exception as exc:
+        failed(f"{type(exc).__name__}: {exc}")
+        raise
 
 
 watch_confirm_app = typer.Typer(
@@ -2091,13 +2114,13 @@ def run_command(
     registry = default_registry(COUNTRY)
     spec = flat_watch_spec(protocol) if flat_only else watch_spec(protocol)
     try:
-        _check_frozen(registry, spec, placebo=placebo)
+        spec_hash = _check_frozen(registry, spec, placebo=placebo)
     except FamilyNotFrozen as exc:
         typer.echo(f"stopped: {exc}", err=True)
         raise typer.Exit(1) from None
     frame, files, _ = ensemble._real_inputs(date.fromisoformat(end) if end else None, v2=True)
     if protocol == 2 and not placebo:  # #1148: the odds-matched null's board prices
-        frame = with_board_odds(frame)
+        frame = board_odds_or_failed(frame, lambda error: _failed(registry, spec, spec_hash, error))
     result = (run_placebo if placebo else run)(
         files,
         frame=frame,

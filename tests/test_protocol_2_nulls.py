@@ -72,6 +72,23 @@ run whose frame has no `win_odds` column raises a ValueError naming it after the
 appends the family's failed record (its notes' error naming `win_odds`), never a scored record
 without the null. Protocol-1 runs are unchanged: they need no `win_odds` and carry none of these.
 
+The board join (the command path). `horsetrack japan watch-confirm run --protocol 2` (flat or
+not) and `horsetrack japan board-shape run --protocol 2` price `ensemble._real_inputs`'s frame
+through `watch_confirm.with_board_odds(frame)`, reading `board_t<cp>/<year>.parquet` under
+`frame_dir() / "runners"` (column `board_t<cp>_win_odds`). A decision row is a row at T-11 or T-6
+with a finite ln_q_proj, the only rows a policy can bet or draw as a candidate; it gets its own
+checkpoint's board price (NaN for a runner its board lacks), as before. Every other row gets NaN
+`win_odds`: a row at another checkpoint or a NaN one, and a T-11 or T-6 row without ln_q_proj
+(the cached frame's form history: `market_form_run.build_frame` puts every row from 1987 at both
+checkpoints, long before the first board block of 2003, with no projected price). Only those
+rows' years may lack a block file. A year that holds no row at T-11 or T-6 is never read, even
+when its file exists. A decision row in a year without a block file is never priced NaN in
+silence: the run fails. A protocol-2 run whose join fails (that, or any exception reading a
+block) appends its family's failed record, with an error that names the block and its year or
+`win_odds`, and the command exits non-zero. The coder chooses the seam: the join inside the run
+or a guard in `run_command`. Protocol 1 and the placebo family (`--placebo`) read no board. On a
+data directory whose join would fail they run and score as before.
+
 The worlds: #1141's synthetic watch-confirm world (`watch_confirm_support.make_world`, its stack
 folds 2020-Q1 to 2021-Q2) with a race-day spine for the day cap, every winner paying `DIVIDEND`
 and a `win_odds` column built so the band settles the answer: at T-6 the winner at `ODDS_WON`
@@ -80,8 +97,12 @@ band). A T-6 policy's odds-matched draw then holds exactly its own winners, so e
 the policy's own uncapped return; banded on any other price, or against the capped return, it
 would not. The runs' day cap is `CAP_RUN` (five ¥1,000 tickets a day), so it binds and the capped
 and uncapped figures differ. Move interaction gets its own rows (its frozen-member p, the boards'
-`win_odds`, member_train_end). Every value is synthetic; the data directories, registries and
-configs are temporary.
+`win_odds`, member_train_end). The command tests drive the null world through typer's CliRunner.
+`ensemble._real_inputs` returns its frame without `win_odds`, plus a few races re-dated to
+`HISTORY_DAY` (1987) at T-11 and T-6 with no ln_q_proj. The board blocks hold the world's
+`win_odds` for every year it races and none for 1987. The spec makers return this module's small
+specs, frozen in the data directory's default registry. Every value is synthetic; the data
+directories, registries and configs are temporary.
 """
 
 from __future__ import annotations
@@ -97,12 +118,14 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 import pytest
+from typer.testing import CliRunner
 
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.holdout import is_holdout_day
-from horsetrack.core.eval.registry import Registry, _spec_hash
+from horsetrack.core.eval.registry import Registry, _spec_hash, default_registry
 from horsetrack.countries.japan.betting import day_cap
+from horsetrack.countries.japan.frame.spec import frame_dir
 from horsetrack.countries.japan.research import board_shape as bs
 from horsetrack.countries.japan.research import ensemble as E
 from horsetrack.countries.japan.research import move_interaction as mi
@@ -370,9 +393,10 @@ def watch_spec(protocol: int = 2, flat: bool = False):
     )
 
 
-def shape_spec():
+def shape_spec(protocol: int = 2):
+    extra = null_fields(bs.BoardShapeSpec) | {"day_cap_yen": CAP_RUN} if protocol == 2 else {}
     return bs.shape_spec(
-        protocol=2,
+        protocol=protocol,
         stack=stack_spec(),
         variables=("fav_share",),
         k_grid=RUN_KS,
@@ -381,8 +405,7 @@ def shape_spec():
         n_boot=30,
         seed=1141,
         flat_only=False,
-        day_cap_yen=CAP_RUN,
-        **null_fields(bs.BoardShapeSpec),
+        **extra,
     )
 
 
@@ -931,3 +954,295 @@ def test_a_protocol_2_run_without_the_win_price_is_a_failed_record(world, tmp_pa
     records = registry.records(spec1.family_id)
     assert records and all(r.status == "scored" for r in records), [r.status for r in records]
     assert not any("nulls" in r.params for r in records)
+
+
+# =========================================================================== 8. the board join
+
+HISTORY_DAY = date(1987, 6, 7)  # market_form_run.FRAME_START's year: no board block holds it
+
+
+def block_path(cp: int, year: int) -> Path:
+    """One master-frame board block year under the data directory set now."""
+    return frame_dir() / "runners" / f"board_t{cp}" / f"{year}.parquet"
+
+
+def write_block(cp: int, year: int, prices: pd.DataFrame, *, with_price: bool = True) -> Path:
+    """`prices` (race_id, horse_id, race_date, price) as the block year's file, its
+    `board_t<cp>_win_odds` the price; without `with_price`, a block year lacking that column."""
+    path = block_path(cp, year)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = prices[["race_id", "horse_id", "race_date"]].astype({"race_id": str, "horse_id": str})
+    if with_price:
+        out = out.assign(**{f"board_t{cp}_win_odds": prices["price"].to_numpy(dtype=float)})
+    else:
+        out = out.assign(**{f"board_t{cp}_win_pool": 1.0e6})
+    out.to_parquet(path, index=False)
+    return path
+
+
+# the join's hand-built races: two raced in years with board blocks, one more only on the blocks;
+# each runner a distinct price per checkpoint (J2020-R01's H04 missing from the T-6 board)
+JOIN_DAYS = {"J2020-R01": date(2020, 3, 7), "J2020-R09": date(2020, 3, 7)}
+JOIN_DAYS |= {"J2021-R03": date(2021, 5, 15)}
+T11_PRICES = {("J2020-R01", i): 2.0 + 1.5 * i for i in range(5)}
+T11_PRICES |= {("J2021-R03", i): 2.4 + 2.2 * i for i in range(4)}
+T11_PRICES |= {("J2020-R09", i): 99.0 for i in range(3)}
+T6_PRICES = {("J2020-R01", i): 30.0 - 4.0 * i for i in range(4)}
+T6_PRICES |= {("J2021-R03", i): 11.0 + 0.5 * i for i in range(4)}
+T6_PRICES |= {("J2020-R09", i): 98.0 for i in range(3)}
+
+
+def board_rows(prices: dict, year: int) -> pd.DataFrame:
+    rows = [
+        {"race_id": race, "horse_id": f"{race}-H{i:02d}", "race_date": JOIN_DAYS[race], "price": p}
+        for (race, i), p in prices.items()
+        if JOIN_DAYS[race].year == year
+    ]
+    return pd.DataFrame(rows)
+
+
+def join_rows(race: str, day: date, runners: int, cps, *, projected: bool) -> list[dict]:
+    """One race's rows at each of `cps` (NaN a NaN checkpoint); ln_q_proj uniform, or NaN when
+    not `projected` (the form history's rows)."""
+    return [
+        {
+            "race_id": race,
+            "horse_id": f"{race}-H{i:02d}",
+            "meeting_id": f"M{day:%Y%m%d}",
+            "race_date": day,
+            "checkpoint": float(cp),
+            "ln_q_proj": -math.log(runners) if projected else math.nan,
+            "won": i == 0,
+            "win_dividend": 450.0 if i == 0 else math.nan,
+            "starter": True,
+        }
+        for cp in cps
+        for i in range(runners)
+    ]
+
+
+def test_with_board_odds_prices_the_decision_rows_and_reads_no_other_year(tmp_path, monkeypatch):
+    """with_board_odds gives each T-11 and T-6 row with ln_q_proj its own board's price (NaN for
+    a runner the board lacks), and NaN to every other row: a T-3 row in a block year, the form
+    history's T-11 and T-6 rows without ln_q_proj in 1987 (no block file), and rows at another or
+    a NaN checkpoint in 1987 and in 2005 (whose block files are unreadable: a year without a
+    decision row is never read)."""
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(tmp_path / "data"))
+    for cp, prices in ((11, T11_PRICES), (6, T6_PRICES)):
+        for year in (2020, 2021):
+            write_block(cp, year, board_rows(prices, year))
+        block_path(cp, 2005).write_bytes(b"not a parquet file")
+        assert not block_path(cp, HISTORY_DAY.year).exists(), "premise: no 1987 block"
+    nan = math.nan
+    rows = [
+        *join_rows("J2020-R01", JOIN_DAYS["J2020-R01"], 5, (11, 6), projected=True),
+        *join_rows("J2021-R03", JOIN_DAYS["J2021-R03"], 4, (11, 6, 3), projected=True),
+        *join_rows("J1987-R01", HISTORY_DAY, 6, (11, 6), projected=False),
+        *join_rows("J1987-R02", HISTORY_DAY, 3, (20, nan), projected=True),
+        *join_rows("J2005-R01", date(2005, 4, 2), 4, (20, nan), projected=True),
+    ]
+    order = np.random.default_rng(1148).permutation(len(rows))
+    frame = pd.DataFrame([rows[i] for i in order]).reset_index(drop=True)
+    by_cp = {11.0: T11_PRICES, 6.0: T6_PRICES}
+    want = np.array(
+        [
+            by_cp.get(float(r.checkpoint), {}).get(
+                (r.race_id, int(r.horse_id.rsplit("-H", 1)[1])), nan
+            )
+            if math.isfinite(r.ln_q_proj)
+            else nan
+            for r in frame.itertuples(index=False)
+        ]
+    )
+    assert np.isfinite(want).sum() == 5 + 4 + 4 + 4, "premise: the decision rows priced"
+
+    got = wc.with_board_odds(frame.copy())
+    keys = ["race_id", "horse_id"]
+    assert len(got) == len(frame)
+    assert got[keys].astype(str).to_numpy().tolist() == frame[keys].to_numpy().tolist()
+    np.testing.assert_allclose(got[wc.WIN_ODDS].to_numpy(dtype=float), want, equal_nan=True)
+
+
+def history_rows(frame: pd.DataFrame, n_races: int = 3) -> pd.DataFrame:
+    """The cached frame's form history: the world's first races re-dated to HISTORY_DAY, at T-11
+    and T-6 as `market_form_run.build_frame` puts every row, with no ln_q_proj."""
+    first = min(frame["race_date"])
+    races = sorted(set(frame.loc[frame["race_date"] == first, "race_id"].astype(str)))[:n_races]
+    old = frame.loc[frame["race_id"].astype(str).isin(races)].copy()
+    tag = f"{first:%Y-%m-%d}"
+    assert all(tag in r for r in races), "premise: the world's race ids carry their day"
+    for col in ("race_id", "horse_id"):
+        old[col] = old[col].astype(str).str.replace(tag, f"{HISTORY_DAY:%Y-%m-%d}", regex=False)
+    old["meeting_id"] = f"H{HISTORY_DAY:%Y%m%d}"
+    old["race_date"] = HISTORY_DAY
+    old["ln_q_proj"] = math.nan
+    old["era_pre_reform"] = True
+    return with_spine(old)
+
+
+def write_world_blocks(frame: pd.DataFrame) -> None:
+    """The board blocks of every year the world races, each T-k row's `win_odds` its price."""
+    for cp in (11, 6):
+        at = frame.loc[frame["checkpoint"].to_numpy() == cp]
+        years = np.array([d.year for d in at["race_date"]])
+        for year in sorted(set(years.tolist())):
+            part = at.loc[years == year]
+            write_block(cp, year, part.assign(price=part[wc.WIN_ODDS].to_numpy(dtype=float)))
+
+
+COMMANDS = {
+    "watch_confirm": (wc.watch_confirm_app, ("run", "--protocol", "2", "--no-flat-only")),
+    "watch_confirm_flat": (wc.watch_confirm_app, ("run", "--protocol", "2", "--flat-only")),
+    "board_shape": (bs.board_shape_app, ("run", "--protocol", "2")),
+}
+
+
+@dataclass
+class Command:
+    specs: dict  # the spec each command runs: COMMANDS' studies, and "<study>_p1" for protocol 1
+    registry: Registry  # the data directory's default registry, every spec frozen in it
+
+
+def _maker(by_protocol: dict):
+    def make(protocol: int = 1, *args, **kwargs):
+        return by_protocol[int(protocol)]
+
+    return make
+
+
+def command_world(mp: pytest.MonkeyPatch, root: Path, world: S.World) -> Command:
+    """The null world behind the commands (module docstring)."""
+    data_dir = root / "data"
+    mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+    _forbid_holdout(mp)
+    assert not is_holdout_day("japan", HISTORY_DAY), "premise: a development day"
+    specs = {
+        "watch_confirm": watch_spec(2),
+        "watch_confirm_flat": watch_spec(2, flat=True),
+        "watch_confirm_p1": watch_spec(1),
+        "board_shape": shape_spec(2),
+        "board_shape_p1": shape_spec(1),
+    }
+    registry = default_registry("japan")
+    for name, spec in specs.items():
+        (bs if name.startswith("board_shape") else wc).freeze(registry, spec)
+    for name in ("watch_confirm", "watch_confirm_flat"):
+        wc.freeze_placebo(registry, specs[name])
+    write_world_blocks(world.frame)
+    files = S.write_members(world.members, root / "inputs")
+    frame = pd.concat([history_rows(world.frame), world.frame], ignore_index=True)
+    frame = frame.drop(columns=[wc.WIN_ODDS])
+
+    def real_inputs(end=None, v2=False, segment=""):
+        return frame.copy(), list(files), None
+
+    mp.setattr(E, "_real_inputs", real_inputs)
+    p1 = {1: specs["watch_confirm_p1"], 2: specs["watch_confirm"]}
+    mp.setattr(wc, "watch_spec", _maker(p1))
+    mp.setattr(wc, "flat_watch_spec", _maker({2: specs["watch_confirm_flat"]}))
+    mp.setattr(bs, "shape_spec", _maker({1: specs["board_shape_p1"], 2: specs["board_shape"]}))
+    return Command(specs, registry)
+
+
+def _errors(records) -> list[str]:
+    return [str((r.notes or {}).get("error", "")) for r in records if r.status == "failed"]
+
+
+def _said(out) -> str:
+    return f"exit {out.exit_code}: {out.output[-1500:]}\n{out.exception!r}"
+
+
+@pytest.mark.parametrize("study", sorted(COMMANDS))
+def test_a_protocol_2_run_prices_its_decision_rows_past_the_form_history(world, tmp_path, study):
+    """The command on a frame that, like the real cached one, holds T-11 and T-6 rows from 1987
+    without ln_q_proj and no 1987 board block: the run scores, no run-level failure, and every
+    Win policy's odds-matched null is drawn on the decision boards' prices (a T-6 policy's every
+    seed returns its own uncapped return, the band property of the world's T-6 board)."""
+    app, args = COMMANDS[study]
+    with pytest.MonkeyPatch.context() as mp:
+        cmd = command_world(mp, tmp_path, world)
+        assert not block_path(11, HISTORY_DAY.year).exists(), "premise: no 1987 block"
+        out = CliRunner().invoke(app, list(args))
+        records = cmd.registry.records(cmd.specs[study].family_id)
+    assert out.exit_code == 0, _said(out)
+    run_failed = [r for r in records if r.params.get("rule") == "run"]
+    assert not run_failed, _errors(run_failed)
+    checked = 0
+    for record in records:
+        if not is_win_policy(study, record):
+            continue
+        n, ret = own(record)
+        om = entry(record, "odds_matched")
+        assert not om.get("error"), (record.variant, om.get("error"))
+        if n and int(record.params["checkpoint"]) == 6:
+            got = [float(x) for x in om["return_per_100"]]
+            assert got == pytest.approx([ret] * len(SEEDS)), (record.variant, ret, got)
+            checked += 1
+    assert checked, f"premise: {study} has a T-6 policy with bets"
+
+
+# (checkpoint, year) of the block each failing join breaks; both years race decision rows
+JOIN_FAILURES = {"missing_year": (6, 2021), "unreadable_block": (11, 2020)}
+
+
+def break_join(case: str) -> None:
+    """missing_year: the T-6 block of 2021 deleted; unreadable_block: the T-11 block of 2020
+    rewritten without its win_odds column."""
+    cp, year = JOIN_FAILURES[case]
+    path = block_path(cp, year)
+    assert path.exists(), "premise: the world's block"
+    if case == "missing_year":
+        path.unlink()
+        return
+    prices = pd.read_parquet(path)
+    write_block(cp, year, prices.assign(price=math.nan), with_price=False)
+
+
+def unaffected(study: str, cmd: Command) -> list[tuple[tuple[str, ...], str]]:
+    """(args, family) of the runs that read no board: protocol 1, and the protocol-2 placebo
+    family of watch confirm (flat as the study)."""
+    if study == "board_shape":
+        return [(("run", "--protocol", "1"), cmd.specs["board_shape_p1"].family_id)]
+    flat = "--flat-only" if study.endswith("flat") else "--no-flat-only"
+    return [
+        (("run", "--protocol", "1", "--no-flat-only"), cmd.specs["watch_confirm_p1"].family_id),
+        (
+            ("run", "--protocol", "2", "--placebo", flat),
+            wc.placebo_family_id(cmd.specs[study]),
+        ),
+    ]
+
+
+@pytest.mark.parametrize("case", sorted(JOIN_FAILURES))
+@pytest.mark.parametrize("study", sorted(COMMANDS))
+def test_a_protocol_2_run_whose_board_join_fails_is_a_failed_record(world, tmp_path, study, case):
+    """A decision row's block year missing, or a block without its win_odds column: the
+    protocol-2 command exits non-zero and its family holds a failed record (no scored one) whose
+    error names the block and year or win_odds. On the same data directory, protocol 1 and the
+    placebo family read no board: they run and score."""
+    cp, year = JOIN_FAILURES[case]
+    app, args = COMMANDS[study]
+    runner = CliRunner()
+    with pytest.MonkeyPatch.context() as mp:
+        cmd = command_world(mp, tmp_path, world)
+        break_join(case)
+        out = runner.invoke(app, list(args))
+        records = cmd.registry.records(cmd.specs[study].family_id)
+        assert out.exit_code != 0, f"{study}: the run went on past a broken join; {_said(out)}"
+        assert records, f"{study}: the failed join left no record; {_said(out)}"
+        assert all(r.status == "failed" for r in records), [(r.variant, r.status) for r in records]
+        errors = _errors(records)
+        assert any("win_odds" in e or (f"board_t{cp}" in e and str(year) in e) for e in errors), (
+            errors
+        )
+        if case != "missing_year":
+            return
+        for args1, family in unaffected(study, cmd):
+            out = runner.invoke(app, list(args1))
+            assert out.exit_code == 0, (args1, _said(out))
+            records = cmd.registry.records(family)
+            assert any(r.status == "scored" for r in records), (args1, "no scored record")
+            run_failed = [r for r in records if r.params.get("rule") == "run"]
+            assert not run_failed, (args1, _errors(run_failed))
+            if "--placebo" not in args1:
+                assert not any("nulls" in r.params for r in records), args1
