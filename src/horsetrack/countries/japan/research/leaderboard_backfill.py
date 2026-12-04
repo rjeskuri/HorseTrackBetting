@@ -79,6 +79,11 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
   row '<family>/<variant>/vs-plain-e15'.
+- every #1029 same-race hedge family ('japan-hedge-same-race-*', one run per variant x
+  checkpoint: hedge, cover, upside and placebo): read as a #816 plan record (n in races, a
+  Forecast hedge unmeasured with its note); a record with day metrics also gives one descriptive
+  row '<family>/<variant>/<metric>' per day metric (the daily P&L's SD, the max drawdown, the
+  worst day, the median and worst intra-day drawdown), its value in yen, never ranked.
 
 Every other legacy family is unmeasured and takes its kind from ``LEGACY_KINDS``; #438's debut and
 maiden 'combined:' variants are models, their 'member:' variants members. Withheld rows
@@ -698,6 +703,52 @@ _coplacer_refine_rows = partial(
 )
 
 
+# #1029's same-race hedge families, one record per variant x checkpoint, read as plan records;
+# a record's day metrics (research/hedge_run.py's day_metrics, yen) as descriptive rows.
+_HEDGE_PREFIX = "japan-hedge-same-race-"
+_HEDGE_DAY_ROWS = {
+    "pnl_sd_yen": "the sample SD of the daily P&L, yen",
+    "max_drawdown_yen": "the largest fall of the cumulative daily P&L from its peak, yen",
+    "worst_day_yen": "the lowest daily P&L, yen",
+    "median_intraday_drawdown_yen": "the median of the days' intra-day drawdowns, yen",
+    "worst_intraday_drawdown_yen": "the largest intra-day drawdown, yen",
+}
+
+
+def _hedge_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A hedge record as its plan row; with an 'n_days' metric, also one descriptive row
+    '<family>/<variant>/<metric>' per day metric of ``_HEDGE_DAY_ROWS``, unmeasured where the
+    record has none (under two days for the SD, no day for the rest)."""
+    rows = _plans_rows(record, size)
+    found = _development(record)
+    if not rows or "n_days" not in found:
+        return rows
+    main = rows[0]
+    for name, text in _HEDGE_DAY_ROWS.items():
+        metric = found.get(name)
+        rows.append(
+            LeaderboardRow(
+                option_id=f"{main.option_id}/{name}",
+                family_id=main.family_id,
+                ticket=main.ticket,
+                kind="other",
+                pool=main.pool,
+                segment=main.segment,
+                rule=f"{main.rule}: {text}",
+                selection=main.selection,
+                sources=main.sources,
+                variants_searched=main.variants_searched,
+                status=main.status,
+                return_per_100=None if metric is None else metric.value,
+                n=None if metric is None else metric.n,
+                n_unit=None if metric is None else "days",
+                descriptive=True,  # yen, not a return per ¥100: shown, never ranked
+                note="yen at the flat stake" if metric is not None else "no value",
+            )
+        )
+    return rows
+
+
 # --------------------------------------------------------------------------- watch list (#1045)
 
 # research/watch_confirm.py's families, one record per variant.
@@ -961,9 +1012,9 @@ class _Adapters(Mapping):
     ``_floor_tail_favourite_rows`` for every #82 family, ``_predicted_final_rows`` for every
     #713 family, ``_mining_rows`` for every #808 confirmation family and #813
     gradient-boosting family, ``_plans_rows`` for every #816 plan family,
-    ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions family
-    and ``_coplacer_refine_rows`` for every #1028 co-placer refinement family, each by its
-    prefix."""
+    ``_watch_confirm_rows`` for every #1045 watch-list and #1069 absorption-interactions
+    family, ``_coplacer_refine_rows`` for every #1028 co-placer refinement family and
+    ``_hedge_rows`` for every #1029 same-race hedge family, each by its prefix."""
 
     def __getitem__(self, family_id: str) -> Adapter:
         if family_id in LEGACY_ADAPTERS:
@@ -990,6 +1041,8 @@ class _Adapters(Mapping):
             return _late_confirm_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
+        if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):
+            return _hedge_rows
         raise KeyError(family_id)
 
     def __iter__(self):
