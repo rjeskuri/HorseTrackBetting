@@ -107,17 +107,24 @@ def pulled_kinds(kinds: Iterable[str] | None) -> list[str]:
 
 
 def race_list(
-    start: date = FIRST_DAY, end: date | None = None, *, now: Callable[[], datetime] | None = None
+    start: date = FIRST_DAY,
+    end: date | None = None,
+    *,
+    now: Callable[[], datetime] | None = None,
+    today_after: timedelta | None = None,
 ) -> pd.DataFrame:
     """The jravan store's JRA races from `start` to `end` (inclusive) whose race day is over: the
     days before today in JST, today being `now()` (None: the module's `utc_now()`) in Asia/Tokyo.
     An `end` of None, today or later reads through yesterday; an earlier `end` narrows. Today's
     races and a later card's are never listed: the API answers them ret 0 with the boards so far,
-    which `run` would cache as pulled and never ask for again. Holdout days included (the owner's
-    decision of 2026-12-04: a download, not an opening). Reads only RACE_COLUMNS of
+    which `run` would cache as pulled and never ask for again. With `today_after` (#1132's evening
+    run), today is listed too once every one of its posts is at least `today_after` past (a post
+    that does not read keeps today out). Holdout days included (the owner's decision of
+    2026-12-04: a download, not an opening). Reads only RACE_COLUMNS of
     processed/jravan/races.parquet, never an outcome column."""
-    today = (utc_now() if now is None else now()).astimezone(TOKYO).date()
-    last = today - timedelta(days=1)
+    at = (utc_now() if now is None else now()).astimezone(timezone.utc)
+    today = at.astimezone(TOKYO).date()
+    last = today - timedelta(days=1) if today_after is None else today
     if end is not None:
         last = min(end, last)
     path = paths.processed_dir("jravan") / "races.parquet"
@@ -141,7 +148,21 @@ def race_list(
         dtype=object,
     )
     frame = frame[frame["venue"].isin(list(cache.VENUE_CODES))]
+    if today_after is not None:
+        todays = frame["race_date"] == today
+        posts = [post_utc(today, post) for post in frame.loc[todays, "post_time_local"]]
+        if not all(post is not None and post + today_after <= at for post in posts):
+            frame = frame[~todays]
     return frame.sort_values(["race_date", "race_id"], kind="stable").reset_index(drop=True)
+
+
+def post_utc(day: date, post: object) -> datetime | None:
+    """A JST post time `HH:MM` on `day` as an aware UTC time; None when it does not read."""
+    try:
+        hours, minutes = (int(part) for part in str(post).strip().split(":"))
+        return datetime.combine(day, dtime(hours, minutes), TOKYO).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 # ------------------------------------------------------------------ the login
@@ -284,10 +305,13 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     free_bytes: Callable[[str | Path], int] = disk_free,
     echo: Callable[[str], None] | None = None,
+    refresh: bool = False,
 ) -> RunReport:
     """Pull every race of `races` (a `race_id` column) and kind not yet cached (see the module
-    docstring). ValueError for an unknown kind or race id and Stop when another run is running,
-    before anything is sent; every other stop is the report's `stopped`."""
+    docstring); with `refresh` (#1132's settle run) every race and kind, a ret 0 reply replacing
+    the cached one and a failure leaving it as it was. ValueError for an unknown kind or race id
+    and Stop when another run is running, before anything is sent; every other stop is the
+    report's `stopped`."""
 
     def say(line: str) -> None:
         log.info(line)
@@ -302,7 +326,7 @@ def run(
         todo = []
         for kind in wanted:
             for item in targets:
-                if item.path(raw, kind).is_file():
+                if not refresh and item.path(raw, kind).is_file():
                     report.cached += 1
                 else:
                     todo.append((item, kind))

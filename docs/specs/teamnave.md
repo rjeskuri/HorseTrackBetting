@@ -21,7 +21,12 @@ horsetrack japan teamnave fetch [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--kinds
 horsetrack japan teamnave status [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 horsetrack japan teamnave build
 horsetrack japan teamnave coverage [--start YYYY-MM-DD] [--end YYYY-MM-DD]
+horsetrack japan teamnave fetch --days new [--start YYYY-MM-DD] [--end YYYY-MM-DD]   (#1132)
+horsetrack japan teamnave install-agent                                          (#1132)
+horsetrack japan teamnave parity                                                 (#1132)
 ```
+
+`fetch --days new`, `install-agent` and `parity` are in "Forward capture" below.
 
 | option | meaning |
 |---|---|
@@ -137,3 +142,93 @@ Win reply outside the vendor's gaps, the share of them with a Win snapshot stamp
 post - 1, - 2, - 3 and - 4 minutes (the post from the race day and `post_time_local`, JST), and
 the races with a Win reply in each kind of gap, kept out of the shares whole. The table is read
 through `core.eval.holdout.read_development`, so no holdout day is read or reported.
+
+## Forward capture
+
+Code: `teamnave/forward.py` and `teamnave/parity.py` (#1132, epic #1136). No new live polling:
+the forward pull reads Team-Nave's history after the day, and the logger is unchanged.
+
+### The nightly pull
+
+`horsetrack japan teamnave fetch --days new` (`forward.fetch_new`) pulls every race of
+`fetch.race_list` from `--start` (default 2020-09-26) to `--end` whose race day is not yet in
+`teamnave_odds` (any kind's file; the days come from each row group's `race_date` statistics, a
+row group being one race day, so no row is read), every pulled kind, holdout days included and
+flagged by `build`. A day already in the table gets no request, even for a kind it lacks; fill
+one by hand with `fetch --start D --end D`. The races go through `fetch.run`, so through its lock
+on `raw/teamnave/_fetch.lock`: while another Team-Nave fetch runs, `--days new` exits 1 with
+nothing sent. It is the only Team-Nave client the agent starts.
+
+- Today: `race_list(today_after=30 min)` lists today's races once every post of today is at least
+  30 minutes past (a post that does not read keeps today out); before that, only the days before
+  today, as #1129's rule.
+- Settling: a day pulled before 09:00 JST the next day (its LAST-ODDS board can come late) is
+  noted in `raw/teamnave/_early.json`. The first `--days new` at or after that time requests every
+  race and kind of the day again (`fetch.run(refresh=True)`: a ret 0 reply replaces the cached one,
+  a failure leaves it), and the day leaves the note once that run sends and fails nothing. A rerun
+  with every day settled and in the table sends nothing.
+
+`horsetrack japan teamnave install-agent` (`forward.install`, run by the owner) writes
+`~/Library/LaunchAgents/horsetrack.japan.teamnave-fetch.plist` and loads it with `launchctl
+bootstrap gui/<uid>` (a loaded job booted out first). The job runs `teamnave fetch --days new &&
+teamnave build` every day at 17:15 JST (about 30 minutes after the last JRA race) and at 09:00 JST
+(the settle run), each converted to the Mac's local zone when installed; a day without racing
+sends nothing. Its output goes to `logs/japan/teamnave-fetch.{out,err}.log` under the data dir.
+The evening run lists today only if the jravan races table already holds today's card; else the
+09:00 run takes the day.
+
+### Pool coverage near the close
+
+The live logger carries WIN, PLACE, QUINELLA and QUINELLA_PLACE (Wide) fully near the close,
+FORECAST, TRIO and BRACKET_QUINELLA sparsely, and no Trifecta. For the pools the logger carries
+sparsely or not at all, the forward Team-Nave pull is the source of record.
+
+### The parity report
+
+`horsetrack japan teamnave parity` (`parity.run`) compares the live logger with Team-Nave on
+every logged day (`odds_snapshots/jra/<YYYY-MM-DD>/`) from 2026-11-21, writes
+`$HORSETRACK_DATA_DIR/reports/teamnave-parity.md` through `write_report` (sources `teamnave`,
+`jra`, `jravan`) and appends one registry record to family `japan-teamnave-parity-v1` (frozen
+with `parity.family_spec()` before the first read; a failed run is appended as failed, then
+raised). A holdout day is counted (`holdout_days`) and never read: no date, race or figure of it
+in the report or the record. Post times: each meeting's `<VENUE>.races.json` sidecar, else the
+jravan races table.
+
+- Pools both sources carry: TAN = WIN, FUKU = PLACE, UMAFUKU = QUINELLA, WIDE = QUINELLA_PLACE.
+- A board is one (race, pool, JRA stamp): Team-Nave's `stamp_utc` (rlsdttm; PRE-LAST-ODDS and
+  LAST-ODDS have none and are no board) and the logger's `source_update_utc` (the final board has
+  none and is no board). Its prices are its priced combinations (odds not null; no `__pool__`
+  row) with `odds` and `odds_hi`; the logger's prices of a stamp are its first capture's.
+- `parity.match_boards`: every board of either source once, `identical` (same prices), `different`,
+  `teamnave_only` or `logged_only`, and `lag_s`, seconds from the stamp to the logger's first fetch
+  of it (`fetched_utc`, else `snapshot_utc`).
+- `parity.checkpoint_agreement`: for each race and pool both sources carry and k in 11, 6, 5, 4,
+  3, 2, 1, each side's latest stamp at or before post - k (inclusive). `same` when they are the
+  same stamp; when neither side has one, `same` is true (there is no board to act on either way).
+  Otherwise `reason`:
+  - `logger_miss`: Team-Nave's stamp is the later one (or the logger has none): the logger never
+    had that board;
+  - `late_publication`: the logger's is the later one and its first fetch came more than 120 s
+    after its stamp: JRA's page showed the board late, so a poll on Team-Nave's cadence could pass
+    it by;
+  - `teamnave_cadence`: the logger's is the later one, fetched within 120 s: Team-Nave's 2-minute
+    cadence holds no board at that stamp.
+- `agree_share` per pool and k: the share of races whose boards at post - k are the same.
+- `stamp_gap_min` per pool and k: the logger's chosen stamp less Team-Nave's, in minutes, over the
+  races with a board on both sides, as a mean and a median. A positive value says Team-Nave's last
+  board before the close is systematically older than the live one.
+- The report also gives the match counts and `lag_s`'s median and 90th percentile per pool, the
+  shares per day, and every race x pool x k whose boards differ, by race id and reason. The record's
+  metrics are `agree_share_t<k>` and `stamp_gap_mean_min_t<k>` / `stamp_gap_median_min_t<k>`, one
+  fold per pool.
+
+### `as_teamnave`
+
+`parity.as_teamnave(rows, teamnave=None)` thins a live board series (odds-log rows) to the stamps
+Team-Nave has: a row stays, unchanged and in order, when its (race_id, pool, source_update_utc)
+is a Team-Nave stamp of that race and pool (every kind Team-Nave carries: TAN, FUKU, UMAFUKU,
+WAKU = BRACKET_QUINELLA, WIDE, UMATAN = FORECAST, SANFUKU = TRIO). A row without a stamp (the
+final board) and a pool Team-Nave does not carry (TIERCE: SANTAN is not pulled, #1131) keep
+nothing. `teamnave` None reads `teamnave_odds` for the rows' races through `read_development`.
+A forward evaluation reports each feature on both cadences: the live rows and `as_teamnave` of
+them.
