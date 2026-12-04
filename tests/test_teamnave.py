@@ -1967,3 +1967,439 @@ def test_a_zero_price_in_any_spelling_is_unpriced_and_keeps_its_row_and_stamp(
     first = [r for r in rows if r["stamp_label"] == "202110082200"]
     assert len(first) == len(keys), "the all-zero snapshot keeps a row per combination"
     assert all(r["stamp_utc"] is not None for r in first)
+
+
+# ---------------------------------------------------------------------------------------------
+# Ticket #1137: an abandoned race is never asked for; a ret -100 reply is a permanent no-race
+# ---------------------------------------------------------------------------------------------
+#
+# Contract pinned here (the coder follows it):
+# - `fetch.RACE_COLUMNS` holds "status". `fetch.race_list(start, end, *, now=None,
+#   include_abandoned=False)` leaves out a race whose jravan `status` is "abandoned";
+#   include_abandoned=True keeps it, the frame then carrying a `status` column. Any other status
+#   (run, scheduled, null) is listed.
+# - `fetch.run(races, ..., retry_permanent=False)`: a row of `races` whose `status` column is
+#   "abandoned" is never requested, retry_permanent or not, and is counted once per race in
+#   `RunReport.abandoned`. A reply whose ret is the integer -100 ("Parameters error.": no such
+#   race) is never cached, is recorded once in raw/teamnave/_failures.jsonl (cache.FAILURES) with
+#   `"permanent": true`, counts in `RunReport.no_race` (race x kind) and not in `failed`, never
+#   counts toward the error streak, and is not asked for again unless a run passes
+#   retry_permanent=True. Every other failure keeps #1129's rules (streak of 5, asked again).
+# - `fetch.status(races)` gains the columns `abandoned` (each pulled kind of a race whose `status`
+#   is "abandoned") and `no_race` (no cache file, a permanent failure recorded), apart from
+#   `failed` and `pending`.
+# - CLI: `teamnave fetch --retry-permanent`; `teamnave fetch` hands the run the abandoned races so
+#   its report counts them; `teamnave status` and `teamnave coverage` show them (the coverage
+#   report's `| kind | year | ...` table carries `abandoned` and `no_race` beside `failed`); the
+#   vendor gaps stay in the shares table.
+
+NO_RACE = fixture("no_race_reply.json")  # {"ret": -100, "msg": "Parameters error."}
+NO_RACE_SHAPES = (NO_RACE, b'{"results": {}, "ret": -100, "msg": "synthetic: race not held"}')
+FAILURES_FILE = "_failures.jsonl"
+KYO_ABANDONED = [jra(date(2025, 2, 8), "KYO", n) for n in range(1, 13)]
+KYO_RERUN = [jra(date(2025, 2, 10), "KYO", n) for n in range(1, 13)]
+STATE_NAMES = ("pulled", "empty", "failed", "pending", "abandoned", "no_race")
+
+
+def write_races_status(data: Path, rows: list[tuple[str, str, str | None]]) -> None:
+    """The jravan store's races with their `status`, one row group per race day."""
+    folder = data / "processed" / "jravan"
+    folder.mkdir(parents=True, exist_ok=True)
+    schema = arrow_schema("races")
+    out = []
+    for race_id, post, state in rows:
+        _, day, venue, race_no = race_id.split(":")
+        out.append(
+            {
+                "jurisdiction": "jra",
+                "race_id": race_id,
+                "meeting_id": race_id.rsplit(":", 1)[0],
+                "race_date": date.fromisoformat(day),
+                "venue": venue,
+                "race_no": int(race_no),
+                "season": day[:4],
+                "post_time_local": post,
+                "status": state,
+                "source_race_key": f"{day[:4]}{VENUE_CODES[venue]}0101{race_no}",
+            }
+        )
+    table = pa.Table.from_pylist(out, schema=schema)
+    with pq.ParquetWriter(folder / "races.parquet", schema) as writer:
+        for day in sorted({r["race_date"] for r in out}):
+            part = table.filter(pc.equal(table["race_date"], pa.scalar(day, pa.date32())))
+            writer.write_table(part, row_group_size=part.num_rows)
+
+
+def status_frame(states: dict[str, str | None]) -> pd.DataFrame:
+    """race_list's shape with the `status` column include_abandoned=True gives."""
+    frame = races_frame(list(states))
+    frame["status"] = list(states.values())
+    return frame
+
+
+def failure_lines(world: World) -> list[dict[str, Any]]:
+    path = world.raw / FAILURES_FILE
+    if not path.is_file():
+        return []
+    return [json.loads(t) for t in path.read_text(encoding="utf-8").splitlines() if t.strip()]
+
+
+def failure_key(race_id: str, kind: str) -> tuple[str, str, str, str]:
+    _, day, venue, race_no = race_id.split(":")
+    return day.replace("-", ""), VENUE_CODES[venue], race_no, kind
+
+
+def line_key(line: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(line.get(k) for k in ("opdt", "rcs", "rno", "kind"))
+
+
+def state_counts(world: World, races: pd.DataFrame) -> dict[tuple[str, int], dict[str, int]]:
+    out = {}
+    for row in records(world.fetch.status(races)):
+        out[(str(row["kind"]), int(row["year"]))] = {n: int(row[n]) for n in STATE_NAMES}
+    return out
+
+
+def counted(**given: int) -> dict[str, int]:
+    return {name: given.get(name, 0) for name in STATE_NAMES}
+
+
+def offline_cli(world: World, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The CLI's fetch on the fake API, clock and disk; returns the list its run reports go to."""
+    world.box.keychain.items.append((SERVICE, CLUB, PASSWORD))
+    monkeypatch.setattr(world.fetch, "utc_now", world.clock.now)
+    real_run = world.fetch.run
+    reports_seen: list[Any] = []
+
+    def offline_run(races: pd.DataFrame, **kwargs: Any) -> Any:
+        kwargs.setdefault("transport", httpx.MockTransport(world.server.handler))
+        kwargs.setdefault("now", world.clock.now)
+        kwargs.setdefault("sleep", world.clock.sleep)
+        kwargs.setdefault("clock", world.clock.monotonic)
+        kwargs.setdefault("free_bytes", lambda path: PLENTY)
+        report = real_run(races, **kwargs)
+        reports_seen.append(report)
+        return report
+
+    monkeypatch.setattr(world.fetch, "run", offline_run)
+    return reports_seen
+
+
+# (race_id, post, jravan status): 13 abandoned races (Kyoto's 12 of 2025-02-08, rerun 02-10 as
+# races of their own, and one of 2021), 15 listed (run, null and scheduled alike)
+ABANDONED_TABLE: list[tuple[str, str, str | None]] = [
+    ("jra:2021-10-09:TOK:05", "12:20", "abandoned"),
+    ("jra:2021-10-09:TOK:06", "12:50", None),
+    ("jra:2021-10-10:HSN:01", "10:05", "scheduled"),
+    *((r, "10:00", "abandoned") for r in KYO_ABANDONED),
+    ("jra:2025-02-09:TOK:01", "10:05", "run"),
+    *((r, "10:00", "run") for r in KYO_RERUN),
+]
+ABANDONED_IDS = [r for r, _, s in ABANDONED_TABLE if s == "abandoned"]
+LISTED_IDS = [r for r, _, s in ABANDONED_TABLE if s != "abandoned"]
+
+
+def test_the_race_list_leaves_out_abandoned_races_unless_asked(world: World) -> None:
+    write_races_status(world.data, ABANDONED_TABLE)
+    now = lambda: jst(2026, 12, 5, 10, 0)  # noqa: E731
+
+    assert "status" in world.fetch.RACE_COLUMNS
+    listed = world.fetch.race_list(now=now)
+    assert sorted(str(r) for r in listed["race_id"]) == sorted(LISTED_IDS)
+
+    everything = world.fetch.race_list(now=now, include_abandoned=True)
+    assert sorted(str(r) for r in everything["race_id"]) == sorted(r for r, _, _ in ABANDONED_TABLE)
+    marked = {str(r) for r, s in zip(everything["race_id"], everything["status"], strict=True)
+              if s == "abandoned"}  # fmt: skip
+    assert marked == set(ABANDONED_IDS)
+
+    since = date(2025, 1, 1)
+    narrowed = world.fetch.race_list(start=since, now=now)
+    assert sorted(str(r) for r in narrowed["race_id"]) == sorted(
+        r for r in LISTED_IDS if day_of(r) >= since
+    )
+    narrowed_all = world.fetch.race_list(start=since, now=now, include_abandoned=True)
+    assert sum(1 for s in narrowed_all["status"] if s == "abandoned") == len(KYO_ABANDONED)
+
+
+ABANDONED_RUN_CASES = {
+    "kyoto's abandoned day and its rerun": (
+        {**{r: "abandoned" for r in KYO_ABANDONED}, **{r: "run" for r in KYO_RERUN[:3]}},
+        12,
+    ),
+    "one abandoned race among others": (
+        {R1: "run", R2: "abandoned", R3: None, "jra:2021-10-10:HSN:06": "scheduled"},
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(ABANDONED_RUN_CASES))
+def test_an_abandoned_race_is_never_requested_and_is_counted_in_the_run_report(
+    world: World, case: str
+) -> None:
+    states, n_abandoned = ABANDONED_RUN_CASES[case]
+    races = status_frame(states)
+    abandoned = [r for r, s in states.items() if s == "abandoned"]
+    listed = [r for r, s in states.items() if s != "abandoned"]
+    kinds = ["TAN", "WAKU"]
+
+    report = world.run(races, kinds=kinds)
+    assert report.stopped is None, report.stopped
+    assert Counter(world.server.keys()) == Counter({(r, k): 1 for r in listed for k in kinds})
+    assert report.abandoned == n_abandoned == len(abandoned)
+    assert not [r for r in abandoned for k in PULLED if world.cache(r, k).exists()]
+    assert not failure_lines(world), "an abandoned race is not a failure"
+
+    first = len(world.server.hits)
+    again = world.run(races, kinds=kinds, retry_permanent=True)
+    assert world.server.hits[first:] == [], "an abandoned race was asked for on a retry run"
+    assert again.abandoned == n_abandoned
+
+
+def test_teamnave_fetch_never_requests_an_abandoned_race_and_reports_the_count(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horsetrack.cli import app
+
+    write_races_status(world.data, ABANDONED_TABLE)
+    seen = offline_cli(world, monkeypatch)
+    runner = CliRunner()
+
+    result = runner.invoke(app, ["japan", "teamnave", "fetch", "--start", "2021-01-01",
+                                 "--kinds", "TAN"])  # fmt: skip
+    assert result.exit_code == 0, plain(result.output)
+    assert Counter(world.server.keys()) == Counter({(r, "TAN"): 1 for r in LISTED_IDS})
+    assert seen[-1].abandoned == len(ABANDONED_IDS) == 13
+
+    result = runner.invoke(app, ["japan", "teamnave", "fetch", "--start", "2025-01-01",
+                                 "--kinds", "TAN", "--retry-permanent"])  # fmt: skip
+    assert result.exit_code == 0, plain(result.output)
+    assert len(world.server.hits) == len(LISTED_IDS), "nothing new to ask for"
+    assert seen[-1].abandoned == len(KYO_ABANDONED) == 12
+
+
+def test_twelve_no_race_replies_in_a_row_never_stop_the_run_and_are_not_asked_again(
+    world: World,
+) -> None:
+    """Kyoto's abandoned day, listed as run (the table not yet saying so): every race answers
+    ret -100 in TAN and FUKU, twelve in a row per kind; the rerun's races answer as usual."""
+    ids = [*KYO_ABANDONED, *KYO_RERUN[:2]]
+    races = races_frame(ids)
+    kinds = ["TAN", "FUKU"]
+    dead = [(r, k) for k in kinds for r in KYO_ABANDONED]
+    for i, key in enumerate(dead):
+        world.server.queued[key] = [NO_RACE_SHAPES[i % 2]]
+    stubborn = (KYO_ABANDONED[0], "TAN")
+    world.server.queued[stubborn] = [NO_RACE, NO_RACE]  # -100 again on the retry run
+
+    report = world.run(races, kinds=kinds)
+    assert report.stopped is None, report.stopped
+    assert Counter(world.server.keys()) == Counter({(r, k): 1 for r in ids for k in kinds})
+    assert report.no_race == len(dead) == 24
+    assert report.failed == 0, "a no-race reply is not a failed pull"
+    assert report.pulled == 4
+    assert not [key for key in dead if world.cache(*key).exists()], "a -100 reply was cached"
+    lines = failure_lines(world)
+    assert Counter(line_key(line) for line in lines) == Counter(
+        {failure_key(*key): 1 for key in dead}
+    )
+    assert all(line.get("permanent") is True and line.get("ret") == -100 for line in lines)
+    assert state_counts(world, races)[("TAN", 2025)] == counted(pulled=2, no_race=12)
+
+    first = len(world.server.hits)
+    second = world.run(races, kinds=kinds)
+    assert second.stopped is None
+    assert world.server.hits[first:] == [], "a permanent no-race was asked for again"
+    assert len(failure_lines(world)) == len(dead), "a permanent no-race is recorded once"
+
+    first = len(world.server.hits)
+    retried = world.run(races, kinds=kinds, retry_permanent=True)
+    assert retried.stopped is None
+    assert Counter(world.server.keys(world.server.hits[first:])) == Counter(
+        {key: 1 for key in dead}
+    )
+    assert retried.no_race == 1
+    after = state_counts(world, races)
+    assert after[("TAN", 2025)] == counted(pulled=13, no_race=1)
+    assert after[("FUKU", 2025)] == counted(pulled=14)
+    assert not world.cache(*stubborn).exists()
+
+
+OTHER_ERRORS = {
+    "ret -991": ERROR_BODY,
+    "no ret": BAD_PARAMS,
+    "ret -1 with results": b'{"results": {}, "ret": -1, "msg": "synthetic refusal 4Q"}',
+    "ret -101": b'{"ret": -101, "msg": "Parameters error."}',
+    "ret '-100' as text": b'{"ret": "-100", "msg": "Parameters error."}',
+}
+
+
+@pytest.mark.parametrize("case", list(OTHER_ERRORS))
+def test_the_error_streak_still_trips_on_other_errors_after_no_race_replies(
+    world: World, case: str
+) -> None:
+    """Twelve -100 replies, then five other failures in a row: the run stops on the fifth, and
+    those five (not the twelve) are asked for again by the next run."""
+    ids = [jra(date(2021, 10, 9), "TOK", n) for n in range(1, 13)]
+    ids += [jra(date(2021, 10, 10), "HSN", n) for n in range(1, 9)]
+    races = races_frame(ids)
+    dead, failing, untouched = ids[:12], ids[12:17], ids[17:]
+    for race_id in dead:
+        world.server.queued[(race_id, "TAN")] = [NO_RACE]
+    for race_id in failing:
+        world.server.queued[(race_id, "TAN")] = [OTHER_ERRORS[case]]
+
+    report = world.run(races, kinds=["TAN"])
+    assert report.stopped, "five failures in a row should stop the run"
+    assert world.server.keys() == [(r, "TAN") for r in [*dead, *failing]]
+    assert report.no_race == 12 and report.failed == 5
+    permanent = {line_key(line) for line in failure_lines(world) if line.get("permanent")}
+    assert permanent == {failure_key(r, "TAN") for r in dead}
+
+    first = len(world.server.hits)
+    world.run(races, kinds=["TAN"])
+    assert world.server.keys(world.server.hits[first:]) == [
+        (r, "TAN") for r in [*failing, *untouched]
+    ]
+    counts = state_counts(world, races)[("TAN", 2021)]
+    assert counts == counted(pulled=8, no_race=12)
+
+
+def test_teamnave_fetch_retry_permanent_asks_for_a_no_race_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horsetrack.cli import app
+
+    ids = [R1, R2, "jra:2021-10-09:TOK:03"]
+    write_races_status(world.data, [(r, "15:40", "run") for r in ids])
+    seen = offline_cli(world, monkeypatch)
+    world.server.queued[(R2, "TAN")] = [NO_RACE]
+    runner = CliRunner()
+    argv = ["japan", "teamnave", "fetch", "--start", "2021-10-01", "--kinds", "TAN"]
+
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 0, plain(result.output)
+    assert sorted(world.server.keys()) == sorted((r, "TAN") for r in ids)
+    assert seen[-1].no_race == 1
+
+    first = len(world.server.hits)
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 0, plain(result.output)
+    assert world.server.hits[first:] == [], "the no-race was asked for without --retry-permanent"
+
+    first = len(world.server.hits)
+    result = runner.invoke(app, [*argv, "--retry-permanent"])
+    assert result.exit_code == 0, plain(result.output)
+    assert world.server.keys(world.server.hits[first:]) == [(R2, "TAN")]
+    assert world.cache(R2, "TAN").is_file()
+
+
+# One scenario for status and coverage: 2022-07-31 is a vendor final-only day.
+SEP_PULLED_GAP = "jra:2022-07-31:SAP:01"  # a TAN reply on a final-only day: pulled, final_only
+SEP_ABANDONED_GAP = "jra:2022-07-31:SAP:02"  # abandoned on that day: abandoned, never a gap
+SEP_NO_RACE = "jra:2022-08-06:NII:01"  # TAN -100: no_race
+SEP_FAILED = "jra:2022-08-06:NII:02"  # TAN -991: failed
+SEP_ABANDONED = "jra:2022-08-06:NII:03"
+SEP_PENDING = "jra:2022-08-07:NII:01"  # never asked
+SEP_ABANDONED_23 = "jra:2023-05-07:TOK:01"  # on a final-only day too
+SEP_NO_RACE_23 = ["jra:2023-05-13:TOK:02", "jra:2023-05-13:TOK:03"]
+SEP_STATES: dict[str, str | None] = {
+    SEP_PULLED_GAP: "run",
+    SEP_ABANDONED_GAP: "abandoned",
+    SEP_NO_RACE: "run",
+    SEP_FAILED: "run",
+    SEP_ABANDONED: "abandoned",
+    SEP_PENDING: "run",
+    SEP_ABANDONED_23: "abandoned",
+    **{r: "run" for r in SEP_NO_RACE_23},
+}
+# by hand, (kind, year) -> counts, for TAN and for every other pulled kind (nothing asked)
+SEP_WANT = {
+    ("TAN", 2022): counted(pulled=1, failed=1, pending=1, abandoned=2, no_race=1),
+    ("TAN", 2023): counted(abandoned=1, no_race=2),
+    ("other", 2022): counted(pending=4, abandoned=2),
+    ("other", 2023): counted(pending=2, abandoned=1),
+}
+
+
+def put_separation(world: World) -> pd.DataFrame:
+    write_races_status(world.data, [(r, "15:40", s) for r, s in SEP_STATES.items()])
+    world.put(SEP_PULLED_GAP, "TAN", reply("TAN", [("LAST-ODDS", {"01": "2.2"})]))
+    for race_id in (SEP_NO_RACE, *SEP_NO_RACE_23):
+        world.server.queued[(race_id, "TAN")] = [NO_RACE]
+    world.server.queued[(SEP_FAILED, "TAN")] = [ERROR_BODY]
+    report = world.run(races_frame([SEP_NO_RACE, SEP_FAILED, *SEP_NO_RACE_23]), kinds=["TAN"])
+    assert report.stopped is None, report.stopped
+    return status_frame(SEP_STATES)
+
+
+def assert_separated(got: dict[tuple[str, int], dict[str, int]]) -> None:
+    for kind in PULLED:
+        for year in (2022, 2023):
+            want = SEP_WANT[(kind if kind == "TAN" else "other", year)]
+            assert got[(kind, year)] == want, (kind, year, got[(kind, year)])
+
+
+def test_status_shows_abandoned_and_no_race_apart_from_failed_and_pending(world: World) -> None:
+    races = put_separation(world)
+    assert_separated(state_counts(world, races))
+
+
+def test_teamnave_status_shows_abandoned_and_no_race_apart_from_failed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horsetrack.cli import app
+
+    put_separation(world)
+    monkeypatch.setattr(world.fetch, "utc_now", world.clock.now)
+    result = CliRunner().invoke(app, ["japan", "teamnave", "status", "--start", "2022-01-01"])
+    assert result.exit_code == 0, plain(result.output)
+    lines = [line.split() for line in plain(result.output).splitlines() if line.strip()]
+    head = lines[0]
+    got = {}
+    for cells in lines[1:]:
+        row = dict(zip(head, cells, strict=True))
+        got[(row["kind"], int(row["year"]))] = {n: int(row[n]) for n in STATE_NAMES}
+    assert_separated(got)
+
+
+def markdown_rows(text: str) -> list[dict[str, str]]:
+    """The rows of the report's `| kind | year | ...` table."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        head = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and head[:2] == ["kind", "year"]:
+            rows = []
+            for body in lines[i + 2 :]:
+                if not body.startswith("|"):
+                    break
+                cells = [c.strip() for c in body.strip().strip("|").split("|")]
+                rows.append(dict(zip(head, cells, strict=True)))
+            return rows
+    raise AssertionError("no | kind | year | table in the report")
+
+
+def test_teamnave_coverage_shows_abandoned_and_no_race_apart_from_gaps_and_failed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horsetrack.cli import app
+
+    tables, coverage = world.load("tables"), world.load("coverage")
+    races = put_separation(world)
+    tables.build()
+    monkeypatch.setattr(world.fetch, "utc_now", world.clock.now)
+
+    result = CliRunner().invoke(app, ["japan", "teamnave", "coverage", "--start", "2022-01-01"])
+    assert result.exit_code == 0, plain(result.output)
+    written = sorted((world.data / "reports").rglob("teamnave-coverage.md"))
+    assert len(written) == 1, written
+    got = {}
+    for row in markdown_rows(written[0].read_text(encoding="utf-8")):
+        got[(row["kind"], int(row["year"]))] = {n: int(row[n]) for n in STATE_NAMES}
+    assert_separated(got)
+
+    shares = {int(r["year"]): r for r in records(coverage.board_shares(races))}
+    assert int(shares[2022]["final_only"]) == 1, "only the pulled race is in the vendor gap"
+    assert int(shares[2022]["races"]) == 0
+    assert 2023 not in shares or int(shares[2023]["final_only"]) == 0

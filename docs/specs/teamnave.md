@@ -17,7 +17,7 @@ its own; no frame block (#1130) and no merge with the jravan or logger tables. T
 ## Commands
 
 ```
-horsetrack japan teamnave fetch [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--kinds TAN,FUKU,...]
+horsetrack japan teamnave fetch [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--kinds TAN,FUKU,...] [--retry-permanent]
 horsetrack japan teamnave status [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 horsetrack japan teamnave build
 horsetrack japan teamnave coverage [--start YYYY-MM-DD] [--end YYYY-MM-DD]
@@ -28,23 +28,30 @@ horsetrack japan teamnave coverage [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 | `--start` | the first race day; default 2020-09-26 |
 | `--end` | the last race day; default, and never later than, the last race day that is over: yesterday in JST |
 | `--kinds` | comma-separated kinds; default all seven pulled kinds. An unknown kind, or SANTAN, exits 2 before the keychain is read or anything is written |
+| `--retry-permanent` | `fetch` only: ask again for the races and kinds recorded as a permanent no-race (`ret` -100); abandoned races are never asked for, with it or without |
 
 `fetch` pulls; `status` prints, per kind and year, the races `pulled` (a cached reply with rows),
 `empty` (a cached reply without: the pool was not sold), `failed` (no reply cached, a failure
-recorded), `pending` (neither) and `not_pulled` (SANTAN); `build` writes `teamnave_odds`;
+recorded), `pending` (neither), `abandoned` (each pulled kind of a race jravan marks abandoned),
+`no_race` (no reply cached, a permanent no-race recorded) and `not_pulled` (SANTAN); vendor gaps
+are not a status, they are in the coverage report's shares table; `build` writes `teamnave_odds`;
 `coverage` writes the private coverage report. `fetch` exits 1 when it stops early, with the
 reason.
 
 ## The race list
 
-`fetch.race_list(start, end, *, now)`: the JRA races of the jravan store
+`fetch.race_list(start, end, *, now, include_abandoned=False)`: the JRA races of the jravan store
 (`processed/jravan/races.parquet`) from `start` to `end`, both inclusive, whose race day is over:
 before today in JST, today being `now()` (default `fetch.utc_now()`) in Asia/Tokyo. An `end` of
 none, today or later reads through yesterday; an earlier `end` narrows. Today's races and a later
 card's are never listed, by `fetch`, `status` or `coverage`: the API answers a race not yet run
 with `ret` 0 and the boards so far, which the fetch would cache as pulled and, being resumable,
-never ask for again. It reads only
-`jurisdiction, race_id, race_date, venue, race_no, post_time_local`, never an outcome column,
+never ask for again. A race whose `status` is `abandoned` (69 since 2020-09-26 when #1137 was
+filed) is left out unless `include_abandoned` (#1137): the API answers it `ret` -100. `fetch`,
+`status` and `coverage` list them, and `fetch.run` counts each abandoned race once
+(`RunReport.abandoned`) and never asks for it. It reads only
+`jurisdiction, race_id, race_date, venue, race_no, post_time_local, status`, never an outcome
+column,
 since it includes holdout days: the owner decided on 2026-12-04 that the pull downloads them too
 ("a download, not a holdout opening"). The table flags their rows (`is_holdout_day`), and every
 reader keeps them out unless a `LockedHoldout.open` is on record.
@@ -101,6 +108,11 @@ SANTAN's impossible ones): no row.
   invalid; a reply without `ret`, the bad-parameter reply) and a failed request are never cached:
   they are recorded as failed and asked for again by the next run. A `ret` -205 stops the run; so
   do five failures in a row.
+- `ret` -100 (the integer; `"Parameters error."`: the vendor has no such race, #1137) is a
+  permanent no-race: never cached, recorded once with `"permanent": true`, counted in
+  `RunReport.no_race` and not as failed, neither part of the five in a row nor resetting them,
+  and not asked for again unless a run passes `--retry-permanent`. A `"-100"` as text is an
+  ordinary failure.
 
 ## The raw cache
 
@@ -110,8 +122,10 @@ level 19, written atomically (a temp file beside it, then `os.replace`). An entr
 `raw/teamnave/odds/` that is not a date (the bridge's `_errors.jsonl`, a `_quarantine/`) is never
 a race day, and nothing under it is a reply. Failures go to `raw/teamnave/_failures.jsonl`, one
 JSON line `{opdt, rcs, rno, kind, ret, msg, utc}` each (`msg` the server's message, or the
-reply's `code` when it has no `ret`, or the HTTP status or error type of a failed request); the
-bridge's `odds/_errors.jsonl` is read as a failure record too and never written.
+reply's `code` when it has no `ret`, or the HTTP status or error type of a failed request), and
+`"permanent": true` on a `ret` -100 line; a race and kind whose last line there is permanent is a
+permanent no-race. The bridge's `odds/_errors.jsonl` is read as a failure record too (never
+permanent) and never written.
 
 ## Vendor gaps
 
@@ -132,7 +146,8 @@ made up for a gap.
 
 `horsetrack japan teamnave coverage` writes `$HORSETRACK_DATA_DIR/reports/teamnave-coverage.md`
 through `write_report` (sources `teamnave` and `jravan`, for the post times): the races pulled per
-year and kind (`status` over the development races), and per year the development races with a
+year and kind (`status` over the development races, abandoned races included, so `abandoned` and
+`no_race` stand apart from `failed`), and per year the development races with a
 Win reply outside the vendor's gaps, the share of them with a Win snapshot stamped exactly at
 post - 1, - 2, - 3 and - 4 minutes (the post from the race day and `post_time_local`, JST), and
 the races with a Win reply in each kind of gap, kept out of the shares whole. The table is read

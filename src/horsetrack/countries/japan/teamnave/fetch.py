@@ -1,6 +1,6 @@
 """`horsetrack japan teamnave fetch` and `status` (#1129): Team-Nave's GAMBLE-OS odds history for
 every JRA race from 2020-09-26 to the last race day that is over (JST; `race_list`) into the raw
-cache (`cache.py`). Spec: docs/specs/teamnave.md.
+cache (`cache.py`), less the races jravan marks abandoned (#1137). Spec: docs/specs/teamnave.md.
 
 One POST per race and kind to API_URL (form: tncid, tncpw, gkindcd=100, opdt, rcs, rno, kind,
 opt=ALL), through `core.ingest.fetcher.Fetcher.request` (pace and breaker: `config/teamnave.yaml`),
@@ -11,7 +11,10 @@ and kind with a cache file is never asked for again. No request starts 06:00 <= 
 08:00. Free disk under MIN_FREE_BYTES stops the run before the next request. A ret 0 reply is
 cached as served; any other reply or a failed request is recorded (cache.FAILURES) and asked for
 again by the next run; ret -205 (the licence in use elsewhere) stops the run, as do
-MAX_ERROR_STREAK failures in a row. The login (`keychain_credentials`) goes only into the POST
+MAX_ERROR_STREAK failures in a row. A race whose `status` is "abandoned" is never asked for, only
+counted. Ret -100 ("Parameters error.": no such race, #1137) is a permanent no-race: never
+cached, recorded once with `permanent: true`, never part of the error streak, and asked for again
+only by a run with `retry_permanent`. The login (`keychain_credentials`) goes only into the POST
 body, built at send time; a server message that echoes it is redacted before it is recorded.
 """
 
@@ -53,15 +56,19 @@ TOKYO = ZoneInfo("Asia/Tokyo")
 FIRST_DAY = date(2020, 9, 26)  # the first day with the snapshot history
 PULLED = ("TAN", "FUKU", "UMAFUKU", "WAKU", "WIDE", "UMATAN", "SANFUKU")  # in pull order
 NOT_PULLED = ("SANTAN",)  # follow-up #1131
-STATES = ("pulled", "empty", "failed", "pending", "not_pulled")
+STATES = ("pulled", "empty", "failed", "pending", "abandoned", "no_race", "not_pulled")
 MIN_FREE_BYTES = 40 * 10**9
 WINDOW = (dtime(6, 0), dtime(8, 0))  # maintenance, JST: start inclusive, end exclusive
 LICENCE_IN_USE = -205
+NO_RACE = -100  # "Parameters error.": the vendor has no such race (#1137)
+ABANDONED = "abandoned"  # jravan races.status of a race not run
 MAX_ERROR_STREAK = 5
 KEYCHAIN_SERVICE = "horsetrack-teamnave"
 SECURITY = "/usr/bin/security"  # absolute: no `security` earlier on PATH sees the lookup
 LOCK = "_fetch.lock"  # under raw/teamnave
-RACE_COLUMNS = ("jurisdiction", "race_id", "race_date", "venue", "race_no", "post_time_local")
+RACE_COLUMNS = (
+    "jurisdiction", "race_id", "race_date", "venue", "race_no", "post_time_local", "status"
+)  # fmt: skip
 
 log = logging.getLogger(__name__)
 _ACCOUNT = re.compile(r'^\s*"acct"<blob>="(.*)"\s*$', re.MULTILINE)
@@ -80,6 +87,9 @@ class RunReport:
     sent: int = 0  # race x kind requested
     pulled: int = 0  # ret 0 replies cached (a pool not sold too; `status` tells them apart)
     failed: int = 0  # recorded failed
+    no_race: int = 0  # race x kind answered ret -100 this run (permanent; not in `failed`)
+    known_no_race: int = 0  # race x kind with a permanent no-race recorded, not asked for
+    abandoned: int = 0  # races of `races` jravan marks abandoned, never asked for
     stopped: str | None = None
 
 
@@ -107,7 +117,11 @@ def pulled_kinds(kinds: Iterable[str] | None) -> list[str]:
 
 
 def race_list(
-    start: date = FIRST_DAY, end: date | None = None, *, now: Callable[[], datetime] | None = None
+    start: date = FIRST_DAY,
+    end: date | None = None,
+    *,
+    now: Callable[[], datetime] | None = None,
+    include_abandoned: bool = False,
 ) -> pd.DataFrame:
     """The jravan store's JRA races from `start` to `end` (inclusive) whose race day is over: the
     days before today in JST, today being `now()` (None: the module's `utc_now()`) in Asia/Tokyo.
@@ -115,7 +129,8 @@ def race_list(
     races and a later card's are never listed: the API answers them ret 0 with the boards so far,
     which `run` would cache as pulled and never ask for again. Holdout days included (the owner's
     decision of 2026-12-04: a download, not an opening). Reads only RACE_COLUMNS of
-    processed/jravan/races.parquet, never an outcome column."""
+    processed/jravan/races.parquet, never an outcome column. A race whose `status` is "abandoned"
+    is left out unless `include_abandoned` (#1137); the frame carries `status` either way."""
     today = (utc_now() if now is None else now()).astimezone(TOKYO).date()
     last = today - timedelta(days=1)
     if end is not None:
@@ -137,10 +152,13 @@ def race_list(
             "venue": table["venue"].to_pylist(),
             "race_no": table["race_no"].to_pylist(),
             "post_time_local": table["post_time_local"].to_pylist(),
+            "status": table["status"].to_pylist(),
         },
         dtype=object,
     )
     frame = frame[frame["venue"].isin(list(cache.VENUE_CODES))]
+    if not include_abandoned:
+        frame = frame[frame["status"] != ABANDONED]
     return frame.sort_values(["race_date", "race_id"], kind="stable").reset_index(drop=True)
 
 
@@ -284,10 +302,13 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     free_bytes: Callable[[str | Path], int] = disk_free,
     echo: Callable[[str], None] | None = None,
+    retry_permanent: bool = False,
 ) -> RunReport:
     """Pull every race of `races` (a `race_id` column) and kind not yet cached (see the module
-    docstring). ValueError for an unknown kind or race id and Stop when another run is running,
-    before anything is sent; every other stop is the report's `stopped`."""
+    docstring); a race whose `status` (when the frame has one) is "abandoned" is only counted,
+    and a permanent no-race is asked for again only with `retry_permanent`. ValueError for an
+    unknown kind or race id and Stop when another run is running, before anything is sent; every
+    other stop is the report's `stopped`."""
 
     def say(line: str) -> None:
         log.info(line)
@@ -296,17 +317,24 @@ def run(
 
     wanted = pulled_kinds(kinds)
     targets = cache.races(races)
+    abandoned = _abandoned(races)
     raw = paths.raw_dir(SOURCE)
-    report = RunReport()
+    report = RunReport(abandoned=sum(item.race_id in abandoned for item in targets))
     with _exclusive(raw):
+        permanent = cache.permanent_failures(raw)
         todo = []
         for kind in wanted:
             for item in targets:
+                if item.race_id in abandoned:
+                    continue
                 if item.path(raw, kind).is_file():
                     report.cached += 1
+                elif item.failure_key(kind) in permanent and not retry_permanent:
+                    report.known_no_race += 1
                 else:
                     todo.append((item, kind))
-        say(f"teamnave fetch: {len(todo)} to request, {report.cached} already cached")
+        say(f"teamnave fetch: {len(todo)} to request, {report.cached} already cached, "
+            f"{report.known_no_race} known no-race, {report.abandoned} abandoned")  # fmt: skip
         if not todo:
             return report
         data = paths.data_dir()
@@ -350,11 +378,19 @@ def run(
                     report.pulled += 1
                     streak = 0
                     continue
+                line: dict[str, object] = {
+                    "opdt": item.opdt, "rcs": item.rcs, "rno": item.rno, "kind": kind, "ret": ret,
+                    "msg": reason, "utc": now().isoformat(timespec="seconds"),
+                }  # fmt: skip
+                if ret == NO_RACE:  # permanent: not a failed pull, not part of the streak
+                    report.no_race += 1
+                    if item.failure_key(kind) not in permanent:  # recorded once
+                        cache.record_failure(raw, {**line, "permanent": True})
+                    say(f"  no such race {where}: ret {ret} ({reason}); not asked again")
+                    continue
                 report.failed += 1
                 streak += 1
-                cache.record_failure(raw, {"opdt": item.opdt, "rcs": item.rcs, "rno": item.rno,
-                                           "kind": kind, "ret": ret, "msg": reason,
-                                           "utc": now().isoformat(timespec="seconds")})  # fmt: skip
+                cache.record_failure(raw, line)
                 say(f"  failed {where}: {reason}")
                 if report.stopped is None and streak >= MAX_ERROR_STREAK:
                     report.stopped = (
@@ -365,8 +401,17 @@ def run(
         del login, secrets
     if report.stopped:
         say(report.stopped)
-    say(f"teamnave fetch: {report.sent} requested, {report.pulled} cached, {report.failed} failed")
+    say(f"teamnave fetch: {report.sent} requested, {report.pulled} cached, {report.failed} failed, "
+        f"{report.no_race} no such race")  # fmt: skip
     return report
+
+
+def _abandoned(races: pd.DataFrame) -> set[str]:
+    """The race ids of `races` whose `status` is "abandoned" (none without the column)."""
+    if "status" not in races.columns:
+        return set()
+    pairs = zip(races["race_id"], races["status"], strict=True)
+    return {str(race_id) for race_id, state in pairs if state == ABANDONED}
 
 
 def _low_disk(free: int) -> str:
@@ -379,19 +424,26 @@ def _low_disk(free: int) -> str:
 
 def status(races: pd.DataFrame) -> pd.DataFrame:
     """One row per kind (all eight) and year of `races`: the races `pulled` (a cache file with
-    rows), `empty` (a cache file without: the pool not sold), `failed` (no cache file, a failure
-    recorded), `pending` (none of these) and `not_pulled` (SANTAN)."""
+    rows), `empty` (a cache file without: the pool not sold), `abandoned` (a race whose `status`
+    is "abandoned", #1137), `no_race` (no cache file, a permanent no-race recorded), `failed` (no
+    cache file, another failure recorded), `pending` (none of these) and `not_pulled` (SANTAN)."""
     targets = cache.races(races)
+    abandoned = _abandoned(races)
     raw = paths.raw_dir(SOURCE)
     failures = cache.recorded_failures(raw)
+    permanent = cache.permanent_failures(raw)
     counts: dict[tuple[str, int], Counter[str]] = {}
     for item in targets:
         for kind in parse.KINDS:
             if kind not in PULLED:
                 state = "not_pulled"
+            elif item.race_id in abandoned:
+                state = "abandoned"
             elif (path := item.path(raw, kind)).is_file():
                 rows = cache.file_has_rows(path, race_id=item.race_id, kind=kind)
                 state = "pulled" if rows else "empty"
+            elif item.failure_key(kind) in permanent:
+                state = "no_race"
             elif item.failure_key(kind) in failures:
                 state = "failed"
             else:
