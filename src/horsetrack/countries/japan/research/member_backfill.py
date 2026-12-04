@@ -39,7 +39,9 @@ in quarters of member predictions.
 - freezes its spec (`backfill_spec`, naming `train_start`) on `family_name(spec, train_start)`,
   `<family_id>-from<YYYYMMDD>-confirmation`, read by `leaderboard_backfill` as mining rows, and
   appends one record per (run, checkpoint, k) there (bets as the confirmation's: Win 100 yen at
-  p / exp(ln_q_proj) >= k under the day cap, the meeting bootstrap with `n_boot` replicates), a
+  p / exp(ln_q_proj) >= k under the family's race-day cap, #1162: the frozen body's
+  `research_day_cap_yen`, betting.yaml's when it is first frozen, none as committed; the meeting
+  bootstrap with `n_boot` replicates), a
   member that predicts no race being failed at every k; writes the private report (JRA-VAN, D21)
   through `write_report`.
 
@@ -63,7 +65,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -232,8 +234,11 @@ def _refuse(frame: pd.DataFrame, spec: MiningSpec, train_start: date, out_dir: P
 # --------------------------------------------------------------------------- the spec
 
 
-def backfill_spec(spec: MiningSpec, *, train_start: date, n_boot: int = 1000) -> dict:
-    """The run's pre-registered spec (plain JSON), frozen on `family_name(spec, train_start)`."""
+def backfill_spec(
+    spec: MiningSpec, *, train_start: date, n_boot: int = 1000, record: Mapping | None = None
+) -> dict:
+    """The run's pre-registered spec (plain JSON), frozen on `family_name(spec, train_start)`;
+    `record` is its day-cap record (`day_cap.cap_record`), betting.yaml's research cap without."""
     if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 1:
         raise ValueError(f"n_boot must be a positive integer, got {n_boot!r}")
     scheme = dataclasses.asdict(load_country_scheme(COUNTRY))
@@ -266,10 +271,9 @@ def backfill_spec(spec: MiningSpec, *, train_start: date, n_boot: int = 1000) ->
             "seed": int(spec.seed),
         },
         "bets": mining.BETS,
-        "day_cap": day_cap.CAP_YEN,
         "selection": "predicted_final@T-<checkpoint>",
         "comparators": dict(mining.COMPARATORS),
-    }
+    } | (day_cap.cap_record() if record is None else dict(record))
 
 
 # --------------------------------------------------------------------------- folds and screen
@@ -464,6 +468,7 @@ def _table_rows(
     n_boot: int,
     level: float,
     checkpoint: int,
+    cap_yen: int | None,
 ) -> list[dict]:
     """One table row per k: the confirmation's figures, failed at every k without a row."""
     folds = "; ".join(notes)
@@ -482,7 +487,13 @@ def _table_rows(
         row = scored | {"k": float(k), "log_loss_gain": gain}
         try:
             row |= mining._settle(
-                rows, float(k), n_boot=n_boot, level=level, seed=spec.seed, checkpoint=checkpoint
+                rows,
+                float(k),
+                n_boot=n_boot,
+                level=level,
+                seed=spec.seed,
+                checkpoint=checkpoint,
+                cap_yen=cap_yen,
             )
             row |= {"status": "scored", "error": ""}
         except Exception as exc:  # a k that cannot be settled is a failed record
@@ -505,6 +516,7 @@ def _records(
     sha: str,
     level: float,
     sources: tuple[str, ...],
+    cap_yen: int | None,
 ):
     tested = len(spec.features) * len(spec.checkpoints)
     for row in table.itertuples(index=False):
@@ -521,7 +533,7 @@ def _records(
             "ci_level": level,
             "variants_searched": tested,
             "spec_hash": spec_hash,
-        } | mining.cap_params(row._asdict())
+        } | mining.cap_params(row._asdict(), cap_yen=cap_yen)
         if row.run == "placebo":
             params["shuffle_seed"] = int(spec.seed)
         metrics: list[FoldMetric] = []
@@ -574,6 +586,7 @@ def _report(
     selections: pd.DataFrame,
     missing: pd.DataFrame,
     ids: list[str],
+    cap_yen: int | None,
 ) -> str:
     fmt = mining._fmt
     lines = [
@@ -583,7 +596,7 @@ def _report(
         f"- method: {METHOD}",
         f"- placebo: {PLACEBO}, seed {spec.seed}",
         f"- bets: {mining.BETS}; k grid {', '.join(f'{float(k):g}' for k in spec.k_grid)}",
-        f"- day cap: {day_cap.CAP_YEN} yen per race day (D19)",
+        f"- day cap: {day_cap.cap_text(cap_yen)}, as the family is frozen (D19)",
         f"- registry runs: {len(ids)}, failed {int((table['status'] == 'failed').sum())}",
         "",
         "| run | T-k | k | member | status | races | bets | return per ¥100 | lo | hi | LL gain |",
@@ -631,8 +644,9 @@ def backfill(
     sources = tuple(sources)
     days_all = _refuse(frame, spec, train_start, out_dir)
     family = family_name(spec, train_start)
-    body = backfill_spec(spec, train_start=train_start, n_boot=n_boot)
-    spec_hash = registry.freeze_family(family, body)
+    record = day_cap.cap_record(registry.frozen_spec(family))
+    body = backfill_spec(spec, train_start=train_start, n_boot=n_boot, record=record)
+    spec_hash, cap_yen = registry.freeze_family(family, body), day_cap.frozen_cap(body)
     members_dir = paths.data_dir() / "features" / COUNTRY / "members"
     level = mining._ci_level()
 
@@ -689,7 +703,14 @@ def backfill(
                 scored = _scored_rows(data, preds, at)
             base = {"run": run, "checkpoint": int(cp), "member": name}
             rows += _table_rows(
-                scored, spec, base, notes, n_boot=n_boot, level=level, checkpoint=cp
+                scored,
+                spec,
+                base,
+                notes,
+                n_boot=n_boot,
+                level=level,
+                checkpoint=cp,
+                cap_yen=cap_yen,
             )
             del data
     order = ["run", "checkpoint", "k", "member", "n_bets", "n_refunds", "return_per_100", "ci_lo"]
@@ -708,13 +729,14 @@ def backfill(
             sha=mining._commit(),
             level=level,
             sources=sources,
+            cap_yen=cap_yen,
         )
     )
     ids = mining._append_all(registry, records)
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{family}-{stamp}.md",
-        _report(spec, family, train_start, table, selections, missing_table, ids),
+        _report(spec, family, train_start, table, selections, missing_table, ids, cap_yen),
         sources=sources,
     )
     return Backfill(
