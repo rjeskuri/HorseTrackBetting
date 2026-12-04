@@ -42,9 +42,12 @@ ln_q_proj and win_dividend.
 
 The confirmation half (#808) confirms the survivors walk-forward on the later years.
 `confirmation_spec(spec, discovery, *, n_boot)` is its pre-registered spec: the survivors with
-their signs, the checkpoints, the k grid, the fold scheme of config/folds.yaml, the ridge, the
-bootstrap (D7's level from config/scoring.yaml, its replicates and seed) and the comparators (the
-crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation`.
+their signs, the checkpoints, the k grid, the fold scheme of config/folds.yaml, the ridge (the
+spec's `ridge`, #1042: `RIDGE` = 0, the unpenalised fit, unless a family fixes another; a
+negative or non-finite ridge is refused with ValueError when the spec is built), the bootstrap
+(D7's level from config/scoring.yaml, its replicates and seed) and the comparators (the crowd
+alone and the placebo). The caller freezes it on `<family_id>-confirmation`. Discovery always
+fits unpenalised, whatever the spec's ridge.
 `confirm(frame, spec, discovery, *, registry, out_dir, n_boot)`:
 
 - refuses, before any fit, record or file: a frame with a holdout day, a missing column (ln_q_proj,
@@ -58,7 +61,8 @@ crowd alone and the placebo). The caller freezes it on `<family_id>-confirmation
   after `discovery_end`. Per checkpoint (one at a time), run ("real" on the survivors' features,
   "placebo" on them shuffled within race with `spec.seed`) and fold, it fits u = ln_q_final +
   beta . x on the checkpoint's survivors (standardised on the training rows; era_pre_reform x
-  ln_q_final when a fitted row is pre-reform) on the fold's training starters only, and predicts
+  ln_q_final when a fitted row is pre-reform) at the spec's ridge on the fold's training starters
+  only, and predicts
   its test rows (every decision row) with ln_q_proj in place of ln_q_final, p the softmax of u
   within race. A race where a runner lacks a survivor's feature (or its price) is left out of that
   fit (a starter) or prediction (a decision row), as in discovery; a fold whose fit fails predicts
@@ -130,6 +134,7 @@ DECISION_ROWS_BUILD = {"decision_rows": "#1067"}
 REQUIRED = ("race_id", "race_date", "meeting_id", "checkpoint", "won", "ln_q_final", STARTER)
 ERA = "era_pre_reform"
 _FIT_NAN = ("n_races", "n_rows", "coef", "se_cluster", "z", "p")  # NaN on a failed fit
+RIDGE = 0.0  # the confirmation fit's default ridge precision: the unpenalised fit, as discovery's
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -145,6 +150,14 @@ class MiningSpec:
     k_grid: tuple[float, ...] = (1.1, 1.25, 1.5, 2.0)
     seed: int
     member: str | None = None  # the confirmation members' stem; None: `<family_id>-<run>`
+    ridge: float = RIDGE  # the confirmation fit's ridge precision (#1042); discovery fits at 0
+
+    def __post_init__(self) -> None:
+        ridge = self.ridge
+        if isinstance(ridge, bool) or not isinstance(ridge, (int, float)):
+            raise ValueError(f"the ridge must be a number, got {ridge!r}")
+        if not math.isfinite(ridge) or ridge < 0:
+            raise ValueError(f"the ridge must be finite and not negative, got {ridge!r}")
 
 
 @dataclass(frozen=True)
@@ -501,7 +514,6 @@ def discover(
 CONFIRMATION = "confirmation"
 RUNS = ("real", "placebo")
 WALK_FORWARD = "walk_forward"  # the fold label of the pooled out-of-fold metrics
-RIDGE = 0.0  # the fit's ridge precision: the unpenalised fit, as discovery's
 STAKE = 100.0  # yen on each Win bet
 POOL = "WIN"
 CONFIRM_REQUIRED = (
@@ -580,7 +592,7 @@ def confirmation_spec(spec: MiningSpec, discovery: Discovery, *, n_boot: int = 1
         ],
         "discovery_tested": int(discovery.tested),
         "folds": scheme | {"scored": "walk_forward folds whose test window starts after it"},
-        "ridge": RIDGE,
+        "ridge": float(spec.ridge),
         "bootstrap": {
             "unit": "meeting",
             "level": _ci_level(),
@@ -672,9 +684,11 @@ def _member_name(spec: MiningSpec, run: str, checkpoint: int) -> str:
     return f"{spec.member}{'' if run == 'real' else f'-{run}'}-t{int(checkpoint)}"
 
 
-def _fit_fold(x, race, won, ln_q, era, train) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """The fold's fit on its training rows: the features' mean and std there, beta (per std) and
-    the era term's coefficient (0 without pre-reform rows)."""
+def _fit_fold(
+    x, race, won, ln_q, era, train, *, ridge: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """The fold's fit on its training rows at the spec's ridge: the features' mean and std there,
+    beta (per std) and the era term's coefficient (0 without pre-reform rows)."""
     xt = x[train]
     mean, std = xt.mean(axis=0), xt.std(axis=0)
     if not np.all(np.isfinite(std) & (std > 0)):
@@ -685,14 +699,20 @@ def _fit_fold(x, race, won, ln_q, era, train) -> tuple[np.ndarray, np.ndarray, n
     if era_term:
         columns.append((pre * ln_q[train])[:, None])
     fit = fit_conditional_logit(
-        np.hstack(columns), race[train], won[train], offset=ln_q[train], ridge=RIDGE
+        np.hstack(columns), race[train], won[train], offset=ln_q[train], ridge=ridge
     )
     n = x.shape[1]
     return mean, std, fit.coef[:n], float(fit.coef[n]) if era_term else 0.0
 
 
 def _member(
-    sub: pd.DataFrame, features: list[str], days: np.ndarray, folds: list[_Fold], name: str
+    sub: pd.DataFrame,
+    features: list[str],
+    days: np.ndarray,
+    folds: list[_Fold],
+    name: str,
+    *,
+    ridge: float,
 ) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
     """The member's out-of-fold rows (EXPORT), their positions in `sub` and one note per fold."""
     x = sub[features].to_numpy(dtype=float)
@@ -713,7 +733,7 @@ def _member(
             continue
         try:
             mean, std, beta, gamma = _fit_fold(
-                x, race, won, ln_q, era, np.isin(days, fold.train_days) & fit_ok
+                x, race, won, ln_q, era, np.isin(days, fold.train_days) & fit_ok, ridge=ridge
             )
         except Exception as exc:  # a failed fit predicts nothing; the run goes on
             notes.append(f"{fold.name}: failed, {type(exc).__name__}: {exc}")
@@ -890,7 +910,7 @@ def _confirm_rows(
         return [failed | {"k": float(k), "error": reason, "folds": ""} for k in spec.k_grid], None
     try:
         data = shuffle_within_race(sub, features, seed=spec.seed) if run == "placebo" else sub
-        preds, at, notes = _member(data, features, days, folds, name)
+        preds, at, notes = _member(data, features, days, folds, name, ridge=float(spec.ridge))
         del data
     except Exception as exc:  # a member that cannot predict is failed at every k; the run goes on
         reason = f"{type(exc).__name__}: {exc}"
