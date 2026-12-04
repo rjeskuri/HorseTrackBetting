@@ -1,0 +1,22 @@
+# The timed late policy (countries/japan/betting/timed_policy.py, #1153): replay and shadow only
+# (owner, 2026-12-05). C, 即PAT's close, is post - betting.yaml's placer_close_s (read from there, not
+# repeated here); D, the decision cutoff, is C - margin_s. A change to any value below is a new
+# version: bump `version`, which every revision and registry record carries.
+version: timed-v1-2026-12-05
+
+# M, the margin from the decision cutoff D to 即PAT's close C: #1146's placer_margin_s (20 s,
+# betting.yaml), the click to the receipt and the history read. No live 即PAT timing has been measured
+# yet (`horsetrack japan bets pat timing` reads them once the owner's `pat check` runs); until then
+# M is #1146's 20 s, never below the floor of 15 s.
+margin_s: 20
+margin_floor_s: 15
+
+# The latency budget of one fill, open slip to a checked confirm screen (a pre-fill, or a re-fill with
+# the old slip cancelled first): a changed ticket is re-filled only when now + fill_budget_s <= D.
+# An assumption, conservative against the fake driver's 1.5 s, until #1146's timing lines measure it.
+fill_budget_s: 10
+
+# The owner's dynamic flag (2026-12-05): a runner is flagged when p x the projected final dividend
+# clears 1 + edge_margin, i.e. p / q_final >= (1 + edge_margin) / payout_rate (Win pays 80%).
+edge_margin: 0.05
+payout_rate: 0.8

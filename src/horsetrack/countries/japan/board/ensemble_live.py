@@ -218,7 +218,9 @@ def _check_stamped(
     decision now, cutoff floor(post - k)): ValueError before the wall clock post - k (the T-k
     inputs are decided from then on) and unless a WIN page of the race stamped at or before
     floor(post - k) is among `rows` (those fetched by now). From the final checkpoint on its text
-    says BOARD_NOT_AVAILABLE and the skipped decision is logged."""
+    says BOARD_NOT_AVAILABLE and the skipped decision is logged. This exact-stamp checkpoint read
+    is display-only: the timed policy (#1153) reads boards only through
+    `availability.board_available`, never through this gate."""
     if now < post - timedelta(minutes=k):
         start = (post - timedelta(minutes=k)).astimezone(_JST).strftime("%H:%M:%S")
         raise ValueError(f"{race_id}: no T-{k} inputs before post - {k} ({start} JST)")

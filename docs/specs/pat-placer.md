@@ -12,6 +12,10 @@ placement (2026-12-04)" on [#1111](https://github.com/rjeskuri/HorseTrackBetting
 **Claude never arms a day, never runs an armed submission and never types a credential.** The
 owner does all three.
 
+The timed late policy (#1153, `betting/timed_policy.py`, docs/specs/timed-policy.md) is replay and
+shadow only: it never calls this placer. Connecting its committed revisions to the placer is
+deferred until a rule passes the evidence gate (#1160, #1148).
+
 ## The close C and the cutoff D (#1146)
 
 - **C, 即PAT's close:** post - `placer_close_s` (60 s). JRA's own pages: the 即PAT sales table
