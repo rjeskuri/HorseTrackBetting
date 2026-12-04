@@ -1,0 +1,26 @@
+<!-- synthetic: a 即PAT-like member page with no control the driver knows (a 次へ image link), echoing the posted INET-ID ({{inetid}}, filled in by the test's server); invented for #1156 -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 会員確認 {{inetid}} 様</title>
+<script>
+function send() { document.forms[0].submit(); }
+</script>
+</head>
+<body>
+<main>
+  <form name="member" method="post" action="/menu.html">
+    <input type="hidden" name="inetid" value="{{inetid}}">
+    <label for="subscriber-no">加入者番号</label>
+    <input id="subscriber-no" name="subscriber_no" type="text" autocomplete="off">
+    <label for="pin">暗証番号</label>
+    <input id="pin" name="pin" type="password" autocomplete="off">
+    <label for="pars">P-ARS番号</label>
+    <input id="pars" name="pars" type="password" autocomplete="off">
+    <a href="#" onclick="send()" title="次へ" style="display:inline-block;width:96px;height:28px;background:#2b5f8a">&nbsp;</a>
+    <a href="/help.html" title="ヘルプ">?</a>
+  </form>
+</main>
+</body>
+</html>
