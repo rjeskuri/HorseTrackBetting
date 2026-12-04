@@ -121,6 +121,7 @@ from horsetrack.countries.japan.studies.late_path_study import late_path_study_c
 from horsetrack.countries.japan.studies.lineage import lineage_study_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.selection_run import selection_run_command
+from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
 app = typer.Typer(no_args_is_help=True)
 japan = typer.Typer(no_args_is_help=True, help="Japan commands.")
@@ -184,6 +185,7 @@ japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
 japan.add_typer(weather_app, name="weather")
+japan.add_typer(teamnave_app, name="teamnave")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")
 japan.add_typer(mining, name="mining")
 mining.add_typer(money_flow_app, name="money-flow")

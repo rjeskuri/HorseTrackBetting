@@ -21,6 +21,7 @@ dependencies = [
     "scipy>=1.15.3",
     "statsmodels>=0.15.0",
     "typer>=0.29.1",
+    "zstandard>=0.25.0",
 ]
 
 [project.scripts]
