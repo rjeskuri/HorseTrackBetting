@@ -879,8 +879,7 @@ def _record(s: _Scored, spec, spec_hash, sources, sha, level) -> RunRecord:
             "spec_hash": spec_hash,
         }
         | s.params
-        | mining.cap_params(s.summary)
-        | {"day_cap": int(spec.day_cap_yen)}
+        | mining.cap_params(s.summary, cap_yen=spec.day_cap_yen)
     )
     params["description"] = wc.stake_text(params["description"], spec.stake_yen)
     if spec.protocol == 2:

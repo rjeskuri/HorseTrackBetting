@@ -75,6 +75,7 @@ import pytest
 
 import ensemble_support as S
 import plans_run_support as P
+from day_cap_support import legacy_hash
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.registry import Registry, RunRecord, _spec_hash, is_licensed_record
@@ -620,8 +621,9 @@ def test_spec_bodies_are_unchanged_without_a_segment(tmp_path):
     assert {k: v for k, v in body.items() if k != "segment"} == without
 
     pr = plans_run()
-    assert _spec_hash(pr.family_spec()) == V1_PLANS_HASH, "the frozen v1 plan spec changed"
-    assert _spec_hash(pr.family_spec(**pr.V2)) == V2_PLANS_HASH, "the frozen v2 plan spec changed"
+    # the frozen bodies, less the research cap a family frozen now records (#1162)
+    assert legacy_hash(pr.family_spec()) == V1_PLANS_HASH, "the frozen v1 plan spec changed"
+    assert legacy_hash(pr.family_spec(**pr.V2)) == V2_PLANS_HASH, "the frozen v2 plan spec changed"
     seg_plans = pr.family_spec(**pr.SEGMENTS[NAME])
     assert seg_plans["family_id"] == SEG_PLANS
     text = json.dumps(seg_plans, default=str)

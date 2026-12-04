@@ -25,14 +25,16 @@ only), `stamp_utc`, `avail_utc`, `age_s` (cutoff_utc - stamp_utc, in seconds), `
 the newer scratches) and `skip_reason` None; without one, nothing but a `skip_reason`.
 
 `pick_board(available, *, decision_utc, cutoff_utc)` is the choice on a race's boards given as
-stamp -> availability (every board priced); the Team-Nave blocks (`frame/blocks/tn_late.py`) apply
-it to the store's snapshot stamps.
+stamp -> availability (every board priced); the Team-Nave blocks' frozen rule 1
+(`frame/blocks/tn_late.py`) apply it to the store's snapshot stamps.
 
 Who reads it: `snapshot.history_checkpoint` (decision post - k + the JRA-VAN lag, cutoff post - k;
 `rule=2` its content too, rule 1, the default, keeps the frozen studies' content) and
 `snapshot.live_checkpoint_by_stamp` (decision now, cutoff floor(post - k), our logs' fetch times)
-and through it the live inputs (`ensemble_live`), the feed's T-11 and T-6 references and best
-bets. Pure: no I/O.
+and through it the live inputs (`ensemble_live`, `nowcast_t6_v2.nowcast_t6_live` rule 2), the
+feed's T-11 and T-6 references and best bets; #1147: the Team-Nave blocks' rule 2 (decision
+post - k + Team-Nave's calibrated lag, cutoff post - k) and `teamnave.parity`'s availability
+parity. Pure: no I/O.
 """
 
 from __future__ import annotations

@@ -32,6 +32,7 @@ import pandas as pd
 import pytest
 
 import mining_confirm_support as C
+from day_cap_support import legacy_body, legacy_hash
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.registry import Registry, _spec_hash, is_licensed_record
@@ -109,14 +110,15 @@ def _names(stem: str) -> list[str]:
 
 
 def test_v1_keeps_ridge_zero_and_its_frozen_hashes():
-    """v1's spec has ridge 0.0, and its confirmation body and frame spec hash as before #1042."""
+    """v1's spec has ridge 0.0, and its confirmation body (less the research cap it records since
+    #1162) and frame spec hash as before #1042."""
     module = _module()
     spec = module.mining_spec()
     assert spec.ridge == 0.0
     assert (spec.family_id, spec.member, spec.ticket, spec.seed) == (V1, "jrdb_v1", 823, 823)
     body = mining.confirmation_spec(spec, hand_discovery())
     assert body["ridge"] == 0.0
-    assert _spec_hash(body) == V1_CONFIRMATION_HASH
+    assert legacy_hash(body) == V1_CONFIRMATION_HASH
     assert _spec_hash(module.frame_spec()) == V1_FRAME_HASH
 
 
@@ -281,6 +283,20 @@ def test_freeze_v2_freezes_the_v2_confirmation_on_v1s_discovery(frame, tmp_path,
     assert cli.registry.frozen_spec_hash(f"{V2}-confirmation") == v2_hash
 
 
+def test_confirm_runs_v1s_confirmation_frozen_before_1162(frame, tmp_path, monkeypatch):
+    """#1162: v1's confirmation as frozen before (its body without research_day_cap_yen) still
+    passes the command's frozen check, and its records are capped at 30,000 yen under it."""
+    module = _module()
+    cli = Cli(tmp_path, monkeypatch, frame)
+    body = legacy_body(mining.confirmation_spec(module.mining_spec(), cli.discovery, n_boot=N_BOOT))
+    cli.registry.freeze_family(f"{V1}-confirmation", body)
+    out = cli("confirm", "--last-year", "2020", "--n-boot", str(N_BOOT))
+    assert out.exit_code == 0, (out.output, out.exception)
+    records = cli.records(f"{V1}-confirmation")
+    assert records and {r.params["day_cap"] for r in records} == {30_000}
+    assert {r.params["spec_hash"] for r in records} == {_spec_hash(body)}
+
+
 def test_confirm_v2_runs_on_v1s_frame_and_writes_the_v2_summary(frame, tmp_path, monkeypatch):
     """confirm --v2 runs the v2 confirmation on v1's frame construction (v1's frame family frozen,
     no v2 frame family, the survivors' features kept): the jrdb_v2 members, records in the v2
@@ -298,6 +314,7 @@ def test_confirm_v2_runs_on_v1s_frame_and_writes_the_v2_summary(frame, tmp_path,
     assert len(records) == 4 * len(module.mining_spec_v2().k_grid)
     assert {r.status for r in records} == {"scored"}
     assert all(r.ticket == 1042 for r in records)
+    assert {r.params["day_cap"] for r in records} == {None}, "#1162: frozen now, no research cap"
     assert not cli.records(f"{V1}-confirmation")
 
     assert cli.registry.frozen_spec_hash(f"{V1}-frame") == _spec_hash(module.frame_spec())

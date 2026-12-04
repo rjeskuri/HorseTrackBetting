@@ -1412,8 +1412,7 @@ def _record(s: _Scored, spec: MoveSpec, spec_hash: str, sha: str, level: float) 
             "pairings": pairings,
         }
         | p.params
-        | mining.cap_params(summary)
-        | {"day_cap": int(spec.day_cap_yen)}
+        | mining.cap_params(summary, cap_yen=spec.day_cap_yen)
     )
     if "description" in params:
         params["description"] = wc.stake_text(params["description"], spec.stake_yen)
