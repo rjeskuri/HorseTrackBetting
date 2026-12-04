@@ -1,0 +1,82 @@
+<!-- synthetic: (合成) a 即PAT-like 購入予定リスト shown as an in-page modal over the race card it came from (#1156, the round-2 review's findings 2 and 4); every word and value invented. The card stays in the page and visible under the modal: its venue buttons (中山（土）, 阪神（土）, 中京（土）) and race buttons (1R to 12R), a 締切時刻 of its own (締切時刻：16:31, never the line's; #1158), its venue and race selects with every option, and its stake input[ng-model="vm.nUnit"] in a table row followed by 00円, holding 5 (never the line's units). The modal holds one row per line set, read from the query as purchase-list.html builds it (1 / 通常, the venue and race, the 式別, the horse, the race's 締切時刻 from purchase-list.html's schedule, the stake input in units of ¥100 then 00円), 合計金額：, 合計金額入力： and 取消 (to /list-cancelled.html). The test server fills {{row_place}} when a test sets it: the row's venue and race text instead of the query's. -->
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>合成投票サイト 出馬表</title>
+<style>
+  #list { position: fixed; top: 20%; left: 10%; right: 10%; background: #fff; border: 1px solid #333; z-index: 20; }
+</style>
+</head>
+<body>
+<main>
+  <div id="card">
+    <h1>出馬表</h1>
+    <p>
+      <button type="button">中山（土）</button>
+      <button type="button">阪神（土）</button>
+      <button type="button">中京（土）</button>
+    </p>
+    <p id="races"></p>
+    <p>合成 次の発売 締切時刻：16:31</p>
+    <select id="select-course-race-course" name="venue">
+      <option value="">選択してください</option>
+      <option value="06">中山</option>
+      <option value="09">阪神</option>
+      <option value="07">中京</option>
+    </select>
+    <select id="select-course-race-race" name="race"></select>
+    <table class="amount"><tbody>
+      <tr><td>金額</td><td><input type="number" id="unit" ng-model="vm.nUnit" value="5"> 00円</td></tr>
+    </tbody></table>
+  </div>
+  <div id="list" role="dialog">
+    <h2>購入予定リスト</h2>
+    <table><tbody id="rows"></tbody></table>
+    <p>合計金額： <span id="total"></span>円</p>
+    <p>合計金額入力：<input type="text" id="total-input" ng-model="vm.cAmountTotal">円</p>
+    <button type="button" onclick="location.href='/list-cancelled.html'">取消</button>
+  </div>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const VENUES = { "05": "東京", "06": "中山", "07": "中京", "08": "京都", "09": "阪神" };
+  const POOLS = { "1": "単勝", "2": "複勝", "5": "馬連" };
+  const races = [];
+  const options = ['<option value="">選択してください</option>'];
+  for (let n = 1; n <= 12; n++) {
+    races.push(`<button type="button">${n}R</button>`);
+    options.push(`<option value="${n}">${n}R</option>`);
+  }
+  document.getElementById("races").innerHTML = races.join(" ");
+  document.getElementById("select-course-race-race").innerHTML = options.join("");
+  const ROW_PLACE = "{{row_place}}";
+  const place = ROW_PLACE.startsWith("{{")
+    ? `${VENUES[q.get("venue")] || ""}（土）${q.get("race")}R` : ROW_PLACE;
+  // Each race's 締切時刻 (#1158): purchase-list.html's invented schedule by venue code, 1R to 12R.
+  const CLOSES = {
+    "06": ["09:59", "10:29", "10:59", "11:29", "12:19", "12:49",
+           "13:19", "13:49", "14:19", "14:49", "15:24", "15:59"],
+    "09": ["10:09", "10:39", "11:09", "11:39", "12:29", "12:59",
+           "13:29", "13:59", "14:29", "15:04", "15:44", "16:19"],
+    "07": ["09:49", "10:19", "10:49", "11:19", "12:09", "12:39",
+           "13:09", "13:39", "14:09", "14:39", "15:09", "15:49"],
+  };
+  const close = (CLOSES[q.get("venue")] || [])[Number(q.get("race")) - 1] || "";
+  const units = q.getAll("units");
+  let total = 0;
+  const rows = q.getAll("horses").map((h, i) => {
+    total += 100 * Number(units[i]);
+    return (
+      `<tr><td>${i + 1}<br>通常</td><td>${place}</td>` +
+      `<td>${POOLS[q.get("pool")] || ""}</td><td>${h}</td><td>締切時刻：${close}</td>` +
+      `<td><input type="text" value="${units[i]}" size="3"> 00円 ` +
+      `<button type="button">電卓</button></td>` +
+      `<td><button type="button">修正</button><button type="button">削除</button></td></tr>`
+    );
+  });
+  document.getElementById("rows").innerHTML = rows.join("");
+  document.getElementById("total").textContent = total.toLocaleString("ja-JP");
+</script>
+</body>
+</html>
