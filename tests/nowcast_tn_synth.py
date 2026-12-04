@@ -1,25 +1,30 @@
 """Synthetic Team-Nave races for tests/test_nowcast_tn.py (#1135): board series, frames built by
 hand in the shape `frame.load.load_frame` returns, `teamnave_odds` long rows, and a world written
-to a data dir and built into real frame files.
+to a data dir and built into real frame files by the registered (rule 2, #1147) blocks.
 
 Nothing here imports `horsetrack.countries.japan.models.v0.nowcast_tn` (the module under test).
 Every price is made up (D21). A race is a list of timed Win snapshots, oldest first, each at an
-offset in minutes before the post (its stamp is post - offset); the Place board is derived from
-the Win board on the same snapshots.
+offset in minutes before the post; a snapshot's stamp is post - offset floored to the minute (a
+Team-Nave stamp label is minute-resolution), so two snapshots in one minute are two polls of one
+board. The Place board is derived from the Win board on the same snapshots.
 
-- `frame_of(races)`: the frame rows of the races as `load_frame` gives them (spine, the card's
-  race_class and surface, y_price's y_final_win_odds, and the twelve `tn_late_t<k>` blocks), the
-  blocks worked out here by #1130's published rule (the pool's latest timed snapshot stamped at or
-  before post - k, its predecessor, the 10-minute count, age_s). These frames are inputs: the
-  expected features are derived from their columns, never from this rule.
+- `frame_of(races, lag)`: the frame rows of the races as `load_frame` gives them (spine, the card's
+  race_class and surface, y_price's y_final_win_odds, and the twelve `tn_late_t<k>` blocks with
+  rule 2's fifteen columns), the blocks worked out here by #1147's published rule 2 (per board
+  stamp the last poll's prices; the latest priced board stamped at or before post - k; `prev_*`
+  the latest priced board stamped at or before its stamp less a minute; the distinct priced
+  boards stamped in (post - k - 10 min, post - k]; availabilities stamp + lag_s). These frames are
+  inputs: the expected features are derived from their columns, never from this rule.
 - `tn_rows(race)`: the race's `teamnave_odds` rows (Win TAN and Place FUKU, `PRE-LAST-ODDS` and
   `LAST-ODDS` label snapshots with a null stamp and wild prices) in `teamnave.tables.SCHEMA`.
 - `write_world(root, races, lag=...)` and `build_world(years)`: the jravan store (races, runners,
-  final_odds, pool_votes, dividends), the `teamnave_odds` store and the lag file under `root`, then
+  final_odds, pool_votes, dividends), the `teamnave_odds` store and Team-Nave's lag file
+  (`reports/teamnave-board-lag.json`, read by `teamnave.parity.load_lag()`) under `root`, then
   `build_year` of the spine, card, y_price, y_result and tn_late blocks.
-- `write_offsets(root, races)`: #1050's and #1091's out-of-fold T-6 exports for the races' runners,
-  synthetic, in those modules' published layouts (the owner's 2026-12-04 offset, if the spec takes
-  one).
+- `offsets_frame(races, ...)` and `write_offsets(root, races, ...)`: #1091's out-of-fold T-6
+  export (`ln_q_proj_t6v2`, every variant's values different) for the races' flat runners.
+- `write_stack(root, races, ...)`: the incumbent stack's out-of-fold T-6 member export
+  (`features/japan/members/stack_c4_v2-t6.parquet`) with a made-up p per runner.
 """
 
 from __future__ import annotations
@@ -41,9 +46,9 @@ import pytest
 
 import horsetrack.core.eval.holdout as holdout_module
 from horsetrack.core.store.build import arrow_schema
-from horsetrack.countries.japan.board.snapshot import BoardLag
 from horsetrack.countries.japan.jravan.odds import FINAL_ODDS_SCHEMA
 from horsetrack.countries.japan.jravan.votes import POOL_VOTES_SCHEMA
+from horsetrack.countries.japan.teamnave.parity import TeamNaveLag
 from horsetrack.countries.japan.teamnave.tables import SCHEMA as TN_SCHEMA
 
 COUNTRY = "japan"
@@ -52,7 +57,7 @@ UTC = timezone.utc
 TN_KS = (15, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)  # #1130's blocks, restated
 TN_NAMES = tuple(f"tn_late_t{k}" for k in TN_KS)
 WINDOW_MIN = 10  # #1130's n_snapshots_10m window
-SUFFIX_TYPES = {  # #1130's columns of tn_late_t<k>, restated
+SUFFIX_TYPES = {  # rule 2's columns of tn_late_t<k> (#1147), restated
     "stamp_utc": pa.timestamp("us", tz="UTC"),
     "age_s": pa.float64(),
     "win_odds": pa.float64(),
@@ -64,13 +69,18 @@ SUFFIX_TYPES = {  # #1130's columns of tn_late_t<k>, restated
     "n_snapshots_10m": pa.int32(),
     "post_close": pa.bool_(),
     "avail_utc": pa.timestamp("us", tz="UTC"),
+    "win_avail_utc": pa.timestamp("us", tz="UTC"),
+    "place_stamp_utc": pa.timestamp("us", tz="UTC"),
+    "place_age_s": pa.float64(),
+    "place_avail_utc": pa.timestamp("us", tz="UTC"),
 }
 LABELS = ("PRE-LAST-ODDS", "LAST-ODDS")
 LABEL_WIN = 900.0  # + horse_no: a label snapshot's price, never on a board
-LAG = BoardLag(lag_s=45, post_close_min=3)
+LAG = TeamNaveLag(lag_s=45.0, adverse_lag_s=70.0)  # made up
 WORLD_BLOCKS = ("spine", "card", "y_price", "y_result", *TN_NAMES)
 WORLD_GROUPS = ("card", "y_price", "y_result", *TN_NAMES)
-VENUES = ("TOK", "NAK", "HAN", "KYO", "CHU", "NII")
+OFFSET_COLUMN = "ln_q_proj_t6v2"
+STACK_NAME = "stack_c4_v2-t6"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -127,7 +137,9 @@ class Race:
         return local.astimezone(UTC)
 
     def stamp(self, offset: float) -> datetime:
-        return self.post_utc - timedelta(minutes=offset)
+        """The snapshot's stamp: post - offset, floored to the minute (a Team-Nave stamp label)."""
+        exact = self.post_utc - timedelta(minutes=offset)
+        return exact.replace(second=0, microsecond=0)
 
     def horse_id(self, h: int) -> str:
         return f"{self.day:%Y%m%d}{self.venue}{self.race_no:02d}{h:02d}"
@@ -203,47 +215,92 @@ def series(
     return Race(race_id, post, race_class, surface, horses, tuple(snaps), final, labels)
 
 
+def with_final(race: Race, factor: Mapping[int, float]) -> Race:
+    """The race with each final price multiplied by `factor[h]` (1 where absent)."""
+    final = {
+        h: None if o is None else round(o * factor.get(h, 1.0), 1) for h, o in race.final.items()
+    }
+    return replace(race, final=final)
+
+
+def with_late_prices(race: Race, before: float, factor: Mapping[int, float]) -> Race:
+    """The race with every Win price on the snapshots at offset < `before` multiplied by
+    `factor[h]` (1 where absent), rounded to 0.1 and at least 1.1."""
+    snaps = []
+    for snap in race.snaps:
+        if snap.offset >= before:
+            snaps.append(snap)
+            continue
+        win = {
+            h: None if o is None else round(max(1.1, o * factor.get(h, 1.0)), 1)
+            for h, o in snap.win.items()
+        }
+        snaps.append(replace(snap, win=win))
+    return replace(race, snaps=tuple(snaps))
+
+
 # ---------------------------------------------------------------------------------------------
-# #1130's blocks worked out from the snapshots (hand frames only)
+# Rule 2's blocks worked out from the snapshots (hand frames only)
 # ---------------------------------------------------------------------------------------------
 
 
-def pick(race: Race, k: int) -> int | None:
-    """The index of the latest timed snapshot stamped at or before post - k (ties: the later)."""
-    eligible = [i for i, s in enumerate(race.snaps) if s.offset >= k]
-    return eligible[-1] if eligible else None
+def boards(race: Race) -> list[tuple[datetime, Snapshot]]:
+    """The race's boards, oldest first: per stamp (the minute) its last poll; only boards with a
+    price (a runner priced and not scratched)."""
+    by_stamp: dict[datetime, Snapshot] = {}
+    for snap in race.snaps:  # oldest first: a later poll of a stamp replaces the earlier
+        by_stamp[race.stamp(snap.offset)] = snap
+    priced = []
+    for when in sorted(by_stamp):
+        snap = by_stamp[when]
+        if any(o is not None and h not in snap.scratched for h, o in snap.win.items()):
+            priced.append((when, snap))
+    return priced
 
 
-def block_values(race: Race, h: int, k: int, lag: BoardLag = LAG) -> dict | None:
+def latest(race: Race, cutoff: datetime) -> tuple[datetime, Snapshot] | None:
+    """The latest priced board stamped at or before `cutoff` (None without one)."""
+    found = [b for b in boards(race) if b[0] <= cutoff]
+    return found[-1] if found else None
+
+
+def block_values(race: Race, h: int, k: int, lag: TeamNaveLag = LAG) -> dict | None:
     """Runner h's tn_late_t<k> values (None: has_ 0, every value null)."""
-    i = pick(race, k)
-    if i is None or h not in race.snaps[i].win:
+    cutoff = race.post_utc - timedelta(minutes=k)
+    picked = latest(race, cutoff)
+    if picked is None or h not in picked[1].win:
         return None
-    snap = race.snaps[i]
+    when, snap = picked
     scratched = h in snap.scratched
     odds = snap.win[h]
-    prev = race.snaps[i - 1] if i > 0 else None
+    prev = latest(race, when - timedelta(minutes=1))
     prev_odds = None
-    if prev is not None and h in prev.win and h not in prev.scratched:
-        prev_odds = prev.win[h]
+    if prev is not None and h in prev[1].win and h not in prev[1].scratched:
+        prev_odds = prev[1].win[h]
     lo_hi = (None, None) if odds is None or scratched else place_prices(odds)
-    n10 = sum(1 for s in race.snaps if k <= s.offset < k + WINDOW_MIN)
+    window = [b for b in boards(race) if cutoff - timedelta(minutes=WINDOW_MIN) < b[0] <= cutoff]
+    shift = timedelta(seconds=lag.lag_s)
+    age = (cutoff - when).total_seconds()
     return {
-        "stamp_utc": race.stamp(snap.offset),
-        "age_s": (snap.offset - k) * 60.0,
+        "stamp_utc": when,
+        "age_s": age,
         "win_odds": None if scratched else odds,
         "place_lo": lo_hi[0],
         "place_hi": lo_hi[1],
         "scratched": scratched,
-        "prev_stamp_utc": None if prev is None else race.stamp(prev.offset),
+        "prev_stamp_utc": None if prev is None else prev[0],
         "prev_win_odds": prev_odds,
-        "n_snapshots_10m": n10,
-        "post_close": snap.offset < lag.post_close_min,
-        "avail_utc": race.stamp(snap.offset) + timedelta(seconds=lag.lag_s),
+        "n_snapshots_10m": len(window),
+        "post_close": when + shift >= race.post_utc,
+        "avail_utc": when + shift,
+        "win_avail_utc": when + shift,
+        "place_stamp_utc": when,
+        "place_age_s": age,
+        "place_avail_utc": when + shift,
     }
 
 
-def frame_records(races: Sequence[Race], lag: BoardLag = LAG) -> list[dict]:
+def frame_records(races: Sequence[Race], lag: TeamNaveLag = LAG) -> list[dict]:
     """One dict per spine runner (race_id, horse_no order) with every frame column."""
     rows = []
     for race in sorted(races, key=lambda r: r.race_id):
@@ -297,7 +354,7 @@ def frame_from_records(rows: list[dict]) -> pd.DataFrame:
     return frame.astype({"race_no": "Int64", "horse_no": "Int64"})
 
 
-def frame_of(races: Sequence[Race], lag: BoardLag = LAG) -> pd.DataFrame:
+def frame_of(races: Sequence[Race], lag: TeamNaveLag = LAG) -> pd.DataFrame:
     return frame_from_records(frame_records(races, lag))
 
 
@@ -376,6 +433,12 @@ def finish_order(race: Race) -> list[int]:
     return sorted(priced, key=lambda h: (race.final[h], h))
 
 
+def win_dividend(race: Race) -> float | None:
+    """The winner's Win dividend per 100 yen (the world's dividends row)."""
+    order = finish_order(race)
+    return float(round(race.final[order[0]] * 100)) if order else None
+
+
 def jravan_rows(races: Sequence[Race]) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {k: [] for k in ("races", "runners", "odds", "votes", "paid")}
     for race in sorted(races, key=lambda r: r.race_id):
@@ -440,7 +503,7 @@ def jravan_rows(races: Sequence[Race]) -> dict[str, list[dict]]:
                     "race_id": race.race_id,
                     "pool": "WIN",
                     "combination": str(order[0]),
-                    "dividend": float(round(race.final[order[0]] * 100)),
+                    "dividend": win_dividend(race),
                     "is_refund": False,
                 }
             )
@@ -480,25 +543,26 @@ def write_teamnave(root: Path, races: Sequence[Race]) -> None:
                     writer.write_table(table, row_group_size=table.num_rows)
 
 
-def write_lag(root: Path, lag: BoardLag = LAG) -> None:
-    path = root / "reports" / "jravan-board-lag.json"
+def write_tn_lag(root: Path, lag: TeamNaveLag = LAG) -> None:
+    """Team-Nave's calibrated lag file (#1147), where `teamnave.parity.load_lag()` reads it."""
+    path = root / "reports" / "teamnave-board-lag.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"lag_s": lag.lag_s, "post_close_min": lag.post_close_min, "note": "synthetic"}
+    payload = {"lag_s": lag.lag_s, "adverse_lag_s": lag.adverse_lag_s, "note": "synthetic"}
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
-def write_world(root: Path, races: Sequence[Race], lag: BoardLag = LAG) -> None:
+def write_world(root: Path, races: Sequence[Race], lag: TeamNaveLag = LAG) -> None:
     write_jravan(root, races)
     write_teamnave(root, races)
-    write_lag(root, lag)
+    write_tn_lag(root, lag)
 
 
-def build_world(years: Iterable[int]) -> None:
-    """The spine, card, y_price, y_result and tn_late blocks of each year (data dir from env)."""
+def build_world(years: Iterable[int], blocks: Sequence[str] = WORLD_BLOCKS) -> None:
+    """The named blocks of each year (data dir from env)."""
     from horsetrack.countries.japan.frame.build import build_year
 
     for year in sorted(set(years)):
-        build_year(year, blocks=list(WORLD_BLOCKS))
+        build_year(year, blocks=list(blocks))
 
 
 def load_world(years: Iterable[int]) -> pd.DataFrame:
@@ -508,89 +572,195 @@ def load_world(years: Iterable[int]) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------------------------
-# #1050's and #1091's out-of-fold T-6 exports (synthetic), the offset the owner named
+# #1091's out-of-fold T-6 export (the offset) and the stack's T-6 member export (the policy's p)
 # ---------------------------------------------------------------------------------------------
 
 
-def _quarter_start(day: date) -> date:
+def quarter_start(day: date) -> date:
     return date(day.year, 3 * ((day.month - 1) // 3) + 1, 1)
 
 
-def write_offsets(root: Path, races: Sequence[Race]) -> None:
-    """Every flat runner priced on some snapshot, in each #1050 and #1091 variant's export:
-    race_id, horse_id, horse_no, fold, train_end, y_hat, ln_q_proj_t6v1 (v2: ln_q_proj_t6v2 and
-    half_life), with each module's manifest. train_end is the walk-forward rule's for the
-    runner's quarter (the first race day of the quarter here less 7 days, at most the day before
-    the quarter)."""
-    from horsetrack.countries.japan.models.v0 import nowcast_t6, nowcast_t6_v2
+def quarter_label(day: date) -> str:
+    q = quarter_start(day)
+    return f"{q.year}-Q{(q.month - 1) // 3 + 1}"
 
-    flat = [r for r in races if r.surface != "jump"]
-    first_day: dict[date, date] = {}
-    for race in flat:
-        q = _quarter_start(race.day)
-        first_day[q] = min(first_day.get(q, race.day), race.day)
+
+def train_end_of(races: Sequence[Race], day: date) -> date:
+    """A walk-forward train_end for `day`'s quarter: the quarter's first race day among `races`
+    less 7 days, at most the day before the quarter."""
+    q = quarter_start(day)
+    first = min(r.day for r in races if quarter_start(r.day) == q)
+    return min(first - timedelta(days=7), q - timedelta(days=1))
+
+
+def _priced_somewhere(race: Race) -> dict[int, float]:
+    """Each runner priced on some snapshot: its T-6 board price where it has one, else the
+    latest price the series shows."""
+    priced: dict[int, float] = {}
+    for snap in race.snaps:
+        for h, odds in snap.win.items():
+            if odds is not None and h not in snap.scratched:
+                priced[h] = odds
+    six = latest(race, race.post_utc - timedelta(minutes=6))
+    if six is not None:
+        priced.update({h: o for h, o in six[1].win.items() if o is not None})
+    return priced
+
+
+def offsets_frame(
+    races: Sequence[Race],
+    variant_index: int = 1,
+    *,
+    skip: Iterable[tuple[str, int]] = (),
+    in_sample: Iterable[str] = (),
+    flat_only: bool = True,
+) -> pd.DataFrame:
+    """#1091's export rows for the races' runners priced on some snapshot (flat races only unless
+    `flat_only` is False): race_id, horse_id, horse_no, fold, train_end, y_hat, ln_q_proj_t6v2,
+    half_life. Each variant index gives other values. `skip`: (race_id, horse_no) left out;
+    `in_sample`: race_ids whose rows carry train_end = the race day (in-sample)."""
+    skip, in_sample = set(skip), set(in_sample)
     rows = []
-    for race in sorted(flat, key=lambda r: r.race_id):
-        priced = {}
-        for snap in race.snaps:
-            for h, odds in snap.win.items():
-                if odds is not None and h not in snap.scratched:
-                    priced[h] = odds  # the latest price the series shows by T-0
-        six = pick(race, 6)
-        if six is not None:
-            priced.update(
-                {h: o for h, o in race.snaps[six].win.items() if o is not None}
-            )  # the T-6 price where there is one
+    for race in sorted(races, key=lambda r: r.race_id):
+        if flat_only and race.surface == "jump":
+            continue
+        priced = _priced_somewhere(race)
         if not priced:
             continue
-        q = _quarter_start(race.day)
-        end = min(first_day[q] - timedelta(days=7), q - timedelta(days=1))
         seed = seed_of(race.race_id)
-        y_hat = {h: 0.03 * math.sin(h + seed) for h in priced}
+        y_hat = {h: 0.03 * math.sin(h + seed) + 0.04 * variant_index * math.cos(h) for h in priced}
         x = {h: -(math.log(o) + y_hat[h]) for h, o in priced.items()}
         top = max(x.values())
         total = sum(math.exp(v - top) for v in x.values())
+        end = race.day if race.race_id in in_sample else train_end_of(races, race.day)
         for h in sorted(priced):
+            if (race.race_id, h) in skip:
+                continue
             rows.append(
                 {
                     "race_id": race.race_id,
                     "horse_id": race.horse_id(h),
                     "horse_no": h,
-                    "fold": f"{q.year}-Q{(q.month - 1) // 3 + 1}",
+                    "fold": quarter_label(race.day),
                     "train_end": end,
                     "y_hat": y_hat[h],
-                    "ln_q": x[h] - top - math.log(total),
+                    OFFSET_COLUMN: x[h] - top - math.log(total),
+                    "half_life": math.nan,
                 }
             )
-    for module, column, extra in (
-        (nowcast_t6, "ln_q_proj_t6v1", False),
-        (nowcast_t6_v2, "ln_q_proj_t6v2", True),
-    ):
-        folder = root / "features" / COUNTRY / module.exports_dir().name
-        folder.mkdir(parents=True, exist_ok=True)
-        manifest = {
-            "family_id": module.FAMILY_ID,
-            "ticket": module.TICKET,
-            "spec_hash": "synthetic",
-            "column": column,
-            "variants": {},
-        }
-        for variant in module.VARIANTS:
-            columns = {
-                "race_id": pa.array([r["race_id"] for r in rows], pa.string()),
-                "horse_id": pa.array([r["horse_id"] for r in rows], pa.string()),
-                "horse_no": pa.array([r["horse_no"] for r in rows], pa.int64()),
-                "fold": pa.array([r["fold"] for r in rows], pa.string()),
-                "train_end": pa.array([r["train_end"] for r in rows], pa.date32()),
-                "y_hat": pa.array([r["y_hat"] for r in rows], pa.float64()),
-                column: pa.array([r["ln_q"] for r in rows], pa.float64()),
-            }
-            if extra:
-                columns["half_life"] = pa.array([math.nan] * len(rows), pa.float64())
-            path = folder / f"{variant}.parquet"
-            pq.write_table(pa.table(columns), path)
-            manifest["variants"][variant] = {"path": str(path), "rows": len(rows)}
-        (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    schema = pa.schema(
+        [
+            ("race_id", pa.string()),
+            ("horse_id", pa.string()),
+            ("horse_no", pa.int64()),
+            ("fold", pa.string()),
+            ("train_end", pa.date32()),
+            ("y_hat", pa.float64()),
+            (OFFSET_COLUMN, pa.float64()),
+            ("half_life", pa.float64()),
+        ]
+    )
+    return pa.Table.from_pylist(rows, schema=schema).to_pandas()
+
+
+def offsets_dir(root: Path) -> Path:
+    return root / "features" / COUNTRY / "nowcast_t6_v2"
+
+
+def write_offsets(
+    root: Path, races: Sequence[Race], *, skip: Iterable[tuple[str, int]] = ()
+) -> dict[str, pd.DataFrame]:
+    """Every #1091 variant's export (`nowcast_t6_v2.VARIANTS`, each with its own values) and the
+    manifest, under the data dir; variant -> its rows."""
+    from horsetrack.countries.japan.models.v0 import nowcast_t6_v2
+
+    folder = offsets_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "family_id": nowcast_t6_v2.FAMILY_ID,
+        "ticket": nowcast_t6_v2.TICKET,
+        "spec_hash": "synthetic",
+        "column": OFFSET_COLUMN,
+        "variants": {},
+    }
+    out = {}
+    skip = tuple(skip)
+    for i, variant in enumerate(nowcast_t6_v2.VARIANTS):
+        frame = offsets_frame(races, i + 1, skip=skip)
+        path = folder / f"{variant}.parquet"
+        table = pa.Table.from_pandas(frame, preserve_index=False)
+        pq.write_table(table, path)
+        manifest["variants"][variant] = {"path": str(path), "rows": len(frame)}
+        out[variant] = frame
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return out
+
+
+def stack_path(root: Path) -> Path:
+    return root / "features" / COUNTRY / "members" / f"{STACK_NAME}.parquet"
+
+
+def stack_ratio(race: Race, h: int) -> float:
+    """p x (the runner's T-6 price, else its final) of the made-up stack p: in [0.75, 1.65]."""
+    return 0.75 + 0.9 * (((h * 37 + seed_of(race.race_id) * 11) % 97) / 96.0)
+
+
+def stack_frame(
+    races: Sequence[Race],
+    *,
+    busy: Iterable[date] = (),
+    in_sample: Iterable[str] = (),
+) -> pd.DataFrame:
+    """The stack's T-6 member rows: each flat runner with a final price, p = ratio / its T-6
+    Team-Nave price (else its final), the ratio `stack_ratio`'s, or 1.6 on a `busy` day;
+    member_fold its quarter, member_train_end that quarter's train_end (the race day for a race
+    in `in_sample`)."""
+    busy, in_sample = set(busy), set(in_sample)
+    rows = []
+    for race in sorted(races, key=lambda r: r.race_id):
+        if race.surface == "jump":
+            continue
+        six = latest(race, race.post_utc - timedelta(minutes=6))
+        for h in race.horses:
+            final = race.final.get(h)
+            if final is None:
+                continue
+            ref = six[1].win.get(h) if six is not None else None
+            ref = final if ref is None else ref
+            ratio = 1.6 if race.day in busy else stack_ratio(race, h)
+            p = min(0.97, ratio / ref)
+            end = race.day if race.race_id in in_sample else train_end_of(races, race.day)
+            rows.append(
+                {
+                    "race_id": race.race_id,
+                    "horse_id": race.horse_id(h),
+                    "horse_no": h,
+                    "member": STACK_NAME,
+                    "p": p,
+                    "logp": math.log(p),
+                    "member_fold": quarter_label(race.day),
+                    "member_train_end": end,
+                }
+            )
+    schema = pa.schema(
+        [
+            ("race_id", pa.string()),
+            ("horse_id", pa.string()),
+            ("horse_no", pa.int64()),
+            ("member", pa.string()),
+            ("p", pa.float64()),
+            ("logp", pa.float64()),
+            ("member_fold", pa.string()),
+            ("member_train_end", pa.date32()),
+        ]
+    )
+    return pa.Table.from_pylist(rows, schema=schema).to_pandas()
+
+
+def write_stack(root: Path, frame: pd.DataFrame) -> None:
+    path = stack_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), path)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -615,11 +785,3 @@ def stand_in(monkeypatch: pytest.MonkeyPatch, held: Iterable[date], *modules) ->
     for module in modules:
         monkeypatch.setattr(module, "is_holdout_day", is_holdout_day, raising=False)
     return asked
-
-
-def with_final(race: Race, factor: Mapping[int, float]) -> Race:
-    """The race with each final price multiplied by `factor[h]` (1 where absent)."""
-    final = {
-        h: None if o is None else round(o * factor.get(h, 1.0), 1) for h, o in race.final.items()
-    }
-    return replace(race, final=final)
