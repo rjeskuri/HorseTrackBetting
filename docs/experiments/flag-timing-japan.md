@@ -10,9 +10,9 @@ registry record and a leaderboard row; no holdout is opened and no stake follows
 report says what is run, how it is searched and counted, and which registry family and private file hold
 each result; it gives no return, interval, log-loss gain, coefficient, sign or count from them.
 
-**Results: pending the run on the local store.** The spec is frozen by `horsetrack japan flag-timing freeze`
-before `run` reads a row; the results go to the private registry and to
-`$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v1-<stamp>.md`.
+**Results: run on the local store on 2026-12-04** (see Variants tried). The spec was frozen by
+`horsetrack japan flag-timing freeze` before `run` read a row; every result is in the private registry and the
+private report named there.
 
 ## Owner decisions used
 
@@ -64,9 +64,21 @@ are scored on with an interval that excludes a useful gain; a wide interval is u
   the ¥30,000 race day (decided at post - k) before settlement. k_w is each stack fold's walk-forward k over
   1.00 .. 1.30 (`watch_confirm.walk_forward_k`, objective mean, at least 150 earlier bets).
 
-## Variants (68, every one a record)
+## Variants tried
 
-Per k of 15, 11, 10 .. 1 (12 minutes, 48 variants):
+One run on the local store, 2026-12-04, development folds only (the incumbent member's stack folds; no holdout
+day read, `LockedHoldout` never opened), every record licensed (Team-Nave, JRA-VAN, JRDB):
+
+- **`japan-flag-timing-v1`** (spec sha256 `ee8823bae300...`, frozen before the run read a row): 68 records,
+  none failed; the records carry git `d51c0e5` (this branch's study commit). Private report
+  `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v1-45f7083641e84e20.md`.
+
+Playability at k = 2: the private report's coverage table gives each k's decision lead under the JRA-VAN lag
+file; k = 2 is kept playable because the bet placer acts on the live post - 2 board (#1111), read from JRA's own
+pages and not through JRA-VAN's history lag, and whether k = 2 is actionable live is the owner's to read in that
+table.
+
+The 68 variants, every one a record. Per k of 15, 11, 10 .. 1 (12 minutes, 48 variants):
 
 - `flag@k`: Win on r_k >= k_w. The question itself: the flag on the board of its own minute.
 - `flag_placebo@k`: the residual ln p - ln q_src (q_src the race's board at p's source) permuted among the
@@ -101,16 +113,20 @@ against its placebo.
 
 ## What this rules out
 
-Pending the run. Nothing is adopted or rejected (D19): every variant is a ranked row (or a descriptive one at
-k = 1 and k = 15). A k whose flag beats neither its placebo nor the takeout, with a narrow interval, rules
-that minute out as a decision time for the flag; a wide interval rules nothing out.
+Withheld (D21): the returns, the winner information, the intervals, the payout concentration and the pairings
+are in the private report and the registry records named above. The verdict per k is read there against the
+frozen rule (Hypothesis, "What would show it wrong"); this public report gives none. Nothing is adopted or
+rejected (D19): every variant is a ranked row (or a descriptive one at k = 1 and k = 15). Under that rule, a k
+whose flag beats neither its placebo nor the takeout, with a narrow interval, rules that minute out as a decision
+time for the flag; a wide interval rules nothing out.
 
 ## Leaderboard rows
 
 `leaderboard_backfill` reads every record as the Win row `japan-flag-timing-v1/<variant>` (68 rows, the
 non-playable `@1`, `@15` and `@11->1` rows descriptive) and every pairing as a descriptive row
-`japan-flag-timing-v1/<variant>/vs:<against>`. All are licensed (Team-Nave, JRA-VAN, JRDB): listed by option
-id only, no rank or figure here (D21).
+`japan-flag-timing-v1/<variant>/vs:<against>`. On the run's records that is 114 rows (68 variant rows and 46
+pairing rows; 58 ranked, 56 descriptive with the reason in the note). All are licensed (Team-Nave, JRA-VAN,
+JRDB): listed by option id only, no rank or figure here (D21).
 
 ## Follow-ups filed
 
