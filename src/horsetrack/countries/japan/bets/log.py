@@ -14,11 +14,14 @@ a file may start with a run of format-1 lines, and once a format-2 line appears 
 format 2. Both chain alike. A format-1 record is checked as a565ac0 checked a bet (no store order,
 no repeated-number rule, no WIN5 day key) and must have been written before ``FORMAT_2_SINCE``.
 
-The 即PAT placer (``bets/pat.py``, #1111) writes a format-2 line for every attempt, with ``source``
-``placer``, ``test``, ``attempt`` and ``decision``: only an attempt that moved money, or may have
-(``placed``, ``unconfirmed``), counts toward the day's staked total; a paper, refused or cancelled
-attempt records what was tried and stakes nothing. A hand-placed record carries none of these keys
-and counts as before.
+The 即PAT placer (``bets/pat.py``, #1111, #1146) writes a format-2 line for every attempt, with
+``source`` ``placer``, ``test``, ``attempt`` and ``decision``. A submission, keyed by (race, pool,
+combination, decision) (``submission_key``), writes ``prepared`` then ``submitting`` before the
+click and an outcome line after it. It stakes once, from its ``submitting`` line, whatever outcome
+lines follow (``placed``, ``unconfirmed``, both), and nothing once a ``rejected`` line releases it;
+a ``placed`` or ``unconfirmed`` line with no ``submitting`` before it (#1111's) stakes once. A
+prepared, paper, refused or cancelled line stakes nothing (``stake_deltas``). A hand-placed record
+carries none of these keys and counts as before.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -59,10 +63,21 @@ REQUIRED = ("race_id", "pool", "combination", "stake_yen", "placed_utc")
 PLACER = "placer"  # the ``source`` of the 即PAT placer's lines (bets/pat.py, #1111)
 PLACER_KEYS = ("source", "test", "attempt", "decision")
 OPTIONAL = ("option_id", "note", *PLACER_KEYS)
-# A placer line's ``attempt``: filled and cancelled unarmed (paper), a guardrail failed, no green
-# light in time, submitted and confirmed in the purchase history, submitted and not confirmed.
-ATTEMPTS = ("paper", "refused", "cancelled", "placed", "unconfirmed")
-STAKED_ATTEMPTS = ("placed", "unconfirmed")  # money moved, or may have: counted toward the cap
+# A placer line's ``attempt``: filled and cancelled unarmed (paper), a guardrail failed or the
+# confirm screen was not the bet (refused), no board or no time by the cutoff (cancelled); the
+# intent written before the click (prepared, then submitting); after it, confirmed in the purchase
+# history (placed), no money moved (rejected: refused by 即PAT, or never clicked because the cutoff
+# passed while the intent was written), or not confirmed (unconfirmed).
+PREPARED, SUBMITTING, PLACED, REJECTED, UNCONFIRMED = (
+    "prepared",
+    "submitting",
+    "placed",
+    "rejected",
+    "unconfirmed",
+)
+ATTEMPTS = ("paper", "refused", "cancelled", PREPARED, SUBMITTING, PLACED, REJECTED, UNCONFIRMED)
+STANDING = (PLACED, UNCONFIRMED)  # a submission's outcome whose money moved, or may have
+SUBMITTED = (SUBMITTING, *STANDING, REJECTED)  # the lines of a submission: its key is taken
 BETTING_KEYS = frozenset({"day_cap_yen", "flat_stake_yen"})
 PLACER_CONFIG_PREFIX = "placer_"  # betting.yaml's keys of the placer, read by bets/pat.py
 ADDED = ("seq", "written_utc", "day_status", "over_cap", "off_flat")
@@ -113,10 +128,60 @@ class CapCheck:
     off_flat: bool
 
 
+def submission_key(record: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
+    """A placer submission's key: (race_id, pool, combination, decision)."""
+    return (record["race_id"], record["pool"], record["combination"], record.get("decision"))
+
+
+class _Stakes:
+    """The day's staked total, a record at a time in log order (``add``): a hand-placed bet its
+    stake; a placer submission once, from its ``submitting`` line (its reservation), released by a
+    ``rejected`` line; a ``placed`` or ``unconfirmed`` line closes its key's reservation and stakes
+    only when its key holds none and no earlier such line closed it (#1111's lines, written with no
+    intent before them). Every other placer line stakes nothing."""
+
+    def __init__(self) -> None:
+        self.total = 0
+        self._held: dict[tuple, list[int]] = {}  # each key's reservations awaiting an outcome
+        self._stood: set[tuple] = set()  # the keys a placed or unconfirmed line has closed
+
+    def add(self, record: Mapping[str, Any]) -> int:
+        """Count ``record``; what it added to the total (negative: a reservation released)."""
+        delta = self._delta(record)
+        self.total += delta
+        return delta
+
+    def _delta(self, record: Mapping[str, Any]) -> int:
+        if "attempt" not in record:
+            return record["stake_yen"]
+        attempt, key = record["attempt"], submission_key(record)
+        held = self._held.setdefault(key, [])
+        if attempt == SUBMITTING:
+            held.append(record["stake_yen"])
+            return record["stake_yen"]
+        if attempt == REJECTED:
+            return -held.pop() if held else 0
+        if attempt in STANDING:
+            stood = key in self._stood
+            self._stood.add(key)
+            if held:
+                held.pop()
+                return 0
+            return 0 if stood else record["stake_yen"]
+        return 0
+
+
+def stake_deltas(records: Iterable[Mapping[str, Any]]) -> list[int]:
+    """What each record, in log order, adds to the day's staked total (``_Stakes``)."""
+    stakes = _Stakes()
+    return [stakes.add(record) for record in records]
+
+
 @dataclass(frozen=True)
 class _State:
     records: list[dict[str, Any]]
     staked_yen: int
+    stakes: _Stakes  # the count at the end of the file, carried to the next line's over_cap
     held: bool  # some bet was logged as holdout
     next_seq: int
     last_sha: str
@@ -130,12 +195,6 @@ def load_limits() -> Limits:
     if not {"day_cap_yen"} <= own <= BETTING_KEYS:
         raise ValueError(f"betting.yaml takes day_cap_yen and flat_stake_yen, got {sorted(own)}")
     return Limits(day_cap_yen=raw["day_cap_yen"], flat_stake_yen=raw.get("flat_stake_yen"))
-
-
-def stakes_money(record: dict[str, Any]) -> bool:
-    """Whether a record counts toward the day's staked total: a hand-placed bet (no ``attempt``),
-    or a placer attempt that was submitted (``STAKED_ATTEMPTS``)."""
-    return "attempt" not in record or record["attempt"] in STAKED_ATTEMPTS
 
 
 def _check_day(day: Any) -> None:
@@ -347,9 +406,13 @@ def _parse(raw: bytes, path: Path, day: date) -> _State:
             raise BetLogTampered(f"{where}: not a bet record this log wrote: it {reason}")
         records.append(obj["record"])
         prev = _sha(line)
+    stakes = _Stakes()
+    for record in records:
+        stakes.add(record)
     return _State(
         records=records,
-        staked_yen=sum(record["stake_yen"] for record in records if stakes_money(record)),
+        staked_yen=stakes.total,
+        stakes=stakes,
         held=any(record["day_status"] == HOLDOUT for record in records),
         next_seq=FIRST_SEQ + len(lines),
         last_sha=prev,
@@ -458,7 +521,8 @@ class BetLog:
     def record(self, bet: dict) -> dict:
         """Append one placed bet and return the stored record, its combination in the store's
         order, or raise BetRefused and write nothing. A bet past the cap or off the flat stake is
-        recorded and flagged."""
+        recorded and flagged: ``over_cap`` when the line adds stake (a placer submission's on its
+        reservation line only) and takes the day past the cap."""
         self._still_own()
         reason = _refusal(bet, self._day)
         if reason is not None:
@@ -470,14 +534,15 @@ class BetLog:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)  # read, verify and append as one step
             fh.seek(0)
             state = _parse(fh.read(), self._path, self._day)
+            combination = _in_store_order(bet["pool"], bet["combination"])
+            added = state.stakes.add({**bet, "combination": combination})
             record = {
                 **bet,
-                "combination": _in_store_order(bet["pool"], bet["combination"]),
+                "combination": combination,
                 "seq": state.next_seq,
                 "written_utc": datetime.now(timezone.utc).isoformat(),
                 "day_status": self._status(state),
-                "over_cap": stakes_money(bet)
-                and state.staked_yen + stake > self._limits.day_cap_yen,
+                "over_cap": added > 0 and state.staked_yen + added > self._limits.day_cap_yen,
                 "off_flat": self._off_flat(stake),
             }
             body = {"seq": state.next_seq, "prev_sha256": state.last_sha, "record": record}
@@ -496,6 +561,6 @@ class BetLog:
         return [dict(record) for record in self._load().records]
 
     def staked_yen(self) -> int:
-        """The day's staked total, every bet in the file counted (a placer attempt only once
-        submitted: ``stakes_money``)."""
+        """The day's staked total, every bet in the file counted (a placer submission once:
+        ``stake_deltas``)."""
         return self._load().staked_yen

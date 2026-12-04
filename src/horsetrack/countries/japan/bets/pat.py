@@ -5,17 +5,30 @@ account and submit a bet, under its guardrails; the spec is docs/specs/pat-place
 terms review is on #1111. Claude never arms a day, runs an armed submission or types a credential:
 the owner does all three.
 
+Two times bound an attempt (#1146): C, 即PAT's close, post - ``placer_close_s`` (JRA: 即PAT sells
+each race until 1 minute before its post), and D, the cutoff, C - ``placer_margin_s``; the margin
+covers the click to the receipt and the history read. No irreversible step starts after D and the
+scheduled post time is kept: a delayed post never buys time.
+
 The flow of one attempt (``Placer.attempt``): check the guardrails, log in on first need (the four
 Keychain items, ``read_credentials``), pre-fill the Win slip to the confirm screen with the total
-entered, poll the race's public JRA Win odds page (``jra_win_board``, through
-``horsetrack.core.ingest``) at most once a second from about T-1.6 until a board stamped post - 2
-min arrives (the green light), check the guardrails again and submit, then confirm the receipt in
-投票内容照会 (the purchase history). An unarmed day (``arm_day``) is paper: filled, polled and
-cancelled, never submitted. No green light by T-0:55 cancels the slip. A submission the history
-does not confirm writes the day's kill switch (``kill_switch_path``), and nothing more is submitted
-that day. Every attempt is a line of the day's hash-chained bet log (``bets/log.py``) and a line of
-``timing_path(day)``. ``Placer.run`` walks a day's races in post order and bets each race's
-favourite (or a flagged runner) at the test stake, up to ``placer_max_tests_per_day``.
+entered and check that screen's race, pool, horse, stake and total (``ConfirmShown``). Then read
+the race's public JRA Win odds page (``jra_win_board``, through ``horsetrack.core.ingest``) at most
+once a second from T-1:36, never starting a read at or after D or one not expected to end by D; a
+response ending after D is late and supplies no board. The decision board is the newest stamp
+among the responses that ended by D: a favourite is re-picked on each newer board and the slip
+re-filled (and its confirm screen checked again) when the re-fill fits before D, else nothing is
+submitted. With the decision final and the clock still before D: the guardrails again, the intent
+(``prepared``, then ``submitting``) in the bet log, the clock once more, the click, the receipt,
+and 投票内容照会 (the purchase history). An unarmed day (``arm_day``) is paper: the same path up to
+the click, then cancelled. 即PAT refusing the purchase outright (``PatRejected``) is ``rejected``;
+any other submission the history does not confirm is ``unconfirmed`` and writes the day's kill
+switch (``kill_switch_path``): nothing more is submitted that day, and nothing is retried. Every
+attempt is in the day's hash-chained bet log (``bets/log.py``) and is a line of
+``timing_path(day)``. ``Placer.run`` first reconciles the day's open submissions (a
+``submitting`` with no outcome, an ``unconfirmed``) with 投票内容照会, then walks the day's races
+in post order and bets each race's favourite (or a flagged runner) at the test stake, up to
+``placer_max_tests_per_day``.
 
 The credentials live in the macOS Keychain only and go nowhere else: not in a file, the
 environment, a command line, a log, an exception or a screenshot (none is taken).
@@ -29,7 +42,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Protocol
@@ -41,13 +54,19 @@ from horsetrack.core.config import load_country_yaml
 from horsetrack.core.eval.reports import is_inside
 from horsetrack.core.ingest.fetcher import Fetcher
 from horsetrack.countries.japan.bets.log import (
+    PLACED,
     PLACER,
-    STAKED_ATTEMPTS,
+    PREPARED,
+    REJECTED,
+    SUBMITTED,
+    SUBMITTING,
+    UNCONFIRMED,
     BetLog,
     Limits,
     _refusal,
     bet_log_path,
-    stakes_money,
+    stake_deltas,
+    submission_key,
 )
 from horsetrack.countries.japan.jra import capture
 from horsetrack.countries.japan.jra import official_pages as op
@@ -68,27 +87,26 @@ KEYCHAIN_SERVICES = {
 }
 SECURITY = "/usr/bin/security"
 
-# The final minute (owner's design on #1093): pre-fill at T-3, poll from T-1.6 at most once a
-# second, the post - 2 board is the green light, nothing submitted after T-0:55. JRA's page is
-# published 45 to 110 s after its stamp; 即PAT closes about T-1.
+# The final minutes (owner's design on #1093, the cutoff #1146's): pick and pre-fill at T-3, read
+# the odds page from T-1:36 at most once a second, decide by D = post - placer_close_s -
+# placer_margin_s (T-1:20 with betting.yaml's 60 and 20). JRA's page is published 45 to 110 s after
+# its stamp, so the post - 2 board is seen by D only when it is published within 40 s.
 PICK_BEFORE = timedelta(minutes=3)
 POLL_FROM = timedelta(seconds=96)
 POLL_GAP = timedelta(seconds=1)
-GREEN_STAMP = timedelta(minutes=2)
-DEADLINE = timedelta(seconds=55)
-CLOSE = timedelta(seconds=60)
+RECEIPT_NOTE = re.compile(r"受付番号 ([0-9A-Za-z]+)")  # a receipt in a bet-log line's note
 
-PAPER, REFUSED, CANCELLED, PLACED, UNCONFIRMED = (
-    "paper",
-    "refused",
-    "cancelled",
-    "placed",
-    "unconfirmed",
-)
+PAPER, REFUSED, CANCELLED = "paper", "refused", "cancelled"
+FAVOURITE = "favourite"  # the decision re-picked on each newer board; any other keeps its horse
 
 
 class PatError(RuntimeError):
     """A placer failure; its message never holds a credential."""
+
+
+class PatRejected(PatError):
+    """``submit`` only: 即PAT refused the purchase outright, no receipt and no money moved. Any
+    other failure at or after the click is not a rejection: it reads unconfirmed."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -112,6 +130,8 @@ class PlacerLimits:
     flat_stake_yen: int
     test_stake_yen: int
     max_tests_per_day: int
+    close_s: int  # C, 即PAT's close: post - close_s
+    margin_s: int  # D, the cutoff: C - margin_s
     whitelist: tuple[str, ...] = ()  # the options (decisions) a played bet may be; owner-only
 
 
@@ -145,10 +165,22 @@ class Selection:
 @dataclass(frozen=True)
 class Attempt:
     race_id: str
-    horse_no: int
+    horse_no: int  # the slip's horse at the end: the one submitted
     outcome: str
     reason: str | None = None
     receipt_no: str | None = None
+
+
+@dataclass(frozen=True)
+class ConfirmShown:
+    """What a confirm screen shows: the race, the pool, the horse number, the bet's stake and the
+    合計金額, in yen; None for a field the driver could not read (never a match)."""
+
+    race_id: str | None
+    pool: str | None
+    horse_no: int | None
+    stake_yen: int | None
+    total_yen: int | None
 
 
 class PatDriver(Protocol):
@@ -157,7 +189,7 @@ class PatDriver(Protocol):
     def login(self, credentials: Credentials) -> None: ...
     def open_win_slip(self, race_id: str) -> None: ...
     def fill(self, horse_no: int, stake_yen: int) -> None: ...
-    def reach_confirm(self, total_yen: int) -> int: ...
+    def reach_confirm(self, total_yen: int) -> ConfirmShown: ...
     def submit(self) -> str: ...
     def cancel(self) -> None: ...
     def history(self) -> list[Purchase]: ...
@@ -297,8 +329,8 @@ def _whole(raw: Mapping[str, Any], key: str) -> int:
 
 
 def load_placer_limits() -> PlacerLimits:
-    """The day cap and flat stake, the test stake, the day's test bets and the owner's whitelist,
-    from countries/japan/config/betting.yaml."""
+    """The day cap and flat stake, the test stake, the day's test bets, 即PAT's close and the
+    cutoff's margin, and the owner's whitelist, from countries/japan/config/betting.yaml."""
     raw = load_country_yaml(COUNTRY, "betting")
     whitelist = raw.get("placer_whitelist") or []
     if not isinstance(whitelist, list) or not all(isinstance(x, str) for x in whitelist):
@@ -308,6 +340,8 @@ def load_placer_limits() -> PlacerLimits:
         flat_stake_yen=_whole(raw, "flat_stake_yen"),
         test_stake_yen=_whole(raw, "placer_test_stake_yen"),
         max_tests_per_day=_whole(raw, "placer_max_tests_per_day"),
+        close_s=_whole(raw, "placer_close_s"),
+        margin_s=_whole(raw, "placer_margin_s"),
         whitelist=tuple(whitelist),
     )
 
@@ -373,7 +407,7 @@ def select_test_bet(
     if not priced:
         return None
     _, horse = min(priced)
-    return Selection(race_id=race_id, horse_no=horse, reason="favourite")
+    return Selection(race_id=race_id, horse_no=horse, reason=FAVOURITE)
 
 
 def _iso(at: datetime | None) -> str | None:
@@ -385,37 +419,98 @@ def _seconds(start: datetime | None, end: datetime | None) -> float | None:
 
 
 def timing_latencies(record: Mapping[str, Any]) -> dict[str, float | None]:
-    """Board stamp to seen, seen to the submit click, the click to the receipt, and the receipt's
-    margin to the T-1 close, in seconds; None where a step is missing."""
-    stamp, seen, submit, receipt, post = (
+    """In seconds, None where a step is missing: the decision board's stamp to the end of the
+    response that first brought it, that to the submit click, the click to the receipt, the
+    receipt's margin to C (``close_utc`` less the receipt), and the board's age at D."""
+    stamp, seen, submit, receipt, close, cut = (
         _instant(record.get(key))
-        for key in ("post2_stamp_utc", "post2_seen_utc", "submit_utc", "receipt_utc", "post_utc")
+        for key in (
+            "decision_stamp_utc",
+            "decision_seen_utc",
+            "submit_utc",
+            "receipt_utc",
+            "close_utc",
+            "cutoff_utc",
+        )
     )
     return {
         "stamp_to_seen_s": _seconds(stamp, seen),
         "seen_to_submit_s": _seconds(seen, submit),
         "submit_to_receipt_s": _seconds(submit, receipt),
-        "margin_to_close_s": _seconds(receipt, None if post is None else post - CLOSE),
+        "margin_to_close_s": _seconds(receipt, close),
+        "board_age_s": _seconds(stamp, cut),
     }
 
 
-def _new_timing(selection: Selection, post_utc: datetime, test: bool) -> dict[str, Any]:
+def _new_timing(
+    selection: Selection, post_utc: datetime, close_utc: datetime, cut: datetime, test: bool
+) -> dict[str, Any]:
     return {
         "race_id": selection.race_id,
         "horse_no": selection.horse_no,
+        "prefill_horse_no": selection.horse_no,
         "test": test,
         "outcome": None,
         "reason": None,
+        "receipt_no": None,
         "post_utc": _iso(post_utc),
+        "close_utc": _iso(close_utc),
+        "cutoff_utc": _iso(cut),
         "login_ok_utc": None,
+        "prefill_start_utc": None,
         "slip_ready_utc": None,
+        "refills": [],
         "polls": [],
-        "post2_seen_utc": None,
-        "post2_stamp_utc": None,
+        "decision_stamp_utc": None,
+        "decision_seen_utc": None,
+        "decision_age_s": None,
+        "decision_minutes": None,
         "submit_utc": None,
         "receipt_utc": None,
         "history_utc": None,
     }
+
+
+def _mismatch(shown: Any, race_id: str, horse_no: int, stake_yen: int) -> str | None:
+    """Why the confirm screen ``shown`` is not this Win bet (its race, pool, horse, stake and a
+    total of the stake), or None. A field not read is a mismatch."""
+    if not isinstance(shown, ConfirmShown):
+        return f"the confirm screen was not read ({type(shown).__name__})"
+    wrong = []
+    if shown.race_id != race_id:
+        wrong.append(f"the race {shown.race_id}, not {race_id}")
+    if shown.pool != POOL:
+        wrong.append(f"the pool {shown.pool}, not {POOL}")
+    if shown.horse_no != horse_no:
+        wrong.append(f"horse {shown.horse_no}, not horse {horse_no}")
+    if shown.stake_yen != stake_yen:
+        wrong.append(f"a stake of ¥{shown.stake_yen}, not ¥{stake_yen}")
+    if shown.total_yen != stake_yen:
+        wrong.append(f"a total of ¥{shown.total_yen}, not ¥{stake_yen}")
+    return f"the confirm screen shows {'; '.join(wrong)}" if wrong else None
+
+
+def _receipts(note: Any) -> set[str]:
+    """The 受付番号 a bet-log line's note names."""
+    return set(RECEIPT_NOTE.findall(note)) if isinstance(note, str) else set()
+
+
+@dataclass
+class _Try:
+    """One attempt as it goes: its bet (``selection.horse_no`` the slip's horse), its times (C and
+    D), its timing record, the longest fill and read it measured, and the decision so far."""
+
+    selection: Selection
+    stake: int
+    test: bool
+    post: datetime
+    close: datetime
+    cut: datetime
+    timing: dict[str, Any]
+    fill_s: float = 0.0  # the longest fill, open slip (or cancel) to the confirm screen
+    read_s: float = 0.0  # the longest read of the odds page
+    stamp: datetime | None = None  # the decision board's stamp
+    pick: int | None = None  # the decision board's pick (None: it has none)
 
 
 # ---------------------------------------------------------------- the placer
@@ -444,14 +539,24 @@ class Placer:
     def _killed(self) -> bool:
         return kill_switch_path(self.day).exists()
 
-    def _submitted(self, records: list[dict]) -> list[dict]:
-        """The day's placer lines that were submitted, by any run."""
-        return [
-            r for r in records if r.get("source") == PLACER and r.get("attempt") in STAKED_ATTEMPTS
-        ]
+    def _trip(self, race_id: str, failure: str) -> None:
+        """Write the day's kill switch, naming the race and the failure."""
+        path = kill_switch_path(self.day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"tripped {_iso(self.clock.now())} by {race_id}: {failure}\n", encoding="utf-8"
+        )
+        log.error("%s: %s; the kill switch %s is set", race_id, failure, path)
 
-    def _tests_submitted(self) -> int:
-        return sum(1 for r in self._submitted(self._log().read()) if r.get("test"))
+    def _tests_submitted(self, records: list[dict] | None = None) -> int:
+        """The day's test submissions that stake, by any run: each reservation counts once, and a
+        rejected one is released (``stake_deltas``)."""
+        records = self._log().read() if records is None else records
+        return sum(
+            (added > 0) - (added < 0)
+            for record, added in zip(records, stake_deltas(records), strict=True)
+            if record.get("source") == PLACER and record.get("test")
+        )
 
     def _guard(self, selection: Selection, stake: int, test: bool) -> str | None:
         """Why the bet may not be submitted now, or None. Reads files only, no driver call."""
@@ -465,16 +570,16 @@ class Placer:
         if not test and selection.reason not in limits.whitelist:
             return f"the option {selection.reason!r} is not on the owner's placer_whitelist"
         records = self._log().read()  # the whole chain, verified
-        staked = sum(r["stake_yen"] for r in records if stakes_money(r))
+        staked = sum(stake_deltas(records))  # an open or unconfirmed submission reserves its stake
         if staked + stake > limits.day_cap_yen:
             return f"¥{staked} staked today + ¥{stake} is past the ¥{limits.day_cap_yen} day cap"
-        submitted = self._submitted(records)
-        tests = sum(1 for r in submitted if r.get("test"))
+        tests = self._tests_submitted(records)
         if test and tests >= limits.max_tests_per_day:
             return f"{tests} test bets were submitted today, the most a day takes"
         key = (selection.race_id, POOL, str(selection.horse_no), selection.reason)
         if any(
-            (r["race_id"], r["pool"], r["combination"], r.get("decision")) == key for r in submitted
+            r.get("source") == PLACER and r.get("attempt") in SUBMITTED and submission_key(r) == key
+            for r in records
         ):
             return "a bet of the same race, pool, combination and decision was submitted today"
         return None
@@ -492,18 +597,23 @@ class Placer:
             "decision": selection.reason,
         }
 
+    def _again(self, record: Mapping[str, Any], attempt: str) -> dict:
+        """A new line of the submission ``record`` is a line of, with ``attempt``."""
+        keep = ("race_id", "pool", "combination", "stake_yen", "placed_utc", "source", "test")
+        return {
+            **{key: record[key] for key in keep},
+            "attempt": attempt,
+            "decision": record.get("decision"),
+        }
+
     def _finish(
-        self,
-        selection: Selection,
-        stake: int,
-        test: bool,
-        outcome: str,
-        timing: dict[str, Any],
-        reason: str | None = None,
-        receipt: str | None = None,
+        self, t: _Try, outcome: str, reason: str | None = None, receipt: str | None = None
     ) -> Attempt:
-        """Append the attempt's timing line and its bet-log line."""
-        timing.update(outcome=outcome, reason=reason, receipt_no=receipt)
+        """Append the attempt's timing line and its outcome line in the bet log."""
+        selection, timing = t.selection, t.timing
+        timing.update(
+            horse_no=selection.horse_no, outcome=outcome, reason=reason, receipt_no=receipt
+        )
         try:
             path = timing_path(self.day)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -511,8 +621,8 @@ class Placer:
                 handle.write(json.dumps(timing, ensure_ascii=False) + "\n")
         except OSError as exc:  # the bet log below is the record that must not be lost
             log.warning("the timing line of %s was not written: %s", selection.race_id, exc)
-        bet = self._bet(selection, stake, test, outcome)
-        if outcome in STAKED_ATTEMPTS and timing.get("receipt_utc"):
+        bet = self._bet(selection, t.stake, t.test, outcome)
+        if outcome in (PLACED, UNCONFIRMED) and timing.get("receipt_utc"):
             bet["placed_utc"] = timing["receipt_utc"]
         note = "; ".join(x for x in (reason, receipt and f"受付番号 {receipt}") if x)
         if note:
@@ -547,50 +657,152 @@ class Placer:
         except Exception as exc:  # nothing was submitted; the next slip starts from the menu
             log.warning("the slip was not cancelled cleanly: %s", type(exc).__name__)
 
-    def _prefill(self, selection: Selection, stake: int, timing: dict[str, Any]) -> int:
-        """Log in on first need, then the slip, horse, stake and total up to the confirm screen;
-        the total the confirm screen shows."""
-        self._login()
-        timing["login_ok_utc"] = _iso(self._login_ok)
-        self.driver.open_win_slip(selection.race_id)
-        self.driver.fill(selection.horse_no, stake)
-        shown = self.driver.reach_confirm(stake)
-        timing["slip_ready_utc"] = _iso(self.clock.now())
-        return shown
+    def _fill(self, t: _Try, horse_no: int) -> str | None:
+        """Fill the slip for ``horse_no`` up to the confirm screen with the total entered, and
+        check what that screen shows: the pre-fill (login on first need) or, once a slip is
+        filled, a re-fill (that slip cancelled first). Why the screen is not the bet, or None. A
+        driver failure is logged refused and raised as a PatError."""
+        timing = t.timing
+        refill = timing["slip_ready_utc"] is not None
+        start, shown, failure = None, None, None
+        try:
+            if refill:
+                start = self.clock.now()
+                self.driver.cancel()
+            else:
+                self._login()
+                timing["login_ok_utc"] = _iso(self._login_ok)
+                start = self.clock.now()
+                timing["prefill_start_utc"] = _iso(start)
+            t.selection = replace(t.selection, horse_no=horse_no)
+            self.driver.open_win_slip(t.selection.race_id)
+            self.driver.fill(horse_no, t.stake)
+            shown = self.driver.reach_confirm(t.stake)
+        except PatError as exc:
+            failure = str(exc)
+        except Exception as exc:
+            failure = f"the slip was not filled ({type(exc).__name__})"
+        if failure is not None:
+            if self._login_ok is not None:
+                self._cancel()
+            self._finish(t, REFUSED, failure)
+            raise PatError(f"{t.selection.race_id}: {failure}") from None
+        ready = self.clock.now()
+        if refill:
+            timing["refills"].append(
+                {"horse_no": horse_no, "start_utc": _iso(start), "ready_utc": _iso(ready)}
+            )
+        else:
+            timing["slip_ready_utc"] = _iso(ready)
+        t.fill_s = max(t.fill_s, (ready - start).total_seconds())
+        return _mismatch(shown, t.selection.race_id, horse_no, t.stake)
 
     def _sleep_until(self, at: datetime) -> None:
         left = (at - self.clock.now()).total_seconds()
         if left > 0:
             self.clock.sleep(left)
 
-    def _poll(
-        self, read_board: Callable[[], Board], post_utc: datetime, timing: dict[str, Any]
-    ) -> tuple[datetime | None, str | None]:
-        """Read the board at most once a second from T-1.6 until one stamped post - 2 min (its
-        read's start, the green light) or the T-0:55 deadline (None); every read recorded. A
-        kill switch set while waiting ends it with its reason."""
-        target, deadline = post_utc - GREEN_STAMP, post_utc - DEADLINE
-        self._sleep_until(post_utc - POLL_FROM)
-        while True:
+    def _may_read(self, t: _Try, at: datetime) -> bool:
+        """Whether a read starting ``at`` is expected to end by D: it starts before D, and D is
+        at least this attempt's longest read away."""
+        return at < t.cut and at + timedelta(seconds=t.read_s) <= t.cut
+
+    def _poll(self, t: _Try, read_board: Callable[[], Board]) -> tuple[str, str] | None:
+        """Read the odds page at most once a second from T-1:36 while a read is expected to end
+        by D (``_may_read``), deciding on each board (``_decide``). (outcome, reason) when the
+        attempt ends here: the kill switch set while waiting, or a re-filled confirm screen that
+        is not the bet; else None."""
+        at = max(t.post - POLL_FROM, self.clock.now())
+        while self._may_read(t, at):
+            self._sleep_until(at)
             if self._killed():
-                return None, f"the kill switch {kill_switch_path(self.day).name} is set"
+                return REFUSED, f"the kill switch {kill_switch_path(self.day).name} is set"
             start = self.clock.now()
-            if start > deadline:
-                return None, None
-            poll: dict[str, Any] = {"fetched_utc": _iso(start), "stamp_utc": None}
-            try:
-                board = read_board()
-            except Exception as exc:  # a failed read is recorded; the next one is a second on
-                poll["error"] = type(exc).__name__
-                board = None
-            if board is not None:
-                poll["stamp_utc"] = _iso(board.stamp_utc)
-            timing["polls"].append(poll)
-            if board is not None and board.stamp_utc is not None and board.stamp_utc >= target:
-                timing["post2_seen_utc"] = _iso(start)
-                timing["post2_stamp_utc"] = _iso(board.stamp_utc)
-                return start, None
-            self._sleep_until(start + POLL_GAP)
+            if not self._may_read(t, start):
+                break
+            found = self._read(t, read_board, start)
+            ended = None if found is None else self._decide(t, *found)
+            if ended is not None:
+                return ended
+            at = max(start + POLL_GAP, self.clock.now())
+        return None
+
+    def _read(
+        self, t: _Try, read_board: Callable[[], Board], start: datetime
+    ) -> tuple[Board, datetime] | None:
+        """One request to the odds page, recorded in the timing's polls (its start, response end,
+        stamp, whether it ended after D, and a failure's type); the board and its response end,
+        or None for a failed read, a board without a stamp or a late response."""
+        board, error = None, None
+        try:
+            board = read_board()
+        except Exception as exc:  # a failed read is recorded; the next one is a second on
+            error = type(exc).__name__
+        end = self.clock.now()
+        late = end > t.cut
+        poll: dict[str, Any] = {
+            "start_utc": _iso(start),
+            "end_utc": _iso(end),
+            "stamp_utc": None if board is None else _iso(board.stamp_utc),
+            "late": late,
+        }
+        if error is not None:
+            poll["error"] = error
+        t.timing["polls"].append(poll)
+        t.read_s = max(t.read_s, (end - start).total_seconds())
+        if board is None or board.stamp_utc is None or late:
+            return None
+        return board, end
+
+    def _decide(self, t: _Try, board: Board, seen: datetime) -> tuple[str, str] | None:
+        """Take ``board`` as the decision board when its stamp is newer than the last one's, and
+        pick on it (``_pick``). A pick that is not the slip's horse is re-filled when the fill
+        fits before D (now + the attempt's longest fill); with no time the slip is kept, and
+        nothing is submitted unless a newer board picks its horse again. (outcome, reason) when
+        the re-filled confirm screen is not the bet, else None."""
+        if t.stamp is not None and board.stamp_utc <= t.stamp:
+            return None
+        t.stamp, t.pick = board.stamp_utc, self._pick(t, board)
+        t.timing.update(
+            decision_stamp_utc=_iso(t.stamp),
+            decision_seen_utc=_iso(seen),
+            decision_age_s=(t.cut - t.stamp).total_seconds(),
+            decision_minutes=round((t.post - t.stamp) / timedelta(minutes=1)),
+        )
+        if t.pick is None or t.pick == t.selection.horse_no:
+            return None
+        if self.clock.now() + timedelta(seconds=t.fill_s) > t.cut:
+            return None
+        wrong = self._fill(t, t.pick)
+        return None if wrong is None else (REFUSED, wrong)
+
+    def _pick(self, t: _Try, board: Board) -> int | None:
+        """The horse to bet on ``board``: a favourite is re-picked (``select_test_bet``, None
+        when nothing has a price); any other decision keeps its horse, None when the board shows
+        it scratched."""
+        if t.selection.reason == FAVOURITE:
+            chosen = select_test_bet(t.selection.race_id, board, lambda race_id: None)
+            return None if chosen is None else chosen.horse_no
+        horse = t.selection.horse_no
+        return None if horse in board.win_odds and board.win_odds[horse] is None else horse
+
+    def _unclickable(self, t: _Try) -> str | None:
+        """Why nothing may be clicked once the poll is over, or None."""
+        if t.stamp is None:
+            return f"no board seen by the cutoff {_iso(t.cut)}"
+        if self.clock.now() > t.cut:
+            return f"the cutoff {_iso(t.cut)} passed before the click"
+        horse = t.selection.horse_no
+        if t.pick is None:
+            if t.selection.reason == FAVOURITE:
+                return "the decision board prices no runner"
+            return f"the decision board shows horse {horse} scratched"
+        if t.pick != horse:
+            return (
+                f"the decision board picks horse {t.pick} but the slip holds horse {horse}: "
+                "no time to re-fill it by the cutoff"
+            )
+        return None
 
     def _confirmed(self, selection: Selection, stake: int, receipt: str, history) -> bool:
         """Exactly one entry under this submission's receipt, of this race, pool, horse and
@@ -617,61 +829,65 @@ class Placer:
         stake_yen: int,
         test: bool = True,
     ) -> Attempt:
-        """One Win bet's attempt (module docstring); its outcome is paper, refused, cancelled,
-        placed or unconfirmed. A driver failure before the submit is logged as refused and raised
-        as a PatError."""
+        """One Win bet's attempt (module docstring): its outcome is paper, refused, cancelled,
+        placed, rejected or unconfirmed, its ``horse_no`` the slip's horse at the end (the one
+        submitted). A driver failure before the click is logged refused and raised as a
+        PatError."""
         if post_utc.utcoffset() is None:
             raise ValueError(f"post_utc must be aware: {post_utc!r}")
         why = _refusal(self._bet(selection, stake_yen, test, REFUSED), self.day)
         if why is not None:
             raise PatError(f"not a bet of the {self.day.isoformat()} bet log: it {why}")
-        timing = _new_timing(selection, post_utc, test)
+        close_utc = post_utc - timedelta(seconds=self.limits.close_s)
+        cut = close_utc - timedelta(seconds=self.limits.margin_s)
+        timing = _new_timing(selection, post_utc, close_utc, cut, test)
         timing["login_ok_utc"] = _iso(self._login_ok)
-
-        def finish(outcome: str, reason: str | None = None, receipt: str | None = None):
-            return self._finish(selection, stake_yen, test, outcome, timing, reason, receipt)
-
+        t = _Try(selection, stake_yen, test, post_utc, close_utc, cut, timing)
         reason = self._guard(selection, stake_yen, test)
         if reason is not None:
-            return finish(REFUSED, reason)
+            return self._finish(t, REFUSED, reason)
         armed = is_armed(self.day, now=self.clock.now())
-        failure = None
-        try:
-            shown = self._prefill(selection, stake_yen, timing)
-        except PatError as exc:
-            failure = str(exc)
-        except Exception as exc:
-            failure = f"the slip was not filled ({type(exc).__name__})"
-        if failure is not None:
-            if self._login_ok is not None:
-                self._cancel()
-            finish(REFUSED, failure)
-            raise PatError(f"{selection.race_id}: {failure}") from None
-        if shown != stake_yen:
+        wrong = self._fill(t, selection.horse_no)
+        ended = (REFUSED, wrong) if wrong is not None else self._poll(t, read_board)
+        if ended is not None:
             self._cancel()
-            return finish(REFUSED, f"the confirm screen shows ¥{shown}, not ¥{stake_yen}")
-        seen, stopped = self._poll(read_board, post_utc, timing)
-        if stopped is not None:
+            return self._finish(t, *ended)
+        reason = self._unclickable(t)
+        if not armed:  # paper: the armed path up to the click, then cancelled
             self._cancel()
-            return finish(REFUSED, stopped)
-        if not armed:
+            return self._finish(t, PAPER, reason)
+        if reason is not None:
             self._cancel()
-            return finish(PAPER)
-        if seen is None:
-            self._cancel()
-            return finish(CANCELLED, "no post - 2 board by T-0:55")
-        reason = self._guard(selection, stake_yen, test)
+            return self._finish(t, CANCELLED, reason)
+        reason = self._guard(t.selection, stake_yen, test)
         if reason is None and not is_armed(self.day, now=self.clock.now()):
             reason = "the day's arming expired"
         if reason is not None:
             self._cancel()
-            return finish(REFUSED, reason)
-        return self._submit(selection, stake_yen, timing, finish)
+            return self._finish(t, REFUSED, reason)
+        return self._submit(t)
 
-    def _submit(self, selection: Selection, stake: int, timing: dict[str, Any], finish) -> Attempt:
-        """Submit, read the receipt, confirm it in the history; anything else trips the kill
-        switch, and nothing is retried. An interrupt (Ctrl-C) after the click is logged
-        unconfirmed, then raised."""
+    def _submit(self, t: _Try) -> Attempt:
+        """The intent, then the click: ``prepared`` and ``submitting`` in the bet log, the clock
+        checked once more (past D: no click, ``rejected``, the reservation released), the click,
+        the receipt, the history. 即PAT refusing the purchase (``PatRejected``) is ``rejected``,
+        the slip cancelled; anything else trips the kill switch and is ``unconfirmed``. Nothing is
+        retried. An interrupt (Ctrl-C) after the click is logged unconfirmed, then raised."""
+        selection, timing = t.selection, t.timing
+        written = None
+        try:
+            for intent in (PREPARED, SUBMITTING):
+                self._log().record(self._bet(selection, t.stake, t.test, intent))
+        except Exception as exc:
+            written = type(exc).__name__
+        if written is not None:
+            self._cancel()
+            raise PatError(
+                f"{selection.race_id}: the intent was not written ({written}): nothing submitted"
+            ) from None
+        if self.clock.now() > t.cut:
+            self._cancel()
+            return self._finish(t, REJECTED, f"not clicked: the cutoff {_iso(t.cut)} passed")
         receipt, failure, interrupted = None, None, None
         timing["submit_utc"] = _iso(self.clock.now())
         try:
@@ -679,26 +895,81 @@ class Placer:
             timing["receipt_utc"] = _iso(self.clock.now())
             history = self.driver.history()
             timing["history_utc"] = _iso(self.clock.now())
-            if not self._confirmed(selection, stake, receipt, history):
+            if not self._confirmed(selection, t.stake, receipt, history):
                 failure = f"投票内容照会 does not show 受付番号 {receipt} as submitted"
+        except PatRejected as exc:
+            if receipt is None:  # refused outright at the click: no receipt, no money moved
+                self._cancel()
+                return self._finish(t, REJECTED, str(exc) or "即PAT refused the purchase")
+            failure = f"投票内容照会 raised {type(exc).__name__}"
         except Exception as exc:
             step = "the submit" if receipt is None else "投票内容照会"
             failure = f"{step} raised {type(exc).__name__}"
         except BaseException as exc:  # money may have moved: recorded before it goes on
             failure, interrupted = f"interrupted ({type(exc).__name__}) after the click", exc
         if failure is None:
-            return finish(PLACED, None, receipt)
-        path = kill_switch_path(self.day)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            f"tripped {_iso(self.clock.now())} by {selection.race_id}: {failure}\n",
-            encoding="utf-8",
-        )
-        log.error("%s: %s; the kill switch %s is set", selection.race_id, failure, path)
-        result = finish(UNCONFIRMED, failure, receipt)
+            return self._finish(t, PLACED, None, receipt)
+        self._trip(selection.race_id, failure)
+        result = self._finish(t, UNCONFIRMED, failure, receipt)
         if interrupted is not None:
             raise interrupted
         return result
+
+    def _open_submissions(self, records: list[dict]) -> list[dict]:
+        """The day's open submissions, each its key's last submission line: a ``submitting`` with
+        no outcome after it, or an ``unconfirmed`` not reconciled."""
+        last: dict[tuple, dict] = {}
+        for record in records:
+            if record.get("source") == PLACER and record.get("attempt") in SUBMITTED:
+                last[submission_key(record)] = record
+        return [r for r in last.values() if r["attempt"] in (SUBMITTING, UNCONFIRMED)]
+
+    def _reconcile(self) -> None:
+        """Each open submission against 投票内容照会, before anything is placed: a read of the
+        site, never a submit, so it runs under the kill switch too. Exactly one entry of its race,
+        pool, horse and stake that no placed line claims (and under its 受付番号, when one was
+        recorded) gives a ``placed`` line. Otherwise it stays reserved: a bare ``submitting`` gets
+        an ``unconfirmed`` line and trips the kill switch; an ``unconfirmed`` is left as it is.
+        Nothing is retried."""
+        records = self._log().read()
+        pending = self._open_submissions(records)
+        if not pending:
+            return
+        self._login()
+        try:
+            history = list(self.driver.history())
+        except Exception as exc:  # unread: nothing is reconciled, every one stays reserved
+            log.warning("投票内容照会 was not read (%s): nothing reconciled", type(exc).__name__)
+            history = []
+        claimed = {
+            receipt
+            for r in records
+            if r.get("source") == PLACER and r.get("attempt") == PLACED
+            for receipt in _receipts(r.get("note"))
+        }
+        tripped = None
+        for line in pending:
+            receipts = _receipts(line.get("note"))
+            want = (line["race_id"], line["pool"], line["combination"], line["stake_yen"])
+            found = [
+                p
+                for p in history
+                if (p.race_id, p.pool, str(p.combination).strip(), int(p.stake_yen)) == want
+                and str(p.receipt_no).strip() not in claimed
+                and (not receipts or str(p.receipt_no).strip() in receipts)
+            ]
+            if len(found) == 1 and len(receipts) <= 1:
+                receipt = str(found[0].receipt_no).strip()
+                claimed.add(receipt)
+                note = f"reconciled from 投票内容照会; 受付番号 {receipt}"
+                self._log().record({**self._again(line, PLACED), "note": note})
+                log.info("%s: reconciled as placed (受付番号 %s)", line["race_id"], receipt)
+            elif line["attempt"] == SUBMITTING:
+                why = f"not reconciled: 投票内容照会 shows {len(found)} unclaimed entries of it"
+                self._log().record({**self._again(line, UNCONFIRMED), "note": why})
+                tripped = (line["race_id"], why)
+        if tripped is not None:
+            self._trip(*tripped)
 
     def run(
         self,
@@ -707,11 +978,13 @@ class Placer:
         board_for: Callable[[str], Callable[[], Board]],
         flag_source: Callable[[str], int | None],
     ) -> list[Attempt]:
-        """Log in once, then walk ``races`` ({race_id: post_utc}) in post order: at each race's
-        T-3 read its board, pick the flagged runner or the favourite and attempt it at the test
-        stake. Stops at the kill switch, after the day's max test bets submitted, or after as many
-        paper attempts on an unarmed day."""
+        """Reconcile the day's open submissions (``_reconcile``, under the kill switch too), log
+        in once, then walk ``races`` ({race_id: post_utc}) in post order: at each race's T-3 read
+        its board, pick the flagged runner or the favourite and attempt it at the test stake.
+        Stops at the kill switch, after the day's max test bets submitted, or after as many paper
+        attempts on an unarmed day."""
         results: list[Attempt] = []
+        self._reconcile()
         if self._killed():
             log.warning(
                 "the kill switch %s is set: nothing is attempted", kill_switch_path(self.day)
@@ -795,6 +1068,12 @@ SELECTORS: dict[str, str] = {
 WIN_LABEL = "単勝"
 RACE_TEXT = r"(?<![0-9]){race}R"
 TOTAL_SHOWN = re.compile(r"合計金額\s*([0-9,]+)\s*円")
+# The confirm screen's horse and stake (#1146), read from its text: 馬番 then the number, 金額 (not
+# 合計金額) then the yen. The synthetic site's layout; on the real 即PAT an UNVERIFIED guess until
+# the owner's `pat check` shows them read back. A value not found, or found twice with different
+# values, reads as None, which never matches the bet: the slip is cancelled, nothing submitted.
+HORSE_SHOWN = re.compile(r"馬番\D{0,12}?([0-9]{1,2})(?![0-9])")
+STAKE_SHOWN = re.compile(r"(?<!合計)金額[^0-9\n]{0,12}([0-9][0-9,]*)")
 RECEIPT_SHOWN = re.compile(r"受付番号\D{0,12}?([0-9]+)")
 UNIT_YEN = 100
 
@@ -813,6 +1092,12 @@ def _venue_and_race(race_id: str) -> tuple[str, int]:
 
 def _venue_names() -> dict[str, str]:
     return {code: str(v["name"]) for code, v in load_country_yaml(COUNTRY, "jra")["venues"].items()}
+
+
+def _one_number(pattern: re.Pattern, text: str) -> int | None:
+    """The one number ``pattern`` finds in ``text``; None when it finds none, or two that differ."""
+    found = {int(value.replace(",", "")) for value in pattern.findall(text)}
+    return found.pop() if len(found) == 1 else None
 
 
 def parse_history(text: str, day: date) -> list[Purchase]:
@@ -971,21 +1256,29 @@ class PlaywrightDriver:
 
         self._step(f"fill horse {horse_no}, ¥{stake_yen}", go)
 
-    def reach_confirm(self, total_yen: int) -> int:
-        venue, race = _venue_and_race(self._race_id or "")
+    def reach_confirm(self, total_yen: int) -> ConfirmShown:
+        """Press 入力終了, enter the total and read back what the confirm screen shows: the race
+        (its venue name and race number on the screen), 単勝, the horse, the stake and the
+        合計金額. A field not read is None, which the placer never takes for the bet."""
+        race_id = self._race_id or ""
+        venue, race = _venue_and_race(race_id)
         name = _venue_names()[venue]
 
-        def go() -> int:
+        def go() -> ConfirmShown:
             self._on("finish").first.click()
             self._on("total_input").first.wait_for(state="visible")
             body = self._page.locator("body")
             body.filter(has_text=TOTAL_SHOWN).wait_for()
             text = body.inner_text()
-            race_shown = re.search(RACE_TEXT.format(race=race), text)
-            if name not in text or race_shown is None or WIN_LABEL not in text:
-                raise PatError(f"the confirm screen does not show {name} {race}R {WIN_LABEL}")
+            race_shown = re.search(RACE_TEXT.format(race=race), text) is not None
             self._on("total_input").first.fill(str(total_yen))
-            return int(TOTAL_SHOWN.search(text).group(1).replace(",", ""))
+            return ConfirmShown(
+                race_id=race_id if name in text and race_shown else None,
+                pool=POOL if WIN_LABEL in text else None,
+                horse_no=_one_number(HORSE_SHOWN, text),
+                stake_yen=_one_number(STAKE_SHOWN, text),
+                total_yen=_one_number(TOTAL_SHOWN, text),
+            )
 
         return self._step("reach the confirm screen", go)
 
@@ -1160,9 +1453,12 @@ def check_command(
                 driver.fill(horse, limits.test_stake_yen)
                 shown = driver.reach_confirm(limits.test_stake_yen)
                 typer.echo(
-                    f"{rid} horse {horse}: confirm screen shows ¥{shown} "
+                    f"{rid} horse {horse}: the confirm screen shows {shown.race_id} {shown.pool} "
+                    f"horse {shown.horse_no}, ¥{shown.stake_yen}, total ¥{shown.total_yen} "
                     f"in {_seconds(start, clock.now()):.1f} s"
                 )
+                wrong = _mismatch(shown, rid, horse, limits.test_stake_yen)
+                typer.echo(wrong or "the confirm screen is the bet")
                 driver.cancel()
                 typer.echo("cancelled: nothing submitted")
             entries = driver.history()
@@ -1179,8 +1475,8 @@ def _figure(value: float | None) -> str:
 
 @pat_app.command("timing")
 def timing_command(day: Annotated[str, typer.Option("--day", help=DAY_HELP)]) -> None:
-    """Each attempt's latencies: board stamp to seen, seen to submit, submit to receipt, and the
-    receipt's margin to the T-1 close."""
+    """Each attempt's latencies: the decision board's stamp to seen, seen to submit, submit to
+    receipt, the receipt's margin left before 即PAT's close C, and the board's age at the cutoff."""
     race_day = _day(day)
     try:
         path = timing_path(race_day)
@@ -1190,7 +1486,10 @@ def timing_command(day: Annotated[str, typer.Option("--day", help=DAY_HELP)]) ->
     if not lines:
         typer.echo(f"{race_day.isoformat()}: no attempt timed")
         return
-    typer.echo("race, outcome: stamp->seen, seen->submit, submit->receipt, margin to the close")
+    typer.echo(
+        "race, outcome: stamp->seen, seen->submit, submit->receipt, margin to the close C, "
+        "board age at the cutoff D"
+    )
     for line in lines:
         record = json.loads(line)
         got = timing_latencies(record)
