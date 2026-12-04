@@ -5,7 +5,8 @@ lower case; FUKU and WIDE send parallel `<kind>-min` and `<kind>-max` lists. Eac
 JSON string to decode again: combination -> price as text, and `rlsdttm`, JRA's board stamp
 `YYYYMMDDHHMM` in JST or the label `PRE-LAST-ODDS` or `LAST-ODDS`. The vendor's known issue
 (without opt=ALL) serves a results value as one string, a bare object or a list of objects: read
-the same. A price "0" is unpriced (odds None), "取消" scratched (odds None, scratched), and ""
+the same. A price whose value is zero ("0", "0.0", "00", ...: a board before the votes) is
+unpriced (odds None, the row and its stamp kept), "取消" scratched (odds None, scratched), and ""
 no combination (no row: UMATAN's same-horse pairs, SANTAN's impossible ones). A ret 0 reply with
 no snapshot, or none holding a combination (a pool not sold), gives no row. A reply whose ret is
 not 0, or that has no ret, raises ReplyError; a ret 0 reply of an unknown shape, ValueError.
@@ -26,7 +27,6 @@ TWO_PRICE = ("FUKU", "WIDE")  # min and max lists
 STAMP_KEY = "rlsdttm"
 LABELS = ("PRE-LAST-ODDS", "LAST-ODDS")
 SCRATCHED = "取消"
-UNPRICED = "0"
 COLUMNS = ("race_id", "kind", "seq", "stamp_label", "stamp_utc", "combination", "odds", "odds_hi",
            "scratched")  # fmt: skip
 
@@ -113,7 +113,7 @@ def _combination(key: str) -> str:
 
 
 def _price(value: Any) -> Any:
-    """(odds, scratched) of one price, or _NO_ROW for ""."""
+    """(odds, scratched) of one price, or _NO_ROW for "". Any zero value is unpriced (None)."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return (None if value == 0 else float(value)), False
     if not isinstance(value, str):
@@ -123,12 +123,11 @@ def _price(value: Any) -> Any:
         return _NO_ROW
     if text == SCRATCHED:
         return None, True
-    if text == UNPRICED:
-        return None, False
     try:
-        return float(text), False
+        odds = float(text)
     except ValueError:
         raise ValueError(f"an unknown price {value!r}") from None
+    return (None if odds == 0 else odds), False
 
 
 def odds_columns(body: bytes, *, race_id: str, kind: str) -> dict[str, list[Any]]:

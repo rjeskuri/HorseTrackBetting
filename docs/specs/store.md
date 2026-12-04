@@ -411,9 +411,9 @@ refuse it. It is its own table, not merged with the jravan or logger odds (the o
   unpadded and comma-joined in the reply's order: `"3"`, `"1,2"`, Exacta's `"2,1"`, `"1,2,3"`),
   `odds` (float64; Place's and Wide's minimum), `odds_hi` (float64; Place's and Wide's maximum,
   null for every other kind), `scratched` (bool), `is_holdout_day` (bool).
-- **Missing values**: an unpriced combination (`"0"`) has null odds, a scratched one (`取消`) null
-  odds and `scratched` true; a combination the reply leaves blank (`""`) has no row, and a pool not
-  sold (a reply with no combination) no row at all.
+- **Missing values**: an unpriced combination (a zero price however spelt: `"0"`, `"0.0"`, `"00"`)
+  has null odds, a scratched one (`取消`) null odds and `scratched` true; a combination the reply
+  leaves blank (`""`) has no row, and a pool not sold (a reply with no combination) no row at all.
 - **Holdout days**: downloaded (the owner's decision of 2026-12-04: a download, not an opening)
   and flagged: `is_holdout_day` is `core.eval.holdout.is_holdout_day("japan", race_date)` at
   build. The files are written one row group per race day, so

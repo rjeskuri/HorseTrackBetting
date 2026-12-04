@@ -1757,3 +1757,213 @@ def test_the_cli_has_teamnave_fetch_and_status_and_refuses_an_unknown_kind(box: 
     assert refused.exit_code != 0
     assert not box.keychain.security_calls(), "the keychain was read for a refused kind"
     assert not (box.data / "raw" / "teamnave").exists()
+
+
+# ---------------------------------------------------------------------------------------------
+# Review fix: no race day that is not over is ever on the race list (a card row the API would
+# answer with the boards so far, cached as pulled and never asked again)
+# ---------------------------------------------------------------------------------------------
+#
+# Seam: `fetch.race_list(start=FIRST_DAY, end=None, *, now=None)`. `now` is a zero-argument
+# callable returning an aware datetime, as `run`'s; with `now` None the module's `utc_now()` is
+# called at call time. A race is listed only when its race_date is strictly before today in JST,
+# today = now() in Asia/Tokyo; an explicit `end` narrows the list but never reaches past today.
+
+OVER_RACES = [
+    ("jra:2026-11-29:NAK:11", "15:40"),
+    ("jra:2026-12-03:CKY:01", "10:05"),
+    ("jra:2026-12-04:CKY:12", "16:10"),
+    ("jra:2026-12-04:HSN:01", "9:55"),
+    ("jra:2026-12-05:NAK:01", "9:50"),
+    ("jra:2026-12-05:HSN:11", "15:30"),
+    ("jra:2026-12-06:NAK:11", "15:40"),  # a card row of a day not run yet
+    ("jra:2026-12-27:NAK:11", "15:25"),
+]
+
+
+def _through(last: date, first: date = date(2000, 1, 1)) -> list[str]:
+    return [race_id for race_id, _ in OVER_RACES if first <= day_of(race_id) <= last]
+
+
+# (now as a Tokyo wall-clock time, start, end, the last race day listed)
+RACE_DAY_OVER_CASES = {
+    "00:30 JST on 12-05 is 15:30 UTC on 12-04: 12-04 is over": (
+        jst(2026, 12, 5, 0, 30),
+        None,
+        None,
+        _through(date(2026, 12, 4)),
+    ),
+    "23:59 JST on 12-04: 12-04 is not over": (
+        jst(2026, 12, 4, 23, 59),
+        None,
+        None,
+        _through(date(2026, 12, 3)),
+    ),
+    "00:00 JST on 12-04 is 15:00 UTC on 12-03: 12-03 is over": (
+        jst(2026, 12, 4, 0, 0),
+        None,
+        None,
+        _through(date(2026, 12, 3)),
+    ),
+    "23:00 JST on 12-03: only 11-29": (
+        jst(2026, 12, 3, 23, 0),
+        None,
+        None,
+        _through(date(2026, 12, 2)),
+    ),
+    "noon JST on 12-07: through the 12-06 card": (
+        jst(2026, 12, 7, 12, 0),
+        None,
+        None,
+        _through(date(2026, 12, 6)),
+    ),
+    "an explicit end on today is capped": (
+        jst(2026, 12, 5, 0, 30),
+        None,
+        date(2026, 12, 5),
+        _through(date(2026, 12, 4)),
+    ),
+    "an explicit end in the future is capped": (
+        jst(2026, 12, 5, 0, 30),
+        None,
+        date(2027, 1, 31),
+        _through(date(2026, 12, 4)),
+    ),
+    "an explicit end before today still narrows": (
+        jst(2026, 12, 5, 0, 30),
+        None,
+        date(2026, 12, 3),
+        _through(date(2026, 12, 3)),
+    ),
+    "an explicit end before a later today still narrows": (
+        jst(2026, 12, 7, 12, 0),
+        None,
+        date(2026, 12, 5),
+        _through(date(2026, 12, 5)),
+    ),
+    "a start and a future end": (
+        jst(2026, 12, 5, 0, 30),
+        date(2026, 12, 4),
+        date(2026, 12, 31),
+        _through(date(2026, 12, 4), first=date(2026, 12, 4)),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(RACE_DAY_OVER_CASES))
+def test_the_race_list_holds_only_race_days_that_are_over_in_jst(world: World, case: str) -> None:
+    """Today is the JST date of `now`; a holdout day that is over stays listed."""
+    when, start, end, want = RACE_DAY_OVER_CASES[case]
+    write_races(world.data, OVER_RACES)
+    world.held.add(date(2026, 12, 4))
+    bounds: dict[str, Any] = {}
+    if start is not None:
+        bounds["start"] = start
+    if end is not None:
+        bounds["end"] = end
+
+    given = world.fetch.race_list(**bounds, now=lambda: when)
+    assert sorted(str(r) for r in given["race_id"]) == sorted(want), "with now= given"
+
+    world.monkeypatch.setattr(world.fetch, "utc_now", lambda: when)
+    default = world.fetch.race_list(**bounds)
+    assert sorted(str(r) for r in default["race_id"]) == sorted(want), "with the module's utc_now"
+
+
+def test_teamnave_fetch_sends_no_request_for_a_race_day_not_over(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI's fetch, with or without --end, asks only for the races of days that are over:
+    today's races (12-05 JST on the fake clock) and the next day's card are never requested or
+    cached."""
+    from horsetrack.cli import app
+
+    past = "jra:2026-11-29:NAK:11"
+    not_over = ["jra:2026-12-05:NAK:01", "jra:2026-12-05:HSN:11", "jra:2026-12-06:NAK:11"]
+    write_races(world.data, [(past, "15:40"), *((r, "15:30") for r in not_over)])
+    world.box.keychain.items.append((SERVICE, CLUB, PASSWORD))
+    monkeypatch.setattr(world.fetch, "utc_now", world.clock.now)
+    real_run = world.fetch.run
+
+    def offline_run(races: pd.DataFrame, **kwargs: Any) -> Any:
+        """The CLI's run on the fake API, clock and disk (the race list is the CLI's own)."""
+        kwargs.setdefault("transport", httpx.MockTransport(world.server.handler))
+        kwargs.setdefault("now", world.clock.now)
+        kwargs.setdefault("sleep", world.clock.sleep)
+        kwargs.setdefault("clock", world.clock.monotonic)
+        kwargs.setdefault("free_bytes", lambda path: PLENTY)
+        return real_run(races, **kwargs)
+
+    monkeypatch.setattr(world.fetch, "run", offline_run)
+    runner = CliRunner()
+    for argv, kind in (
+        (["--start", "2026-11-28", "--kinds", "TAN"], "TAN"),
+        (["--start", "2026-11-28", "--end", "2026-12-31", "--kinds", "FUKU"], "FUKU"),
+    ):
+        first = len(world.server.hits)
+        result = runner.invoke(app, ["japan", "teamnave", "fetch", *argv])
+        assert result.exit_code == 0, plain(result.output)
+        assert world.server.keys(world.server.hits[first:]) == [(past, kind)], argv
+        assert world.cache(past, kind).is_file()
+    for race_id in not_over:
+        for kind in PULLED:
+            assert not world.cache(race_id, kind).exists(), (race_id, kind)
+
+
+# ---------------------------------------------------------------------------------------------
+# Review fix: a price whose value is zero is unpriced however the vendor spells it
+# ---------------------------------------------------------------------------------------------
+
+ZERO_SPELLINGS = ["0.0", "0.00", " 0.00 ", "00"]
+
+
+@pytest.mark.parametrize("kind", ["TAN", "FUKU", "UMATAN"])
+@pytest.mark.parametrize("zero", ZERO_SPELLINGS)
+def test_a_zero_price_in_any_spelling_is_unpriced_and_keeps_its_row_and_stamp(
+    kind: str, zero: str
+) -> None:
+    """A pre-vote snapshot carries a zero for every runner: each is a row with odds None, not
+    scratched, at the snapshot's stamp. A price like "10.0" or "1.0" is still a price."""
+    parse = mod("parse")
+    combos = {"TAN": ["01", "02", "03"], "FUKU": ["01", "02", "03"], "UMATAN": ["01-02", "02-01"]}
+    keys = combos[kind]
+    names = {key: ",".join(str(int(p)) for p in key.split("-")) for key in keys}
+
+    def text(value: Any) -> Any:
+        return (value, value) if kind in TWO_PRICE else value
+
+    all_zero = {key: text(zero) for key in keys}
+    later_texts = ["10.0", zero, "1.0"][: len(keys)]
+    later = {key: text(v) for key, v in zip(keys, later_texts, strict=True)}
+    if kind in TWO_PRICE:
+        later[keys[0]] = ("10.0", "12.5")
+    last = {key: text(v) for key, v in zip(keys, ["9.5", SCRATCH, "1.2"][: len(keys)], strict=True)}
+    snaps = [("202110082200", all_zero), ("202110091530", later), ("LAST-ODDS", last)]
+    if kind == "UMATAN":
+        snaps = [(label, {**values, "01-01": ""}) for label, values in snaps]
+    body = reply(kind, snaps)
+
+    def price(value: str) -> Any:
+        if value == SCRATCH:
+            return X
+        return None if float(value) == 0 else float(value)
+
+    board = []
+    for seq, (label, values) in enumerate(snaps):
+        prices = {}
+        for key, value in values.items():
+            if value == "":
+                continue
+            if kind in TWO_PRICE:
+                lo, hi = price(value[0]), price(value[1])
+                prices[names[key]] = lo if lo is None or lo is X else (lo, hi)
+            else:
+                prices[names[key]] = price(value)
+        board.append((seq, label, prices))
+    assert board[0][2] == {names[key]: None for key in keys}, "the all-zero snapshot, by hand"
+
+    rows = parse.odds_rows(body, race_id=R1, kind=kind)
+    assert Counter(norm(r) for r in rows) == expand(kind, R1, board)
+    first = [r for r in rows if r["stamp_label"] == "202110082200"]
+    assert len(first) == len(keys), "the all-zero snapshot keeps a row per combination"
+    assert all(r["stamp_utc"] is not None for r in first)

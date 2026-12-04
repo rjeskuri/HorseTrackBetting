@@ -17,7 +17,11 @@ teamnave_app = typer.Typer(
 )
 
 START = typer.Option(fetch.FIRST_DAY.isoformat(), "--start", help="First race day (YYYY-MM-DD).")
-END = typer.Option(None, "--end", help="Last race day (YYYY-MM-DD); default: the latest.")
+END = typer.Option(
+    None,
+    "--end",
+    help="Last race day (YYYY-MM-DD); default and cap: the last day that is over (JST).",
+)
 
 
 def _day(text: str, hint: str) -> date:

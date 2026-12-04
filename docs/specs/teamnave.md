@@ -10,9 +10,9 @@ report built on them stay under the data dir. This spec holds rules only, no Tea
 count.
 
 The owner's scope of 2026-12-04 (the ticket's comments): every bet type but the trifecta, from
-2020-09-26 to the latest race day of the store, holdout days included, in a table of its own; no
-frame block (#1130) and no merge with the jravan or logger tables. The trifecta (SANTAN) is left
-to #1131.
+2020-09-26 to the latest race day of the store that is over, holdout days included, in a table of
+its own; no frame block (#1130) and no merge with the jravan or logger tables. The trifecta
+(SANTAN) is left to #1131.
 
 ## Commands
 
@@ -26,7 +26,7 @@ horsetrack japan teamnave coverage [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 | option | meaning |
 |---|---|
 | `--start` | the first race day; default 2020-09-26 |
-| `--end` | the last race day; default the latest in the store |
+| `--end` | the last race day; default, and never later than, the last race day that is over: yesterday in JST |
 | `--kinds` | comma-separated kinds; default all seven pulled kinds. An unknown kind, or SANTAN, exits 2 before the keychain is read or anything is written |
 
 `fetch` pulls; `status` prints, per kind and year, the races `pulled` (a cached reply with rows),
@@ -37,8 +37,13 @@ reason.
 
 ## The race list
 
-`fetch.race_list(start, end)`: the JRA races of the jravan store
-(`processed/jravan/races.parquet`) from `start` to `end`, both inclusive. It reads only
+`fetch.race_list(start, end, *, now)`: the JRA races of the jravan store
+(`processed/jravan/races.parquet`) from `start` to `end`, both inclusive, whose race day is over:
+before today in JST, today being `now()` (default `fetch.utc_now()`) in Asia/Tokyo. An `end` of
+none, today or later reads through yesterday; an earlier `end` narrows. Today's races and a later
+card's are never listed, by `fetch`, `status` or `coverage`: the API answers a race not yet run
+with `ret` 0 and the boards so far, which the fetch would cache as pulled and, being resumable,
+never ask for again. It reads only
 `jurisdiction, race_id, race_date, venue, race_no, post_time_local`, never an outcome column,
 since it includes holdout days: the owner decided on 2026-12-04 that the pull downloads them too
 ("a download, not a holdout opening"). The table flags their rows (`is_holdout_day`), and every
@@ -85,9 +90,10 @@ in lower case; FUKU and WIDE send parallel `<kind>-min` and `<kind>-max` lists. 
 JSON string, an object of combination (`"03"`, `"01-02"`, `"1-2"` for brackets, `"01-02-03"`) to
 price as text, and `rlsdttm`: JRA's board stamp `YYYYMMDDHHMM` in JST, or the label
 `PRE-LAST-ODDS` or `LAST-ODDS`. A results value may also be one string, a bare object or a list of
-objects (the vendor's known issue without `opt=ALL`); they read the same. A price `"0"` is
-unpriced, `"取消"` scratched, `""` no combination (UMATAN's same-horse pairs, SANTAN's impossible
-ones): no row.
+objects (the vendor's known issue without `opt=ALL`); they read the same. A price whose value is
+zero, however spelt (`"0"`, `"0.0"`, `"00"`: a board before the votes), is unpriced, its row and
+stamp kept with null odds; `"取消"` scratched; `""` no combination (UMATAN's same-horse pairs,
+SANTAN's impossible ones): no row.
 
 - `ret` 0: cached as served, an empty reply too (a bracket quinella pool that was not sold,
   races of 8 runners or fewer, answers ret 0 with no combination).

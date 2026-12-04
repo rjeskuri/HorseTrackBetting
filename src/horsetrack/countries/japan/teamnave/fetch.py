@@ -1,5 +1,6 @@
 """`horsetrack japan teamnave fetch` and `status` (#1129): Team-Nave's GAMBLE-OS odds history for
-every JRA race from 2020-09-26 into the raw cache (`cache.py`). Spec: docs/specs/teamnave.md.
+every JRA race from 2020-09-26 to the last race day that is over (JST; `race_list`) into the raw
+cache (`cache.py`). Spec: docs/specs/teamnave.md.
 
 One POST per race and kind to API_URL (form: tncid, tncpw, gkindcd=100, opdt, rcs, rno, kind,
 opt=ALL), through `core.ingest.fetcher.Fetcher.request` (pace and breaker: `config/teamnave.yaml`),
@@ -27,7 +28,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as dtime
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlencode
@@ -105,19 +106,29 @@ def pulled_kinds(kinds: Iterable[str] | None) -> list[str]:
 # ------------------------------------------------------------------ the race list
 
 
-def race_list(start: date = FIRST_DAY, end: date | None = None) -> pd.DataFrame:
-    """The jravan store's JRA races from `start` to `end` (inclusive; None: the latest), holdout
-    days included (the owner's decision of 2026-12-04: a download, not an opening). Reads only
-    RACE_COLUMNS of processed/jravan/races.parquet, never an outcome column."""
+def race_list(
+    start: date = FIRST_DAY, end: date | None = None, *, now: Callable[[], datetime] | None = None
+) -> pd.DataFrame:
+    """The jravan store's JRA races from `start` to `end` (inclusive) whose race day is over: the
+    days before today in JST, today being `now()` (None: the module's `utc_now()`) in Asia/Tokyo.
+    An `end` of None, today or later reads through yesterday; an earlier `end` narrows. Today's
+    races and a later card's are never listed: the API answers them ret 0 with the boards so far,
+    which `run` would cache as pulled and never ask for again. Holdout days included (the owner's
+    decision of 2026-12-04: a download, not an opening). Reads only RACE_COLUMNS of
+    processed/jravan/races.parquet, never an outcome column."""
+    today = (utc_now() if now is None else now()).astimezone(TOKYO).date()
+    last = today - timedelta(days=1)
+    if end is not None:
+        last = min(end, last)
     path = paths.processed_dir("jravan") / "races.parquet"
     if not path.is_file():
         raise FileNotFoundError(f"no jravan races table at {path}: build it first "
                                 "(horsetrack japan jravan races)")  # fmt: skip
-    keep = (ds.field("race_date") >= pa.scalar(start, pa.date32())) & (
-        ds.field("jurisdiction") == "jra"
+    keep = (
+        (ds.field("race_date") >= pa.scalar(start, pa.date32()))
+        & (ds.field("race_date") <= pa.scalar(last, pa.date32()))
+        & (ds.field("jurisdiction") == "jra")
     )
-    if end is not None:
-        keep &= ds.field("race_date") <= pa.scalar(end, pa.date32())
     table = pq.read_table(path, columns=list(RACE_COLUMNS), filters=keep)
     frame = pd.DataFrame(
         {
