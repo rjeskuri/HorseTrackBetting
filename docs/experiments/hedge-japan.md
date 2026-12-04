@@ -187,8 +187,15 @@ the owner's Mac: `uv run horsetrack japan plans-run ledger --family <the plan fa
   races), at one post time E15's tickets first, then the upside's; each ticket at betting.yaml's flat stake, one
   that would take the day past the ¥30,000 cap skipped and counted (`hedge_run.day_metrics`). The upside alone
   and E15 alone are capped the same way on their own tickets.
-- **The same days.** All three sides are measured on the union of the days either source bets, a side without a
-  ticket on a day counting 0 there, so the daily SDs and drawdowns compare like with like.
+- **The upside source's races.** E15's ledger starts in 2020, the stack's out-of-fold p (which every upside plan
+  needs) only in 2025, and a flat plan family scores no jump race. So the scored universe is the upside source's:
+  a race x checkpoint with any row of the plan family's ledger at that checkpoint (any option, placebo twins
+  included). An E15 ticket outside it, a jump race under a flat plan family among them, is dropped from the
+  portfolio and both comparators, and counted per variant on every record (`cover_tickets_dropped`) and in the
+  private report.
+- **The same days.** All three sides are measured on the union of the days either source bets within that
+  universe, a side without a ticket on a day counting 0 there, so the daily SDs and drawdowns compare like with
+  like.
 - **Per variant.** Each side's return per ¥100 (D7's meeting bootstrap), daily P&L SD and max drawdown; the
   portfolio's mean per-day P&L less the upside alone's with a seeded race-day bootstrap at D7's level (the cap
   acts per day, so the day is the unit), and the ratio of the daily P&L SDs.
@@ -217,6 +224,11 @@ the two source families and hashes, the record count and the private report path
   must bind as it would on the day.
 - **The comparators on their own days:** an upside that bets fewer days would show a smaller spread for no reason
   but fewer days; the union keeps each comparison on one calendar.
+- **The union of every day either source bets:** E15 bets years the upside could not be scored, so most days would
+  be E15 alone, the per-day difference would measure E15's own P&L, and the upside's spread would be taken over
+  forced zeros.
+- **The upside variant's own bet days as the universe:** a race the plan family scored but where this upside plan
+  chose not to bet is a day the bettor would still play E15; any ledger row of the family marks a scorable race.
 - **A meeting bootstrap for the per-day difference:** the cap couples a day's venues, so the day is the unit.
 
 ## Leaderboard rows (#1030)

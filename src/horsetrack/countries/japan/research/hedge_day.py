@@ -8,6 +8,12 @@ the stack the live pointer named at freeze (read from that family's bet ledger),
 `PLAN_GRID` and k in `KS`. Nothing is re-scored: each ticket pays what its ledger row paid, as
 `100 x paid / stake` per 100 yen.
 
+The scored universe is the upside source's: a race x checkpoint the plan family could score, any row
+of its ledger at that checkpoint (any option, placebo twins included; `scored_races`). An E15 ticket
+outside it is dropped from the portfolio and both comparators and counted (`keep_scored`): E15's
+ledger starts years before the stack's out-of-fold p, and a flat plan family never scores a jump
+race, so its ledger holds none and E15's jump-race tickets drop with them.
+
 `day_portfolio(cover, upside, *, stake_yen, cap_yen)`: three sides through `hedge_run.day_metrics`
 at the flat stake under the race-day cap, the portfolio (both sources' tickets), the upside alone
 and the cover alone. Each race day's tickets in post-time order across venues, at one post time
@@ -96,6 +102,20 @@ def _tickets(frame: pd.DataFrame, name: str) -> pd.DataFrame:
     if post.isna().any():
         raise ValueError(f"a {name} ticket has no post time")
     return out.assign(post_time=post, paid_per_100=out["paid_per_100"].astype(float))
+
+
+def keep_scored(
+    cover: pd.DataFrame, scored: Iterable[tuple[str, int]]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The cover's ledger rows split on the upside source's scored universe, (race_id,
+    checkpoint) pairs (`scored_races`): the rows inside it and the rows dropped."""
+    universe = {(str(r), int(c)) for r, c in scored}
+    keys = zip(cover["race_id"].astype(str), cover["checkpoint"].astype(int), strict=True)
+    inside = np.asarray([key in universe for key in keys], dtype=bool)
+    return (
+        cover.loc[inside].reset_index(drop=True),
+        cover.loc[~inside].reset_index(drop=True),
+    )
 
 
 def _sides(
@@ -261,11 +281,16 @@ def family_spec(
         "reads": "only the two sources' bet ledgers (bet_ledger.ledger_path at the hashes above), "
         "only the options above, placebo twins never; nothing re-scored: a ticket pays 100 x "
         "paid / stake per 100 yen",
+        "universe": "the upside source's scored races: a race x checkpoint with any row of the "
+        "plan family's ledger at that checkpoint (any option, placebo twins included, race_id "
+        "and checkpoint only); an E15 ticket outside it is dropped from the portfolio and both "
+        "comparators and counted on every record and in the report. A flat plan family's ledger "
+        "holds no jump race, so E15's jump-race tickets drop too",
         "order": "each race day's tickets in post-time order across venues, at one post time the "
         "cover's first, then the upside's, each in its ledger order; a ticket that would take the "
         "day past betting.yaml's cap skipped and counted (hedge_run.day_metrics)",
         "comparators": "the upside alone and the cover alone on the portfolio's days (the union "
-        "of the days either source bets), 0 on a day a side has no ticket",
+        "of the days either source bets within the universe), 0 on a day a side has no ticket",
         "metrics": "return per 100 yen with D7's meeting bootstrap; per side the daily P&L's "
         "sample SD and the max drawdown of the cumulative daily P&L; the portfolio's mean per-day "
         "P&L less the upside alone's with a seeded race-day bootstrap at D7's level, and the "
@@ -372,12 +397,24 @@ def store_post_times(race_ids: Iterable[str]) -> dict[str, pd.Timestamp]:
     }
 
 
-def _read(family: str, digest: str, options: list[str]) -> pd.DataFrame:
+def _ledger_file(family: str, digest: str) -> Path:
     path = bet_ledger.ledger_path(family, digest)
     if not path.is_file():
         raise FileNotFoundError(f"no bet ledger {path} for the frozen {family}")
-    frame = bet_ledger.read_ledgers([path], options=options)
+    return path
+
+
+def _read(family: str, digest: str, options: list[str]) -> pd.DataFrame:
+    frame = bet_ledger.read_ledgers([_ledger_file(family, digest)], options=options)
     return frame.loc[~frame["placebo"].astype(bool)].reset_index(drop=True)
+
+
+def scored_races(family: str, digest: str) -> set[tuple[str, int]]:
+    """The (race_id, checkpoint) pairs with any row of the frozen family's ledger: every option,
+    placebo twins included (only those two columns read)."""
+    table = pq.read_table(_ledger_file(family, digest), columns=["race_id", "checkpoint"])
+    races, checkpoints = table["race_id"].to_pylist(), table["checkpoint"].to_pylist()
+    return {(str(r), int(c)) for r, c in zip(races, checkpoints, strict=True)}
 
 
 def _with_posts(rows: pd.DataFrame, posts: Mapping[str, Any]) -> pd.DataFrame:
@@ -529,6 +566,9 @@ def run_study(
         upside_options = sorted({v.upside_option(frozen.upside_family) for v in VARIANTS})
         cover_rows = _read(frozen.cover_family, frozen.cover_hash, cover_options)
         upside_rows = _read(frozen.upside_family, frozen.upside_hash, upside_options)
+        scored = scored_races(frozen.upside_family, frozen.upside_hash)
+        cover_rows, dropped = keep_scored(cover_rows, scored)
+        dropped_by_option = dropped["option_id"].astype(str).value_counts()
         race_ids = sorted(set(cover_rows["race_id"].astype(str)) | set(upside_rows["race_id"]))
         posts = dict(post_times(race_ids))
         missing = [r for r in race_ids if r not in posts or pd.isna(posts[r])]
@@ -557,10 +597,15 @@ def run_study(
                 }
             )
         counts = {
-            "cover ledger tickets read": len(cover_t),
+            "cover ledger tickets read": len(cover_t) + len(dropped),
+            "cover tickets outside the upside source's scored races (dropped)": len(dropped),
             "upside ledger tickets read": len(upside_t),
+            "upside source's scored race x checkpoints": len(scored),
             "races": len(race_ids),
         }
+        for row in rows:
+            option = row["variant"].cover_option(frozen.cover_family)
+            row["cover_dropped"] = int(dropped_by_option.get(option, 0))
         result = _finish(rows, frozen, registry, out_dir, counts, stake, cap, seed, n_boot)
     except (FamilyNotFrozen, LicensedOutputInRepo):
         raise
@@ -595,6 +640,7 @@ def _finish(rows, frozen: Frozen, registry, out_dir, counts, stake, cap, seed, n
         options = {
             "cover_option": variant.cover_option(frozen.cover_family),
             "upside_option": variant.upside_option(frozen.upside_family),
+            "cover_tickets_dropped": row["cover_dropped"],
         }
         for side in SIDES:
             record = _record(
@@ -638,9 +684,13 @@ def _report(rows, frozen: Frozen, counts, stake, cap, seed, n_boot) -> str:
         "per-day difference is the portfolio's daily P&L less the upside alone's, with its "
         "race-day bootstrap bounds; yen at the flat stake.",
         "",
-        "| Variant | Days | Portfolio /100 | Upside /100 | E15 /100 | Skipped | Diff/day | CI | "
-        "SD ratio | SD port. | SD upside | SD E15 | DD port. | DD upside | DD E15 |",
-        "|" + " --- |" * 15,
+        "E15 dropped: the variant's E15 tickets outside the upside source's scored races, in no "
+        "side.",
+        "",
+        "| Variant | Days | Portfolio /100 | Upside /100 | E15 /100 | Skipped | E15 dropped | "
+        "Diff/day | CI | SD ratio | SD port. | SD upside | SD E15 | DD port. | DD upside | "
+        "DD E15 |",
+        "|" + " --- |" * 16,
     ]
     for row in rows:
         variant: Variant = row["variant"]
@@ -652,6 +702,7 @@ def _report(rows, frozen: Frozen, counts, stake, cap, seed, n_boot) -> str:
             str(len(row["days"])),
             *(_num(_value(m[s], "return_per_100"), 1) for s in SIDES),
             _num(_value(m["portfolio"], "n_skipped")),
+            str(row.get("cover_dropped", 0)),
             pf._num(c.diff_per_day_yen, 0),
             ci,
             pf._num(c.sd_ratio, 3),
