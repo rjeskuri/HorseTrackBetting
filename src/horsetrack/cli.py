@@ -86,6 +86,7 @@ from horsetrack.countries.japan.research.ensemble_gbm import ensemble_gbm_app
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
+from horsetrack.countries.japan.research.flag_timing import flag_timing_app
 from horsetrack.countries.japan.research.hedge_run import hedge_app
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
 from horsetrack.countries.japan.research.jrdb_mining import jrdb_app as jrdb_mining_app
@@ -179,6 +180,7 @@ japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
 japan.add_typer(late_confirm_app, name="late-confirm")
 japan.add_typer(late_innovation_app, name="late-innovation")
+japan.add_typer(flag_timing_app, name="flag-timing")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")

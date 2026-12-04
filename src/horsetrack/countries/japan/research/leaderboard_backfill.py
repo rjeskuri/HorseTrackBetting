@@ -77,6 +77,9 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   variants' selection ``decision_time`` accepted beside ``predicted_final@T-k``.
 - every #1070 late-innovation family ('japan-late-innovation-*', one run per variant): read as a
   #1068 move-interaction record (its Win row and a '/vs:<against>' row per return pairing).
+- every #1134 flag-timing family ('japan-flag-timing-*', one run per variant x k): read as a #1068
+  move-interaction record at ``decision_time`` (``look_ahead`` at k = 15); a non-playable record's
+  Win row (k = 1 too late to place, k = 15 look-ahead) is descriptive, its reason in ``note``.
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -890,6 +893,25 @@ _late_confirm_rows = partial(
 # research/late_innovation.py's families (#1070), one record per variant in the move-interaction
 # format at predicted_final@T-6 (#1050's projection the offset).
 _LATE_INNOVATION_PREFIX = "japan-late-innovation-"
+# research/flag_timing.py's families (#1134), one record per variant x k in the move-interaction
+# format at decision_time (look_ahead at k = 15); a record with params['playable'] False (k = 1,
+# k = 15) is shown and never ranked, its params['not_playable'] the row's note.
+_FLAG_TIMING_PREFIX = "japan-flag-timing-"
+
+
+def _flag_timing_rows(record: RunRecord, size: int) -> list[LeaderboardRow]:
+    """A flag-timing record's Win row and its '/vs:<against>' rows (``_move_interaction_rows``);
+    a non-playable record's Win row descriptive, saying why in its note."""
+    rows = _move_interaction_rows(
+        record, size, selections=(*PREDICTED_FINAL_SELECTIONS, "decision_time", "look_ahead")
+    )
+    if not rows or record.params.get("playable") is not False:
+        return rows
+    why = record.params.get("not_playable")
+    why = why if _text(why) else "not playable"
+    main = rows[0]
+    note = why if main.note is None else f"{why}; {main.note}"
+    return [dataclasses.replace(main, descriptive=True, note=note), *rows[1:]]
 
 
 # --------------------------------------------------------------------------- Family L, #82 (#466)
@@ -1046,6 +1068,8 @@ class _Adapters(Mapping):
             return _move_interaction_rows
         if isinstance(family_id, str) and family_id.startswith(_LATE_CONFIRM_PREFIX):
             return _late_confirm_rows
+        if isinstance(family_id, str) and family_id.startswith(_FLAG_TIMING_PREFIX):
+            return _flag_timing_rows
         if isinstance(family_id, str) and family_id.startswith(_COPLACER_REFINE_PREFIX):
             return _coplacer_refine_rows
         if isinstance(family_id, str) and family_id.startswith(_HEDGE_PREFIX):
