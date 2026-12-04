@@ -57,10 +57,13 @@ post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
 - The named checkpoints are T-11 and T-6, to match the history (leaderboard selections
   `predicted_final@T-11` and `@T-6`; `@T-10`, `@T-5` and `@T-2` stay accepted for the rows on the
   record).
-  - `history_checkpoint(rows, race_id, post_utc=, k=, lag=)`, k 11 or 6 (any other k is a
-    ValueError): the latest non-post-close rows stamped at or before post - k min, which is
-    `board_at` at post - k min + `lag_s`, so `at_utc` and `capture_utc` carry the lag. None when
-    there is no such row.
+  - `history_checkpoint(rows, race_id, post_utc=, k=, lag=, rule=1)`, k 11 or 6 (any other k is
+    a ValueError): `rule` 1 (the default, the content every frozen study reads), the latest
+    non-post-close rows stamped at or before post - k min, which is `board_at` at post - k min +
+    `lag_s`, so `at_utc` and `capture_utc` carry the lag. None when there is no such row.
+    `rule` 2 (#1141): each pool's `board_available` board at decision post - k min + `lag_s`,
+    cutoff post - k min, on the non-post-close rows (below). Under either rule the board carries
+    `stamp_utc`, `ready_utc` (stamp + `lag_s`) and `age_s` of `board_available`'s WIN board.
   - `live_checkpoint(rows, race_id, post_utc=, k=, now=)`, a logged day's board: among the rows
     with a `fetched_utc` at or before `now` whose page clock (`source_update_utc`, else
     `snapshot_utc`) is at or before post - k min, the latest of each price by fetch time
@@ -70,16 +73,45 @@ post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
     T-6 board, by the history's definition. The stamp of a board is the minute it shows: a
     history row's `snapshot_utc` (JRA-VAN stamps whole minutes), a logged row's page clock
     (`source_update_utc`, else `snapshot_utc`) floored to the minute (`page_stamp`; the page
-    prints HH時MM分). The board named T-k is the one stamped S = floor(post - k min), in history
-    and live alike: among the race's rows with a `fetched_utc` at or before `now` and stamped at
-    or before S, the latest of each price by fetch time, with `stamp_utc` S and `ready_utc` the
-    first fetch of a WIN row stamped S, the moment a decision can be made on it. None until such
-    a row is fetched, whatever older boards were, and for good when the page stamped S never
-    appears (the page went from the minute before to a later one): never a fallback to an older
-    board. JRA publishes a page 45 to 110 s after its stamp minute (docs/ledger.md), so the board
-    available at the wall clock post - k carries an older stamp; the logger polls the Win/Place
-    page after each minute mark from post - 12 to post - 4 (logger.yaml `stamp_polls`) so the
-    stamped page is fetched soon after it appears.
+    prints HH時MM分). Since #1141 the live board is `board_available`'s (below) at decision
+    `now`, cutoff floor(post - k min), on the race's rows with a `fetched_utc` (a row is out at
+    its first fetch), one board per pool (`history_checkpoint`'s rule 2): the page stamped
+    floor(post - k) from its first fetch on; before that, and for good when that page never
+    appears (the page went from the minute before to a later one), the latest older page
+    fetched. `stamp_utc` is the WIN board's stamp, `ready_utc` its first fetch and `age_s`
+    floor(post - k) less the stamp. Live decides from the wall clock post - k on (the history at
+    post - k + lag_s): None before it, and while no priced WIN page stamped by floor(post - k) has
+    been fetched. (#1103 waited for the page stamped floor(post - k) and never fell back; that
+    left no board when the minute was missing.) JRA publishes a page 45 to 110 s after its stamp
+    minute (docs/ledger.md), so the board available at the wall clock post - k carries an older
+    stamp; the logger polls the Win/Place page after each minute mark from post - 12 to post - 4
+    (logger.yaml `stamp_polls`) so the stamped page is fetched soon after it appears.
+
+## One availability rule (#1141)
+
+`board.availability.board_available(rows, race_id, pool, decision_utc, *, lag_s, cutoff_utc)` is
+the rule history, Team-Nave and live share. Three times: the stamp cutoff (the latest stamp a
+board may carry, post - k), the decision time (history post - k + `lag_s`, live now) and the
+pool's close behind both.
+
+- A board is the rows of one stamp of one pool: a row's page clock, else its `snapshot_utc`,
+  floored to the minute. Repeated polls of one stamp are one board, per combination its latest
+  row out by the decision.
+- A row is out at its `fetched_utc`, else at its stamp + `lag_s`; a board at its first row's. The
+  lag is the caller's, per source (JRA-VAN history: the lag file; our logs: 0, the fetch time).
+- Both predicates first: the eligible boards are those stamped at or before the cutoff and out by
+  the decision, inclusive (out exactly at the decision counts). The choice is made among them
+  only, so a newer board not yet out is never waited for and a late response carrying an older
+  stamp never rolls the choice back.
+- The choice is the latest eligible board with a price. An eligible board without one (a page of
+  dashes) is passed over for the latest older priced board, and a runner a passed-over board
+  names scratched (`SCR`, 取消 / 除外) stays scratched on the board used.
+- Each pool is its own call, so Place has its own availability and age and never delays Win.
+- The answer: `odds`, `stamp_utc`, `avail_utc`, `age_s` (cutoff less stamp), the rows it is
+  built from, or only a `skip_reason`.
+
+`pick_board(stamp -> availability, decision_utc=, cutoff_utc=)` is the choice on boards already
+known to be priced; the Team-Nave blocks apply it to the store's snapshot stamps.
 
 ## Final-state rule
 

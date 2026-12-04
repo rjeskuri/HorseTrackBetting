@@ -21,9 +21,12 @@ shadow log, and nothing places or sizes a bet.
     time, so a day's later calls do not read the store again.
   A logged row's stamp is its page clock floored to the minute (`snapshot.page_stamp`, #1103),
   never its fetch time: the panel's captures are those stamps, so the T-k board is the board
-  stamped at or before floor(post - k), the history checkpoint's. Until a WIN row of the race
-  stamped floor(post - k) has been fetched by `now` (`snapshot.live_checkpoint_by_stamp`'s rule),
-  or without a post time, it raises ValueError: there is no T-k board, and never an older one.
+  stamped at or before floor(post - k), the history checkpoint's, among the pages fetched by
+  `now` (#1141, one availability rule: until the page stamped floor(post - k) is fetched, or when
+  it never is, the inputs read the older pages fetched, as the history reads a missing capture).
+  Before the wall clock post - k, while no WIN row of the race stamped at or before floor(post -
+  k) has been fetched by `now` (`snapshot.live_checkpoint_by_stamp`'s rule), or without a post
+  time, it raises ValueError.
   From the final checkpoint (post - decision.yaml's primary_min) on, the error says "board not
   available" and the skipped decision is logged.
 - `ensemble_p(inputs, fit, *, q_proj)`: the stack's P(win) over the horses of `q_proj` (horse ->
@@ -59,6 +62,7 @@ import pandas as pd
 
 from horsetrack.core import paths
 from horsetrack.countries.japan import odds_log
+from horsetrack.countries.japan.board.availability import board_available
 from horsetrack.countries.japan.board.snapshot import (
     HISTORY_CHECKPOINTS,
     WIN,
@@ -210,18 +214,23 @@ BOARD_NOT_AVAILABLE = "board not available"
 def _check_stamped(
     rows: list[dict[str, Any]], race_id: str, post: datetime, k: int, now: datetime
 ) -> None:
-    """#1103: ValueError unless a WIN row of the race stamped floor(post - k) is among `rows` (those
-    fetched by now). From the final checkpoint on its text says BOARD_NOT_AVAILABLE and the
-    skipped decision is logged."""
+    """#1141 (`snapshot.live_checkpoint_by_stamp`'s rule, `availability.board_available` at
+    decision now, cutoff floor(post - k)): ValueError before the wall clock post - k (the T-k
+    inputs are decided from then on) and unless a WIN page of the race stamped at or before
+    floor(post - k) is among `rows` (those fetched by now). From the final checkpoint on its text
+    says BOARD_NOT_AVAILABLE and the skipped decision is logged."""
+    if now < post - timedelta(minutes=k):
+        start = (post - timedelta(minutes=k)).astimezone(_JST).strftime("%H:%M:%S")
+        raise ValueError(f"{race_id}: no T-{k} inputs before post - {k} ({start} JST)")
     stamp = minute_of(post - timedelta(minutes=k))
-    if any(r.get("pool") == WIN and page_stamp(r) == stamp for r in rows):
+    if board_available(rows, race_id, WIN, now, lag_s=0, cutoff_utc=stamp).stamp_utc is not None:
         return
     hhmm = stamp.astimezone(_JST).strftime("%H:%M")
     if now >= post - timedelta(minutes=load_decision_grid().primary):
-        log.info("%s: T-%d %s (no page stamped %s JST was fetched): decision skipped", race_id, k,
-                 BOARD_NOT_AVAILABLE, hhmm)  # fmt: skip
-        raise ValueError(f"{race_id}: T-{k} {BOARD_NOT_AVAILABLE} (no page stamped {hhmm})")
-    raise ValueError(f"{race_id}: the T-{k} board stamped {hhmm} is not fetched yet")
+        log.info("%s: T-%d %s (no page stamped by %s JST was fetched): decision skipped", race_id,
+                 k, BOARD_NOT_AVAILABLE, hhmm)  # fmt: skip
+        raise ValueError(f"{race_id}: T-{k} {BOARD_NOT_AVAILABLE} (no page stamped by {hhmm})")
+    raise ValueError(f"{race_id}: no T-{k} board stamped by {hhmm} is fetched yet")
 
 
 def member_inputs_live(

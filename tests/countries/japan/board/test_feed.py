@@ -8,24 +8,29 @@ now) -> RaceBoard | None`
   14:55:37 is the board stamped 14:55). The stamped board of T-k is the board stamped at
   floor(post - k min), the history checkpoint's definition (`history_checkpoint`: the board stamped
   at or before post - k).
-- Only the race's rows fetched (`fetched_utc`) at or before `now` count. Until a row stamped
-  floor(post - k) has been fetched the result is None, whatever older boards were fetched: there is
-  no fallback to an older board. A race whose stamped board never appears (the page went from the
-  minute before straight to a later one) has no T-k board at any `now`, the post included.
-- Once fetched, the board is that stamped board: per price the latest row by fetch time among the
-  rows stamped at or before floor(post - k); a row stamped after it is never on the board, however
-  long it has been fetched. Win, Place and the other fields read as on every other board.
-- The board carries `stamp_utc` (aware UTC: floor(post - k)) and `ready_utc` (aware UTC: the first
-  fetch time of a row stamped floor(post - k), the moment the decision can be made); both are new
-  `RaceBoard` fields defaulting to None so every existing board is unchanged.
+- Only the race's rows fetched (`fetched_utc`) at or before `now` count. #1141 (one availability
+  rule, `board.availability.board_available` at decision `now`, cutoff floor(post - k)): the T-k
+  board is the latest board stamped at or before floor(post - k) whose WIN page has been fetched by
+  `now`. Until the page stamped floor(post - k) is fetched that is the latest older board fetched,
+  and a race whose stamped board never appears (the page went from the minute before straight to
+  a later one) keeps the board of the minute before (or older); None only while no page stamped at
+  or before floor(post - k) has been fetched.
+- The board is that stamped board: per price the latest row by fetch time among the rows stamped
+  at or before its stamp; a row stamped after floor(post - k) is never on the board, however long
+  it has been fetched. Win, Place and the other fields read as on every other board.
+- The board carries `stamp_utc` (aware UTC: the stamp of the board used, floor(post - k) when
+  that page is in), `ready_utc` (aware UTC: the first fetch time of a WIN row with that stamp, the
+  moment the decision can be made) and `age_s` (#1141: floor(post - k) less `stamp_utc`, in
+  seconds); all `RaceBoard` fields defaulting to None so every existing board is unchanged.
 - `live_checkpoint` (the page-clock rule the late-window studies read) is kept as it is: among the
   rows fetched by now, the latest whose unfloored page clock is at or before post - k.
 
 `horsetrack.countries.japan.board.feed.build_board`: a line's `t11_odds` / `t6_odds` are its price
-(the low figure of a ranged pool) on the race's stamped T-11 / T-6 board as above, a row being
+(the low figure of a ranged pool) on the race's T-11 / T-6 board as above, a row being
 available at its `fetched_utc`, else its `snapshot_utc` (a row without a fetch time is HKTrack's,
-captured at its snapshot): null until the stamped board has been captured by now, null for good
-when it never appears, never a price stamped after post - k. `t20_odds` and `tfinal_odds` keep
+captured at its snapshot): from the wall clock post - k, the board stamped floor(post - k) once
+captured, an older board's price meanwhile or when it never appears (#1141), never a price
+stamped after post - k. `t20_odds` and `tfinal_odds` keep
 #819's page-clock rule (test_board_feed.py).
 
 The DoD's replay: on a synthetic day logged both as JRA-VAN history rows (stamped, no fetch time,
@@ -270,6 +275,30 @@ def check_stamped(board, race: Race, k: int, where) -> None:
     assert board.place == place_of(race.seed, stamp), where
     assert board.stamp_utc == stamp, (where, board.stamp_utc, stamp)
     assert board.ready_utc == race.ready(k), (where, board.ready_utc, race.ready(k))
+    assert board.age_s == pytest.approx(0.0), (where, board.age_s)  # #1141
+
+
+def fetched_before(race: Race, k: int, now: datetime, caps=None) -> tuple[datetime, datetime]:
+    """(stamp, first fetch) of the latest page stamped at or before post - k fetched by now."""
+    caps = race.captures() if caps is None else caps
+    seen = [(s, f) for s, f in caps if s <= race.stamp(k) and f <= now]
+    assert seen, f"{race.race_id} T-{k} at {now}: premise, a page was fetched"
+    stamp = max(s for s, _ in seen)
+    return stamp, min(f for s, f in seen if s == stamp)
+
+
+def check_older(board, race: Race, k: int, stamp: datetime, ready: datetime, where) -> None:
+    """#1141: `board` is the race's older board stamped `stamp` (before post - k), its age the
+    minutes between."""
+    assert stamp < race.stamp(k), f"{where}: premise, an older board"
+    assert board is not None, f"{where}: no T-{k} board though the page stamped {stamp} was fetched"
+    assert board.race_id == race.race_id, where
+    assert board.win == win_of(race.seed, stamp), (where, board.win, win_of(race.seed, stamp))
+    assert board.place == place_of(race.seed, stamp), where
+    assert board.stamp_utc == stamp, (where, board.stamp_utc, stamp)
+    assert board.ready_utc == ready, (where, board.ready_utc, ready)
+    age = (race.stamp(k) - stamp).total_seconds()
+    assert board.age_s == pytest.approx(age), (where, board.age_s, age)
 
 
 def _premises() -> None:
@@ -344,13 +373,15 @@ def test_the_page_clock_is_floored_to_the_minute():
             )
 
 
-# ---------------------------------------------------------------- no fallback
+# ---------------------------------------------------------------- the board of the minute before
 
 
-def test_no_board_until_the_stamped_board_is_fetched():
-    """From the wall clock post - k until the page stamped post - k is fetched there is no T-k
-    board, though older boards were fetched; a race whose stamped page never appears has none at
-    any time. The feed's reference is null meanwhile."""
+def test_until_the_stamped_board_is_fetched_the_t_k_board_is_the_latest_fetched_before_it():
+    """#1141 (replacing #1103's no-fallback rule): from the wall clock post - k until the page
+    stamped post - k is fetched, the T-k board is the latest page stamped before it that was
+    fetched by now, with that page's stamp, first fetch and age; a race whose stamped page never
+    appears keeps the board of the minute before, at any time, the post included. The feed's
+    reference is that board's price."""
     rows = write_day([*RACES, SKIPPED])
     for race in RACES:
         for k, field in ((6, "t6_odds"), (11, "t11_odds")):
@@ -358,18 +389,19 @@ def test_no_board_until_the_stamped_board_is_fetched():
             for now in (race.stamp(k), race.stamp(k) + timedelta(seconds=30),
                         ready - timedelta(seconds=1)):  # fmt: skip
                 where = f"{race.race_id} T-{k} at {now.astimezone(JST):%H:%M:%S}"
-                older = [f for s, f in race.captures() if s < race.stamp(k) and f <= now]
-                assert older, f"{where}: premise, an older board was fetched"
-                assert by_stamp(rows, race, k, now) is None, where
+                stamp, first = fetched_before(race, k, now)
+                check_older(by_stamp(rows, race, k, now), race, k, stamp, first, where)
                 refs = feed_refs(feed_race(now, race), field)
-                assert set(refs.values()) == {None}, (where, refs)
-    # the stamped pages never appeared: no board even at and after the post, where the page-clock
-    # rule of `live_checkpoint` (unchanged) reads the board of the minute before
+                assert refs == want_refs(race, stamp), (where, refs)
+    # the stamped pages never appeared: the board of the minute before, as the page-clock rule of
+    # `live_checkpoint` (unchanged) reads it
     for k, field in ((6, "t6_odds"), (11, "t11_odds")):
         for now in (SKIPPED.stamp(k) + timedelta(minutes=3), SKIPPED.post - timedelta(minutes=2),
                     SKIPPED.post, SKIPPED.post + timedelta(minutes=5)):  # fmt: skip
             where = f"{SKIPPED.race_id} T-{k} at {now.astimezone(JST):%H:%M:%S}"
-            assert by_stamp(rows, SKIPPED, k, now) is None, where
+            stamp, first = fetched_before(SKIPPED, k, now)
+            assert stamp == SKIPPED.stamp(k + 1), where  # premise
+            check_older(by_stamp(rows, SKIPPED, k, now), SKIPPED, k, stamp, first, where)
             later = [f for s, f in SKIPPED.captures() if s > SKIPPED.stamp(k) and f <= now]
             assert later, f"{where}: premise, later boards were fetched"
             old = snapshot.live_checkpoint(
@@ -377,25 +409,29 @@ def test_no_board_until_the_stamped_board_is_fetched():
             )
             assert old is not None and old.win == win_of(SKIPPED.seed, SKIPPED.stamp(k + 1)), where
             refs = feed_refs(feed_race(now, SKIPPED), field)
-            assert set(refs.values()) == {None}, (where, refs)
+            assert refs == want_refs(SKIPPED, stamp), (where, refs)
 
 
 def test_rows_fetched_after_now_are_never_read():
     """The board at now reads only what was fetched by now: the same rows with the stamped page
-    fetched later give no board until then, on the function and the feed alike."""
+    fetched a minute later give the older board until then (#1141), the stamped one from then."""
     race = RACES[0]
     rows = write_day([race])
     ready = race.ready(6)
+    moved = ready + timedelta(minutes=1)
     shifted = [
-        {**r, "fetched_utc": iso(ready + timedelta(minutes=1)),
-         "snapshot_utc": iso(ready + timedelta(minutes=1))}
+        {**r, "fetched_utc": iso(moved), "snapshot_utc": iso(moved)}
         if snapshot._instant(r["fetched_utc"]) == ready else r
         for r in rows
     ]  # fmt: skip
-    assert by_stamp(shifted, race, 6, ready + timedelta(seconds=30)) is None
-    late = by_stamp(shifted, race, 6, ready + timedelta(minutes=1))
+    caps = [(s, moved if f == ready else f) for s, f in race.captures()]
+    now = ready + timedelta(seconds=30)
+    stamp, first = fetched_before(race, 6, now, caps)
+    check_older(by_stamp(shifted, race, 6, now), race, 6, stamp, first, "moved, at ready + 30 s")
+    late = by_stamp(shifted, race, 6, moved)
     assert late is not None and late.win == win_of(race.seed, race.stamp(6))
-    assert late.ready_utc == ready + timedelta(minutes=1)
+    assert late.ready_utc == moved
+    assert late.age_s == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------- history and live agree
