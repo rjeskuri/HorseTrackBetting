@@ -648,7 +648,7 @@ def _score(variant, role, k, build: Callable[[], _Decision], spec, level) -> _Sc
             take &= d.keep
         scored = np.isfinite(d.ratio) & np.isfinite(k_w)
         bets = wc._bets(d.table.loc[take])
-        capped = day_cap.cap_bets(bets, checkpoint=k, ratio=d.ratio[take])
+        capped = day_cap.cap_bets(bets, checkpoint=k, ratio=d.ratio[take], cap_yen=day_cap.CAP_YEN)
         kept = capped.bets.reset_index(drop=True)
         summary = wc._settle(kept, n_boot=spec.n_boot, level=level, seed=spec.seed)
         summary |= mining.cap_figures(bets, capped)
@@ -864,7 +864,7 @@ def _record(s: _Scored, spec, spec_hash, sha, level, notes) -> RunRecord:
         "ci_level": level,
         "spec_hash": spec_hash,
         "pairings": pairings,
-        **mining.cap_params(s.summary),
+        **mining.cap_params(s.summary, cap_yen=day_cap.CAP_YEN),
     }
     return RunRecord(
         hypothesis_id=f"P{spec.ticket}",
