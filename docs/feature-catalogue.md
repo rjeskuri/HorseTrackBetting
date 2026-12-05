@@ -4,7 +4,10 @@ Every feature every Japan family builds: where it is computed, from what, by whi
 happens when its input is missing, how it is scaled, how it handles the 2014 reform, whether it has a live
 implementation, where the same idea is built again, and what evidence exists for it. It is the reading list for the
 owner's family-by-family review sessions (epic #1185, ticket #1188), written for a data scientist who has not read
-the code. It describes the code at commit `d4e33c9`; a later change can move a line number.
+the code. It describes the code at commit `d4e33c9`; a later change can move a line number. #1227 archived 81
+shelved modules ([archive index](archive-index.md)): a reference to one carries the prefix `a593b4c:`, the last commit
+that has it (its lines there are those of `d4e33c9`); read it with `git show a593b4c:src/horsetrack/countries/japan/<path>`
+(drop the `src/...` part when the reference already holds it).
 
 ## How to read it
 
@@ -96,99 +99,99 @@ the families (linked) and the lines.
 
 - **`place_minus_win`, `qn_minus_win`, `bq_minus_win`**: three meanings under one set of names.
   - [Cross-pool disagreement][xpool]: each pool's Harville-implied win share (strength space) minus the Win share w,
-    on the checkpoint-labelled boards (`research/cross_pool_mining.py:418-420`).
+    on the checkpoint-labelled boards (`a593b4c:research/cross_pool_mining.py:418-420`).
   - [Cross-pool lead][xlead]: the same Harville fits on each pool's latest *available* board
-    (`research/cross_pool_lead.py:269-271`).
+    (`a593b4c:research/cross_pool_lead.py:269-271`).
   - [Late panel][lpanel] and [late confirm][lconfirm]: the pool's marginal less the Harville marginal implied by the
-    Win shares, in marginal space (`research/late_panel.py:269`, `:278`, `:293`).
+    Win shares, in marginal space (`a593b4c:research/late_panel.py:269`, `:278`, `:293`).
   - A fourth Quinella share, raw pair sums, sits in the frame's `pairs_<cp>` blocks
     ([frame blocks][frame]); [T-6 v2][t6v2] reuses #821's fits as `xp_*`.
 - **`r11`**: the log flag ratio at T-11, with two denominators. In [move interaction][move], [cross-pool lead][xlead]
   and #1069's [absorption interactions][absorb] it is ln(p / q_proj), the projected final share from #794's fold
-  nowcast (`research/watch_confirm.py:595`, `research/move_interaction.py:550`). In [flag timing][flag] it is
-  p / q on the observed Team-Nave board (`research/flag_timing.py:265`). [Late innovation][linnov]'s `r6` divides a p
-  built at #794's projection by #1050's projection (`research/late_innovation.py:384`).
+  nowcast (`a593b4c:research/watch_confirm.py:595`, `a593b4c:research/move_interaction.py:550`). In [flag timing][flag] it is
+  p / q on the observed Team-Nave board (`a593b4c:research/flag_timing.py:265`). [Late innovation][linnov]'s `r6` divides a p
+  built at #794's projection by #1050's projection (`a593b4c:research/late_innovation.py:384`).
 - **`trainer_layoff_ae`**: [market form][mform] dates the layoff from the horse's previous **jravan** run
   (`research/market_form.py:251`); [layoff][layoff] calls the same A/E on the full form, so a NAR or overseas run
-  shortens the layoff (`research/layoff_mining.py:280`). Both members are in the v2 and v3 stacks.
+  shortens the layoff (`a593b4c:research/layoff_mining.py:280`). Both members are in the v2 and v3 stacks.
 - **`trainer_debut_ae`**: [market form][mform] counts a horse's first jravan run as its debut, so a NAR transfer's
   first JRA run is a "debut" (`research/market_form.py:250`); [debut][debut] uses the first run of any jurisdiction
-  (`research/debut_mining.py:481`). #93's `trainer_debut` block in [interactions][ix] and #573's segment label (first
-  row in the JRA results store from 2010, `studies/debut_prior.py:77`; [other study inputs][studyx]) are a third and
+  (`a593b4c:research/debut_mining.py:481`). #93's `trainer_debut` block in [interactions][ix] and #573's segment label (first
+  row in the JRA results store from 2010, `a593b4c:studies/debut_prior.py:77`; [other study inputs][studyx]) are a third and
   fourth version.
 
 **Same idea, different formula.**
 
 - **Price moves** (at least eight): [money flow][mflow] slopes, shortenings and flows (`research/money_flow.py:208`,
-  `:222`); [draw][draw]'s `late_move`, the ln share change from T-30 (`research/draw_mining.py:186`); the incumbent's
-  projected move `m` (`research/watch_confirm.py:651`), reused by [move interaction][move], [cross-pool lead][xlead],
+  `:222`); [draw][draw]'s `late_move`, the ln share change from T-30 (`a593b4c:research/draw_mining.py:186`); the incumbent's
+  projected move `m` (`a593b4c:research/watch_confirm.py:651`), reused by [move interaction][move], [cross-pool lead][xlead],
   [late confirm][lconfirm] and the GBM's `move_projected`; #438's `late_win`, the ln share move to T-2 from T-20 and
   T-5 ([debut members][dmem], `studies/debut_members.py:1046`); #102's `path_change`, a 5-minute odds ratio
   ([other study inputs][studyx]); the observed T-11 to T-6 move in [move
   interaction][move] (`:551`) and [late innovation][linnov] (`:382`); [flag timing][flag]'s `m` on Team-Nave
-  boards; [T-6 v1][t6v1]'s `m` (`models/v0/nowcast_t6.py:229`); [T-6 v2][t6v2]'s `path_move_early`; [late
-  panel][lpanel]'s `move_t11` / `move_t6` (`research/late_panel.py:347`); [Team-Nave][tn]'s `move_*`
-  (`models/v0/nowcast_tn.py:510`); and [C1][c1]'s `velocity_5` / `_15` (`models/nowcast.py:1324`).
+  boards; [T-6 v1][t6v1]'s `m` (`a593b4c:models/v0/nowcast_t6.py:229`); [T-6 v2][t6v2]'s `path_move_early`; [late
+  panel][lpanel]'s `move_t11` / `move_t6` (`a593b4c:research/late_panel.py:347`); [Team-Nave][tn]'s `move_*`
+  (`a593b4c:models/v0/nowcast_tn.py:510`); and [C1][c1]'s `velocity_5` / `_15` (`models/nowcast.py:1324`).
 - **The unexpected move**: [move interaction][move] forecasts the observed move by pooled OLS with an intercept, no
-  renormalisation (`research/move_interaction.py:553`); [late innovation][linnov] demeans within race and
-  renormalises (`research/late_innovation.py:442`). The GBM's `move_unexpected` is declared but not built
+  renormalisation (`a593b4c:research/move_interaction.py:553`); [late innovation][linnov] demeans within race and
+  renormalises (`a593b4c:research/late_innovation.py:442`). The GBM's `move_unexpected` is declared but not built
   ([GBM][gbm]).
 - **d_hat and c1_drift**: the same quantity, the projected final less the board, on two nowcasts: [late
-  innovation][linnov]'s `d_hat` on #1050 (`research/late_innovation.py:381`) and [rule features][rules]'
-  `c1_drift` on #794 (`research/rule_features.py:273`). #102's `c1_drift` is a third quantity under the same name, the
-  mean ratio of the board share to C1's drawn final share, less 1 (`studies/late_path.py:261`; [other study
+  innovation][linnov]'s `d_hat` on #1050 (`a593b4c:research/late_innovation.py:381`) and [rule features][rules]'
+  `c1_drift` on #794 (`a593b4c:research/rule_features.py:273`). #102's `c1_drift` is a third quantity under the same name, the
+  mean ratio of the board share to C1's drawn final share, less 1 (`a593b4c:studies/late_path.py:261`; [other study
   inputs][studyx]).
 - **Velocity** (five definitions): [rule features][rules] from the earliest capture in the window
-  (`research/rule_features.py:321`); [flag timing][flag] v1 `rate_prev` from the previous snapshot and
-  `rate_window` over label minutes, not stamp gaps (`research/flag_timing.py:177`, `:180`); flag timing v2 from the
-  previous distinct stamp (`research/flag_timing_v2.py:717`); [Team-Nave][tn] likewise
-  (`models/v0/nowcast_tn.py:352`); [T-6 v2][t6v2]'s `path_slope` / `path_last_move`.
+  (`a593b4c:research/rule_features.py:321`); [flag timing][flag] v1 `rate_prev` from the previous snapshot and
+  `rate_window` over label minutes, not stamp gaps (`a593b4c:research/flag_timing.py:177`, `:180`); flag timing v2 from the
+  previous distinct stamp (`a593b4c:research/flag_timing_v2.py:717`); [Team-Nave][tn] likewise
+  (`a593b4c:models/v0/nowcast_tn.py:352`); [T-6 v2][t6v2]'s `path_slope` / `path_last_move`.
 - **Acceleration**: [rule features][rules] differences overlapping-window velocities with no time divisor
-  (`research/rule_features.py:323`); [flag timing][flag] v2 and [Team-Nave][tn] take a true second difference per
-  minute (`research/flag_timing_v2.py:719`, `models/v0/nowcast_tn.py:519`); [T-6 v2][t6v2]'s `path_accel` differences
-  per-minute moves (`models/v0/nowcast_t6_v2.py:367`). The units differ.
-- **New-money share**: [rule features][rules]' `new_money_share_5` (`research/rule_features.py:409`) is [money
+  (`a593b4c:research/rule_features.py:323`); [flag timing][flag] v2 and [Team-Nave][tn] take a true second difference per
+  minute (`a593b4c:research/flag_timing_v2.py:719`, `a593b4c:models/v0/nowcast_tn.py:519`); [T-6 v2][t6v2]'s `path_accel` differences
+  per-minute moves (`a593b4c:models/v0/nowcast_t6_v2.py:367`). The units differ.
+- **New-money share**: [rule features][rules]' `new_money_share_5` (`a593b4c:research/rule_features.py:409`) is [money
   flow][mflow]'s `win_flow_share_5` (`research/money_flow.py:208`) with a different base capture; both are in GBM
-  v2's X. [T-6 v2][t6v2]'s `vol_new_share` (`models/v0/nowcast_t6_v2.py:418`) is [C1][c1]'s late composition by
+  v2's X. [T-6 v2][t6v2]'s `vol_new_share` (`a593b4c:models/v0/nowcast_t6_v2.py:418`) is [C1][c1]'s late composition by
   identity.
 - **Board shape**: [rule features][rules]' `win_rank`, `fav_q` and `flat_quintile` read the observed board
-  (`research/rule_features.py:265-269`); [board shape][shape]'s `board_rank`, `fav_share` and `entropy_norm` read
+  (`a593b4c:research/rule_features.py:265-269`); [board shape][shape]'s `board_rank`, `fav_share` and `entropy_norm` read
   projected shares, q = exp(`ln_q_proj`) normalised, which is what board shape calls the decision board
-  (`research/board_shape.py:9`, `:136-138`, `:158`, `:162`), not the observed board. #462's `rank_t` and `entropy_t`
+  (`a593b4c:research/board_shape.py:9`, `:136-138`, `:158`, `:162`), not the observed board. #462's `rank_t` and `entropy_t`
   read the observed board at t ([other study inputs][studyx]).
 - **Board or page age** (four units and rules): [rule features][rules]' `*_board_age` in minutes by stamp
-  (`research/rule_features.py:431`); [cross-pool lead][xlead]'s `*_board_age_s` in seconds by availability
-  (`research/cross_pool_lead.py:386`); [late confirm][lconfirm]'s `*_age_min` by page clock
-  (`research/late_confirm.py:147-150`); [flag timing][flag] v2's `age_s` (`research/flag_timing_v2.py:744`); and
+  (`a593b4c:research/rule_features.py:431`); [cross-pool lead][xlead]'s `*_board_age_s` in seconds by availability
+  (`a593b4c:research/cross_pool_lead.py:386`); [late confirm][lconfirm]'s `*_age_min` by page clock
+  (`a593b4c:research/late_confirm.py:147-150`); [flag timing][flag] v2's `age_s` (`a593b4c:research/flag_timing_v2.py:744`); and
   in the nowcasts [T-6 v2][t6v2]'s `xp_*_age` and `path_age`, [late panel][lpanel]'s `*_age_min` and
   [Team-Nave][tn]'s `age_s`.
-- **Pool growth**: [rule features][rules]' `win_pool_growth_t6` on history captures (`research/rule_features.py:402`)
-  against [late confirm][lconfirm]'s `pool_growth` on our logs (`research/late_confirm.py:134`); [T-6 v2][t6v2]'s
+- **Pool growth**: [rule features][rules]' `win_pool_growth_t6` on history captures (`a593b4c:research/rule_features.py:402`)
+  against [late confirm][lconfirm]'s `pool_growth` on our logs (`a593b4c:research/late_confirm.py:134`); [T-6 v2][t6v2]'s
   `vol_*_growth`.
 - **Cross-pool fits**: [cross-pool lead][xlead] repeats [cross-pool disagreement][xpool]'s Harville fits exactly,
   only on available boards.
 - **Jockey and trainer form**: [market form][mform]'s A/E over 30 to 365 days, prior 10
   (`research/market_form.py:293`); [same-day][sameday]'s `jockey_ae_today`, today only, prior 1
-  (`research/same_day_mining.py:336`); [ability][ability]'s shrunk quarterly jockey and trainer effects; #129's
+  (`a593b4c:research/same_day_mining.py:336`); [ability][ability]'s shrunk quarterly jockey and trainer effects; #129's
   `jockey_rate` / `trainer_rate`, win rates over 365 days shrunk 20 rides toward the window's rate, with no market
   reference ([handicap factors][hcap], `handicap/factors.py:496`).
 - **Carried weight**: [market form][mform] subtracts the race's modal weight (`research/market_form.py:305`);
-  [draw][draw] the field mean (`research/draw_mining.py:191`); [p_speed][speed] centres on the fit runs' mean
-  (`models/speed_horse.py:382`); #129's `wt_carried_change` is today's weight less the last start's
+  [draw][draw] the field mean (`a593b4c:research/draw_mining.py:191`); [p_speed][speed] centres on the fit runs' mean
+  (`a593b4c:models/speed_horse.py:382`); #129's `wt_carried_change` is today's weight less the last start's
   ([handicap factors][hcap], `handicap/factors.py:491`).
 - **Draw and track bias**: [draw][draw]'s walk-forward `draw_bias`, shrunk won less q_final with prior 20
-  (`research/draw_mining.py:199`); [same-day][sameday]'s `draw_bias_today` on finish scores with prior 5
-  (`research/same_day_mining.py:352`); [p_speed][speed]'s same-day variant; #138's within-day posterior on a shrunk
-  history prior, which #348 folds into one `bias` column ([track bias][tbias], `handicap/track_bias.py:462`,
-  `studies/same_day_bias.py:90`); #129's `draw_bias`, wins against 1/n by draw third with prior 2, no market
+  (`a593b4c:research/draw_mining.py:199`); [same-day][sameday]'s `draw_bias_today` on finish scores with prior 5
+  (`a593b4c:research/same_day_mining.py:352`); [p_speed][speed]'s same-day variant; #138's within-day posterior on a shrunk
+  history prior, which #348 folds into one `bias` column ([track bias][tbias], `a593b4c:handicap/track_bias.py:462`,
+  `a593b4c:studies/same_day_bias.py:90`); #129's `draw_bias`, wins against 1/n by draw third with prior 2, no market
   ([handicap factors][hcap], `handicap/factors.py:535`).
-- **Workouts**: [layoff][layoff]'s `workouts_since_run`, hill only, with no window (`research/layoff_mining.py:272`);
-  [debut][debut]'s `workouts_before`, hill only, over 180 days (`research/debut_mining.py:395`); #438's
+- **Workouts**: [layoff][layoff]'s `workouts_since_run`, hill only, with no window (`a593b4c:research/layoff_mining.py:272`);
+  [debut][debut]'s `workouts_before`, hill only, over 180 days (`a593b4c:research/debut_mining.py:395`); #438's
   `workouts_jravan`, the best final furlong against a par and its trend over hill **and** wood workouts in 365 days
   (`studies/debut_members.py:984`), and its private `workouts_jrdb` on JRDB's CHA (`handicap/workouts.py:392`)
   ([debut members][dmem]); #229's own `workout_features` reads the same JRA-VAN times with no window
   (`handicap/workouts_jravan.py:405`).
-- **Body weight**: [layoff][layoff]'s weight against the horse's expanding median (`research/layoff_mining.py:264`);
+- **Body weight**: [layoff][layoff]'s weight against the horse's expanding median (`a593b4c:research/layoff_mining.py:264`);
   #438's raw race-day weight and its printed change, gated at post - 60 ([debut members][dmem],
   `studies/debut_members.py:300`); #129's `body_wt_change`, the same store column read with no time gate ([handicap
   factors][hcap], `handicap/factors.py:490`).
@@ -202,7 +205,7 @@ the families (linked) and the lines.
   ([debut members][dmem], `studies/debut_members.py:363`).
 - **Career counts and JRDB copies**: JRDB's KKA counts overlap the CK career-count blocks (#904) and the frame's
   `jrdb_kka` ([JRDB][jrdb]); `kyi_idm` equals [debut][debut]'s private `jrdb_idm`, and `kyi_days_since_stabled`
-  equals [layoff][layoff]'s private `jrdb_days_since_stabled` (`research/layoff_mining.py:224-229`).
+  equals [layoff][layoff]'s private `jrdb_days_since_stabled` (`a593b4c:research/layoff_mining.py:224-229`).
 - **Trainer change and distance aptitude**: #93's transfer step after two runs with the new trainer
   ([interactions][ix]) against [market form][mform]'s first run for a new trainer (`research/market_form.py:355`);
   #93's continuous distance against #95's, #438's and #129's four distance bands ([lineage][lineage], [debut
@@ -210,7 +213,7 @@ the families (linked) and the lines.
   form][mform]'s `jockey_changed`, read from the store's final card.
 - **Misleading names**: [money flow][mflow]'s `_60` features and [absorption][absorb]'s `win_weight_move` are
   morning-to-T-k moves, because the history panel holds no capture between the morning and post - 60
-  (`research/money_flow.py:203-205`, `research/absorption_mining.py:265`).
+  (`research/money_flow.py:203-205`, `a593b4c:research/absorption_mining.py:265`).
 
 ### 2. Missing values
 
@@ -223,24 +226,24 @@ Five rules are in use, often for the same kind of input.
   complete races or rows. A member missing one runner drops the race from the stack even under `absent="zero"`
   ([stack][stack]).
 - **Filled with a neutral value, no flag.** Group B's mining families fill with the race mean, else 0
-  (`research/layoff_mining.py:308`; [harness][harness]). [Market form][mform] gives a subject with no runs 1.0
+  (`a593b4c:research/layoff_mining.py:308`; [harness][harness]). [Market form][mform] gives a subject with no runs 1.0
   (`research/market_form.py:293`); [same-day][sameday] gives `jockey_ae_today` and `style_ae_today` 1.0 and
   `draw_bias_today` 0. [Cross-pool lead][xlead] sets every non-finite value to 0 before z-scoring
-  (`research/cross_pool_lead.py:626`), so a race with no Quinella board reads as "the pools agree", against [rule
+  (`a593b4c:research/cross_pool_lead.py:626`), so a race with no Quinella board reads as "the pools agree", against [rule
   features][rules]' "no window, no move" rule. [Competition][comp] fills `field_mean` / `field_max` with 0
-  (`studies/competition.py:426`) where the model gives NaN. [C1][c1]'s velocities and [late panel][lpanel]'s ridge
+  (`a593b4c:studies/competition.py:426`) where the model gives NaN. [C1][c1]'s velocities and [late panel][lpanel]'s ridge
   fill 0. [Move interaction][move] and [late innovation][linnov] fill a forecast feature with its training mean.
   Unknown entities get 0 in [ability][ability] and [lineage][lineage].
 - **Absence read as "no event".** [Market form][mform]'s `jockey_changed`, `new_trainer` and `jockey_ae_delta` are 0
   for a debut; [money flow][mflow]'s `shortenings` is 0 with one capture (`research/money_flow.py:222`); [rule
   features][rules]' `win_updates_t11_t6` is 0 both without captures and without change
-  (`research/rule_features.py:445`); [debut][debut]'s `workouts_before` is 0; [Team-Nave][tn]'s moves are 0 when a
+  (`a593b4c:research/rule_features.py:445`); [debut][debut]'s `workouts_before` is 0; [Team-Nave][tn]'s moves are 0 when a
   block repeats a board; in [late confirm][lconfirm] no update means the bet stands.
 - **NaN kept for the model.** The GBM members route NaN through the trees ([GBM][gbm]); [rule features][rules]
   keep NaN by design; [late panel][lpanel]'s moves are NaN unless the page clock updated
-  (`research/late_panel.py:347`).
+  (`a593b4c:research/late_panel.py:347`).
 - **An explicit missing flag**, the frame's NaN plus `has_<block>` rule, appears only in #1069's `<e>_missing`
-  ([absorption][absorb], `research/absorption_interactions.py:147-151`, with NaN interactions then set to 0 at
+  ([absorption][absorb], `a593b4c:research/absorption_interactions.py:147-151`, with NaN interactions then set to 0 at
   `:497`), [layoff][layoff]'s `no_run_found`, #438's debut members (a `<feature>:missing` column per fold when its
   training rows hold both known and missing values, the value itself at the training mean; [debut members][dmem],
   `studies/debut_members.py:566`), #129's handicap factors (a Boolean `<column>_missing` companion for every value
@@ -285,7 +288,7 @@ Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`
 - **Stamp rule against availability.** The board mining families ([money flow][mflow], [cross-pool
   disagreement][xpool], [absorption][absorb], [same-day][sameday]'s boards), [draw][draw]'s `late_move` and [rule
   features][rules] read a capture when its stamp is at or before post - k, with no lag (rule 1). [Cross-pool
-  lead][xlead] reads the latest board available strictly before the decision (`research/cross_pool_lead.py:386`);
+  lead][xlead] reads the latest board available strictly before the decision (`a593b4c:research/cross_pool_lead.py:386`);
   [late confirm][lconfirm] uses fetch time on our logs; [flag timing][flag] v1 uses `tn_late` rule 1 and v2 rule 2
   plus the placer's `executable` cut, as does [Team-Nave][tn]'s nowcast. The one shared rule,
   `board/availability.board_available` (#1141), is used by only those.
@@ -296,9 +299,9 @@ Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`
 - **A member predicted at the off, used at T-11.** p_speed is predicted at the off but copied to `-t11` / `-t6` as if
   card-only, so it can read same-day results between T-11 and the off ([p_speed][speed]).
 - **Timing by hand.** Only `race_types` calls `mask_at`. [Draw][draw] reads `card_going` without its availability
-  column (`research/draw_mining.py:200`), safe only for k ≤ 60; [absorption][absorb] gates on
+  column (`a593b4c:research/draw_mining.py:200`), safe only for k ≤ 60; [absorption][absorb] gates on
   `card_going_avail_utc`; [debut][debut] gates the owner on `runner_extra_avail_utc`
-  (`research/debut_mining.py:706`) ([frame blocks][frame]).
+  (`a593b4c:research/debut_mining.py:706`) ([frame blocks][frame]).
 - **Possible leaks to measure.** [Market form][mform]'s history reads the store's final `jockey_code` and
   `actual_wt_kg`, so a race-day change after T-k could leak. The level-1 members soft-max over the final starters
   ([level-1 members][rating]).
@@ -346,7 +349,7 @@ Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`
   `board/ensemble_live.member_inputs_live` (`board/ensemble_live.py:89` `COLUMNS`, `:253-262`). Our logs capture far
   more often than the JRA-VAN history, so the count and trend flow features are distributed differently live.
 - **No live member fit**: the harness discards each fold's fit (`research/mining.py:704`), and `ensemble.fit_live` is
-  never called with `member_fits` (`research/ensemble.py:963`), so the live stack never scores ([harness][harness],
+  never called with `member_fits` (`a593b4c:research/ensemble.py:963`), so the live stack never scores ([harness][harness],
   [the live side][live]). `ensemble_p` evaluates only the linear mining form; no GBM member is live.
 - **The live market term differs from training**: the shadow feed uses the raw board's 1/O
   (`board/shadow_feed.py:639`) and the plans the v0-projected board (`board/plans_live.py:238`), while training used

@@ -4,7 +4,10 @@ Start here. As of 2026-12-05 (#1186, epic #1185). Public: no JRDB, JRA-VAN or Te
 figures live in private reports under `$HORSETRACK_DATA_DIR/reports/`, named by path. Dead formulations:
 [what-failed.md](what-failed.md). Every module: the [module index](#module-index) at the end. Governance:
 [problem-statement.md](problem-statement.md), [ledger.md](ledger.md) (grep it, never read it whole). Module
-paths in sections 1 to 6 are relative to `src/horsetrack/countries/japan/` unless they start with `core/`.
+paths in sections 1 to 6 are relative to `src/horsetrack/countries/japan/` unless they start with `core/`. A path
+prefixed `a593b4c:` is one of the 81 shelved modules #1227 archived with their commands and tests
+([archive-index.md](archive-index.md)): `git show a593b4c:src/horsetrack/countries/japan/<path>`; its members,
+records and leaderboard rows are kept.
 
 ## 1. Objective and status
 
@@ -113,7 +116,7 @@ that only predicts the late price move (section 5). Returns at the final price a
 
 | Pack (member, module, ticket) | What it holds | Status |
 |---|---|---|
-| JRDB indices (`jrdb_v2`, `research/jrdb_mining.py`, #823, #1042) | KYI IDM and indices, CYB workout and fitness, KKA records, base odds less the board, pace forecast | **Useful, provisional**: the largest leave-one-out gain in v3 and the leading candidate alone; not confirmed |
+| JRDB indices (`jrdb_v2`, `a593b4c:research/jrdb_mining.py`, #823, #1042) | KYI IDM and indices, CYB workout and fitness, KKA records, base odds less the board, pace forecast | **Useful, provisional**: the largest leave-one-out gain in v3 and the leading candidate alone; not confirmed |
 | Layoff (`layoff_v1`, #828) | days since the last run, workouts since, weight against own median, trainer layoff A/E | Inconclusive, positive: small leave-one-out gain |
 | Weight-announcement move (`board_absorption_v1`, #829) | the Win move around the body-weight post | Inconclusive, positive: small leave-one-out gain; the race-level flags cannot enter a within-race model |
 | Draw x late move (`draw_v1`, #830) | late move, field size and weight crossed with it, sire going bias | Inconclusive, positive: small gain, possibly a nowcast correction |
@@ -128,24 +131,28 @@ Figures: `reports/mining/*-confirmation-*.md`, `reports/ensemble/japan-ensemble-
 
 ## 5. How the models are built today
 
-In plain language, five floors, each handing the next a file:
+In plain language, five floors, each handing the next a file. #1227 archived floors 3 and 4, the live fit's command
+and every mining family but money flow and market form; their members, fits and records stay in the data folder,
+the registry and the leaderboard, and the floors below describe that code as it last stood at `a593b4c`.
 
 1. **Frame** (section 3). No model family calls `mask_at` (only `research/race_types.py` does); each does its
    own timing.
-2. **Mining families** (`research/mining.py` and one module per family). Each derives its own features from
+2. **Mining families** (`research/mining.py` and one module per family: `money_flow.py`, `market_form.py`; the
+   others archived, e.g. `a593b4c:research/jrdb_mining.py`). Each derives its own features from
    the frame. Discovery (to 2019): one conditional logit per feature, `u = ln q_final + b x`, BH at q 0.10 with a
    placebo. Confirmation (walk-forward quarters from 2020): the survivors together, unpenalised by default
    (`RIDGE = 0.0`; `jrdb_v2` uses ridge 10), fitted at `ln q_final`, predicted at `ln_q_proj` (the fold nowcast,
    `models/japan/v0/folds/full-era/`, #794). The out-of-fold prediction is the **member**
    (`features/japan/members/<stem>-t<k>.parquet`: `logp`, `p`, fold, train end). Fold coefficients are discarded.
-3. **GBM members** (`research/ensemble_gbm.py`, #813): 8 boosting variants on the flow and form features only.
-4. **The C4 stack** (`research/ensemble.py` v2, `research/stack_v3.py` v3): `models/stacking.py` joins the
+3. **GBM members** (`a593b4c:research/ensemble_gbm.py`, #813): 8 boosting variants on the flow and form features
+   only.
+4. **The C4 stack** (`a593b4c:research/ensemble.py` v2, `a593b4c:research/stack_v3.py` v3): `models/stacking.py` joins the
    members with provenance checks; `models/meta.py` fits `u = ln q + sum a_k m_k`, ridge on the a's, fitted at
    `ln q_final`, predicted at `ln_q_proj`. v3: 17 members, absent members at logp 0, ridge 1, and the rule
    p x projected final dividend >= 1 + margin at the flat stake, uncapped, with both nulls (#1148).
-5. **Live**: `japan ensemble fit-live --v2` writes `models/japan/v0/ensemble-<id>.json` and points
-   `current.json` at it; `board/ensemble_live.py` recomputes each member on race day for the shadow page and
-   /best (`board/plans_live.py`).
+5. **Live**: `japan ensemble fit-live --v2` (archived with `a593b4c:research/ensemble.py`) wrote
+   `models/japan/v0/ensemble-<id>.json` and pointed `current.json` at it; `board/ensemble_live.py` recomputes each
+   member on race day for the shadow page and /best (`board/plans_live.py`).
 
 What the review of 2026-12-05 found (details: the private
 `reports/janitor-review-2026-12-05/model-build-audit.md`):
@@ -177,12 +184,12 @@ Model register:
 |---|---|---|---|
 | Crowd baseline | normalised q with D4's calibration spline | `models/japan/v0/win_calibration-*.json`, `japan-calibrated-market-final-win` | in `current.json` |
 | Betting price at t | the random walk (the decision board itself); learned forecasts bet worse (#1135) | `board/availability.py` | |
-| Final-price forecast (as a forecast) | `nowcast-t6-v2` (#1091), the pooled late model (#1135) | `models/v0/nowcast_t6_v2.py`, `nowcast_tn.py` | `japan nowcast-t6-v2 freeze|run`, `nowcast-tn freeze|run` |
+| Final-price forecast (as a forecast) | `nowcast-t6-v2` (#1091), the pooled late model (#1135) | `a593b4c:models/v0/nowcast_t6_v2.py`, `a593b4c:models/v0/nowcast_tn.py` | archived (#1227) |
 | `ln_q_proj` of every mining and stack frame | v0 drift nowcast per fold (#794) | `models/japan/v0/folds/full-era/` | `models/v0/nowcast_folds.py` |
-| Leading member | `jrdb_v2` | `features/japan/members/jrdb_v2-t{11,6}.parquet` | `japan mining jrdb confirm --v2`, scored by `japan stack-v3 run` |
-| Research stack | `stack_c4_v3` | `research/stack_v3.py`, `japan-ensemble-c4-v3` | `japan stack-v3 run` (heavy: one at a time) |
-| Live pointer | `stack_c4_v2` (cannot score) | `models/japan/v0/ensemble-<id>.json` | `japan ensemble fit-live --v2` |
-| Shadow decider (C6) | v0 calibration, ordering, drift nowcast | `models/decision.py`, `current.json` | `japan shadow-day` |
+| Leading member | `jrdb_v2` | `features/japan/members/jrdb_v2-t{11,6}.parquet` | archived (#1227): `a593b4c:research/jrdb_mining.py`, scored by `a593b4c:research/stack_v3.py` |
+| Research stack | `stack_c4_v3` | `a593b4c:research/stack_v3.py`, `japan-ensemble-c4-v3` | archived (#1227) |
+| Live pointer | `stack_c4_v2` (cannot score) | `models/japan/v0/ensemble-<id>.json` | archived (#1227): `a593b4c:research/ensemble.py` |
+| Shadow decider (C6) | v0 calibration, ordering, drift nowcast: shadow values E[p x O_final] over the nowcast's draws | `models/v0/loader.py` (the fits `current.json` names), `models/v0/shadow_values.py`, run by `shadow/day.py` | `japan shadow-day` |
 
 ## 6. The plan
 
@@ -262,46 +269,38 @@ Japan sources (`countries/japan/{jra,nar,jrdb,jravan,logger}/`)
 Japan research (`countries/japan/research/`)
 - Leaderboard: `leaderboard_build.py` (#452, `japan leaderboard`), `leaderboard_backfill.py` (#451, legacy
   families into rows).
-- Pools: `win5.py`, `win5_backfill.py`, `win5_study.py` (#135); `pool_scan.py` (#429); `pool_depth.py` (#432,
-  `docs/specs/pool-depth-prereg.md`); `spread_scan.py` (#503); `exacta_ceiling.py` (#431,
-  `docs/specs/exacta-ceiling-prereg.md`).
-- Coverage and replays: `joined_coverage.py` (#418); `predicted_final.py` (#713), `predicted_final_inputs.py`
-  (#798); `member_filter.py` (#716, #799).
+- Pools: `win5.py`, `win5_backfill.py` (#135); `pool_scan.py` (#429); `pool_depth.py` (#432,
+  `docs/specs/pool-depth-prereg.md`); `spread_scan.py` (#503).
+- Replays: `predicted_final.py` (#713), `predicted_final_inputs.py` (#798).
 - Data audit: `data_audit.py` (#1187, `horsetrack japan data-audit [--write-doc]`): every source, store table
   and frame block (dates, race days and races by year, rows, non-null shares by year, gap days, missing kinds,
   refresh and last run, carrying block; flags: tables no block reads, blocks not built, pulls not parsed), the
   private `reports/data-audit.md` and the public summary `docs/data-audit.md`.
-- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `tyb_lag.py` (#832); `late_window.py`
-  (#793, `docs/experiments/late-window-japan.md`); `late_panel.py` (#1092, `features/japan/late_panel/`,
-  `docs/experiments/late-panel-japan.md`); `late_confirm.py` (#1073); `late_innovation.py` (#1070,
-  `docs/experiments/late-innovation-japan.md`); `flag_timing.py`, `flag_timing_v2.py` (#1134,
-  `docs/experiments/flag-timing-japan.md`).
-- Evaluation helpers: `nulls.py` (#1141, #1148: placebo-full and odds-matched nulls); `pre_reform_takeout.py`
-  (#805, pre-2014 payout rates).
+- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`).
+- Evaluation helpers: `nulls.py` (#1141, #1148: placebo-full and odds-matched nulls; #1227: holds the full
+  placebo `placebo_full` and the settlement `_settle` it took from the archived `watch_confirm.py`);
+  `pre_reform_takeout.py` (#805, pre-2014 payout rates).
 - Mining harness and families: `mining.py` (#807, #808; members under `features/japan/members/`);
-  `market_form.py`, `market_form_run.py` (#811); `money_flow.py` (#810); `layoff_mining.py` (#828);
-  `absorption_mining.py` (#829); `same_day_mining.py` (#824); `cross_pool_mining.py` (#821); `draw_mining.py`
-  (#830); `debut_mining.py` (#827); `jrdb_mining.py` (#823, #1042).
-- Ensembles: `ensemble.py` (#812, #835, #1033; live fit `models/japan/v0/ensemble-<id>.json`); `stack_v3.py`
-  (#1160); `ensemble_gbm.py` (#813, #1025; `docs/experiments/ensemble-gbm-japan.md`,
-  `docs/experiments/gbm-v2-japan.md`); `rule_features.py` (#1025); `member_exports.py` (#1024,
-  `level1-manifest.json`); `plans_run.py` (#816, #835, #1033).
-- Policies on the stack: `watch_confirm.py` (#1045, #1064, #1065, #1141); `board_shape.py` (#1072);
-  `cross_pool_lead.py` (#1071, `docs/experiments/cross-pool-lead-japan.md`); `absorption_interactions.py`
-  (#1069, `docs/experiments/absorption-interactions-japan.md`); `move_interaction.py` (#1068); `hedge_run.py`
-  (#1029, with `betting/hedge.py`); `hedge_day.py` (#1030); `race_type_search.py` (#1031).
+  `market_form.py`, `market_form_run.py` (#811); `money_flow.py` (#810).
+- Archived by #1227 ([archive-index.md](archive-index.md), the code at `a593b4c`): the WIN5 study and exacta
+  ceiling, joined coverage and the member filter, the board-timing and late-board studies (TYB lag, late window,
+  panel, confirm and innovation, flag timing v1 and v2), seven mining families (layoff, absorption, same-day,
+  cross-pool, draw, debut, JRDB), the ensembles (v1/v2 stack, stack v3, GBM, rule features, member exports, plans
+  run) and every policy on the stack (watch-confirm, board shape, cross-pool lead, absorption interactions, move
+  interaction, hedge, race-type search).
 
 Japan models (`countries/japan/models/`)
-- `meta.py` (#87): the C4 meta-model; `meld.py` (#98, run by `studies/meld.py`); `stacking.py` (#418, #1026):
-  the level-2 join with provenance checks.
-- `v0/nowcast_t6.py` (#1050, `features/japan/nowcast_t6/`); `v0/nowcast_t6_v2.py` (#1091,
-  `features/japan/nowcast_t6_v2/`); `v0/nowcast_tn.py` (#1135, `features/japan/nowcast_tn/`).
-- `countries/japan/models/{decision,shadow}.py` (#100, #101, #618): the C6 decision layer and shadow scoring;
-  `meta_adapter.py`; run by `studies/shadow_run.py` (`docs/specs/shadow-calibration-prereg.md`).
+- `meta.py` (#87): the C4 meta-model; `stacking.py` (#418, #1026): the level-2 join with provenance checks.
+- `v0/loader.py` (#120): the fits `current.json` names; `v0/shadow_values.py` (#118): the race-day shadow values
+  E[p x O_final] over the nowcast's draws, run by `shadow/day.py` (`japan shadow-day`).
+- Archived by #1227 ([archive-index.md](archive-index.md)): the meld (`meld.py`), the late nowcasts
+  (`v0/nowcast_t6.py`, `v0/nowcast_t6_v2.py`, `v0/nowcast_tn.py`; their outputs under `features/japan/` kept), the
+  C6 decision layer and shadow scoring (`decision.py`, `shadow.py`, `meta_adapter.py`), the C5 exotic layer
+  (`exotic.py`) and the C2/C3 interaction, competition, lineage and horse-speed models.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
-  families still cap, D19 as amended 2026-12-05), `hedge.py` (#1029).
+  families still cap, D19 as amended 2026-12-05); `hedge.py` (#1029) archived by #1227.
 - `countries/japan/bets/`: `log.py` (#453, ¥30,000 race-day cap on played bets; stake in
   `countries/japan/config/betting.yaml`), `settle.py` (#454), `shortlist.py` (#455), `cli.py`
   (`docs/specs/bet-log.md`), `pat.py` (#1111, the 即PAT placer, `docs/specs/pat-placer.md`).
