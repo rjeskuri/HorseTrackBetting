@@ -36,10 +36,12 @@ the pair's) `not_published`, a card stamped after d every feature of the runner
 strength for the concept, chosen by `tune` on the early folds, the rides before
 SPEC["tuned_until"] (2013-01-01: every tuning row precedes every quarter a wave-1 study scores on,
 the training-span test's from 2016-Q1, the country scheme's from 2020-Q1, and the missing-value
-study's around the 2014-06-07 reform, the Team-Nave start and recent years). `run_tuning` is that
-tuning run with its registry records and private report; `coverage_report` the private reasons and
-coverage by year of the built store. History and live are one function: the history builder hands
-it the year's spine, the live builder the day's card (`{"card": <the day's spine rows>}`).
+study's around the 2014-06-07 reform, the Team-Nave start and recent years); #1236 chose 730 days
+and 100 starts over SPEC["grid"] (its prior grid extended once past 100, the first run's edge).
+`run_tuning` is that tuning run with its registry records and private report; `coverage_report`
+the private reasons and coverage by year of the built store. History and live are one function:
+the history builder hands it the year's spine, the live builder the day's card (`{"card": <the
+day's spine rows>}`).
 """
 
 from __future__ import annotations
@@ -78,11 +80,11 @@ from horsetrack.countries.japan.frame.spec import add_input
 NAME = "connections"
 FAMILY = "japan-connections-v1"
 SPEC = {
-    "half_life_days": 365.0,
-    "prior_starts": 20.0,
+    "half_life_days": 730.0,
+    "prior_starts": 100.0,
     "grid": {
         "half_life_days": [30.0, 60.0, 120.0, 180.0, 365.0, 730.0, 1460.0, 2920.0],
-        "prior_starts": [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0],
+        "prior_starts": [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0],
     },
     "tuned_until": "2013-01-01",
     "jurisdictions": ["jra"],
