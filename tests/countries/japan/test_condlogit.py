@@ -738,3 +738,150 @@ def test_under_a_ridge_the_bread_is_the_penalised_information():
         unpenalised = cluster_sandwich(X, race_id, won, fit.coef, cluster, ln_q)
         assert np.abs(unpenalised / want - 1).max() > 0.01
         assert_clustering_changes_only_se_cluster(fit, plain)
+
+
+# ---------------------------------------------------------------------------------------------
+# Race weights (#1068; #1228): only the weights' ratios matter, and the cluster meat is weighted
+# ---------------------------------------------------------------------------------------------
+# Contract (#1228): `weights` enters through race weights a_r normalised to mean 1 over the races
+# in the likelihood (a void race is dropped and carries none), so multiplying every weight by a
+# constant changes nothing. The objective is -sum_r a_r l_r + 1/2 sum_j ridge_j coef_j^2, `se` is
+# sqrt(diag(H^-1)) with H = sum_r a_r I_r + diag(ridge), and `se_cluster` is sqrt(diag(H^-1 B
+# H^-1)) with B = sum_c g_c g_c^T, g_c = sum over the cluster's races of a_r s_r (s_r the race's
+# unpenalised score). Unit weights are the unweighted fit. What `loglik` reports under rescaled
+# weights is not pinned here.
+
+
+def weighted_reference(
+    X, race_id, won, coef, weights, offset=None, cluster=None, *, ridge=0.0, weighted_meat=True
+):
+    """(penalised score, H^-1, se, se_cluster) at coef by the contract above, written out per
+    row; weighted_meat=False sums the unweighted race scores in B (the #1228 bug)."""
+    won = np.asarray(won, dtype=bool)
+    X = np.asarray(X, dtype=float).reshape(len(won), -1)
+    codes = pd.factorize(np.asarray(race_id, dtype=object))[0]
+    k = np.bincount(codes, weights=won)
+    keep = k[codes] > 0
+    Xk, w = X[keep], won[keep] / k[codes][keep]
+    race = pd.factorize(codes[keep])[0]
+    weights = np.asarray(weights, dtype=float)[keep]
+    a = np.bincount(race, weights=weights) / np.bincount(race)  # constant within a race
+    a = a * len(a) / a.sum()  # mean 1 over the races in the likelihood
+    u = Xk @ np.asarray(coef, dtype=float)
+    if offset is not None:
+        u = u + np.asarray(offset, dtype=float)[keep]
+    top = pd.Series(u).groupby(race).transform("max").to_numpy()
+    e = np.exp(u - top)
+    p = e / np.bincount(race, weights=e)[race]
+    per_row = ((w - p) * a[race])[:, None] * Xk  # a_r times the race's score, row by row
+    xbar = np.stack([np.bincount(race, weights=p * Xk[:, j]) for j in range(Xk.shape[1])], axis=1)
+    info = (Xk * (p * a[race])[:, None]).T @ Xk - (xbar * a[:, None]).T @ xbar
+    penalty = np.broadcast_to(np.asarray(ridge, dtype=float), (Xk.shape[1],))
+    score = per_row.sum(axis=0) - penalty * np.asarray(coef, dtype=float)
+    bread = np.linalg.inv(info + np.diag(penalty))
+    se_cluster = None
+    if cluster is not None:
+        unit = pd.factorize(np.asarray(cluster, dtype=object)[keep])[0]
+        meat_rows = per_row if weighted_meat else (w - p)[:, None] * Xk
+        g = np.stack([np.bincount(unit, weights=meat_rows[:, j]) for j in range(Xk.shape[1])], 1)
+        se_cluster = np.sqrt(np.diag(bread @ (g.T @ g) @ bread))
+    return score, bread, np.sqrt(np.diag(bread)), se_cluster
+
+
+def _weighted_design(seed):
+    """600 races at meetings of 2 to 20 with an offset, two covariates, dead heats and 40 void
+    races; race weights that decay with the race's age and vary 10-fold, with mean near 0.2 (far
+    from 1, so a fit that does not normalise them is told apart), and weight 40 on void races."""
+    X, race_id, won, ln_q, meeting = _clustered_design(
+        seed, PLANTED, 600, (2, 20), offset=True, heats=0.2, n_void=40
+    )
+    rng = np.random.default_rng(seed + 1)
+    codes = pd.factorize(race_id)[0]
+    n_races = codes.max() + 1
+    by_race = (
+        0.4 * 0.5 ** (np.arange(n_races)[::-1] / 200) * np.exp(rng.uniform(-1.2, 1.2, n_races))
+    )
+    void = np.bincount(codes, weights=won) == 0
+    by_race[void] = 40.0
+    return X, race_id, won, ln_q, meeting, by_race[codes]
+
+
+def assert_same_fit(fit, base, *, clustered):
+    """coef within 1e-6 of a standard error, se and se_cluster to 1e-6 relative, n_races equal."""
+    scale = as_array(base.se)
+    moved = np.abs(as_array(fit.coef) - as_array(base.coef))
+    assert np.all(moved < 1e-6 * scale), (moved.tolist(), scale.tolist())
+    if clustered:
+        np.testing.assert_allclose(as_array(fit.se_cluster), as_array(base.se_cluster), rtol=1e-6)
+    else:
+        assert fit.se_cluster is None and base.se_cluster is None
+    np.testing.assert_allclose(as_array(fit.se), scale, rtol=1e-6)
+    assert fit.n_races == base.n_races
+
+
+RIDGES = {"ridge 0": 0.0, "scalar ridge 30": 30.0, "per-column ridge 0 and 60": (0.0, 60.0)}
+
+
+@pytest.mark.parametrize("clustered", [True, False], ids=["with cluster", "without cluster"])
+@pytest.mark.parametrize("ridge", list(RIDGES.values()), ids=list(RIDGES))
+def test_rescaling_every_weight_changes_neither_coef_nor_either_se(ridge, clustered):
+    """DoD 1: weights times 0.01, 1 and 25 give the same coef, se and (with cluster) se_cluster,
+    with and without a ridge. A fit that weights the information but not the cluster scores
+    halves se_cluster when the weights double; one that does not normalise the weights moves se
+    by 1/sqrt(c) and, under a ridge, coef too."""
+    X, race_id, won, ln_q, meeting, weights = _weighted_design(8801)
+    ridge = np.asarray(ridge, dtype=float)
+    cluster = meeting if clustered else None
+
+    fits = {
+        c: fit_conditional_logit(
+            X, race_id, won, offset=ln_q, ridge=ridge, cluster=cluster, weights=c * weights
+        )
+        for c in (0.01, 1.0, 25.0)
+    }
+    for c in (0.01, 25.0):
+        assert_same_fit(fits[c], fits[1.0], clustered=clustered)
+
+
+@pytest.mark.parametrize("ridge", list(RIDGES.values()), ids=list(RIDGES))
+def test_the_weighted_fit_is_the_normalised_weighted_mle_and_sandwich(ridge):
+    """coef is the root of the penalised weighted score with the race weights at mean 1 over the
+    races in the likelihood, se is sqrt(diag(H^-1)) with H the weighted information plus the
+    ridge, and se_cluster the sandwich whose meat sums a_r times each race's score within a
+    meeting. The sandwich with unweighted race scores (today's meat) is a different number."""
+    X, race_id, won, ln_q, meeting, weights = _weighted_design(8802)
+    ridge = np.asarray(ridge, dtype=float)
+
+    fit = fit_conditional_logit(
+        X, race_id, won, offset=ln_q, ridge=ridge, cluster=meeting, weights=weights
+    )
+
+    assert fit.n_races == 600
+    score, bread, se, se_cluster = weighted_reference(
+        X, race_id, won, fit.coef, weights, ln_q, meeting, ridge=ridge
+    )
+    step = bread @ score
+    assert np.all(np.abs(step) < 1e-4 * se), (step.tolist(), se.tolist())
+    unweighted_meat = weighted_reference(
+        X, race_id, won, fit.coef, weights, ln_q, meeting, ridge=ridge, weighted_meat=False
+    )[3]
+    assert np.abs(unweighted_meat / se_cluster - 1).max() > 0.02  # the test tells them apart
+    np.testing.assert_allclose(as_array(fit.se_cluster), se_cluster, rtol=1e-6)
+    np.testing.assert_allclose(as_array(fit.se), se, rtol=1e-6)
+
+
+@pytest.mark.parametrize("ridge", list(RIDGES.values()), ids=list(RIDGES))
+def test_unit_or_constant_weights_are_the_unweighted_fit(ridge):
+    """DoD 2: weights of 1 are today's unweighted fit (coef, se, se_cluster, loglik, n_races);
+    a constant weight of 3 or 0.2 is the same fit too (coef, se, se_cluster, n_races)."""
+    X, race_id, won, ln_q, meeting, _ = _weighted_design(8803)
+    ridge = np.asarray(ridge, dtype=float)
+    kwargs = {"offset": ln_q, "ridge": ridge, "cluster": meeting}
+
+    base = fit_conditional_logit(X, race_id, won, **kwargs)
+    unit = fit_conditional_logit(X, race_id, won, weights=np.ones(len(won)), **kwargs)
+    assert_same_fit(unit, base, clustered=True)
+    assert unit.loglik == pytest.approx(base.loglik, abs=1e-8)
+    for c in (3.0, 0.2):
+        constant = fit_conditional_logit(X, race_id, won, weights=np.full(len(won), c), **kwargs)
+        assert_same_fit(constant, base, clustered=True)
