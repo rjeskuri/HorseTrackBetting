@@ -1077,37 +1077,64 @@ V2_OPTION = typer.Option(
     help="The family japan-flag-timing-v2 (research/flag_timing_v2.py, protocol 2, the owner's "
     "2026-12-05 scope) instead of v1.",
 )
+FAMILY_ID_OPTION = typer.Option(
+    "",
+    "--family-id",
+    help="With --v2: a v2 family of flag_timing_v2.PRESETS, e.g. japan-flag-timing-v2-flat (the "
+    "full flat universe's incumbent); default japan-flag-timing-v2.",
+)
+
+
+def _v2_family(v2: bool, family_id: str) -> str:
+    if family_id and not v2:
+        raise typer.BadParameter("--family-id names a v2 family: give --v2 with it")
+    return family_id
 
 
 @flag_timing_app.command("freeze")
-def freeze_command(v2: bool = V2_OPTION) -> None:
+def freeze_command(v2: bool = V2_OPTION, family_id: str = FAMILY_ID_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
     if v2:
         from horsetrack.countries.japan.research import flag_timing_v2
 
-        typer.echo(flag_timing_v2.freeze_command())
+        typer.echo(flag_timing_v2.freeze_command(family_id))
         return
+    _v2_family(v2, family_id)
     spec = flag_spec()
     typer.echo(f"frozen {spec.family_id} {freeze(default_registry(COUNTRY), spec)}")
+
+
+@flag_timing_app.command("export-incumbent")
+def export_incumbent_command(
+    end: str = typer.Option("", help="Last race day of the mining frame (YYYY-MM-DD); today."),
+) -> None:
+    """v2's full flat-universe incumbent (flag_timing_v2.export_incumbent): #1045's flat grid
+    point on v2's members less debut_v1, as its own member, never over an existing file."""
+    from horsetrack.countries.japan.research import flag_timing_v2
+
+    for line in flag_timing_v2.export_incumbent_command(end):
+        typer.echo(line)
 
 
 @flag_timing_app.command("run")
 def run_command(
     end: str = typer.Option("", help="Last race day of the mining frame (YYYY-MM-DD); today."),
     v2: bool = V2_OPTION,
+    family_id: str = FAMILY_ID_OPTION,
 ) -> None:
     """Score every flag, rate and confirmation variant and its placebo on Team-Nave's boards,
     record one run per variant and write the private report; `freeze` first (with --v2, v2's
     variants and `freeze --v2`)."""
     from horsetrack.core.eval.registry import default_registry
 
+    _v2_family(v2, family_id)
     if v2:
         from horsetrack.countries.japan.research import flag_timing_v2
 
         try:
-            lines = flag_timing_v2.run_command(end)
+            lines = flag_timing_v2.run_command(end, family_id)
         except FamilyNotFrozen as exc:
             typer.echo(f"stopped: {exc}", err=True)
             raise typer.Exit(1) from None

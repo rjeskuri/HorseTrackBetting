@@ -60,6 +60,14 @@ both exports before anything is scored; appends one licensed record per variant 
 withheld; a variant that cannot be scored is a failed record) and writes the private report
 through `write_report`. `real_inputs` reads the local store column-scoped a year at a time.
 Nothing here places or sizes a bet.
+
+The full flat universe (2026-12-05): `debut_v1`, a DEBUT and MAIDEN member, joined v2's members on
+2026-12-04, and the v2 stack drops a race any present member lacks (`absent='drop'`), so #1045's
+flat incumbent now covers debut and maiden races only (#1180). `export_incumbent` (`horsetrack
+japan flag-timing export-incumbent`) refits #1045's flat grid point on v2's members less
+`debut_v1` (the owner: JRDB and debut join the stack in #1160) as its own member
+`FLAT_INCUMBENT`, never over an existing file; `FLAT_FAMILY` (`flat_spec`; `freeze --v2|run --v2
+--family-id japan-flag-timing-v2-flat`) is this design on it, the first v2 run an exploratory read.
 """
 
 from __future__ import annotations
@@ -67,7 +75,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -108,6 +116,23 @@ PLACEBO_SEED_OFFSET = 100  # the stage placebo's permutation seed: spec.seed + t
 TOPS = (1, 5)  # the return without the top 1 and the top 5 payouts
 AGE_TOP_MIN = 10  # the return by age band: whole minutes, this many or more in one band
 INCUMBENT = v1.INCUMBENT
+# The full flat universe's incumbent (module docstring): #1045's flat grid point on v2's members
+# less these, each with why, under its own stack stem, so no file of #1148's is written over
+EXCLUDED_MEMBERS = {
+    "debut_v1": "a DEBUT and MAIDEN member (#827): with absent='drop' the flat stack keeps only "
+    "the races every present member covers, so with it the stack narrows to debut and maiden "
+    "races (#1180); the owner (2026-12-05): JRDB and debut join the stack in #1160",
+}
+NODEBUT_STACK = "stack_c4_v2_nodebut"
+INCUMBENT_POINT = (100.0, False)  # #1045's flat incumbent's (ridge, quadratic)
+FLAT_INCUMBENT = wc._stem(NODEBUT_STACK, *INCUMBENT_POINT, flat=True)
+FLAT_FAMILY = f"{FAMILY}-flat"
+PRIOR_V2_READ = (
+    "japan-flag-timing-v2 (spec sha256 1471c6f7..., run at b2e8f02 on 2026-12-05): this design on "
+    "#1045's flat incumbent as its exports then stood, 719 debut and maiden flat races (#1180), "
+    "seen before this freeze; the design here is unchanged from it (the same variants, rule, "
+    "margin, stage, nulls and thresholds), only the incumbent differs"
+)
 MOVE_C = v1.MOVE_C
 STAGE_RIDGE = v1.STAGE_RIDGE
 SOURCES = v1.SOURCES
@@ -192,6 +217,10 @@ class FlagSpec:
     move_c: float = MOVE_C
     incumbent: str = INCUMBENT
     sources: tuple[str, ...] = SOURCES
+    # how a non-default incumbent was exported, (key, text or texts) pairs merged into the frozen
+    # body's "incumbent", and the earlier reads of this design; none on v2's default spec
+    incumbent_export: tuple[tuple[str, str | tuple[str, ...]], ...] = ()
+    exploratory_reads: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         held = (
@@ -209,6 +238,12 @@ class FlagSpec:
         wc.check_nulls(self)
         object.__setattr__(self, "k_grid", tuple(float(k) for k in self.k_grid))
         object.__setattr__(self, "sources", tuple(str(s) for s in self.sources))
+        pairs = tuple(
+            (str(k), v if isinstance(v, str) else tuple(str(x) for x in v))
+            for k, v in self.incumbent_export
+        )
+        object.__setattr__(self, "incumbent_export", pairs)
+        object.__setattr__(self, "exploratory_reads", tuple(str(r) for r in self.exploratory_reads))
         for name in ("margin", "win_payout_rate", "stage_ridge", "move_c"):
             object.__setattr__(self, name, float(getattr(self, name)))
         if not self.k_grid or len(set(self.k_grid)) != len(self.k_grid):
@@ -238,6 +273,70 @@ class FlagSpec:
 def flag_spec(**overrides) -> FlagSpec:
     """The family's default spec; `overrides` replace its fields."""
     return FlagSpec(**overrides)
+
+
+def incumbent_stack() -> ensemble.EnsembleSpec:
+    """The full flat universe's stack: v2's flat stack family on v2's members less
+    `EXCLUDED_MEMBERS`, under its own stem `NODEBUT_STACK` (absent 'drop', as v2's)."""
+    base = ensemble.flat_family(ensemble.ensemble_spec(**ensemble.V2))
+    return replace(
+        base,
+        family_id=f"{ensemble.V2['family_id']}-nodebut{ensemble.FLAT}",
+        stack=NODEBUT_STACK,
+        members=tuple(m for m in base.members if m not in EXCLUDED_MEMBERS),
+    )
+
+
+def flat_spec(**overrides) -> FlagSpec:
+    """`FLAT_FAMILY`: v2's design on the full flat universe's incumbent `FLAT_INCUMBENT`; its body
+    says how the incumbent was exported and names the first v2 run as an exploratory read."""
+    stack = incumbent_stack()
+    ridge, quadratic = INCUMBENT_POINT
+    export = (
+        ("why", "the full flat universe: #1045's flat grid point on v2's members less debut_v1"),
+        ("stack", f"{stack.stack}: v2's flat stack family on these members, absent 'drop'"),
+        ("members", stack.members),
+        (
+            "missing",
+            "a member without an out-of-fold export at both checkpoints is left out "
+            "(ensemble.present_members); at the export jrdb_v1 had none",
+        ),
+        *((f"excluded:{m}", why) for m, why in EXCLUDED_MEMBERS.items()),
+        (
+            "point",
+            f"ridge {ridge:g}, quadratic {quadratic} (#1045's flat incumbent's), flat only (jump "
+            "races left out, #1065), holdout days dropped before the fit",
+        ),
+        (
+            "folds",
+            "the v2 stack's walk-forward folds on the D9-eligible joined windows; "
+            "member_train_end each stack fold's train_end (protocol 2's train_ends)",
+        ),
+        (
+            "command",
+            "horsetrack japan flag-timing export-incumbent (export_incumbent: watch_confirm's "
+            "_prepare and _points at the point, written by ensemble.write_export, never over an "
+            "existing file)",
+        ),
+    )
+    base = {
+        "family_id": FLAT_FAMILY,
+        "incumbent": FLAT_INCUMBENT,
+        "incumbent_export": export,
+        "exploratory_reads": (PRIOR_V2_READ,),
+    }
+    return FlagSpec(**(base | overrides))
+
+
+PRESETS: dict[str, Callable[[], FlagSpec]] = {FAMILY: flag_spec, FLAT_FAMILY: flat_spec}
+
+
+def preset_spec(family_id: str = "") -> FlagSpec:
+    """The spec of a v2 family by its id (`PRESETS`; empty: `FAMILY`, the default spec)."""
+    family_id = family_id or FAMILY
+    if family_id not in PRESETS:
+        raise ValueError(f"no v2 family {family_id!r} (have {', '.join(PRESETS)})")
+    return PRESETS[family_id]()
 
 
 def variants(spec: FlagSpec | None = None) -> list[tuple[str, str]]:
@@ -283,7 +382,8 @@ def family_spec(spec: FlagSpec) -> dict:
         "incumbent": {
             "member": f"features/japan/members/{spec.incumbent}-t<11|6>.parquet (flat only)",
             "why": "#1045's frozen flat watch-confirm member, the stack flag the owner asked about",
-        },
+        }
+        | {k: v if isinstance(v, str) else list(v) for k, v in spec.incumbent_export},
         "boards": "frame blocks tn_late_t<k> (#1130, rule 2 of #1147): Team-Nave's Win board "
         "board_available names at post - k + Team-Nave's lag, cutoff post - k; a runner is priced "
         "at k when has_ is 1 and its Win odds positive; q_k = 1/O normalised over the board's "
@@ -441,7 +541,7 @@ def family_spec(spec: FlagSpec) -> dict:
         "seed": spec.seed,
         "verdicts": "none: every variant is a ranked or descriptive row (owner reframe, "
         "2026-11-27)",
-    }
+    } | ({"exploratory_reads": list(spec.exploratory_reads)} if spec.exploratory_reads else {})
 
 
 def freeze(registry: Registry, spec: FlagSpec) -> str:
@@ -1630,9 +1730,13 @@ def _report(
         f"#{spec.ticket})",
         "",
         f"Family `{spec.family_id}` (spec hash `{spec_hash}`), written by `horsetrack japan "
-        "flag-timing run --v2`. Private: built on licensed sources (Team-Nave, JRA-VAN, JRDB; "
-        "D21).",
+        "flag-timing run --v2"
+        f"{'' if spec.family_id == FAMILY else f' --family-id {spec.family_id}'}`, on the "
+        f"incumbent `{spec.incumbent}`. Private: built on licensed sources (Team-Nave, JRA-VAN, "
+        "JRDB; D21).",
         "",
+        *[f"- Exploratory read before this freeze: {r}." for r in spec.exploratory_reads],
+        *([""] if spec.exploratory_reads else []),
         "## Hypothesis",
         "",
         HYPOTHESIS + ".",
@@ -1784,10 +1888,12 @@ def real_inputs(
     end: date | None = None, incumbent: str = INCUMBENT
 ) -> tuple[pd.DataFrame, dict[int, pd.DataFrame], dict[str, int]]:
     """The run's inputs on the local store and their counts: the incumbent's exports (refitted
-    when missing, as #1068's), #811's mining frame's labels (the ones the exports were scored on)
-    and the master frame's spine, surface and rule-2 tn_late blocks, column-scoped a year at a
-    time, kept to the exported races from Team-Nave's first day; every holdout day and every
-    vendor-gap race (`teamnave.gaps.vendor_gap`) dropped before anything is scored."""
+    when missing, as #1068's: #1045's by move_interaction, `FLAT_INCUMBENT` by
+    `export_incumbent`, another a FileNotFoundError), #811's mining frame's labels (the ones the
+    exports were scored on) and the master frame's spine, surface and rule-2 tn_late blocks,
+    column-scoped a year at a time, kept to the exported races from Team-Nave's first day; every
+    holdout day and every vendor-gap race (`teamnave.gaps.vendor_gap`) dropped before anything is
+    scored."""
     from horsetrack.countries.japan.frame.load import load_frame
     from horsetrack.countries.japan.research import market_form_run
     from horsetrack.countries.japan.teamnave.fetch import FIRST_DAY
@@ -1795,7 +1901,11 @@ def real_inputs(
 
     files = {cp: ensemble._members_dir() / f"{incumbent}-t{cp}.parquet" for cp in EXPORTS}
     if not all(p.exists() for p in files.values()):
-        mi._write_incumbent(end)
+        writers = {INCUMBENT: mi._write_incumbent, FLAT_INCUMBENT: export_incumbent}
+        if incumbent not in writers:
+            folder = files[6].parent
+            raise FileNotFoundError(f"no export of {incumbent} at T-11 and T-6 in {folder}")
+        writers[incumbent](end)
     members = {
         cp: pd.read_parquet(path, columns=list(MEMBER_COLUMNS)).astype(_KEY_TYPES)
         for cp, path in files.items()
@@ -1843,24 +1953,81 @@ def real_inputs(
     return frame, members, counts
 
 
+def _excluded(path: Path) -> bool:
+    return any(
+        path.name == f"{m}.parquet" or path.name.startswith(f"{m}-t") for m in EXCLUDED_MEMBERS
+    )
+
+
+def export_incumbent(end: date | None = None) -> dict[str, object]:
+    """`FLAT_INCUMBENT` at T-11 and T-6 on the local store, written once: a FileExistsError before
+    anything is read when either file exists. move_interaction's refit of #1045's flat incumbent
+    (`INCUMBENT_POINT`, flat only) on `incumbent_stack()`, whose excluded members' files are never
+    read; the holdout days and the jump races dropped before the fit. Returns its counts."""
+    stack = incumbent_stack()
+    folder = ensemble._members_dir()
+    targets = {cp: folder / f"{FLAT_INCUMBENT}-t{cp}.parquet" for cp in stack.checkpoints}
+    taken = [str(p) for p in targets.values() if p.exists()]
+    if taken:
+        raise FileExistsError(f"{FLAT_INCUMBENT} is exported already, never written over: {taken}")
+    frame, files, _ = ensemble._real_inputs(end, v2=True)
+    files = [p for p in files if not _excluded(Path(p))]
+    dev, held = wc._development(frame)
+    dev, n_jumps = ensemble._flat(dev, True)
+    del frame
+    present, missing, levels = wc._prepare(files, dev, stack)
+    del dev
+    counts: dict[str, object] = {
+        "members stacked": ", ".join(present.members),
+        **{f"missing {m}": why for m, why in missing.items()},
+        "excluded": ", ".join(EXCLUDED_MEMBERS),
+        "holdout days left out": held,
+        "jump races left out": n_jumps,
+    }
+    races = {}
+    for point in wc._points(levels, present, *INCUMBENT_POINT, write=False, flat=True):
+        cp = point.checkpoint
+        if point.path != targets[cp]:
+            raise ValueError(f"the point's member {point.member} is not {targets[cp].name}")
+        wc._refuse_holdout(point.rows)
+        ensemble.write_export(point.export, point.path, family_id=stack.family_id, flat_only=True)
+        days = wc.race_days(point.rows["race_date"])
+        races[cp] = set(point.export["race_id"].astype(str))
+        counts |= {
+            f"T-{cp} races": len(races[cp]),
+            f"T-{cp} race days": len(set(days.tolist())),
+            f"T-{cp} days": f"{days.min()} to {days.max()}" if len(days) else "none",
+            f"T-{cp} written": str(point.path),
+        }
+    counts["races at both"] = len(set.intersection(*races.values())) if races else 0
+    return counts
+
+
 # --------------------------------------------------------------------------- the command
 
 
-def freeze_command() -> str:
-    """`horsetrack japan flag-timing freeze --v2`: freeze the default v2 spec; its echo line."""
+def export_incumbent_command(end: str = "") -> list[str]:
+    """`horsetrack japan flag-timing export-incumbent`: `export_incumbent`; its echo lines."""
+    counts = export_incumbent(date.fromisoformat(end) if end else None)
+    return [f"{name}: {value}" for name, value in counts.items()]
+
+
+def freeze_command(family_id: str = "") -> str:
+    """`horsetrack japan flag-timing freeze --v2 [--family-id ID]`: freeze a v2 family's spec
+    (`preset_spec`; the default v2 spec without an id); its echo line."""
     from horsetrack.core.eval.registry import default_registry
 
-    spec = flag_spec()
+    spec = preset_spec(family_id)
     return f"frozen {spec.family_id} {freeze(default_registry(COUNTRY), spec)}"
 
 
-def run_command(end: str = "") -> list[str]:
-    """`horsetrack japan flag-timing run --v2`: the run on the local store; its echo lines.
-    FamilyNotFrozen before anything is read unless `freeze --v2` was run."""
+def run_command(end: str = "", family_id: str = "") -> list[str]:
+    """`horsetrack japan flag-timing run --v2 [--family-id ID]`: the run on the local store; its
+    echo lines. FamilyNotFrozen before anything is read unless that family's `freeze` was run."""
     from horsetrack.core.eval.registry import default_registry
 
     registry = default_registry(COUNTRY)
-    spec = flag_spec()
+    spec = preset_spec(family_id)
     _check_frozen(registry, spec)
     frame, members, counts = real_inputs(date.fromisoformat(end) if end else None, spec.incumbent)
     result = run(
