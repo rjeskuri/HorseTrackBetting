@@ -1838,111 +1838,89 @@ def test_v2_predicted_final_rows_carry_t11_and_t6_selections(reg, tmp_path):
     }
 
 
-# ---------------------------------------------------------------------- #799: v2 member filter
+# ---------------------------------------------------------------------- #716/#799: member filter
+
+# #1227 archived the writer (`research.member_filter`); its records stay in the registry, so the
+# adapter that reads them stays, pinned on hand-made records shaped as #716 and #799 wrote them:
+# one run per checkpoint, params naming every combination '<#713 rule>|<member>|k<k>' (a #713
+# rule id may hold '|' itself) with its pool, development 'return_per_100[<id>]' (already per
+# ¥100) and 'n_meetings[<id>]'. All figures are made up.
+MF_FAMILY = "japan-716-member-filter-v2-place"
+MF_RULES = {
+    "fav_place|J|k3": {"pool": "PLACE"},
+    "pair|wide|M|k2": {"pool": "QUINELLA_PLACE"},
+    "fav_win|J|k1": {"pool": "WIN"},
+    "fav_win|M|k4": {"pool": "WIN", "unmeasured": "member M predicts no race at this checkpoint"},
+}
+# checkpoint -> {combination: (return_per_100, lo, hi, n races, n meetings)}; a missing
+# combination has no development return
+MF_FIGURES = {
+    11: {
+        "fav_place|J|k3": (104.25, 91.5, 118.0, 64, 13),
+        "pair|wide|M|k2": (88.5, None, None, 9, 4),
+    },
+    6: {
+        "fav_place|J|k3": (97.0, 83.25, 110.5, 71, 14),
+        "fav_win|J|k1": (121.5, 99.0, 150.25, 22, 8),
+    },
+}
+MF_LEVEL = {11: 0.9, 6: 0.95}
+MF_PAYOUT = {"WIN": 0.80, "PLACE": 0.80, "QUINELLA_PLACE": 0.775}  # 1 - JRA takeout (wide 22.5%)
 
 
-def test_v2_member_filter_rows_carry_t11_and_t6_selections(reg, tmp_path):
-    """#799: #716's v1 run (T-10, T-5, T-2, fold scheme in-sample:development-days, ticket 716)
-    and its v2 re-run (`run_study` with the v2 keywords: T-11, T-6 on per-fold nowcasts, fold
-    scheme walk_forward:quarter:expanding:embargo7, ticket 799) in one registry. Every v2
-    combination x checkpoint is a row '<v2 family>/<rule|member|k>@T-k' with selection
-    predicted_final@T-11 or @T-6, the v2 run's own figures and ticket, unmeasured ones included;
-    every v1 row stays as it was before the v2 run, beside them. The races, fits and predictions
-    are synthetic (predicted_final_v2_support.py, member_filter_v2_support.py)."""
-    import member_filter_v2_support as M
-    import predicted_final_v2_support as S
-
-    from horsetrack.countries.japan.research import member_filter as mf
-
-    lb = backfill()
-    out_dir = tmp_path / "guard-data" / "reports"
-    for family_id in mf.FAMILIES:
-        reg.freeze_family(family_id, mf.family_spec(family_id))
-    mf.run_study(
-        races=[S.make_race(n, boards_at=S.V1_BOARDS_AT) for n in S.SCORED],
-        predictions=M.predictions(),
-        provenance=M.provenances(),
-        nowcast=S.v1_nowcast(),
-        registry=reg,
-        out_dir=out_dir,
-        seed=M.SEED,
-        n_boot=M.N_BOOT,
+def mf_record(k: int) -> RunRecord:
+    metrics = []
+    for cid, (ret, lo, hi, n, meetings) in MF_FIGURES[k].items():
+        metrics.append(dev(f"return_per_100[{cid}]", ret, lo, hi, n))
+        metrics.append(dev(f"n_meetings[{cid}]", float(meetings), None, None, n))
+    return record(
+        hypothesis_id=f"E{k}",
+        family_id=MF_FAMILY,
+        variant=f"T-{k}",
+        ticket=799,
+        sources=("jravan", "netkeiba"),
+        fold_scheme="walk_forward:quarter:expanding:embargo7",
+        params={"selection": f"predicted_final@T-{k}", "rules": MF_RULES, "ci_level": MF_LEVEL[k]},
+        metrics=tuple(metrics),
     )
-    before = {r.option_id: r for r in lb.legacy_rows(reg) if r.family_id in mf.FAMILIES}
-
-    for family_id, spec in mf.family_specs(**M.V2).items():
-        reg.freeze_family(family_id, spec)
-    mf.run_study(
-        races=S.study_races(),
-        predictions=M.predictions(),
-        provenance=M.provenances(),
-        nowcast_for=S.fold_nowcasts().nowcast_for,
-        registry=reg,
-        out_dir=out_dir,
-        seed=M.SEED,
-        n_boot=M.N_BOOT,
-        **M.V2,
-    )
-    after = {r.option_id: r for r in lb.legacy_rows(reg)}
-
-    v1_ids = {
-        f"{c.family_id}/{cid}@T-{k}": (c.family_id, cid, k)
-        for cid, c in mf.COMBINATIONS.items()
-        for k in M.V1_CHECKPOINTS
-    }
-    v2_ids = {
-        f"{M.v2_family_of(c.family_id)}/{cid}@T-{k}": (M.v2_family_of(c.family_id), cid, k)
-        for cid, c in mf.COMBINATIONS.items()
-        for k in M.V2_CHECKPOINTS
-    }
-    assert set(before) == set(v1_ids)
-    v1_after = {o: r for o, r in after.items() if r.family_id in mf.FAMILIES}
-    assert v1_after == before, "a v1 row changed when the v2 run was added"
-    v2_after = {o: r for o, r in after.items() if r.family_id.startswith(M.V2_PREFIX + "-")}
-    assert set(v2_after) == set(v2_ids)
-
-    for option, (family, cid, k) in v2_ids.items():
-        row = v2_after[option]
-        assert row.family_id == family and row.rule == cid, option
-        assert row.selection == f"predicted_final@T-{k}", option
-        assert row.ticket == M.V2_TICKET and row.segment == "all" and row.kind == "rule", option
-        assert row.pool == pf_pool(cid), option
-        assert row.withheld, "built on JRA-VAN: withheld from the public leaderboard (D21)"
-    for option, (_, _, k) in v1_ids.items():
-        assert v1_after[option].selection == f"predicted_final@T-{k}"
-        assert v1_after[option].ticket == M.V1_TICKET
-
-    # the v2 rows carry the v2 run's figures, measured and unmeasured
-    for (rule, lab, x, k), (n_bets, _, n_meetings, staked, returned, _) in M.RIGHT.items():
-        cid = mf.combination_id(rule, M.member(lab), x)
-        row = v2_after[f"{M.v2_family_of(mf.COMBINATIONS[cid].family_id)}/{cid}@T-{k}"]
-        if n_bets:
-            assert row.return_per_100 == pytest.approx(100.0 * returned / staked, rel=1e-9)
-            assert row.n == n_bets and row.n_meetings == n_meetings, (cid, k)
-        else:
-            assert row.return_per_100 is None, (cid, k)
-    for x in M.K_GRID:
-        cid = mf.combination_id(S.FAV, M.member("J"), x)
-        for k in M.V2_CHECKPOINTS:
-            row = v2_after[f"{M.v2_family_of(mf.COMBINATIONS[cid].family_id)}/{cid}@T-{k}"]
-            assert row.return_per_100 is None and row.note, (cid, k)
-
-    schemes = {(r.family_id, r.fold_scheme, r.ticket) for r in reg.records()}
-    assert schemes == {
-        *((f, M.V1_FOLD_SCHEME, M.V1_TICKET) for f in mf.FAMILIES),
-        *((M.v2_family_of(f), M.V2_FOLD_SCHEME, M.V2_TICKET) for f in mf.FAMILIES),
-    }
 
 
-def pf_pool(combination: str) -> str:
-    """The pool of a member-filter combination: its #713 rule's.
+def test_member_filter_records_become_one_row_per_combination_and_checkpoint(reg):
+    """Every combination of a member-filter run is a row '<family>/<id>@T-k': rule the combination
+    id, its pool and that pool's payout rate, selection predicted_final@T-k, segment 'all', the
+    run's ticket, withheld (built on JRA-VAN, D21); measured from its own checkpoint's figures (the
+    CI at the run's level only when both bounds are there, n in races, its meetings), else
+    unmeasured with the run's reason for it or the member-filter default."""
+    for k in MF_FIGURES:
+        reg.append(mf_record(k))
 
-    A combination id is '<rule>|<member>|k<k>' and some #713 rule ids
-    contain '|' themselves, so the rule is everything before the last two.
-    """
-    from horsetrack.countries.japan.research import predicted_final as pf
+    rows = read(reg)
 
-    return pf.RULES[combination.rsplit("|", 2)[0]].pool
+    mine = {o: r for o, r in rows.items() if r.family_id == MF_FAMILY}
+    assert set(mine) == {f"{MF_FAMILY}/{cid}@T-{k}" for cid in MF_RULES for k in MF_FIGURES}
+    for k, figures in MF_FIGURES.items():
+        for cid, info in MF_RULES.items():
+            row = mine[f"{MF_FAMILY}/{cid}@T-{k}"]
+            assert (row.rule, row.kind, row.segment) == (cid, "rule", "all"), row.option_id
+            assert row.selection == f"predicted_final@T-{k}", row.option_id
+            assert row.pool == info["pool"] and row.ticket == 799, row.option_id
+            assert row.payout_rate == pytest.approx(MF_PAYOUT[info["pool"]]), row.option_id
+            assert row.withheld, row.option_id
+            if cid not in figures:
+                assert_unmeasured(row)
+                want = info.get("unmeasured", "no qualifying ticket on the projected boards")
+                assert row.note == want, row.option_id
+                assert row.n is None and row.n_meetings is None, row.option_id
+                continue
+            ret, lo, hi, n, meetings = figures[cid]
+            assert row.return_per_100 == pytest.approx(ret), row.option_id
+            assert (row.n, row.n_unit, row.n_meetings) == (n, "races", meetings), row.option_id
+            assert row.note is None, row.option_id
+            if lo is None:
+                assert (row.ci_lo, row.ci_hi, row.ci_level) == (None, None, None), row.option_id
+            else:
+                assert (row.ci_lo, row.ci_hi) == (pytest.approx(lo), pytest.approx(hi))
+                assert row.ci_level == pytest.approx(MF_LEVEL[k]), row.option_id
 
 
 # ---------------------------------------------------------------------- #808: mining members
