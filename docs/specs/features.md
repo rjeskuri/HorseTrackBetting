@@ -141,8 +141,8 @@ rows on one side only.
 ## The JRDB concept: `jrdb` (spec 2.7, #1213)
 
 `jrdb.py` builds JRDB's curated features from the frame blocks `jrdb_kyi`, `jrdb_cyb` and
-`jrdb_kka` and the built `board_<cp>` blocks (until #1199's grid lands), column-scoped. JOA waits
-for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only.
+`jrdb_kka` and the built `board_<cp>` blocks (until #1199's grid lands), column-scoped. JOA is its
+own concept (below); CHA (wave 2) and TYB (a label) are checked by the year-pack check only.
 
 - An item counts only where `jrdb_<fam>_avail_utc` is at or before the decision time. Reasons, first
   match: a field the year-pack check excluded `build_failure`; a race day before `COVERAGE[<fam>]`
@@ -160,13 +160,31 @@ for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only
   `jrdb_idm_rank_gap` and `jrdb_total_index_rank_gap` (index rank minus price rank in the race).
 - No live builder yet: the frame holds no race-day JRDB rows.
 
+## The JRDB JOA concept: `jrdb_joa` (spec 2.7, #1225)
+
+`jrdb_joa.py` builds JOA's features from the frame block `jrdb_joa` and the built `board_<cp>`
+blocks, column-scoped, with `jrdb`'s helpers: the same availability rule (`jrdb_joa_avail_utc`),
+reasons, excluded-field list (it refuses to build without it) and code strings. Coverage starts on
+`FIRST_DAY`, 2003-10-04 (#984).
+
+- `INDICES` (numbers): the CID scores, `jrdb_joa_ls_index` and both BB marks with their rates. A
+  printed 0 is a value; no order of the mark codes is assumed.
+- `CODES` (native categorical strings): `jrdb_joa_ls_eval`, `jrdb_joa_em`; a blank stays missing.
+- `jrdb_joa_printed`, `jrdb_joa_base_odds_log_ratio` (JOA's base win odds against the board, as for
+  `jrdb`), `jrdb_joa_ls_index_rank_gap` and `jrdb_joa_cid_rank_gap` (index rank, higher value first,
+  minus price rank in the race).
+- The raw base odds, base place odds and horse name are not features.
+- No live builder yet.
+
 **The year-pack check** (`jrdb/yearpack.py`, `check()`): per family (KYI, CYB, KKA, TYB, CHA, JOA),
 each race day held both as a year-pack member and as a day file fetched before 00:00 JST of the race
 day is parsed from both archives and compared field by field on (race_key, horse_no); holdout days
 are never opened, `raw/jrdb` only read. It writes a private report (`reports/jrdb/
 yearpack_check.json`) and the excluded-field list (`jrdb/yearpack_excluded_fields.json`), both
-through `write_report`. The concept refuses to build without the list. On 2026-12-05 the overlap is
-zero (packs to 2025, day files from 2026), so nothing is verified and nothing excluded.
+through `write_report`. `jrdb` and `jrdb_joa` refuse to build without the list. On 2026-12-05 the
+overlap is zero (packs to 2025, day files from 2026), so nothing is verified and nothing excluded.
+JOA has no year pack (it comes by carrier, `docs/specs/jrdb-fetch.md`), so the check has no pack
+member of it to compare.
 
 ## The in-house speed figure (spec 2.2, #1214)
 
