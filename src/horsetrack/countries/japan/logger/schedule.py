@@ -109,20 +109,23 @@ due before their end cost: tier 1's budget, tier 2's and the cards' room leave i
 poll is logged and is no venue's failure (a CircuitOpen is a block, per `on_block`). A site
 without `capture_win_place`, or a schedule without the key: no polls.
 
-The final tier (ticket #1107, logger.yaml `final`, JRA only): the board stamped post - 2 is the last
-one visible before 即PAT's T-1 close, so it is fetched on first sight. A race's window is
-[post - from_s, post - until_s]; at any instant the race polled is the one with the earliest post
-among those whose window is open and whose post - 2 board is not fetched yet (equal posts: the
-venue first discovered). Its 単勝・複勝 page is polled by `capture_final` (one request on the cached
-link) as soon as due: from the window's start, interval_s after the race's previous poll, before
-any other site call and in every wait. A poll whose page clock (`source_update_utc`) is post - 2 or
-later ends the race's polling: it is written with `store.write` at once and a `final_board` event
-(race_id, stamp_utc, fetched_utc, post_utc) goes to `store.write_event`. Earlier boards are written
-when the page clock moves (a new board). A race polled in vain to its window's close, or never
-polled before it (another race's window held it), gets one `final_board_missed` event. The polls
-are sent at the day's rate by the same site, and the rounds see their cost as they see the stamp
-polls'. A failed poll is logged and retried at the next (a CircuitOpen is a block). A site without
-`capture_final`, a store without `write_event`, or a schedule without the key: no final polls.
+The final tier (tickets #1107, #1151; logger.yaml `final`, JRA only): the board stamped post - 2 is
+the last one visible before 即PAT's T-1 close, so it is fetched on first sight, and every board the
+page shows in the window is kept. A race's window is [post - from_s, post - until_s], and every
+race is polled from its start to its close, whatever board it has seen. Its 単勝・複勝 page is
+polled by `capture_final` (one request on the cached link) as soon as due: from the window's start,
+interval_s after the race's previous poll (sent or failed), before any other site call and in every
+wait. Overlapping windows share the host in turn: the poll sent is the one due longest (equal due
+instants: the earlier post). Every poll is recorded at once with a `final_poll` event (race_id,
+post_utc, request_utc, response_utc, stamp_utc, ok; a failed one with stamp_utc None, ok False and
+its error). A poll whose page clock (`source_update_utc`) is new to the race's final polls is
+written with `store.write` at once with a `board` event (race_id, stamp_utc, fetched_utc, post_utc);
+the first stamped post - 2 or later also gets a `final_board` event. A race whose post - 2 board was
+not fetched by its window's close gets one `final_board_missed` event. The polls are sent at the
+day's rate by the same site, and the rounds see their cost (each race's polls to its close) as they
+see the stamp polls'. A failed poll is retried at the next (a CircuitOpen is a block). A site
+without `capture_final`, a store without `write_event`, or a schedule without the key: no final
+polls.
 
 Several sources (ticket #38, logger.yaml `sources`): `run_sources` runs each source's run_day on
 a thread of its own, all at once, each with its own site (so its own host, rate and budget), store,
@@ -898,10 +901,11 @@ class _Day:
         if self.final and not able:
             log.warning("final polls off: the site has no capture_final or the store no events")
             self.final = None
-        self.final_done: set[tuple[str, int]] = set()  # seen or missed: polled no more
+        self.final_done: set[tuple[str, int]] = set()  # window closed: polled no more
         self.final_open: set[tuple[str, int]] = set()  # races seen with their window open
+        self.final_seen: set[tuple[str, int]] = set()  # post - 2 board fetched (#1151)
         self.final_last: dict[tuple[str, int], datetime] = {}  # the latest poll's start
-        self.final_stamp: dict[tuple[str, int], datetime] = {}  # the latest page clock polled
+        self.final_stamps: dict[tuple[str, int], set[datetime]] = {}  # page clocks polled
 
     def run(self, codes: list[str] | None) -> DaySummary:
         on_block = self.config["on_block"]
@@ -1160,29 +1164,32 @@ class _Day:
 
     def _final_polls(self) -> bool:
         """Record the misses, then send the final poll due now, if any (True when one was sent):
-        the race with the earliest post among those whose window is open. A race whose next poll
-        would fall after its close holds the tier until the close."""
+        among the races whose window is open, the one whose poll has been due longest (#1151:
+        overlapping windows share the host in turn; equal due instants: the earlier post)."""
         if not self.final:
             return False
         t = self.now()
         self._final_misses(t)
-        due: tuple[datetime, _Venue, int] | None = None
+        due: tuple[datetime, datetime, _Venue, int] | None = None
         for v, race, post in self._final_races():
             start, close = self._final_window(post)
-            if start <= t <= close:
-                self.final_open.add((v.state.code, race))
-                if due is None or post < due[0]:
-                    due = (post, v, race)
-        if due is not None:
-            post, v, race = due
-            if self._final_due((v.state.code, race), post) <= t:
-                self._final_poll(v, race, post)
-                return True
-        return False
+            if not start <= t <= close:
+                continue
+            key = (v.state.code, race)
+            self.final_open.add(key)
+            at = self._final_due(key, post)
+            if at <= t and (due is None or (at, post) < due[:2]):
+                due = (at, post, v, race)
+        if due is None:
+            return False
+        _, post, v, race = due
+        self._final_poll(v, race, post)
+        return True
 
     def _final_misses(self, t: datetime) -> None:
-        """A final_board_missed event for each race seen in its window, not seen, whose window
-        has closed at `t` with no poll due (one due at the close itself is sent first)."""
+        """Close each race seen in its window whose window has closed at `t` with no poll due
+        (one due at the close itself is sent first): a final_board_missed event when its post - 2
+        board was not fetched."""
         for v, race, post in list(self._final_races()):
             key = (v.state.code, race)
             if key not in self.final_open:
@@ -1190,6 +1197,8 @@ class _Day:
             _, close = self._final_window(post)
             if t > close or (t == close and self._final_due(key, post) > t):
                 self.final_done.add(key)
+                if key in self.final_seen:
+                    continue
                 rid = self._race_id(v.state.code, race)
                 log.info("%s: the post - 2 board was not seen by post - %gs", rid,
                          float(self.final["until_s"]))  # fmt: skip
@@ -1211,65 +1220,65 @@ class _Day:
 
     def _final_cost(self, until: datetime) -> float:
         """The requests of the final polls that may fall due from now to `until`: one a poll,
-        every interval_s while some race's window is open."""
+        every interval_s for each race from its next due poll to its window's close (#1151:
+        every race is polled to its close, overlapping races each)."""
         if not self.final:
             return 0.0
         now, interval = self.now(), float(self.final["interval_s"])
-        spans = []
-        for _, _, post in self._final_races():
-            start, close = self._final_window(post)
-            lo, hi = max(start, now), min(close, until)
+        polls = 0
+        for v, race, post in self._final_races():
+            _, close = self._final_window(post)
+            lo = max(self._final_due((v.state.code, race), post), now)
+            hi = min(close, until)
             if lo <= hi:
-                spans.append((lo, hi))
-        polls, end = 0, None
-        for lo, hi in sorted(spans):
-            if end is not None and lo <= end:
-                if hi > end:
-                    polls += int(_secs(hi - end) // interval)
-                    end = hi
-                continue
-            polls += int(_secs(hi - lo) // interval) + 1
-            end = hi
+                polls += int(_secs(hi - lo) // interval) + 1
         return float(polls * _FINAL_REQUESTS)
 
     def _race_id(self, code: str, race: int) -> str:
         return f"{self.site.source}:{self.race_date.isoformat()}:{code}:{race:02d}"
 
     def _final_poll(self, v: _Venue, race: int, post: datetime) -> None:
-        """One final poll of `race`. Its capture is written when its page clock is new to the
-        race's final polls; the first showing post - 2 (or later) ends the race's polls, with a
-        final_board event. A failed poll is logged and retried at the next."""
+        """One final poll of `race`, recorded at once as a final_poll event (#1151: failed and
+        unchanged ones too). A capture whose page clock is new to the race's final polls is
+        written at once with a board event; the first stamped post - 2 or later also gets a
+        final_board event. Polling goes on to the window's close. A failed poll is logged and
+        retried at the next (a CircuitOpen, which sends nothing, is a block)."""
         code, key = v.state.code, (v.state.code, race)
+        rid = self._race_id(code, race)
         t0 = self.final_last[key] = self.now()
+        record = {"event": "final_poll", "race_id": rid, "post_utc": post, "request_utc": t0}
         try:
             capture = self.site.capture_final(code, race)
         except CircuitOpen:
             raise
         except Exception as exc:  # parser errors included: a poll never touches tier 1
             log.warning("%s final poll of race %d failed: %r", code, race, exc)
+            self.store.write_event({**record, "response_utc": self.now(), "stamp_utc": None,
+                                    "ok": False, "error": repr(exc)})  # fmt: skip
             return
         self.summary.requests += capture.requests
-        rid = self._race_id(code, race)
         mine = [r for r in capture.rows if r.get("race_id") == rid]
         clocks = [c for r in mine if (c := _instant(r.get("source_update_utc"))) is not None]
         stamp = max(clocks, default=None)
-        seen = stamp is not None and stamp >= post - FINAL_STAMP
-        if mine and (seen or stamp != self.final_stamp.get(key)):
-            v.summary.rows += self.store.write(code, capture)
-            v.summary.snapshots += 1
-        if stamp is not None:
-            self.final_stamp[key] = stamp
-        if not seen:
+        self.store.write_event({**record, "response_utc": self.now(), "stamp_utc": stamp,
+                                "ok": True})  # fmt: skip
+        stamps = self.final_stamps.setdefault(key, set())
+        if stamp is None or stamp in stamps:
             return
-        self.final_done.add(key)
+        stamps.add(stamp)
+        v.summary.rows += self.store.write(code, capture)
+        v.summary.snapshots += 1
         fetched = next(
             (r["fetched_utc"] for r in mine
              if r.get("fetched_utc") is not None
              and _instant(r.get("source_update_utc")) == stamp),
             t0,
         )  # fmt: skip
-        self.store.write_event({"event": "final_board", "race_id": rid, "stamp_utc": stamp,
-                                "fetched_utc": fetched, "post_utc": post})  # fmt: skip
+        board = {"race_id": rid, "stamp_utc": stamp, "fetched_utc": fetched, "post_utc": post}
+        self.store.write_event({"event": "board", **board})
+        if stamp >= post - FINAL_STAMP and key not in self.final_seen:
+            self.final_seen.add(key)
+            self.store.write_event({"event": "final_board", **board})
 
     # ------------------------------------------------ the day before (ticket #358)
 
