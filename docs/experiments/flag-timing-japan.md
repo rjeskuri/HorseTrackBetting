@@ -139,8 +139,9 @@ Family `japan-flag-timing-v2`, module `research/flag_timing_v2.py`, command
 rows, and it is not re-run. **Every figure is withheld (D21)**, as for v1: the boards are Team-Nave's, the stack
 and its labels JRA-VAN's, and the stack stacks a JRDB member.
 
-**Results: pending the run.** The spec is frozen by `freeze --v2` before `run --v2` reads a row; the results go
-to the private registry and the private report `$HORSETRACK_DATA_DIR/reports/flag-timing/` names.
+**Results: run on the local store on 2026-12-05** (see "Run on the local store" below). The spec was frozen by
+`freeze --v2` before `run --v2` read a row; the results are in the private registry and the private report named
+there.
 
 ### Owner decisions used
 
@@ -216,7 +217,7 @@ and against the flag at its k, each dynamic against its timed variant. Every fig
 
 ### What this rules out
 
-Withheld (D21): pending the run, and then read in the private report against the frozen rule. A playable
+Withheld (D21): read in the private report named below against the frozen rule. A playable
 rule clearing cash and both nulls is labelled a lead for forward shadow confirmation and is not adopted; any
 other playable rule is killed by history, its reasons named. History cannot confirm a lead.
 
@@ -231,3 +232,29 @@ v1's rows are read as before. All are licensed: listed by option id only, no ran
 ### Follow-ups filed
 
 None yet; any follow-up is filed `status:proposed` under epic #1136 after the run.
+
+### Run on the local store (2026-12-05)
+
+- **Spec and records.** `japan-flag-timing-v2`, spec sha256 `1471c6f7c669...`, frozen by `freeze --v2` before
+  `run --v2` read a row. 26 records, none failed, each carrying git `b2e8f02`. The Team-Nave blocks were read
+  under rule 2: every `tn_late_t<k>` build record for k in 15, 11 .. 1 and the years 2020 to 2026 (84) lists
+  `reports/teamnave-board-lag.json` at its current sha256.
+- **Coverage (counts of races and days only).** 719 development flat races on 172 race days (2025-04-06 to
+  2026-11-23: 346 races on 78 days in 2025, 373 races on 94 days in 2026), 382 meetings. Dropped before
+  scoring: 21 vendor-gap races, 0 jump races, 0 races without both exports. Holdout: 0 holdout days in the
+  inputs, because the master frame carries none (2026-11-29, a holdout day, is absent from it) and the run
+  drops any it finds; `LockedHoldout` was never opened. Every race has a board at every k. Boards not out in
+  time: 376 races at T-3, 695 at T-2 and all 719 at T-1. The timed and dynamic variants decide on 719 races
+  under each arrival scenario.
+- **Scope of the universe.** The incumbent's exports on disk (`stack_c4_v2_flat_r100q0-t11` and `-t6`,
+  rewritten on 2026-12-05 by #1148's protocol-2 rerun) cover 741 and 778 races, 740 at both checkpoints.
+  Every one of them is also a `debut_v1` race: the v2 stack drops any race a present member lacks
+  (`absent='drop'`), and `debut_v1`, a DEBUT and MAIDEN member, has been present since 2026-12-04. This run's
+  universe is therefore those debut and maiden flat races of the stack folds 2025-04 to 2026-10. v1's run had
+  3,406 races, every flat race of the same folds.
+- **Private report.** `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v2-decf91c80d6f5649.md`
+  (coverage by k, the timed boards, every variant with both nulls, the return by stamp offset and age band,
+  the pairings, stability, the history labels).
+- **Leaderboard.** The private leaderboard (`horsetrack japan leaderboard`) holds 37 v2 rows: 26 variant rows and
+  11 pairing rows. Of these, 3 are ranked, 14 are listed but not ranked and 20 are descriptive.
+- Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.
