@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -39,7 +40,7 @@ from store_fakes import (
 from typer.testing import CliRunner
 
 from horsetrack.core import paths
-from horsetrack.core.config import load_source
+from horsetrack.core.config import SourceConfig, load_source
 from horsetrack.core.ingest import adapters
 from horsetrack.core.store import build, tables
 
@@ -310,3 +311,141 @@ def test_the_store_group_is_mounted_on_the_root_cli():
     assert result.exit_code == 0
     for command in ("build", "check", "info"):
         assert command in result.output
+
+
+# ---------------------------------------------------------------- retired tables (#1198)
+#
+# `SourceConfig.retired_tables` (table -> reason), from `cli.source_config(source)`: `store build`
+# never writes a retired table of that source and writes every other table byte for byte as
+# before; `_build.json`'s rows and the printed `rows:` line leave the retired tables out, and the
+# summary names each as retired. A retired table's file already on disk is left alone (not
+# deleted, not rewritten); raw pages are never touched. The checks the build runs do not fail on a
+# retired table's absence or its rows.
+
+RETIRED_SETS = [
+    ("sectionals",),
+    ("incidents", "running_comments"),
+    ("horses", "horse_runs"),
+    ("meetings",),  # computed from races: races and runners stay byte for byte as before
+    ("sectionals", "incidents", "running_comments", "horses", "horse_runs", "meetings"),  # jra's
+]
+OLD_NS = 1_600_000_000 * 10**9
+
+
+def retiring(names) -> SourceConfig:
+    reasons = {name: f"synthetic: {name} retired for this test" for name in names}
+    return SourceConfig.model_validate({**HKJC.model_dump(), "retired_tables": reasons})
+
+
+def use_dir(monkeypatch, path: Path) -> Path:
+    path = path.resolve()
+    monkeypatch.setenv(VAR, str(path))
+    return path
+
+
+def parquet_bytes() -> dict[str, bytes]:
+    return {p.stem: p.read_bytes() for p in paths.processed_dir(SOURCE).glob("*.parquet")}
+
+
+def raw_pages() -> dict[str, bytes]:
+    root = paths.raw_dir(SOURCE)
+    return {
+        str(p.relative_to(root)): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.name.startswith("manifest")
+    }
+
+
+def rows_line(out: list[str]) -> dict[str, int]:
+    line = next(x for x in out if x.startswith("rows:"))
+    cells = [c.split() for c in line.removeprefix("rows:").split(",") if c.strip()]
+    return {name: int(n) for name, n in cells}
+
+
+def build_with(config: SourceConfig, monkeypatch):
+    monkeypatch.setattr(cli_module, "source_config", lambda source: config)
+    return run("build", "-s", SOURCE, "--workers", "1")
+
+
+@pytest.mark.parametrize("retired", RETIRED_SETS, ids=lambda names: "+".join(names))
+def test_build_never_writes_a_retired_table_and_writes_the_rest_as_before(
+    tmp_path, monkeypatch, retired
+):
+    register(monkeypatch, FakeStoreAdapter())
+    use_dir(monkeypatch, tmp_path / "plain")
+    populate(CHECK_PAGES)
+    plain = build_with(HKJC, monkeypatch)
+    assert plain.exit_code == 0, plain.output
+    before, before_rows = parquet_bytes(), build_record()["rows"]
+    assert set(retired) <= set(before)  # the synthetic pages feed every retired table
+
+    use_dir(monkeypatch, tmp_path / "retiring")
+    populate(CHECK_PAGES)
+    result = build_with(retiring(retired), monkeypatch)
+    assert result.exit_code == 0, result.output
+    out = lines(result)
+    assert len(out) <= 20 and not errors(result)
+    assert out[-1].startswith(f"store check {SOURCE}: OK")
+
+    after = parquet_bytes()
+    assert set(after) == set(before) - set(retired)
+    for name, data in after.items():
+        assert data == before[name], f"{name} changed although only other tables were retired"
+    kept_rows = {name: n for name, n in before_rows.items() if name not in retired}
+    assert build_record()["rows"] == kept_rows
+    assert rows_line(out) == kept_rows
+    # the summary names every retired table as retired, on a line that is not the rows line
+    named = [x for x in out if "retired" in x.lower() and not x.startswith("rows:")]
+    for name in retired:
+        assert any(name in x for x in named), f"{name} not named as retired in: {out}"
+
+
+@pytest.mark.parametrize("retired", RETIRED_SETS[:2], ids=lambda names: "+".join(names))
+def test_a_retired_tables_old_file_is_left_alone_and_raw_pages_are_untouched(
+    data, monkeypatch, retired
+):
+    register(monkeypatch, FakeStoreAdapter())
+    populate(CHECK_PAGES)
+    build.build_tables(SOURCE, workers=1)  # before the retirement: every table written
+    stale = {name: tables.table_path(SOURCE, name) for name in retired}
+    for path in stale.values():
+        os.utime(path, ns=(OLD_NS, OLD_NS))
+    stale_bytes = {name: path.read_bytes() for name, path in stale.items()}
+    pages = raw_pages()
+    assert pages  # the raw cache holds the synthetic pages
+
+    result = build_with(retiring(retired), monkeypatch)
+    assert result.exit_code == 0, result.output
+    for name, path in stale.items():
+        assert path.is_file(), f"{name}'s old file was deleted"
+        assert path.read_bytes() == stale_bytes[name]
+        assert path.stat().st_mtime_ns == OLD_NS, f"{name}'s old file was rewritten"
+    assert not set(retired) & set(build_record()["rows"])
+    assert raw_pages() == pages
+
+
+def test_a_retired_tables_rows_never_fail_the_build(data, monkeypatch):
+    """Sectionals whose race no results page has fail the checks while the source builds them
+    (test_build_whose_checks_fail_is_one_error_line_and_exit_1), and pass once it retires them."""
+    register(monkeypatch, FakeStoreAdapter())
+    ghost = copy.deepcopy(SECTIONAL_2026)
+    for row in ghost["sectionals"]:
+        row["race_id"] = f"{SOURCE}:2031-01-01:ST:01"
+    populate([p._replace(tables=ghost) if p.page_type == "sectional" else p for p in CHECK_PAGES])
+    assert build_with(HKJC, monkeypatch).exit_code == 1
+    tables.table_path(SOURCE, "sectionals").unlink()
+    result = build_with(retiring(["sectionals"]), monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert not tables.table_path(SOURCE, "sectionals").exists()
+    assert not errors(result)
+
+
+def test_check_passes_for_a_source_whose_retired_tables_are_absent(built_root, monkeypatch):
+    names = ("sectionals", "incidents", "running_comments", "horses", "horse_runs", "meetings")
+    for name in names:
+        tables.table_path(SOURCE, name).unlink()
+    config = retiring(names)
+    monkeypatch.setattr(cli_module, "source_config", lambda source: config)
+    result = run("check", "-s", SOURCE)
+    assert result.exit_code == 0, result.output
+    assert lines(result)[0] == f"store check {SOURCE}: OK"

@@ -83,7 +83,13 @@ def build(
     name = _source(source)
     config = _config(name)
     try:
-        summary = build_tables(name, page_types=_split(page_types), workers=workers, limit=limit)
+        summary = build_tables(
+            name,
+            page_types=_split(page_types),
+            workers=workers,
+            limit=limit,
+            retired=config.retired_tables,
+        )
     except Exception as exc:
         _die(f"store build failed: {type(exc).__name__}: {exc}")
     for line in summary.lines():

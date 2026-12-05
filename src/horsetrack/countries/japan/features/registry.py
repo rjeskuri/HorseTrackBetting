@@ -1,0 +1,166 @@
+"""The feature registry (#1211, docs/specs/features.md; the rules in docs/feature-spec.md 1.1, 1.2).
+
+- `Reason`: why a value is missing, the spec's 1.2 taxonomy; a `<feature>__reason` column and a
+  manifest hold its `.value`.
+- `Feature`: one declaration (name, concept, formula in words, the frame blocks or store tables it
+  reads, its availability rule, the Reasons that can apply, its transform and era note). A feature
+  without an availability rule or a reason set, or with a blank field, is a ValueError when built.
+- `Concept`: one concept module's entry, its features with `history(year, decision, spine)` (the
+  history builder: the year's spine rows, holdout days dropped, in, one row per spine row out) and
+  `live(inputs, decision)` (the live builder, or None when the concept has none).
+- `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
+  name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
+  (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from enum import Enum
+
+import pandas as pd
+
+from horsetrack.countries.japan.frame.spec import KEYS
+
+REASON_SUFFIX = "__reason"
+DAY = "race_date"  # the store file's one column besides the keys and the features
+RESERVED = (*KEYS, DAY)
+_NAME = re.compile(r"[a-z][a-z0-9_]*")  # a concept is a folder of the store, a feature a column
+
+
+class Reason(Enum):
+    """Why a feature's value is missing (docs/feature-spec.md 1.2, in its order)."""
+
+    STRUCTURALLY_UNDEFINED = "structurally_undefined"  # a true debut has no previous run
+    HISTORY_ABSENT = "history_absent"  # NAR transfer, unmatched horse, truncated history
+    NOT_PUBLISHED = "not_published"  # the source did not print the runner or item
+    SOURCE_NOT_YET_EXISTING = "source_not_yet_existing"  # before the source's coverage starts
+    NOT_YET_AVAILABLE = "not_yet_available"  # nothing eligible at the decision time
+    OBSERVED_ABSENCE = "observed_absence"  # a fully observed window without the event
+    BUILD_FAILURE = "build_failure"  # a missing file, malformed field or unmatched key
+
+
+History = Callable[[int, str, pd.DataFrame], pd.DataFrame]
+Live = Callable[[dict, str], pd.DataFrame | None]
+
+
+def _text(owner: str, field: str, value: object) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{owner}: {field} must be a non-blank text, got {value!r}")
+
+
+def _reasons(owner: str, value: object) -> frozenset[Reason]:
+    if value is None or isinstance(value, (str, Reason)) or not isinstance(value, Iterable):
+        raise ValueError(f"{owner}: reasons must be a non-empty set of Reason, got {value!r}")
+    items = list(value)
+    if not items or not all(isinstance(r, Reason) for r in items):
+        raise ValueError(f"{owner}: reasons must be a non-empty set of Reason, got {value!r}")
+    return frozenset(items)
+
+
+@dataclass(frozen=True)
+class Feature:
+    """One feature's declaration; validated when built."""
+
+    name: str
+    concept: str
+    formula: str
+    inputs: tuple[str, ...]
+    availability: str
+    reasons: frozenset[Reason]
+    transform: str
+    era_note: str
+
+    def __post_init__(self) -> None:
+        name = self.name
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            raise ValueError(f"a feature name is lower_snake_case, got {name!r}")
+        if name in RESERVED or name.endswith(REASON_SUFFIX):
+            raise ValueError(f"feature {name!r}: a store column ({RESERVED}) or a reason column")
+        owner = f"feature {name!r}"
+        for field in ("concept", "formula", "availability", "transform", "era_note"):
+            _text(owner, field, getattr(self, field))
+        inputs = self.inputs
+        if isinstance(inputs, str) or not isinstance(inputs, Iterable):
+            raise ValueError(f"{owner}: inputs must be a sequence of block or table names")
+        inputs = tuple(inputs)
+        if not inputs:
+            raise ValueError(f"{owner}: inputs must name the frame blocks or store tables read")
+        for item in inputs:
+            _text(owner, "an input", item)
+        object.__setattr__(self, "inputs", inputs)
+        object.__setattr__(self, "reasons", _reasons(owner, self.reasons))
+
+
+@dataclass(frozen=True)
+class Concept:
+    """One concept: its features, its history builder and its live builder (None: none)."""
+
+    name: str
+    features: tuple[Feature, ...]
+    history: History
+    live: Live | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
+            raise ValueError(f"a concept name is lower_snake_case, got {self.name!r}")
+        features = tuple(self.features)
+        if not features:
+            raise ValueError(f"concept {self.name!r} declares no feature")
+        for f in features:
+            if not isinstance(f, Feature):
+                raise ValueError(f"concept {self.name!r}: {f!r} is not a Feature")
+            if f.concept != self.name:
+                raise ValueError(f"feature {f.name!r} belongs to {f.concept!r}, not {self.name!r}")
+        names = [f.name for f in features]
+        if len(set(names)) != len(names):
+            raise ValueError(f"concept {self.name!r} declares a feature name twice: {names}")
+        if not callable(self.history) or not (self.live is None or callable(self.live)):
+            raise ValueError(f"concept {self.name!r}: history is a builder, live one or None")
+        object.__setattr__(self, "features", features)
+
+
+class Registry:
+    """The registered concepts and their features, each name once."""
+
+    def __init__(self) -> None:
+        self._concepts: dict[str, Concept] = {}
+        self._features: dict[str, Feature] = {}
+
+    def register(self, concept: Concept) -> Concept:
+        if not isinstance(concept, Concept):
+            raise ValueError(f"{concept!r} is not a Concept")
+        if concept.name in self._concepts:
+            raise ValueError(f"concept {concept.name!r} is already registered")
+        taken = [f.name for f in concept.features if f.name in self._features]
+        if taken:
+            raise ValueError(f"concept {concept.name!r}: feature(s) {taken} already registered")
+        self._concepts[concept.name] = concept
+        self._features.update((f.name, f) for f in concept.features)
+        return concept
+
+    def concept(self, name: str) -> Concept:
+        if name not in self._concepts:
+            raise KeyError(f"no concept {name!r}: the concepts are {list(self._concepts)}")
+        return self._concepts[name]
+
+    def feature(self, name: str) -> Feature:
+        if name not in self._features:
+            raise KeyError(f"no feature {name!r} in a registered concept")
+        return self._features[name]
+
+    def concepts(self) -> tuple[str, ...]:
+        return tuple(self._concepts)
+
+
+def default_registry() -> Registry:
+    """Every concept built: `debut` (the reference concept, spec 1.5) and `jrdb` (#1213)."""
+    # the concepts declare through this module
+    from horsetrack.countries.japan.features import debut, jrdb
+
+    registry = Registry()
+    registry.register(debut.CONCEPT)
+    registry.register(jrdb.CONCEPT)
+    return registry
