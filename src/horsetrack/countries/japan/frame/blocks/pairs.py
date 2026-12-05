@@ -1,5 +1,6 @@
 """The Quinella and bracket pair panel `pairs_board` and the per-horse summaries `pairs_<cp>`
-(#901, docs/specs/frame.md, "The pair panel"; docs/specs/board-at-t.md, "Quinella and bracket").
+(#901, #1199; docs/specs/frame.md, "The pair panel"; docs/specs/board-at-t.md, "Quinella and
+bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of `frame.checkpoints.CHECKPOINTS`).
 
 - The lag is `board.snapshot.load_board_lag()`, read first (a missing lag file is
   `BoardLagUnknown`); the lag file is an input of the build record.
@@ -15,8 +16,10 @@
   that is not two positive numbers (or a QUINELLA naming one horse twice) is dropped, counted
   `unreadable_pair`. `odds` is null when a QUINELLA pair names a runner scratched on that board
   (its WIN or PLACE status_raw, stripped, 'SCR', '****' or '----'; `SCRATCH_TEXTS`); bracket
-  pairs keep theirs. `pool_yen` is the pool's `__pool__` investment on that board. `age_s` is
-  ((post - k min) - stamp) in seconds at t<k>, null at eve and morning. The labels
+  pairs keep theirs. `pool_yen` is the pool's `__pool__` investment on that board. `age_s` is the
+  board's age at its checkpoint, (`checkpoints.checkpoint_utc` - stamp) in seconds: post - k min
+  at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open. The
+  labels
   `y_final_odds`, `y_final_votes`, `y_dividend` (null on a refund row or without a paid row) and
   `y_refund` come from jravan final_odds, pool_votes and dividends by (race_id, pool, pair).
 - `pairs_<cp>`, a runners block per checkpoint, raw transforms of the race's board at cp: the qn
@@ -47,8 +50,8 @@ from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
 from horsetrack.countries.japan.frame.checkpoints import (
     CHECKPOINTS,
-    MINUTES,
     checkpoint_rows,
+    checkpoint_utc,
     is_scratch,
 )
 from horsetrack.countries.japan.frame.checkpoints import SCRATCH_TEXTS as SCRATCH_TEXTS
@@ -65,6 +68,7 @@ from horsetrack.countries.japan.frame.spec import (
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 PAIRS = "pairs_board"
+PAIR_CHECKPOINTS = CHECKPOINTS  # the pair panel's checkpoints and pairs_<cp> blocks (#1199)
 COUNTRY = "japan"
 QN, BQ = "QUINELLA", "BRACKET_QUINELLA"
 PAIR_POOLS = (QN, BQ)
@@ -199,11 +203,8 @@ def _board(day: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...
     stamp = pairs["snapshot_utc"].astype(_UTC)
     out["stamp_utc"] = stamp
     out["avail_utc"] = stamp + timedelta(seconds=lag.lag_s)
-    if cp in MINUTES:
-        decision = pairs["post_utc"].astype(_UTC) - timedelta(minutes=MINUTES[cp])
-        out["age_s"] = (decision - stamp).dt.total_seconds()
-    else:
-        out["age_s"] = np.nan
+    at = checkpoint_utc(cp, pairs["race_id"], pairs["post_utc"].astype(_UTC), stamp)
+    out["age_s"] = (at - stamp).dt.total_seconds()
     gone = set(zip(scratches["race_id"], scratches["horse_no"], strict=True))
     named = np.array(
         [
@@ -273,8 +274,8 @@ def _empty_day() -> pd.DataFrame:
 
 def build_pairs(year: int, spine: pd.DataFrame) -> pd.DataFrame:
     """The pair panel rows of `spine`'s development days of `year`, sorted by key."""
-    _, boards = _boards(year, spine, CHECKPOINTS)
-    panel = pd.concat([boards[cp][0] for cp in CHECKPOINTS], ignore_index=True)
+    _, boards = _boards(year, spine, PAIR_CHECKPOINTS)
+    panel = pd.concat([boards[cp][0] for cp in PAIR_CHECKPOINTS], ignore_index=True)
     panel = panel.drop(columns=["a", "b"])
     panel = panel.merge(_labels(year, spine), on=_JOIN, how="left", validate="many_to_one")
     refund = panel["y_refund"].astype("boolean").fillna(False).to_numpy(dtype=bool)
@@ -482,15 +483,16 @@ def _pair_columns() -> list[Column]:
             "jravan/odds_timeseries.combination",
             "'a,b' with a < b (QUINELLA), 'x,y' with x <= y (BRACKET_QUINELLA, brackets)",
         ),
-        board("checkpoint", "key", "string", _TIMES, f"one of {', '.join(CHECKPOINTS)}"),
+        board("checkpoint", "key", "string", _TIMES, f"one of {', '.join(PAIR_CHECKPOINTS)}"),
         board("stamp_utc", "feature", "timestamp[us, UTC]", _TIMES, "the pair row's stamp"),
         board("avail_utc", "avail", "timestamp[us, UTC]", _TIMES, "stamp_utc + lag_s"),
         board(
             "age_s",
             "feature",
             "float64",
-            "jravan/odds_timeseries.post_utc - snapshot_utc",
-            "((post - k min) - stamp_utc) in seconds at t<k>; null at eve and morning",
+            "jravan/odds_timeseries.post_utc, snapshot_utc",
+            "the board's age at its checkpoint: seconds from stamp_utc to post - k min at t<k>, "
+            "00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open",
         ),
         board(
             "odds",
@@ -611,6 +613,6 @@ BLOCKS = (
             build=_summary_builder(cp),
             columns=_summary_columns(cp),
         )
-        for cp in CHECKPOINTS
+        for cp in PAIR_CHECKPOINTS
     ),
 )

@@ -1,7 +1,9 @@
-"""The Team-Nave late-board blocks (#1130, #1147; docs/specs/frame.md, "The Team-Nave late-board
-blocks"): the runners blocks `tn_late_t<k>`, k in `KS` (15, 11, 10 down to 1), each spine runner's
-Win and Place board at post - k min, from the store table `teamnave_odds`. `block(k, rule=...)`
-builds a block under one of RULES; `BLOCKS` (the registry's) are rule 2's.
+"""The Team-Nave late-board blocks (#1130, #1147, #1199; docs/specs/frame.md, "The Team-Nave
+late-board blocks"): the runners blocks `tn_late_t<k>`, k in `KS`, each spine runner's Win and
+Place board at post - k min, from the store table `teamnave_odds`. `KS` is the grid's
+t-checkpoints of at most 15 minutes (`frame.checkpoints.GRID` and `MINUTES`: 15, 10, 5, 4, 3, 2,
+1), so `tn_late_<cp>` and `board_<cp>` name one checkpoint, and the legacy 11, 9, 8, 7 and 6.
+`block(k, rule=...)` builds a block under one of RULES; `BLOCKS` (the registry's) are rule 2's.
 
 Both rules:
 - Each of the year's spine days is read on its own through `spec.read_year`
@@ -68,13 +70,21 @@ from horsetrack.countries.japan.board.availability import (
     pick_board,
 )
 from horsetrack.countries.japan.board.snapshot import BoardLag
+from horsetrack.countries.japan.frame import checkpoints
 from horsetrack.countries.japan.frame.blocks import captures
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, add_input, count, read_year
 from horsetrack.countries.japan.teamnave import parity, tables
 from horsetrack.countries.japan.teamnave.gaps import vendor_gap
 
 COUNTRY = "japan"
-KS = (15, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)  # minutes before the post
+LATEST_MIN = 15  # Team-Nave's late boards run from T-15 to T-1
+GRID_KS = tuple(
+    checkpoints.MINUTES[cp]
+    for cp in checkpoints.GRID
+    if cp in checkpoints.MINUTES and checkpoints.MINUTES[cp] <= LATEST_MIN
+)
+LEGACY_KS = (11, 9, 8, 7, 6)  # #1130's minutes off the grid, kept registered
+KS = tuple(sorted({*GRID_KS, *LEGACY_KS}, reverse=True))  # minutes before the post
 RULES = (1, 2)  # 1: #1130/#1141 as frozen; 2: #1147, board_available at Team-Nave's lag
 FIRST_YEAR = 2020  # Team-Nave's history starts 2020-09-26
 WIN, PLACE = "TAN", "FUKU"

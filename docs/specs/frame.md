@@ -484,16 +484,40 @@ and the checkpoint blocks (#900).
   a `snapshot_utc`; the post is the row's `post_utc` and the race date the date in its race_id.
   - `kept_captures(day, lag=)` returns the day file's rows of the kept captures with a `kind`:
     `eve`, the race's latest capture stamped before 00:00 JST of its race date; `morning`, its
-    first capture stamped at or after 07:00 JST; `window`, every capture stamped from post - 60
-    min to post - post_close_min, both ends included. A capture keeps one kind, eve before morning
-    before window. A row stamped fewer than post_close_min minutes before its post, or without a
-    post, is never kept.
-  - `checkpoint_rows(day, checkpoint=, lag=)`, `checkpoint` one of `CHECKPOINTS` (`eve, morning,
-    t60, t30, t20, t11, t6`; `MINUTES` gives the t's minutes), returns one row per (race_id, pool,
-    combination), `__pool__` totals included, in the day file's columns. For eve and morning it is
-    that kind's rows; for `t<k>` the latest non-post-close row of the whole day file stamped at or
-    before post - k min, so at t11 and t6 the board it makes is `history_checkpoint`. A `__pool__`
-    row without an investment is skipped, and at one stamp the later row wins, as on the board.
+    first capture stamped at or after 07:00 JST (`PANEL_MORNING_JST`); `window`, every capture
+    stamped from post - 60 min to post - post_close_min, both ends included. A capture keeps one
+    kind, eve before morning before window. A row stamped fewer than post_close_min minutes before
+    its post, or without a post, is never kept. The panel's 07:00 JST `morning` kind is not the
+    09:00 JST `morning` checkpoint below (#1199): `board/ensemble_live.py` mirrors the kind and a
+    fitted member reads it, so it stays.
+  - The checkpoint grid (#1199), declared once in `checkpoints.py` and used by the board, pair
+    and Team-Nave blocks: `GRID` = `open, eve, morning, t60, t55, t50, t45, t40, t35, t30, t25,
+    t20, t15, t10, t5, t4, t3, t2, t1`; `LEGACY` = `t11, t6` (#900's, kept until nothing reads
+    them; no new consumer uses them); `CHECKPOINTS = GRID + LEGACY`; `MINUTES` gives every t-name's
+    minutes before the post. No other module writes its own list of these names or minutes.
+  - `checkpoint_rows(day, checkpoint=, lag=)`, `checkpoint` one of `CHECKPOINTS` (any other name
+    is a ValueError), returns one row per (race_id, pool, combination), `__pool__` totals
+    included, in the day file's columns, each checkpoint computed from the day file alone:
+    - `open`: the race's first board of each pool, every row of the pool at the earliest stamp of
+      the race's rows of that pool with a post and stamped at or before post - post_close_min; a
+      combination that capture lacks is not taken from a later one. Per pool, because a race's
+      first capture is sometimes a QUINELLA-only stamp, which would leave WIN and PLACE without an
+      open board;
+    - `eve`: the eve capture's rows;
+    - `morning`: the as-of board at 09:00 JST of the race date, the latest non-post-close row of
+      each (pool, combination) stamped at or before 09:00 JST. A race with no race-day capture by
+      then gets its eve rows (with their age); a race with no row by then has no morning board;
+    - `t<k>`: the latest non-post-close row of the whole day file stamped at or before
+      post - max(k, post_close_min) min, so at t11 and t6 the board it makes is
+      `history_checkpoint`. Before 2023 JRA-VAN has no board after about T-6 before the
+      post-close, so `t5` to `t1` hold the T-6 board with its age: nothing is invented, and a race
+      with no board before a checkpoint is missing there.
+
+    A `__pool__` row without an investment is skipped, and at one stamp the later row wins, as on
+    the board.
+  - `checkpoint_utc(checkpoint, race_ids, posts, stamps)` is when a board at the checkpoint is
+    read: post - k min at `t<k>`, 00:00 JST of the race date at `eve`, 09:00 JST at `morning`,
+    the row's own stamp at `open`. A board's `age_s` at its checkpoint is that time - its stamp.
 - Each row carries its own time, `avail_utc` (kind `avail`), and the block has no `has_` flag: a
   row exists only where the history has the capture.
 - Its columns, per (race_id, horse_no, stamp_utc), from the capture's WIN and PLACE rows (a
@@ -515,22 +539,27 @@ and the checkpoint blocks (#900).
 
 ## The board checkpoint blocks
 
-`blocks/board.py`, the runners blocks `board_<cp>` for each cp in `checkpoints.CHECKPOINTS`
-(`eve, morning, t60, t30, t20, t11, t6`; #900; rule `avail`, `block_rule('odds_timeseries')`,
-every year from 2003): each runner's WIN and PLACE board at that checkpoint.
+`blocks/board.py`, the runners blocks `board_<cp>` for each cp in `checkpoints.CHECKPOINTS` (the
+grid `open, eve, morning, t60` ... `t10` every 5 minutes, `t5, t4, t3, t2, t1`, and the legacy
+`t11, t6`: 21 blocks; #900, #1199; rule `avail`, `block_rule('odds_timeseries')`, every year from
+2003): each runner's WIN and PLACE board at that checkpoint.
 
 - The board of a race at cp is `checkpoint_rows(day, checkpoint=cp, lag=)` on each of the year's
   day files, read as the capture panel reads them (`captures.read_days` under
   `captures.board_lag()`: one day at a time, column-scoped, no holdout day opened, the same
   counts and inputs). It does not read the panel, so a block builds on its own and in any order.
-  Eve and morning are the kept capture of that kind; `t<k>` the latest non-post-close row of each
-  (pool, combination) stamped at or before post - max(k, post_close_min) min, whether or not the
-  panel keeps that capture, so t11 and t6 are `board.snapshot.history_checkpoint`. For the t
-  checkpoints only the WIN and PLACE rows and the four pool totals are read.
+  Open is each pool's first board, eve the kept eve capture, morning the as-of board at 09:00 JST
+  and `t<k>` the latest non-post-close row of each (pool, combination) stamped at or before
+  post - max(k, post_close_min) min, whether or not the panel keeps that capture, so t11 and t6
+  are `board.snapshot.history_checkpoint`. For every checkpoint but eve and open (capture rules,
+  read on the whole day file) only the WIN and PLACE rows and the four pool totals are read.
 - Its columns, per runner (the spine's horse_no):
   - `board_<cp>_stamp_utc` (timestamp[us, UTC]), the stamp of the runner's WIN row used (its
-    PLACE row's without one), and `board_<cp>_age_s` (float64), the row's post_utc - that stamp
-    in seconds;
+    PLACE row's without one), and `board_<cp>_age_s` (float64), the board's age at its checkpoint
+    in seconds: `checkpoint_utc` - that stamp, so post - k min - stamp at `t<k>` (k itself, not
+    max(k, post_close_min)), 00:00 JST of the race date - stamp at eve, 09:00 JST - stamp at
+    morning and 0 at open. The legacy t11 and t6 take the same meaning (#1199; before, age_s was
+    post - stamp), the meaning `tn_late_<cp>_age_s` and `pairs_board.age_s` have;
   - `board_<cp>_win_odds`, `_place_lo`, `_place_hi` (float32, null where unpriced or scratched)
     and `board_<cp>_scratched` (bool, true where the WIN or PLACE row used is `SCR` (our logs) or JRA-VAN's `****`
     (cancelled after sale) or `----` (before sale), padding stripped; `0000`, no votes, is no scratch);
@@ -546,8 +575,12 @@ every year from 2003): each runner's WIN and PLACE board at that checkpoint.
 
 ## The pair panel
 
-`blocks/pairs.py` (#901) holds the Quinella and bracket boards at the history checkpoints
-(docs/specs/board-at-t.md, "Quinella and bracket (#795)"), read as `captures` reads its days: the
+`blocks/pairs.py` (#901, #1199) holds the Quinella and bracket boards at the checkpoints
+`pairs.PAIR_CHECKPOINTS`, every name of `checkpoints.CHECKPOINTS` (the grid and the legacy t11
+and t6, in that order; #1199 measured one year at the full grid and it fits: the subset `open,
+eve, morning, t60, t30, t20, t15, t10, t5, t3, t1` plus the legacy names is the fallback the
+ticket allows) (docs/specs/board-at-t.md, "Quinella and bracket (#795)"), read as `captures`
+reads its days: the
 lag file first, each spine day's `odds_timeseries` file one day at a time (only its WIN, PLACE,
 QUINELLA and BRACKET_QUINELLA rows), never a holdout day's file (`holdout_day`), a missing one
 counted (`missing_day_file`). Each checkpoint's rows are `checkpoints.checkpoint_rows`. Every year
@@ -558,19 +591,21 @@ is built.
   - `pair` is `a,b` with a < b (QUINELLA) or `x,y` with x <= y (BRACKET_QUINELLA, `1,1` a
     same-bracket pair). A combination that is not two positive numbers, or a QUINELLA naming one
     horse twice, is dropped (`unreadable_pair`).
-  - `stamp_utc` (the row's stamp), `avail_utc` (stamp + lag_s), `age_s` (((post - k min) - stamp)
-    in seconds at `t<k>`, null at eve and morning), `odds` (null where unpriced, and for a
-    QUINELLA pair naming a runner scratched on that board, its WIN or PLACE `status_raw`, stripped
-    of padding, `SCR` (our logs) or JRA-VAN's `****` or `----` (cancelled after or before sale;
-    `0000`, no votes, is no scratch); bracket pairs keep theirs) and `pool_yen` (the pool's
-    `__pool__` investment on that board).
+  - `stamp_utc` (the row's stamp), `avail_utc` (stamp + lag_s), `age_s` (the board's age at its
+    checkpoint, `checkpoint_utc` - stamp in seconds: ((post - k min) - stamp) at `t<k>`, 00:00
+    JST of the race date - stamp at eve, 09:00 JST - stamp at morning, 0 at open; #1199, it was
+    null at eve and morning), `odds` (null where unpriced, and for a QUINELLA pair naming a
+    runner scratched on that board, its WIN or PLACE `status_raw`, stripped of padding, `SCR` (our
+    logs) or JRA-VAN's `****` or `----` (cancelled after or before sale; `0000`, no votes, is no
+    scratch); bracket pairs keep theirs) and `pool_yen` (the pool's `__pool__` investment on that
+    board).
   - Labels by (race_id, pool, pair), the same on each checkpoint row: `y_final_odds`
     (final_odds), `y_final_votes` (pool_votes), `y_dividend` (dividends; null on a refund row or
     without a paid row) and `y_refund` (true on a refund row, false on a paid row, null without a
     row). final_odds and pool_votes are read through `read_year(..., touches_price=True,
     full_era=True)`, the dividends through `read_dividends` over the spine's days.
-- `pairs_<cp>`, one `runners` block per checkpoint (rule `avail`), raw transforms of the race's
-  board at cp:
+- `pairs_<cp>`, one `runners` block per pair checkpoint (rule `avail`), raw transforms of the
+  race's board at cp:
   - `qn_<cp>_share`: the sum of 1/odds over the priced QUINELLA pairs holding the horse, over that
     sum over all the race's priced pairs (the shares sum to 2); `qn_<cp>_rank`: 1 for the largest
     share, ties taking the lowest rank (shares equal to 12 decimals tie), over the race's
@@ -617,11 +652,19 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
 
 ## The Team-Nave late-board blocks
 
-`blocks/tn_late.py` (#1130, #1147), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10, 9, 8,
-7, 6, 5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board at post - k min, from
-the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21). Rule `avail`
-(`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the history starts
-2020-09-26), source `teamnave`.
+`blocks/tn_late.py` (#1130, #1147, #1199), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10,
+9, 8, 7, 6, 5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board at post - k min,
+from the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21). Rule
+`avail` (`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the history
+starts 2020-09-26), source `teamnave`.
+
+The grid's names (#1199): `tn_late.KS` takes the grid t-checkpoints of at most 15 minutes from
+`checkpoints.GRID` and `MINUTES` (t15, t10, t5, t4, t3, t2, t1), never from a literal of its own,
+so `tn_late_<cp>` and `board_<cp>` name one checkpoint with one meaning (`_age_s` included), and
+keeps the legacy k's 11, 9, 8, 7 and 6 registered. The Team-Nave pair blocks are a follow-up: the
+UMAFUKU and WAKU tables are not built. `horsetrack japan teamnave grid-parity`
+(`teamnave/grid_parity.py`, docs/specs/teamnave.md) compares `board_<cp>` with `tn_late_<cp>` on
+that overlap.
 
 **Rules** (`tn_late.RULES`, `tn_late.block(k, rule=...)`). The registered blocks are rule 2's
 (#1147); rule 1 (#1130 with #1141's interim pick) is kept so frozen builds stay reproducible and is

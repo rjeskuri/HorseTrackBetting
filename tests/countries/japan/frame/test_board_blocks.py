@@ -26,14 +26,32 @@ Contract pinned here (the coder follows it):
 All data is synthetic, written under tmp_path (HORSETRACK_DATA_DIR points there); the lag values
 are made up (D21). Expected stamps are worked out by hand from the boards below; t11 and t6 are
 also checked against `history_checkpoint` on the same rows.
+
+Ticket #1199 (one checkpoint grid) amends the contract above:
+
+- There is a `board_<cp>` block for each cp of `frame.checkpoints.CHECKPOINTS`: the grid 'open',
+  'eve', 'morning', 't60', 't55', ... 't10' (every 5 minutes), 't5', 't4', 't3', 't2', 't1', and
+  the legacy 't11', 't6'.
+- 'open' is every row of the race's first board (its earliest capture with a post, stamped at or
+  before post - post_close_min). 'morning' is the as-of board at 09:00 JST of the race date (the
+  latest non-post-close row of each (pool, combination) stamped at or before 09:00 JST; a race
+  with no race-day capture by then gets its eve rows, a race with no row by then has no morning
+  board), no longer the first capture at or after 07:00 JST. 'eve' and every 't<k>' are as above.
+- `_age_s` is the board's age at its checkpoint, in seconds: the checkpoint time - the stamp of
+  the runner's row used, where the checkpoint time is post - k min for 't<k>' (k, not
+  max(k, post_close_min)), 00:00 JST of the race date for 'eve', 09:00 JST for 'morning' and the
+  stamp itself for 'open' (age 0). It is no longer post_utc - stamp.
+- Before 2023 JRA-VAN has no board after about T-6, so 't5' to 't1' hold the T-6 board with its
+  age; a race with no board before a checkpoint is missing there (has_ 0, every value null).
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow as pa
@@ -59,7 +77,35 @@ import frame_synth as fs
 from frame_synth import Race, Runner
 
 KEYS = ("race_id", "horse_id")
-CPS = ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
+TOKYO = ZoneInfo("Asia/Tokyo")
+# the grid and the legacy checkpoints (#1199), restated here, never imported
+GRID = (
+    "open",
+    "eve",
+    "morning",
+    "t60",
+    "t55",
+    "t50",
+    "t45",
+    "t40",
+    "t35",
+    "t30",
+    "t25",
+    "t20",
+    "t15",
+    "t10",
+    "t5",
+    "t4",
+    "t3",
+    "t2",
+    "t1",
+)
+LEGACY = ("t11", "t6")
+CPS = GRID + LEGACY
+T_CPS = tuple(cp for cp in CPS if cp.startswith("t"))
+MINUTES = {cp: int(cp[1:]) for cp in T_CPS}
+# #900's seven: the tests of rules no checkpoint time moves (scratches, no votes) build these only
+SEVEN = ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
 BOARD_BLOCKS = tuple(f"board_{cp}" for cp in CPS)
 POOL_TOTAL = "__pool__"
 POOLS = ("WIN", "PLACE", "QUINELLA", "BRACKET_QUINELLA")
@@ -120,20 +166,20 @@ class Board:
         return any(h == horse_no and fs.utc(stamp) >= fs.utc(s) for h, s in self.scratched_from)
 
 
-# post 15:40 JST = 06:40Z on 2025-03-01; 00:00 JST of the race date is 2025-02-28T15:00Z and
-# 07:00 JST 2025-02-28T22:00Z. Horse 3 is scratched from 06:12Z; the 06:20Z capture has no
-# BRACKET_QUINELLA pool row.
+# post 15:40 JST = 06:40Z on 2025-03-01; 00:00 JST of the race date is 2025-02-28T15:00Z,
+# 07:00 JST 2025-02-28T22:00Z and 09:00 JST 2025-03-01T00:00Z. Horse 3 is scratched from 06:12Z;
+# the 06:20Z capture has no BRACKET_QUINELLA pool row.
 R11 = Board(
     "jra:2025-03-01:TOK:11",
     "15:40",
     ("2021100111", "2021100112", "2021100113", "2021100114"),
     (
-        "2025-02-28T10:00Z",  # an earlier eve capture
+        "2025-02-28T10:00Z",  # open: the first board, an earlier eve capture
         "2025-02-28T12:30Z",  # eve: the latest before 00:00 JST
         "2025-02-28T15:00Z",  # 00:00 JST itself: not the eve
-        "2025-02-28T21:59Z",  # 06:59 JST: not the morning
-        "2025-02-28T22:00Z",  # morning: 07:00 JST itself
-        "2025-02-28T22:30Z",
+        "2025-02-28T21:59Z",  # 06:59 JST
+        "2025-02-28T22:00Z",  # 07:00 JST itself: the capture panel's morning kind
+        "2025-02-28T22:30Z",  # morning: the latest at or before 09:00 JST
         "2025-03-01T05:30Z",  # post - 70
         "2025-03-01T05:40Z",  # post - 60
         "2025-03-01T05:55Z",
@@ -156,10 +202,10 @@ R01 = Board(
     "10:05",
     ("2021100011", "2021100012", "2021100013"),
     (
-        "2025-02-28T11:00Z",  # eve
-        "2025-02-28T22:05Z",  # morning
-        "2025-02-28T23:30Z",
-        "2025-03-01T00:04Z",  # post - 61
+        "2025-02-28T11:00Z",  # open and eve
+        "2025-02-28T22:05Z",  # the panel's morning kind
+        "2025-02-28T23:30Z",  # morning (08:30 JST)
+        "2025-03-01T00:04Z",  # post - 61 (09:04 JST: after 09:00, never the morning)
         "2025-03-01T00:05Z",  # post - 60
         "2025-03-01T00:20Z",  # post - 45
         "2025-03-01T00:33Z",  # post - 32
@@ -181,7 +227,7 @@ R05 = Board(
     "12:00",
     ("2021200051", "2021200052"),
     (
-        "2025-02-28T23:00Z",  # morning
+        "2025-02-28T23:00Z",  # open and morning
         "2025-03-01T01:00Z",  # post - 120
         "2025-03-01T02:00Z",  # post - 60
         "2025-03-01T02:30Z",  # post - 30
@@ -200,12 +246,12 @@ R09 = Board(
     "13:00",
     ("2021200091", "2021200092", "2021200093"),
     (
-        "2025-02-28T22:10Z",  # morning (07:10 JST)
+        "2025-02-28T22:10Z",  # open and morning (07:10 JST)
         "2025-03-01T02:30Z",  # post - 90
         "2025-03-01T03:58Z",  # post - 2: post-close
     ),
 )
-# post 10:50 JST = 01:50Z; the board opens at post - 25 (that capture is the morning one)
+# post 10:50 JST = 01:50Z; the board opens at post - 25 (10:25 JST): no morning board
 R03 = Board(
     "jra:2025-03-01:NAK:03",
     "10:50",
@@ -231,81 +277,276 @@ UNBOARDED = {
     *((r.race_id, r.horse_id) for r in (*R12_RUNNERS, *M08_RUNNERS)),
 }
 
-# cp -> race -> the stamp of the race's board under post_close_min 3 (None: no board), by hand
-STAMPS: dict[str, dict[str, str | None]] = {
-    "eve": {
-        R11.race_id: "2025-02-28T12:30Z",
-        R01.race_id: "2025-02-28T11:00Z",
-        R05.race_id: None,
-        R09.race_id: None,
-        R03.race_id: None,
-    },
-    "morning": {
-        R11.race_id: "2025-02-28T22:00Z",
-        R01.race_id: "2025-02-28T22:05Z",
-        R05.race_id: "2025-02-28T23:00Z",
-        R09.race_id: "2025-02-28T22:10Z",
-        R03.race_id: "2025-03-01T01:25Z",
-    },
-    "t60": {
-        R11.race_id: "2025-03-01T05:40Z",
-        R01.race_id: "2025-03-01T00:05Z",
-        R05.race_id: "2025-03-01T02:00Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: None,
-    },
-    "t30": {
-        R11.race_id: "2025-03-01T06:08Z",
-        R01.race_id: "2025-03-01T00:33Z",
-        R05.race_id: "2025-03-01T02:30Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: None,
-    },
-    "t20": {
-        R11.race_id: "2025-03-01T06:20Z",
-        R01.race_id: "2025-03-01T00:44Z",
-        R05.race_id: "2025-03-01T02:40Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: "2025-03-01T01:25Z",
-    },
-    "t11": {
-        R11.race_id: "2025-03-01T06:29Z",
-        R01.race_id: "2025-03-01T00:53Z",
-        R05.race_id: "2025-03-01T02:49Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: "2025-03-01T01:38Z",
-    },
-    "t6": {
-        R11.race_id: "2025-03-01T06:34Z",
-        R01.race_id: "2025-03-01T00:58Z",
-        R05.race_id: "2025-03-01T02:54Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: "2025-03-01T01:38Z",
-    },
-}
-# post_close_min 8 moves t6 to post - 8 (the eve, morning and the other t boards are unchanged)
-STAMPS_AT_8 = {
-    "t6": {
-        R11.race_id: "2025-03-01T06:31Z",
-        R01.race_id: "2025-03-01T00:56Z",
-        R05.race_id: "2025-03-01T02:52Z",
-        R09.race_id: "2025-03-01T02:30Z",
-        R03.race_id: "2025-03-01T01:38Z",
+
+def by_checkpoint(per_race: dict[str, dict[str, str]]) -> dict[str, dict[str, str | None]]:
+    """race -> cp -> stamp (a cp left out: no board) as cp -> race -> stamp or None."""
+    return {cp: {race: table.get(cp) for race, table in per_race.items()} for cp in CPS}
+
+
+# race -> cp -> the stamp of the race's board under post_close_min 3 (left out: no board), by hand
+STAMPS: dict[str, dict[str, str | None]] = by_checkpoint(
+    {
+        R11.race_id: {
+            "open": "2025-02-28T10:00Z",
+            "eve": "2025-02-28T12:30Z",
+            "morning": "2025-02-28T22:30Z",
+            "t60": "2025-03-01T05:40Z",
+            "t55": "2025-03-01T05:40Z",
+            "t50": "2025-03-01T05:40Z",
+            "t45": "2025-03-01T05:55Z",
+            "t40": "2025-03-01T05:55Z",
+            "t35": "2025-03-01T05:55Z",
+            "t30": "2025-03-01T06:08Z",
+            "t25": "2025-03-01T06:12Z",
+            "t20": "2025-03-01T06:20Z",
+            "t15": "2025-03-01T06:20Z",
+            "t10": "2025-03-01T06:29Z",
+            "t5": "2025-03-01T06:34Z",
+            "t4": "2025-03-01T06:34Z",
+            "t3": "2025-03-01T06:37Z",
+            "t2": "2025-03-01T06:37Z",  # post - max(2, 3)
+            "t1": "2025-03-01T06:37Z",
+            "t11": "2025-03-01T06:29Z",
+            "t6": "2025-03-01T06:34Z",
+        },
+        R01.race_id: {
+            "open": "2025-02-28T11:00Z",
+            "eve": "2025-02-28T11:00Z",
+            "morning": "2025-02-28T23:30Z",
+            "t60": "2025-03-01T00:05Z",
+            "t55": "2025-03-01T00:05Z",
+            "t50": "2025-03-01T00:05Z",
+            "t45": "2025-03-01T00:20Z",
+            "t40": "2025-03-01T00:20Z",
+            "t35": "2025-03-01T00:20Z",
+            "t30": "2025-03-01T00:33Z",
+            "t25": "2025-03-01T00:37Z",
+            "t20": "2025-03-01T00:44Z",
+            "t15": "2025-03-01T00:46Z",
+            "t10": "2025-03-01T00:53Z",
+            "t5": "2025-03-01T01:00Z",
+            "t4": "2025-03-01T01:00Z",
+            "t3": "2025-03-01T01:02Z",
+            "t2": "2025-03-01T01:02Z",
+            "t1": "2025-03-01T01:02Z",
+            "t11": "2025-03-01T00:53Z",
+            "t6": "2025-03-01T00:58Z",
+        },
+        R05.race_id: {
+            "open": "2025-02-28T23:00Z",
+            "morning": "2025-02-28T23:00Z",
+            "t60": "2025-03-01T02:00Z",
+            "t55": "2025-03-01T02:00Z",
+            "t50": "2025-03-01T02:00Z",
+            "t45": "2025-03-01T02:00Z",
+            "t40": "2025-03-01T02:00Z",
+            "t35": "2025-03-01T02:00Z",
+            "t30": "2025-03-01T02:30Z",
+            "t25": "2025-03-01T02:30Z",
+            "t20": "2025-03-01T02:40Z",
+            "t15": "2025-03-01T02:40Z",
+            "t10": "2025-03-01T02:49Z",
+            "t5": "2025-03-01T02:54Z",
+            "t4": "2025-03-01T02:56Z",
+            "t3": "2025-03-01T02:56Z",
+            "t2": "2025-03-01T02:56Z",
+            "t1": "2025-03-01T02:56Z",
+            "t11": "2025-03-01T02:49Z",
+            "t6": "2025-03-01T02:54Z",
+        },
+        R09.race_id: {
+            "open": "2025-02-28T22:10Z",
+            "morning": "2025-02-28T22:10Z",
+            **dict.fromkeys(T_CPS, "2025-03-01T02:30Z"),  # post - 90, at every t
+        },
+        R03.race_id: {
+            "open": "2025-03-01T01:25Z",
+            "t25": "2025-03-01T01:25Z",  # post - 25 itself
+            "t20": "2025-03-01T01:25Z",
+            "t15": "2025-03-01T01:25Z",
+            "t10": "2025-03-01T01:38Z",
+            "t5": "2025-03-01T01:45Z",
+            "t4": "2025-03-01T01:45Z",
+            "t3": "2025-03-01T01:45Z",
+            "t2": "2025-03-01T01:45Z",
+            "t1": "2025-03-01T01:45Z",
+            "t11": "2025-03-01T01:38Z",
+            "t6": "2025-03-01T01:38Z",
+        },
     }
+)
+# post_close_min 8 moves every t<k> with k < 8 to post - 8 (open, eve, morning and the other t
+# boards are unchanged)
+AT_8 = {
+    R11.race_id: "2025-03-01T06:31Z",
+    R01.race_id: "2025-03-01T00:56Z",
+    R05.race_id: "2025-03-01T02:52Z",
+    R09.race_id: "2025-03-01T02:30Z",
+    R03.race_id: "2025-03-01T01:38Z",
 }
+STAMPS_AT_8 = {cp: dict(AT_8) for cp in ("t6", "t5", "t4", "t3", "t2", "t1")}
 # (cp, race, horse_no) -> the stamp of the horse's WIN row where it is not the race's board stamp
 WIN_STAMPS = {
     ("t30", R01.race_id, 2): "2025-03-01T00:20Z",
     ("t11", R01.race_id, 2): "2025-03-01T00:46Z",
+    ("t10", R01.race_id, 2): "2025-03-01T00:46Z",
 }
 # (cp, race, pool) -> the stamp of the pool total where it is not the race's board stamp
-TOTAL_STAMPS = {("t20", R11.race_id, "BRACKET_QUINELLA"): "2025-03-01T06:12Z"}
+TOTAL_STAMPS = {
+    ("t20", R11.race_id, "BRACKET_QUINELLA"): "2025-03-01T06:12Z",
+    ("t15", R11.race_id, "BRACKET_QUINELLA"): "2025-03-01T06:12Z",
+}
 
 
 def stamps_for(cp: str, lag: BoardLag) -> dict[str, str | None]:
     if lag.post_close_min >= 8 and cp in STAMPS_AT_8:
         return STAMPS_AT_8[cp]
     return STAMPS[cp]
+
+
+def checkpoint_time(day: date, post: datetime, cp: str, stamp: datetime) -> datetime:
+    """When a board at `cp` is read (#1199): post - k min at t<k>, 00:00 JST of the race date at
+    eve, 09:00 JST at morning, the board's own stamp at open."""
+    if cp == "open":
+        return stamp
+    if cp == "eve":
+        return datetime(day.year, day.month, day.day, tzinfo=TOKYO).astimezone(timezone.utc)
+    if cp == "morning":
+        return datetime(day.year, day.month, day.day, 9, tzinfo=TOKYO).astimezone(timezone.utc)
+    return post - timedelta(minutes=MINUTES[cp])
+
+
+# ---------------------------------------------------------------------------------------------
+# #1199's grid world, 2022-06-04 (before 2023: JRA-VAN's six-minute cadence, no board after about
+# T-6). 00:00 JST of the race date is 2022-06-03T15:00Z, 09:00 JST 2022-06-04T00:00Z.
+# ---------------------------------------------------------------------------------------------
+
+GRID_YEAR = 2022
+GRID_DAY = date(2022, 6, 4)
+LAG_G2 = BoardLag(lag_s=90, post_close_min=2)  # the lag file's post_close_min of the brief
+LAG_G0 = BoardLag(lag_s=30, post_close_min=0)
+# post 10:05 JST = 01:05Z: every six minutes from post - 60 to post - 6, then post - 1
+G1 = Board(
+    "jra:2022-06-04:TOK:01",
+    "10:05",
+    ("2019100011", "2019100012", "2019100013"),
+    (
+        "2022-06-03T08:00Z",  # open
+        "2022-06-03T12:00Z",  # eve (21:00 JST)
+        "2022-06-03T23:10Z",  # morning (08:10 JST)
+        "2022-06-04T00:05Z",  # post - 60 (09:05 JST)
+        "2022-06-04T00:11Z",  # post - 54
+        "2022-06-04T00:17Z",  # post - 48
+        "2022-06-04T00:23Z",  # post - 42
+        "2022-06-04T00:29Z",  # post - 36
+        "2022-06-04T00:35Z",  # post - 30
+        "2022-06-04T00:41Z",  # post - 24
+        "2022-06-04T00:47Z",  # post - 18
+        "2022-06-04T00:53Z",  # post - 12
+        "2022-06-04T00:59Z",  # post - 6
+        "2022-06-04T01:04Z",  # post - 1: post-close at post_close_min 2
+    ),
+)
+# post 12:25 JST = 03:25Z: nothing on race day before 09:30 JST, so the morning is the eve's
+G2 = Board(
+    "jra:2022-06-04:TOK:05",
+    "12:25",
+    ("2019100051", "2019100052"),
+    (
+        "2022-06-03T09:30Z",  # open
+        "2022-06-03T14:59Z",  # eve (23:59 JST)
+        "2022-06-04T00:30Z",  # 09:30 JST
+        "2022-06-04T02:25Z",  # post - 60
+        "2022-06-04T03:20Z",  # post - 5
+        "2022-06-04T03:24Z",  # post - 1: post-close at post_close_min 2
+    ),
+)
+# post 14:45 JST = 05:45Z: the board opens at post - 32
+G3 = Board(
+    "jra:2022-06-04:TOK:09",
+    "14:45",
+    ("2019100091", "2019100092"),
+    ("2022-06-04T05:13Z", "2022-06-04T05:39Z"),  # post - 32, post - 6
+)
+# post 15:20 JST = 06:20Z: its one capture is at post - 1
+G5 = Board(
+    "jra:2022-06-04:TOK:11",
+    "15:20",
+    ("2019100111", "2019100112"),
+    ("2022-06-04T06:19Z",),
+)
+GRID_BOARDS = (G1, G2, G3, G5)
+G4 = Race("jra:2022-06-04:TOK:12", "16:10")  # on the card, no day-file row
+G4_RUNNERS = (Runner(G4.race_id, "2019100121", 1), Runner(G4.race_id, "2019100122", 2))
+GRID_BY_RACE = {b.race_id: b for b in GRID_BOARDS}
+
+
+def _ages(stamp: str, ages: dict[str, int]) -> dict[str, tuple[str, int]]:
+    return {cp: (stamp, age) for cp, age in ages.items()}
+
+
+# race -> cp -> (stamp, age_s at the checkpoint) under post_close_min 2 (left out: no board), by
+# hand
+GRID_TABLE: dict[str, dict[str, tuple[str, int]]] = {
+    G1.race_id: {
+        "open": ("2022-06-03T08:00Z", 0),
+        "eve": ("2022-06-03T12:00Z", 3 * 3600),
+        "morning": ("2022-06-03T23:10Z", 50 * 60),
+        "t60": ("2022-06-04T00:05Z", 0),
+        "t55": ("2022-06-04T00:05Z", 300),
+        "t50": ("2022-06-04T00:11Z", 240),
+        "t45": ("2022-06-04T00:17Z", 180),
+        "t40": ("2022-06-04T00:23Z", 120),
+        "t35": ("2022-06-04T00:29Z", 60),
+        "t30": ("2022-06-04T00:35Z", 0),
+        "t25": ("2022-06-04T00:35Z", 300),
+        "t20": ("2022-06-04T00:41Z", 240),
+        "t15": ("2022-06-04T00:47Z", 180),
+        "t10": ("2022-06-04T00:53Z", 120),
+        # t5 to t1 hold the T-6 board, older at each
+        "t5": ("2022-06-04T00:59Z", 60),
+        "t4": ("2022-06-04T00:59Z", 120),
+        "t3": ("2022-06-04T00:59Z", 180),
+        "t2": ("2022-06-04T00:59Z", 240),
+        "t1": ("2022-06-04T00:59Z", 300),
+        "t11": ("2022-06-04T00:53Z", 60),
+        "t6": ("2022-06-04T00:59Z", 0),
+    },
+    G2.race_id: {
+        "open": ("2022-06-03T09:30Z", 0),
+        "eve": ("2022-06-03T14:59Z", 60),
+        "morning": ("2022-06-03T14:59Z", 9 * 3600 + 60),  # the eve's rows, nine hours old
+        "t60": ("2022-06-04T02:25Z", 0),
+        **{
+            f"t{k}": ("2022-06-04T02:25Z", (60 - k) * 60)
+            for k in (55, 50, 45, 40, 35, 30, 25, 20, 15, 10)
+        },
+        "t5": ("2022-06-04T03:20Z", 0),
+        "t4": ("2022-06-04T03:20Z", 60),
+        "t3": ("2022-06-04T03:20Z", 120),
+        "t2": ("2022-06-04T03:20Z", 180),
+        "t1": ("2022-06-04T03:20Z", 240),
+        "t11": ("2022-06-04T02:25Z", 49 * 60),
+        "t6": ("2022-06-04T02:25Z", 54 * 60),
+    },
+    G3.race_id: {
+        "open": ("2022-06-04T05:13Z", 0),
+        **_ages(
+            "2022-06-04T05:13Z", {"t30": 120, "t25": 420, "t20": 720, "t15": 1020, "t10": 1320}
+        ),
+        **_ages("2022-06-04T05:39Z", {"t5": 60, "t4": 120, "t3": 180, "t2": 240, "t1": 300}),
+        "t11": ("2022-06-04T05:13Z", 21 * 60),
+        "t6": ("2022-06-04T05:39Z", 0),
+    },
+    G5.race_id: {},
+}
+# post_close_min 0 puts each post - 1 capture on the board at t1 (and G5's at open)
+GRID_AT_0 = {
+    (G1.race_id, "t1"): ("2022-06-04T01:04Z", 0),
+    (G2.race_id, "t1"): ("2022-06-04T03:24Z", 0),
+    (G5.race_id, "t1"): ("2022-06-04T06:19Z", 0),
+    (G5.race_id, "open"): ("2022-06-04T06:19Z", 0),
+}
 
 
 def win_odds(board: Board, horse_no: int, i: int) -> float:
@@ -398,11 +639,17 @@ def day_rows(mark: str = "SCR", mark_pools: tuple[str, ...] = ("WIN", "PLACE")) 
     return rows
 
 
-def write_day(data: Path, rows: list[dict] | None = None) -> None:
-    path = data / "processed" / "jravan" / "odds_timeseries" / "2025-03-01.parquet"
+def write_day(data: Path, rows: list[dict] | None = None, day: date = date(2025, 3, 1)) -> None:
+    path = data / "processed" / "jravan" / "odds_timeseries" / f"{day.isoformat()}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     table = pa.Table.from_pylist(day_rows() if rows is None else rows, schema=SCHEMA)
     pq.write_table(table, path)
+
+
+def grid_rows() -> list[dict]:
+    rows = [r for b in GRID_BOARDS for r in board_rows(b)]
+    rows.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
+    return rows
 
 
 def write_lag(data: Path, lag: BoardLag) -> None:
@@ -413,9 +660,10 @@ def write_lag(data: Path, lag: BoardLag) -> None:
 
 
 def store_of() -> tuple[list[Race], list[Runner]]:
-    races = [Race(b.race_id, b.post) for b in BOARDS] + [R12, M08]
-    runners = [Runner(b.race_id, h, n) for b in BOARDS for n, h in enumerate(b.horses, start=1)]
-    runners += [R11_EXTRA, *R12_RUNNERS, *M08_RUNNERS]
+    boards = (*BOARDS, *GRID_BOARDS)
+    races = [Race(b.race_id, b.post) for b in boards] + [R12, M08, G4]
+    runners = [Runner(b.race_id, h, n) for b in boards for n, h in enumerate(b.horses, start=1)]
+    runners += [R11_EXTRA, *R12_RUNNERS, *M08_RUNNERS, *G4_RUNNERS]
     return races, runners
 
 
@@ -429,6 +677,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     fs.write_store(root, *store_of())
     write_day(root)
+    write_day(root, grid_rows(), GRID_DAY)
     write_lag(root, LAG_3)
     return root
 
@@ -439,18 +688,21 @@ def block_of(name: str):
     return registry[name]
 
 
-def built(data: Path, lag: BoardLag) -> dict[str, dict[tuple, dict]]:
-    """Build captures and every board block of YEAR under `lag`; block -> (race_id, horse_id) ->
-    its row (times as aware UTC datetimes)."""
+def built(
+    data: Path, lag: BoardLag, cps: tuple[str, ...] = CPS, year: int = YEAR
+) -> dict[str, dict[tuple, dict]]:
+    """Build captures and the board blocks of `cps` for `year` under `lag`; block -> (race_id,
+    horse_id) -> its row (times as aware UTC datetimes)."""
     write_lag(data, lag)
-    for name in BOARD_BLOCKS:
+    names = [f"board_{cp}" for cp in cps]
+    for name in names:
         block_of(name)
-    build_year(YEAR, blocks=["captures", *BOARD_BLOCKS])
+    build_year(year, blocks=["captures", *names])
     races, runners = store_of()
-    keys = [(r["race_id"], r["horse_id"]) for r in fs.expected_spine(races, runners, YEAR)]
+    keys = [(r["race_id"], r["horse_id"]) for r in fs.expected_spine(races, runners, year)]
     out = {}
-    for name in BOARD_BLOCKS:
-        rows = fs.plain_rows(pq.read_table(frame_dir() / block_file(block_of(name), YEAR)))
+    for name in names:
+        rows = fs.plain_rows(pq.read_table(frame_dir() / block_file(block_of(name), year)))
         assert [(r["race_id"], r["horse_id"]) for r in rows] == keys, name
         out[name] = {(r["race_id"], r["horse_id"]): r for r in rows}
     return out
@@ -476,9 +728,10 @@ def expected_row(board: Board, horse_no: int, cp: str, lag: BoardLag) -> dict | 
     win_stamp = WIN_STAMPS.get((cp, board.race_id, horse_no), stamp)
     scratched = board.scratched(horse_no, stamp)
     lo, hi = place_odds(board, horse_no, board.index(stamp))
+    at = fs.utc(win_stamp)
     out = {
-        "stamp_utc": fs.utc(win_stamp),
-        "age_s": (board.post_utc - fs.utc(win_stamp)).total_seconds(),
+        "stamp_utc": at,
+        "age_s": (checkpoint_time(board.day, board.post_utc, cp, at) - at).total_seconds(),
         "win_odds": None if scratched else win_odds(board, horse_no, board.index(win_stamp)),
         "place_lo": None if scratched else lo,
         "place_hi": None if scratched else hi,
@@ -538,7 +791,7 @@ def test_t11_and_t6_values_equal_history_checkpoint(data: Path) -> None:
         BoardLag(lag_s=0, post_close_min=0),
     )
     for lag in lags:
-        rows = built(data, lag)
+        rows = built(data, lag, LEGACY)
         for k in (11, 6):
             cp = f"t{k}"
             check_cp(rows, cp, lag)  # the hand-worked stamps and values
@@ -569,13 +822,14 @@ def test_t11_and_t6_values_equal_history_checkpoint(data: Path) -> None:
                             assert missing(got), (label, column)
                         else:
                             assert got == pytest.approx(total), (label, column)
-    # by hand: NAK:09's t11 and t6 are its post - 90 capture, no capture the panel keeps
-    rows = built(data, LAG_3)
-    for cp in ("t11", "t6"):
+    # by hand: NAK:09's t11 and t6 are its post - 90 capture, no capture the panel keeps; its age
+    # at t11 is (post - 11) - stamp = 79 min, at t6 84 min (#1199: no longer post - stamp)
+    rows = built(data, LAG_3, LEGACY)
+    for cp, age in (("t11", 79 * 60), ("t6", 84 * 60)):
         for horse_id in R09.horses:
             row = rows[f"board_{cp}"][(R09.race_id, horse_id)]
             assert col(row, cp, "stamp_utc") == fs.utc("2025-03-01T02:30Z")
-            assert col(row, cp, "age_s") == pytest.approx(5400)
+            assert col(row, cp, "age_s") == pytest.approx(age)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -583,14 +837,29 @@ def test_t11_and_t6_values_equal_history_checkpoint(data: Path) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_t60_t30_t20_take_the_latest_capture_stamped_at_or_before_post_minus_k(
+def test_every_t_checkpoint_takes_the_latest_capture_stamped_at_or_before_post_minus_k(
     data: Path,
 ) -> None:
-    for lag in (LAG_3, LAG_8):
-        rows = built(data, lag)
-        for cp in ("t60", "t30", "t20"):
-            check_cp(rows, cp, lag)
+    rows = built(data, LAG_8, T_CPS)
+    for cp in T_CPS:
+        check_cp(rows, cp, LAG_8)
     rows = built(data, LAG_3)
+    for cp in T_CPS:
+        check_cp(rows, cp, LAG_3)
+    # TOK:11 at t15: the 06:20Z board too, its BRACKET_QUINELLA total the 06:12Z one; at t25 the
+    # 06:12Z board (post - 28), horse 3 scratched on it
+    row = rows["board_t15"][(R11.race_id, R11.horses[0])]
+    assert col(row, "t15", "stamp_utc") == fs.utc("2025-03-01T06:20Z")
+    assert col(row, "t15", "bracket_pool_yen") == pytest.approx(
+        pool_total(R11, "BRACKET_QUINELLA", R11.index("2025-03-01T06:12Z"))
+    )
+    row = rows["board_t25"][(R11.race_id, R11.horses[2])]
+    assert col(row, "t25", "stamp_utc") == fs.utc("2025-03-01T06:12Z")
+    assert bool(col(row, "t25", "scratched")) is True
+    # NAK:03 opens at post - 25: no board at t30 (cutoff post - 30), one at t25 (post - 25 itself)
+    for horse_id in R03.horses:
+        assert rows["board_t30"][(R03.race_id, horse_id)]["has_board_t30"] == 0
+        assert rows["board_t25"][(R03.race_id, horse_id)]["has_board_t25"] == 1
     # TOK:11 at t20: the 06:20Z board, its BRACKET_QUINELLA total the 06:12Z one
     row = rows["board_t20"][(R11.race_id, R11.horses[0])]
     assert col(row, "t20", "bracket_pool_yen") == pytest.approx(
@@ -603,32 +872,50 @@ def test_t60_t30_t20_take_the_latest_capture_stamped_at_or_before_post_minus_k(
     row = rows["board_t60"][(R09.race_id, R09.horses[1])]
     assert col(row, "t60", "stamp_utc") == fs.utc("2025-03-01T02:30Z")
     assert col(row, "t60", "win_odds") == pytest.approx(win_odds(R09, 2, 1), rel=1e-6)
-    # each checkpoint gives a different board for TOK:11
+    # each of #900's seven checkpoints gives a different board for TOK:11
     stamps = {
-        cp: col(rows[f"board_{cp}"][(R11.race_id, R11.horses[0])], cp, "stamp_utc") for cp in CPS
+        cp: col(rows[f"board_{cp}"][(R11.race_id, R11.horses[0])], cp, "stamp_utc") for cp in SEVEN
     }
-    assert len(set(stamps.values())) == len(CPS), stamps
+    assert len(set(stamps.values())) == len(SEVEN), stamps
 
 
-def test_eve_and_morning_come_from_the_capture_kinds(data: Path) -> None:
+def test_open_is_the_first_board_eve_the_last_before_midnight_morning_the_board_at_nine(
+    data: Path,
+) -> None:
     for lag in (LAG_3, LAG_8, BoardLag(lag_s=0, post_close_min=0)):
-        rows = built(data, lag)
-        for cp in ("eve", "morning"):
+        rows = built(data, lag, ("open", "eve", "morning"))
+        for cp in ("open", "eve", "morning"):
             check_cp(rows, cp, lag)
-    rows = built(data, LAG_3)
-    # TOK:11's eve is 12:30Z (not 10:00Z, nor 15:00Z = 00:00 JST); its morning 22:00Z = 07:00 JST
-    # (not 21:59Z, nor the later 22:30Z)
+    rows = built(data, LAG_3, ("open", "eve", "morning"))
+    # TOK:11's eve is 12:30Z (not 10:00Z, nor 15:00Z = 00:00 JST), 2 h 30 min old at 00:00 JST
     row = rows["board_eve"][(R11.race_id, R11.horses[1])]
     assert col(row, "eve", "stamp_utc") == fs.utc("2025-02-28T12:30Z")
-    assert col(row, "eve", "age_s") == pytest.approx(18 * 3600 + 10 * 60)
+    assert col(row, "eve", "age_s") == pytest.approx(2 * 3600 + 30 * 60)
     assert col(row, "eve", "win_pool_yen") == pytest.approx(pool_total(R11, "WIN", 1))
+    # its morning is 22:30Z (07:30 JST), the latest at or before 09:00 JST: not 22:00Z, the
+    # first at or after 07:00 JST; 90 min old at 09:00 JST
     row = rows["board_morning"][(R11.race_id, R11.horses[1])]
-    assert col(row, "morning", "stamp_utc") == fs.utc("2025-02-28T22:00Z")
-    assert col(row, "morning", "place_pool_yen") == pytest.approx(pool_total(R11, "PLACE", 4))
-    # NAK:03's first capture, at post - 25, is its morning board
-    row = rows["board_morning"][(R03.race_id, R03.horses[0])]
-    assert col(row, "morning", "stamp_utc") == fs.utc("2025-03-01T01:25Z")
-    assert col(row, "morning", "age_s") == pytest.approx(25 * 60)
+    assert col(row, "morning", "stamp_utc") == fs.utc("2025-02-28T22:30Z")
+    assert col(row, "morning", "age_s") == pytest.approx(90 * 60)
+    assert col(row, "morning", "place_pool_yen") == pytest.approx(pool_total(R11, "PLACE", 5))
+    # TOK:01's morning is 23:30Z (08:30 JST), never the 09:04 JST capture
+    row = rows["board_morning"][(R01.race_id, R01.horses[0])]
+    assert col(row, "morning", "stamp_utc") == fs.utc("2025-02-28T23:30Z")
+    assert col(row, "morning", "age_s") == pytest.approx(30 * 60)
+    # NAK:03 has no row by 09:00 JST (it opens at 10:25 JST): no morning board; its open board
+    # is that first capture, age 0
+    for horse_id in R03.horses:
+        row = rows["board_morning"][(R03.race_id, horse_id)]
+        assert row["has_board_morning"] == 0
+        assert all(missing(col(row, "morning", s)) for s in SUFFIXES)
+        row = rows["board_open"][(R03.race_id, horse_id)]
+        assert row["has_board_open"] == 1
+        assert col(row, "open", "stamp_utc") == fs.utc("2025-03-01T01:25Z")
+        assert col(row, "open", "age_s") == pytest.approx(0)
+    # TOK:11 opens on its 10:00Z capture
+    row = rows["board_open"][(R11.race_id, R11.horses[3])]
+    assert col(row, "open", "stamp_utc") == fs.utc("2025-02-28T10:00Z")
+    assert col(row, "open", "win_odds") == pytest.approx(win_odds(R11, 4, 0), rel=1e-6)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -636,22 +923,28 @@ def test_eve_and_morning_come_from_the_capture_kinds(data: Path) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_age_is_post_minus_stamp_and_avail_is_the_latest_row_used(data: Path) -> None:
+def test_age_is_the_checkpoint_time_minus_the_stamp_and_avail_the_latest_row_used(
+    data: Path,
+) -> None:
     for lag in (LAG_3, BoardLag(lag_s=137, post_close_min=5)):
         rows = built(data, lag)
-        # the ticket's case: post 06:40Z, stamp 06:29Z, age 660 s; avail is stamp + lag_s
+        # post 06:40Z: at t11 (06:29Z) the 06:29Z board is 0 s old; avail is stamp + lag_s
         for horse_id in R11.horses:
             row = rows["board_t11"][(R11.race_id, horse_id)]
             assert col(row, "t11", "stamp_utc") == fs.utc("2025-03-01T06:29Z")
-            assert col(row, "t11", "age_s") == pytest.approx(660)
+            assert col(row, "t11", "age_s") == pytest.approx(0)
             assert col(row, "t11", "avail_utc") == fs.utc("2025-03-01T06:29Z") + timedelta(
                 seconds=lag.lag_s
             )
-        # TOK:01's horse 2 at t11: its WIN row is the 00:46Z one (age 19 min), yet the race's
-        # board is in hand only once its 00:53Z rows are
+            # at t10 (06:30Z) the same board is a minute old
+            row = rows["board_t10"][(R11.race_id, horse_id)]
+            assert col(row, "t10", "stamp_utc") == fs.utc("2025-03-01T06:29Z")
+            assert col(row, "t10", "age_s") == pytest.approx(60)
+        # TOK:01's horse 2 at t11 (00:54Z): its WIN row is the 00:46Z one (8 min old), yet the
+        # race's board is in hand only once its 00:53Z rows are
         row = rows["board_t11"][(R01.race_id, R01.horses[1])]
         assert col(row, "t11", "stamp_utc") == fs.utc("2025-03-01T00:46Z")
-        assert col(row, "t11", "age_s") == pytest.approx(19 * 60)
+        assert col(row, "t11", "age_s") == pytest.approx(8 * 60)
         assert col(row, "t11", "win_odds") == pytest.approx(
             win_odds(R01, 2, R01.index("2025-03-01T00:46Z")), rel=1e-6
         )
@@ -660,23 +953,33 @@ def test_age_is_post_minus_stamp_and_avail_is_the_latest_row_used(data: Path) ->
         )
         other = rows["board_t11"][(R01.race_id, R01.horses[0])]
         assert col(other, "t11", "stamp_utc") == fs.utc("2025-03-01T00:53Z")
-        assert col(other, "t11", "age_s") == pytest.approx(12 * 60)
-        # every runner with a row: age is post - its stamp, avail never before its stamp + lag_s
+        assert col(other, "t11", "age_s") == pytest.approx(60)
+        # at t1 the board is post - max(1, post_close_min), its age counted from post - 1
+        row = rows["board_t1"][(R05.race_id, R05.horses[0])]
+        stamp = "2025-03-01T02:56Z" if lag.post_close_min <= 4 else "2025-03-01T02:54Z"
+        assert col(row, "t1", "stamp_utc") == fs.utc(stamp)
+        want = (fs.utc("2025-03-01T02:59Z") - fs.utc(stamp)).total_seconds()
+        assert col(row, "t1", "age_s") == pytest.approx(want)
+        # every runner with a row: age is the checkpoint time - its stamp, avail never before
+        # its stamp + lag_s
         for name, block in rows.items():
             cp = name.removeprefix("board_")
             for (race_id, _), row in block.items():
                 if row[f"has_board_{cp}"] != 1:
                     continue
-                stamp, post = col(row, cp, "stamp_utc"), BY_RACE[race_id].post_utc
-                assert col(row, cp, "age_s") == pytest.approx((post - stamp).total_seconds())
+                board = BY_RACE[race_id]
+                stamp = col(row, cp, "stamp_utc")
+                at = checkpoint_time(board.day, board.post_utc, cp, stamp)
+                assert at >= stamp, (cp, race_id)  # never a row stamped after the checkpoint
+                assert col(row, cp, "age_s") == pytest.approx((at - stamp).total_seconds())
                 assert col(row, cp, "avail_utc") >= stamp + timedelta(seconds=lag.lag_s)
 
 
 def test_a_runner_scratched_at_the_checkpoint_has_no_price_and_scratched_true(data: Path) -> None:
-    rows = built(data, LAG_3)
+    rows = built(data, LAG_3, SEVEN)
     # TOK:11's horse 3 is scratched from 06:12Z: at t20, t11 and t6, not before
     horse = R11.horses[2]
-    for cp in CPS:
+    for cp in SEVEN:
         row = rows[f"board_{cp}"][(R11.race_id, horse)]
         assert row[f"has_board_{cp}"] == 1, cp
         if cp in ("t20", "t11", "t6"):
@@ -720,10 +1023,11 @@ def test_a_jravan_scratch_mark_in_win_or_place_sets_scratched(
     data: Path, mark: str, pools: tuple[str, ...]
 ) -> None:
     write_day(data, day_rows(mark, pools))
-    rows = built(data, LAG_3)
+    rows = built(data, LAG_3, SEVEN)
     horse = R11.horses[2]  # scratched from 06:12Z: on the boards at t20, t11 and t6
-    for cp in CPS:
+    for cp in SEVEN:
         stamp = STAMPS[cp][R11.race_id]
+        assert stamp is not None, cp
         want = R11.scratched(3, stamp)
         row = rows[f"board_{cp}"][(R11.race_id, horse)]
         label = (cp, mark, pools)
@@ -741,7 +1045,7 @@ def test_a_jravan_scratch_mark_in_win_or_place_sets_scratched(
             assert bool(col(mate, cp, "scratched")) is False, (*label, other)
             assert not missing(col(mate, cp, "win_odds")), (*label, other)
     # the other races have no scratch
-    for cp in CPS:
+    for cp in SEVEN:
         for board in (R01, R05):
             for h in board.horses:
                 row = rows[f"board_{cp}"][(board.race_id, h)]
@@ -751,9 +1055,9 @@ def test_a_jravan_scratch_mark_in_win_or_place_sets_scratched(
 @pytest.mark.parametrize("pools", [("WIN",), ("PLACE",), ("WIN", "PLACE")])
 def test_a_no_votes_row_is_not_a_scratch(data: Path, pools: tuple[str, ...]) -> None:
     write_day(data, day_rows("0000", pools))
-    rows = built(data, LAG_3)
+    rows = built(data, LAG_3, SEVEN)
     horse = R11.horses[2]
-    for cp in CPS:
+    for cp in SEVEN:
         row = rows[f"board_{cp}"][(R11.race_id, horse)]
         assert row[f"has_board_{cp}"] == 1, cp
         assert bool(col(row, cp, "scratched")) is False, (cp, pools)
@@ -763,9 +1067,21 @@ def test_no_capture_before_the_checkpoint_gives_has_zero_and_nulls(data: Path) -
     rows = built(data, LAG_3)
     for cp in CPS:
         check_cp(rows, cp, LAG_3)
-    # by hand: NAK:03 opens at post - 25, so no eve, t60 or t30 board, but a t20 one
+    # by hand: NAK:03 opens at post - 25 (10:25 JST), so no eve, morning, t60, t35 or t30 board,
+    # but an open, t25, t20 and t1 one
     for horse_id in R03.horses:
-        for cp, flag in (("eve", 0), ("t60", 0), ("t30", 0), ("t20", 1), ("t11", 1)):
+        for cp, flag in (
+            ("eve", 0),
+            ("morning", 0),
+            ("t60", 0),
+            ("t35", 0),
+            ("t30", 0),
+            ("open", 1),
+            ("t25", 1),
+            ("t20", 1),
+            ("t11", 1),
+            ("t1", 1),
+        ):
             assert rows[f"board_{cp}"][(R03.race_id, horse_id)][f"has_board_{cp}"] == flag, cp
     # no eve capture for NAK:05 and NAK:09
     for board in (R05, R09):
@@ -779,6 +1095,75 @@ def test_no_capture_before_the_checkpoint_gives_has_zero_and_nulls(data: Path) -
             row = rows[f"board_{cp}"][key]
             assert row[f"has_board_{cp}"] == 0, (cp, key)
             assert all(missing(col(row, cp, s)) for s in SUFFIXES), (cp, key)
+
+
+# ---------------------------------------------------------------------------------------------
+# DoD (#1199): a board per grid checkpoint, the as-of board with its age, never sparse by
+# construction and never invented
+# ---------------------------------------------------------------------------------------------
+
+
+def grid_want(race_id: str, cp: str, lag: BoardLag) -> tuple[str, int] | None:
+    """(stamp, age_s) of the race's board at `cp` from the hand tables; None: no board."""
+    want = GRID_TABLE.get(race_id, {}).get(cp)
+    if lag.post_close_min == 0:
+        want = GRID_AT_0.get((race_id, cp), want)
+    return want
+
+
+def test_every_grid_board_holds_the_as_of_board_with_its_age_at_the_checkpoint(
+    data: Path,
+) -> None:
+    for lag in (LAG_G2, LAG_G0):
+        rows = built(data, lag, CPS, GRID_YEAR)
+        for cp in CPS:
+            for (race_id, horse_id), row in rows[f"board_{cp}"].items():
+                label = (cp, lag, race_id, horse_id)
+                want = grid_want(race_id, cp, lag)
+                if want is None:  # no board before the checkpoint, G4 (no rows) included
+                    check_row(row, None, cp, label)
+                    continue
+                board = GRID_BY_RACE[race_id]
+                stamp, age = want
+                h, i = board.horses.index(horse_id) + 1, board.index(stamp)
+                lo, hi = place_odds(board, h, i)
+                expected = {
+                    "stamp_utc": fs.utc(stamp),
+                    "age_s": age,
+                    "win_odds": win_odds(board, h, i),
+                    "place_lo": lo,
+                    "place_hi": hi,
+                    "scratched": False,
+                    "avail_utc": fs.utc(stamp) + timedelta(seconds=lag.lag_s),
+                    **{c: pool_total(board, p, i) for p, c in POOL_COLUMNS.items()},
+                }
+                check_row(row, expected, cp, label)
+        if lag != LAG_G2:
+            continue
+        # by hand under post_close_min 2: G1's t5 to t1 hold its T-6 board (00:59Z), 1 to 5 min
+        # old; the post - 1 capture (01:04Z) is post-close and never on a board
+        for cp, age in (("t5", 60), ("t4", 120), ("t3", 180), ("t2", 240), ("t1", 300)):
+            row = rows[f"board_{cp}"][(G1.race_id, G1.horses[0])]
+            assert col(row, cp, "stamp_utc") == fs.utc("2022-06-04T00:59Z"), cp
+            assert col(row, cp, "age_s") == pytest.approx(age), cp
+        # G2 has no race-day capture by 09:00 JST: its morning is the eve's rows, 9 h 1 min old
+        row = rows["board_morning"][(G2.race_id, G2.horses[1])]
+        assert col(row, "morning", "stamp_utc") == fs.utc("2022-06-03T14:59Z")
+        assert col(row, "morning", "age_s") == pytest.approx(9 * 3600 + 60)
+        # G3 opens at post - 32: missing at t35, present at t30 (2 min old)
+        for horse_id in G3.horses:
+            assert rows["board_t35"][(G3.race_id, horse_id)]["has_board_t35"] == 0
+            row = rows["board_t30"][(G3.race_id, horse_id)]
+            assert row["has_board_t30"] == 1
+            assert col(row, "t30", "age_s") == pytest.approx(120)
+        # G4 (no rows) and G5 (only a post-close capture) have no board anywhere
+        for board_id, horses in (
+            (G4.race_id, [r.horse_id for r in G4_RUNNERS]),
+            (G5.race_id, list(G5.horses)),
+        ):
+            for horse_id in horses:
+                for cp in CPS:
+                    assert rows[f"board_{cp}"][(board_id, horse_id)][f"has_board_{cp}"] == 0
 
 
 # ---------------------------------------------------------------------------------------------

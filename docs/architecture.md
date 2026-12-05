@@ -456,6 +456,7 @@ flowchart TD
   der["derivation scripts"]
   mem["members"]
   pend["JRDB comment block<br>(waits on #715's table)"]
+  gpar["teamnave grid-parity:<br>board_cp against tn_late_cp<br>on the grid's overlap (#1199)"]
   jvt --> build
   jdt --> build
   jrt --> build
@@ -473,6 +474,7 @@ flowchart TD
   mask -.-> der
   ff -.-> der
   pend -.-> build
+  files --> gpar
   classDef planned stroke-dasharray: 5 5,fill:#f4f4f4,color:#666
   class pend planned
 ```
@@ -481,10 +483,11 @@ flowchart TD
 | --- | --- |
 | jravan tables, JRDB tables, jra tables, JMA weather table | the store tables of view 3 (`processed/<source>/`): `countries/japan/jravan/`, `countries/japan/jrdb/tables.py`, `countries/japan/logger/compact.py` and `countries/japan/jra/`, and `countries/japan/jma/weather.py` (`processed/jra/weather.parquet`, #925) |
 | availability rules | `countries/japan/frame/rules.py`: each block's rule and availability time from `countries/japan/config/availability.yaml` (#916); spec `docs/specs/as-of.md` |
-| frame build | `countries/japan/frame/build.py` (`build_year`), `countries/japan/frame/cli.py` (`horsetrack japan frame build`), the spine `countries/japan/frame/blocks/spine.py` (#893); the blocks are the other modules of `countries/japan/frame/blocks/`, found by `blocks.registry()`, and `countries/japan/frame/checkpoints.py` keeps the captures behind the board blocks (#899) |
+| frame build | `countries/japan/frame/build.py` (`build_year`), `countries/japan/frame/cli.py` (`horsetrack japan frame build`), the spine `countries/japan/frame/blocks/spine.py` (#893); the blocks are the other modules of `countries/japan/frame/blocks/`, found by `blocks.registry()`, and `countries/japan/frame/checkpoints.py` keeps the captures behind the board blocks (#899) and the one checkpoint grid the JRA-VAN board and pair blocks and the Team-Nave late-board blocks share (`GRID`, `LEGACY`, `CHECKPOINTS`, #1199) |
 | frame files | `$HORSETRACK_DATA_DIR/processed/japan/frame/<panel>/<block>/<year>.parquet` and `_build/`, outside the repository (D21); panels `runners`, `pairs` and `long`; spec `docs/specs/frame.md` |
 | runs | `countries/japan/frame/blocks/runs.py` (#907): every JRA, NAR and overseas run of the form history, built from its sources alone and before the blocks built from the spine; `countries/japan/frame/ck_backfill.py` reads it to fill the CK counts before 2007-10-06 (#918, #919) |
 | data dictionary, frame check | `countries/japan/frame/dictionary.py` and `countries/japan/frame/check.py` (`horsetrack japan frame dictionary` and `frame check`, #895); the committed declarations are `docs/specs/frame-dictionary.md`, the figures stay in the private reports |
+| teamnave grid-parity | `countries/japan/teamnave/grid_parity.py` (#1199): the built `board_<cp>` and `tn_late_<cp>` files compared per grid checkpoint of at most 15 minutes and pool (coverage, equal stamps, the stamp gap, prices agreeing to the tenth); private report, one registry record per run; spec `docs/specs/teamnave.md`, "Grid parity" |
 | loaders | `countries/japan/frame/load.py` (`load_frame`, `load_pairs`, #894), `countries/japan/frame/blocks/captures.py` (`load_captures`, #899), `countries/japan/frame/blocks/runs.py` (`load_runs`, #907): column-scoped reads a year at a time |
 | mask_at | `countries/japan/frame/mask.py` (`mask_at`, `decision_times`, #894): nulls each block's features where its availability is after t, by the block's rule |
 | frame_features | `countries/japan/feature_boundary.py` (`frame_features`, #898): approves a column only as a feature or has column of an `avail` or `static` block of the dictionary, never a `y_` label; the inventory entry is `master_frame` in `countries/japan/config/model_inputs.yaml` |
