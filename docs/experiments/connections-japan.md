@@ -107,10 +107,11 @@ None. The concept is a set of features; no option id is added, and none is ranke
 
 ## Follow-ups filed
 
-None filed by this pull request. Proposed (for the owner to file or decline):
+Each follow-up is on a ticket; the proposed ones wait for the owner to promote them.
 
-- The missing-value study (#1215, #1240) pre-registers no scored quarter before 2013-Q1, so the
-  connections tuning rows stay out of every scored quarter.
-- Fold-clustered intervals on the tuning variants' loss differences to the chosen point, from the
-  records' per-fold metrics.
-- The jockey and trainer change by A/E (#1234) can now read `jockey_ae` and `trainer_ae`.
+- #1240 (wave 2 of the missing-value study; #1215 is wave 1), posted as a constraint on the existing
+  ticket: the study pre-registers no scored quarter before 2013-Q1, so the connections tuning rows
+  stay out of every scored quarter.
+- #1252 (proposed, under epic #1185): fold-clustered intervals on the tuning variants' loss
+  differences to the chosen point, from the records' per-fold metrics.
+- #1234 (proposed): the jockey and trainer change by A/E can now read `jockey_ae` and `trainer_ae`.
