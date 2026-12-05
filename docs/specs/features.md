@@ -168,6 +168,107 @@ yearpack_check.json`) and the excluded-field list (`jrdb/yearpack_excluded_field
 through `write_report`. The concept refuses to build without the list. On 2026-12-05 the overlap is
 zero (packs to 2025, day files from 2026), so nothing is verified and nothing excluded.
 
+## The in-house speed figure (spec 2.2, #1214)
+
+`speed_figure.py`: `figures(runs, *, spec=SPEC)` gives one row per row of the frame's long block
+`runs` (JRA-VAN form: JRA, NAR and overseas), in input order: `horse_id`, `race_id`, `race_date`,
+`figure`, `figure_avail_utc` (the run's own `avail_utc`) and `figure_reason`. The method is the
+plain-JSON `SPEC`, frozen under the registry family `japan-speed-figure-v1` (`FAMILY`) by the
+validation before any scored read; a changed method is a new family.
+
+- **Figure**: the run's adjusted par minus its `finish_time_s / (distance_m / 1000)`, in seconds
+  per 1000 m; higher is faster, and two runners of a race differ by exactly their time difference
+  per km.
+- **Par**: one observation per race, its winning time per km (the `finish_pos` 1 runner; a race
+  whose winner is not in the block, as most overseas fields, adds nothing). The fit for race day D
+  is one weighted least squares over the races of days before D only, each weighted
+  `0.5 ** ((D - d) / 365)` (no hard window): an intercept per cell (jurisdiction, venue, surface,
+  distance_m), an additive offset per going key (jurisdiction, surface, going; `GOOD` the
+  baseline), and one pace slope on the winner's early fraction (winning time minus the winner's
+  last 3F, per km) centred on its cell's decayed mean. The offsets and the slope carry a ridge of 1
+  effective race toward 0. A race without a winner's last 3F (every NAR run) has no pace term. The
+  cell intercepts are eliminated per cell, so the fit keeps per-cell decayed sums and moves one race
+  day at a time: the whole history is scored in one pass, and a day's figures are the same whatever
+  days follow.
+- **No figure** (NaN, never filled), with the reason form carries: scratched or jump
+  (`structurally_undefined`); no time, a time outside 50 to 90 s/km, an unknown going, venue,
+  surface or distance (`not_published`); a cell whose decayed weight is below 10 effective races on
+  the run's day (`history_absent`).
+- **Availability**: a run's figure uses races of earlier days and its own race's winner, all
+  published by the run's `avail_utc` (00:00 JST of the next day).
+- **Validation** (`speed_figure_validation.run_validation(*, ticket, years, decision="T-10",
+  report_path, registry=None)`): freezes `SPEC`, then per JRA race of `years` (development days)
+  the Spearman correlation of the runners' `figure_best3` (form at `decision`) with their finish
+  order, better positive; a race with fewer than two runners with both is skipped. Mean with a
+  normal 95% interval clustered by race day, overall and per year; one registry record; the report
+  through `write_report(..., sources=("jravan",))`. The results are JRA-VAN-derived: private only
+  (D21). The run of #1214 is described in
+  [docs/experiments/speed-figure-japan.md](../experiments/speed-figure-japan.md).
+
+## The form concept: `form` (spec 2.2, #1214)
+
+`form.py` builds horse ability and recent form, the changes since the last run, and JRA-VAN's
+mining DM/TM, every value a float64.
+
+- **Past runs**: the non-scratched `runs` rows of the horse, any jurisdiction, each counted once
+  its `avail_utc` (00:00 JST of the day after its race_date) is at or before the decision time, so no
+  run of the race day counts and form is the same at T-3 and T-10 (only DM and TM can differ).
+  Holdout days' runs are dropped in the scan. "Last k" counts them newest first. The speed figures
+  are computed once per process over every runs file and kept while the files, the holdout days and
+  `SPEC` are unchanged; each year's build records only the runs files up to its year (by
+  walk-forward, later files change no value it reads).
+- **Reasons** (spec 1.2): an unset horse_id has every history feature `history_absent`, a true
+  debut `structurally_undefined` (as is a k-th last run the horse does not have); a JRA-only
+  feature is `history_absent` for a horse without a known JRA run; an item a run lacks
+  `not_published`; a card or runner_extra value whose stamp is after the decision time
+  `not_yet_available`.
+- **Constants**: `HALF_LIFE_DAYS` 180 (every decayed average weighs a run 0.5 ** (days before the
+  race / 180)); `LAYOFF_DAYS` 90; `CLASS_LEVELS` DEBUT = MAIDEN 0, C1 1, C2 2, C3 3, L = OP 4, G3 5,
+  G2 6, G1 7; `STYLE_CUTS` (0.15, 0.4, 0.7); `SMILE_BOUNDS` (1300, 1899, 2100, 2700) m;
+  `HANDEDNESS` (JRA venues and the active NAR venues; Niigata's 1000 m straight is its own
+  direction).
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `last{k}_finish_pct` (k 1..5) | (finish_pos - 1) / (field_size - 1) of the k-th last run | no finish `not_published`; a field of one `structurally_undefined` |
+| `last{k}_margin_lengths` | beaten lengths (`lbw_lengths`) | `not_published` |
+| `last{k}_margin_s` | finish time minus the race's winning time | either missing `not_published` |
+| `last{k}_field_size` | starters | `not_published` |
+| `last{k}_ln_odds` | ln of the final JRA win odds | NAR or overseas run, no odds `not_published` |
+| `last{k}_figure` | the run's speed figure | the figure's reason |
+| `last{k}_is_jra` | 1 JRA, 0 NAR or overseas | - |
+| `form_finish_pct_decayed`, `form_margin_s_decayed` | decayed mean over every known run with the item | none with it `not_published` |
+| `form_figure_decayed` | decayed mean of the figures | none `history_absent` |
+| `figure_best3` | best figure of the last 3 runs with one | none `history_absent` |
+| `figure_trend` | least-squares slope of the last 5 figures over run order (oldest 0) | fewer than two `history_absent` |
+| `style_early_pct` | mean first-call position (pos - 1) / (field_size - 1) over the last 5 runs with corners | none `not_published` |
+| `style_class` | `style_early_pct` cut at `STYLE_CUTS`: 0 front, 1 prominent, 2 midfield, 3 rear | as `style_early_pct` |
+| `style_last3f_rank_pct` | mean within-race last-3F rank (rank - 1) / (n - 1) over the last 5 runs with one (JRA) | no JRA run `history_absent`, else `not_published` |
+| `form_vs_market_decayed` | decayed mean over JRA runs of (win_fav_rank - finish_pos) / (field_size - 1) | no JRA run `history_absent`, else `not_published` |
+| `days_since_last_run` | days since the last known run (spline basis in the model step) | - |
+| `runs_since_layoff`, `second_up`, `third_up` | runs since the last gap of 90+ days (all runs without one); flags for 1 and 2 | - |
+| `class_change` | card class level minus the last run's | a class off the ladder (every NAR run) `not_published` |
+| `distance_change_m`, `distance_band_change` | card distance minus the last run's; 1 when the SMILE band differs | `not_published` / `not_yet_available` |
+| `surface_change`, `venue_change`, `direction_change` | 1 when the card's surface, the spine's venue, the course's direction differ from the last run's | an unknown direction `not_published` |
+| `jockey_change`, `trainer_change` | 1 when the card's code differs from the last run's (plain flags) | `not_published` / `not_yet_available` |
+| `carried_weight_change_kg` | card `actual_wt_kg` minus the last run's (any jurisdiction) | `not_published` / `not_yet_available` |
+| `apprentice_change`, `blinkers_change` | 1 when runner_extra's code differs from the last JRA run's | no JRA run `history_absent`; no row `not_published` |
+| `race_projected_pace` | share of front runners (`style_class` 0) among the race's runners with a style | all true debuts `structurally_undefined`, else none styled `history_absent` |
+| `mining_dm_value`, `mining_dm_rank`, `mining_tm_value`, `mining_tm_rank` | JRA-VAN DM / TM where the row was created by the decision time | created later `not_yet_available`; no row `not_published` |
+
+The Missing column adds to the reasons every history feature has (an unset horse_id
+`history_absent`, a true debut `structurally_undefined`); `-` means those only. The mining features
+are not history features and carry only their own two reasons. Each feature's full text, inputs,
+availability and era note are its `Feature` declaration in `form.py`.
+
+Rulings of #1214: the jockey and trainer changes are plain flags (the change to a better or worse
+one by A/E waits for wave 2's connections concept, spec 2.3); body weight and its change belong to
+the fitness concept (spec 2.4); `race_projected_pace` divides by the runners with a style only;
+`runs_since_layoff` counts every prior run when the horse never had a layoff; a NAR run's class is
+unknown; the carried-weight change is against the last run of any jurisdiction, the equipment
+changes against the last JRA run; days since the last run is stored raw, its spline basis built in
+the model step.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history

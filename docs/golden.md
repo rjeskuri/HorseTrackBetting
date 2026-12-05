@@ -324,6 +324,12 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
   `first_jra_run`, spec 1.5); `jrdb.py` (#1213, spec 2.7: KYI, CYB and KKA indices, codes as strings, KKA
   shrunk rates, `jrdb_printed`, base odds against the board, index rank against price rank).
+- Form and the in-house speed figure (#1214, spec 2.2): `speed_figure.py` (`figures`, one figure per `runs` row,
+  s/km faster than the walk-forward decayed par adjusted for going and pace; `SPEC` frozen as
+  `japan-speed-figure-v1`); `form.py` (the concept `form`: last 5 runs, decayed form, figure best-of-3 and trend,
+  running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
+  `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
+  report, `docs/experiments/speed-figure-japan.md`).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
