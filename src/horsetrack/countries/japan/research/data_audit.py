@@ -50,6 +50,8 @@ from horsetrack.core.eval.holdout import HoldoutConfigError, is_holdout_day
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_withheld, write_report
 from horsetrack.countries.japan.frame import spec
 from horsetrack.countries.japan.frame.blocks import registry
+from horsetrack.countries.japan.jravan.races import FORM_RACES
+from horsetrack.countries.japan.jravan.runners import FORM_RUNNERS
 from horsetrack.countries.japan.jrdb.backfill import FAMILIES as JRDB_FAMILIES
 from horsetrack.countries.japan.teamnave import gaps as tn_gaps
 from horsetrack.countries.japan.teamnave.tables import BUILT_KINDS as TEAMNAVE_KINDS
@@ -94,7 +96,7 @@ _JRAVAN_TABLES = tuple(
     f"jravan/{t}"
     for t in (
         "breeders", "breeding_horses", "career_counts", "course_notes", "dividends",
-        "exclusions", "final_odds", "form_races", "form_runners", "horse_extras",
+        "exclusions", "final_odds", FORM_RACES, FORM_RUNNERS, "horse_extras",
         "horse_pedigree", "horse_runs", "horses", "jockeys", "lineages", "meetings",
         "mining_prediction_versions", "mining_predictions", "owners", "pool_votes", "produce",
         "race_extras", "races", "runner_extras", "runners", "sales", "schedule",
