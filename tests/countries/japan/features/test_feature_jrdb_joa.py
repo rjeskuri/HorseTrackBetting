@@ -97,6 +97,7 @@ FIRST_DAY = date(2003, 10, 4)  # docs/feature-spec.md 2.7
 CP_FACTOR = {"eve": 1.30, "morning": 1.25, "t60": 1.20, "t30": 1.15, "t20": 1.10}
 CP_FACTOR |= {"t11": 1.05, "t6": 1.00}
 CP_MINUTES = {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
+CP_MINUTES |= {f"t{k}": k for k in (55, 50, 45, 40, 35, 25, 15, 10, 5, 4, 3, 2, 1)}  # #1199 grid
 NOT_PUBLISHED = "not_published"
 NOT_YET = "not_yet_available"
 NOT_EXISTING = "source_not_yet_existing"
@@ -112,8 +113,9 @@ BROKEN = "build_failure"
 class Runner:
     """A spine row: `joa` overrides the generic JOA values (None value: blank; `joa` None: not
     printed); `avail` an offset from post_utc (default 00:00 JST of the race day); `board` per
-    checkpoint the win odds (None: no row), `board_avail` per checkpoint an offset from post_utc;
-    `no_post`: the spine has no post time."""
+    checkpoint the win odds (None: no row; a checkpoint it leaves out has the generic odds of
+    CP_FACTOR, and no row where CP_FACTOR has none), `board_avail` per checkpoint an offset from
+    post_utc (needed for 'open'); `no_post`: the spine has no post time."""
 
     starter: Starter
     n: int
@@ -134,6 +136,7 @@ R1 = "jra:2004-05-01:TOK:11"  # the rank race
 R2 = "jra:2004-05-01:TOK:01"  # availability edges; t6 stamped after T-3, t11 after T-10
 R_NOPOST = "jra:2004-05-02:KYO:05"
 R_2005 = "jra:2005-05-07:TOK:01"  # a year without a single printed code
+R_GRID = "jra:2004-05-02:KYO:09"  # grid boards: t4 the latest at T-3, t15 at T-10 (no t11 row)
 
 R1_LS = (8.0, 12.5, 10.0, 6.0, 9.0, None)
 R1_CID = (14.0, 11.0, 11.0, 9.0, 7.0, 12.0)  # the second and third tie
@@ -144,6 +147,11 @@ R1_EVAL = ("A", "B", "C", None, "A", "C")
 R1_EM = (None, "1", None, None, "1", None)
 LATE = {"t6": timedelta(minutes=-2), "t11": timedelta(minutes=-9)}
 NO_BOARD = dict.fromkeys(CHECKPOINTS, None)
+G_LS = (11.0, 7.0, 15.0, 9.0)
+G_CID = (20.0, 26.0, 18.0, 26.0)  # the second and fourth tie
+G_BASE = (6.0, 9.0, 4.0, 10.0)
+G_T4 = (3.0, 7.5, 2.2, 12.0)  # stamped post - 3.5 min: after the generic t6 (post - 5.5)
+G_T15 = (8.0, 2.8, 15.0, 4.4)  # post - 14.5 min: the latest before T-10 once t11 is absent
 
 RUNNERS = (
     runner(R_PRE, 1, 1, "15:35", joa=None),
@@ -188,6 +196,17 @@ RUNNERS = (
     runner(R2, 27, 7, "10:05", joa={BASE: -1.5}, board_avail=LATE),
     runner(R2, 28, 8, "10:05", board=NO_BOARD),
     runner(R_NOPOST, 31, 1, "12:00", joa={BASE: 7.0}, no_post=True),
+    *(
+        runner(
+            R_GRID,
+            51 + i,
+            i + 1,
+            "14:35",
+            joa={LS: G_LS[i], CID: G_CID[i], BASE: G_BASE[i]},
+            board={"t4": G_T4[i], "t15": G_T15[i], "t11": None},
+        )
+        for i in range(4)
+    ),
     runner(R_2005, 41, 1, "12:00", joa=None),
 )
 YEARS = (2003, 2004, 2005)
@@ -226,6 +245,8 @@ def avail_of(r: Runner) -> datetime | None:
 def board_odds(r: Runner, cp: str) -> float | None:
     if cp in r.board:
         return r.board[cp]
+    if cp not in CP_FACTOR:  # a grid checkpoint the runner does not set: no row
+        return None
     return (2.0 + 1.5 * r.starter.horse_no) * CP_FACTOR[cp]
 
 
@@ -346,16 +367,17 @@ def item(r: Runner, column: str, decision: str) -> tuple[object, str | None]:
 
 
 def eligible_odds(r: Runner, decision: str) -> tuple[str, float] | None:
-    """(cp, odds) of the positive board row with the latest avail at or before the decision."""
+    """(cp, odds) of the positive board row with the latest avail at or before the decision; one
+    avail on several rows goes to the later checkpoint in CHECKPOINTS order."""
     at = decision_at(r, decision)
     found = [
-        (board_avail(r, cp), cp)
+        (board_avail(r, cp), CHECKPOINTS.index(cp), cp)
         for cp in CHECKPOINTS
         if (board_odds(r, cp) or 0.0) > 0 and board_avail(r, cp) <= at
     ]
     if not found:
         return None
-    cp = max(found)[1]
+    cp = max(found)[2]
     return cp, float(board_odds(r, cp))
 
 
@@ -509,6 +531,28 @@ def test_base_odds_ratio_uses_the_latest_board_eligible_at_each_decision_time(da
         # R1 by hand: base 2.4 over the t6 price 2.0 at T-3, over the t11 price 3.5 at T-10
         assert_value(rows[10], RATIO, math.log(2.4 / (2.0 if decision == "T-3" else 3.5)), decision)
         assert_missing(rows[28], RATIO, NOT_YET, (decision, "no board row"))
+
+
+def test_a_grid_checkpoint_board_prices_the_ratio_and_the_rank_gaps(data: Path) -> None:
+    """R_GRID, by hand: t4 (post - 3.5) is each runner's latest eligible board at T-3, after the
+    generic t6; t15 (post - 14.5) at T-10, t11 being absent and t10 not written. ls ranks
+    (2, 4, 1, 3), cid ranks (3, 1, 4, 1) with the tie, t4 price ranks (2, 3, 1, 4), t15 price
+    ranks (3, 1, 4, 2)."""
+    hand = {
+        "T-3": ("t4", G_T4, {LS_GAP: (0, 1, 0, -1), CID_GAP: (1, -2, 3, -3)}),
+        "T-10": ("t15", G_T15, {LS_GAP: (-1, 3, -3, 1), CID_GAP: (0, 0, 0, -1)}),
+    }
+    race = [r for r in RUNNERS if r.starter.race_id == R_GRID]
+    assert len(race) == 4
+    for decision, (cp, odds, gaps) in hand.items():
+        build_concept(NAME, decision, 2004)
+        rows = rows_of(data, decision, 2004)
+        for i, r in enumerate(race):
+            row, where = rows[r.starter.key], (decision, i)
+            assert eligible_odds(r, decision) == (cp, odds[i]), where
+            assert_value(row, RATIO, math.log(G_BASE[i] / odds[i]), where)
+            for gap, want in gaps.items():
+                assert_value(row, gap, float(want[i]), (where, gap))
 
 
 def test_index_rank_minus_price_rank_within_the_race(data: Path) -> None:
