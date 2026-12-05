@@ -16,7 +16,8 @@ Outputs, both private JSON through `core.eval.reports.write_report` (refused ins
   whose values differ), `days_without_overlap` (real-time day files without a pack member),
   `days_not_real_time` (day files fetched on or after the race day), and a plain `summary`;
 - the excluded-field list (`excluded_path()`): `{"fields": [{"family", "field"}]}`, every field
-  with a revised value on a compared day. The `jrdb` feature concept never builds those fields.
+  with a revised value on a compared day. The `jrdb` and `jrdb_joa` feature concepts never build
+  those fields.
 """
 
 from __future__ import annotations

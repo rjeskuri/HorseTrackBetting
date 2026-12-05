@@ -85,6 +85,7 @@ from horsetrack.countries.japan.shadow.day import shadow_day_command
 from horsetrack.countries.japan.studies.ability import ability_study_command
 from horsetrack.countries.japan.studies.debut_members import debut_members_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
+from horsetrack.countries.japan.studies.training_span_run import training_span_command
 from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
 app = typer.Typer(no_args_is_help=True)
@@ -110,6 +111,7 @@ japan.command("nowcast-fit")(nowcast_fit_command)
 japan.command("ordering-fit")(ordering_fit_command)
 japan.command("ability-study")(ability_study_command)
 japan.command("debut-members")(debut_members_command)
+japan.command("training-span")(training_span_command)
 japan.command("coverage")(coverage_command)
 japan.command("data-audit")(data_audit_command)
 japan.command("leaderboard")(leaderboard_command)
