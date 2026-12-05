@@ -292,6 +292,83 @@ unknown; the carried-weight change is against the last run of any jurisdiction, 
 changes against the last JRA run; days since the last run is stored raw, its spline basis built in
 the model step.
 
+## The connections concept: `connections` (spec 2.3, #1236)
+
+`connections.py` builds the jockey's and the trainer's records, decayed and shrunk with their
+exposure, the jockey-trainer pair and the trainer by the horse's run number, every value a float64.
+
+- **Rides**: the JRA rows of `runs`, not scratched, each counted once its `avail_utc` (00:00 JST of
+  the day after its race_date) is at or before the decision time, so no ride of the race day counts
+  and a value is the same at T-3 and T-10 unless the card is stamped between them. Holdout days'
+  runs are dropped in the scan. NAR and overseas rows carry other bodies' codes for the people, part
+  of their fields and no price: they count only as the horse's history (`SPEC["jurisdictions"]`).
+  won = `finish_pos` 1, top3 = `finish_pos` <= 3, q = (1/O) / sum (1/O) over the race's starters
+  with a final win price (spec 1.3); a JRA race without prices adds to the rates, not the A/E.
+- **Decay and shrinkage**: a ride weighs w = 0.5 ** (days before the race / 730). A cell has
+  `<cell>_starts` = sum w and, with k = 100 and its population's decayed means p (win), p3 (top 3),
+  p' (win over priced rides) and qbar (mean q), pooled over every known ride of its kind (all
+  people, the same weights): win = (sum w won + k p) / (starts + k), top3 alike with p3, ae =
+  (sum' w won + k p') / (sum' w q + k qbar) over the priced rides. The pair is shrunk toward the
+  product of the separate rates on the odds scale, logit(m) = logit(jockey_win) +
+  logit(trainer_win) - logit(p) (top 3 alike), its A/E toward jockey_ae x trainer_ae / (p' / qbar).
+- **The race's people**: the card's `jockey_code` and `trainer_code`, only where `has_card` is 1 and
+  `card_avail_utc` is at or before the decision time; never the race's own `runs` row (its final
+  codes). The people masters are not read (static current values).
+- **Reasons** (spec 1.2): a card stamped after the decision time makes every feature of the runner
+  `not_yet_available`; no card, or no code for a person, `not_published` for that person's
+  features and the pair's, starts included (likewise a split whose card surface, distance or
+  spine venue is missing); a known person without a ride in a cell has starts 0.0 and its rates
+  `history_absent`; the run and campaign cells are `history_absent` for an unset horse_id, the
+  campaign cell `structurally_undefined` for a true debut.
+- **Constants**: `SPEC`, frozen as `japan-connections-v1` (hash
+  `5834c5a66c024e757968e0f0827730fc71d8c49dad14329b32fd8a4e0bcf5610`): `half_life_days` 730 and
+  `prior_starts` 100 for the whole concept, chosen over `grid` (half-lives 30, 60, 120, 180, 365,
+  730, 1460, 2920 days x priors 1, 2, 5, 10, 20, 50, 100, 200, 500 starts) on the rides before
+  `tuned_until` 2013-01-01; `jurisdictions` `["jra"]`; `price_bands` fav [1, 5), mid [5, 20), long
+  [20, inf) of the final win odds (`PRICE_BANDS`); `objective` (below). `INDEX_CAP` 4; the SMILE
+  bands, `LAYOFF_DAYS` and `CLASS_LEVELS` are form's.
+- **Tuning** (`tune(runs, *, until, grid=None)`): chronological CV over calendar-year folds of the
+  rides before `until` (the first year history only), each ride forecast from the rides of earlier
+  days. The objective is the pooled mean Bernoulli log loss of four forecasts of each ride's win:
+  the jockey's and the trainer's shrunk win rate, and q times their shrunk A/E (priced rides,
+  clipped to [1e-6, 1 - 1e-6]); the lowest wins, the first in grid order on a tie. Win only: it is
+  the outcome the spec's primary metric scores (winner log loss), and top 3 shares the same h and
+  k. `run_tuning(*, ticket, report_path, until=None, grid=None, registry=None)` is the run on the
+  real `runs`: one registry record per grid point (`P<ticket>`, variant `h<h>-k<k>`, metrics per
+  fold), a `failed` record on a failure, the private report through `write_report(...,
+  sources=("jravan",))`. `freeze_spec(registry=None)` freezes `SPEC`. `coverage_report(path)`
+  writes the built store's rows, coverage and reasons by year and decision time (from the
+  manifests) privately. The run of #1236 is described in
+  [docs/experiments/connections-japan.md](../experiments/connections-japan.md).
+
+| Cell (each with `_win`, `_top3`, `_ae`, `_starts`) | The rides | Follows |
+|---|---|---|
+| `jockey`, `trainer` | every ride of the card's person | the person |
+| `jockey_surface_distance`, `trainer_surface_distance` | on the card's surface and SMILE band | the race |
+| `jockey_venue`, `trainer_venue` | at the spine's venue | the race |
+| `jockey_debut`, `trainer_debut` | a horse's first run in any jurisdiction | the person |
+| `jockey_layoff`, `trainer_layoff` | first up after a layoff: the previous run (any jurisdiction) 90+ days before | the person |
+| `jockey_transfer`, `trainer_transfer` | first run after a transfer: the previous run under another trainer_code | the person |
+| `jockey_class_drop`, `trainer_class_drop` | a class level below the previous run's (a class off the ladder is no drop) | the person |
+| `jockey_price_fav`, `_mid`, `_long` | the jockey's rides at final win odds in the band | the person |
+| `jockey_trainer` | the card's jockey with the card's trainer, shrunk toward the product | the pair |
+| `trainer_run_index` | at the runner's run index with the trainer (1 + earlier runs with it: 1, 2, 3, 4+) | the runner |
+| `trainer_up_index` | at the runner's campaign index (1 + `runs_since_layoff`: 1 first up, 2, 3, 4+; none on a debut) | the runner |
+
+The runner's own indices come from its known runs (any jurisdiction) and the card's trainer: a
+true debut has run index 1 and no campaign index. Each feature's full text, inputs, availability
+and era note are its `Feature` declaration in `connections.py`.
+
+Rulings of #1236: starts are 0.0 (a value) with the rates `history_absent` for a known person
+without a ride in the cell; the A/E counts wins only; one half-life and one prior for the whole
+concept; the pair is shrunk toward the product on the odds scale relative to the population and
+its A/E toward the product of the A/Es over the population's; the surface x distance, venue and run
+number cells follow the race and runner, the situation and price-band cells are columns of the
+person; the venue alone (no course split); SMILE distance bands; price bands on the final win
+odds; situations from the horse's any-jurisdiction history, a NAR class never a drop; the campaign
+index is 1 + form's `runs_since_layoff`; no people master is read; a card stamped after the
+decision time makes every feature of the runner `not_yet_available`.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history
