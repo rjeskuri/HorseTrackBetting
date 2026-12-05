@@ -356,7 +356,11 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
 - Fitness (spec 2.4): `body_weight.py` (#1238, the concept `body_weight`: the announced weight from
   `card_weights`, counting only from its `card_weights_avail_utc` stamp; the change from the newest known past
   weight, the deviation from the horse's decayed normal and its z within the horse, `first_weigh_in` for a true
-  debut).
+  debut); `workouts.py` (#1237, the concept `workouts`: JRA-VAN workouts dated before the race counted over 14,
+  28 and 56 days, days since the last, the coverage exposure from `jv_workouts`; final-furlong and overall times
+  against a walk-forward par per centre, course and season, latest, best and trend; JRDB's CYB training
+  evaluation and CHA effort one-hot; workouts in 28 days and the best final furlong against the trainer's decayed
+  pattern over his earlier runners; an unobserved window NaN `source_not_yet_existing`, never 0).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
