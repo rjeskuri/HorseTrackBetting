@@ -138,6 +138,34 @@ rows on one side only.
   known at the decision time from the frame. Both read the runs files up to the rows' last year,
   column-scoped and narrowed to the rows' horses in the scan.
 
+## The JRDB concept: `jrdb` (spec 2.7, #1213)
+
+`jrdb.py` builds JRDB's curated features from the frame blocks `jrdb_kyi`, `jrdb_cyb` and
+`jrdb_kka` and the built `board_<cp>` blocks (until #1199's grid lands), column-scoped. JOA waits
+for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only.
+
+- An item counts only where `jrdb_<fam>_avail_utc` is at or before the decision time. Reasons, first
+  match: a field the year-pack check excluded `build_failure`; a race day before `COVERAGE[<fam>]`
+  `source_not_yet_existing`; not printed `not_published`; printed after the decision
+  `not_yet_available`; a blank item `not_published`.
+- `INDICES` (numbers) and `CODES` (native categorical strings, 1.0 read as "1", never a number: spec
+  1.3) are two explicit, disjoint lists; each feature takes its frame column's name.
+- `KKA_GROUPS`: `jrdb_kka_<g>_starts` and the win and top-3 rates (k + M p) / (n + M), M = 10
+  pseudo-starts, p the group's pooled rate over the KKA rows of earlier race days (shrunk by 100
+  pseudo-starts toward 1/14 and 3/14), so no later day changes an earlier row.
+- `jrdb_printed` (1 printed and available, 0 not printed), `jrdb_base_odds_log_ratio` (ln of KYI's
+  base odds over the win odds of the board row with the latest avail at or before the decision),
+  `jrdb_idm_rank_gap` and `jrdb_total_index_rank_gap` (index rank minus price rank in the race).
+- No live builder yet: the frame holds no race-day JRDB rows.
+
+**The year-pack check** (`jrdb/yearpack.py`, `check()`): per family (KYI, CYB, KKA, TYB, CHA, JOA),
+each race day held both as a year-pack member and as a day file fetched before 00:00 JST of the race
+day is parsed from both archives and compared field by field on (race_key, horse_no); holdout days
+are never opened, `raw/jrdb` only read. It writes a private report (`reports/jrdb/
+yearpack_check.json`) and the excluded-field list (`jrdb/yearpack_excluded_fields.json`), both
+through `write_report`. The concept refuses to build without the list. On 2026-12-05 the overlap is
+zero (packs to 2025, day files from 2026), so nothing is verified and nothing excluded.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history
