@@ -2,10 +2,11 @@
 
 Inputs: the frame blocks `jrdb_kyi`, `jrdb_cyb`, `jrdb_kka` (#910: `jrdb_<fam>_*` with
 `jrdb_<fam>_avail_utc` and `has_jrdb_<fam>`) and `board_<cp>` for each cp of
-`frame.checkpoints.CHECKPOINTS` that is built (until #1199's grid lands), read column-scoped and
-joined to the spine on (race_id, horse_id); and the JRDB year-pack check's excluded-field list
-(`jrdb.yearpack`). JOA is the concept `jrdb_joa` (`jrdb_joa.py`, #1225), which shares this module's
-helpers; CHA is wave 2 and TYB a label: neither is read here.
+`frame.checkpoints.CHECKPOINTS` that is built (#1199's grid and the legacy t11, t6; a tie in
+avail_utc goes to the later name in that order), read column-scoped and joined to the spine on
+(race_id, horse_id); and the JRDB year-pack check's excluded-field list (`jrdb.yearpack`). JOA is
+the concept `jrdb_joa` (`jrdb_joa.py`, #1225), which shares this module's helpers; CHA is wave 2
+and TYB a label: neither is read here.
 
 Availability (spec 1.1): a JRDB item counts only where `jrdb_<fam>_avail_utc` is at or before the
 decision time, post_utc minus 3 or 10 minutes (00:00 JST of the race day without a post time).

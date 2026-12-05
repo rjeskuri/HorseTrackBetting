@@ -1,21 +1,25 @@
-"""The WIN and PLACE board checkpoint blocks (#900, docs/specs/frame.md, "The board checkpoint
-blocks"): `board_<cp>` for each cp in `frame.checkpoints.CHECKPOINTS`, one row per spine runner
-holding the race's board at that checkpoint.
+"""The WIN and PLACE board checkpoint blocks (#900, #1199; docs/specs/frame.md, "The board
+checkpoint blocks"): `board_<cp>` for each cp in `frame.checkpoints.CHECKPOINTS` (the grid and
+the legacy t11 and t6), one row per spine runner holding the race's board at that checkpoint.
 
 - The board of a race at cp is `checkpoint_rows(day, checkpoint=cp, lag=)` applied to each of the
   year's JRA-VAN history day files, read as the capture panel reads them (`captures.read_days`:
-  one day at a time, column-scoped, no holdout day opened, under `captures.board_lag()`). So eve
-  and morning are the kept capture of that kind, and t60 to t6 the latest non-post-close row of
-  each (pool, combination) stamped at or before post - k min, whether or not the panel keeps that
-  capture: t11 and t6 are `board.snapshot.history_checkpoint`. For the t checkpoints only the WIN
-  and PLACE rows and the four pool totals are read (each (pool, combination) is taken on its own).
+  one day at a time, column-scoped, no holdout day opened, under `captures.board_lag()`). So open
+  is each pool's first board, eve the kept eve capture, morning the as-of board at 09:00 JST and
+  t60 to t1 the latest non-post-close row of each (pool, combination) stamped at or before
+  post - max(k, post_close_min) min, whether or not the panel keeps that capture: t11 and t6 are
+  `board.snapshot.history_checkpoint`. For every checkpoint but eve and open (capture rules, read
+  on the whole day file) only the WIN and PLACE rows and the four pool totals are read (each
+  (pool, combination) is taken on its own).
 - Per runner (the spine's horse_no): `stamp_utc`, the stamp of its WIN row used (its PLACE row's
-  without one); `age_s`, the row's post_utc - that stamp in seconds; `win_odds`, `place_lo`,
-  `place_hi` (null where unpriced or scratched); `scratched` (the WIN or PLACE row used is 'SCR',
-  '****' or '----'); the race's `__pool__` investments of WIN, PLACE, BRACKET_QUINELLA and
-  QUINELLA on that board; `avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and
-  pool-total rows used; and `has_board_<cp>` (1 when the runner has a WIN or PLACE row at cp, else
-  0 with every other column null). Counted: `rows_without_board_<cp>`.
+  without one); `age_s`, the board's age at its checkpoint in seconds, the checkpoint's time
+  (`checkpoints.checkpoint_utc`: post - k min at t<k>, 00:00 JST of the race date at eve, 09:00
+  JST at morning, the stamp itself at open) - that stamp; `win_odds`, `place_lo`, `place_hi`
+  (null where unpriced or scratched); `scratched` (the WIN or PLACE row used is 'SCR', '****' or
+  '----'); the race's `__pool__` investments of WIN, PLACE, BRACKET_QUINELLA and QUINELLA on that
+  board; `avail_utc`, the latest stamp + lag_s among the race's WIN, PLACE and pool-total rows
+  used; and `has_board_<cp>` (1 when the runner has a WIN or PLACE row at cp, else 0 with every
+  other column null). Counted: `rows_without_board_<cp>`.
 """
 
 from __future__ import annotations
@@ -31,6 +35,8 @@ from horsetrack.countries.japan.frame.checkpoints import (
     CHECKPOINTS,
     MINUTES,
     checkpoint_rows,
+    checkpoint_time_text,
+    checkpoint_utc,
     is_scratch,
 )
 from horsetrack.countries.japan.frame.rules import block_rule
@@ -40,11 +46,13 @@ from horsetrack.countries.japan.odds_log import POOL_TOTAL
 TABLE = "odds_timeseries"
 POOL_COLUMNS = captures.POOL_COLUMNS
 _HORSE_POOLS = ["WIN", "PLACE"]
-# the rows a t checkpoint uses: WIN and PLACE prices and the four pool totals (DNF: either term)
-_T_FILTERS = [
+# the rows a checkpoint other than eve and open reads: WIN and PLACE prices and the four pool
+# totals (DNF: either term)
+_FILTERS = [
     [("pool", "in", _HORSE_POOLS), ("combination", "!=", POOL_TOTAL)],
     [("pool", "in", list(POOL_COLUMNS)), ("combination", "==", POOL_TOTAL)],
 ]
+_CAPTURE_RULES = ("eve", "open")  # whole captures: read on every row of the day file
 _SOURCE = f"jravan/{TABLE}"
 _UTC = "datetime64[us, UTC]"
 _SUFFIX_TYPES = {
@@ -66,11 +74,14 @@ _DTYPE_NAMES = {
 
 
 def _rule(cp: str) -> str:
-    where = (
-        f"the kept {cp} capture (frame.checkpoints.kept_captures)"
-        if cp not in MINUTES
-        else f"the latest row of each (pool, combination) at or before post - {MINUTES[cp]} min"
-    )
+    if cp in MINUTES:
+        where = f"the latest row of each (pool, combination) at or before post - {MINUTES[cp]} min"
+    elif cp == "eve":
+        where = "the kept eve capture (frame.checkpoints.kept_captures)"
+    elif cp == "open":
+        where = "each pool's first board (its earliest non-post-close stamp)"
+    else:
+        where = "the latest row of each (pool, combination) at or before 09:00 JST"
     return (
         f"{block_rule(TABLE)}: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); "
         f"{where}"
@@ -104,8 +115,8 @@ def _columns(cp: str) -> list[Column]:
         ),
         feature(
             "age_s",
-            f"{_SOURCE}.post_utc - snapshot_utc",
-            "seconds from the stamp to the scheduled post",
+            f"{_SOURCE}.post_utc, snapshot_utc",
+            f"the board's age at {cp}: seconds from stamp_utc to {checkpoint_time_text(cp)}",
         ),
         feature("win_odds", f"{_SOURCE}.odds (WIN)", "null where unpriced or scratched"),
         feature("place_lo", f"{_SOURCE}.odds (PLACE)", "null where unpriced or scratched"),
@@ -136,7 +147,8 @@ def _columns(cp: str) -> list[Column]:
 
 
 def _runner_rows(rows: pd.DataFrame, lag: BoardLag) -> pd.DataFrame:
-    """One row per (race_id, horse_no) of a day's checkpoint rows, with the block's suffixes."""
+    """One row per (race_id, horse_no) of a day's checkpoint rows, with the block's suffixes but
+    `age_s` (`_aged` adds it) and `post_utc`, the post of the row used."""
     horses = rows.loc[rows["pool"].isin(_HORSE_POOLS) & (rows["combination"] != POOL_TOTAL)]
     totals = rows.loc[rows["pool"].isin(list(POOL_COLUMNS)) & (rows["combination"] == POOL_TOTAL)]
     used = pd.concat([horses[["race_id", "snapshot_utc"]], totals[["race_id", "snapshot_utc"]]])
@@ -169,7 +181,7 @@ def _runner_rows(rows: pd.DataFrame, lag: BoardLag) -> pd.DataFrame:
             "race_id": out["race_id"],
             "horse_no": out["horse_no"],
             "stamp_utc": stamp,
-            "age_s": (post - stamp).dt.total_seconds(),
+            "post_utc": post,
             "win_odds": out["w_odds"].astype("float64").where(priced),
             "place_lo": out["p_odds"].astype("float64").where(priced),
             "place_hi": out["p_odds_hi"].astype("float64").where(priced),
@@ -184,13 +196,19 @@ def _runner_rows(rows: pd.DataFrame, lag: BoardLag) -> pd.DataFrame:
     return frame.assign(avail_utc=frame["race_id"].map(avail).astype(_UTC))
 
 
+def _aged(frame: pd.DataFrame, cp: str) -> pd.DataFrame:
+    """`frame` (`_runner_rows`') with `age_s`, the board's age at `cp` in seconds."""
+    at = checkpoint_utc(cp, frame["race_id"], frame["post_utc"], frame["stamp_utc"])
+    return frame.assign(age_s=(at - frame["stamp_utc"]).dt.total_seconds()).drop(columns="post_utc")
+
+
 def _build(cp: str, year: int, spine: pd.DataFrame) -> pd.DataFrame:
     name = f"board_{cp}"
     lag = captures.board_lag()  # BoardLagUnknown stops the build before any day is read
     runners = captures.spine_runners(spine)
-    filters = _T_FILTERS if cp in MINUTES else None
+    filters = None if cp in _CAPTURE_RULES else _FILTERS
     parts = [
-        _runner_rows(checkpoint_rows(day, checkpoint=cp, lag=lag), lag)
+        _aged(_runner_rows(checkpoint_rows(day, checkpoint=cp, lag=lag), lag), cp)
         for day in captures.read_days(year, spine, runners, filters=filters)
         if not day.empty
     ]

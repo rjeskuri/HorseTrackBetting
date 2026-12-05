@@ -15,17 +15,23 @@ how a block reads its sources.
   days (#908); `read_file` reads a Parquet file that is not a store table (column-scoped, with
   filters) and records it as an input the same way; `add_input` records another file a block
   reads as an input (#899).
+- `sharing()` (entered by `frame.build.build_year` around each run of consecutive named blocks of
+  one module in a year) lets those blocks share one value through `shared(key, make)`, such as
+  the year's boards every pair block reads (#1199); a block that uses a shared value calls
+  `replay` with what computing it read and counted (kept with the value via `collecting(into)`),
+  so every block's build record still lists the inputs its rows come from. The values are freed
+  when the run ends.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 import pandas as pd
 import pyarrow as pa
@@ -116,13 +122,49 @@ _COLLECTED: ContextVar[Collected | None] = ContextVar("frame_collected", default
 
 
 @contextlib.contextmanager
-def collecting() -> Iterator[Collected]:
-    """Collect the reads and counts of the block built inside (the build's, per block)."""
-    token = _COLLECTED.set(collected := Collected())
+def collecting(into: Collected | None = None) -> Iterator[Collected]:
+    """Collect the reads and counts of the block built inside (the build's, per block), into
+    `into` (adding to what it holds) when given, else into a new `Collected`."""
+    token = _COLLECTED.set(collected := Collected() if into is None else into)
     try:
         yield collected
     finally:
         _COLLECTED.reset(token)
+
+
+def replay(collected: Collected) -> None:
+    """Add `collected`'s inputs and counts to the block being built (what computing a shared
+    value read and counted, for each block that uses it)."""
+    current = _COLLECTED.get()
+    if current is not None:
+        current.inputs.update(collected.inputs)
+    for name, value in collected.counts.items():
+        count(name, value)
+
+
+_T = TypeVar("_T")
+_SHARED: ContextVar[dict[Hashable, object] | None] = ContextVar("frame_shared", default=None)
+
+
+@contextlib.contextmanager
+def sharing() -> Iterator[None]:
+    """Let the blocks built inside share values (`shared`); they are freed on exit."""
+    token = _SHARED.set({})
+    try:
+        yield
+    finally:
+        _SHARED.reset(token)
+
+
+def shared(key: Hashable, make: Callable[[], _T]) -> _T:
+    """The value kept under `key` inside `sharing()`, `make()` the first time; outside it a new
+    `make()` at every call. What computing it reads and counts is the caller's to `replay`."""
+    values = _SHARED.get()
+    if values is None:
+        return make()
+    if key not in values:
+        values[key] = make()
+    return values[key]  # type: ignore[return-value]
 
 
 def read_year(

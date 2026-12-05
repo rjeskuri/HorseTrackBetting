@@ -1041,7 +1041,9 @@ def test_discovery_reads_the_registry_a_fixed_number_of_times(registry, out_dir,
     assert max(counts.values()) <= 10, counts
 
 
-BOARDED = (6, 11, 20, 30, 60)  # the frame's board_t<k> blocks (frame/checkpoints.MINUTES)
+# the frame's board_t<k> blocks (frame/checkpoints.MINUTES): #1199's grid, every 5 minutes from 60
+# to 5, then 4 to 1, and the legacy 11 and 6
+BOARDED = (60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 4, 3, 2, 1, 11, 6)
 UNBOARDED_FAMILY = "japan-synth-coplacer-refine-v1"
 
 
@@ -1055,7 +1057,7 @@ def write_ledger_file(bets: pd.DataFrame, path: Path) -> None:
     pq.write_table(pa.Table.from_pandas(bets, schema=SCHEMA, preserve_index=False), path)
 
 
-@pytest.mark.parametrize("k", [2, 3, 45])
+@pytest.mark.parametrize("k", [7, 12, 90])
 def test_the_command_refuses_a_ledger_checkpoint_without_a_t_k_board(k, data_dir, monkeypatch):
     from typer.testing import CliRunner
 

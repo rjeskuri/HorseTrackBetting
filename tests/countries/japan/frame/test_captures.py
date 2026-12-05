@@ -3,7 +3,9 @@
 Contract pinned here (the coder follows it):
 
 - `frame.checkpoints`: `CHECKPOINTS == ('eve', 'morning', 't60', 't30', 't20', 't11', 't6')`,
-  `MINUTES == {'t60': 60, 't30': 30, 't20': 20, 't11': 11, 't6': 6}`.
+  `MINUTES == {'t60': 60, 't30': 30, 't20': 20, 't11': 11, 't6': 6}` (#1199 widens both to the
+  grid and makes the morning checkpoint the board at 09:00 JST; `kept_captures` and its 07:00
+  JST morning kind are unchanged).
   - `kept_captures(day, *, lag)` takes a day file as a DataFrame (`logger.compact.SCHEMA` columns,
     as `pq.read_table(...).to_pandas()` gives it) and returns the rows of its kept captures, every
     row of each, with a `kind` column: 'eve' (each race's latest capture stamped before 00:00 JST
@@ -477,11 +479,21 @@ def test_eve_close_morning_open_and_the_t60_to_t6_window_are_kept(data: Path) ->
                     zip(mine["pool"], mine["combination"], strict=True)
                 ), (board.race_id, stamp)
 
-    # eve and morning checkpoints are those captures' rows, one per race, pool and combination
+    # the eve checkpoint is the eve capture's rows, one per race, pool and combination; the
+    # morning checkpoint (#1199) is the board at 09:00 JST (2025-03-01T00:00Z), by hand, not the
+    # panel's morning kind: TOK:11's 22:30Z capture (kept by no kind), TOK:01's 23:30Z one
+    morning_at_nine = {
+        R11.race_id: "2025-02-28T22:30Z",
+        R01.race_id: "2025-02-28T23:30Z",
+        R05.race_id: "2025-02-28T23:00Z",
+    }
     for checkpoint in ("eve", "morning"):
         rows = checkpoint_rows(day, checkpoint=checkpoint, lag=LAG_3)
         for board in DAY_BOARDS:
-            want = [s for s, k in board.stamps if k == checkpoint]
+            if checkpoint == "morning":
+                want = [morning_at_nine[board.race_id]]
+            else:
+                want = [s for s, k in board.stamps if k == checkpoint]
             mine = rows.loc[rows["race_id"] == board.race_id]
             if not want:
                 assert mine.empty, (board.race_id, checkpoint)
@@ -719,8 +731,13 @@ def test_checkpoint_rows_equal_history_checkpoint_at_t11_and_t6() -> None:
 
 
 def test_t60_t30_t20_take_the_latest_row_stamped_at_or_before_post_minus_k() -> None:
-    assert CHECKPOINTS == ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
-    assert MINUTES == {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
+    # #1199: the grid and the legacy t11 and t6 (tests/countries/japan/frame/
+    # test_checkpoint_grid.py pins the grid's rules)
+    grid = ("open", "eve", "morning", "t60", "t55", "t50", "t45", "t40", "t35", "t30", "t25")
+    grid += ("t20", "t15", "t10", "t5", "t4", "t3", "t2", "t1")
+    assert CHECKPOINTS == (*grid, "t11", "t6")
+    assert MINUTES == {cp: int(cp[1:]) for cp in CHECKPOINTS if cp.startswith("t")}
+    assert set(MINUTES) == {cp for cp in CHECKPOINTS if cp not in ("open", "eve", "morning")}
     day = day_frame(DAY_BOARDS, drop=_drop_r01_horse2_win)
     # checkpoint -> race -> the stamp of its rows, by hand; exceptions per (pool, combination)
     stamps = {
