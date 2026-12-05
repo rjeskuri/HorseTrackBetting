@@ -10,6 +10,13 @@ pack answering 404/410 is recorded missing and its year's day files are asked fo
 in the same run. A file recorded missing is asked for again only with --retry-missing. Requests,
 the stop rule, the closed hours, the manifest, the unpacking and the login are fetch.py's own code.
 
+JOA by carrier (#984): JRDB serves no JOA folder; JOA comes inside the PACI eve bundle, day files
+only. For JOA the plan is the PACI day file /member/datazip/Paci/<yyyy>/PACI<yymmdd>.zip of every
+race day in the range from frame.spec.FRAME_START on (whatever --from says), under the day-file
+rules above, never a pack. It is stored and recorded as a day file (raw/jrdb/PACI/), and only its
+JOA .txt members are unpacked, into raw/jrdb/JOA/. A held PACI zip on disk (not a holdout day) is
+not asked for again: a real run unpacks its JOA members from disk before the first request.
+
 Seam, looked up at call time: `_utc_now()`, the aware UTC now.
 """
 
@@ -29,14 +36,17 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout
 from horsetrack.core.ingest.fetcher import Fetcher, OriginAuth
+from horsetrack.countries.japan.frame.spec import FRAME_START
 from horsetrack.countries.japan.jrdb import fetch
 from horsetrack.countries.japan.jrdb.fetch import CLOSED, ORIGIN, SOURCE, TOKYO, Item, Stop
 
 COUNTRY = "japan"
 FIRST_YEAR = 1999
 NEW_FAMILIES = ("JOA", "OZ", "OW", "OU", "OT", "HJC")  # never pulled before #923
-FAMILIES = (*fetch.ZIP_FAMILIES, *NEW_FAMILIES)  # all at the datazip shapes; no lzh family
+FAMILIES = (*fetch.ZIP_FAMILIES, *NEW_FAMILIES)  # the datazip shapes, JOA by carrier; no lzh family
+CARRIED, CARRIER = "JOA", "PACI"  # JOA has no JRDB folder: it comes inside PACI's day files (#984)
 _YEAR = re.compile(r"[0-9]{4}")
+_LETTERS = re.compile(r"[A-Za-z]*")
 
 
 def _utc_now() -> datetime:
@@ -56,12 +66,29 @@ class Pack(Item):
         return f"/member/datazip/{self.family.capitalize()}/{self.name}.zip"
 
 
+class Carried(Item):
+    """JOA's carrier: `Carried(CARRIER, day)`, PACI's day file, fetched, stored and recorded as a
+    day file is (raw/jrdb/PACI/PACI<yymmdd>.zip), of which only JOA's .txt members are unpacked,
+    into raw/jrdb/JOA/ under their base names; every other member stays in the zip."""
+
+    @property
+    def folder(self) -> str:
+        return CARRIED
+
+    def keeps(self, member: str) -> bool:
+        """JOA's member: its name starts with the letters JOA and no others, in any case, as
+        `tables.collect` tells a family's file (JOA251205.txt, not KYI251205JOA.txt)."""
+        letters = _LETTERS.match(member)
+        return letters is not None and letters[0].upper() == CARRIED
+
+
 @dataclass
 class Plan:
     packs: list[Pack] = field(default_factory=list)
     days: list[Item] = field(default_factory=list)
     fallback: dict[Pack, list[Item]] = field(default_factory=dict)  # a pack's year as day files
     left_out: Counter[str] = field(default_factory=Counter)  # held, missing, holdout
+    unpack: list[Carried] = field(default_factory=list)  # held carriers on disk, not holdout days
 
 
 def race_days() -> list[date]:
@@ -123,12 +150,20 @@ def plan(
     retry_missing: bool,
 ) -> Plan:
     """What a run from 1 January `first` to `last` requests: packs, then day files (family by
-    family, in time order), with the day files that stand in for each pack should it be missing."""
+    family, in time order), with the day files that stand in for each pack should it be missing.
+    JOA's day files are PACI's, from FRAME_START on; the held ones on disk are `unpack`."""
     out = Plan()
     held, missing = fetch._holdings(manifest), _recorded_missing(manifest)
     clean: dict[int, bool] = {}
     candidates: list[Item] = []
     for family in families:
+        if family == CARRIED:  # never a pack; nothing before FRAME_START is asked for
+            floor = max(date(first, 1, 1), FRAME_START)
+            carried = [Carried(CARRIER, d) for d in days if floor <= d <= last]
+            out.unpack += [c for c in carried if (raw / c.file).exists()
+                           and not holdout.is_holdout_day(COUNTRY, c.day)]  # fmt: skip
+            candidates += carried
+            continue
         for year in range(first, last.year + 1):
             pack = Pack(family, date(year, 1, 1))
             year_days = [Item(family, d) for d in days if d.year == year and d <= last]
@@ -189,6 +224,19 @@ def _fetch(
     return fetched, missing
 
 
+def _unpack_held(held: list[Carried], raw: Path) -> int:
+    """Unpack JOA's members of each held carrier zip on disk, as a fetched one's are; the count.
+    The zips are read only. Stop at one that does not open (or fails a CRC), naming it."""
+    count = 0
+    for item in held:
+        try:
+            count += fetch._unpack(item, (raw / item.file).read_bytes(), raw)
+        except Stop as stop:
+            raise Stop(f"{item.file} on disk: {stop}; move it aside and run again; nothing "
+                       "sent") from None  # fmt: skip
+    return count
+
+
 def run(
     families: list[str],
     first: int,
@@ -215,8 +263,14 @@ def run(
             f"{len(work.packs)} year packs and {len(work.days)} day files to fetch; left out "
             f"{left['held']} held, {left['missing']} recorded missing (asked again only with "
             f"--retry-missing), {left['holdout']} holdout days")  # fmt: skip
+    if work.unpack:
+        head += f"; JOA unpacked from {len(work.unpack)} held {CARRIER} files on disk"
     if not dry_run:
         typer.echo(head)
+        if work.unpack:
+            members = _unpack_held(work.unpack, manifest_path.parent)
+            typer.echo(f"  unpacked {members} JOA members from {len(work.unpack)} held {CARRIER} "
+                       "files")  # fmt: skip
         todo = work.packs or work.days
         fetched, missing = (
             _fetch(work, manifest, manifest_path, auth, retry_missing) if todo else (0, 0)
@@ -276,7 +330,8 @@ def backfill_command(
         False, "--retry-missing", help="Ask again for files recorded missing."
     ),
 ) -> None:
-    """Fetch JRDB's member files from 1999 into raw/jrdb/<FAM>/: year packs, else day files."""
+    """Fetch JRDB's member files from 1999 into raw/jrdb/<FAM>/: year packs, else day files; JOA
+    from 2003-10-04 out of PACI's day files."""
     now = _utc_now()
     wanted = fetch._families(families, FAMILIES)
     first_year = _first(first)
