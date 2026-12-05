@@ -2612,6 +2612,11 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `jv_workouts_n_28d` | feature | int64 | jravan/workouts.workout_date (count of 1 <= days_before <= 28) | CI | ee |
 | `jv_workouts_avail_utc` | avail | timestamp[us, UTC] | spine race_date (00:00 JST) | CI |  |
 | `has_workouts` | has | int8 | jravan/workouts | CI | ef |
+| `jv_workouts_covered_miho_hill` | feature | int8 | jravan/workouts.workout_date (miho hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
+| `jv_workouts_covered_miho_wood` | feature | int8 | jravan/workouts.workout_date (miho wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
+| `jv_workouts_covered_ritto_hill` | feature | int8 | jravan/workouts.workout_date (ritto hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
+| `jv_workouts_covered_ritto_wood` | feature | int8 | jravan/workouts.workout_date (ritto wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
+| `jv_workouts_missing` | feature | string | jravan/workouts (coverage, the horse's stored workouts) and spine horse_id | CI | eh |
 
 ## Rules
 
@@ -2841,3 +2846,5 @@ Panel runners, rule avail, sources jravan, first year 2003.
 - **ed**: null when the horse has fewer than 3 counting workouts (the race year and the previous calendar year)
 - **ee**: 0 when none
 - **ef**: 1 when the horse has a counting workout (the race year and the previous calendar year), else 0
+- **eg**: 1 when the coverage start is before race_date, else 0 (0 with no rows)
+- **eh**: null when has_workouts is 1, else the first of no_horse_id, not_covered, before_window, no_workout (before_window: a stored workout before 1 January of the previous year)

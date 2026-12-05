@@ -827,6 +827,22 @@ is a separate block and both are kept.
   counting workout can have. `has_workouts` (int8) is 1 when the horse has a counting workout,
   else 0 with every slot null and both counts 0; it is not named `has_jv_workouts`, whose check
   would require the counts null.
+- Coverage (#1206), apart from the observed counts and slots: `jv_workouts_covered_<centre>_<course>`
+  (int8), centre `miho` or `ritto`, course `hill` (HC 坂路) or `wood` (WC ウッド), is 1 when the
+  source covers that centre-course at the race date, else 0. Its coverage start is the earliest
+  stored workout_date of that centre and course anywhere in the source (every year, any horse,
+  holdout days dropped, only `centre`, `course` and `workout_date` read), derived from the data at
+  build time and scanned once per process; no start date is written in code or docs (D21). A race
+  is covered when the start is before race_date (the first workout counts the day after); a
+  centre-course with no rows is 0.
+- `jv_workouts_missing` (string, #1206) is null when `has_workouts` is 1, else the first of:
+  `no_horse_id` (the runner has no horse_id), `not_covered` (no centre-course covered at the race
+  date), `before_window` (the horse has a stored workout dated before 1 January of the previous
+  year, outside the read window; found by one horse_id read of the earlier years, for the runners
+  without a counting workout), `no_workout` (covered, and nothing stored before the race).
+- The read window stays the race year and the previous calendar year (#1206's Ruling): history
+  before it is marked `before_window` rather than read into the slots; the 14/28-day counts are
+  always inside the window.
 
 ## Loading and masking
 
