@@ -47,6 +47,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -87,6 +88,12 @@ FIELDS = {
 }
 SLOT_COLUMNS = tuple(f"jv_workouts_{k}_{f}" for k in range(1, K + 1) for f in FIELDS)
 BLOCK_COLUMNS = (*SLOT_COLUMNS, N14, N28, AVAIL, FLAG)
+# #1206: coverage per centre and course, and the reason a runner has no counting workout
+CENTRES, COURSES = ("miho", "ritto"), ("hill", "wood")
+COVERED = tuple(f"jv_workouts_covered_{c}_{k}" for c in CENTRES for k in COURSES)
+MISSING = "jv_workouts_missing"
+COVERAGE_COLUMNS = (*COVERED, MISSING)
+REASONS = ("no_horse_id", "not_covered", "before_window", "no_workout")
 
 # The #229 table's schema, restated (handicap.workouts_jravan.STORED_SCHEMA).
 WORKOUTS_SCHEMA = pa.schema(
@@ -344,10 +351,11 @@ def test_the_block_is_declared_and_its_dictionary_is_the_file(data: Path) -> Non
     declared = block.columns()
     names = [c.name for c in declared]
     assert names[:2] == list(KEYS)
-    assert set(names) == {*KEYS, *BLOCK_COLUMNS}, sorted(set(names) ^ {*KEYS, *BLOCK_COLUMNS})
+    every = {*KEYS, *BLOCK_COLUMNS, *COVERAGE_COLUMNS}
+    assert set(names) == every, sorted(set(names) ^ every)
     kinds = {c.name: c.kind for c in declared}
     assert kinds[FLAG] == "has" and kinds[AVAIL] == "avail"
-    assert all(kinds[c] == "feature" for c in (*SLOT_COLUMNS, N14, N28))
+    assert all(kinds[c] == "feature" for c in (*SLOT_COLUMNS, N14, N28, *COVERAGE_COLUMNS))
     by_name = {c.name: c for c in declared}
     for k in range(1, K + 1):
         for field, (stored, dtype) in FIELDS.items():
@@ -359,6 +367,9 @@ def test_the_block_is_declared_and_its_dictionary_is_the_file(data: Path) -> Non
         assert declared_name(by_name[name].dtype) == "int64"
     assert declared_name(by_name[AVAIL].dtype) == "timestamp[us, UTC]"
     assert declared_name(by_name[FLAG].dtype) == "int8"
+    for name in COVERED:
+        assert declared_name(by_name[name].dtype) == "int8", (name, by_name[name].dtype)
+    assert declared_name(by_name[MISSING].dtype) == "string", by_name[MISSING].dtype
     assert all(c.source.strip() and c.rule.strip() for c in declared)
     # the frame's data dictionary carries every column, under the block
     table = dictionary(frame_blocks.registry())
@@ -519,5 +530,209 @@ def test_the_block_is_documented() -> None:
     head = f"### `{BLOCK}`"
     assert head in doc, f"{head} is not in docs/specs/frame-dictionary.md"
     section = doc.split(head, 1)[1].split("\n### ", 1)[0]
-    missing = [c for c in (*KEYS, *BLOCK_COLUMNS) if f"`{c}`" not in section]
+    missing = [c for c in (*KEYS, *BLOCK_COLUMNS, *COVERAGE_COLUMNS) if f"`{c}`" not in section]
     assert not missing, missing
+
+
+# ---------------------------------------------------------------------------------------------
+# #1206: coverage per centre and course, and the missing reason
+#
+# A centre-course's coverage start is the earliest stored workout_date of that centre and
+# course anywhere in the source (any horse, every year, holdout days dropped), derived from the
+# data at build time; `jv_workouts_covered_<centre>_<course>` (int8) is 1 when that start is
+# before race_date (a workout counts the day after it), else 0 (0 too when the source has no
+# row of it), the same for every runner of a race date. `jv_workouts_missing` (string) is null
+# when has_workouts is 1, else the first of: no_horse_id (null horse_id), not_covered (no
+# centre-course covered), before_window (a stored workout dated before 1 January of the
+# previous year, none counting), no_workout. Counts and slots stay as #1197 pinned them.
+# ---------------------------------------------------------------------------------------------
+
+# The coverage store: every start is set by a horse that never runs (NX*), in a year no build
+# reads as history, so neither a spine-only nor a read-window-only scan finds it:
+#   miho hill  2005-03-10 (NX1)       ritto hill 2008-06-01 (NX3)
+#   miho wood  2012-04-20 (NX2; its 2010-07-04 workout is on a holdout day)
+#   ritto wood 2016-09-11 (NX4)
+# The spine horses work only at "other" or after a start, so they move no start.
+C1, C2, C3, C5, C6 = "2004200001", "2004200002", "2004200003", "2004200005", "2004200006"
+NX1, NX2, NX3, NX4 = "2004200091", "2004200092", "2004200093", "2004200094"
+COV_HELD = frozenset({date(2010, 7, 4)})
+COV_WORKOUTS = (
+    W(NX1, date(2005, 3, 10), "06:00", "miho", "hill", 4, 53.0, 38.0, 12.4),
+    W(NX1, date(2005, 6, 1), "06:00", "miho", "hill", 4, 52.6, 38.1, 12.3),
+    W(NX2, date(2010, 7, 4), "06:00", "miho", "wood", 6, 84.0, 38.6, 12.2),  # held
+    W(NX2, date(2012, 4, 20), "06:00", "miho", "wood", 6, 83.4, 38.4, 12.1),
+    W(NX3, date(2008, 6, 1), "06:00", "ritto", "hill", 4, 52.9, 38.3, 12.5),
+    W(NX4, date(2016, 9, 11), "06:00", "ritto", "wood", 5, 67.5, 38.2, 11.9),
+    W(C1, date(2005, 1, 20), "06:00", "other", "hill", 4, 54.0, 39.0, 12.8),
+    W(C3, date(2003, 11, 1), "06:00", "other", "hill", 4, 54.4, 39.2, 12.9),
+    W(C3, date(2005, 3, 12), "06:00", "other", "wood", 5, 69.0, 39.0, 12.7),  # after R3
+    W(C5, date(2003, 12, 1), "06:00", "other", "hill", 4, 54.2, 39.1, 12.8),
+    W(C5, date(2005, 3, 1), "06:00", "other", "wood", 5, 68.8, 38.9, 12.6),
+    W(C6, date(2005, 3, 12), "06:00", "miho", "hill", 4, 53.5, 38.5, 12.5),  # after R3
+)
+R1, R2, R3 = "jra:2005-02-06:TOK:01", "jra:2005-03-10:TOK:02", "jra:2005-03-11:NAK:03"
+R4, R5, R6 = "jra:2008-06-01:TOK:04", "jra:2008-06-02:TOK:05", "jra:2011-05-15:NAK:06"
+R7, R8 = "jra:2012-04-21:NAK:07", "jra:2016-09-12:TOK:08"
+COV_RACES = tuple(Race(r, "12:00") for r in (R1, R2, R3, R4, R5, R6, R7, R8))
+COV_RUNNERS = (
+    Runner(R1, C1, 1),
+    Runner(R1, C2, 2),
+    Runner(R1, C3, 3),
+    Runner(R2, C2, 1),
+    Runner(R3, C2, 1),
+    Runner(R3, C3, 2),
+    Runner(R3, C5, 3),
+    Runner(R3, C6, 4),
+    Runner(R4, C2, 1),
+    Runner(R5, C2, 1),
+    Runner(R5, C3, 2),
+    Runner(R6, C2, 1),
+    Runner(R7, C2, 1),
+    Runner(R8, C1, 1),
+    Runner(R8, C2, 2),
+)
+COV_YEARS = (2005, 2008, 2011, 2012, 2016)
+
+# race -> covered (miho hill, miho wood, ritto hill, ritto wood), worked out from the list above
+COV_EXPECTED = {
+    R1: (0, 0, 0, 0),  # before every start
+    R2: (0, 0, 0, 0),  # miho hill's start day: its workout counts from the next day
+    R3: (1, 0, 0, 0),  # the day after
+    R4: (1, 0, 0, 0),  # ritto hill's start day
+    R5: (1, 0, 1, 0),  # both hills, no wood
+    R6: (1, 0, 1, 0),  # after the held miho wood workout, before the real start
+    R7: (1, 1, 1, 0),  # miho wood from the day after its start; ritto wood later
+    R8: (1, 1, 1, 1),  # every start before
+}
+# (race, horse) -> (has_workouts, missing reason)
+MISSING_EXPECTED = {
+    (R1, C1): (1, None),  # a counting workout: no reason, though nothing is covered
+    (R1, C2): (0, "not_covered"),
+    (R1, C3): (0, "not_covered"),  # history before the window, but nothing covered comes first
+    (R2, C2): (0, "not_covered"),
+    (R3, C2): (0, "no_workout"),
+    (R3, C3): (0, "before_window"),  # 2003-11-01 before 2004-01-01; 2005-03-12 after the race
+    (R3, C5): (1, None),  # history before the window and a counting workout
+    (R3, C6): (0, "no_workout"),  # in the window but after the race, nothing older
+    (R4, C2): (0, "no_workout"),  # one centre-course covered is enough
+    (R5, C2): (0, "no_workout"),
+    (R5, C3): (0, "before_window"),  # both workouts before 2007-01-01
+    (R6, C2): (0, "no_workout"),
+    (R7, C2): (0, "no_workout"),
+    (R8, C1): (0, "before_window"),
+    (R8, C2): (0, "no_workout"),
+}
+
+
+@pytest.fixture
+def coverage_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    fs.stand_in(monkeypatch, COV_HELD)
+    folder = fs.write_store(root, COV_RACES, COV_RUNNERS)
+    rows = [workout_row(w) for w in COV_WORKOUTS]
+    fs._write_days(folder / "workouts.parquet", rows, WORKOUTS_SCHEMA)
+    return root
+
+
+def with_coverage(rows: list[dict]) -> dict[tuple, dict]:
+    """The built rows by runner, every column; the #1206 columns must be there."""
+    out: dict[tuple, dict] = {}
+    for r in rows:
+        absent = [c for c in COVERAGE_COLUMNS if c not in r]
+        assert not absent, f"the built jv_workouts has no {absent}"
+        out[(r["race_id"], r["horse_id"])] = r
+    return out
+
+
+def covered_of(run: dict) -> tuple:
+    return tuple(run[c] for c in COVERED)
+
+
+def built_years(years: tuple[int, ...]) -> dict[tuple, dict]:
+    got: dict[tuple, dict] = {}
+    for year in years:
+        got |= with_coverage(built(year))
+    return got
+
+
+def assert_missing_rule(run: dict) -> None:
+    """has_workouts 1 has no reason; 0 has exactly one reason, counts 0 and slots null."""
+    if run[FLAG] == 1:
+        assert run[MISSING] is None, run
+    else:
+        assert run[MISSING] in REASONS, run
+        assert (run[N14], run[N28]) == (0, 0), run
+        assert all(run[c] is None for c in SLOT_COLUMNS), run
+
+
+def test_coverage_per_centre_and_course_from_the_whole_source(coverage_data: Path) -> None:
+    got = built_years(COV_YEARS)
+    assert set(got) == {(r.race_id, r.horse_id) for r in COV_RUNNERS}
+    for (race_id, horse_id), run in got.items():
+        assert covered_of(run) == COV_EXPECTED[race_id], (race_id, horse_id, covered_of(run))
+    # the same on every runner of a race date, whether or not the horse works
+    r3 = {got[(R3, h)][MISSING] for h in (C2, C3, C5, C6)}
+    assert r3 == {"no_workout", "before_window", None}
+    assert {covered_of(got[(R3, h)]) for h in (C2, C3, C5, C6)} == {(1, 0, 0, 0)}
+
+
+def test_the_missing_reason_first_match_wins(coverage_data: Path) -> None:
+    got = built_years(COV_YEARS)
+    for key, (has, reason) in MISSING_EXPECTED.items():
+        run = got[key]
+        assert (run[FLAG], run[MISSING]) == (has, reason), (key, run[FLAG], run[MISSING])
+        assert_missing_rule(run)  # a reason keeps #1197's 0 counts and null slots
+    # a horse with history and a counting workout keeps it in slot 1
+    assert got[(R3, C5)]["jv_workouts_1_date"] == date(2005, 3, 1)
+    assert got[(R1, C1)]["jv_workouts_1_date"] == date(2005, 1, 20)
+
+
+def test_a_runner_without_horse_id_reads_no_horse_id(coverage_data: Path) -> None:
+    # the spine drops a null horse_id, so the block is built directly on a spine holding two
+    spine = frame_blocks.registry()["spine"].build(2005, None)
+    unnamed = spine.loc[spine["race_id"].isin([R1, R3])].drop_duplicates("race_id")
+    unnamed = unnamed.assign(horse_id=None)
+    full = pd.concat([spine, unnamed], ignore_index=True)
+    table = block_of().build(2005, full.copy())
+    if not isinstance(table, pa.Table):
+        table = pa.Table.from_pandas(table, preserve_index=False)
+    rows = table.to_pylist()
+    assert len(rows) == len(full)
+    absent = [c for c in COVERAGE_COLUMNS if c not in table.column_names]
+    assert not absent, f"the built jv_workouts has no {absent}"
+    nameless = {r["race_id"]: r for r in rows if r["horse_id"] is None}
+    assert set(nameless) == {R1, R3}
+    for race_id, run in nameless.items():
+        assert (run[FLAG], run[MISSING]) == (0, "no_horse_id"), (race_id, run[MISSING])
+        assert_missing_rule(run)
+        # coverage is the race date's, not the horse's
+        assert covered_of(run) == COV_EXPECTED[race_id], (race_id, covered_of(run))
+    named = {(r["race_id"], r["horse_id"]): r for r in rows if r["horse_id"] is not None}
+    for key, run in named.items():
+        assert (run[FLAG], run[MISSING]) == MISSING_EXPECTED[key], key
+
+
+def test_coverage_and_missing_reason_in_the_1197_store(data: Path) -> None:
+    # #1197's store: miho hill from 2003-09-28, miho wood from 2003-10-04 (HG), ritto hill from
+    # 2020-05-30, ritto wood from 2020-05-31 (HA); a figure fixed in code fits only one store
+    got = built_years(YEARS)
+    want = {
+        ("jra:2003-10-05:NAK:01", HG): ((1, 1, 0, 0), None),
+        ("jra:2020-06-14:TOK:05", HA): ((1, 1, 1, 1), None),
+        ("jra:2020-06-14:TOK:05", HB): ((1, 1, 1, 1), None),
+        ("jra:2020-06-14:TOK:05", HC): ((1, 1, 1, 1), "no_workout"),
+        ("jra:2021-01-05:NAK:03", HB): ((1, 1, 1, 1), None),
+        ("jra:2021-01-05:NAK:03", HC): ((1, 1, 1, 1), "no_workout"),
+        ("jra:2021-01-05:NAK:03", HD): ((1, 1, 1, 1), None),
+        ("jra:2021-01-05:NAK:03", HF): ((1, 1, 1, 1), "no_workout"),
+        ("jra:2021-03-06:NAK:07", HE): ((1, 1, 1, 1), None),
+        ("jra:2021-03-06:NAK:07", HA): ((1, 1, 1, 1), None),
+    }
+    assert set(got) == set(want)
+    for key, (covered, reason) in want.items():
+        run = got[key]
+        assert (covered_of(run), run[MISSING]) == (covered, reason), (key, run)
+        assert_missing_rule(run)
+        # the #1197 columns unchanged
+        assert {c: run[c] for c in BLOCK_COLUMNS} == expected(key[1], fs.day_of(key[0])), key

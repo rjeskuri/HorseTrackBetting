@@ -334,7 +334,8 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
   #924); `prices.py` (#897); `sale.py` (#914); `track.py` (#921); `mining.py` and `exclusions.py` (#917);
   `race_extra.py` (#911); `runner_extras.py` (#912); `people.py` (#913); `captures.py` (#899); `board.py`
   (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906);
-  `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts).
+  `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts;
+  #1206: coverage per centre and course, and the reason a runner has none).
 
 Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
 - The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Feature`,
@@ -356,6 +357,25 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   shares, moves, phases, late share, velocity and acceleration on distinct stamps, the fresher of JRA-VAN and
   Team-Nave with a source flag, cross-pool Harville gaps for Place, Quinella, Bracket, Wide, Exacta and Trio, pool
   totals, growth, new money and money ratios; a live builder from our logs; `coverage_report`, private).
+- Connections (#1236, spec 2.3): `connections.py` (the concept `connections`: jockey and trainer decayed win and
+  top-3 rates and A/E against the final price, shrunk with exposure, by surface x SMILE band, venue, situation and
+  the jockey's price band; the jockey-trainer pair; the trainer by run and campaign index; `SPEC` frozen as
+  `japan-connections-v1`, `tune` and `run_tuning` on the rides before 2013, `coverage_report`;
+  `docs/experiments/connections-japan.md`).
+- Fitness (spec 2.4): `body_weight.py` (#1238, the concept `body_weight`: the announced weight from
+  `card_weights`, counting only from its `card_weights_avail_utc` stamp; the change from the newest known past
+  weight, the deviation from the horse's decayed normal and its z within the horse, `first_weigh_in` for a true
+  debut); `workouts.py` (#1237, the concept `workouts`: JRA-VAN workouts dated before the race counted over 14,
+  28 and 56 days, days since the last, the coverage exposure from `jv_workouts`; final-furlong and overall times
+  against a walk-forward par per centre, course and season, latest, best and trend; JRDB's CYB training
+  evaluation and CHA effort one-hot; workouts in 28 days and the best final furlong against the trainer's decayed
+  pattern over his earlier runners; an unobserved window NaN `source_not_yet_existing`, never 0).
+- Pedigree and attributes (#1239, spec 2.6): `pedigree.py` (the concept `pedigree`: sire and dam-sire decayed,
+  shrunk win and top-3 rates and A/E by surface, distance band and going with exposure and the lineage level
+  rule, the sire's and the dam's offspring on debut and in their first 3 runs, the dam's produce record, the
+  breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
+  concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
+  prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
