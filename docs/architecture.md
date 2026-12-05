@@ -17,6 +17,10 @@ harness and governance.
 
 When an epic changes one of these flows, its last ticket updates this file.
 
+Where this file and [docs/golden.md](golden.md) overlap (the sources and how they refresh, the stores, the
+master frame's built blocks, the models as built), golden.md is the current text and these diagrams are the
+picture; golden.md also holds the module index.
+
 ## 1. System overview
 
 ### 1a. Sources and machines
@@ -262,7 +266,7 @@ flowchart TD
 | tunnel to the phone | `countries/japan/board/tunnel.py`, started by `board-serve --tunnel` (`countries/japan/board/server.py` gates every path with the run's access token); spec `docs/specs/board-feed.md` |
 | private leaderboard | `reports/leaderboard-japan.{md,json}` under the data dir, written by `countries/japan/research/leaderboard_build.py` (`horsetrack japan leaderboard`); spec `docs/specs/leaderboard.md` (view 4) |
 | day's shortlist and cap left | `countries/japan/bets/shortlist.py`, run as `horsetrack japan bets shortlist --date D` (`countries/japan/bets/cli.py`): the top-ranked, measured options with their CI, the variants searched, a `[look-ahead]` label where the selection reads a later board, the day's staked total and the cap left; terminal only, nothing written (D21) |
-| bets placed by hand | the owner, on the betting site; no code logs in to a betting account or places a bet. Flat stake and the ¥30,000 race-day cap are the owner's, set in `countries/japan/config/betting.yaml` |
+| bets placed by hand | the owner, on the betting site. The one exception is the 即PAT placer `countries/japan/bets/pat.py` (#1111, `docs/specs/pat-placer.md`): paper unless the owner arms the day, Win test bets, D19 as amended 2026-12-01; no other code logs in to a betting account or places a bet. Flat stake and the ¥30,000 race-day cap are the owner's, set in `countries/japan/config/betting.yaml` |
 | bet log | `countries/japan/bets/log.py` (`BetLog`, `bets check` and `bets record`; `bet_log_path`, `load_limits`), `$HORSETRACK_DATA_DIR/bets/japan/{date}.jsonl`; spec `docs/specs/bet-log.md` |
 | settlement | `countries/japan/bets/settle.py`, `bets settle --date D`, into `{date}.settled.json`; a holdout day's bets are labelled `holdout` and not settled (`is_holdout_day`, `core/eval/holdout.py`) |
 
@@ -550,7 +554,7 @@ flowchart TD
 | ledger | `docs/ledger.md` |
 | leaderboard | `core/eval/leaderboard.py` (rows, shrinkage within a pool, ranking, writers; `rows_from_registry`); `countries/japan/research/leaderboard_build.py` (`horsetrack japan leaderboard`: the registry and the candidate-cell files into the private leaderboard under the data dir and, with `--public`, `docs/leaderboard/japan.md`); `countries/japan/research/leaderboard_backfill.py` (the legacy families); spec `docs/specs/leaderboard.md` |
 | shortlist | `countries/japan/bets/shortlist.py` (`horsetrack japan bets shortlist`; view 2b) |
-| bets placed by hand | the owner; no code places a bet. Flat stake and cap: `countries/japan/config/betting.yaml`, checked and flagged, never blocked, by `countries/japan/bets/log.py` |
+| bets placed by hand | the owner; the only code that may place one is the 即PAT placer `countries/japan/bets/pat.py` (paper unless the owner arms the day). Flat stake and cap: `countries/japan/config/betting.yaml`, checked and flagged, never blocked, by `countries/japan/bets/log.py` |
 | bet log and settlement | `countries/japan/bets/log.py`, `countries/japan/bets/settle.py`, `countries/japan/bets/cli.py`; spec `docs/specs/bet-log.md` (view 2b). The dashed arrow is not built: settlement feeds only the shortlist's "played" line today |
 | model card | `countries/japan/MODEL_CARD.md`, `countries/hongkong/MODEL_CARD.md` |
 

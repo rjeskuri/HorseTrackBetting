@@ -220,95 +220,15 @@ Commands, from the worktree, with `HORSETRACK_DATA_DIR` from the repo-root `.env
 
 ## Run of 2026-11-27 (git `483f790`), v3, history
 
-- Inputs as in the run below: 2 development day folders, 2 odds logs, 0 `FORECAST` rows, 0
-  holdout folders opened. n = 0 races loaded, 0 scored, 0 meetings, 0 excluded, 0 races with a
-  published ¥100 winner (`impact_unavailable`).
-- Registry: 16 more records under `japan/131-exacta-rule-v3` (06:19Z), status `scored`, the
-  frozen `spec_hash`, metrics `n_bets` = 0 (n = 0) and `retrospective_cutoff` (1 for the 8
-  headline members, 0 for the 8 "all" members, n = 0), no `roi`; family size still 16 (the label
-  is a metric, not a parameter, so these are reruns of the same 16 variants). Run ids (first 12
-  characters, in member order): `9885dc541e65`, `20c42cff93ff`, `a8455718928b`, `d8095052d664`,
-  `48c7bd2f5f8e`, `22770dc3c8ca`, `e41f70799659`, `1ea8d7ad1701`, `9c4ee956c880`,
-  `c7ed5a32ad14`, `a76baf9cac5f`, `05bd08941987`, `fdeb913266a4`, `366f3e91a62b`,
-  `0e9459651379`, `8f8001b01865`.
-- Data builds: the odds log digest `aa7b950687591d09` (unchanged) and, per store table, a digest
-  of the rows the command consumed: with no logged race nothing is read from the store, so all
-  three are the digest of no rows (`e3b0c44298fc1c14`). The earlier runs fingerprinted the whole
-  parquet files, so this run's builds differ from theirs although no consumed input changed.
-- No max test (no race scored); shrinkage `not_run` (no bet; `not_attempted` in the v4 code) for
-  each of the 16 members.
-- The records now in the family: 48, three runs of the same 16 variants at `ac74012`,
-  `19f32a7` (both below) and `483f790`, all n = 0; the earlier two stay as reruns.
+Superseded by "Run of 2026-11-28 (git 816693e), v5" above. Full text: git show d4e33c9:docs/experiments/281-exacta-e2-rules.md.
 
 ## Earlier run of 2026-11-27 (git `19f32a7`), v3, history
 
-- Inputs read: 2 development day folders (2026-11-21 and 2026-11-22, Kyoto), 2 odds logs, 0
-  holdout folders opened (the A2 holdout starts 2026-11-28; `LockedHoldout` not opened).
-- **Logged development meetings with FORECAST boards: 0.** Neither log holds a single `FORECAST`
-  row (they hold WIN, PLACE, QUINELLA and QUINELLA_PLACE only): both days predate #130's exacta
-  logging, as #283's own-impact run found (ledger). So n = 0 races loaded, 0 scored, 0 meetings,
-  0 races excluded.
-- Registry: 16 records under `japan/131-exacta-rule-v3`, status `scored`, each with `spec_hash`
-  equal to the frozen hash, metric `n_bets` = 0 with n = 0 and no `roi` metric; family size 16.
-  Run ids (first 12 characters, in member order): `f51c221e8bae`, `fcbaad045303`,
-  `e4126867d9b2`, `62d149109e89`, `2eea923ef220`, `d495fcf98387`, `3b23107f5f12`,
-  `beaf1a8b197f`, `85ad61235918`, `5d86c134109f`, `1f690f42daa2`, `70fb0d7e23d1`,
-  `9c69e6ab0aaf`, `de8c1b3df62f`, `7cd191f3950f`, `de68b71d96f0`. Ordering component
-  `2b822d643cf7` (#115's full-development fit, λ2 = 0.8104). Data builds: the odds log digest
-  and the digests of `processed/jra/{races,runners,dividends}.parquet`, the same four keys
-  whether or not a race is logged, so a later populated run is another run of the same 16
-  variants.
-- An identical run a minute earlier (05:47Z, run ids `c885711c731f` … `65e61bd232de`) is recorded
-  at git `ac74012`, the branch head before this code was committed (the working tree held the
-  code of `19f32a7`); it stays in the registry as a run, not a variant (family size 16).
-- The max test (SPA + StepM, block 5 meetings, meetings as clusters, 10,000 replicates, seed 131)
-  did not run: it runs when any race is scored, and none was. No `/max-test` record; the report
-  states `not_run` and why.
-
-### The superseded v2 run
-
-16 records under `japan/131-exacta-rule-v2` (git `7ae109e`, 2026-11-27 05:12Z, run ids
-`1b511e6a65c1` … `252d21af2697`, all n = 0) were written before this ticket was retargeted to
-v3. They carry v2's hash (`2d6678f5…cdb75`), whose frozen text takes the favourite from the final
-Win odds, while that code took it from the board at T−2; v3 (frozen 05:03Z) is the spec that
-code implemented. They stay in the registry (append-only; their status reads `scored`) and
-count as a failed, superseded variant run: n = 0, so no figure is affected. Their summary is in
-[registry/japan/japan--131-exacta-rule-v2.md](registry/japan/japan--131-exacta-rule-v2.md).
+Superseded by "Run of 2026-11-28 (git 816693e), v5" above. Full text: git show d4e33c9:docs/experiments/281-exacta-e2-rules.md.
 
 ## Variants tried (the v3 runs above, history)
 
-All 16 v3 members, each on the same 0 races (development days only). Under v3 the headline rows
-were labelled retrospective (v3's whole-day pool tertile; v4 replaces it with the race card):
-
-| Category | Cut k | Scope | Bets | Races | Meetings | ROI | One-sided 95% bounds | Shrinkage |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fav_second | 0.6 | all | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.6 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.7 | all | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.7 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.8 | all | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.8 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.9 | all | 0 | 0 | 0 | - | - | not run |
-| fav_second | 0.9 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.6 | all | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.6 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.7 | all | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.7 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.8 | all | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.8 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.9 | all | 0 | 0 | 0 | - | - | not run |
-| no_fav | 0.9 | headline (retrospective) | 0 | 0 | 0 | - | - | not run |
-
-No member failed; none bet. ROI is total payout over total stake; its interval, once there are
-bets, is a meeting bootstrap with a one-sided 95% bound in each direction (as #131's E1).
-
-- **D, the full-board ratio** `Σ_S q / Σ_S p` on the final boards: 0 races in each of
-  fav_first, fav_second and no_fav; no mean or median.
-- **"Less popular" proxy against the final-pool tertile:** 0 races on 0 days; no agreement
-  figure.
-- **Shrinkage (`core/eval/segment_roi.py`, spec section 7): not run for any member, no bet.**
-
-No v4 member was ever scored (v4 was never executed); the v5 members' run is above, also n = 0.
+Superseded by "Run of 2026-11-28 (git 816693e), v5" above. Full text: git show d4e33c9:docs/experiments/281-exacta-e2-rules.md.
 
 ## Readings of the spec, for the owner
 
