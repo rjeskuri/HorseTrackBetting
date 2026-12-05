@@ -106,6 +106,7 @@ STAGE_TERMS = ("rho", "velocity", "acceleration", "rho:age_s")
 MOTION_TERMS = ("velocity", "acceleration")  # the stage placebo's permuted inputs
 PLACEBO_SEED_OFFSET = 100  # the stage placebo's permutation seed: spec.seed + this
 TOPS = (1, 5)  # the return without the top 1 and the top 5 payouts
+AGE_TOP_MIN = 10  # the return by age band: whole minutes, this many or more in one band
 INCUMBENT = v1.INCUMBENT
 MOVE_C = v1.MOVE_C
 STAGE_RIDGE = v1.STAGE_RIDGE
@@ -419,6 +420,9 @@ def family_spec(spec: FlagSpec) -> dict:
         "stability": "by_year and by_fold: each record's bets and return per year and stack fold",
         "by_offset": "per playable flag, timed and dynamic variant: races and bets by the "
         "decision board's stamp offset in whole minutes, floor((post - stamp) / 60)",
+        "by_offset_return": "per playable flag, timed and dynamic variant (DoD 5): races, bets "
+        "and return per 100 yen by the decision board's stamp offset in whole minutes and by its "
+        f"age band, floor(age_s / 60) whole minutes, {AGE_TOP_MIN} or more in one band",
         "confirmation": "history can only kill a lead: a playable rule is a lead for forward "
         "shadow confirmation when its return per 100 yen is above 100 and its p against cash, "
         "its placebo_full p and its odds-matched p are each below 1 - level; any other is killed "
@@ -431,7 +435,8 @@ def family_spec(spec: FlagSpec) -> dict:
         "selection": "decision_time; look_ahead at k = 15",
         "report": "private, write_report: coverage by k, the timed boards by scenario, every "
         "variant with its figures, both nulls, the winner information, the pairings, the bets by "
-        "stamp offset, stability by year and stack fold, the history label",
+        "stamp offset, the return by stamp offset and age band, stability by year and stack "
+        "fold, the history label",
         "sources": list(spec.sources),
         "seed": spec.seed,
         "verdicts": "none: every variant is a ranked or descriptive row (owner reframe, "
@@ -1132,6 +1137,7 @@ class _Scored:
     wi: tuple | None = None
     races: dict[str, str] = field(default_factory=dict)  # race scored -> its meeting
     offsets: dict[str, float] = field(default_factory=dict)  # race scored -> its stamp offset
+    ages: dict[str, float] = field(default_factory=dict)  # race scored -> its board's age
     error: str = ""
     pairings: list = field(default_factory=list)
     nulls: dict | None = None
@@ -1236,6 +1242,7 @@ def _score(variant, role, policies: _Policies, spec, level, world) -> _Scored:
         summary |= _without_top(bets)
         races = d.rows[["race_id", "meeting_id"]].astype(str)
         offsets = dict(zip(races["race_id"], d.rows["offset_s"].to_numpy(dtype=float), strict=True))
+        ages = dict(zip(races["race_id"], d.rows["age_s"].to_numpy(dtype=float), strict=True))
         held = None
         if role != "stage_placebo":
             pool = nulls.OddsPool(_candidates(d.rows), spec.odds_edges)
@@ -1250,7 +1257,8 @@ def _score(variant, role, policies: _Policies, spec, level, world) -> _Scored:
         }
         return _Scored(
             variant, role, bets, summary, params, d.wi() if d.wi else None,
-            dict(zip(races["race_id"], races["meeting_id"], strict=True)), offsets, nulls=held,
+            dict(zip(races["race_id"], races["meeting_id"], strict=True)), offsets, ages,
+            nulls=held,
         )  # fmt: skip
     except Exception as exc:  # a variant that cannot be scored is a failed record
         failed = dict(mining._NO_BET) | dict.fromkeys(
@@ -1416,6 +1424,48 @@ def _offsets(scored: Mapping[str, _Scored]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["variant", "offset_min", "n_races", "n_bets"])
 
 
+def _age_band(age_s: float) -> str:
+    minute = int(math.floor(age_s / 60.0))
+    return f"{AGE_TOP_MIN}+" if minute >= AGE_TOP_MIN else str(minute)
+
+
+def _band_order(label: str) -> tuple[bool, int]:
+    return label.endswith("+"), int(label.rstrip("+"))
+
+
+def _offset_returns(scored: Mapping[str, _Scored]) -> pd.DataFrame:
+    """Per playable flag, timed and dynamic variant (DoD 5): races, bets and return per 100 yen
+    by the decision board's stamp offset (`by` "offset_min", whole minutes) and by its age band
+    (`by` "age_min", whole minutes, AGE_TOP_MIN or more in one band); NaN return without a bet."""
+    rows = []
+    for variant, s in scored.items():
+        if s.role not in ("flag", "timed", "dynamic") or s.params.get("playable") is not True:
+            continue
+        cells = {
+            "offset_min": {r: str(int(math.floor(o / 60.0))) for r, o in s.offsets.items()},
+            "age_min": {r: _age_band(a) for r, a in s.ages.items() if math.isfinite(a)},
+        }
+        stake = s.kept["stake"].to_numpy(dtype=float) if len(s.kept) else np.zeros(0)
+        payout = s.kept["payout"].to_numpy(dtype=float) if len(s.kept) else np.zeros(0)
+        race = s.kept["race_id"].astype(str).to_numpy(dtype=object) if len(s.kept) else []
+        for by, cell in cells.items():
+            races = pd.Series(list(cell.values()), dtype=object).value_counts()
+            at = np.array([cell.get(r) for r in race], dtype=object)
+            for label in sorted(races.index, key=_band_order):
+                mine = at == label
+                n = int(mine.sum())
+                ret = (
+                    100.0 * float(payout[mine].sum()) / float(stake[mine].sum()) if n else math.nan
+                )
+                rows.append(
+                    {"variant": variant, "by": by, "cell": label, "n_races": int(races[label]),
+                     "n_bets": n, "return_per_100": ret}
+                )  # fmt: skip
+    return pd.DataFrame(
+        rows, columns=["variant", "by", "cell", "n_races", "n_bets", "return_per_100"]
+    )
+
+
 def _timed_boards(world: _World) -> pd.DataFrame:
     parts = []
     for scenario in SCENARIOS:
@@ -1479,7 +1529,19 @@ def _run(frame, members, spec, registry, out_dir, spec_hash, lag, counts) -> Fla
     stamp = hashlib.sha256("".join(ids).encode("ascii")).hexdigest()[:16]
     report = write_report(
         out_dir / f"{spec.family_id}-{stamp}.md",
-        _report(spec, spec_hash, world, cover, timed, by_offset, table, pairings, counts, scored),
+        _report(
+            spec,
+            spec_hash,
+            world,
+            cover,
+            timed,
+            by_offset,
+            table,
+            pairings,
+            counts,
+            scored,
+            _offset_returns(scored),
+        ),
         sources=spec.sources,
     )
     return FlagResult(table, cover, timed, by_offset, pairings, report, counts)
@@ -1559,7 +1621,9 @@ def _table(scored: Mapping[str, _Scored]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _report(spec, spec_hash, world, cover, timed, by_offset, table, pairings, counts, scored):
+def _report(
+    spec, spec_hash, world, cover, timed, by_offset, table, pairings, counts, scored, returns
+):
     num, fmt = lc._num, mining._fmt
     lines = [
         f"# Flag timing v2: the stack's flag on the boards a bettor can act on (Japan, "
@@ -1657,6 +1721,21 @@ def _report(spec, spec_hash, world, cover, timed, by_offset, table, pairings, co
         *[
             f"| {r.variant} | {r.offset_min} | {r.n_races} | {r.n_bets} |"
             for r in by_offset.itertuples()
+        ],
+        "",
+        "## Return by the decision board's stamp offset and age (DoD 5; uncapped bets)",
+        "",
+        "Offset: whole minutes before the post, floor((post - stamp) / 60). Age: whole minutes "
+        "from the stamp to the decision time (post - k, or D for the timed and dynamic variants), "
+        f"floor(age_s / 60), {AGE_TOP_MIN} or more in one band. Return per ¥100 over the Win "
+        f"¥{int(spec.stake_yen):,} bets in the cell.",
+        "",
+        "| variant | by | cell (min) | races | bets | return per ¥100 |",
+        "| --- | --- | --- | --- | --- | --- |",
+        *[
+            f"| {r.variant} | {'offset' if r.by == 'offset_min' else 'age'} | {r.cell} | "
+            f"{r.n_races} | {r.n_bets} | {num(r.return_per_100)} |"
+            for r in returns.itertuples()
         ],
         "",
         "## Pairings (variant less against per ¥100, on the races both are scored on)",
