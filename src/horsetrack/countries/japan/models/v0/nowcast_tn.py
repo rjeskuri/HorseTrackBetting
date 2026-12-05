@@ -9,8 +9,11 @@ names at post - j + Team-Nave's lag, cutoff post - j). At decision time k (`KS`)
 `tn_late_t<k>`; block t<k+1> gives the older velocity, blocks t11 and t6 the frozen moves; nothing
 of a block t<j> with j < k is read. One row per runner priced on the Win board at k of a race kept:
 - the board: `stamp_utc`, `stamp_offset_s` (post - stamp, s), `age_s`, `avail_utc` (the Win board's
-  `win_avail_utc`: Place never delays Win), `executable` (k > 1 and avail_utc <= post -
-  placer_close_s - placer_margin_s, config/betting.yaml: post - 1 is descriptive only);
+  `win_avail_utc`: Place never delays Win), `executable` (k > 1, avail_utc <= post -
+  placer_close_s - placer_margin_s, config/betting.yaml, and a new decision: at k = 6 always, at
+  k < 6 the Win board's stamp newer than the runner's Win board on block t<k+1>, none there
+  counting as new; post - 1 is descriptive only), `repeat` (out by the cutoff but repeating block
+  t<k+1>'s board: a row, predicted and exported, never trained on or bet);
 - `ln_o` = ln O_k; `ln_q` = ln q_k, q = 1/O normalised over the race's runners priced at k;
   `ln_o_t6` ln of the runner's T-6 Team-Nave Win price (NaN unpriced there);
 - `move_t11`, `move_t6`: ln q_k less ln q on block t11 / t6, each normalised over its own block's
@@ -49,16 +52,18 @@ log-likelihood at the projected q, then refitted on the fold's training rows. ln
 y_hat (`ln_o_proj_tn`, the projected payable dividend); `ln_q_proj_tn` = 1/O_hat normalised within
 race x k. Scored per variant x k (one record each, per-fold and pooled metrics): RMSE of y, KL, the
 winner's log loss and the favourite's direction, the paired gains over "rw" and "t6v2" (meeting
-bootstrap, D7). The policy (owner 2026-12-05), per variant x executable k (one record each): Win
-bets on the out-of-fold executable rows where p x exp(ln_o_proj_tn) >= 1 + margin, p the stack's
-out-of-fold T-6 export (`stack_c4_v2-t6`, a row only where its member_train_end is before the race
-day), at the flat stake with no race-day cap, settled at the final Win dividend (a runner without
-a final price refunded), with its meeting-bootstrap interval, the return without the top 1 and 5
-payouts, the paired difference against t6v2 on the same rows and both nulls (#1148). Exports
+bootstrap, D7); each forecast record counts its k's repeats (`rows_repeat`). The policy (owner
+2026-12-05), per variant x k 6..2 (one record each; a k without an executable row a failed record
+naming the reason, no bet): Win bets on the out-of-fold executable rows where p x
+exp(ln_o_proj_tn) >= 1 + margin, p the stack's out-of-fold T-6 export (`stack_c4_v2-t6`, a row
+only where its member_train_end is before the race day), at the flat stake with no race-day cap,
+settled at the final Win dividend (a runner without a final price refunded), with its
+meeting-bootstrap interval, the return without the top 1 and 5 payouts, the paired difference
+against t6v2 on the same rows and both nulls (#1148). Exports
 `features/japan/nowcast_tn/<variant>.parquet` and a manifest; a private report through
-`write_report` with the accuracy by actual stamp offset, age and path coverage and the
-remaining-move share by actual stamp offset. Holdout days never reach a feature, fit, score,
-export, record or report (D14).
+`write_report` with the executable and repeated rows by k, the accuracy by actual stamp offset,
+age and path coverage and the remaining-move share by actual stamp offset. Holdout days never
+reach a feature, fit, score, export, record or report (D14).
 """
 
 from __future__ import annotations
@@ -398,6 +403,7 @@ def _empty_rows(carry: Sequence[str] = ()) -> pd.DataFrame:
         "age_s": pd.Series(dtype=float),
         "avail_utc": pd.Series(dtype="datetime64[ns, UTC]"),
         "executable": pd.Series(dtype=bool),
+        "repeat": pd.Series(dtype=bool),
         "ln_o": pd.Series(dtype=float),
         "ln_q": pd.Series(dtype=float),
         "ln_o_t6": pd.Series(dtype=float),
@@ -515,9 +521,18 @@ def _rows(
     offset_s = np.full(len(sub), np.nan)
     offset_s[timed] = (post[timed] - now.stamp[timed]) / 1e9
     known = (now.avail != _NAT) & (post != _NAT)
-    executable = np.zeros(len(sub), dtype=bool)
-    executable[known] = now.avail[known] <= post[known] - _cutoff_ns()
-    executable &= float(k) > 1.0
+    out_by_cutoff = np.zeros(len(sub), dtype=bool)
+    out_by_cutoff[known] = now.avail[known] <= post[known] - _cutoff_ns()
+    # a new decision: at the grid's first point always; else the Win board at k newer than the
+    # runner's Win board on block t<k+1> (none there: new)
+    new = np.ones(len(sub), dtype=bool)
+    if float(k) < KS[0]:
+        older_win = older.has & (older.avail != _NAT) & (older.stamp != _NAT)
+        new[older_win] = (now.stamp[older_win] != _NAT) & (
+            now.stamp[older_win] > older.stamp[older_win]
+        )
+    repeat = out_by_cutoff & ~new
+    executable = out_by_cutoff & new & (float(k) > 1.0)
     final = _floats(sub["y_final_win_odds"])
     y = np.full(len(sub), np.nan)
     paid = np.isfinite(final) & (final > 0) & priced
@@ -548,6 +563,7 @@ def _rows(
             "age_s": now.age[out],
             "avail_utc": _stamps(now.avail[out]),
             "executable": executable[out],
+            "repeat": repeat[out],
             "ln_o": ln_o[out],
             "ln_q": ln_q[out],
             "ln_o_t6": ln_o_t6[out],
@@ -717,6 +733,7 @@ class _Data:
     flags: np.ndarray  # MISSING
     cats: np.ndarray  # CATEGORIES codes, -1 unknown
     executable: np.ndarray
+    repeat: np.ndarray  # out by the cutoff, repeating block t<k+1>'s Win board
     won: np.ndarray
     dividend: np.ndarray
     starter: np.ndarray
@@ -777,6 +794,7 @@ def _prepare(rows: pd.DataFrame) -> _Data:
         flags=np.column_stack([rows[name].to_numpy(dtype=float) for name in MISSING]),
         cats=cats,
         executable=rows["executable"].to_numpy(dtype=bool),
+        repeat=rows["repeat"].to_numpy(dtype=bool),
         won=np.isfinite(finish) & (finish == 1.0),
         dividend=rows["y_win_dividend"].to_numpy(dtype=float),
         starter=np.isfinite(final),
@@ -1204,9 +1222,16 @@ def family_spec() -> dict:
         "decision_times": list(KS),
         "executable": {
             "rule": (
-                "k > 1 and the Win board's availability (tn_late_t<k>_win_avail_utc, stamp + "
-                "lag) at or before post - placer_close_s - placer_margin_s; post - 1 is "
-                "descriptive only (owner 2026-12-04)"
+                "k > 1, (a) the Win board's availability (tn_late_t<k>_win_avail_utc, stamp + "
+                "lag) at or before post - placer_close_s - placer_margin_s, and (b) a new "
+                "decision: at k = 6 always, at k < 6 only when the runner's Win board stamp at k "
+                "is newer than its Win board stamp on block t<k+1> (no Win board there: new); "
+                "post - 1 is descriptive only (owner 2026-12-04)"
+            ),
+            "repeat": (
+                "a row out by the cutoff that fails (b) repeats block t<k+1>'s board: predicted "
+                "out of fold and exported with executable false, never trained on, never bet, "
+                "and counted per k (rows_repeat)"
             ),
             "placer_close_s": betting["placer_close_s"],
             "placer_margin_s": betting["placer_margin_s"],
@@ -1372,7 +1397,8 @@ def family_spec() -> dict:
         ),
         "records": (
             "one forecast record per variant x k (per-fold and pooled metrics; failed when no "
-            "fold is scored) and one policy record per variant x executable k"
+            "fold is scored) and one policy record per variant x k 6..2 (a k without an "
+            "executable out-of-fold row: a failed record naming the reason, no bet)"
         ),
     }
 
@@ -1684,6 +1710,7 @@ def _fit_score_export(
                 "dropped": drop_k,
                 "rows": int(at_k.sum()),
                 "rows_executable": int((at_k & data.executable).sum()),
+                "rows_repeat": int((at_k & data.repeat).sum()),
                 "rows_on_test_days": int((at_k & (fold_of >= 0)).sum()),
                 "folds": {lab: dict(fits[variant][lab]) for lab in labels},
                 "scored_folds": scored_folds,
@@ -1731,6 +1758,7 @@ def _fit_score_export(
     counts = {
         "rows": n,
         "rows_executable": int(data.executable.sum()),
+        "rows_repeat": int(data.repeat.sum()),
         "rows_with_y": int(np.isfinite(data.y).sum()),
         "folds": len(folds),
         "race_days": len(calendar),
@@ -1959,7 +1987,11 @@ def _policies(data, oof, fold_of, stack, *, dropped, common, builds, git_sha, re
             }
             if not len(idx) or (pos < 0).any():
                 params["error"] = (
-                    "no eligible row" if not len(idx) else "rows outside t6v2's eligible set"
+                    f"no eligible row: no out-of-fold executable row with the stack's p at "
+                    f"post - {k} ({int(((data.k == k) & data.executable).sum())} executable, "
+                    f"{int(((data.k == k) & data.repeat).sum())} repeating block t{k + 1}'s board)"
+                    if not len(idx)
+                    else "rows outside t6v2's eligible set"
                 )
                 record = _record(
                     label=f"{variant}:t{k}:policy",
@@ -2169,6 +2201,43 @@ def _rmse_rows(data, oof, fold_of, keyed: np.ndarray, keys: Sequence) -> list[st
     return lines
 
 
+def _executable_lines(data: _Data, lag_s: float | None) -> list[str]:
+    """The rows each k kept, made executable and lost to (b), a repeat of block t<k+1>'s Win
+    board out by the cutoff; and whether any board stamped after post - 4 is executable."""
+    lines = [
+        "## Executable rows by decision time",
+        "",
+        "Executable: k > 1, the Win board out by the placer's cutoff and a new decision (its "
+        "stamp newer than the runner's Win board on block t<k+1>; k = 6 always). A repeat is "
+        "out by the cutoff but repeats block t<k+1>'s board: predicted and exported, never "
+        "trained on or bet.",
+        "",
+        "| k | rows | executable | repeat (lost to the new-decision rule) | newest executable "
+        "stamp |",
+        "|---|---|---|---|---|",
+    ]
+    for k in KS:
+        at = data.k == k
+        exe = at & data.executable
+        newest = (
+            f"post - {float(np.nanmin(data.stamp_offset_s[exe])):.0f} s" if exe.any() else "none"
+        )
+        lines.append(
+            f"| {k} | {int(at.sum())} | {int(exe.sum())} | {int((at & data.repeat).sum())} | "
+            f"{newest} |"
+        )
+    late = data.executable & (data.stamp_offset_s < 4 * 60)
+    lag = "?" if lag_s is None else f"{float(lag_s):g}"
+    lines += [
+        "",
+        f"Executable rows on a board stamped after post - 4 min: {int(late.sum())} (Team-Nave's "
+        f"lag {lag} s)"
+        + (": at this lag no Team-Nave board after T-4 is executable." if not late.any() else "."),
+        "",
+    ]
+    return lines
+
+
 def _write_report(
     *,
     data,
@@ -2207,6 +2276,7 @@ def _write_report(
         "|---|" + "---|" * len(DROPS),
         *[f"| {k} | " + " | ".join(str(int(dropped[k][r])) for r in DROPS) + " |" for k in KS],
         "",
+        *_executable_lines(data, counts.get("lag_s")),
         "## Records by variant",
         "",
         *[f"- {v}: {dict(sorted(statuses[v].items()))}" for v in VARIANTS],

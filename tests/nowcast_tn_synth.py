@@ -239,6 +239,23 @@ def with_late_prices(race: Race, before: float, factor: Mapping[int, float]) -> 
     return replace(race, snaps=tuple(snaps))
 
 
+def with_board_at(race: Race, offset: float, factor: Mapping[int, float]) -> Race:
+    """The race with one more snapshot at `offset` minutes before the post, on a stamp no snapshot
+    has yet: the next older snapshot's runners and scratches, each Win price times `factor[h]` (1
+    where absent), rounded to 0.1 and at least 1.1."""
+    older = [s for s in race.snaps if s.offset > offset]
+    assert older, (race.race_id, "no older snapshot")
+    assert all(race.stamp(s.offset) != race.stamp(offset) for s in race.snaps), race.race_id
+    base = older[-1]
+    win = {
+        h: None if o is None else round(max(1.1, o * factor.get(h, 1.0)), 1)
+        for h, o in base.win.items()
+    }
+    snaps = sorted([*race.snaps, Snapshot(float(offset), win, base.scratched)],
+                   key=lambda s: -s.offset)  # fmt: skip
+    return replace(race, snaps=tuple(snaps))
+
+
 # ---------------------------------------------------------------------------------------------
 # Rule 2's blocks worked out from the snapshots (hand frames only)
 # ---------------------------------------------------------------------------------------------

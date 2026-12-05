@@ -26,8 +26,12 @@ names below are the tests' choice; extra keyword arguments with defaults are fre
   a race kept, with race_id, horse_id, horse_no, `k`, and:
   - the board: `stamp_utc` (block k's), `stamp_offset_s` = post_utc - stamp_utc in seconds,
     `age_s` (block k's), `avail_utc` = the Win board's availability (`_win_avail_utc`: Place
-    never delays Win), `executable` = k != 1 and avail_utc <= post - placer_close_s -
-    placer_margin_s (config/betting.yaml);
+    never delays Win), `executable` = k != 1, (a) the Win board out by the placer's cutoff,
+    avail_utc <= post - placer_close_s - placer_margin_s (config/betting.yaml), and (b) a new
+    decision: at k = 6, the grid's first point, always; at k < 6 only when the runner's Win board
+    stamp at k is newer than its Win board stamp on block t<k+1> (a runner with no Win board on
+    t<k+1> qualifies). A row repeating block t<k+1>'s board is still a row (predicted out of
+    fold, exported) with executable false: never a training row, never a policy bet;
   - `ln_o` = ln O_k; `ln_q` = ln q_k, q = 1/O normalised over the race's runners priced at k;
   - `move_t11`, `move_t6`: ln q_k - ln q_j, q_j normalised over the race's runners priced on block
     t<j>; NaN where the runner is unpriced there (no board included);
@@ -77,11 +81,14 @@ names below are the tests' choice; extra keyword arguments with defaults are fre
   the scored ones' metric names cover "rmse", "kl", the winner's log loss ("loss" or "nll") and the
   favourite-direction hit ("fav"), and for the fitted variants the paired gains naming "rw" and
   "t6v2"; each variant x k record's params carry that k's drop counts under keys naming each
-  reason of `dropped`. Export: per variant `features/japan/nowcast_tn/<variant>.parquet` keyed by
-  race_id x horse_id x horse_no x k with fold, train_end, stamp_utc, stamp_offset_s, age_s,
-  executable, y_hat, `ln_q_proj_tn` (q_proj = 1/O_hat normalised within race x k) and
-  `ln_o_proj_tn` = ln O_k + y_hat: every row `features` keeps on a fold's test days exactly once,
-  train_end its fold's, before its race day; `manifest.json` beside them. A private report
+  reason of `dropped` and, for k 5..2, under a key naming "repeat", the number of rows `features`
+  keeps at k (every development day; holdout days never) whose Win board is out by the placer's
+  cutoff but repeats block t<k+1>'s (not executable by (b)). Export: per variant
+  `features/japan/nowcast_tn/<variant>.parquet` keyed by race_id x horse_id x horse_no x k with
+  fold, train_end, stamp_utc, stamp_offset_s, age_s, executable, y_hat, `ln_q_proj_tn` (q_proj =
+  1/O_hat normalised within race x k) and `ln_o_proj_tn` = ln O_k + y_hat: every row `features`
+  keeps on a fold's test days exactly once, train_end its fold's, before its race day;
+  `manifest.json` beside them. A private report
   (`write_report`, under the data dir's `reports/`) names the family and holds, per whole minute m
   of post - stamp, a line naming m with the remaining-move share at four decimals: sum (ln O_final
   - ln O_k)^2 / sum (ln O_final - ln O_T6)^2 over the rows `features` keeps (every development day
@@ -94,8 +101,9 @@ names below are the tests' choice; extra keyword arguments with defaults are fre
   figures under keys naming "top" for the return without the top 1 and the top 5 payouts, a figure
   naming "t6v2" for the paired difference against t6v2 (its point: the variant's return less
   t6v2's on the same races; t6v2 itself needs none), and `params["nulls"]` with "placebo_full"
-  and "odds_matched" entries in `research.nulls`' format (#1148). A k = 1 policy record, if any,
-  has no bet.
+  and "odds_matched" entries in `research.nulls`' format (#1148). A k with no executable row
+  still has its policy record (scored with no bet, or failed with the reason), and a k = 1 policy
+  record, if any, has no bet.
 - Holdout days (D14) never reach a feature, fit, score, export, record or report.
 
 Every price is synthetic (D21). The pure tests hand `features` frames built in the shape
@@ -376,13 +384,20 @@ def reference(
             ):
                 acc = (v_k[h] - v_k1[h]) / minutes(t_k, t_k1)
             avail = stamp(row[f"tn_late_t{k}_win_avail_utc"])
+            out = avail is not None and avail <= post - pd.Timedelta(seconds=CUTOFF_S)
+            # (b): block t<k+1>'s Win board stamp (none: no Win board there); k = 6 always new
+            win_board = stamp(row[f"tn_late_t{k + 1}_win_avail_utc"]) is not None
+            win_k1 = t_k1 if num(row[f"has_tn_late_t{k + 1}"]) == 1 and win_board else None
+            new = k == KS[0] or win_k1 is None or t_k > win_k1
             final = num(row["y_final_win_odds"])
             race_class = text(row["race_class"])
             want[(race_id, h)] = {
                 "horse_id": str(row["horse_id"]),
                 "stamp_utc": t_k,
                 "avail_utc": avail,
-                "executable": k != 1 and avail <= post - pd.Timedelta(seconds=CUTOFF_S),
+                "out": out,
+                "new": new,
+                "executable": k != 1 and out and new,
                 "stamp_offset_s": (post - t_k).total_seconds(),
                 "age_s": num(row[f"tn_late_t{k}_age_s"]),
                 "ln_o": math.log(priced[h]),
@@ -627,6 +642,7 @@ def test_rows_at_each_k_are_the_board_its_path_the_offset_and_the_race_type(tn):
     offsets = syn.offsets_frame(SPREAD)
     seen = dict.fromkeys(("velocity", "acceleration", "move_t11", "prev_gap_min"), 0)
     executable = {k: set() for k in KS}
+    repeats = dict.fromkeys(KS, 0)
     for k in KS:
         want, dropped = reference(frame, k, offsets)
         assert len(want) > 100 and not any(dropped.values()), k  # fixture
@@ -636,8 +652,13 @@ def test_rows_at_each_k_are_the_board_its_path_the_offset_and_the_race_type(tn):
         for name in seen:
             seen[name] += sum(math.isfinite(w[name]) for w in want.values())
         executable[k] = {w["executable"] for w in want.values()}
+        repeats[k] = sum(w["out"] and not w["new"] for w in want.values())
     assert min(seen.values()) > 100, seen  # fixture: the path and the old boards are exercised
-    assert executable[2] == {True, False} and executable[1] == {False}, executable  # fixture
+    # fixtures: at lag 45 s a board out by the cutoff is stamped by post - 3, so at k = 2 it is
+    # block t3's; at k 5, 4 and 3 some rows are new boards and some repeat block t<k+1>'s
+    assert executable[2] == executable[1] == {False}, executable
+    assert all(executable[k] == {True, False} for k in (5, 4, 3)), executable
+    assert all(repeats[k] > 10 for k in (5, 4, 3, 2)) and repeats[6] == 0, repeats
     # the board each decision time could see: one runner's board moves with k
     one = (SPREAD[0].race_id, 2)
     boards = {k: reference(frame, k, offsets)[0][one] for k in KS}
@@ -734,7 +755,9 @@ def test_velocity_acceleration_and_the_previous_stamp_gap_by_hand(tn):
     previous board or unpriced on it. Acceleration is the change from block k+1's velocity over
     the minutes between the two blocks' stamps; NaN when either velocity is NaN or the blocks share
     a stamp. The stamp offset, age, previous gap, 10-minute count, moves from the T-11 (none) and
-    T-6 boards, d6, y and the executable flag (post - 1 never) follow."""
+    T-6 boards, d6, y and the executable flag follow: k = 6 and k = 3 are new boards out by the
+    cutoff; k = 5, 4 and 2 repeat block t<k+1>'s board (out by the cutoff, not executable); post - 1
+    never."""
     frame = syn.frame_of([HAND])
     post = pd.Timestamp(HAND.post_utc)
     assert stamp(frame["tn_late_t6_stamp_utc"].iloc[0]) == post - pd.Timedelta(minutes=6)
@@ -763,6 +786,7 @@ def test_velocity_acceleration_and_the_previous_stamp_gap_by_hand(tn):
     offsets_s = {6: 360.0, 5: 360.0, 4: 360.0, 3: 180.0, 2: 180.0, 1: 60.0}
     gaps = {6: 2.0, 5: 2.0, 4: 2.0, 3: 3.0, 2: 3.0, 1: 2.0}
     counts = {6: 2, 5: 2, 4: 2, 3: 3, 2: 3, 1: 4}
+    runs = {6: True, 5: False, 4: False, 3: True, 2: False, 1: False}  # executable, by hand
     final = {1: 1.7, 2: 4.6, 3: 6.8}
     for k, horses in cases.items():
         rows, _ = tn.features(frame, k, offsets=offsets)
@@ -789,7 +813,7 @@ def test_velocity_acceleration_and_the_previous_stamp_gap_by_hand(tn):
                     k, h, name)  # fmt: skip
             for name in NAN_ABLE:
                 assert flag(row[MISSING[name]]) is math.isnan(expected.get(name, num(row[name])))
-            assert flag(row["executable"]) is (k != 1), (k, h)
+            assert flag(row["executable"]) is runs[k], (k, h)
             assert stamp(row["stamp_utc"]) == post - pd.Timedelta(seconds=offsets_s[k]), (k, h)
 
 
@@ -801,7 +825,7 @@ EXE_A = syn.series(  # a board every minute: the k = 2 board is stamped post - 2
     "jra:2023-05-06:TOK:07", "13:00", race_class="C1", surface="turf", runners=8,
     offsets=(12, 9, 7, 6, 5, 4, 3, 2, 1),
 )  # fmt: skip
-EXE_B = syn.series(  # boards to post - 3: the k = 2 and k = 1 boards are stamped post - 3
+EXE_B = syn.series(  # boards to post - 3: k 6 and 5 read post - 8, k 2 and 1 post - 3
     "jra:2023-05-06:TOK:08", "13:35", race_class="C2", surface="dirt", runners=9,
     offsets=(12, 8, 4, 3),
 )  # fmt: skip
@@ -810,9 +834,9 @@ EXE_B = syn.series(  # boards to post - 3: the k = 2 and k = 1 boards are stampe
 def test_executable_is_the_win_board_out_by_the_placers_cutoff_and_never_post_minus_1(tn):
     """The placer's cutoff is post - placer_close_s - placer_margin_s (config/betting.yaml). At a
     lag putting a post - 2 board out exactly at the cutoff it is executable; a second later it is
-    not; a post - 3 board is; k = 1 never is, even on a board out minutes before the cutoff. A row's
-    avail_utc is its Win board's: a newer Place board never delays Win, nor an older one advances
-    it."""
+    not; a post - 3 board is; k = 1 never is, even on a board out minutes before the cutoff; a row
+    repeating block t<k+1>'s board (EXE_B at k 5 and 2) never is. A row's avail_utc is its Win
+    board's: a newer Place board never delays Win, nor an older one advances it."""
     edge = 120.0 - CUTOFF_S  # the lag at which a post - 2 stamp is out exactly at the cutoff
     assert 0.0 < edge < 59.0, CUTOFF_S  # fixture: a post - 3 board is out before it at both lags
     on_time = TeamNaveLag(lag_s=edge, adverse_lag_s=edge + 20.0)
@@ -822,8 +846,8 @@ def test_executable_is_the_win_board_out_by_the_placers_cutoff_and_never_post_mi
     expected = {  # (lag, race) -> the ks executable, by hand
         (on_time, EXE_A.race_id): {6, 5, 4, 3, 2},
         (late, EXE_A.race_id): {6, 5, 4, 3},
-        (on_time, EXE_B.race_id): {6, 5, 4, 3, 2},
-        (late, EXE_B.race_id): {6, 5, 4, 3, 2},
+        (on_time, EXE_B.race_id): {6, 4, 3},
+        (late, EXE_B.race_id): {6, 4, 3},
     }
     for lag in (on_time, late):
         frame = syn.frame_of(races, lag)
@@ -835,28 +859,99 @@ def test_executable_is_the_win_board_out_by_the_placers_cutoff_and_never_post_mi
             for race in races:
                 want = k in expected[(lag, race.race_id)]
                 assert by_race.get(race.race_id) == {want}, (lag.lag_s, race.race_id, k)
-    # Place boards apart from Win at k = 2 (lag 45 s): Win decides, and avail_utc is the Win one's
+    # Place boards apart from Win (lag 45 s), each on a new Win board: EXE_B at k = 3 (Win post - 3,
+    # out by the cutoff; a newer Place board out after it) and EXE_A at k = 2 (Win post - 2, out
+    # after the cutoff; an older Place board out before it). Win decides; avail_utc is Win's.
     frame = syn.frame_of(races, LAG)
     post = {r.race_id: pd.Timestamp(r.post_utc) for r in races}
-    p = "tn_late_t2_"
     lag = pd.Timedelta(seconds=LAG.lag_s)
+    at = {EXE_B.race_id: 3, EXE_A.race_id: 2}
     for i, race_id in enumerate(frame["race_id"]):
-        two = post[race_id] - pd.Timedelta(minutes=2)
-        three = post[race_id] - pd.Timedelta(minutes=3)
-        if race_id == EXE_B.race_id:  # Win post - 3, a newer Place board at post - 2
-            place, avail = two, two + lag
-        else:  # Win post - 2, an older Place board at post - 3
-            place, avail = three, two + lag
+        p = f"tn_late_t{at[race_id]}_"
+        win = post[race_id] - pd.Timedelta(minutes=at[race_id])
+        assert stamp(frame[p + "stamp_utc"].iloc[i]) == win  # fixture: a new Win board at k
+        place = win + pd.Timedelta(minutes=1 if race_id == EXE_B.race_id else -1)
         frame.loc[frame.index[i], p + "place_stamp_utc"] = place
         frame.loc[frame.index[i], p + "place_avail_utc"] = place + lag
-        frame.loc[frame.index[i], p + "avail_utc"] = avail
-    rows, _ = tn.features(frame, 2, offsets=offsets)
+        frame.loc[frame.index[i], p + "avail_utc"] = max(win, place) + lag
     for race in races:
+        k = at[race.race_id]
+        rows, _ = tn.features(frame, k, offsets=offsets)
         mine = rows.loc[rows["race_id"].astype(str) == race.race_id]
-        win_stamp = post[race.race_id] - pd.Timedelta(minutes=3 if race is EXE_B else 2)
+        win_stamp = post[race.race_id] - pd.Timedelta(minutes=k)
         assert len(mine), race.race_id
         assert {flag(v) for v in mine["executable"]} == {race is EXE_B}, race.race_id
         assert {stamp(v) for v in mine["avail_utc"]} == {win_stamp + lag}, race.race_id
+
+
+# ---------------------------------------------------------------------------------------------
+# Executable is a new decision: the Win board at k newer than block t<k+1>'s (k = 6 always)
+# ---------------------------------------------------------------------------------------------
+
+NEW_LAG = TeamNaveLag(lag_s=90.0, adverse_lag_s=120.0)  # over a minute; post - 3 out at post - 90 s
+SLOW_LAG = TeamNaveLag(lag_s=150.0, adverse_lag_s=180.0)  # over two minutes; post - 3 out too late
+R_REPEAT = syn.series(  # boards 9, 4 and 1 min out: k = 6 repeats block t7's, k = 3 block t4's
+    "jra:2023-05-13:TOK:05", "12:20", race_class="C1", surface="turf", runners=7,
+    offsets=(9, 4, 1),
+)  # fmt: skip
+R_NEW = syn.series(  # a board every minute: every k reads its own board
+    "jra:2023-05-13:TOK:06", "12:50", race_class="MAIDEN", surface="dirt", runners=10,
+    offsets=(12, 9, 8, 7, 6, 5, 4, 3, 2, 1),
+)  # fmt: skip
+R_START = syn.series(  # boards from post - 4: no Win board on block t5; k = 3 repeats t4's board
+    "jra:2023-05-13:TOK:07", "13:25", race_class="C2", surface="turf", runners=8,
+    offsets=(4, 2, 1),
+)  # fmt: skip
+NEW_DECISIONS = (  # (lag, race_id -> the ks executable), by hand
+    (NEW_LAG, {R_REPEAT.race_id: {6, 4}, R_NEW.race_id: {6, 5, 4, 3}, R_START.race_id: {4}}),
+    (SLOW_LAG, {R_REPEAT.race_id: {6, 4}, R_NEW.race_id: {6, 5, 4}, R_START.race_id: {4}}),
+)
+
+
+def test_a_row_repeating_block_k_plus_1s_board_is_not_executable(tn):
+    """A row is executable only as a new decision. R_REPEAT's k = 3 board is its k = 4 board (post
+    - 4, out by the cutoff at both lags): not executable at 3 (nor at 5, nor at 2), still a row
+    with its features. R_NEW's k = 3 board is newer (post - 3) and out by the cutoff at lag 90 s:
+    executable; at lag 150 s it is out too late. R_REPEAT's k = 6 board is block t7's (post - 9):
+    executable, k = 6 being the grid's first point. R_START has no Win board on block t5: its k = 4
+    board qualifies. Post - 2 boards are out too late at both lags; post - 1 never."""
+    races = (R_REPEAT, R_NEW, R_START)
+    offsets = syn.offsets_frame(races)
+    for lag, expected in NEW_DECISIONS:
+        frame = syn.frame_of(races, lag)
+        first = frame.groupby("race_id").first()
+        post = pd.Timestamp(R_REPEAT.post_utc)
+        t7, t6 = (stamp(first.loc[R_REPEAT.race_id, f"tn_late_t{j}_stamp_utc"]) for j in (7, 6))
+        assert t7 == t6 == post - pd.Timedelta(minutes=9)  # fixture: k = 6 repeats block t7
+        assert num(first.loc[R_START.race_id, "has_tn_late_t5"]) == 0  # fixture
+        rows_at = {k: tn.features(frame, k, offsets=offsets)[0] for k in KS}
+        for k in KS:
+            want, _ = reference(frame, k, offsets)
+            rows = rows_at[k]
+            assert_rows(rows, want, k, f"new decisions, lag {lag.lag_s}")
+            for race in races:
+                mine = rows.loc[rows["race_id"].astype(str) == race.race_id]
+                runs = k in expected[race.race_id]
+                assert {w["executable"] for (r, _), w in want.items() if r == race.race_id} <= {
+                    runs}, (lag.lag_s, race.race_id, k, "the reference")  # fmt: skip
+                if race is R_START and k >= 5:
+                    assert not len(mine), k  # fixture: no Win board at 6 and 5
+                    continue
+                assert len(mine), (lag.lag_s, race.race_id, k)
+                assert {flag(v) for v in mine["executable"]} == {runs}, (
+                    lag.lag_s, race.race_id, k)  # fmt: skip
+        # the repeated row is still a row: the k = 4 board, out by the cutoff, its features
+        for race in (R_REPEAT, R_START):
+            cutoff = pd.Timestamp(race.post_utc) - pd.Timedelta(seconds=CUTOFF_S)
+            three, four = (keyed(rows_at[k].loc[rows_at[k]["race_id"].astype(str) == race.race_id])
+                           for k in (3, 4))  # fmt: skip
+            assert sorted(three) == sorted(four) and three, race.race_id
+            for key in three:
+                assert stamp(three[key]["stamp_utc"]) == stamp(four[key]["stamp_utc"]), key
+                assert stamp(three[key]["avail_utc"]) <= cutoff, key
+                assert num(three[key]["ln_o"]) == num(four[key]["ln_o"]), key
+                assert math.isfinite(num(three[key]["d6"])), key
+                assert flag(four[key]["executable"]) and not flag(three[key]["executable"]), key
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1002,6 +1097,9 @@ def test_live_rows_never_read_a_board_out_after_the_decision_or_a_label_snapshot
                     assert [stamp(b[h][name]) for h in sorted(a)] == [
                         stamp(a[h][name]) for h in sorted(a)
                     ], (race.race_id, k, name)
+            assert [flag(b[h]["executable"]) for h in sorted(a)] == [
+                flag(a[h]["executable"]) for h in sorted(a)
+            ], (race.race_id, k, "executable")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1385,7 +1483,8 @@ def test_every_variant_x_k_is_a_record_scored_against_both_comparators(ran, worl
     to 1: RMSE, KL, the winner's log loss and the favourite-direction hit, the fitted ones paired
     against the random walk and t6v2; licensed (teamnave); each variant x k's params carry that
     k's drop counts by reason (4 holdout races, 3 vendor-gap races, 2 jump races, the races
-    without a Win board or an offset at k)."""
+    without a Win board or an offset at k) and, for k 5..2, the rows out by the placer's cutoff
+    that repeat block t<k+1>'s board, under a key naming "repeat"."""
     assert ran.run.exit_code == 0, ran.run.output
     t = ran.module
     assert tuple(t.KS) == KS
@@ -1401,6 +1500,11 @@ def test_every_variant_x_k_is_a_record_scored_against_both_comparators(ran, worl
                if isinstance(value, float | int) and not isinstance(value, bool))  # fmt: skip
     assert any("stake" in key and value == FLAT_STAKE for key, value in spec)
     assert ran.records and all("teamnave" in r.sources for r in ran.records)
+    repeats = {
+        k: sum(w["out"] and not w["new"] for w in world.reference(k)[0].values())
+        for k in (5, 4, 3, 2)
+    }
+    assert all(n > 0 for n in repeats.values()) and len(set(repeats.values())) > 1, repeats
     for k in KS:
         _, dropped = world.reference(k)
         assert dropped["holdout"] == 4 and dropped["vendor_gap"] == 3 and dropped["jump"] == 2
@@ -1419,6 +1523,9 @@ def test_every_variant_x_k_is_a_record_scored_against_both_comparators(ran, worl
             for reason in DROPS:
                 assert any(reason in key and n == dropped[reason] for key, n in counts), (
                     variant, k, reason, dropped[reason], counts)  # fmt: skip
+            if k in repeats:
+                assert any("repeat" in key and n == repeats[k] for key, n in counts), (
+                    variant, k, "repeat", repeats[k], counts)  # fmt: skip
 
 
 def export_frame(root: Path, variant: str) -> pd.DataFrame:
@@ -1561,15 +1668,30 @@ class Rerun:
 
 FOLD_SHIFT = {h: math.exp(0.6 if h % 2 else -0.4) for h in range(1, 20)}
 LATE_SHIFT = {h: math.exp(0.5 if h % 2 else -0.3) for h in range(1, 20)}
+ADDED_SHIFT = {h: math.exp(0.4 if h % 3 else -0.5) for h in range(1, 20)}
+
+
+def repeats_t3_at_2(race: Race) -> bool:
+    """The race's k = 2 board is its k = 3 board (no board stamped post - 2), a priced one."""
+    two = syn.latest(race, race.post_utc - timedelta(minutes=2))
+    three = syn.latest(race, race.post_utc - timedelta(minutes=3))
+    return two is not None and three is not None and two[0] == three[0]
+
+
+ADDED_RACES = tuple(  # fold 1's training races whose k = 2 rows repeat block t3's board
+    r.race_id for r in WORLD if r.day in TRAIN_DAYS and r.surface != "jump" and repeats_t3_at_2(r)
+)
 
 
 @pytest.fixture(scope="module")
 def perturbed(ran, world, tmp_path_factory) -> Iterator[Rerun]:
     """The main run's data dir copied with every outcome after fold 1's train_end changed (final
-    prices, and so the winners) and every Win and Place price on the boards stamped after post - 3
-    (post - 2 and post - 1: the non-executable rows' boards) changed on every day; the stores
-    rewritten, the spine, y_price, y_result, tn_late_t2 and tn_late_t1 rebuilt, and the run
-    again."""
+    prices, and so the winners), a new board stamped post - 2 on each of fold 1's training races
+    whose k = 2 rows repeated block t3's board (out by the cutoff: so a k = 2 row of a training
+    day goes from a repeat of block t3's board to a board out after the cutoff, non-executable
+    both ways), and every Win and Place price on the boards stamped after post - 3 (post - 2 and
+    post - 1) changed on every day; the stores rewritten, the spine, y_price, y_result, tn_late_t2
+    and tn_late_t1 rebuilt, and the run again."""
     base = tmp_path_factory.mktemp("nowcast-tn-perturbed")
     root = (base / "data").resolve()
     shutil.copytree(world.root, root)
@@ -1577,8 +1699,11 @@ def perturbed(ran, world, tmp_path_factory) -> Iterator[Rerun]:
     races = [
         syn.with_final(r, FOLD_SHIFT) if r.day > end and r.day != HELD_DAY else r for r in WORLD
     ]
+    races = [syn.with_board_at(r, 2.0, ADDED_SHIFT) if r.race_id in ADDED_RACES else r
+             for r in races]  # fmt: skip
     races = [syn.with_late_prices(r, 2.5, LATE_SHIFT) for r in races]
     assert sum(r.day > end for r in races) > 10  # fixture
+    assert ADDED_RACES and not any(repeats_t3_at_2(r) for r in races if r.race_id in ADDED_RACES)
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv(paths.DATA_DIR_VAR, str(root))
         summarise_in(mp, base / "summary", ran.module)
@@ -1599,15 +1724,22 @@ def fold_rows(root: Path, variant: str, fold: Fold) -> pd.DataFrame:
 
 
 def test_the_pooled_fit_trains_only_on_its_training_days_executable_rows(ran, perturbed, world):
-    """With every final price after fold 1's train_end changed and every board after post - 3
-    changed on every day, fold 1's predictions on every row whose board is stamped by post - 3
-    (exactly the executable rows here) are the same for every variant at every k: its fits, early
-    stopping and selection read no outcome after its train_end and no non-executable row. Fold 2,
-    which trains on those days, moves at every executable k."""
+    """With every final price after fold 1's train_end changed, every board after post - 3
+    changed on every day, and fold 1's training rows at k = 2 that repeated block t3's board (out
+    by the cutoff, not executable) turned into rows on a new board out after the cutoff, fold 1's
+    predictions on every row whose board is stamped by post - 3 (k != 1: the executable rows and
+    the repeats of an older board) are the same for every variant at every k: its fits, early
+    stopping and selection read no outcome after its train_end, no row whose board is out after
+    the cutoff and no row repeating block t<k+1>'s board. Fold 2, which trains on those days,
+    moves at every k from 6 to 2."""
     assert ran.run.exit_code == 0, ran.run.output
-    for k in KS:  # fixture: at lag 45 s, executable is a board stamped by post - 3 (k != 1)
+    for k in KS:  # fixture: at lag 45 s, an executable row's board is stamped by post - 3
         for w in world.reference(k)[0].values():
-            assert w["executable"] is (k != 1 and w["stamp_offset_s"] >= 180.0), (k, w)
+            assert w["out"] is (w["stamp_offset_s"] >= 180.0), (k, w)
+            assert not w["executable"] or (k != 1 and w["stamp_offset_s"] >= 180.0), (k, w)
+    repeated = [key for key, w in world.reference(2)[0].items()
+                if day_of(key[0]) in TRAIN_DAYS and w["out"] and not w["new"]]  # fmt: skip
+    assert len(repeated) > 5 and {key[0] for key in repeated} == set(ADDED_RACES), repeated
     fitted = [v for v in ran.module.VARIANTS if v not in COMPARATORS]
     moved = dict.fromkeys(EXEC_KS, 0.0)
     for variant in ran.module.VARIANTS:
@@ -1616,6 +1748,10 @@ def test_the_pooled_fit_trains_only_on_its_training_days_executable_rows(ran, pe
         assert len(a) and list(a.index) == list(b.index), variant
         same = (a["stamp_offset_s"].to_numpy(dtype=float) >= 180.0) & (a["k"].to_numpy() != 1)
         assert same.sum() > 100  # fixture
+        np.testing.assert_array_equal(  # fixture: those rows' boards are untouched
+            b["stamp_offset_s"].to_numpy(dtype=float)[same],
+            a["stamp_offset_s"].to_numpy(dtype=float)[same],
+        )
         for column in ("y_hat", "ln_q_proj_tn", "ln_o_proj_tn"):
             np.testing.assert_allclose(
                 b[column].to_numpy(dtype=float)[same],
@@ -1623,7 +1759,7 @@ def test_the_pooled_fit_trains_only_on_its_training_days_executable_rows(ran, pe
                 rtol=1e-9,
                 atol=1e-10,
                 err_msg=f"{variant}: fold 1 read an outcome after its train_end or a "
-                "non-executable row",
+                "non-executable row (out after the cutoff, or a repeat of block t<k+1>'s board)",
             )
         if variant not in fitted:
             continue
@@ -1700,10 +1836,11 @@ def test_a_variant_x_k_that_cannot_be_fitted_is_a_failed_record(ran, starved):
 # ---------------------------------------------------------------------------------------------
 
 
-def policy_rows(world: World, k: int, *, executable_only: bool = True, in_sample_too=False):
+def policy_rows(world: World, k: int, *, rule: str = "executable", in_sample_too=False):
     """(race_id, horse_no) -> the reference row with the stack's p and the paid dividend, for the
-    rows on the folds' test days at k (executable only by default), p only where the stack's
-    member_train_end is before the race day (unless `in_sample_too`)."""
+    rows on the folds' test days at k that `rule` keeps ("executable", the default; "out": k != 1
+    and the Win board out by the cutoff, a repeat of block t<k+1>'s board included; "any"), p only
+    where the stack's member_train_end is before the race day (unless `in_sample_too`)."""
     stack = {
         (str(r), int(h)): (float(p), pd.Timestamp(e).date())
         for r, h, p, e in zip(world.stack["race_id"], world.stack["horse_no"], world.stack["p"],
@@ -1717,7 +1854,8 @@ def policy_rows(world: World, k: int, *, executable_only: bool = True, in_sample
     out = {}
     for key, row in world.reference(k)[0].items():
         day = day_of(key[0])
-        if window_of(day) is None or (executable_only and not row["executable"]):
+        kept = {"executable": row["executable"], "out": k != 1 and row["out"], "any": True}[rule]
+        if window_of(day) is None or not kept:
             continue
         held = stack.get(key)
         if held is None or (held[1] >= day and not in_sample_too):
@@ -1766,6 +1904,15 @@ def metric(record, name: str):
     return found[0]
 
 
+def placed(record) -> int:
+    """The bets a policy record says it placed: its n_bets metric, else its params' n_bets, else
+    none (a failed record naming the reason)."""
+    found = [m.value for m in record.metrics if m.metric == "n_bets"]
+    if found:
+        return int(found[0])
+    return int(record.params.get("n_bets") or 0)
+
+
 def has_figure(record, word: str, value: float) -> bool:
     return any(
         word in key and v is not None and v == pytest.approx(value, rel=1e-9, abs=1e-9)
@@ -1776,23 +1923,30 @@ def has_figure(record, word: str, value: float) -> bool:
 def test_the_policy_scores_each_forecast_swapped_in_against_t6v2(ran, world):
     """Per variant x executable k, one record carrying the policy's figures: Win bets where the
     stack's out-of-fold p x the projected dividend exp(ln_o_proj_tn) clears 1 + 0.05, on the
-    executable out-of-fold rows only (a non-executable row or an in-sample stack row never bets),
-    at the flat stake with no race-day cap (a test day here bets past ¥30,000 at ¥1,000), settled
-    at the final Win dividend: n_bets and the return per ¥100 with its interval, the return
-    without the top 1 and the top 5 payouts, the paired difference against t6v2 and both nulls
-    (#1148). The comparators' figures are worked out here."""
+    executable out-of-fold rows only (a row out after the cutoff, a row repeating block t<k+1>'s
+    board or an in-sample stack row never bets), at the flat stake with no race-day cap (a test
+    day here bets past ¥30,000 at ¥1,000), settled at the final Win dividend: n_bets and the
+    return per ¥100 with its interval, the return without the top 1 and the top 5 payouts, the
+    paired difference against t6v2 and both nulls (#1148). At lag 45 s no k = 2 row is executable
+    (a board out by the cutoff is stamped by post - 3, block t3's): k = 2 still has its record,
+    with no bet. The comparators' figures are worked out here."""
     assert ran.run.exit_code == 0, ran.run.output
-    want = {}
+    want, eligible = {}, {}
     for k in EXEC_KS:
         rows = policy_rows(world, k)
+        eligible[k] = len(rows)
         want[k] = {v: settled(bets_of(rows, v)) for v in COMPARATORS}
-        assert want[k][RW]["n"] > 0 and want[k][T6V2]["n"] > 0, (k, want[k])  # fixture
     # fixtures: the cases that would change the figures
+    assert not any(w["executable"] for w in world.reference(2)[0].values())
+    assert eligible[2] == 0 and all(want[k][v]["n"] > 0 for k in (6, 5, 4, 3) for v in COMPARATORS)
     rows6 = policy_rows(world, 6)
     busy = [key for key, _ in bets_of(rows6, RW) if day_of(key[0]) == BUSY_DAY]
     assert len(busy) * FLAT_STAKE > OWNER_DAY_CAP, len(busy)
-    wide = policy_rows(world, 2, executable_only=False)
+    wide = policy_rows(world, 2, rule="any")
     assert len(bets_of(wide, RW)) > want[2][RW]["n"], "no non-executable row would bet at k 2"
+    repeat_bets = {k: len(bets_of(policy_rows(world, k, rule="out"), RW)) - want[k][RW]["n"]
+                   for k in (5, 4, 3, 2)}  # fmt: skip
+    assert all(n > 0 for n in repeat_bets.values()), ("a repeated board would not bet", repeat_bets)
     leaked = [key for k in EXEC_KS
               for key, _ in bets_of(policy_rows(world, k, in_sample_too=True), RW)
               if key[0] == STACK_IN_SAMPLE]  # fmt: skip
@@ -1803,6 +1957,9 @@ def test_the_policy_scores_each_forecast_swapped_in_against_t6v2(ran, world):
             found = [r for r in mine(ran.records, variant, k) if "nulls" in r.params]
             assert len(found) == 1, (variant, k, len(found))
             record = found[0]
+            if not eligible[k]:  # no executable row at k: the record, with no bet
+                assert placed(record) == 0, (variant, k, placed(record))
+                continue
             assert record.status == "scored", (variant, k, record.notes)
             n = int(metric(record, "n_bets").value)
             held = record.params["nulls"]
@@ -1834,4 +1991,4 @@ def test_the_policy_scores_each_forecast_swapped_in_against_t6v2(ran, world):
                 assert has_figure(record, "t6v2", diff), (k, diff, figures(record))
     for variant in ran.module.VARIANTS:  # post - 1: descriptive only
         for record in [r for r in mine(ran.records, variant, 1) if "nulls" in r.params]:
-            assert int(metric(record, "n_bets").value) == 0, (variant, record.params.get("k"))
+            assert placed(record) == 0, (variant, record.params.get("k"))
