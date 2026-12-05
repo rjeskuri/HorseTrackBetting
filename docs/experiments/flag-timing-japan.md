@@ -131,3 +131,103 @@ JRDB): listed by option id only, no rank or figure here (D21).
 ## Follow-ups filed
 
 None yet; any follow-up is filed `status:proposed` under epic #1136 after the run.
+
+## v2 (protocol 2, owner scope 2026-12-05)
+
+Family `japan-flag-timing-v2`, module `research/flag_timing_v2.py`, command
+`horsetrack japan flag-timing freeze --v2|run --v2`. v1 above stays as frozen and run: its 68 records keep their
+rows, and it is not re-run. **Every figure is withheld (D21)**, as for v1: the boards are Team-Nave's, the stack
+and its labels JRA-VAN's, and the stack stacks a JRDB member.
+
+**Results: pending the run.** The spec is frozen by `freeze --v2` before `run --v2` reads a row; the results go
+to the private registry and the private report `$HORSETRACK_DATA_DIR/reports/flag-timing/` names.
+
+### Owner decisions used
+
+- The owner's scope of 2026-12-05 on #1134: the evaluation protocol v2 (#1141, #1147, #1148, #1162); the
+  playable boards are T-6, T-3 and T-2, each by its actual stamp offset and age, counted only when it is out
+  before the placer's cutoff; the curve T-15, T-11 .. T-1 is descriptive; a fixed rule at the owner's margin, no
+  threshold searched; one pooled rate-of-change stage with its placebo; the update, timed and dynamic variants;
+  both nulls; history can only kill a lead, a lead goes to forward shadow confirmation.
+- D19 as amended 2026-12-05: Win at betting.yaml's flat stake (¥1,000), no race-day cap on a research record.
+- D14 (holdout days dropped by name, `LockedHoldout` never opened), D16 and D17 (rank, not adopt), D21.
+
+### Hypothesis
+
+The v2 stack's flag, p / q_k >= (1 + margin) / win_payout_rate (margin 0.05, Win paying 80%: p x O_final_hat
+>= 1.05 with O_final_hat = 0.8 / q_k, the random walk), beats the takeout on a board a bettor can still act on
+(T-6, T-3, T-2, or the latest board out by the cutoff D = post - placer_close_s - placer_margin_s), and the
+board's rate of change adds to it. The null, the starting point: no playable board beats cash or either null,
+and the rate stage's gain over the flag and over its placebo on the same races is nil. **What would show it
+wrong**: a playable flag whose return per ¥100 is not above 100, or whose p against cash, placebo_full p or
+odds-matched p is not below 1 - level; a stage no better than its placebo in winner information and return.
+
+### Method (frozen in `flag_timing_v2.family_spec`)
+
+- **Boards and clocks.** The `tn_late_t<k>` blocks, each with its stamp and its availability (stamp +
+  Team-Nave's calibrated lag, `teamnave.parity.load_lag()`, nominal and adverse). A playable k board counts
+  only when win_avail_utc + placer_margin_s is before post - placer_close_s (即PAT's close); otherwise the race
+  is dropped at k and counted, never filled. The coverage per k gives the races with a board, without one and
+  not out in time.
+- **p's source.** As v1: the latest export at or before post - k (T-11 for k >= 7 and the look-ahead k = 15,
+  T-6 for k <= 6 and at D).
+- **Motion.** A race's distinct Win boards are the stamps its blocks name; velocity is the ln-share change per
+  minute from the previous distinct board, acceleration the change of velocity over the span back to the second
+  previous one. NaN without them; never interpolated, never a zero move between two polls of one stamp.
+- **The stage.** One conditional logit pooled over the playable boards, the offset ln q_k at coefficient 1,
+  the terms rho, velocity, acceleration and rho x age_s, each race x board a choice set, fitted per stack fold
+  on the earlier folds' starters on days at or before the fold's train_end (protocol 2's embargo). Its placebo
+  permutes velocity and acceleration within each race x board.
+- **Bets and scoring.** Win at the flat stake, a runner scratched after the decision refunded, uncapped;
+  one-sided meeting-bootstrap bounds, p against cash and the bets a +5% edge needs, both nulls (the residual
+  permuted within race with every fit and pick rerun, and the odds-matched draw on the decision board's Win
+  odds) over the frozen seeds, winner information at ln q_final with its interval, the return without the top
+  1 and top 5 payouts, the bets by year, stack fold and stamp offset.
+- **Universe.** Development flat races with the incumbent's rows at T-11 and T-6 from Team-Nave's first day;
+  holdout days and the vendor's documented gap races dropped before anything is scored and counted.
+
+### Variants tried
+
+26 variants, every one a record:
+
+- `flag@k` for k in 15, 11, 10 .. 1 (12): the rule on the k board; T-6, T-3 and T-2 playable, the other nine
+  descriptive with the reason in `not_playable` (T-1 too late to place, T-15 a look-ahead, the rest outside the
+  playable boards).
+- `stage@k` and `stage_placebo@k` for k in 6, 3, 2 (6): the rule on the pooled stage's out-of-fold p.
+- `update@6->3`, `update@6->2`, `update@3->2` (3): the earlier board's watch kept fixed, bet when still flagged
+  on the later board.
+- `timed@D:nominal`, `timed@D:adverse` (2): the rule on the latest board out by D under each lag, reported by
+  its actual stamp offset and age.
+- `dynamic@D:nominal`, `dynamic@D:adverse` (2): the stage re-scored on that board.
+- `watch_confirm@11->6` (1): #1045's watch-and-confirm, a comparator only.
+
+Pairings on the races both are scored on: each update against its watch's flag, each stage against its placebo
+and against the flag at its k, each dynamic against its timed variant. Every figure is in the private report.
+
+### Alternatives rejected and why
+
+- Searching the threshold per fold (v1's k_w): the owner fixed the margin; a searched threshold spends the
+  history the nulls and the forward shadow days need.
+- Projecting O_final from the displayed odds: they carry breakage; the random walk from q_k is the frozen
+  projection until #1135's pooled late forecast replaces it in a later family.
+- Age as a stage term on its own: constant within a race x board, it cancels in the conditional logit; it
+  enters through rho x age_s.
+- A capped figure: the research records are uncapped under D19 as amended; the day cap binds played bets only.
+
+### What this rules out
+
+Withheld (D21): pending the run, and then read in the private report against the frozen rule. A playable
+rule clearing cash and both nulls is labelled a lead for forward shadow confirmation and is not adopted; any
+other playable rule is killed by history, its reasons named. History cannot confirm a lead.
+
+### Leaderboard rows
+
+`leaderboard_backfill` reads every v2 record as the Win row `japan-flag-timing-v2/<variant>` (26 rows: the nine
+non-playable flag rows descriptive with the reason in the note; the stage placebos and the comparator with
+kind `comparator`) and every pairing with a gain as a descriptive row
+`japan-flag-timing-v2/<variant>/vs:<against>` (at most 11).
+v1's rows are read as before. All are licensed: listed by option id only, no rank or figure here (D21).
+
+### Follow-ups filed
+
+None yet; any follow-up is filed `status:proposed` under epic #1136 after the run.

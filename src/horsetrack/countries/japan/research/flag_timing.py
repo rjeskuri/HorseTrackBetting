@@ -1071,11 +1071,24 @@ flag_timing_app = typer.Typer(
 )
 
 
+V2_OPTION = typer.Option(
+    False,
+    "--v2",
+    help="The family japan-flag-timing-v2 (research/flag_timing_v2.py, protocol 2, the owner's "
+    "2026-12-05 scope) instead of v1.",
+)
+
+
 @flag_timing_app.command("freeze")
-def freeze_command() -> None:
+def freeze_command(v2: bool = V2_OPTION) -> None:
     """Freeze the family's spec in the japan registry (irreversible; again is a no-op)."""
     from horsetrack.core.eval.registry import default_registry
 
+    if v2:
+        from horsetrack.countries.japan.research import flag_timing_v2
+
+        typer.echo(flag_timing_v2.freeze_command())
+        return
     spec = flag_spec()
     typer.echo(f"frozen {spec.family_id} {freeze(default_registry(COUNTRY), spec)}")
 
@@ -1083,11 +1096,24 @@ def freeze_command() -> None:
 @flag_timing_app.command("run")
 def run_command(
     end: str = typer.Option("", help="Last race day of the mining frame (YYYY-MM-DD); today."),
+    v2: bool = V2_OPTION,
 ) -> None:
     """Score every flag, rate and confirmation variant and its placebo on Team-Nave's boards,
-    record one run per variant and write the private report; `freeze` first."""
+    record one run per variant and write the private report; `freeze` first (with --v2, v2's
+    variants and `freeze --v2`)."""
     from horsetrack.core.eval.registry import default_registry
 
+    if v2:
+        from horsetrack.countries.japan.research import flag_timing_v2
+
+        try:
+            lines = flag_timing_v2.run_command(end)
+        except FamilyNotFrozen as exc:
+            typer.echo(f"stopped: {exc}", err=True)
+            raise typer.Exit(1) from None
+        for line in lines:
+            typer.echo(line)
+        return
     registry = default_registry(COUNTRY)
     spec = flag_spec()
     try:

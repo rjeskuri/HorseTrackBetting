@@ -79,7 +79,8 @@ The leaderboard is a view: nothing here re-runs a study or appends a record (the
   #1068 move-interaction record (its Win row and a '/vs:<against>' row per return pairing).
 - every #1134 flag-timing family ('japan-flag-timing-*', one run per variant x k): read as a #1068
   move-interaction record at ``decision_time`` (``look_ahead`` at k = 15); a non-playable record's
-  Win row (k = 1 too late to place, k = 15 look-ahead) is descriptive, its reason in ``note``.
+  Win row (k = 1 too late to place, k = 15 look-ahead; in v2 every flag off T-6, T-3 and T-2) is
+  descriptive, its reason in ``note``.
 - every #1028 co-placer refinement family ('japan-coplacer-refine-*', one run per variant x
   checkpoint and placebo twin): read as a #816 plan record, selection ``predicted_final@T-k`` or
   the 10am family's ``decision_time``; a variant paired with plain E15 also gives one descriptive
@@ -905,9 +906,10 @@ _late_confirm_rows = partial(
 # research/late_innovation.py's families (#1070), one record per variant in the move-interaction
 # format at predicted_final@T-6 (#1050's projection the offset).
 _LATE_INNOVATION_PREFIX = "japan-late-innovation-"
-# research/flag_timing.py's families (#1134), one record per variant x k in the move-interaction
-# format at decision_time (look_ahead at k = 15); a record with params['playable'] False (k = 1,
-# k = 15) is shown and never ranked, its params['not_playable'] the row's note.
+# research/flag_timing.py's and flag_timing_v2.py's families (#1134), one record per variant in
+# the move-interaction format at decision_time (look_ahead at k = 15); a record with
+# params['playable'] False (v1: k = 1, k = 15; v2: every flag off the playable T-6, T-3 and T-2) is
+# shown and never ranked, its params['not_playable'] the row's note.
 _FLAG_TIMING_PREFIX = "japan-flag-timing-"
 
 
