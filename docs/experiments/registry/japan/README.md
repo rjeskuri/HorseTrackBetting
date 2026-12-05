@@ -59,6 +59,8 @@ per family, each holding that family's runs.
 - [japan-ensemble-c4-v2](japan-ensemble-c4-v2.md)
 - [japan-ensemble-c4-v2-live](japan-ensemble-c4-v2-live.md)
 - [japan-ensemble-c4-v2-loo](japan-ensemble-c4-v2-loo.md)
+- [japan-ensemble-c4-v3](japan-ensemble-c4-v3.md)
+- [japan-ensemble-c4-v3-loo](japan-ensemble-c4-v3-loo.md)
 - [japan-ensemble-gbm-v1](japan-ensemble-gbm-v1.md)
 - [japan-entropy-gradient-tail-conditioned](japan-entropy-gradient-tail-conditioned.md)
 - [japan-family-l-exotic-pool-choice](japan-family-l-exotic-pool-choice.md)

@@ -469,9 +469,10 @@ class _Level:
 
 
 def _carried(frame: pd.DataFrame) -> list[str]:
-    """`REQUIRED` and the spine columns the day cap orders by (#1066) and the checkpoint board's
-    `win_odds` the protocol-2 odds-matched null bands by (#1148), when the frame has them."""
-    extra = (*day_cap.SPINE, "win_odds")
+    """`REQUIRED` and the spine columns the day cap orders by (#1066), the checkpoint board's
+    `win_odds` the protocol-2 odds-matched null bands by (#1148) and the race's Win
+    `payout_rate` stack v3's rule projects its dividend with (#1160), when the frame has them."""
+    extra = (*day_cap.SPINE, "win_odds", "payout_rate")
     return [*REQUIRED, *(c for c in extra if c in frame.columns and c not in REQUIRED)]
 
 

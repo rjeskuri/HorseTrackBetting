@@ -87,6 +87,7 @@ from horsetrack.countries.japan.research.ensemble_gbm import ensemble_gbm_app
 from horsetrack.countries.japan.research.exacta_ceiling import exacta_ceiling_app
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
+from horsetrack.countries.japan.research.flag_timing import flag_timing_app
 from horsetrack.countries.japan.research.hedge_day import hedge_day_app
 from horsetrack.countries.japan.research.hedge_run import hedge_app
 from horsetrack.countries.japan.research.joined_coverage import joined_coverage_command
@@ -108,6 +109,7 @@ from horsetrack.countries.japan.research.predicted_final import predicted_final_
 from horsetrack.countries.japan.research.race_type_search import race_types_app
 from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
+from horsetrack.countries.japan.research.stack_v3 import stack_v3_app
 from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
 from horsetrack.countries.japan.research.watch_confirm import watch_confirm_app
 from horsetrack.countries.japan.research.win5_backfill import win5_history_command
@@ -169,6 +171,7 @@ japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(market_form_app, name="market-form")
 japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
+japan.add_typer(stack_v3_app, name="stack-v3")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
 japan.add_typer(move_interaction_app, name="move-interaction")
@@ -183,6 +186,7 @@ japan.add_typer(late_window_app, name="late-window")
 japan.add_typer(late_panel_app, name="late-panel")
 japan.add_typer(late_confirm_app, name="late-confirm")
 japan.add_typer(late_innovation_app, name="late-innovation")
+japan.add_typer(flag_timing_app, name="flag-timing")
 japan.add_typer(board_lag_app, name="board-lag")
 japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
