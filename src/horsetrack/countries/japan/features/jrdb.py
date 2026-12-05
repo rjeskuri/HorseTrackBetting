@@ -13,7 +13,8 @@ A missing item's reason, first match: a field the year-pack check excluded (or o
 print the runner `not_published`; printed after the decision `not_yet_available`; a blank item
 `not_published`.
 
-- `INDICES`: frame columns kept as numbers (feature name = column name).
+- `INDICES`: frame columns kept as numbers (feature name = column name), KYI's seven marks
+  (`MARKS`) among them: the mark code read as printed, a lower code a stronger mark (spec 2.7).
 - `CODES`: code and letter fields kept as native categorical strings (a code the parser read as a
   number, 1.0, is "1"), never as numbers (spec 1.3: no ordinal reading without an established
   order). The two lists are explicit and disjoint, never inferred from the parser's kind.
@@ -62,7 +63,14 @@ COVERAGE: dict[str, date] = {
     "cyb": date(2000, 1, 5),
     "kka": date(2002, 4, 13),
 }
+# KYI's marks (spec 2.7: main indices as numbers): the mark code read as printed, a lower code a
+# stronger mark. Members of INDICES only, never of CODES.
+MARKS = tuple(
+    f"jrdb_kyi_mark_{f}"
+    for f in ("overall", "idm", "info", "jockey", "stable", "training", "upset")
+)
 INDICES = (
+    *MARKS,
     *(
         f"jrdb_kyi_{f}"
         for f in (
@@ -120,13 +128,6 @@ CODES = (
             "sex_code",
             "pace_forecast",
             "grazing_farm_rank",
-            "mark_overall",
-            "mark_idm",
-            "mark_info",
-            "mark_jockey",
-            "mark_stable",
-            "mark_training",
-            "mark_upset",
         )
     ),
     *(
@@ -222,13 +223,18 @@ def _features() -> tuple[Feature, ...]:
     out = []
     for column in INDICES:
         fam = _family(column)
+        if column in MARKS:
+            formula = (
+                f"JRDB's {column} mark code read as printed, a number (a lower code is a stronger "
+                f"mark; spec 2.7) ({_REASONS_TEXT})"
+            )
+            transform = "none: the mark code as printed, a number (lower = stronger mark, spec 2.7)"
+        else:
+            formula = f"the {column} frame column as printed ({_REASONS_TEXT})"
+            transform = "none: the block's number"
         out.append(
             _declare(
-                column,
-                f"the {column} frame column as printed ({_REASONS_TEXT})",
-                (f"frame:jrdb_{fam}",),
-                _AVAIL.format(fam=fam),
-                transform="none: the block's number",
+                column, formula, (f"frame:jrdb_{fam}",), _AVAIL.format(fam=fam), transform=transform
             )
         )
     for column in CODES:

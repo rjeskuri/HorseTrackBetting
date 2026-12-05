@@ -149,7 +149,9 @@ for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only
   `source_not_yet_existing`; not printed `not_published`; printed after the decision
   `not_yet_available`; a blank item `not_published`.
 - `INDICES` (numbers) and `CODES` (native categorical strings, 1.0 read as "1", never a number: spec
-  1.3) are two explicit, disjoint lists; each feature takes its frame column's name.
+  1.3) are two explicit, disjoint lists; each feature takes its frame column's name. KYI's seven
+  marks (`MARKS`, `jrdb_kyi_mark_*`) are in `INDICES`: numbers per spec 2.7, the mark code read as
+  printed (a lower code a stronger mark), with no categorical copy.
 - `KKA_GROUPS`: `jrdb_kka_<g>_starts` and the win and top-3 rates (k + M p) / (n + M), M = 10
   pseudo-starts, p the group's pooled rate over the KKA rows of earlier race days (shrunk by 100
   pseudo-starts toward 1/14 and 3/14), so no later day changes an earlier row.
