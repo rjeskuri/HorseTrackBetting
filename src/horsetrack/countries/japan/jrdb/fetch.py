@@ -3,8 +3,9 @@ owner's login into raw/jrdb/<FAM>/, where `horsetrack japan jrdb build` reads th
 docs/specs/jrdb-fetch.md.
 
 A zip family's day file is /member/datazip/<Fam>/<yyyy>/<FAM><yymmdd>.zip, stored as served with
-its .txt members extracted beside it under their base names; an lzh-only family's (SEC) is
-/member/data/<Fam>/<FAM><yymmdd>.lzh, stored as served. Every request goes through
+its .txt members extracted beside it under their base names (a carrier item, the backfill's PACI
+for JOA, extracts only the members it keeps, into their family's folder); an lzh-only family's
+(SEC) is /member/data/<Fam>/<FAM><yymmdd>.lzh, stored as served. Every request goes through
 `core.ingest.fetcher.Fetcher.request` (never the cache), one at a time, starts >= MIN_GAP_S apart,
 no retry, Basic auth on https://jrdb.com only, none from 08:00 to 19:00 JST on a Saturday or
 Sunday. A file held (a manifest entry by url_path or file, or the archive on disk) is never asked
@@ -116,6 +117,15 @@ class Item:
         if self.is_zip:
             return f"/member/datazip/{folder}/{self.day:%Y}/{self.name}.zip"
         return f"/member/data/{folder}/{self.name}.lzh"
+
+    @property
+    def folder(self) -> str:
+        """Where its .txt members are unpacked, relative to raw/jrdb: its family's folder."""
+        return self.family
+
+    def keeps(self, member: str) -> bool:
+        """Whether its safe .txt member `member` (a base name) is unpacked: every one."""
+        return True
 
 
 def closed(now_utc: datetime) -> bool:
@@ -361,20 +371,27 @@ def _get(fetcher: Fetcher, item: Item, auth: OriginAuth) -> httpx.Response | int
     return response
 
 
+def _unpack(item: Item, body: bytes, raw: Path) -> int:
+    """Write each safe .txt member of the zip `body` that `item` keeps to raw/<its folder>/<base
+    name>; the number written. Stop, writing nothing, when the zip does not open or fails a CRC."""
+    members = [(name, data) for name, data in _txt_members(body) if item.keeps(name)]
+    for name, data in members:
+        _write_atomic(raw / item.folder / name, data)
+    return len(members)
+
+
 def _store(
     item: Item, response: httpx.Response, raw: Path, fetched: datetime
 ) -> tuple[dict[str, Any], int]:
     """The manifest entry and the number of members unpacked. The members, then the archive, are
     on disk before the entry exists; a zip that does not open stores nothing."""
     body = response.content
-    members = _txt_members(body) if item.is_zip else []
-    for name, data in members:
-        _write_atomic(raw / item.family / name, data)
+    unpacked = _unpack(item, body, raw) if item.is_zip else 0
     _write_atomic(raw / item.file, body)
     entry = {"file": item.file, "url_path": item.url_path, "size": len(body),
              "sha256": hashlib.sha256(body).hexdigest(), "fetched_utc": _iso(fetched),
              "published_utc": _published(response)}  # fmt: skip
-    return entry, len(members)
+    return entry, unpacked
 
 
 def _take(

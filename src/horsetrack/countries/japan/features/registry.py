@@ -10,7 +10,8 @@
   `live(inputs, decision)` (the live builder, or None when the concept has none).
 - `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
   name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
-  (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept).
+  (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept,
+  `jrdb` and `form`).
 """
 
 from __future__ import annotations
@@ -156,9 +157,13 @@ class Registry:
 
 
 def default_registry() -> Registry:
-    """Every concept built: `debut` (the reference concept, spec 1.5)."""
-    from horsetrack.countries.japan.features import debut  # debut declares through this module
+    """Every concept built: `debut` (the reference concept, spec 1.5), `jrdb` (#1213, spec 2.7) and
+    `form` (#1214, spec 2.2)."""
+    # the concepts declare through this module
+    from horsetrack.countries.japan.features import debut, form, jrdb
 
     registry = Registry()
     registry.register(debut.CONCEPT)
+    registry.register(jrdb.CONCEPT)
+    registry.register(form.CONCEPT)
     return registry

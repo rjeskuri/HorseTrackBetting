@@ -256,6 +256,8 @@ Japan sources (`countries/japan/{jra,nar,jrdb,jravan,logger}/`)
 - `jrdb/fetch.py` (#718, `docs/specs/jrdb-fetch.md`): a race day's member files, keychain login, LaunchAgent.
 - `jrdb/backfill.py` (#923): member files from 1999. `jrdb/catalogue.py` (#922): JRDB's public index against
   `raw/jrdb`, private `reports/jrdb-catalogue.md`. `jrdb/tables.py` (#924, #752): the JRDB store tables.
+- `jrdb/yearpack.py` (#1213): the year-pack check, year-pack members against day files fetched in real time;
+  private `reports/jrdb/yearpack_check.json` and the excluded-field list `jrdb/yearpack_excluded_fields.json`.
 
 Japan research (`countries/japan/research/`)
 - Leaderboard: `leaderboard_build.py` (#452, `japan leaderboard`), `leaderboard_backfill.py` (#451, legacy
@@ -324,7 +326,14 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   `features/japan/store/<concept>/<decision>/<YYYY>.parquet` with a `manifest.json`); `read.py`
   (`read_features`, the models' read API, holdout days dropped); `parity.py` (live builder against the history
   build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
-  `first_jra_run`, spec 1.5).
+  `first_jra_run`, spec 1.5); `jrdb.py` (#1213, spec 2.7: KYI, CYB and KKA indices, codes as strings, KKA
+  shrunk rates, `jrdb_printed`, base odds against the board, index rank against price rank).
+- Form and the in-house speed figure (#1214, spec 2.2): `speed_figure.py` (`figures`, one figure per `runs` row,
+  s/km faster than the walk-forward decayed par adjusted for going and pace; `SPEC` frozen as
+  `japan-speed-figure-v1`); `form.py` (the concept `form`: last 5 runs, decayed form, figure best-of-3 and trend,
+  running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
+  `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
+  report, `docs/experiments/speed-figure-japan.md`).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,

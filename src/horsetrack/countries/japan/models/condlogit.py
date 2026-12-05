@@ -18,12 +18,15 @@ the unpenalised log-likelihood at `coef`.
 `se_cluster` (with `cluster`, one label per row, constant within a race; D7's unit is the meeting)
 is the cluster sandwich sqrt(diag(H^-1 B H^-1)): H = I + diag(ridge), the bread of `se`, and
 B = sum over clusters of g_c g_c^T, g_c the sum over the cluster's races of the unpenalised race
-score sum_i (w_i - p_i) x_i. A race with no winner adds nothing; there is no small-sample factor.
+score a_r * sum_i (w_i - p_i) x_i (a_r = 1 without `weights`). A race with no winner adds nothing;
+there is no small-sample factor.
 
-`weights` (#1068; None, or one positive value per row, constant within a race) multiplies each
-race's term of the log-likelihood, its score and its information (recency-weighted training
-races); `loglik` is then the weighted log-likelihood and `se` from the weighted information. None
-is the unweighted fit above, unchanged.
+`weights` (#1068, #1228; None, or one positive value per row, constant within a race) gives each
+race a weight a_r, normalised to mean 1 over the races in the likelihood (a race with no winner is
+dropped first and carries none), so only the weights' ratios matter. a_r multiplies the race's term
+of the log-likelihood, its score and its information (recency-weighted training races), and its
+score in the cluster meat B; `loglik` is then the weighted log-likelihood with the weights at mean
+1, `se` from the weighted information. None, or any constant weight, is the unweighted fit above.
 
 Memory: flat arrays sorted by race (np.add.reduceat over race segments); nothing is quadratic in
 the rows.
@@ -139,8 +142,13 @@ def _races(X, race_id, won, offset, cluster=None, weights=None) -> _Races:
         starts=starts,
         sizes=np.diff(np.r_[starts, len(rows)]),
         cluster=None if race_cluster is None else race_cluster[race[starts]],
-        weight=None if race_weight is None else race_weight[race[starts]],
+        weight=None if race_weight is None else _mean_one(race_weight[race[starts]]),
     )
+
+
+def _mean_one(weight: np.ndarray) -> np.ndarray:
+    """The race weights rescaled to mean 1 over the races in the likelihood (#1228)."""
+    return weight / weight.mean()
 
 
 def _evaluate(coef: np.ndarray, races: _Races) -> tuple[float, np.ndarray, np.ndarray]:
@@ -166,12 +174,15 @@ def _evaluate(coef: np.ndarray, races: _Races) -> tuple[float, np.ndarray, np.nd
 
 
 def _cluster_meat(coef: np.ndarray, races: _Races) -> np.ndarray:
-    """B: the sum over clusters of g_c g_c^T, g_c the summed unpenalised race scores."""
+    """B: the sum over clusters of g_c g_c^T, g_c the summed unpenalised race scores, each times
+    its race weight when there is one (#1228)."""
     u = races.offset + races.X @ coef
     top = np.maximum.reduceat(u, races.starts)
     e = np.exp(u - np.repeat(top, races.sizes))
     p = e / np.repeat(np.add.reduceat(e, races.starts), races.sizes)
     race_score = np.add.reduceat((races.w - p)[:, None] * races.X, races.starts, axis=0)
+    if races.weight is not None:
+        race_score = race_score * races.weight[:, None]
     unit = pd.factorize(races.cluster)[0]
     g = np.zeros((unit.max() + 1, races.X.shape[1]))
     np.add.at(g, unit, race_score)
