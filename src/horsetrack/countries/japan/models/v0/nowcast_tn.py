@@ -1331,7 +1331,7 @@ def family_spec() -> dict:
             "p": (
                 "the stack's out-of-fold T-6 member export features/japan/members/"
                 "stack_c4_v2-t6.parquet (a row only where member_train_end is before the race "
-                "day), joined on race_id x horse_no"
+                "day), joined on race_id x horse_id"
             ),
             "rows": "each variant's out-of-fold executable rows at k (k 6..2)",
             "stake_yen": betting["stake_yen"],
@@ -1516,7 +1516,7 @@ def _read_offsets() -> pd.DataFrame:
 
 def _read_stack() -> pd.DataFrame:
     path = stack_path()
-    columns = ["race_id", "horse_no", "p", "member_fold", "member_train_end"]
+    columns = ["race_id", "horse_id", "p", "member_fold", "member_train_end"]
     return pq.read_table(path, columns=columns).to_pandas()
 
 
@@ -1825,12 +1825,16 @@ def _write_exports(data, oof, fold_of, folds, labels, *, spec_hash, git_sha):
 
 def _stack_join(data: _Data, stack: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """Each row's stack p and member_fold (NaN / None where the export lacks it or its row is
-    in-sample for the race day: member_train_end on or after it, or missing)."""
-    horse = _floats(stack["horse_no"])
-    ok = np.isfinite(horse)
+    in-sample for the race day: member_train_end on or after it, or missing), joined on race_id x
+    horse_id (the export carries no horse number)."""
+    horse = stack["horse_id"].astype(object)
+    ok = horse.notna().to_numpy(dtype=bool)
     found = _lookup(
-        [data.race_id, data.horse_no],
-        [stack["race_id"].astype(str).to_numpy(dtype=object)[ok], horse[ok].astype(np.int64)],
+        [data.race_id, data.horse_id.astype(str)],
+        [
+            stack["race_id"].astype(str).to_numpy(dtype=object)[ok],
+            horse.astype(str).to_numpy(dtype=object)[ok],
+        ],
         "the stack's T-6 export",
     )
     p_all = _floats(stack["p"])[ok]
