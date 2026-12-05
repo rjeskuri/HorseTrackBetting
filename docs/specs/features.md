@@ -141,8 +141,8 @@ rows on one side only.
 ## The JRDB concept: `jrdb` (spec 2.7, #1213)
 
 `jrdb.py` builds JRDB's curated features from the frame blocks `jrdb_kyi`, `jrdb_cyb` and
-`jrdb_kka` and the built `board_<cp>` blocks (until #1199's grid lands), column-scoped. JOA waits
-for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only.
+`jrdb_kka` and the built `board_<cp>` blocks (#1199's grid and the legacy t11, t6), column-scoped.
+JOA waits for #984; CHA (wave 2) and TYB (a label) are checked by the year-pack check only.
 
 - An item counts only where `jrdb_<fam>_avail_utc` is at or before the decision time. Reasons, first
   match: a field the year-pack check excluded `build_failure`; a race day before `COVERAGE[<fam>]`
