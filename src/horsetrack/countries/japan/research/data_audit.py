@@ -10,18 +10,19 @@ and frame block by frame block, and where it stops (ticket #1187).
   `<table>.parquet`, a folder of day files `<table>/<YYYY-MM-DD>.parquet` or a folder of kind
   folders of year files `<table>/<KIND>/<YYYY>.parquet` (one table per kind). Each is read
   column-scoped a row group (or a day file) at a time: the day keys (`race_date`, else the day of
-  `race_id`, else none: a master) and `race_id` are read, and the non-null counts come from the
-  footer statistics when a row group holds development rows of one year only, else from one
-  column at a time.
+  `race_id`, else the local day of the first timestamp column named `*_utc`, else none: a master)
+  and `race_id` are read, and the non-null counts come from the footer statistics when a row group
+  holds development rows of one year only, else from one column at a time.
 - Holdout days (`is_holdout_day(country, d)`, `hongkong` for the hkjc store) are counted only: a
-  day file of a holdout day is never opened (its name decides), a row group whose `race_date`
-  statistics name one holdout day is skipped unread, a mixed row group's holdout rows are dropped
-  by their day key before anything is counted, and `LockedHoldout.open` is never called.
+  day file of a holdout day is never opened (its name decides), a row group whose `race_date` (or
+  `*_utc`) statistics name one holdout day is skipped unread, a mixed row group's holdout rows are
+  dropped by their day key before anything is counted, and `LockedHoldout.open` is never called.
 - Frame blocks: `registry()` (looked up at call time), each block's built year files and their
   footers' rows, and the store tables its columns name (`<store>/<table>` in a `Column.source`;
   `jrdb/...` and `jma/...` name the jra store's tables, where those sources are kept).
 - Flags: tables no block reads, blocks declared but not built, raw types (and sources) with no
-  store table parsed from them.
+  store table parsed from them, and the raw types and store tables a source's refresh should
+  leave (`expected_types`, `expected_tables`) that are not there.
 
 `render_report` is the private view with every figure (JRA-VAN, JRDB and Team-Nave ones too),
 written to `reports_dir() / REPORT_NAME` through `write_report`; `render_summary` is the public
@@ -35,7 +36,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -49,7 +50,9 @@ from horsetrack.core.eval.holdout import HoldoutConfigError, is_holdout_day
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_withheld, write_report
 from horsetrack.countries.japan.frame import spec
 from horsetrack.countries.japan.frame.blocks import registry
+from horsetrack.countries.japan.jrdb.backfill import FAMILIES as JRDB_FAMILIES
 from horsetrack.countries.japan.teamnave import gaps as tn_gaps
+from horsetrack.countries.japan.teamnave.tables import BUILT_KINDS as TEAMNAVE_KINDS
 
 DOC_PATH = env.repo_root() / "docs" / "data-audit.md"
 REPORT_NAME = "data-audit.md"
@@ -58,6 +61,8 @@ CALENDAR_TABLE = "jravan/races"
 DATE_COLUMN, RACE_ID = "race_date", "race_id"
 COUNTRY = "japan"
 COUNTRY_OF_STORE = {"hkjc": "hongkong"}
+# a `*_utc` timestamp's day is its local day (race days are local dates; neither keeps DST)
+UTC_OFFSET_H = {"japan": 9, "hongkong": 8}
 # a block's `<source>/<table>` naming a source kept in another store: the jra store holds the JRDB
 # tables and the JMA weather
 STORE_OF = {"jrdb": "jra", "jma": "jra"}
@@ -73,13 +78,16 @@ _TABLE_REF = re.compile(r"(?<![\w/.])([a-z][a-z0-9_]*)/([A-Za-z][A-Za-z0-9_]*)(?
 class Source:
     """A source: `raw`, data-dir-relative folders of what was pulled; `refresh`, how it is
     refreshed; `parses`, `{raw file type: (store table, ...)}`; `types`, the only subfolders of
-    `raw` that are this source's (empty: every one)."""
+    `raw` that are this source's (empty: every one); `expected_types` and `expected_tables`, the
+    raw file types and store tables its refresh should leave (flagged when absent)."""
 
     name: str
     raw: tuple[str, ...]
     refresh: str
     parses: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     types: tuple[str, ...] = ()
+    expected_types: tuple[str, ...] = ()
+    expected_tables: tuple[str, ...] = ()
 
 
 _JRAVAN_TABLES = tuple(
@@ -150,6 +158,7 @@ SOURCES: tuple[Source, ...] = (
             "CHA": ("jra/jrdb_workouts",),
             "UKC": ("jra/jrdb_horse_pedigree",),
         },
+        expected_types=JRDB_FAMILIES,  # every family `jrdb backfill` pulls
     ),
     Source(
         name="teamnave",
@@ -159,6 +168,7 @@ SOURCES: tuple[Source, ...] = (
             "install-agent`): `teamnave fetch --days new` and `teamnave build` twice a day"
         ),
         parses={"odds": ("teamnave/teamnave_odds",)},
+        expected_tables=tuple(f"teamnave/teamnave_odds/{kind}" for kind in TEAMNAVE_KINDS),
     ),
     Source(
         name="netkeiba",
@@ -253,6 +263,8 @@ class TableAudit:
     holdout_days: int
     last_modified: datetime | None
     blocks: tuple[str, ...]
+    rows_by_year: dict[int, int] = field(default_factory=dict)  # {} for a master
+    dated_by: str | None = None  # race_date, race_id, the file name, a `*_utc` column; None
 
 
 @dataclass(frozen=True)
@@ -280,6 +292,8 @@ class SourceAudit:
     blocks: tuple[str, ...]
     parses: dict[str, tuple[str, ...]]
     withheld: bool
+    missing_types: tuple[str, ...] = ()  # expected raw types with no file, in declared order
+    missing_tables: tuple[str, ...] = ()  # expected store tables not found, in declared order
 
 
 @dataclass(frozen=True)
@@ -291,6 +305,8 @@ class DataAudit:
     unbuilt_blocks: tuple[str, ...]
     unparsed: tuple[str, ...]
     calendar: tuple[date, ...] = ()
+    missing_types: tuple[str, ...] = ()  # `<source>/<type>`
+    missing_tables: tuple[str, ...] = ()
 
 
 # ------------------------------------------------------------------------------------------------
@@ -318,7 +334,12 @@ class _Tally:
     days: set[date] = field(default_factory=set)
     races: dict[int, set[str]] = field(default_factory=lambda: defaultdict(set))
     holdout: set[date] = field(default_factory=set)
+    dated_by: str | None = None
     _held: dict[date, bool] = field(default_factory=dict)
+
+    @property
+    def offset_h(self) -> int:
+        return UTC_OFFSET_H.get(self.country, 0)
 
     def add_columns(self, names: Iterable[str]) -> None:
         self.columns += [n for n in names if n not in self.columns]
@@ -391,13 +412,32 @@ def _stat_nonnull(md: pq.FileMetaData, rg: int, leaves: Mapping[str, int]) -> di
     return out
 
 
-def _day_stats(md: pq.FileMetaData, rg: int, leaf: int | None) -> tuple[date | None, date | None]:
+def _utc_key(schema: pa.Schema) -> str | None:
+    """The first timestamp column named `*_utc`, in schema order."""
+    return next(
+        (f.name for f in schema if f.name.endswith("_utc") and pa.types.is_timestamp(f.type)), None
+    )
+
+
+def _local_day(value: datetime, offset_h: int) -> date:
+    stamp = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone(timedelta(hours=offset_h))).date()
+
+
+def _day_stats(
+    md: pq.FileMetaData, rg: int, leaf: int | None, offset_h: int | None = None
+) -> tuple[date | None, date | None]:
+    """A row group's first and last day from its footer; `offset_h` given: a UTC timestamp's."""
     if leaf is None:
         return None, None
     stats = md.row_group(rg).column(leaf).statistics
     if stats is None or not stats.has_min_max:
         return None, None
     lo, hi = stats.min, stats.max
+    if offset_h is not None:
+        if not isinstance(lo, datetime) or not isinstance(hi, datetime):
+            return None, None
+        return _local_day(lo, offset_h), _local_day(hi, offset_h)
     lo = lo.date() if isinstance(lo, datetime) else lo
     hi = hi.date() if isinstance(hi, datetime) else hi
     if not isinstance(lo, date) or not isinstance(hi, date):
@@ -405,7 +445,22 @@ def _day_stats(md: pq.FileMetaData, rg: int, leaf: int | None) -> tuple[date | N
     return lo, hi
 
 
-def _days_of(keys: pa.Table, by_date: bool) -> pa.Array:
+_PER_SECOND = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
+
+
+def _utc_days(column: pa.ChunkedArray, offset_h: int) -> pa.Array:
+    """A UTC timestamp column's local days (a fixed offset: no DST in either country)."""
+    per_second = _PER_SECOND[column.type.unit]
+    ticks = pc.add(pc.cast(column, pa.int64()), offset_h * 3600 * per_second)
+    days = pc.floor(pc.divide(pc.cast(ticks, pa.float64()), 86400.0 * per_second))
+    return pc.cast(pc.cast(days, pa.int32()), pa.date32()).combine_chunks()
+
+
+def _days_of(
+    keys: pa.Table, by_date: bool, stamp: str | None = None, offset_h: int = 0
+) -> pa.Array:
+    if stamp is not None:
+        return _utc_days(keys.column(stamp), offset_h)
     if by_date:
         column = keys.column(DATE_COLUMN)
         if pa.types.is_timestamp(column.type):
@@ -427,11 +482,15 @@ def _scan_file(path: Path, tally: _Tally) -> None:
     tally.add_columns(names)
     md, leaves = pf.metadata, _flat_leaves(pf)
     by_date, has_id = DATE_COLUMN in names, RACE_ID in names
+    stamp = None if by_date or has_id else _utc_key(pf.schema_arrow)
+    day_key = DATE_COLUMN if by_date else stamp
+    if tally.dated_by is None:
+        tally.dated_by = DATE_COLUMN if by_date else RACE_ID if has_id else stamp
     for rg in range(md.num_row_groups):
         n = md.row_group(rg).num_rows
         if n == 0:
             continue
-        if not by_date and not has_id:  # a master: every row
+        if not by_date and not has_id and stamp is None:  # a master: every row
             tally.rows += n
             tally.totals[None] += n
             stats = _stat_nonnull(md, rg, leaves)
@@ -441,12 +500,14 @@ def _scan_file(path: Path, tally: _Tally) -> None:
                     stats[name] = _count(pc.is_valid(column))
                 tally.nonnull[name][None] += stats[name]
             continue
-        lo, hi = _day_stats(md, rg, leaves.get(DATE_COLUMN) if by_date else None)
+        offset = tally.offset_h if stamp else None
+        lo, hi = _day_stats(md, rg, leaves.get(day_key) if day_key else None, offset)
         if lo is not None and lo == hi and tally.held(lo):
             tally.holdout.add(lo)  # one holdout day: skipped unread
             continue
-        keys = pf.read_row_group(rg, columns=[c for c in (DATE_COLUMN, RACE_ID) if c in names])
-        days = _days_of(keys, by_date)
+        wanted = [c for c in (DATE_COLUMN, RACE_ID) if c in names] + ([stamp] if stamp else [])
+        keys = pf.read_row_group(rg, columns=wanted)
+        days = _days_of(keys, by_date, stamp, tally.offset_h)
         unique = [d for d in pc.unique(days).to_pylist() if d is not None]
         held = sorted(d for d in unique if tally.held(d))
         tally.holdout.update(held)
@@ -513,6 +574,7 @@ def _mtime(path: Path) -> datetime:
 def _audit_table(found: _Found) -> tuple[TableAudit, set[date]]:
     tally = _Tally(COUNTRY_OF_STORE.get(found.store, COUNTRY))
     if found.layout == "day files":
+        tally.dated_by = "the file name"
         for path, day in found.days.items():
             if tally.held(day):
                 tally.holdout.add(day)  # counted by its name, never opened
@@ -547,6 +609,8 @@ def _audit_table(found: _Found) -> tuple[TableAudit, set[date]]:
         holdout_days=len(tally.holdout),
         last_modified=max((_mtime(p) for p in found.files), default=None),
         blocks=(),
+        rows_by_year=dict(sorted((y, n) for y, n in tally.totals.items() if y is not None and n)),
+        dated_by=tally.dated_by,
     )
     return table, days
 
@@ -654,6 +718,7 @@ def _audit_source(
     if latest is not None:
         stamps.append(datetime.fromtimestamp(latest, timezone.utc))
     blocks = tuple(dict.fromkeys(b for t in own for b in blocks_of(t.name)))
+    found = {t.name for t in tables}
     return SourceAudit(
         name=source.name,
         refresh=source.refresh,
@@ -666,6 +731,8 @@ def _audit_source(
         blocks=blocks,
         parses={k: tuple(v) for k, v in source.parses.items()},
         withheld=is_withheld((source.name,)) or any(t.withheld for t in own),
+        missing_types=tuple(k for k in source.expected_types if k not in files_by_type),
+        missing_tables=tuple(t for t in source.expected_tables if t not in found),
     )
 
 
@@ -718,6 +785,8 @@ def audit(
         unbuilt_blocks=tuple(b.name for b in block_audits if not b.built_years),
         unparsed=tuple(unparsed),
         calendar=tuple(calendar),
+        missing_types=tuple(f"{s.name}/{k}" for s in source_audits for k in s.missing_types),
+        missing_tables=tuple(t for s in source_audits for t in s.missing_tables),
     )
 
 
@@ -759,7 +828,12 @@ def _share(value: float) -> str:
     return f"{value:.2f}"
 
 
-def _flags(a: DataAudit) -> list[str]:
+def _flags(a: DataAudit, public: bool = False) -> list[str]:
+    """The flags; `public`: a withheld source's missing types and tables left out (D21)."""
+    shown = [s for s in a.sources if not (public and s.withheld)]
+    types = [f"{s.name}/{k}" for s in shown for k in s.missing_types]
+    tables = [t for s in shown for t in s.missing_tables]
+    note = " (licensed sources' withheld)" if len(shown) < len(a.sources) else ""
     return [
         "## Flags",
         "",
@@ -768,7 +842,16 @@ def _flags(a: DataAudit) -> list[str]:
         f"- Frame blocks declared but not built ({len(a.unbuilt_blocks)} of {len(a.blocks)}): "
         f"{_names(a.unbuilt_blocks)}",
         f"- Sources pulled but not parsed ({len(a.unparsed)}): {_names(a.unparsed)}",
+        f"- Raw types expected but missing{note} ({len(types)}): {_names(types)}",
+        f"- Store tables expected but missing{note} ({len(tables)}): {_names(tables)}",
         "",
+    ]
+
+
+def _missing_lines(s: SourceAudit) -> list[str]:
+    return [
+        f"- missing raw types (expected, no file): {_names(s.missing_types)}",
+        f"- missing store tables (expected, not built): {_names(s.missing_tables)}",
     ]
 
 
@@ -789,8 +872,14 @@ def _source_report(s: SourceAudit, tables: list[str]) -> list[str]:
         f"- raw types: {'; '.join(types) if types else 'none'}",
         f"- store tables: {_names(s.tables)}",
         f"- frame blocks: {_names(s.blocks)}",
+        *_missing_lines(s),
         "",
     ]
+
+
+def _stamped(t: TableAudit) -> bool:
+    """Dated by a `*_utc` timestamp (no race day key)."""
+    return t.dated_by is not None and t.dated_by.endswith("_utc")
 
 
 def _table_report(t: TableAudit, calendar: tuple[date, ...]) -> list[str]:
@@ -799,7 +888,7 @@ def _table_report(t: TableAudit, calendar: tuple[date, ...]) -> list[str]:
         "",
         f"- {'licensed (withheld from public outputs)' if t.withheld else 'public'}; "
         f"{t.files:,} {'file' if t.layout == 'file' else t.layout}",
-        f"- span: {_iso(t.first_date)} to {_iso(t.last_date)}"
+        f"- span: {_iso(t.first_date)} to {_iso(t.last_date)} (dated by {t.dated_by})"
         if t.first_date
         else "- span: none (no race day: every row counted)",
         f"- rows (development only): {t.rows:,}",
@@ -808,10 +897,17 @@ def _table_report(t: TableAudit, calendar: tuple[date, ...]) -> list[str]:
         f"- read by frame blocks: {_names(t.blocks)}",
         f"- gap days (calendar race days without a row): {_names(_runs(t.gap_days, calendar))}",
     ]
-    if t.race_days_by_year:
+    if _stamped(t):
+        lines.append(f"- rows and days by year ({t.dated_by}'s local day):")
+        lines += [
+            f"  - {y}: {n:,} rows on {t.race_days_by_year.get(y, 0):,} days"
+            for y, n in t.rows_by_year.items()
+        ]
+    elif t.race_days_by_year:
         lines.append("- race days and races by year:")
         lines += [
-            f"  - {y}: {n:,} race days, {t.races_by_year.get(y, 0):,} races"
+            f"  - {y}: {n:,} race days, {t.races_by_year.get(y, 0):,} races, "
+            f"{t.rows_by_year.get(y, 0):,} rows"
             for y, n in t.race_days_by_year.items()
         ]
     lines.append("- columns, non-null share by year:")
@@ -885,7 +981,7 @@ def render_summary(a: DataAudit) -> str:
         "block built on JRA-VAN, JRDB or Team-Nave shows withheld and no figure (D21); the full "
         "figures are in the private report. Holdout days are counted, never read.",
         "",
-        *_flags(a),
+        *_flags(a, public=True),
         "## Sources",
         "",
     ]
@@ -897,14 +993,23 @@ def render_summary(a: DataAudit) -> str:
         if not s.withheld:
             last = s.last_run.date() if s.last_run else None
             lines.append(f"- raw files: {s.raw_files:,}; last run {_iso(last)}")
-        lines += [f"- store tables: {_names(s.tables)}", f"- frame blocks: {_names(s.blocks)}", ""]
+        lines += [f"- store tables: {_names(s.tables)}", f"- frame blocks: {_names(s.blocks)}"]
+        if not s.withheld:
+            lines += _missing_lines(s)
+        lines.append("")
     lines += ["## Store tables", ""]
     for t in a.tables:
         lines += [f"### {t.name}", ""]
         if t.withheld:
             lines += [f"- {WITHHELD}", ""]
             continue
-        if t.first_date:
+        if t.first_date and _stamped(t):
+            days = sum(t.race_days_by_year.values())
+            lines.append(
+                f"- {_iso(t.first_date)} to {_iso(t.last_date)} (by {t.dated_by}); {t.rows:,} "
+                f"rows on {days:,} days; {len(t.gap_days):,} gap days"
+            )
+        elif t.first_date:
             days = sum(t.race_days_by_year.values())
             races = sum(t.races_by_year.values())
             lines.append(
@@ -957,7 +1062,8 @@ def data_audit_command(
     typer.echo(
         f"{len(result.tables)} tables ({len(result.unread_tables)} no block reads), "
         f"{len(result.blocks)} blocks ({len(result.unbuilt_blocks)} not built), "
-        f"{len(result.unparsed)} pulls not parsed"
+        f"{len(result.unparsed)} pulls not parsed, {len(result.missing_types)} raw types and "
+        f"{len(result.missing_tables)} tables expected but missing"
     )
     typer.echo(f"report: $HORSETRACK_DATA_DIR/reports/{REPORT_NAME}")
     if write_doc:

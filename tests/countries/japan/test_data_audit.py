@@ -69,6 +69,26 @@ Rendering:
   with `--write-doc` it also writes `da.DOC_PATH` (`<repo>/docs/data-audit.md`), holding
   `render_summary`, inside the repository without refusal.
 
+Review round (PR #1194), missing kinds and timestamp-dated tables:
+- `da.Source(..., expected_types=(), expected_tables=())`: the raw file types its refresh should
+  leave under its raw folders, and the store tables its build should write. `da.SOURCES`' jrdb
+  expects every family `jrdb.backfill.FAMILIES` pulls (and nothing JRDB's fetch does not know);
+  its teamnave expects one kind table `teamnave/teamnave_odds/<KIND>` per
+  `teamnave.tables.BUILT_KINDS`.
+- `SourceAudit.missing_types` (expected types that are no raw type: no folder, or a folder with no
+  file) and `SourceAudit.missing_tables` (expected tables not found), each in declared order.
+  Flags: `DataAudit.missing_types` (`<source>/<type>`) and `DataAudit.missing_tables`.
+- `render_report` names each missing type or table in its source's section on a line saying
+  `missing`. `render_summary` does the same for a public source; a withheld source's missing
+  types and tables are withheld like its other figures: the summary never names them.
+- A table with neither `race_date` nor `race_id` but a timestamp column named `*_utc` is dated by
+  the first such column in schema order (`jra/weather` by `obs_utc`): its rows' days give
+  `first_date`, `last_date`, `share_by_year`, holdout days' rows count nowhere, and its gap days
+  are the calendar's race days in its span without a row, as for any dated table. A table with
+  none of the three stays a master.
+- `TableAudit.rows_by_year` (`{year: development rows}`) for every dated table; `{}` for a
+  master. The private report gives a timestamp-dated table's rows per year, a line per year.
+
 Every value is synthetic under a tmp HORSETRACK_DATA_DIR and every block is synthetic (the real
 registry reads real schemas); the holdout days are real ones under the committed seed.
 """
@@ -98,7 +118,10 @@ from horsetrack.core.eval import holdout
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.reports import LicensedOutputInRepo, write_report
 from horsetrack.countries.japan.frame.spec import Block, Column
+from horsetrack.countries.japan.jma import weather as jma_weather
 from horsetrack.countries.japan.jravan import masters
+from horsetrack.countries.japan.jrdb import backfill as jrdb_backfill
+from horsetrack.countries.japan.jrdb import fetch as jrdb_fetch
 from horsetrack.countries.japan.logger import compact
 from horsetrack.countries.japan.research import data_audit as da
 from horsetrack.countries.japan.teamnave import gaps as tn_gaps
@@ -774,3 +797,233 @@ def test_the_command_writes_the_report_and_with_write_doc_the_summary(
     public = doc.read_text(encoding="utf-8")
     assert CAL_2020[0].isoformat() in public and "withheld" in public.lower()
     assert RUNNER_DAYS[0].isoformat() not in public
+
+
+# ------------------------------------------------------------------------------------------------
+# Review round: missing raw types and kind tables
+
+
+TN_KIND_TABLES = tuple(f"teamnave/teamnave_odds/{k}" for k in tn_tables.BUILT_KINDS)
+TN_PRESENT = {"teamnave/teamnave_odds/TAN", "teamnave/teamnave_odds/FUKU"}
+
+
+def expecting_sources() -> list:
+    """`sources()` with the types and tables each refresh should leave."""
+    extra = {
+        "jrdb": {"expected_types": ("KYI", "OZ", "SKB", "OT")},  # SKB: a folder, no file
+        "teamnave": {"expected_tables": TN_KIND_TABLES},
+        "nar": {"expected_types": ("races", "results")},
+        "jra": {"expected_types": ("official_odds",)},
+    }
+    return [
+        da.Source(name=s.name, raw=s.raw, refresh=s.refresh, parses=s.parses,
+                  **extra.get(s.name, {}))
+        for s in sources()
+    ]  # fmt: skip
+
+
+def missing_names(name: str) -> list[re.Pattern[str]]:
+    """A missing type or kind named bare or in full."""
+    return [token(name.rsplit("/", 1)[-1]), token(name)]
+
+
+def names_missing(section: str, name: str) -> bool:
+    lines = [x for x in section.splitlines() if "missing" in x.lower()]
+    return any(p.search(x) for x in lines for p in missing_names(name))
+
+
+def test_the_inventory_expects_every_jrdb_family_and_teamnave_kind() -> None:
+    jrdb = one(da.SOURCES, "jrdb")
+    known = {*jrdb_fetch.ZIP_FAMILIES, *jrdb_fetch.LZH_FAMILIES, *jrdb_backfill.FAMILIES}
+    assert set(jrdb_backfill.FAMILIES) <= set(jrdb.expected_types), jrdb.expected_types
+    assert set(jrdb.expected_types) <= known, set(jrdb.expected_types) - known
+    teamnave = one(da.SOURCES, "teamnave")
+    assert tuple(teamnave.expected_tables) == TN_KIND_TABLES
+    assert tuple(teamnave.expected_types) == ()
+    for s in da.SOURCES:  # every declared source carries both, possibly empty
+        names = (*s.expected_types, *s.expected_tables)
+        assert all(isinstance(n, str) and n for n in names), (s.name, names)
+
+
+def test_missing_raw_types_and_kind_tables_are_reported_per_source(world: Path) -> None:
+    audit = da.audit(sources=expecting_sources(), blocks=BLOCKS)
+    absent_kinds = tuple(t for t in TN_KIND_TABLES if t not in TN_PRESENT)
+    expected = {
+        # name -> missing types, missing tables (declared order)
+        "jrdb": (("OZ", "SKB"), ()),
+        "teamnave": ((), absent_kinds),
+        "nar": (("results",), ()),
+        "jra": ((), ()),
+        "jravan": ((), ()),  # expects nothing: misses nothing
+    }
+    for name, (types, tables) in expected.items():
+        s = one(audit.sources, name)
+        assert (tuple(s.missing_types), tuple(s.missing_tables)) == (types, tables), name
+    assert set(audit.missing_types) == {"jrdb/OZ", "jrdb/SKB", "nar/results"}
+    assert set(audit.missing_tables) == set(absent_kinds)
+    # the existing kind tables are still audited, the missing ones are no table
+    assert TN_PRESENT <= {t.name for t in audit.tables}
+    assert not set(absent_kinds) & {t.name for t in audit.tables}
+
+
+def test_the_missing_follow_the_data(world: Path) -> None:
+    """A kind table built and a family pulled leave the missing lists; nothing is fixed."""
+    write_teamnave("WAKU", teamnave_rows(DEV_LATE, "WAKU", 4, False))
+    touch(world / "raw" / "jrdb" / "OZ" / "OZ150615.txt")
+    touch(world / "raw" / "jrdb" / "SKB" / "SKB150615.txt")
+    shutil.rmtree(world / "raw" / "jrdb" / "OT")
+    audit = da.audit(sources=expecting_sources(), blocks=BLOCKS)
+    jrdb, teamnave = one(audit.sources, "jrdb"), one(audit.sources, "teamnave")
+    assert tuple(jrdb.missing_types) == ("OT",)
+    absent = tuple(
+        t for t in TN_KIND_TABLES if t not in {*TN_PRESENT, "teamnave/teamnave_odds/WAKU"}
+    )
+    assert tuple(teamnave.missing_tables) == absent
+    assert set(audit.missing_types) == {"jrdb/OT", "nar/results"}
+    assert set(audit.missing_tables) == set(absent)
+
+
+def test_the_real_inventory_flags_absent_teamnave_kinds_and_jrdb_families(world: Path) -> None:
+    audit = da.audit(blocks=BLOCKS)
+    jrdb, teamnave = one(audit.sources, "jrdb"), one(audit.sources, "teamnave")
+    declared = tuple(one(da.SOURCES, "jrdb").expected_types)
+    assert tuple(jrdb.missing_types) == tuple(t for t in declared if t not in {"KYI", "OT"})
+    assert "OZ" in jrdb.missing_types and "SKB" in jrdb.missing_types
+    assert tuple(teamnave.missing_tables) == tuple(t for t in TN_KIND_TABLES if t not in TN_PRESENT)
+
+
+def test_the_report_names_the_missing_and_the_summary_withholds_licensed_ones(
+    world: Path,
+) -> None:
+    audit = da.audit(sources=expecting_sources(), blocks=BLOCKS)
+    absent_kinds = [t for t in TN_KIND_TABLES if t not in TN_PRESENT]
+    report = da.render_report(audit)
+    for source, names in (("teamnave", absent_kinds), ("jrdb", ["jrdb/OZ", "jrdb/SKB"]),
+                          ("nar", ["nar/results"])):  # fmt: skip
+        section = entity_text(report, source)
+        for name in names:
+            assert names_missing(section, name), f"report, source {source}: {name} not missing"
+    tn = entity_text(report, "teamnave")
+    for present in TN_PRESENT:
+        assert not names_missing(tn, present), f"report: {present} exists, called missing"
+
+    summary = da.render_summary(audit)
+    assert names_missing(entity_text(summary, "nar"), "nar/results"), "public missing type"
+    leaked = [n for n in [*absent_kinds, "jrdb/OZ", "jrdb/SKB"]
+              if any(p.search(summary) for p in missing_names(n))]  # fmt: skip
+    assert not leaked, f"a withheld source's missing names in the public summary: {leaked}"
+    for source in ("teamnave", "jrdb"):
+        assert "withheld" in entity_text(summary, source).lower(), source
+
+
+# ------------------------------------------------------------------------------------------------
+# Review round: tables dated by a UTC timestamp
+
+
+WX_DAYS = {  # day -> rows; CAL_2020[2] has none: a gap
+    date(2019, 12, 31): 3, CAL_2020[0]: 2, CAL_2020[1]: 2, CAL_2020[3]: 2, CAL_2020[4]: 2,
+    CAL_2020[5]: 2, date(2020, 3, 1): 2, CAL_2021[0]: 3, CAL_2021[1]: 3,
+}  # fmt: skip
+WX_ROWS = {2019: 3, 2020: 12, 2021: 6}
+WX_TEMP = {2019: 3, 2020: 9, 2021: 3}  # non-null: 1.00, 0.75, 0.50
+WX_PRECIP = {2019: 0, 2020: 3, 2021: 6}  # non-null: 0.00, 0.25, 1.00
+WX_FIRST, WX_LAST = date(2019, 12, 31), CAL_2021[1]
+WX_INGESTED = datetime(2024, 7, 9, 6, 0, tzinfo=timezone.utc)  # a later *_utc: not the date
+GOING_DAYS = {date(2018, 6, 2): 2, date(2018, 6, 3): 1, date(2022, 1, 10): 4}
+GOING = pa.schema([("venue", pa.string()), ("issued_utc", pa.timestamp("us", tz="UTC")),
+                   ("going", pa.string())])  # fmt: skip
+
+
+def weather_rows() -> list[dict]:
+    rows, seen = [], {y: 0 for y in WX_ROWS}
+    for day, n in WX_DAYS.items():
+        for h in range(n):
+            i, year = seen[day.year], day.year
+            seen[year] += 1
+            obs = datetime(day.year, day.month, day.day, 3 + h, tzinfo=timezone.utc)
+            rows.append({"jurisdiction": "jra", "station_id": "99999", "obs_utc": obs,
+                         "temp_c": 10.0 + h if i < WX_TEMP[year] else None,
+                         "precip_mm": 0.5 if i < WX_PRECIP[year] else None,
+                         "available_utc": obs, "ingested_utc": WX_INGESTED})  # fmt: skip
+    held = datetime(HOLDOUT_A.year, HOLDOUT_A.month, HOLDOUT_A.day, 4, tzinfo=timezone.utc)
+    rows += [{"jurisdiction": "jra", "station_id": "99999", "obs_utc": held, "temp_c": 5.0,
+              "precip_mm": 1.0, "available_utc": held, "ingested_utc": WX_INGESTED}
+             for _ in range(4)]  # fmt: skip
+    return rows
+
+
+@pytest.fixture
+def dated_world(world: Path) -> Path:
+    assert not any(is_holdout_day("japan", d) for d in (*WX_DAYS, *GOING_DAYS))
+    store_table("jra", "weather", jma_weather.SCHEMA, weather_rows())
+    going = [{"venue": VENUE, "going": "good",
+              "issued_utc": datetime(d.year, d.month, d.day, 2, k, tzinfo=timezone.utc)}
+             for d, n in GOING_DAYS.items() for k in range(n)]  # fmt: skip
+    store_table("jra", "going_reports", GOING, going)
+    return world
+
+
+def test_every_dated_table_has_its_rows_by_year(world: Path) -> None:
+    audit = run_audit()
+    expected = {
+        "jravan/races": {2020: 15, 2021: 8},
+        "jra/sectionals": {2020: 16, 2021: 4},
+        "jravan/runners": {2009: 70, 2011: 67},
+        "jravan/odds_timeseries": {2015: 129},
+        "teamnave/teamnave_odds/TAN": {2026: 143},
+        "teamnave/teamnave_odds/FUKU": {2026: 11},
+        "jravan/jockeys": {},
+        "jra/horses": {},
+    }
+    for name, rows in expected.items():
+        assert dict(one(audit.tables, name).rows_by_year) == rows, name
+
+
+def test_a_table_dated_by_a_utc_timestamp_has_its_span_rows_shares_and_gaps(
+    dated_world: Path,
+) -> None:
+    audit = run_audit()
+    wx = one(audit.tables, "jra/weather")
+    assert not wx.withheld
+    got = (wx.first_date, wx.last_date, wx.rows, dict(wx.rows_by_year))
+    assert got == (WX_FIRST, WX_LAST, sum(WX_ROWS.values()), WX_ROWS), got
+    shares = wx.share_by_year
+    assert dict(shares["temp_c"]) == pytest.approx({y: WX_TEMP[y] / n for y, n in WX_ROWS.items()})
+    assert dict(shares["precip_mm"]) == pytest.approx(
+        {y: WX_PRECIP[y] / n for y, n in WX_ROWS.items()}
+    )
+    assert dict(shares["obs_utc"]) == pytest.approx({y: 1.0 for y in WX_ROWS})
+    assert list(wx.gap_days) == [CAL_2020[2]]
+    assert list(wx.columns) == jma_weather.SCHEMA.names
+    # another table, another *_utc name: the rule, not the one table
+    going = one(audit.tables, "jra/going_reports")
+    got = (going.first_date, going.last_date, going.rows, dict(going.rows_by_year))
+    assert got == (date(2018, 6, 2), date(2022, 1, 10), 7, {2018: 3, 2022: 4}), got
+    assert dict(going.share_by_year["going"]) == pytest.approx({2018: 1.0, 2022: 1.0})
+    # a table without race_date, race_id or a *_utc column is still a master
+    horses = one(audit.tables, "jra/horses")
+    assert (horses.rows, horses.first_date, horses.last_date) == (5, None, None)
+
+
+def test_the_report_and_summary_show_a_timestamp_tables_span_and_years(
+    dated_world: Path,
+) -> None:
+    audit = run_audit()
+    report = entity_text(da.render_report(audit), "jra/weather")
+    assert WX_FIRST.isoformat() in report and WX_LAST.isoformat() in report
+    assert CAL_2020[2].isoformat() in report, "the gap day"
+    lines = report.splitlines()
+    for year, n in WX_ROWS.items():
+        assert any(token(str(year)).search(x) and token(str(n)).search(x) for x in lines), (
+            f"jra/weather: {year} with {n} rows"
+        )
+    for column, counts in (("temp_c", WX_TEMP), ("precip_mm", WX_PRECIP)):
+        for year, k in counts.items():
+            share = k / WX_ROWS[year]
+            assert any(token(column).search(x) and has_share(x, share) for x in lines), (
+                f"jra/weather {column}: {year} share {share}"
+            )
+    assert HOLDOUT_A.isoformat() not in da.render_report(audit)
+    summary = entity_text(da.render_summary(audit), "jra/weather")
+    assert WX_FIRST.isoformat() in summary and WX_LAST.isoformat() in summary, summary
+    assert token("21").search(summary), "jra/weather: development rows"

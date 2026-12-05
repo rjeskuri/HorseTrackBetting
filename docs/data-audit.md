@@ -7,6 +7,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - Store tables no frame block reads (24 of 64): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/horse_runs, jra/horses, jra/incidents, jra/meetings, jra/races, jra/runners, jra/running_comments, jra/sectionals, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions, jravan/workouts
 - Frame blocks declared but not built (28 of 79): board_eve, board_morning, board_t60, board_t30, board_t20, jrdb_kyi, jrdb_cyb, jrdb_joa, jrdb_tyb, jrdb_cha, y_jrdb_sed, y_jrdb_skb, log_t3, log_t2, log_pairs, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6, horse_static, track_first, track_last, wx_t180, wx_t60, wx_t0
 - Sources pulled but not parsed (26): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/_incoming, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, jrdb/UKC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
+- Raw types expected but missing (licensed sources' withheld) (0): none
+- Store tables expected but missing (licensed sources' withheld) (0): none
 
 ## Sources
 
@@ -17,6 +19,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - raw files: 34,798; last run 2026-12-05
 - store tables: jra/odds_timeseries
 - frame blocks: log_t3, log_t2, log_pairs
+- missing raw types (expected, no file): none
+- missing store tables (expected, not built): none
 
 ### jravan
 
@@ -49,6 +53,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - raw files: 66,760; last run 2026-12-04
 - store tables: jra/dividends, jra/horse_pedigree, jra/horse_runs, jra/horses, jra/incidents, jra/meetings, jra/races, jra/runners, jra/running_comments, jra/sectionals, jra/win5
 - frame blocks: none
+- missing raw types (expected, no file): none
+- missing store tables (expected, not built): none
 
 ### nar
 
@@ -57,6 +63,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - raw files: 22; last run 2026-11-30
 - store tables: none
 - frame blocks: none
+- missing raw types (expected, no file): none
+- missing store tables (expected, not built): none
 
 ### jma
 
@@ -65,6 +73,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - raw files: 3,336; last run 2026-11-29
 - store tables: jra/weather
 - frame blocks: wx_t180, wx_t60, wx_t0
+- missing raw types (expected, no file): none
+- missing store tables (expected, not built): none
 
 ### hktrack
 
@@ -73,6 +83,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - raw files: 49,446; last run 2026-11-21
 - store tables: hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals
 - frame blocks: none
+- missing raw types (expected, no file): none
+- missing store tables (expected, not built): none
 
 ## Store tables
 
@@ -88,7 +100,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ### hkjc/horses
 
-- no race day; 8,439 rows
+- 2026-09-21 to 2026-09-22 (by profile_scraped_utc); 8,439 rows on 2 days; 0 gap days
 - 12 columns; read by: none
 
 ### hkjc/incidents
@@ -128,7 +140,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ### jra/horse_pedigree
 
-- no race day; 32,668 rows
+- 2026-11-19 to 2026-11-19 (by scraped_utc); 32,668 rows on 1 days; 0 gap days
 - 13 columns; read by: none
 
 ### jra/horse_runs
@@ -210,7 +222,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ### jra/weather
 
-- no race day; 2,428,416 rows
+- 2003-10-01 to 2026-11-01 (by obs_utc); 2,428,416 rows on 8,433 days; 0 gap days
 - 10 columns; read by: wx_t180, wx_t60, wx_t0
 
 ### jra/win5
