@@ -45,6 +45,7 @@ per family, each holding that family's runs.
 - [japan-c5-exotic-dividends](japan-c5-exotic-dividends.md)
 - [japan-c5-exotic-dividends-per-ticket](japan-c5-exotic-dividends-per-ticket.md)
 - [japan-calibrated-market-final-win](japan-calibrated-market-final-win.md)
+- [japan-connections-v1](japan-connections-v1.md)
 - [japan-coplacer-place-e15](japan-coplacer-place-e15.md)
 - [japan-coplacer-refine-10am-v1](japan-coplacer-refine-10am-v1.md)
 - [japan-coplacer-refine-v1](japan-coplacer-refine-v1.md)
