@@ -993,7 +993,7 @@ owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #9
 | - (fills `ck_horse`) | - | - | - | #918 Fill CK horse totals for 2003-10-04 to 2007-10-05 by subtraction |
 | - (fills `ck_jockey`, `ck_trainer`) | - | - | - | #919 Fill CK jockey and trainer totals for 2003 to 2007 by subtraction |
 | not built: `jrdb_comment_<kind>` waits on #715's table | open | jrdb | avail (#715's rule) | #920 Add the JRDB comment block once #715's table lands |
-| `track_first`, `track_last` (no file until #228's backfill writes the table) | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
+| `track_first`, `track_last` (year files built, no values until #228's backfill writes the table) | runners | jra (track_condition, #228) | avail | #921 Add the track-condition block |
 | - | - | - | - | #922 Survey JRDB's member file types against what we hold |
 | - | - | - | - | #923 Add a JRDB history backfill command and fetch the missing types |
 | `jrdb_oz`; `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` | runners | jrdb (jrdb_pre_race; jrdb_quinella_odds, jrdb_wide_odds, jrdb_exacta_odds from OZ, OW, OU) | avail; pending until the owner's rule (#988) | #924 Parse the backfilled JRDB file types into tables and blocks |

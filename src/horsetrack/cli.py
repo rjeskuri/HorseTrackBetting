@@ -7,6 +7,7 @@ from horsetrack.core.ingest.cli import scrape_app
 from horsetrack.core.store.cli import store_app
 from horsetrack.countries.japan.bets.cli import bets_app
 from horsetrack.countries.japan.board.server import board_serve_command
+from horsetrack.countries.japan.features.cli import features_app
 from horsetrack.countries.japan.frame.cli import frame_app
 from horsetrack.countries.japan.handicap.workouts_jravan import (
     workouts_command as jravan_workouts_command,
@@ -194,6 +195,7 @@ japan.add_typer(tyb_lag_app, name="tyb-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")
+japan.add_typer(features_app, name="features")
 japan.add_typer(weather_app, name="weather")
 japan.add_typer(teamnave_app, name="teamnave")
 mining = typer.Typer(no_args_is_help=True, help="The mining harness's families (#807, #808).")

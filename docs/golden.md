@@ -33,10 +33,10 @@ through `core.ingest`; storage timestamps are UTC. Holdout days are downloaded a
 |---|---|---|---|---|---|---|---|
 | JRA official pages, our odds logger | `raw/jra/` page cache and `manifest.sqlite`; day logs `odds_snapshots/jra/<date>/<VENUE>.jsonl.gz`; VM copy `vm/htb-vm/` | `processed/jra/odds_timeseries/<date>.parquet`; `win_sales`, `track_condition` | `japan log-day`, `japan compact`, `japan pull-vm`, `japan fetch-win-sales`, `japan fetch-going` | VM: systemd timer every 30 min (`logger/systemd.py`, `scripts/vm_setup.sh`; its state on the VM not checked here). Mac: `logger/launchd.py` exists, not installed; `pull-vm`, `board-serve`, `shadow-day` by hand on race days | logged race days from 2026-11-21 | unlogged days; holdout days logged, never opened | `board/availability.py` `board_available` (#1141): a board stamped by the cutoff and fetched by the decision; 即PAT closes at post - 1 min (`docs/specs/pat-placer.md`) |
 | JRA-VAN DataLab (licensed) | `raw/jravan/` (JV-Data export) | `processed/jravan/` tables (below) and `odds_timeseries/<date>.parquet`; unmapped dump `interim/jravan/records/` | `japan jravan <command>` (`docs/specs/jravan.md`) | manual: the owner exports with JV-Link on the Windows VM and copies to `raw/jravan/`; deltas merged (#843); every rebuild by hand | form from 1954 (the `runs` block); time-series odds from 2003-10-04 (FRAME_START); spans in the private `reports/data-coverage.md` | pre-close history boards at stamp plus lag on the checkpoint grid (#1199: open, eve, 09:00 JST morning, T-60 to T-10 every 5 minutes, T-5 to T-1; legacy T-11, T-6); the history's last pre-close board is about T-6 to T-5, so T-5 to T-1 hold it with its age; the T-1 and T-0 captures are post-close (#792, #1103); `stored_shift/` and `_incoming/` redundancy under #1189 | per table in `config/availability.yaml` (`docs/specs/as-of.md`): final odds and votes label only; jockey and trainer masters current value (accepted look-ahead, #376); lag file `reports/jravan-board-lag.json` (#791) |
-| JRDB member files (licensed) | `raw/jrdb/`; spec pages `raw/jrdb-docs/` | `processed/jra/jrdb_pre_race`, `jrdb_post_race`, `jrdb_workouts`, `jrdb_races`, `jrdb_meetings`, `jrdb_{quinella,wide,exacta}_odds`, `jrdb_horse_pedigree` | `japan jrdb fetch`, `jrdb backfill`, `jrdb build` (`docs/specs/jrdb-fetch.md`) | by hand; the nightly LaunchAgent (#718) exists, not installed | member files from 1999 (#923) | KYI and CYB not frame blocks; TYB has no release rule (#832) | KYI, CYB, KKA at 00:00 JST race day (assumes year packs equal the original pre-race files, not verified); TYB label only |
+| JRDB member files (licensed) | `raw/jrdb/`; spec pages `raw/jrdb-docs/` | `processed/jra/jrdb_pre_race`, `jrdb_post_race`, `jrdb_workouts`, `jrdb_races`, `jrdb_meetings`, `jrdb_{quinella,wide,exacta}_odds`, `jrdb_horse_pedigree` | `japan jrdb fetch`, `jrdb backfill`, `jrdb build` (`docs/specs/jrdb-fetch.md`) | by hand; the nightly LaunchAgent (#718) exists, not installed | member files from 1999 (#923) | TYB has no release rule (#832); no JOA files (#984) | KYI, CYB, KKA at 00:00 JST race day (assumes year packs equal the original pre-race files, not verified); TYB label only |
 | Team-Nave GAMBLE-OS (withheld) | `raw/teamnave/odds/<date>/<rcs>-<rno>-<KIND>.json.zst` | `processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet` | `japan teamnave fetch`, `build`, `coverage`, `parity`, `grid-parity` (`docs/specs/teamnave.md`) | by hand (`fetch --days new`); `teamnave install-agent` (17:15 and 09:00 JST) exists, not installed | JRA races from 2020-09-26 | vendor gaps (`config/teamnave.yaml`); not every minute kept; SANTAN not pulled (#1131) | Team-Nave's lag calibrated on the overlap with our logs (`reports/teamnave-board-lag.json`, #1147), read through `board_available` |
 | netkeiba and JRA history (ported from HKTrack) | `raw/jra/` page cache | `processed/jra/` store tables (below) | `horsetrack store build` (`core/store/build.py`); pages via `horsetrack scrape` | rebuilt from the cache on demand | 2010-01-05 to 2026-11-23 (`docs/data-coverage.md`) | no final odds beyond Win; results-derived card columns (accepted leak, owner 2026-11-25) | `config/availability.yaml` through the as-of views |
-| JMA AMeDAS weather | `raw/jma/` station-month pages | `processed/jra/weather.parquet` (table `weather`) | `japan weather fetch`, `weather build` (`docs/specs/weather.md`) | manual | station months from 2003-10 (#926) | frame blocks `wx_*` not built | lag in `config/jma.yaml` (owner decision) |
+| JMA AMeDAS weather | `raw/jma/` station-month pages | `processed/jra/weather.parquet` (table `weather`) | `japan weather fetch`, `weather build` (`docs/specs/weather.md`) | manual | station months from 2003-10 (#926) | none known; frame blocks `wx_*` built to the last race day (#1191) | lag in `config/jma.yaml` (owner decision) |
 | NAR (nar.netkeiba) | `raw/nar/` | NAR odds and race lists for the logger | `countries/japan/nar/` | on demand, slow by rule | partial (`docs/research/nar-data-access.md`) | | form only |
 | HKJC (paused) | `raw/hkjc/` | `processed/hkjc/` | `countries/hongkong/hkjc/` | none | | | |
 | Our own records | | shadow log `shadow/japan/<date>.jsonl`; bet log `bets/japan/<date>.jsonl` (hash-chained) and `.settled.json`; registry `registry/japan.jsonl` | `shadow-day`, `bets record|settle`, `registry.append` | live on race days | from 2026-11-21 | | |
@@ -83,19 +83,19 @@ Read with `frame.load.load_frame(years, columns=...)` and `load_pairs`; mask to 
 `frame.mask.mask_at`; `y_*` columns are labels. Spec `docs/specs/frame.md`; dictionary
 `docs/specs/frame-dictionary.md` (generated, large: open the block you need).
 
-**107 blocks declared, 51 built** (checked against `frame.blocks.registry()` and the folders on 2026-12-05;
-#1199's checkpoint grid added 28 board and pair blocks to the 79, built after its review).
+**108 blocks declared, 64 built** (checked against `frame.blocks.registry()` and the folders on 2026-12-05,
+after #1191; #1199's checkpoint grid added 28 board and pair blocks to the 80, built after its review).
 
-| Group | Built | Declared, not built (56) |
+| Group | Built | Declared, not built (44) |
 |---|---|---|
-| Spine, card, notices | `spine`, `card`, `card_going`, `card_weights`, `exclusions`, `schedule`, `special_reg`, `course_note`, `race_extra`, `race_extra_going`, `runner_extra` | `horse_static` |
+| Spine, card, notices | `spine`, `card`, `card_going`, `card_weights`, `exclusions`, `schedule`, `special_reg`, `course_note`, `race_extra`, `race_extra_going`, `runner_extra`, `horse_static` | |
 | People, breeding, sale | `jockey_master`, `trainer_master`, `owner_master`, `breeder_master`, `horse_extra`, `pedigree`, `sale` | |
-| Form, careers | `runs` (long), `ck_horse`, `ck_jockey`, `ck_trainer`, `mining_dm`, `mining_tm` | `track_first`, `track_last` |
+| Form, careers | `runs` (long), `ck_horse`, `ck_jockey`, `ck_trainer`, `mining_dm`, `mining_tm`, `jv_workouts`, `track_first`, `track_last` (no values until #228 writes `track_condition`) | |
 | JRA-VAN boards | `captures` (long), `board_t11`, `board_t6`, `pairs_board` (all three at #900's checkpoints and `age_s` until rebuilt on the grid) | `board_<cp>` and `pairs_<cp>` for every other grid checkpoint (`board_open` ... `board_t1`, `pairs_open` ... `pairs_t1`, `pairs_t11`, `pairs_t6`: 19 + 21) |
 | Our logs | | `log_t3`, `log_t2`, `log_pairs` |
 | Team-Nave boards | `tn_late_t15`, `tn_late_t11` ... `tn_late_t1` (12; the grid's t15, t10, t5 ... t1 and the legacy 11, 9, 8, 7, 6) | |
-| JRDB | `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (the last three rule `pending`) | `jrdb_kyi`, `jrdb_cyb`, `jrdb_cha`, `jrdb_joa`, `jrdb_tyb`, `y_jrdb_sed`, `y_jrdb_skb` |
-| Weather | | `wx_t180`, `wx_t60`, `wx_t0` |
+| JRDB | `jrdb_kyi`, `jrdb_cyb`, `jrdb_cha`, `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, `y_jrdb_sed`, `y_jrdb_skb`, `jrdb_tyb`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (the last four rule `pending`) | `jrdb_joa` (no `raw/jrdb/JOA`, #984) |
+| Weather | `wx_t180`, `wx_t60`, `wx_t0` | |
 | Labels | `y_result`, `y_price`, `y_race_extra`, `y_runner_extra` | |
 
 **The odds checkpoint grid** (#1199, `frame/checkpoints.py`): one set of names for both board sources, `open`
@@ -113,8 +113,10 @@ t from either source, JRA-VAN's `board_<t>` or Team-Nave's `tn_late_<t>` (the la
 the as-of board under its own lag), with a source flag naming which one it took, so the long JRA-VAN history and
 Team-Nave's denser late boards feed one column.
 
-The gap that matters most: JRDB's KYI and CYB (the strongest inputs so far) are read from `jrdb_pre_race`
-directly, not from the frame. Which blocks to build is the owner's pick from #1187's audit (#1191).
+The gap that matters most: JRDB's KYI and CYB (the strongest inputs so far) are frame blocks since #1191, but
+`jrdb_mining` still reads `jrdb_pre_race` directly, not the frame. Still not built: the grid's other `board_<cp>`
+and `pairs_<cp>` checkpoints (built after #1199's review), the `log_*` blocks (outside #1191), and `jrdb_joa`,
+which has no raw files (#984).
 
 ## 4. Features and their evidence
 
@@ -137,7 +139,7 @@ that only predicts the late price move (section 5). Returns at the final price a
 | GBM v1 on flow and form (#813) | 8 boosting variants | Weak: no leave-one-out gain |
 | Public form, ability, speed, lineage members (#91, #93, #347, #538, #219, #573, #98) | ratings, interactions, speed figures, lineage | Rejected as stand-alone stage-2 members at the final price (ledger) |
 | Calibrated market (#114, D4) | normalised q with a spline | The baseline, not an edge (#87 E9) |
-| Not tested or not wired | price ratios, timing, trajectory and sales (#1025 packs, #1125); d-hat and the unexpected move (#1070, protocol 1 only); weather (blocks unbuilt); KYI and CYB as frame blocks; comparables (#1007); JV-Data DM and TM (no version known by t on discovery rows); TYB (no release rule) | Open |
+| Not tested or not wired | price ratios, timing, trajectory and sales (#1025 packs, #1125); d-hat and the unexpected move (#1070, protocol 1 only); weather (blocks built, no family reads them); KYI and CYB from the frame blocks; comparables (#1007); JV-Data DM and TM (no version known by t on discovery rows); TYB (no release rule) | Open |
 
 Figures: `reports/mining/*-confirmation-*.md`, `reports/ensemble/japan-ensemble-c4-v3-8024ec563a2257a8.md`.
 
@@ -329,6 +331,14 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
   `race_extra.py` (#911); `runner_extras.py` (#912); `people.py` (#913); `captures.py` (#899); `board.py`
   (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906);
   `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts).
+
+Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
+- The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Feature`,
+  `Concept`, `Registry`, `default_registry`); `store.py` (`build_concept`, T-3 and T-10, into
+  `features/japan/store/<concept>/<decision>/<YYYY>.parquet` with a `manifest.json`); `read.py`
+  (`read_features`, the models' read API, holdout days dropped); `parity.py` (live builder against the history
+  build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
+  `first_jra_run`, spec 1.5).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
