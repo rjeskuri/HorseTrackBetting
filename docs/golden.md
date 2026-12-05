@@ -314,6 +314,14 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
   (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906);
   `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts).
 
+Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
+- The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Feature`,
+  `Concept`, `Registry`, `default_registry`); `store.py` (`build_concept`, T-3 and T-10, into
+  `features/japan/store/<concept>/<decision>/<YYYY>.parquet` with a `manifest.json`); `read.py`
+  (`read_features`, the models' read API, holdout days dropped); `parity.py` (live builder against the history
+  build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
+  `first_jra_run`, spec 1.5).
+
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
   private `reports/jma-weather-fetch.md`).
