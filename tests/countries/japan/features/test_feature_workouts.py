@@ -113,12 +113,14 @@ TOL = 0.1  # vs-par values: the test horses' own workouts may enter a par of ~40
 # ---------------------------------------------------------------------------------------------
 
 DX = date(2018, 5, 13)  # before any coverage
+DY = date(2018, 6, 24)  # 23 days after the earliest coverage start (HW_DAY, miho hill)
 D0B, D0A = date(2019, 11, 3), date(2020, 3, 1)  # trainer T's earlier runners
 D1 = date(2020, 6, 14)  # the main race day
 D3 = date(2020, 7, 5)  # trainer T's runner after D1
 D2 = date(2020, 8, 2)
 D4 = date(2020, 9, 6)  # trainer T's runner after all of them
 RX = "jra:2018-05-13:TOK:05"
+RY = "jra:2018-06-24:TOK:05"
 R0B, R0A = "jra:2019-11-03:TOK:05", "jra:2020-03-01:NAK:05"
 R1, R3, R2, R4 = (
     "jra:2020-06-14:TOK:05",
@@ -127,9 +129,9 @@ R1, R3, R2, R4 = (
     "jra:2020-09-06:NAK:05",
 )
 HA, HB, HC, HD, HW, HE = (f"20171000{n:02d}" for n in (1, 2, 3, 4, 5, 6))
-HL, HQ, HP1, HP2, HX = (f"20172000{n:02d}" for n in (1, 2, 3, 4, 5))
+HL, HQ, HP1, HP2, HX, HY = (f"20172000{n:02d}" for n in (1, 2, 3, 4, 5, 6))
 HU = "0000000000"  # JV-Data's unset horse_id
-T, U, V = "01001", "01002", "01003"  # trainer codes
+T, U, V, Y = "01001", "01002", "01003", "01004"  # trainer codes
 YEARS = (2018, 2019, 2020)
 
 
@@ -156,6 +158,7 @@ class Runner:
 
 RUNNERS = (
     Runner(RX, HX, 1, "12:15", V),  # 2018: no centre-course covered yet
+    Runner(RY, HY, 1, "12:15", Y),  # 14 days observed, 28 and 56 not yet
     Runner(R0B, HP2, 1, "12:15", T),  # 8 workouts in its 28 days
     Runner(R0A, HP1, 1, "12:15", T),  # 2 workouts in its 28 days (one more at 40 days)
     Runner(R1, HA, 1, "12:15", T),  # the volume horse; T's pattern from HP2 and HP1 only
@@ -281,6 +284,7 @@ HC_W = (  # ritto hill, slower each time: -0.8, -0.5, -0.1 / -1.6, -1.0, -0.2
 HW_DAY = date(2018, 6, 1)  # before 1 January of the year before D1: the block's before_window
 HW_W = (W(HW, HW_DAY, "miho", "hill", 13.0, 54.0),)  # also miho hill's coverage start
 HE_W = (W(HE, ago(D2, 13), "miho", "hill", 12.5, 53.0),)  # -0.5 / -1.0
+HY_W = (at_par(HY, ago(DY, 10), "miho", "hill"),)  # after miho hill's coverage start
 HP2_W = tuple(at_par(HP2, ago(D0B, n), "ritto", "wood") for n in (27, 24, 21, 17, 14, 10, 7, 3))
 HP1_W = tuple(at_par(HP1, ago(D0A, n), "ritto", "hill") for n in (40, 14, 7))
 HL_W = (
@@ -288,7 +292,7 @@ HL_W = (
     W(HL, ago(D3, 1), "ritto", "hill", 12.0, 53.0),  # its best and latest: -1.0 / -1.0
 )
 HQ_W = tuple(at_par(HQ, ago(D4, n), "ritto", "hill") for n in (17, 10, 3))
-HORSES_W = (*HA_W, *HB_W, *HC_W, *HW_W, *HE_W, *HP2_W, *HP1_W, *HL_W, *HQ_W)
+HORSES_W = (*HA_W, *HB_W, *HC_W, *HW_W, *HE_W, *HY_W, *HP2_W, *HP1_W, *HL_W, *HQ_W)
 
 
 def all_workouts() -> list[W]:
@@ -692,6 +696,27 @@ def test_an_unobserved_window_is_never_a_zero(built: Path, decision: str) -> Non
         assert hw[DAYS + "__reason"] == ABSENT, (decision, hw[DAYS + "__reason"])
     else:
         assert float(hw[DAYS]) == float((D1 - HW_DAY).days), (decision, hw[DAYS])
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+def test_a_window_is_observed_only_once_coverage_reaches_its_first_day(
+    built: Path, decision: str
+) -> None:
+    # HY races 23 days after the earliest coverage start (HW_DAY, miho hill; the other three
+    # centre-courses start in 2019): the block covers its race date and its 14 days are
+    # observed, but its 28 and 56 days reach back before any coverage: unobserved, never 0
+    assert min(w.day for w in all_workouts()) == HW_DAY
+    assert 14 <= (DY - HW_DAY).days < 28
+    assert n_window(HY, DY, 14) == 1  # its workout 10 days back
+    row = store(built, decision, 2018)[(RY, HY)]
+    want = {
+        N14: 1.0,
+        N28: miss(NOT_EXIST),
+        N56: miss(NOT_EXIST),
+        DAYS: 10.0,
+        COVERED: 1.0,
+    }
+    assert_row(row, want, (decision, "HY"))
 
 
 # ---------------------------------------------------------------------------------------------
