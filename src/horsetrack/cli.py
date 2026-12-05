@@ -80,6 +80,7 @@ from horsetrack.countries.japan.research.coplacer_refine import coplacer_refine_
 from horsetrack.countries.japan.research.coverage import coverage_command
 from horsetrack.countries.japan.research.cross_pool_lead import cross_pool_lead_app
 from horsetrack.countries.japan.research.cross_pool_mining import cross_pool_app
+from horsetrack.countries.japan.research.data_audit import data_audit_command
 from horsetrack.countries.japan.research.debut_mining import debut_app
 from horsetrack.countries.japan.research.draw_mining import draw_app
 from horsetrack.countries.japan.research.ensemble import ensemble_app
@@ -164,6 +165,7 @@ japan.command("interaction-study")(interactions.interaction_study_command)
 japan.command("lineage-study")(lineage_study_command)
 japan.command("coverage")(coverage_command)
 japan.command("joined-coverage")(joined_coverage_command)
+japan.command("data-audit")(data_audit_command)
 japan.command("leaderboard")(leaderboard_command)
 japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
