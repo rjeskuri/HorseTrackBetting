@@ -1,9 +1,12 @@
 """One Team-Nave GAMBLE-OS odds reply as long rows (#1129; docs/specs/teamnave.md).
 
 A reply is `{"results": {<kind>: [<snapshot>, ...]}, "ret": 0, "msg": ""}`, `<kind>` the kind in
-lower case; FUKU and WIDE send parallel `<kind>-min` and `<kind>-max` lists. Each snapshot is a
+lower case; FUKU and WIDE send `<kind>-min` and `<kind>-max` lists. Each snapshot is a
 JSON string to decode again: combination -> price as text, and `rlsdttm`, JRA's board stamp
-`YYYYMMDDHHMM` in JST or the label `PRE-LAST-ODDS` or `LAST-ODDS`. The vendor's known issue
+`YYYYMMDDHHMM` in JST or the label `PRE-LAST-ODDS` or `LAST-ODDS`. The two lists pair by that
+label, not by position (#1220): `seq` is the `-min` list's order, a `-min`-only snapshot keeps its
+rows with odds_hi None, a `-max`-only one gives no row (both counted under `unpaired`), and labels
+both lists hold in a different order raise ValueError. The vendor's known issue
 (without opt=ALL) serves a results value as one string, a bare object or a list of objects: read
 the same. A price whose value is zero ("0", "0.0", "00", ...: a board before the votes) is
 unpriced (odds None, the row and its stamp kept), "取消" scratched (odds None, scratched), and ""
@@ -16,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -130,8 +133,43 @@ def _price(value: Any) -> Any:
     return (None if odds == 0 else odds), False
 
 
-def odds_columns(body: bytes, *, race_id: str, kind: str) -> dict[str, list[Any]]:
-    """The reply's rows as columns (`COLUMNS`), one entry per (snapshot, combination)."""
+def _keyed(snapshots: list[Mapping[str, Any]]) -> list[tuple[str, int]]:
+    """Each snapshot's pairing key: its label and how many times that label came before it."""
+    seen: dict[str, int] = {}
+    keys = []
+    for snapshot in snapshots:
+        label = _label(snapshot)
+        keys.append((label, seen.get(label, 0)))
+        seen[label] = seen.get(label, 0) + 1
+    return keys
+
+
+def _pair(
+    lows: list[Mapping[str, Any]],
+    highs: list[Mapping[str, Any]],
+    name: str,
+    unpaired: MutableMapping[str, int] | None,
+) -> list[Mapping[str, Any] | None]:
+    """The `-max` snapshot of each `-min` snapshot, paired by label (None: the `-max` side has
+    none); ValueError when the labels both sides hold come in a different order."""
+    low_keys, high_keys = _keyed(lows), _keyed(highs)
+    shared = set(low_keys) & set(high_keys)
+    if [k for k in low_keys if k in shared] != [k for k in high_keys if k in shared]:
+        raise ValueError(f"{name}-min and {name}-max hold their {STAMP_KEY} labels in a "
+                         "different order")  # fmt: skip
+    if unpaired is not None:
+        for side, count in (("min_only", len(lows) - len(shared)),
+                            ("max_only", len(highs) - len(shared))):  # fmt: skip
+            unpaired[side] = unpaired.get(side, 0) + count
+    by_key = dict(zip(high_keys, highs, strict=True))
+    return [by_key.get(key) for key in low_keys]
+
+
+def odds_columns(
+    body: bytes, *, race_id: str, kind: str, unpaired: MutableMapping[str, int] | None = None
+) -> dict[str, list[Any]]:
+    """The reply's rows as columns (`COLUMNS`), one entry per (snapshot, combination). For FUKU
+    and WIDE, a given `unpaired` gains the reply's "min_only" and "max_only" counts."""
     if kind not in KINDS:
         raise ValueError(f"not a Team-Nave kind: {kind!r}")
     results = check_reply(body).get("results")
@@ -140,20 +178,16 @@ def odds_columns(body: bytes, *, race_id: str, kind: str) -> dict[str, list[Any]
     if not isinstance(results, Mapping):
         raise ValueError(f"results of type {type(results).__name__}")
     name = kind.lower()
+    highs: list[Mapping[str, Any] | None]
     if kind in TWO_PRICE:
         lows = _snapshots(results.get(f"{name}-min"))
-        highs: list[Mapping[str, Any] | None] = list(_snapshots(results.get(f"{name}-max")))
-        if len(lows) != len(highs):
-            raise ValueError(f"{name}-min and {name}-max hold {len(lows)} and {len(highs)} "
-                             "snapshots")  # fmt: skip
+        highs = _pair(lows, _snapshots(results.get(f"{name}-max")), name, unpaired)
     else:
         lows = _snapshots(results.get(name))
         highs = [None] * len(lows)
     out: dict[str, list[Any]] = {column: [] for column in COLUMNS}
     for seq, (low, high) in enumerate(zip(lows, highs, strict=True)):
         label = _label(low)
-        if high is not None and _label(high) != label:
-            raise ValueError(f"snapshot {seq}: {name}-min and {name}-max differ in {STAMP_KEY}")
         stamp = stamp_utc(label)
         for key, value in low.items():
             if key == STAMP_KEY:

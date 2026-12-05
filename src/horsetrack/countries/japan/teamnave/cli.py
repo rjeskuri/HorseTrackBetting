@@ -111,13 +111,24 @@ def status_command(start: str = START, end: str | None = END) -> None:
 
 @teamnave_app.command("build")
 def build_command() -> None:
-    """Build teamnave_odds (processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet)."""
+    """Build teamnave_odds (processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet); an
+    unreadable reply is skipped and listed, an I/O failure exits non-zero."""
     try:
         written = tables.build()
     except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
     for (kind, year), rows in written.items():
         typer.echo(f"  {tables.table_path(kind, year)}: {rows} rows")
+    for (kind, year), counts in written.unpaired.items():
+        if counts.get("min_only") or counts.get("max_only"):
+            typer.echo(f"unpaired {kind} {year}: {counts.get('min_only', 0)} min-only snapshots "
+                       f"kept, {counts.get('max_only', 0)} max-only dropped")  # fmt: skip
+    for (kind, year), skipped in written.skipped.items():
+        if not skipped:
+            continue
+        typer.echo(f"skipped {kind} {year}: {len(skipped)} unreadable replies")
+        for path in skipped:
+            typer.echo(f"  {path}: {written.reasons.get(path, '')}")
 
 
 @teamnave_app.command("coverage")

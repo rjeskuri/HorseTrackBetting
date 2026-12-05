@@ -8,16 +8,22 @@ day unread. Holdout days are downloaded (the
 owner's decision of 2026-12-04) and flagged, never opened. A day's races in race id order, each
 reply's rows in its own order. Nothing is made up for a vendor gap or a pool not sold. Each file is
 written whole through a temp file and os.replace; a rebuild gives the same rows.
+
+A reply that cannot be read (not zstd, a ret that is not 0, a shape `parse` refuses) is skipped
+and counted per kind and year (`BuildResult.skipped`, its reason in `.reasons`), never stopping the
+build (#1220); the FUKU and WIDE snapshots on one side only are counted in `.unpaired`. An I/O
+failure or a row that does not fit SCHEMA still fails the build.
 """
 
 from __future__ import annotations
 
 import os
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -54,28 +60,66 @@ def table_path(kind: str, year: int) -> Path:
     return table_dir() / kind / f"{year:04d}.parquet"
 
 
-def _reply_table(path: Path, race: cache.Race, kind: str, holdout: bool) -> pa.Table:
-    try:
-        columns = parse.odds_columns(cache.read_reply(path), race_id=race.race_id, kind=kind)
-    except ValueError as exc:  # ReplyError and CacheError included
-        raise cache.CacheError(f"{path}: not a readable reply ({exc})") from None
+class BuildResult(dict[tuple[str, int], int]):
+    """{(kind, year): rows written}, with `skipped` {(kind, year): the unreadable replies' paths},
+    `reasons` {path: why it was skipped} and `unpaired` {(kind, year): {"min_only": n,
+    "max_only": n}}."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.skipped: dict[tuple[str, int], list[Path]] = {}
+        self.reasons: dict[Path, str] = {}
+        self.unpaired: dict[tuple[str, int], dict[str, int]] = {}
+
+
+def _reply_columns(
+    path: Path, race: cache.Race, kind: str, holdout: bool, unpaired: Counter[str]
+) -> dict[str, list[Any]]:
+    """The reply's columns (SCHEMA's names); ValueError (ReplyError and CacheError included) when
+    the reply cannot be read, `unpaired` then left as it was."""
+    counts: Counter[str] = Counter()
+    columns = parse.odds_columns(
+        cache.read_reply(path), race_id=race.race_id, kind=kind, unpaired=counts
+    )
+    unpaired.update(counts)
     rows = len(columns["race_id"])
     columns["race_date"] = [race.day] * rows
     columns["is_holdout_day"] = [holdout] * rows
-    return pa.table({name: columns[name] for name in SCHEMA.names}, schema=SCHEMA)
+    return columns
 
 
-def _write_year(target: Path, kind: str, days: dict[date, list[tuple[cache.Race, Path]]]) -> int:
-    """One kind and year: a row group per race day, through a temp file; the rows written."""
+def _write_year(
+    target: Path,
+    kind: str,
+    days: dict[date, list[tuple[cache.Race, Path]]],
+    result: BuildResult,
+    key: tuple[str, int],
+) -> int:
+    """One kind and year: a row group per race day, through a temp file; the rows written. An
+    unreadable reply is skipped into `result.skipped`, its reason into `result.reasons`."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:12]}.tmp")
+    skipped = result.skipped.setdefault(key, [])
+    unpaired: Counter[str] = Counter({"min_only": 0, "max_only": 0})
     written = 0
     try:
         with pq.ParquetWriter(tmp, SCHEMA, compression="zstd") as writer:
             for day in sorted(days):
                 holdout = bool(is_holdout_day(COUNTRY, day))
-                replies = sorted(days[day], key=lambda pair: pair[0].race_id)
-                parts = [_reply_table(path, race, kind, holdout) for race, path in replies]
+                parts = []
+                for race, path in sorted(days[day], key=lambda pair: pair[0].race_id):
+                    try:
+                        columns = _reply_columns(path, race, kind, holdout, unpaired)
+                    except ValueError as exc:  # ReplyError and CacheError included
+                        skipped.append(path)
+                        result.reasons[path] = " ".join(str(exc).split())
+                        continue
+                    # Outside the catch: a schema mismatch (ArrowInvalid is a ValueError) fails.
+                    parts.append(
+                        pa.table({name: columns[name] for name in SCHEMA.names}, schema=SCHEMA)
+                    )
+                if not parts:
+                    continue
                 table = pa.concat_tables(parts)
                 if table.num_rows:
                     writer.write_table(table, row_group_size=table.num_rows)
@@ -83,12 +127,13 @@ def _write_year(target: Path, kind: str, days: dict[date, list[tuple[cache.Race,
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+    result.unpaired[key] = dict(unpaired)
     return written
 
 
-def build(kinds: Iterable[str] | None = None) -> dict[tuple[str, int], int]:
-    """Every (kind, year) of the raw cache as its table file; {(kind, year): rows written}.
-    `kinds` None: BUILT_KINDS."""
+def build(kinds: Iterable[str] | None = None) -> BuildResult:
+    """Every (kind, year) of the raw cache as its table file; {(kind, year): rows written}, with
+    the skipped replies and unpaired counts (`BuildResult`). `kinds` None: BUILT_KINDS."""
     wanted = BUILT_KINDS if kinds is None else tuple(kinds)
     unknown = [kind for kind in wanted if kind not in parse.KINDS]
     if unknown:
@@ -99,7 +144,8 @@ def build(kinds: Iterable[str] | None = None) -> dict[tuple[str, int], int]:
     for race, kind, path in cache.cached(paths.raw_dir(SOURCE)):
         if kind in wanted:
             found[(kind, race.day.year)][race.day].append((race, path))
-    return {
-        (kind, year): _write_year(table_path(kind, year), kind, found[(kind, year)])
-        for kind, year in sorted(found, key=lambda key: (wanted.index(key[0]), key[1]))
-    }
+    result = BuildResult()
+    for key in sorted(found, key=lambda key: (wanted.index(key[0]), key[1])):
+        kind, year = key
+        result[key] = _write_year(table_path(kind, year), kind, found[key], result, key)
+    return result
