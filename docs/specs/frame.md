@@ -413,6 +413,12 @@ known, as a UTC Series on the frame's index. It reckons the time as the as-of vi
 4. Each file is written with zstd and no pandas index, through a tmp file and `os.replace`. A
    failed swap leaves the earlier file whole and no tmp file. The same inputs give the same bytes.
 5. A block's record lists the spine file it was aligned to among its inputs.
+6. Each run of consecutive named blocks of one module is built inside `spec.sharing()` (#1199):
+   those blocks may share a value they all compute (`spec.shared`, today the pair blocks'
+   boards), computed once and freed when the run ends, so memory holds one module's year. A block
+   that uses a shared value replays what computing it read and counted (`spec.replay`), so its
+   record lists the same inputs and counts as when it is built alone, and its file holds the same
+   bytes.
 
 A year without a development race day writes no spine and no block built from it, and reports 0
 spine rows. A `long` block built from its own sources with no row in the year writes nothing and
@@ -583,8 +589,13 @@ ticket allows) (docs/specs/board-at-t.md, "Quinella and bracket (#795)"), read a
 reads its days: the
 lag file first, each spine day's `odds_timeseries` file one day at a time (only its WIN, PLACE,
 QUINELLA and BRACKET_QUINELLA rows), never a holdout day's file (`holdout_day`), a missing one
-counted (`missing_day_file`). Each checkpoint's rows are `checkpoints.checkpoint_rows`. Every year
-is built.
+counted (`missing_day_file`). Each checkpoint's rows are `checkpoints.checkpoint_rows` (one
+`checkpoints.DayCheckpoints` per day serves every checkpoint: the day's groups and stamp order are
+found once). Every year is built. The pair blocks named one after another in one build call share
+the year's boards
+(see "The build", step 6): each checkpoint's boards are computed once, so
+`frame build --year Y --block pairs_board --block pairs_open ... --block pairs_t6` builds the 21
+summaries from the panel's boards in about the panel's time.
 
 - `pairs_board`, panel `pairs`, rule `avail`, key `race_id, pool, pair, checkpoint`: one row per
   QUINELLA and BRACKET_QUINELLA pair of a race at each checkpoint whose board has it.

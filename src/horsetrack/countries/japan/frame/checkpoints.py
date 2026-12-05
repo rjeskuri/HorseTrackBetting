@@ -32,7 +32,9 @@ docs/specs/frame.md, "The capture panel" and "The board checkpoint blocks"), on 
     post - max(k, post_close_min) min, so at t11 and t6 the board those rows make is
     `board.snapshot.history_checkpoint`.
   A `__pool__` row without an investment is no total and is skipped, as the board skips it. At one
-  stamp the later row wins.
+  stamp the later row wins. `DayCheckpoints(day, lag=).rows(checkpoint)` gives the same rows at
+  any number of checkpoints of one day, its (race_id, pool, combination) groups and stamp order
+  found once (`checkpoint_rows` is one such call).
 - `checkpoint_utc(checkpoint, race_ids, posts, stamps)`: when a board at the checkpoint is read,
   per row: post - k min at 't<k>', 00:00 JST of the race date at 'eve', 09:00 JST at 'morning'
   and the row's own stamp at 'open'. A board's age at its checkpoint is that time - its stamp.
@@ -82,7 +84,6 @@ WINDOW_MIN = 60  # the window opens at post - 60 min
 PANEL_MORNING_JST = timedelta(hours=7)  # the panel's morning kind: the first at or after 07:00
 MORNING_CHECKPOINT_JST = timedelta(hours=9)  # the morning checkpoint: the board at 09:00 JST
 _KEY = ["race_id", "pool", "combination"]
-_ORDER = "__row_order__"
 
 
 def kept_captures(day: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
@@ -111,31 +112,93 @@ def kept_captures(day: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
 
 def checkpoint_rows(day: pd.DataFrame, *, checkpoint: str, lag: BoardLag) -> pd.DataFrame:
     """The rows of `day` on the board named `checkpoint`, one per (race_id, pool, combination),
-    in `day`'s columns."""
-    if checkpoint not in CHECKPOINTS:
-        raise ValueError(f"no checkpoint {checkpoint!r} (have {CHECKPOINTS})")
-    stamp, post = day["snapshot_utc"], day["post_utc"]
-    if checkpoint in MINUTES:
-        minutes = max(MINUTES[checkpoint], lag.post_close_min)
-        rows = day.loc[post.notna() & (stamp <= post - pd.Timedelta(minutes=minutes))]
-    elif checkpoint == "eve":
-        kept = kept_captures(day, lag=lag)
-        rows = kept.loc[kept["kind"] == checkpoint, list(day.columns)]
-    else:
-        on_board = post.notna() & (stamp <= post - pd.Timedelta(minutes=lag.post_close_min))
+    in `day`'s columns and order."""
+    return DayCheckpoints(day, lag=lag).rows(checkpoint)
+
+
+class DayCheckpoints:
+    """`checkpoint_rows` of one day at as many checkpoints as asked: the day's (race_id, pool,
+    combination) groups and each group's rows in (stamp, position) order are found once, so a
+    checkpoint costs its row mask and one pass over that order (#1199)."""
+
+    def __init__(self, day: pd.DataFrame, *, lag: BoardLag) -> None:
+        self.day, self.lag = day, lag
+        # stamps and posts as UTC nanoseconds; a comparison with a missing one is false
+        self._stamp, self._post = _nanos(day["snapshot_utc"]), _nanos(day["post_utc"])
+        self._dated = (self._stamp != _NAT) & (self._post != _NAT)
+        self._on_board = self._before(lag.post_close_min)
+        self._midnight: np.ndarray | None = None
+        # a __pool__ row without an investment is no total and is never on a board
+        total = day["combination"] == POOL_TOTAL
+        self._usable = ~(total & day["investment"].isna()).to_numpy(bool)
+        # dense numbers of each row's (race_id, pool) and (race_id, pool, combination); a missing
+        # value is a value of its own, as `drop_duplicates` takes it
+        race, pool, combination = (pd.factorize(day[c])[0] + 1 for c in _KEY)
+        self._race_pool = _combined(race, pool)
+        self._race_pool_known = (race > 0) & (pool > 0)
+        group = _combined(self._race_pool, combination)
+        # each group's rows by stamp (a missing stamp last), then position (a stable sort): the
+        # last eligible row of a group is its latest, the later row winning at one stamp
+        stamps = np.where(self._stamp == _NAT, _MAX, self._stamp)
+        rank = pd.factorize(stamps, sort=True)[0]
+        self._order = np.argsort(_combined(group, rank, dense=False), kind="stable")
+        self._group = group[self._order]  # each sorted row's group
+
+    def rows(self, checkpoint: str) -> pd.DataFrame:
+        """The day's rows on the board named `checkpoint` (`checkpoint_rows`)."""
+        if checkpoint not in CHECKPOINTS:
+            raise ValueError(f"no checkpoint {checkpoint!r} (have {CHECKPOINTS})")
+        eligible = (self._mask(checkpoint) & self._usable)[self._order]
+        taken, group = self._order[eligible], self._group[eligible]
+        last = np.ones(len(taken), dtype=bool)
+        last[:-1] = group[1:] != group[:-1]
+        return self.day.iloc[np.sort(taken[last])]
+
+    def _mask(self, checkpoint: str) -> np.ndarray:
+        """Each day row that may stand on the board at `checkpoint`."""
+        if checkpoint in MINUTES:
+            return self._before(max(MINUTES[checkpoint], self.lag.post_close_min))
         if checkpoint == "open":  # each pool's first board: a pool may open on its own stamp
-            first = stamp.where(on_board).groupby([day["race_id"], day["pool"]], sort=False)
-            rows = day.loc[stamp.eq(first.transform("min")).to_numpy(bool)]
-        else:  # morning
-            nine = _race_midnight_utc(day["race_id"]) + MORNING_CHECKPOINT_JST
-            rows = day.loc[(on_board & (stamp <= nine)).to_numpy(bool)]
-    total = rows["combination"] == POOL_TOTAL
-    rows = rows.loc[~(total & rows["investment"].isna())]
-    ordered = rows.assign(**{_ORDER: np.arange(len(rows))}).sort_values(
-        [*_KEY, "snapshot_utc", _ORDER]
-    )
-    latest = ordered.drop_duplicates(_KEY, keep="last").sort_values(_ORDER)
-    return latest.drop(columns=_ORDER)
+            on = self._on_board & self._race_pool_known
+            first = np.full(self._race_pool.max(initial=-1) + 1, _MAX)
+            np.minimum.at(first, self._race_pool[on], self._stamp[on])
+            return self._race_pool_known & (self._stamp == first[self._race_pool])
+        midnight = self._midnights()
+        if checkpoint == "morning":
+            nine = midnight + int(MORNING_CHECKPOINT_JST.total_seconds()) * 10**9
+            return self._on_board & (midnight != _NAT) & (self._stamp <= nine)
+        # eve: the kept eve capture (`kept_captures`)
+        stamp = self.day["snapshot_utc"]
+        before = self._on_board & (midnight != _NAT) & (self._stamp < midnight)
+        return stamp.eq(_per_race(stamp.where(before), self.day["race_id"], "max")).to_numpy(bool)
+
+    def _before(self, minutes: int) -> np.ndarray:
+        """The rows with a post stamped at or before post - `minutes` min."""
+        return self._dated & (self._stamp <= self._post - minutes * _NANOS_PER_MIN)
+
+    def _midnights(self) -> np.ndarray:
+        if self._midnight is None:
+            self._midnight = _nanos(_race_midnight_utc(self.day["race_id"]))
+        return self._midnight
+
+
+_NAT = np.iinfo(np.int64).min  # NaT as int64 nanoseconds
+_MAX = np.iinfo(np.int64).max
+_NANOS_PER_MIN = 60 * 10**9
+
+
+def _combined(major: np.ndarray, minor: np.ndarray, *, dense: bool = True) -> np.ndarray:
+    """One int64 per row ordering by (`major`, `minor`), two arrays of non-negative numbers no
+    larger than the row count; renumbered densely (0, 1, ... in first-seen order) unless `dense`
+    is false."""
+    joined = major.astype(np.int64) * (int(minor.max(initial=0)) + 1) + minor
+    return pd.factorize(joined)[0] if dense else joined
+
+
+def _nanos(values: pd.Series) -> np.ndarray:
+    """`values` as int64 UTC nanoseconds, a missing value `_NAT`."""
+    utc = pd.to_datetime(values, utc=True).dt.tz_convert(None)
+    return utc.to_numpy(dtype="datetime64[ns]").view("int64")
 
 
 def checkpoint_utc(

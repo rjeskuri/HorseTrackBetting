@@ -9,7 +9,12 @@ bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of `frame.checkpoin
   opened for a holdout day (`is_holdout_day` on the file name's date, looked up at the call,
   whatever the spine handed in names; counted `holdout_day`). A missing day file is counted
   (`missing_day_file`). Only the spine's races are kept. Each checkpoint's rows are
-  `frame.checkpoints.checkpoint_rows`.
+  `frame.checkpoints.checkpoint_rows` (one `DayCheckpoints` per day serves every checkpoint).
+- The pair blocks named one after another in one build call share the year's boards
+  (`spec.shared`, #1199): each checkpoint's boards are computed once, by whichever block needs
+  them first, and every block that uses them records the day files, the lag file and the counts
+  that computation read, as when it computes them alone. Naming `pairs_board` with the
+  `pairs_<cp>` blocks builds the summaries from the panel's boards.
 - `pairs_board` (key race_id, pool, pair, checkpoint): one row per QUINELLA and BRACKET_QUINELLA
   pair of a race at each checkpoint where its board has the pair. `pair` is 'a,b' with a < b
   (QUINELLA) or 'x,y' with x <= y (BRACKET_QUINELLA, '1,1' a same-bracket pair); a combination
@@ -35,6 +40,7 @@ bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of `frame.checkpoin
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -50,6 +56,7 @@ from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
 from horsetrack.countries.japan.frame.checkpoints import (
     CHECKPOINTS,
+    DayCheckpoints,
     checkpoint_rows,
     checkpoint_utc,
     is_scratch,
@@ -59,11 +66,15 @@ from horsetrack.countries.japan.frame.rules import block_rule
 from horsetrack.countries.japan.frame.spec import (
     KEYS,
     Block,
+    Collected,
     Column,
     add_input,
+    collecting,
     count,
     read_dividends,
     read_year,
+    replay,
+    shared,
 )
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
@@ -160,10 +171,9 @@ def _legs(pool: str, text: object) -> tuple[int, int] | None:
     return a, b
 
 
-def _board(day: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...]:
-    """The day's board at `cp`: its pair rows (with `a`, `b`), its scratched runners
-    (race_id, horse_no) and each race's latest stamp (race_id, board_utc)."""
-    rows = checkpoint_rows(day, checkpoint=cp, lag=lag)
+def _board(rows: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...]:
+    """The board of a day's checkpoint `rows` at `cp`: its pair rows (with `a`, `b`), its
+    scratched runners (race_id, horse_no) and each race's latest stamp (race_id, board_utc)."""
     total = rows["combination"] == POOL_TOTAL
     horse = rows["pool"].isin(list(RUNNER_POOLS)) & ~total
     scr = horse & is_scratch(rows["status_raw"])
@@ -231,24 +241,52 @@ def _board(day: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...
     return out, scratches, stamps
 
 
+@dataclass
+class _YearBoards:
+    """A year's boards computed so far in one build (`spec.shared`), each with what computing it
+    counted, and what reading the year's day files read and counted."""
+
+    days: Collected | None = None
+    boards: dict[str, tuple[tuple[pd.DataFrame, ...], Collected]] = field(default_factory=dict)
+
+
 def _boards(
     year: int, spine: pd.DataFrame, checkpoints: tuple[str, ...]
 ) -> tuple[BoardLag, dict[str, tuple[pd.DataFrame, ...]]]:
-    """The lag and, per checkpoint, the year's boards concatenated over its days."""
+    """The lag and, per checkpoint, the year's boards concatenated over its days. Inside one
+    build the pair blocks share them: a checkpoint's boards are computed once, the day files read
+    once for every checkpoint not yet computed, and each block records the inputs and counts as
+    if it had computed them itself."""
     lag = _lag()
-    parts: dict[str, list[tuple[pd.DataFrame, ...]]] = {cp: [] for cp in checkpoints}
-    for day in _days(year, spine):
-        for cp in checkpoints:
-            parts[cp].append(_board(day, cp, lag))
-    out = {}
+    races = frozenset(spine["race_id"].dropna())
+    dates = frozenset(pd.to_datetime(spine["race_date"]).dt.date)
+    kept = shared((PAIRS, year, lag, races, dates), _YearBoards)
+    pending = [cp for cp in checkpoints if cp not in kept.boards]
+    if pending:
+        days, counted = Collected(), {cp: Collected() for cp in pending}
+        parts: dict[str, list[tuple[pd.DataFrame, ...]]] = {cp: [] for cp in pending}
+        with collecting(days):
+            for day in _days(year, spine):
+                points = DayCheckpoints(day, lag=lag)
+                for cp in pending:
+                    with collecting(counted[cp]):
+                        parts[cp].append(_board(points.rows(cp), cp, lag))
+        for cp in pending:
+            with collecting(counted[cp]):
+                if parts[cp]:
+                    board = tuple(
+                        pd.concat([p[i] for p in parts[cp]], ignore_index=True) for i in range(3)
+                    )
+                else:
+                    board = _board(checkpoint_rows(_empty_day(), checkpoint=cp, lag=lag), cp, lag)
+            kept.boards[cp] = (board, counted[cp])
+        if kept.days is None:
+            kept.days = days
+    if kept.days is not None:
+        replay(kept.days)
     for cp in checkpoints:
-        if parts[cp]:
-            out[cp] = tuple(
-                pd.concat([p[i] for p in parts[cp]], ignore_index=True) for i in range(3)
-            )
-        else:
-            out[cp] = _board(_empty_day(), cp, lag)
-    return lag, out
+        replay(kept.boards[cp][1])
+    return lag, {cp: kept.boards[cp][0] for cp in checkpoints}
 
 
 def _empty_day() -> pd.DataFrame:
