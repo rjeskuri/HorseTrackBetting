@@ -334,7 +334,8 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
   #924); `prices.py` (#897); `sale.py` (#914); `track.py` (#921); `mining.py` and `exclusions.py` (#917);
   `race_extra.py` (#911); `runner_extras.py` (#912); `people.py` (#913); `captures.py` (#899); `board.py`
   (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906);
-  `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts).
+  `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts;
+  #1206: coverage per centre and course, and the reason a runner has none).
 
 Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
 - The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Feature`,

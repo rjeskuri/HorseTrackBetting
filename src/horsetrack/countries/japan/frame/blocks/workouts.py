@@ -21,6 +21,17 @@ is never seen.
   latest publication a counting workout can have.
 - `has_workouts` (int8): 1 when the horse has a counting workout, else 0 with every slot null and
   both counts 0 (named apart from `has_jv_workouts`, whose frame check would require null counts).
+- `jv_workouts_covered_<centre>_<course>` (int8, #1206), centre miho or ritto, course hill or
+  wood: 1 when the source covers that centre and course at the race date, else 0. A
+  centre-course's coverage start is the earliest stored workout_date of it anywhere in the
+  source (every year, any horse, holdout days dropped), derived from the data at build time (no
+  date is fixed in code, D21) and scanned once per process; it is covered when the start is
+  before race_date (its first workout counts the day after), 0 when the source has none of it.
+- `jv_workouts_missing` (string, #1206): null when `has_workouts` is 1, else the first of
+  `no_horse_id` (the runner has no horse_id), `not_covered` (no centre-course covered),
+  `before_window` (the horse has a stored workout dated before 1 January of the previous year,
+  outside the read, none counting) and `no_workout` (covered, none stored before the race).
+  Coverage is the race date's, kept apart from the observed counts and slots.
 
 The JRDB workouts (`jrdb_cha`, `blocks/jrdb.py`) are a separate block; both are kept.
 """
@@ -35,7 +46,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
+from horsetrack.core import paths
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, count, read_year
+from horsetrack.countries.japan.models.v0.store import read_store_table
 
 BLOCK = "jv_workouts"
 TABLE = "workouts"
@@ -63,6 +76,18 @@ _RULE = (
     "block is known from 00:00 JST of race_date"
 )
 _HISTORY = "the race year and the previous calendar year"
+CENTRES = ("miho", "ritto")
+COURSES = ("hill", "wood")
+COVERED = {(c, k): f"{BLOCK}_covered_{c}_{k}" for c in CENTRES for k in COURSES}
+MISSING = f"{BLOCK}_missing"
+REASONS = ("no_horse_id", "not_covered", "before_window", "no_workout")
+_COVERAGE = (
+    "the earliest stored workout_date of the centre and course in the whole source (every year, "
+    "holdout days dropped), derived at build time"
+)
+_EPOCH = date(1970, 1, 1)
+# (file, mtime_ns, size) -> each centre-course's coverage start, in days since the epoch
+_STARTS: dict[tuple[str, int, int], dict[tuple[str, str], int]] = {}
 _DAY_BITS = 20  # a horse's code above the day number in the sort key (days < 2**20)
 
 
@@ -107,6 +132,30 @@ def _columns() -> list[Column]:
             note=f"1 when the horse has a counting workout ({_HISTORY}), else 0",
         ),
     ]
+    for (centre, course), name in COVERED.items():
+        out.append(
+            Column(
+                name,
+                "feature",
+                "int8",
+                f"jravan/{TABLE}.workout_date ({centre} {course}: {_COVERAGE})",
+                _RULE,
+                note="1 when the coverage start is before race_date, else 0 (0 with no rows)",
+            )
+        )
+    out.append(
+        Column(
+            MISSING,
+            "feature",
+            "string",
+            f"jravan/{TABLE} (coverage, the horse's stored workouts) and spine horse_id",
+            _RULE,
+            note=(
+                f"null when {FLAG} is 1, else the first of {', '.join(REASONS)} (before_window: "
+                "a stored workout before 1 January of the previous year)"
+            ),
+        )
+    )
     return out
 
 
@@ -120,6 +169,8 @@ def _schema() -> pa.Schema:
         fields += [pa.field(f"{BLOCK}_{k}_{f}", kind) for f, (_, _, kind) in FIELDS.items()]
     fields += [pa.field(f"{BLOCK}_n_{d}d", pa.int64()) for d in WINDOWS]
     fields += [pa.field(AVAIL, pa.timestamp("us", tz="UTC")), pa.field(FLAG, pa.int8())]
+    fields += [pa.field(name, pa.int8()) for name in COVERED.values()]
+    fields += [pa.field(MISSING, pa.string())]
     return pa.schema(fields)
 
 
@@ -139,6 +190,51 @@ def _history(year: int, horses: pa.Array) -> pa.Table:
         for y in (year - 1, year)
     ]
     return pa.concat_tables(parts)
+
+
+def _coverage_starts() -> dict[tuple[str, str], int]:
+    """Each centre-course's earliest stored workout day (days since the epoch) over the whole
+    source, holdout days dropped (their row groups unread), three columns read: the same for every
+    build year, so scanned once per process and file version."""
+    path = paths.data_dir() / "processed" / "jravan" / f"{TABLE}.parquet"
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _STARTS:
+        read = read_store_table(
+            TABLE,
+            columns=["centre", "course", "workout_date"],
+            start=date.min,
+            end=date.max,
+            touches_price=False,
+            source="jravan",
+        )
+        grouped = read.group_by(["centre", "course"]).aggregate([("workout_date", "min")])
+        del read
+        starts = {}
+        for row in grouped.to_pylist():
+            pair, first = (row["centre"], row["course"]), row["workout_date_min"]
+            if pair in COVERED and first is not None:
+                starts[pair] = (first - _EPOCH).days
+        _STARTS.clear()  # one store at a time
+        _STARTS[key] = starts
+    return _STARTS[key]
+
+
+def _before_window(year: int, horses: pa.Array) -> pa.Array:
+    """Of `horses`, those with a stored workout dated before 1 January of `year - 1` (the read
+    window's start), holdout days dropped; only horse_id is read, for these horses."""
+    if len(horses) == 0:
+        return horses
+    read = read_store_table(
+        TABLE,
+        columns=["horse_id"],
+        start=date.min,
+        end=date(year - 2, 12, 31),
+        touches_price=False,
+        where=ds.field("horse_id").isin(horses),
+        source="jravan",
+    )
+    return pc.unique(read["horse_id"].combine_chunks().drop_null())
 
 
 def _build(year: int, spine: pd.DataFrame) -> pa.Table:
@@ -209,6 +305,23 @@ def _build(year: int, spine: pd.DataFrame) -> pa.Table:
     out[AVAIL] = naive.cast(pa.timestamp("us", tz="UTC"))
     has = before > 0
     out[FLAG] = pa.array(has.astype(np.int8), pa.int8())
+    starts = _coverage_starts()
+    covered_any = np.zeros(n, dtype=bool)
+    for pair, name in COVERED.items():
+        covered = r_day > starts[pair] if pair in starts else np.zeros(n, dtype=bool)
+        covered_any |= covered
+        out[name] = pa.array(covered.astype(np.int8), pa.int8())
+    # the reason a runner has no counting workout, the first that holds
+    asked = horse_ids.filter(pa.array(known & ~has & covered_any))
+    earlier = _before_window(year, pc.unique(asked))
+    in_earlier = pc.fill_null(pc.is_in(horse_ids, value_set=earlier), False)
+    before_read = np.asarray(in_earlier.to_numpy(zero_copy_only=False), dtype=bool)
+    reason = np.select(
+        [has, ~known, ~covered_any, before_read],
+        [None, "no_horse_id", "not_covered", "before_window"],
+        default="no_workout",
+    )
+    out[MISSING] = pa.array(reason, pa.string())
     count("runners_with_workouts", int(has.sum()))
     count("runners", n)
     return pa.table(out, schema=_schema())
