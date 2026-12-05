@@ -128,6 +128,7 @@ per family, each holding that family's runs.
 - [japan-nowcast-t6-v1](japan-nowcast-t6-v1.md)
 - [japan-nowcast-t6-v2](japan-nowcast-t6-v2.md)
 - [japan-nowcast-tn-v1](japan-nowcast-tn-v1.md)
+- [japan-nowcast-tn-v2](japan-nowcast-tn-v2.md)
 - [japan-plans-v2](japan-plans-v2.md)
 - [japan-pool-depth-coplacer-v2](japan-pool-depth-coplacer-v2.md)
 - [japan-pool-depth-exotics-v1](japan-pool-depth-exotics-v1.md)

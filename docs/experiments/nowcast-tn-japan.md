@@ -43,7 +43,10 @@ rows, races or bets, coverage share or sign from them. The figures are in the pr
   and a runner priced at k without an offset row. An offset row of a kept race trained through its race day
   refuses the run (`stacking.InvalidProvenance`).
 - **Executable.** A row is executable when k > 1 and its Win board's availability (stamp + lag) is at or before
-  post - `placer_close_s` - `placer_margin_s` (60 + 20 s today). Fits train only on executable rows; the others are
+  post - `placer_close_s` - `placer_margin_s` (60 + 20 s today), and (from v2, after the review) it is a new
+  decision: at k = 6 always, at k < 6 only when the runner's Win board stamp is newer than its Win board on block
+  t<k+1> (no board there counts as new). A row out by the cutoff that repeats block t<k+1>'s board is a `repeat`:
+  predicted, exported, counted per k, never trained on or bet. Fits train only on executable rows; the others are
   predicted out of fold, exported with `executable` False and reported as descriptive.
 - **Features.** ln O and ln q at the board (q = 1/O normalised over the race's runners priced at k), the actual
   stamp offset (post - stamp) and age, the moves from the T-11 and T-6 Team-Nave boards (each normalised over its
@@ -85,7 +88,8 @@ final), and a policy return inside its nulls' range.
 ## Variants tried
 
 Six variants at six decision times, one forecast record per variant x k and one policy record per variant x
-executable k, family `japan-nowcast-tn-v1`; the values and intervals are in the private records and report.
+executable k, family `japan-nowcast-tn-v2` (and the superseded first run `japan-nowcast-tn-v1`, kept; see Run);
+the values and intervals are in the private records and report.
 
 - `rw`: the random walk, ŷ = 0 (comparator).
 - `t6v2`: #1091's `cross-pool` forecast carried forward, ŷ = d6 (comparator, the incumbent).
@@ -98,9 +102,45 @@ executable k, family `japan-nowcast-tn-v1`; the values and intervals are in the 
   winner log-likelihood over the latest four training quarters, each validated by a fit on the days up to its
   embargo, then refitted on the fold's training rows.
 
-No variant x k failed: every forecast and policy record is scored.
+In v2 every forecast record is scored. A policy record at a decision time with no out-of-fold executable row is a
+failed record naming the reason, no bet: at Team-Nave's calibrated lag no board after T-4 is a new decision out by
+the placer's cutoff, so the policy records at k = 3 and k = 2 failed (twelve, six variants x two k) and the policy
+is measured at k = 6, 5 and 4 only. In v1 every record was scored, under the rule without the new-decision test.
 
-## Run
+## Run (v2, the measurement)
+
+- Why v2: the review of PR #1181 found that a row at k could repeat block t<k+1>'s board when no newer board was
+  out by the placer's cutoff, and v1 counted such a row as executable, so its pooled fit trained on one board more
+  than once and its policy re-scored the same bet at a later k. The fix (`cad4d4c`) makes a row executable only as
+  a new decision (Method, Executable) and keeps a repeat as a predicted, exported, never-trained, never-bet row.
+  The rule changes `family_spec`, and `japan-nowcast-tn-v1` was frozen and already run, so the study moved to
+  `japan-nowcast-tn-v2` rather than refreezing v1. v1 is superseded, not deleted: its 66 records stay in the
+  registry, its summary file stays committed and its private report stays on disk (Run, v1).
+- Data: as v1's, unchanged (the twelve rule-2 `tn_late_t<k>` blocks for 2020 to 2026 under
+  `reports/teamnave-board-lag.json`, not rebuilt), with the same builds `processed/japan/frame@4efd8e4d8e4211ae`,
+  `features/japan/nowcast_t6_v2/cross-pool.parquet@d2762dd6d4d6a5bd`,
+  `features/japan/members/stack_c4_v2-t6.parquet@9ab0efe13296711b` and
+  `reports/teamnave-board-lag.json@96943a7d7f7c2dc8`.
+- Commands: `uv run horsetrack japan nowcast-tn freeze`, then `OMP_NUM_THREADS=6 uv run horsetrack japan nowcast-tn
+  run`, at git `3febcca` (2026-12-05), on the development frame only (no holdout day read).
+- Frozen before any data file was read: spec sha256
+  `1dc88ab595a2886c7c47e026f9bcd4af47b53e9501ba0bb6b5eae9d197ae8eaa`.
+- 66 records: 36 forecast records (six variants x six decision times, `<variant>:t<k>`, 17 folds from 2022Q4 to
+  2026Q4 and pooled), all scored, each counting its k's repeated rows (`rows_repeat`); 30 policy records (six
+  variants x five executable decision times, `<variant>:t<k>:policy`), 18 scored (k = 6, 5, 4) and 12 failed
+  (k = 3, 2: no executable row, the reason in each record). Sources teamnave and jravan, ticket 1135, hypothesis
+  E19.
+- Private outputs, written outside the repository with the sources teamnave and jravan:
+  - the report `$HORSETRACK_DATA_DIR/reports/nowcast-tn/japan-nowcast-tn-v2-1dc88ab595a2-20261205T022712Z.md`:
+    v1's sections plus the executable and repeated rows by k (the rows the new-decision rule took out of the fit
+    and the policy) and whether any board stamped after post - 4 min is executable;
+  - the exports `$HORSETRACK_DATA_DIR/features/japan/nowcast_tn/<variant>.parquet`, rewritten by v2 (v1's exports
+    are replaced; v1's records keep their figures), and their `manifest.json`, naming `japan-nowcast-tn-v2` and its
+    spec hash.
+- The committed summary `docs/experiments/registry/japan/japan-nowcast-tn-v2.md` lists the records with every
+  value withheld.
+
+## Run (v1, superseded, kept)
 
 - Data: the twelve rule-2 `tn_late_t<k>` blocks for 2020 to 2026, each year's build record naming
   `reports/teamnave-board-lag.json` among its inputs (checked before the run), the frame's spine, card, `y_price`
@@ -127,7 +167,8 @@ No variant x k failed: every forecast and policy record is scored.
     (counts and drops by k, the remaining-move share by actual stamp offset and by nominal k, the pooled accuracy
     and gains per k, the per-fold gains over t6v2, accuracy by stamp offset, board age and path coverage, the
     policy tables with both nulls, the fits by fold);
-  - the exports `$HORSETRACK_DATA_DIR/features/japan/nowcast_tn/<variant>.parquet` (race_id, horse_id, horse_no,
+  - the exports, since replaced by v2's at the same paths,
+    `$HORSETRACK_DATA_DIR/features/japan/nowcast_tn/<variant>.parquet` (race_id, horse_id, horse_no,
     k, fold, train_end, stamp_utc, stamp_offset_s, age_s, executable, y_hat, ln_q_proj_tn, ln_o_proj_tn) and their
     `manifest.json` (spec hash, git sha, rows and sha256 per file, rows per fold).
 - The committed summary `docs/experiments/registry/japan/japan-nowcast-tn-v1.md` lists the records with every
@@ -158,8 +199,9 @@ adopted.
 
 Limits, stated so the result is not over-read:
 
-- Six variants at five executable decision times were searched, and `select` chose among 37 candidates per fold
-  (inner, walk-forward); a consumer that picks the best variant x k carries the count.
+- Six variants at five executable decision times were searched (in v2 three of them, k = 6, 5 and 4, have an
+  executable row; v1 searched the same grid before the new-decision rule), and `select` chose among 37 candidates
+  per fold (inner, walk-forward); a consumer that picks the best variant x k carries the count, v1's included.
 - The policy's p is the stack's out-of-fold T-6 export, which covers only the quarters it was fitted out of fold
   for (from 2025-Q2); the policy is measured on those races only, recorded privately as eligible rows per record.
 - Team-Nave's span starts 2020-09-26 and the scored quarters follow `late_min_train`; no pre-2020 era is in the
@@ -172,9 +214,11 @@ Limits, stated so the result is not over-read:
 The policy records follow the leaderboard's convention (`params['leaderboard']`, kind `rule` for the fitted
 variants and `comparator` for rw and t6v2, pool WIN, selection `decision_time`, n_unit bets, and the development
 `return_per_100`, `se_per_100` and `n_meetings` metrics), so `core.eval.leaderboard.rows_from_registry` reads them
-without an adapter: one option per variant x executable k, `japan-nowcast-tn-v1/<variant>:t<k>:policy`, each
-licensed (Team-Nave and JRA-VAN) and so listed here by option id only, with no rank or figure (D21). The forecast
-records (kind `model`, no return per ¥100) give unmeasured rows, `japan-nowcast-tn-v1/<variant>:t<k>`.
+without an adapter: one option per variant x scored executable k, `japan-nowcast-tn-v2/<variant>:t<k>:policy` for
+k = 6, 5 and 4 (the failed k = 3 and 2 records give no measured row), each licensed (Team-Nave and JRA-VAN) and so
+listed here by option id only, with no rank or figure (D21). The forecast records (kind `model`, no return per
+¥100) give unmeasured rows, `japan-nowcast-tn-v2/<variant>:t<k>`. v1's rows, `japan-nowcast-tn-v1/...`, stay on
+the record as the superseded first run (trained and bet on repeated boards); a consumer reads v2's.
 
 ## Follow-ups filed
 
