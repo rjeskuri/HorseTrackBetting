@@ -95,7 +95,7 @@ directly, not from the frame. Which blocks to build is the owner's pick from #11
 ## 4. Features and their evidence
 
 Full catalogue (every family's features, formula, availability, missing values): `docs/feature-catalogue.md`
-(planned, #1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
+(#1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
 final price, early years), walk-forward confirmation (the survivors together), and stack v3's leave-one-member-out
 at T-6 (log loss, no interval). Caveat: a log-loss gain measured at the projected price also rewards a feature
 that only predicts the late price move (section 5). Returns at the final price are the real test.
@@ -210,6 +210,9 @@ Repository and tooling
 - `docs/problem-statement.md`, `docs/ledger.md`, `docs/experiment-report.md`: the signed statement, the
   known-vs-assumed ledger, the report template; `docs/experiments/*.md`: study reports (append-only);
   `docs/modeling.md`: the models in six diagrams; `docs/leaderboard/japan.md`: the public leaderboard (large).
+- `docs/feature-catalogue.md`: every Japan family's features (module:line, source, formula, availability, missing
+  values, scaling, era, live, duplicates, evidence) and the cross-family comparison; one part per group under
+  `docs/feature-catalogue/` (#1188).
 
 Core (`core/`)
 - `core/{env,paths}.py`: settings from the environment or `.env`; `HORSETRACK_DATA_DIR` and the data layout.

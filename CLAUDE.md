@@ -38,7 +38,8 @@ price that pays, on walk-forward splits, with the null result as the starting po
   store, governance and the harness workflow. When an epic changes one of these flows, its last ticket
   updates this file.
 - `docs/modeling.md` (the models in diagrams), `docs/specs/` (store, as-of, frame, board, sources),
-  `docs/problem-statement.md`, `docs/ledger.md`, `docs/experiment-report.md` (the report template).
+  `docs/problem-statement.md`, `docs/ledger.md`, `docs/experiment-report.md` (the report template),
+  `docs/feature-catalogue.md` and `docs/feature-catalogue/` (every Japan family's features, #1188).
 - Never read whole (grep or open a section): `docs/ledger.md`, `docs/leaderboard/japan.md`,
   `docs/experiments/registry/`, `docs/specs/frame-dictionary*`, `docs/data-coverage.md`.
 - `docs/archive-index.md`: what this repo moved or condensed, and where the full text is.
