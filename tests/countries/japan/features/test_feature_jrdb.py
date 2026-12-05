@@ -33,7 +33,8 @@ its `CONCEPT` (name "jrdb") registered in `registry.default_registry()` and buil
   race day per family, keys "kyi", "cyb", "kka"): `source_not_yet_existing`.
 - Market-relative (ruling 6): `jrdb_base_odds_log_ratio` = ln(jrdb_kyi_base_odds / board win
   odds), the board being, per runner, the `board_<cp>` row whose `avail_utc` is the latest at or
-  before the decision time (by avail, never by the checkpoint's label); none eligible: NaN,
+  before the decision time (by avail, never by the checkpoint's label; two rows with one avail go
+  to the later name in CHECKPOINTS order, never the string max); none eligible: NaN,
   `not_yet_available`; base odds missing: as the KYI item's reason. `jrdb_idm_rank_gap` and
   `jrdb_total_index_rank_gap`: the index's rank in the race (1 = highest) minus the price rank (1
   = lowest eligible board odds), both ranked over the race's runners with both values.
@@ -112,6 +113,7 @@ REQUIRED_GROUPS = {"jra", "surface", "jockey"}
 CP_FACTOR = {"eve": 1.30, "morning": 1.25, "t60": 1.20, "t30": 1.15, "t20": 1.10}
 CP_FACTOR |= {"t11": 1.05, "t6": 1.00}
 CP_MINUTES = {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
+CP_MINUTES |= {f"t{k}": k for k in (55, 50, 45, 40, 35, 25, 15, 10, 5, 4, 3, 2, 1)}  # #1199 grid
 NOT_PUBLISHED, NOT_YET, NOT_EXISTING = (
     "not_published",
     "not_yet_available",
@@ -130,7 +132,9 @@ class Runner:
     """A spine row and its JRDB rows: a family dict holds overrides of the generic values (None:
     a blank item), and None for a family means it did not print the runner; `avail` holds an
     avail offset from post_utc per family (default 00:00 JST of the race day); `board` per cp the
-    win odds (None: no row at that checkpoint), `board_avail` per cp an offset from post_utc."""
+    win odds (None: no row at that checkpoint; a cp it leaves out has the generic odds of
+    CP_FACTOR, and no row where CP_FACTOR has none), `board_avail` per cp an offset from post_utc
+    (needed for 'open')."""
 
     starter: Starter
     kyi: dict | None = field(default_factory=dict)
@@ -150,6 +154,8 @@ R1 = "jra:2004-05-01:TOK:11"  # the rank race
 R2 = "jra:2004-05-01:TOK:01"  # t6 stamped after T-3, t11 after T-10; KYI gaps
 R4 = "jra:2004-05-02:KYO:05"  # one runner without a t6 row
 R3 = "jra:2004-05-08:KYO:03"  # the KKA shrinkage race, no board at all
+R5 = "jra:2004-05-02:KYO:09"  # grid boards: t4 the latest at T-3, t15 at T-10 (no t11 row)
+R6 = "jra:2004-05-02:KYO:10"  # checkpoints sharing one avail: the later grid name wins
 SAT, NEXT_SAT = date(2004, 5, 1), date(2004, 5, 8)
 LATE = {"t6": timedelta(minutes=-2), "t11": timedelta(minutes=-9)}
 NO_BOARD = dict.fromkeys(CHECKPOINTS, None)
@@ -165,6 +171,12 @@ R1_FARM = ("A", "C", "B", None, "Z", "A")
 # KKA jra counts (1st, 2nd, 3rd, out) in R3: two at exposure 0, raw rate 1 and raw rate 0 chains
 R3_JRA = ((0, 0, 0, 0), (0, 0, 0, 0), (3, 0, 0, 0), (30, 0, 0, 0), (300, 0, 0, 0))
 R3_JRA += ((0, 0, 0, 3), (0, 0, 0, 30), (0, 0, 0, 300))
+R5_IDM = (50.0, 60.0, 40.0, 70.0)
+R5_TOTAL = (30.0, 20.0, 50.0, 40.0)
+R5_BASE = (9.0, 3.0, 8.0, 5.0)
+R5_T4 = (6.0, 2.5, 12.0, 4.0)  # stamped post - 3.5 min: after t6 (post - 5.5), before T-3
+R5_T15 = (5.0, 10.0, 2.0, 7.5)  # post - 14.5 min: the latest before T-10 once t11 is absent
+R6_BASE = (9.0, 22.0, 7.0)
 
 
 def r1_runner(i: int) -> Runner:
@@ -181,6 +193,46 @@ def r1_runner(i: int) -> Runner:
         kyi=kyi,
         board={"t6": R1_T6[i], "t11": R1_T11[i]},
     )
+
+
+def r5_runner(i: int) -> Runner:
+    kyi = {"jrdb_kyi_idm": R5_IDM[i], "jrdb_kyi_total_index": R5_TOTAL[i], BASE: R5_BASE[i]}
+    return Runner(
+        Starter(R5, horse(50 + i), i + 1, "14:35"),
+        kyi=kyi,
+        board={"t4": R5_T4[i], "t15": R5_T15[i], "t11": None},
+    )
+
+
+def minutes(k: float) -> timedelta:
+    return timedelta(minutes=k)
+
+
+R6_RUNNERS = (
+    Runner(  # t15 and t10 share an avail before T-10; t5 and t4 one before T-3
+        Starter(R6, horse(60), 1, "15:10"),
+        kyi={BASE: R6_BASE[0]},
+        board={"t15": 4.0, "t10": 6.0, "t5": 8.0, "t4": 4.5, "t11": None},
+        board_avail={
+            "t15": minutes(-12),
+            "t10": minutes(-12),
+            "t5": minutes(-4),
+            "t4": minutes(-4),
+        },
+    ),
+    Runner(  # open and eve share an avail the evening before; no later board
+        Starter(R6, horse(61), 2, "15:10"),
+        kyi={BASE: R6_BASE[1]},
+        board=NO_BOARD | {"open": 9.0, "eve": 11.0},
+        board_avail={"open": timedelta(hours=-20), "eve": timedelta(hours=-20)},
+    ),
+    Runner(  # t20 and t15 share an avail before T-10
+        Starter(R6, horse(62), 3, "15:10"),
+        kyi={BASE: R6_BASE[2]},
+        board={"t20": 13.0, "t15": 14.0, "t11": None},
+        board_avail={"t20": minutes(-16), "t15": minutes(-16)},
+    ),
+)
 
 
 RUNNERS = (
@@ -200,6 +252,8 @@ RUNNERS = (
     Runner(Starter(R4, horse(31), 1, "12:00")),
     Runner(Starter(R4, horse(32), 2, "12:00"), board={"t6": None}),  # no t6 row
     Runner(Starter(R4, horse(33), 3, "12:00")),
+    *(r5_runner(i) for i in range(4)),
+    *R6_RUNNERS,
     *(
         Runner(
             Starter(R3, horse(40 + i), i + 1, "11:10"),
@@ -271,6 +325,8 @@ def avail_of(r: Runner, fam: str) -> datetime | None:
 def board_odds(r: Runner, cp: str) -> float | None:
     if cp in r.board:
         return r.board[cp]
+    if cp not in CP_FACTOR:  # a grid checkpoint the runner does not set: no row
+        return None
     return (2.0 + 1.5 * r.starter.horse_no) * CP_FACTOR[cp]
 
 
@@ -389,13 +445,14 @@ def item(r: Runner, column: str, decision: str) -> tuple[object, str | None]:
 
 
 def eligible_odds(r: Runner, decision: str) -> tuple[str, float] | None:
-    """(cp, odds) of the board row with the latest avail at or before the decision time."""
+    """(cp, odds) of the board row with the latest avail at or before the decision time; one
+    avail on several rows goes to the later checkpoint in CHECKPOINTS order."""
     at = decision_at(r, decision)
     found = [(board_avail(r, cp), cp) for cp in CHECKPOINTS if board_avail(r, cp) is not None]
-    found = [(a, cp) for a, cp in found if a <= at]
+    found = [(a, CHECKPOINTS.index(cp), cp) for a, cp in found if a <= at]
     if not found:
         return None
-    cp = max(found)[1]
+    cp = max(found)[2]
     return cp, float(board_odds(r, cp))
 
 
@@ -707,6 +764,57 @@ def test_base_odds_ratio_uses_the_latest_board_eligible_at_each_decision_time(da
     r = by_race(R4)[1]
     got = float(rows_of(data, "T-3", 2004)[r.starter.key][RATIO])
     assert got == pytest.approx(math.log(7.0 / 5.25), rel=1e-6, abs=1e-6)  # base 7.0, t11 5.25
+
+
+def test_a_grid_checkpoint_board_prices_the_ratio_and_the_rank_gap(data: Path) -> None:
+    """R5, by hand: t4 is each runner's latest eligible board at T-3 and t15 at T-10 (t10 is
+    stamped after T-10 and t11 is absent); idm ranks (3, 2, 4, 1), total ranks (3, 4, 1, 2), t4
+    price ranks (3, 1, 4, 2), t15 price ranks (2, 4, 1, 3)."""
+    hand = {
+        "T-3": (
+            "t4",
+            R5_T4,
+            {"jrdb_kyi_idm": (0, 1, 0, -1), "jrdb_kyi_total_index": (0, 3, -3, 0)},
+        ),
+        "T-10": (
+            "t15",
+            R5_T15,
+            {"jrdb_kyi_idm": (1, -2, 3, -2), "jrdb_kyi_total_index": (1, 0, 0, -1)},
+        ),
+    }
+    for decision, (cp, odds, gaps) in hand.items():
+        build_concept(NAME, decision, 2004)
+        rows = rows_of(data, decision, 2004)
+        for i, r in enumerate(by_race(R5)):
+            row, where = rows[r.starter.key], (decision, i)
+            assert eligible_odds(r, decision) == (cp, odds[i]), where
+            want = math.log(R5_BASE[i] / odds[i])
+            assert float(row[RATIO]) == pytest.approx(want, rel=1e-6, abs=1e-6), (where, row[RATIO])
+            for index, gap in RANK_GAPS.items():
+                assert float(row[gap]) == gaps[index][i], (where, gap, row[gap])
+
+
+def test_an_avail_tie_goes_to_the_later_checkpoint_in_grid_order_not_the_string_max(
+    data: Path,
+) -> None:
+    hand = {  # R6, by hand: (decision, runner) -> (cp, odds); the string max in each comment
+        ("T-3", 0): ("t4", 4.5),  # t5 and t4 at post - 4 ("t5" > "t4", odds 8.0)
+        ("T-10", 0): ("t10", 6.0),  # t15 and t10 at post - 12 ("t15", odds 4.0)
+        ("T-3", 1): ("eve", 11.0),  # open and eve the evening before ("open", odds 9.0)
+        ("T-10", 1): ("eve", 11.0),
+        ("T-3", 2): ("t6", 6.5),  # its generic t6, (2 + 1.5 * 3) * 1.00, after the tie
+        ("T-10", 2): ("t15", 14.0),  # t20 and t15 at post - 16 ("t20", odds 13.0)
+    }
+    race = by_race(R6)
+    for decision in DECISIONS:
+        build_concept(NAME, decision, 2004)
+        rows = rows_of(data, decision, 2004)
+        for i, r in enumerate(race):
+            cp, odds = hand[(decision, i)]
+            assert eligible_odds(r, decision) == (cp, odds), (decision, i)
+            want = math.log(R6_BASE[i] / odds)
+            got = float(rows[r.starter.key][RATIO])
+            assert got == pytest.approx(want, rel=1e-6, abs=1e-6), (decision, i, cp, got)
 
 
 def test_index_rank_minus_price_rank_within_the_race(data: Path) -> None:
