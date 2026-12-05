@@ -59,6 +59,12 @@ Contract pinned here (the coder implements what these tests call), in the new mo
     inputs there is no stack_c4_v2 export and the run still completes;
   - every record of the family is licensed and names "jrdb" among its sources when jrdb_v2 is
     stacked (D21).
+- ``real_inputs(end)`` (fix round 1): #811's cached mining frame as ``ensemble._real_inputs``
+  gives it, every row kept, those without a finite ``ln_q_proj`` (the form history's early rows)
+  among them, as v2's ``ensemble.stack`` run keeps them: the walk-forward calendar starts at the
+  frame's earliest day, so D9's five seasons of member predictions, not the first projected
+  price, set the first scored fold. ``payout_rate`` is the race's Win rate on the rows with a
+  finite ``ln_q_proj`` and NaN on the rest; ``run`` takes such a frame (a NaN rate never bets).
 
 The world is #812's (``ensemble_support``): one meeting every 28 days from 2014-06-08, here 12 races
 a meeting so a scored race day holds more than ¥30,000 of ¥1,000 bets; the board member carries a
@@ -79,10 +85,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 from horsetrack.core import paths
 from horsetrack.core.eval import holdout as holdout_module
+from horsetrack.core.eval.folds import load_country_scheme, walk_forward
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.core.eval.registry import Registry, RunRecord, is_licensed_record
 from horsetrack.countries.japan.betting import day_cap
@@ -827,3 +835,191 @@ def test_a_member_missing_at_a_checkpoint_is_a_failed_record_never_dropped(run_m
             and r.status == "scored"
         ]
         assert scored, f"the rule at margin {margin} was not scored on the members present"
+
+
+# --------------------------------------------------------------------------- the real inputs
+
+# The cached mining frame carries the form history's rows long before any projected price (from
+# 1987 in the store); here two races a meeting every 28 days from 2012, no ln_q_proj and no member
+# prediction, before the world's projected and member-covered days from 2014-06-08.
+EARLY_FROM = date(2012, 1, 8)
+
+
+@pytest.fixture(scope="module")
+def cached_frame(world) -> pd.DataFrame:
+    """What `ensemble._real_inputs` gives: the harness columns and the card surface, no
+    payout_rate or win_odds; the early rows without ln_q_proj first."""
+    days = S.race_days(EARLY_FROM, S.FIRST_DAY - timedelta(days=1))
+    early = S.make_world(
+        seed=1161, beta_board=1.2, beta_form=0.0, days=days, races_per_meeting=2
+    ).frame.assign(ln_q_proj=np.nan, surface="turf")
+    later = world.frame.drop(columns=["payout_rate", "win_odds"])
+    return pd.concat([early, later], ignore_index=True)
+
+
+def _fake_rate(race_id, pool, **_):
+    """takeout.payout_rate on the synthetic races: every fourth race boosted."""
+    return BOOSTED_RATE if boosted_race(race_id) else BASE_RATE
+
+
+def _fake_card(name, *, columns, **_):
+    """The store's card: no race_class_raw for any race (no age-restricted label)."""
+    return pa.table({c: pa.array([], type=pa.string()) for c in columns})
+
+
+def _fake_board_odds(frame: pd.DataFrame) -> pd.DataFrame:
+    """watch_confirm.with_board_odds: a decision row's board price, NaN without ln_q_proj."""
+    ln = frame["ln_q_proj"].to_numpy(dtype=float)
+    frame["win_odds"] = np.where(np.isfinite(ln), BASE_RATE / np.exp(ln), np.nan)
+    return frame
+
+
+@dataclass(frozen=True)
+class Inputs:
+    root: Path
+    data_dir: Path
+    frame: pd.DataFrame
+    files: list[Path]
+
+
+def real_inputs_on(root: Path, cached: pd.DataFrame, world: World) -> Inputs:
+    """`stack_v3.real_inputs()` with the cached frame, the board, the card and the takeout
+    faked, the member files written under a temporary data directory's members folder."""
+    from horsetrack.countries.japan import takeout
+    from horsetrack.countries.japan.models.v0 import store
+    from horsetrack.countries.japan.research import watch_confirm
+
+    data_dir = root / "data"
+    write_inputs(world, members_dir(data_dir))
+    module = stack_v3()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(data_dir))
+        _forbid_holdout(mp)
+        mp.setattr(
+            E,
+            "_real_inputs",
+            lambda end=None, v2=False, segment="": (cached.copy(), [], E.ensemble_spec(**E.V2)),
+        )
+        mp.setattr(watch_confirm, "with_board_odds", _fake_board_odds)
+        mp.setattr(store, "read_store_table", _fake_card)
+        mp.setattr(module, "read_store_table", _fake_card, raising=False)
+        mp.setattr(takeout, "payout_rate", _fake_rate)
+        frame, files, _ = module.real_inputs()
+    return Inputs(root, data_dir, frame, list(files))
+
+
+@pytest.fixture(scope="module")
+def early_inputs(tmp_path_factory, cached_frame, world):
+    root = tmp_path_factory.mktemp("t1160-early")
+    return attempt(lambda: real_inputs_on(root, cached_frame, world))
+
+
+@pytest.fixture(scope="module")
+def run_early(early_inputs):
+    def make():
+        got = done(early_inputs)
+        return run_v3(got.root, got.frame.copy(), got.files, small_spec())
+
+    return attempt(make)
+
+
+def _keys(frame: pd.DataFrame) -> set:
+    return set(
+        zip(
+            frame["race_id"].astype(str),
+            frame["horse_id"].astype(str),
+            frame["checkpoint"].astype(int),
+            strict=True,
+        )
+    )
+
+
+def _day(value) -> date:
+    return pd.Timestamp(value).date()
+
+
+def eligible_folds(days, member_days: set[date]) -> list[date]:
+    """By hand: the walk-forward folds of config/folds.yaml over the calendar `days` (its first
+    fold min_train quarters after the earliest day) whose training days with a member prediction
+    span D9's five seasons, both ends counted, and whose test days hold one."""
+    days = sorted(set(days))
+    out = []
+    for fold in walk_forward(pd.Series(days), scheme=load_country_scheme("japan")):
+        trained = [days[i] for i in fold.train_idx if days[i] in member_days]
+        tested = [days[i] for i in fold.test_idx if days[i] in member_days]
+        if trained and tested and ((max(trained) - min(trained)).days + 1) / 365.25 >= 5.0:
+            out.append(fold.test_start)
+    return out
+
+
+def test_real_inputs_keep_the_rows_without_a_projected_price_and_rate_only_the_projected(
+    early_inputs, cached_frame
+):
+    """Every row of the cached frame stays, the early ones without ln_q_proj among them (none is
+    dropped before the stack, so the calendar starts at the frame's first day); payout_rate is
+    the race's Win rate (80%, a boosted race 85%) on each row with a finite ln_q_proj and NaN on
+    every row without one."""
+    got = done(early_inputs).frame
+    projected = np.isfinite(cached_frame["ln_q_proj"].to_numpy(dtype=float))
+    assert (~projected).any() and projected.any(), "premise: rows with and without ln_q_proj"
+    lost = _keys(cached_frame) - _keys(got)
+    lost_early = _keys(cached_frame.loc[~projected]) & lost
+    assert not lost, f"{len(lost)} rows dropped, {len(lost_early)} of them without ln_q_proj"
+    assert len(got) == len(cached_frame), "a row repeated"
+    assert min(_day(v) for v in got["race_date"]) == EARLY_FROM, "the calendar's first day moved"
+    ln = got["ln_q_proj"].to_numpy(dtype=float)
+    rate = got["payout_rate"].to_numpy(dtype=float)
+    finite = np.isfinite(ln)
+    assert np.isnan(rate[~finite]).all(), (
+        f"{int(np.isfinite(rate[~finite]).sum())} rows without ln_q_proj given a payout rate"
+    )
+    boosted = got["race_id"].astype(str).map(boosted_race).to_numpy(dtype=bool)
+    want = np.where(boosted, BOOSTED_RATE, BASE_RATE)
+    assert boosted[finite].any() and (~boosted[finite]).any(), "premise: both rates occur"
+    np.testing.assert_array_equal(rate[finite], want[finite])
+
+
+def test_the_run_scores_every_fold_the_full_calendar_makes_eligible(run_early, cached_frame, world):
+    """On the real inputs with the early rows kept (no ln_q_proj, NaN payout_rate, no member
+    prediction) the run is not refused and exports stack_c4_v3-t<k> on every fold the frame's
+    whole calendar makes D9-eligible, from the first quarter whose training holds five seasons of
+    member predictions: two quarters earlier than a frame cut to its projected rows would give.
+    Every projected runner from that quarter on is exported, and the T-6 rule is scored on all
+    of them (the bets of the earlier quarters included)."""
+    run = done(run_early)
+    member_days = {_day(v) for v in world.frame["race_date"]}
+    projected = np.isfinite(cached_frame["ln_q_proj"].to_numpy(dtype=float))
+    all_days = [_day(v) for v in cached_frame["race_date"]]
+    full = eligible_folds(all_days, member_days)
+    cut = eligible_folds([d for d, ok in zip(all_days, projected, strict=True) if ok], member_days)
+    assert len(full) >= 2 and cut and full[0] < cut[0], ("premise: the cut loses folds", full, cut)
+    first = full[0]
+    for cp in S.CHECKPOINTS:
+        export = S.read_export(members_dir(run.data_dir), f"{STACK}-t{cp}")
+        assert len(export), f"no {STACK}-t{cp} export"
+        folds = sorted(set(export["member_fold"].astype(str)))
+        assert folds == [d.isoformat() for d in full], (
+            f"T-{cp}: exported folds {folds[:3]}..., want from {first} (a frame cut to its "
+            f"projected rows starts at {cut[0]})"
+        )
+        rows = cached_frame.loc[
+            (cached_frame["checkpoint"].to_numpy() == cp)
+            & projected
+            & np.array([_day(v) >= first for v in cached_frame["race_date"]])
+        ]
+        want = set(zip(rows["race_id"].astype(str), rows["horse_id"].astype(str), strict=True))
+        got = set(zip(export["race_id"].astype(str), export["horse_id"].astype(str), strict=True))
+        assert got == want, f"T-{cp}: {len(want - got)} runners missing, {len(got - want)} extra"
+    export6 = S.read_export(members_dir(run.data_dir), f"{STACK}-t6")
+    at6 = S.at_checkpoint(world.frame, 6, export6)
+    before_cut = at6.loc[np.array([_day(v) < cut[0] for v in at6["race_date"]])]
+    assert expected_rule(before_cut, 0.0)["n_bets"] > 0, "premise: the early quarters hold bets"
+    records = [r for r in board_records(run.registry) if int(r.params["checkpoint"]) == 6]
+    for margin in run.spec.margins:
+        found = [r for r in records if float(r.params["margin"]) == float(margin)]
+        assert len(found) == 1, f"margin {margin}: {len(found)} T-6 records"
+        r = found[0]
+        assert r.status == "scored", (r.variant, r.notes)
+        want = expected_rule(at6, margin)
+        assert metric(r, "n_bets") == want["n_bets"], (r.variant, "not every eligible fold scored")
+        assert metric(r, "return_per_100") == pytest.approx(want["return_per_100"], rel=1e-9)

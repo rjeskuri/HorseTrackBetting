@@ -29,9 +29,10 @@ its member `stack_c4_v3`.
   failed record per margin until a late-board projection exists (#1135). Every record names
   JRA-VAN and JRDB (D21); the report goes through `write_report`.
 - `real_inputs` and `horsetrack japan stack-v3 run`: #811's cached mining frame with the card
-  surface (`ensemble._real_inputs`), each decision row's board Win price
-  (`watch_confirm.with_board_odds`) and race's Win payout rate (`with_payout_rate`), and the
-  member files under `features/japan/members`.
+  surface (`ensemble._real_inputs`), every row kept (the fold calendar starts at its earliest
+  day), each decision row's board Win price (`watch_confirm.with_board_odds`) and race's Win
+  payout rate (`with_payout_rate`, NaN without a finite ln_q_proj), and the member files under
+  `features/japan/members`.
 """
 
 from __future__ import annotations
@@ -654,12 +655,15 @@ def _measured_rates() -> dict[str, float]:
 
 
 def with_payout_rate(frame: pd.DataFrame, checkpoints: Sequence[int]) -> pd.DataFrame:
-    """`frame` given `payout_rate` in place: on each row at one of `checkpoints` its race's Win
-    payout rate (`RATE_TEXT`), NaN on every other row and for a race without a rate."""
+    """`frame` given `payout_rate` in place: on each row at one of `checkpoints` with a finite
+    ln_q_proj its race's Win payout rate (`RATE_TEXT`), NaN on every other row (the form
+    history's rows without a projected price, never asked of takeout) and for a race without a
+    rate."""
     from horsetrack.countries.japan import takeout
     from horsetrack.countries.japan.models.v0.store import read_store_table
 
     at = np.isin(frame["checkpoint"].to_numpy(), list(checkpoints))
+    at &= np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float))
     out = np.full(len(frame), np.nan)
     if at.any():
         races = frame["race_id"].astype(str).to_numpy(dtype=object)
@@ -691,18 +695,15 @@ def with_payout_rate(frame: pd.DataFrame, checkpoints: Sequence[int]) -> pd.Data
 
 
 def real_inputs(end: date | None = None) -> tuple[pd.DataFrame, list[Path], V3Spec]:
-    """#811's cached mining frame (its races x checkpoints with a projected price) with the card
-    surface, the board Win price and the payout rate, the member files of the stack's members and
-    comparators, and the default spec."""
+    """#811's cached mining frame with the card surface, every row kept, the board Win price and
+    the payout rate (both NaN on a row without a finite ln_q_proj), the member files of the
+    stack's members and comparators, and the default spec."""
     spec = v3_spec()
     frame, _, _ = ensemble._real_inputs(end, v2=True)
-    # the races x checkpoints with a projected price: under absent "zero" a race no member covers
-    # (the cached frame's form history from 1987) adds nothing to a fit and is never scored
-    at = pd.MultiIndex.from_arrays(
-        [frame["race_id"].astype(str).to_numpy(dtype=object), frame["checkpoint"].to_numpy()]
-    )
-    frame = frame.loc[at.isin(at[np.isfinite(frame["ln_q_proj"].to_numpy(dtype=float))])]
-    frame = frame.reset_index(drop=True)
+    # every row kept, the form history's rows from 1987 without a projected price among them, as
+    # v2's stack keeps them: walk_forward builds the fold calendar from the frame's earliest day,
+    # so D9's five seasons of member predictions, not the first projected price, set the first
+    # scored fold. Under absent "zero" such a row adds nothing to a fit and is never scored.
     frame = with_payout_rate(wc.with_board_odds(frame), spec.stack.checkpoints)
     folder = ensemble._members_dir()
     stems = (*spec.stack.members, *spec.comparators)
