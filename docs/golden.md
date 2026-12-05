@@ -352,6 +352,12 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
   `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
   report, `docs/experiments/speed-figure-japan.md`).
+- Pedigree and attributes (#1239, spec 2.6): `pedigree.py` (the concept `pedigree`: sire and dam-sire decayed,
+  shrunk win and top-3 rates and A/E by surface, distance band and going with exposure and the lineage level
+  rule, the sire's and the dam's offspring on debut and in their first 3 runs, the dam's produce record, the
+  breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
+  concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
+  prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
