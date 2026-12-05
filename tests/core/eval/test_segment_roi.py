@@ -731,3 +731,87 @@ def test_count_col_rejects_wins_above_the_count():
     row = all_won.index[all_won["band"] == "long"][0]
     all_won.loc[row, "won"] = all_won.loc[row, "count"]
     assert isinstance(fit_segment_roi(all_won, count_col="count", **kwargs), SegmentROI)
+
+
+# --------------------------------------------------------------------------- mixed takeout (#78)
+#
+# Moved from tests/countries/japan/test_selection_study.py when #1227 archived studies.selection:
+# the case pins this module's fit, not the study. Each band's bets share a takeout and a true
+# multiplier (band, takeout, omega, odds cycled): the high multiplier sits on the low payout rate
+# (the unweighted mean multiplier clears 1/(1 - mean t) while the expected return is below 1), or
+# on the high one (the reverse). Takeouts far apart, so the two land clearly apart.
+
+MIXED_SEED = 8807  # the bets of the mixed-takeout cases
+MIXED_STUDY_SEED = 88
+MIXED_BETS = 4000  # per band
+MIXED_Z = 3.5
+MIXED_CASES = {
+    "below": [("b1", 0.62, 2.52, (1.8, 2.0, 2.2)), ("b2", 0.02, 0.90, (3.5, 4.0, 4.5))],
+    "above": [("b1", 0.62, 0.90, (1.8, 2.0, 2.2)), ("b2", 0.02, 1.855, (3.5, 4.0, 4.5))],
+}
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def mixed_bets(groups: list[tuple]) -> pd.DataFrame:
+    """MIXED_BETS bets per band, one segment level: odds cycled from the band's list, each bet
+    winning with probability omega * (1 - t) / odds (#78's model, so omega is the truth)."""
+    rng = np.random.default_rng(MIXED_SEED)
+    frames = []
+    for band, takeout, omega, odds in groups:
+        prices = np.resize(np.asarray(odds, dtype=float), MIXED_BETS)
+        won = (rng.random(MIXED_BETS) < omega * (1 - takeout) / prices).astype(int)
+        frames.append(
+            pd.DataFrame(
+                {"odds": prices, "won": won, "band": band, "takeout": takeout, "seg": "all"}
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def test_expected_return_and_p_beats_takeout_share_the_payout_weighted_draws():
+    """#78's model under mixed takeout. Where the high multiplier sits on the low payout rate, the
+    bets' expected return is below break-even while their unweighted mean multiplier clears
+    1/(1 - mean t); where it sits on the high one, the reverse. `expected_return` reads the
+    payout-weighted quantity (it matches the realised return at the final odds), its interval
+    lies on the realised side of 1, P(omega_s > 1/(1 - t)) agrees with it, and the predictive
+    interval of the next 100 bets is wider than it."""
+    query = {"seg": "all"}
+    for side, groups in MIXED_CASES.items():
+        bets = mixed_bets(groups)
+        pay = bets["won"] * bets["odds"]
+        realised, se = float(pay.mean()), float(pay.std(ddof=1) / math.sqrt(len(pay)))
+        q = (1 - bets["takeout"]) / bets["odds"]
+        per_band = bets.assign(q=q).groupby("band")
+        multiplier = per_band["won"].sum() / per_band["q"].sum()
+        unweighted = float(
+            (multiplier * per_band.size()).sum() / len(bets) * (1 - bets["takeout"].mean())
+        )
+        # Premise: the realised return is clearly on its side of 1, the unweighted reading on the
+        # other.
+        if side == "below":
+            assert (realised - 1) / se < -3 and unweighted > 1.05, (realised, se, unweighted)
+        else:
+            assert (realised - 1) / se > 3 and unweighted < 0.95, (realised, se, unweighted)
+        model = fit_segment_roi(
+            bets,
+            segment_cols=["seg"],
+            odds_band_col="band",
+            takeout_col="takeout",
+            seed=MIXED_STUDY_SEED,
+            draws=4000,
+        )
+        er = model.expected_return(query)
+        assert all(_finite(v) for v in (er.mean, er.low, er.high, er.level)), (side, er)
+        assert er.low <= er.mean <= er.high and 0.0 < er.level < 1.0, (side, er)
+        assert abs(er.mean - realised) <= MIXED_Z * se, (side, er, realised, se)
+        tail = (1 - er.level) / 2
+        p = model.p_beats_takeout(query)
+        if side == "below":
+            assert er.high < 1.0 and p <= tail + 0.01, (side, er, p)
+        else:
+            assert er.low > 1.0 and p >= 1 - tail - 0.01, (side, er, p)
+        predictive = model.predictive_roi(query, 100)
+        assert predictive.high - predictive.low > er.high - er.low, (side, predictive, er)

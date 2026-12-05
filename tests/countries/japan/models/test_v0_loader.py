@@ -484,49 +484,32 @@ def test_the_c1_adapter_uses_the_grade_in_every_pool(data_dir, tmp_path):
 
 # ---------------------------------------------------------------- the ensemble entry (#812)
 
-
-def _ensemble_support():
-    """tests/countries/japan/research/ensemble_support.py (#812's synthetic members), by path."""
-    import importlib.util
-
-    path = Path(__file__).resolve().parents[1] / "research" / "ensemble_support.py"
-    spec = importlib.util.spec_from_file_location("ensemble_support_812", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# An "ensemble" entry as #812's live fit wrote it (#1227 archived `research.ensemble`, the writer;
+# the loader and `board.ensemble_live`, the reader, stay): the members' names, a fit file holding
+# any JSON object (here the per-checkpoint shape board.ensemble_live reads) and the flag.
+ENSEMBLE_MEMBERS = ["board_t2", "form_ridge", "speed_c3"]
+ENSEMBLE_FIT = {
+    "11": {"weights": [0.5, 0.3, 0.2], "intercept": -0.04},
+    "6": {"weights": [0.6, 0.25, 0.15], "intercept": -0.02},
+}
 
 
 def test_an_ensemble_entry_is_loaded_and_its_absence_is_harmless(data_dir, tmp_path, caplog):
-    """(#812) An optional "ensemble" entry, {"members": [...], "fit": file, "provisional": bool}
-    as `research.ensemble.fit_live` writes it, loads into `ShadowModels.ensemble` (its `members`
-    and `provisional` as the entry says); with no entry, a null one, or a named fit file that is
-    missing (one warning) it is None. Either way the win, ordering and nowcast fits, `ids` and
-    the member are what the pointer loads without it: board-serve keeps working."""
-    from horsetrack.countries.japan.research import ensemble
-
-    S = _ensemble_support()
-    world = S.make_world(seed=4812, beta_board=1.0, beta_form=0.4)
+    """(#812) An optional "ensemble" entry, {"members": [...], "fit": file, "provisional": bool},
+    loads into `ShadowModels.ensemble` (its `members`, `provisional` and the fit file's object as
+    the entry says); with no entry, a null one, or a named fit file that is missing (one warning)
+    it is None. Either way the win, ordering and nowcast fits, `ids` and the member are what the
+    pointer loads without it: board-serve keeps working."""
     objects = fits("e812", 1.1)
     win, ordering, nowcast = objects
     names = {"win": "win-e812.json", "ordering": "ordering-e812.json", "nowcast": "now-e812.json"}
-    pointer = write_fits(default_folder(), names, objects, pointer_name="current.json")
-    files = S.write_members(world.members, tmp_path / "inputs")
-    registry_path = tmp_path / "registry" / "japan.jsonl"
-    registry_path.parent.mkdir()
-    from horsetrack.core.eval.registry import Registry
-
-    registry = Registry(registry_path, holdout_log=tmp_path / "holdout.jsonl")
-    spec = ensemble.ensemble_spec(ridge=(1.0,), quadratic=(False,))
-    ensemble.fit_live(files, frame=world.frame, spec=spec, registry=registry)
-    written = json.loads(pointer.read_text(encoding="utf-8"))
-    entry = written["ensemble"]
-    fit_path = Path(entry["fit"])
-    fit_path = fit_path if fit_path.is_absolute() else pointer.parent / fit_path
-    fit_text = fit_path.read_text(encoding="utf-8")
+    fit_name = "ensemble-e812.json"
+    entry = {"members": ENSEMBLE_MEMBERS, "fit": fit_name, "provisional": True}
 
     cases = {
         "named, provisional": dict(entry, provisional=True),
         "named, not provisional": dict(entry, provisional=False),
+        "named, two members": dict(entry, members=ENSEMBLE_MEMBERS[:2], provisional=False),
         "null": None,
         "absent": "absent",
         "fit file missing": dict(entry, fit="ensemble-missing.json"),
@@ -537,7 +520,7 @@ def test_an_ensemble_entry_is_loaded_and_its_absence_is_harmless(data_dir, tmp_p
         folder.mkdir(parents=True)
         for key, obj in zip(("win", "ordering", "nowcast"), objects, strict=True):
             objs[key].write_text(obj.to_json(), encoding="utf-8")
-        (folder / fit_path.name).write_text(fit_text, encoding="utf-8")
+        (folder / fit_name).write_text(json.dumps(ENSEMBLE_FIT), encoding="utf-8")
         body = dict(names)
         if value != "absent":
             body["ensemble"] = value
@@ -559,8 +542,9 @@ def test_an_ensemble_entry_is_loaded_and_its_absence_is_harmless(data_dir, tmp_p
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         if isinstance(value, dict) and value["fit"] != "ensemble-missing.json":
             assert got.ensemble is not None, label
-            assert sorted(got.ensemble.members) == sorted(entry["members"]), label
+            assert sorted(got.ensemble.members) == sorted(value["members"]), label
             assert got.ensemble.provisional is value["provisional"], label
+            assert got.ensemble.fit == ENSEMBLE_FIT, label
             assert warnings == [], label
         else:
             assert got.ensemble is None, label

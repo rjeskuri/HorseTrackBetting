@@ -15,7 +15,9 @@ How to read the diagrams:
 - A box that stands for code or a ticket names its ticket; a box that only explains an idea (a
   quantity, a test, a moment in the day) does not. A box built on main also names its module, with two short prefixes:
   `japan/` is `src/horsetrack/countries/japan/` and `core/` is `src/horsetrack/core/`. A box whose
-  code is not on main says "planned".
+  code is not on main says "planned". A box naming one of the 81 shelved modules #1227 archived (the
+  list: [archive-index.md](archive-index.md)) names code last present at `a593b4c`, no longer on main;
+  its outputs, records and leaderboard rows are kept.
 - In diagram 2, the tag in each box gives its status: `v0` is the simple first version running in
   shadow now, `built` is another piece on main, `planned` is a ticket not yet landed. Blue, green
   and dashed grey boxes match the tags.

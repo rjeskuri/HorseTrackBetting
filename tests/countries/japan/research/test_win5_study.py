@@ -70,16 +70,11 @@ C. The study.
   resampled with replacement (the WIN5 day is the unit) under the spec's seed; positive_edge
   `lower_bound > comparator`. An empty bin: n_days 0, mean_value and lower_bound None,
   positive_edge False. The same spec gives the same lower bound.
-- `horsetrack japan win5-study freeze`: `default_registry("japan").freeze_family(family_id, spec)`
-  with the shipped spec as loaded. `horsetrack japan win5-study score`: refuses (non-zero exit, no
-  freeze, no scored run) before the freeze; else scores `read_history()` with the shipped spec and
-  appends a RunRecord (hypothesis_id `P<n>`, the spec's family_id, ticket 135, status "scored")
-  whose metrics hold, per non-empty bin, a FoldMetric with n = n_days, value = mean_value and lo =
-  lower_bound; a scoring run that fails after the freeze appends a "failed" record and exits
-  non-zero.
+#1227 archives the `horsetrack japan win5-study` command (`research/win5_study.py`) and its two
+cases; the study's maths above stays in `research/win5.py`.
 
-Every figure here is invented; HORSETRACK_DATA_DIR points at tmp_path, so the command's registry
-(`default_registry`) and history live there; no test reads the real data dir.
+Every figure here is invented; HORSETRACK_DATA_DIR points at tmp_path, so the registry and history
+live there; no test reads the real data dir.
 """
 
 # Ruff reads the module under test as third-party until it exists, then as first-party; the
@@ -89,14 +84,11 @@ from __future__ import annotations  # noqa: I001
 import hashlib
 import json
 import math
-import re
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
-from horsetrack.cli import app
 from horsetrack.core import paths
 from horsetrack.core.config import load_country_yaml
 from horsetrack.core.eval.holdout import is_holdout_day
@@ -735,73 +727,3 @@ def test_a_frozen_spec_the_scorer_cannot_score_is_refused(tmp_path, change):
     registry = frozen(tmp_path, spec, "F-bad")
     with pytest.raises(ValueError):
         score(history_of([(P, C_BIN[0], [0.7, 0.75])]), spec, registry, "F-bad")
-
-
-# ---------------------------------------------------------------- C: the command
-
-# development days by bin (ratio 0.25, 0.75, 1.5), no-carryover days, and one holdout day that
-# would fill the open bin if it were scored
-CLI_GROUPS = [(P, C_BIN[0], [0.5, 0.6, 0.7]), (P, C_BIN[1], [0.5, 0.9]), (P, C_BIN[2], [1.1]),
-              (P, 0, [0.7, 0.7, 0.7, 0.7])]  # fmt: skip
-CLI_BINS = [(3, 0.6), (2, 0.7), (1, 1.1)]  # (n_days, mean) per non-empty bin
-CLI_HOLDOUT_VALUE = 1.55
-
-
-def registry_at(data_dir: Path, tmp_path: Path) -> Registry:
-    """The registry the command writes (default_registry under the tmp data dir)."""
-    return Registry(data_dir / "registry" / "japan.jsonl", holdout_log=tmp_path / "h.jsonl")
-
-
-def write_cli_history() -> None:
-    rows = history_of(CLI_GROUPS, extra=[valued(HOLDOUT_A, P, C_BIN[3], CLI_HOLDOUT_VALUE)])
-    win5.write_history(win5.build_history(rows))
-
-
-def test_the_command_refuses_to_score_before_the_freeze_then_freezes_and_scores(data_dir, tmp_path):
-    spec = shipped_spec()
-    family = spec["family_id"]
-    write_cli_history()
-    registry = registry_at(data_dir, tmp_path)
-    runner = CliRunner()
-
-    early = runner.invoke(app, ["japan", "win5-study", "score"])
-    assert early.exit_code != 0, early.output
-    assert registry.frozen_spec_hash(family) is None
-    assert [r for r in registry.records(family) if r.status == "scored"] == []
-
-    froze = runner.invoke(app, ["japan", "win5-study", "freeze"])
-    assert froze.exit_code == 0, froze.output
-    assert registry.frozen_spec_hash(family) == spec_hash(spec)
-    again = runner.invoke(app, ["japan", "win5-study", "freeze"])  # freezing again is a no-op
-    assert again.exit_code == 0, again.output
-
-    scored = runner.invoke(app, ["japan", "win5-study", "score"])
-    assert scored.exit_code == 0, scored.output
-    runs = [r for r in registry.records(family) if r.status == "scored"]
-    assert len(runs) == 1
-    run = runs[0]
-    assert re.fullmatch(r"P[0-9]+", run.hypothesis_id), run.hypothesis_id
-    assert run.family_id == family and run.ticket == 135
-    for n_days, mean in CLI_BINS:
-        assert any(
-            m.n == n_days
-            and math.isclose(m.value, mean, rel_tol=1e-9)
-            and m.lo is not None
-            and m.lo <= m.value + 1e-12
-            for m in run.metrics
-        ), (n_days, mean, run.metrics)
-    assert not any(math.isclose(m.value, CLI_HOLDOUT_VALUE) for m in run.metrics)  # holdout
-    registry.verify()
-
-
-def test_a_scoring_run_that_fails_after_the_freeze_is_recorded(data_dir, tmp_path):
-    family = shipped_spec()["family_id"]
-    registry = registry_at(data_dir, tmp_path)
-    runner = CliRunner()
-    assert runner.invoke(app, ["japan", "win5-study", "freeze"]).exit_code == 0
-
-    failed = runner.invoke(app, ["japan", "win5-study", "score"])  # no history table written
-
-    assert failed.exit_code != 0, failed.output
-    statuses = [r.status for r in registry.records(family)]
-    assert statuses == ["failed"], statuses

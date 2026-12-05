@@ -309,17 +309,17 @@ def test_real_repo_protected_checks_exist_and_reverse_imports_resolve():
     for rel in module.PROTECTED_TESTS:
         assert (REPO / rel).is_file(), f"protected check {rel} does not exist"
 
-    # tests/countries/japan/test_competition_study.py imports horsetrack.core.eval.reports
+    # tests/core/eval/test_leaderboard.py imports horsetrack.core.eval.reports
     result = module.select_tests(["src/horsetrack/core/eval/reports.py"], REPO)
     assert result.full_suite is False
-    assert "tests/countries/japan/test_competition_study.py" in set(result.tests)
+    assert "tests/core/eval/test_leaderboard.py" in set(result.tests)
     assert "tests/scripts/test_vm_setup.py" not in set(result.tests)
 
     # tests/core/test_runner.py imports the helper tests/core/fakes.py as `fakes`
     result = module.select_tests(["tests/core/fakes.py"], REPO)
     assert result.full_suite is False
     assert "tests/core/test_runner.py" in set(result.tests)
-    assert "tests/countries/japan/test_competition_study.py" not in set(result.tests)
+    assert "tests/core/eval/test_leaderboard.py" not in set(result.tests)
 
 
 def _clean_env() -> dict[str, str]:
