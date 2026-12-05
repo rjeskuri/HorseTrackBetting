@@ -799,8 +799,8 @@ def run_tuning(
     registry: Registry | None = None,
 ) -> dict:
     """Tune on the real runs before `until` (None: SPEC["tuned_until"]): one registry record per
-    grid point (a failure is a `failed` record) and the private report through `write_report`;
-    the chosen values, the report path and the run ids."""
+    grid point (a failure is a `failed` record; `best_in_run` notes the grid's best) and the
+    private report through `write_report`; the best values, the report path and the run ids."""
     registry = default_registry(COUNTRY) if registry is None else registry
     until = date.fromisoformat(SPEC["tuned_until"]) if until is None else until
     grid = SPEC["grid"] if grid is None else grid
@@ -823,7 +823,7 @@ def run_tuning(
         )
         variant = f"h{s['half_life_days']:g}-k{s['prior_starts']:g}"
         point = {**params, "half_life_days": s["half_life_days"], "prior_starts": s["prior_starts"]}
-        notes = {"report": _data_relative(path), "chosen": str(s is best).lower()}
+        notes = {"report": _data_relative(path), "best_in_run": str(s is best).lower()}
         records.append(_record(ticket, variant, point, builds, metrics, "scored", notes))
     run_ids = registry.append_many(records)
     return {
@@ -842,7 +842,8 @@ def _tuning_report(scores: list[dict], best: dict, params: dict) -> str:
         f"Rides before {params['until']} ({', '.join(params['jurisdictions'])}); objective: "
         f"{SPEC['objective']}.",
         "",
-        f"Chosen: half-life {best['half_life_days']:g} days, prior {best['prior_starts']:g} starts "
+        f"Best in this run's grid: half-life {best['half_life_days']:g} days, prior "
+        f"{best['prior_starts']:g} starts "
         f"(pooled loss {best['loss']:.6f} over {best['n']} forecasts).",
         "",
         "| half-life | prior | loss | n |",
