@@ -7,8 +7,7 @@ Whatever the source, holdout days (`core.eval.holdout.is_holdout_day('japan', d)
 
 Readers (all under `horsetrack.countries.japan`):
 - C2 (#91): `studies.rating.read_results(*, source)`.
-- C3 (#96, #97): `models.speed_runs.read_inputs(*, start, end, source)`;
-  (#128) `handicap.pp.pp_lines(race_id, *, as_of, n, source)` and
+- C3 (#128): `handicap.pp.pp_lines(race_id, *, as_of, n, source)` and
   `handicap.pp.build_pp_table(date_from, date_to, *, source)`.
 - C4: #114's calibrated market `models.v0.calibration.run_fit(out_dir, *, source)`, #125's residual
   `models.v0.residual.run_fit(base_path, out_dir, *, source)`, #87's meta-model
@@ -24,8 +23,6 @@ synthetic frames, never from the code under test.
 Round 1 of the review adds (all keyword-only, defaults unchanged):
 - `studies.speed_run.read_inputs(*, source)` (#305) and `studies.calibration.read_development(
   *, source)` (#77) join the reader list.
-- `studies.calibrated_market.run_study(out_dir, *, source)` passes `source` to
-  `studies.calibration.read_development`.
 - `studies.rating.read_results(*, source, start=RATING_FROM)` and `studies.rating.run_study(
   out_dir, *, source, start=RATING_FROM)`: the run passes `source` to `read_results` and
   `read_development`, `start` to `read_results`, and a jravan run's registry records name
@@ -55,6 +52,9 @@ reads and writes its own family `<FAMILY_ID>-<source>` (`studies.source_family(f
 source)`) with its own spec: rating, speed/par, meta, calibrated market, and the v0 residual
 (whose record's family follows the store copy it reads; it freezes no spec). The jra family IDs
 and their default spec hashes are main's, pinned below.
+
+#1227 archives `models.speed_runs` and `studies.calibrated_market` with their rows of these
+tables; every other reader and study here stays.
 """
 
 # Ruff reads the module under test as third-party until it exists, then as first-party; the
@@ -81,10 +81,9 @@ from horsetrack.core.eval import holdout, registry as run_registry, reports
 from horsetrack.core.eval.registry import Registry, default_registry
 from horsetrack.core.store import schemas, tables
 from horsetrack.countries.japan.handicap import pp
-from horsetrack.countries.japan.models import speed_runs
 from horsetrack.countries.japan.models.v0 import calibration, residual
 from horsetrack.countries.japan.models.v0.calibration import WinCalibration
-from horsetrack.countries.japan.studies import calibrated_market, meta, rating, speed_run
+from horsetrack.countries.japan.studies import meta, rating, speed_run
 from horsetrack.countries.japan.studies import calibration as study_calibration
 
 DATA_VAR = "HORSETRACK_DATA_DIR"
@@ -272,20 +271,6 @@ def want_rating(source):
     return {"starters": pairs(open_rows(runners, RATING_FROM))}
 
 
-def got_speed(kw, tmp_path, monkeypatch, tag):
-    fresh_data(tmp_path, monkeypatch, tag)
-    races, runners = speed_runs.read_inputs(start=SPEED_START, end=LATE[-1], **kw)
-    return {"races": set(races["race_id"].astype(str)), "starters": pairs(runners)}
-
-
-def want_speed(source):
-    races, runners = WORLD[source]
-    return {
-        "races": set(open_rows(races, SPEED_START, LATE[-1])["race_id"]),
-        "starters": pairs(open_rows(runners, SPEED_START, LATE[-1])),
-    }
-
-
 def got_meta(kw, tmp_path, monkeypatch, tag):
     fresh_data(tmp_path, monkeypatch, tag)
     runners, races = meta.read_development(**kw)
@@ -411,7 +396,6 @@ def want_fit(source):
 # name: (read through the reader, expected from the frames, explicit-jra call is cheap)
 READERS = {
     "rating.read_results": (got_rating, want_rating, True),
-    "speed_runs.read_inputs": (got_speed, want_speed, True),
     "pp.pp_lines": (got_pp_lines, want_pp_lines, True),
     "pp.build_pp_table": (got_pp_table, want_pp_table, True),
     "meta.read_development": (got_meta, want_meta, True),
@@ -424,11 +408,9 @@ READERS = {
 PUBLIC = {
     "studies.speed_run.read_inputs": speed_run.read_inputs,
     "studies.calibration.read_development": study_calibration.read_development,
-    "studies.calibrated_market.run_study": calibrated_market.run_study,
     "studies.rating.run_study": rating.run_study,
     "studies.meta.run_study": meta.run_study,
     "rating.read_results": rating.read_results,
-    "speed_runs.read_inputs": speed_runs.read_inputs,
     "pp.pp_lines": pp.pp_lines,
     "pp.build_pp_table": pp.build_pp_table,
     "meta.read_development": meta.read_development,
@@ -550,20 +532,6 @@ def test_the_rating_reads_results_from_an_earlier_start(source, tmp_path, monkey
     if source == "jravan":
         early = pairs(rating.read_results(source=source, start=EARLY_START))
         assert early > pairs(rating.read_results(source=source))
-
-
-def test_the_calibrated_market_run_passes_its_source_to_the_development_reader(
-    tmp_path, monkeypatch
-):
-    for source, tag in (("jravan", "cm-jravan"), (None, "cm-default")):
-        fresh_data(tmp_path, monkeypatch, tag)
-        calls: list[dict] = []
-        _spy(monkeypatch, study_calibration, "read_development", calls, stop=True)
-        kw = {} if source is None else {"source": source}
-        with pytest.raises(_Stop):
-            calibrated_market.run_study(tmp_path / tag / "out", **kw)
-        assert len(calls) == 1
-        assert calls[0].get("source", "jra") == (source or "jra")
 
 
 def _only_jravan(record) -> None:
@@ -960,7 +928,6 @@ MAIN_FAMILY_IDS = {
     "rating": "japan-c2-rating-final-win",
     "speed_run": "japan-speed-top3-c3",
     "meta": "japan-c4-meta-final-win",
-    "calibrated_market": "japan-calibrated-market-final-win",
     "residual": "japan-v0-win-residual",
 }
 
@@ -969,7 +936,6 @@ MAIN_FAMILY_IDS = {
 MAIN_SPEC_HASHES = {
     "rating": "7ec8931213c607c1a76ded5e191b84b0d69b415c5c16ec30427375403fc4f21f",
     "meta": "ad38adb1306006158493b345d8113af127912d57f61fbe488231eaeeda2e219c",
-    "calibrated_market": "46f53f0b0fc33aa562a6efa9062b8d00ddd71cfb79ead9f28e30ed81022aa9d9",
     "calibration": "4816f067ab5a50cb7dc07cd3dff85292532aa76a7b6b07d938f4c30dd5563c36",
     "speed_run": "72f5c802e96e40850b46fc9b85a0544f4f53a3b12255ea2cf3fae767f02c115f",
 }
@@ -988,12 +954,6 @@ def _default_specs() -> dict[str, dict]:
             {**meta.bootstrap_settings(), "seed": meta.BOOTSTRAP_SEED},
             meta.overlay_thresholds(),
             "0" * 64,
-        ),
-        "calibrated_market": calibrated_market.build_spec(
-            owner,
-            calibrated_market.load_country_scheme("japan"),
-            calibrated_market.bootstrap_settings(),
-            floor,
         ),
         "calibration": study_calibration.build_spec(
             owner,
@@ -1014,7 +974,6 @@ def test_the_jra_family_ids_and_default_spec_hashes_are_mains():
         "rating": rating,
         "speed_run": speed_run,
         "meta": meta,
-        "calibrated_market": calibrated_market,
         "residual": residual,
     }
     assert {name: m.FAMILY_ID for name, m in modules.items()} == MAIN_FAMILY_IDS
@@ -1047,10 +1006,6 @@ def _run_meta(data: Path, source: str) -> None:
     meta.run_study(members, data.parent / f"out-{source}", source=source)
 
 
-def _run_calibrated_market(data: Path, source: str) -> None:
-    calibrated_market.run_study(data.parent / f"out-{source}", source=source)
-
-
 def _run_residual(data: Path, source: str) -> None:
     # Each residual rests on a base fit of its own copy, so its record names that copy alone.
     base = BASE if source == "jra" else dataclasses.replace(BASE, sources=(source,))
@@ -1064,7 +1019,6 @@ STUDY_RUNS = {
     "rating": (rating.FAMILY_ID, _run_rating, True),
     "speed_run": (speed_run.FAMILY_ID, _run_speed, True),
     "meta": (meta.FAMILY_ID, _run_meta, True),
-    "calibrated_market": (calibrated_market.FAMILY_ID, _run_calibrated_market, True),
     "residual": (residual.FAMILY_ID, _run_residual, False),
 }
 
@@ -1115,5 +1069,5 @@ def test_each_study_runs_on_both_copies_in_either_order_into_its_own_family(
             assert not any(f"{other}/" in b for b in builds), builds
     if freezes:
         assert hashes["jra"] != hashes["jravan"]
-        if study in ("rating", "speed_run", "calibrated_market"):  # no member-file digest
+        if study in ("rating", "speed_run"):  # no member-file digest
             assert hashes["jra"] == MAIN_SPEC_HASHES[study]

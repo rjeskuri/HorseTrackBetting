@@ -1,12 +1,12 @@
 """The evaluation protocol v2's nulls for a Win policy's return per ¥100 (#1141, epic #1136).
 
 Every Win policy of the protocol-2 reruns is reported against two nulls, beside its within-race
-shuffled-p placebo (`watch_confirm.shuffled_p`, a descriptive row):
+shuffled-p placebo (`watch_confirm.shuffled_p`, a descriptive row; #1227 archived the module):
 
 - `placebo_full_null(rows, policy, *, seeds)`: the policy rerun end to end, every fitting and
   selection step it makes (a walk-forward k, a selector's pick) included, on each seed's full-model
-  placebo (`watch_confirm.placebo_full`: the residual ln(p / q_proj) permuted within race, one
-  permutation at T-11 and T-6), and settled: one row per seed.
+  placebo (`placebo_full`: the residual ln(p / q_proj) permuted within race, one permutation at
+  T-11 and T-6), and settled: one row per seed.
 - `odds_matched_null(bets, candidates, *, seeds, edges)`: per seed, `odds_matched_draw`'s random
   Win bets with the policy's own mix of stack fold x Win odds band (`member_fold`, the band of
   `win_odds` under `edges`), drawn from the candidate runners of each cell uniformly without
@@ -15,6 +15,10 @@ shuffled-p placebo (`watch_confirm.shuffled_p`, a descriptive row):
 
 Each takes at least `MIN_SEEDS` distinct seeds, no seed twice, and returns the columns `COLUMNS`
 (seed, n_bets, return_per_100; NaN without a bet). Pure: no I/O, no registry.
+
+#1227 archived `research/watch_confirm.py`; what the nulls read from it lives here, copied as it
+stood at a593b4c: `placebo_full` (#1064, #1148), `_settle` (the headline settlement) and the
+checkpoints `WATCH`, `CONFIRM` and `CHECKPOINTS`.
 
 #1148 (the reruns; the owner's decisions of 2026-12-05): a protocol-2 run scores every Win policy
 uncapped (`uncapped_summary`: the headline of every bet at the spec's stake, the day cap's return
@@ -40,7 +44,7 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from horsetrack.core.eval.bootstrap import cluster_means
+from horsetrack.core.eval.bootstrap import cluster_means, paired_bootstrap
 from horsetrack.countries.japan.betting import day_cap
 from horsetrack.countries.japan.research import mining
 
@@ -54,6 +58,8 @@ ODDS_EDGES = (2.0, 3.0, 5.0, 10.0, 20.0, 50.0)
 EDGE, ALPHA, POWER = 5.0, 0.05, 0.8
 CASH = 100.0  # no bet returns its stake
 NAMES = ("placebo_full", "odds_matched")
+WATCH, CONFIRM = 11, 6  # the full placebo's checkpoints, T-11 and T-6
+CHECKPOINTS = (WATCH, CONFIRM)
 
 
 def check_seeds(seeds: Iterable[int]) -> tuple[int, ...]:
@@ -80,6 +86,51 @@ def _frame(rows: list[tuple[int, int, float]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=COLUMNS).astype({"seed": int, "n_bets": int})
 
 
+def placebo_full(rows: pd.DataFrame, *, seed: int, columns: Sequence[str] = ("p",)) -> pd.DataFrame:
+    """The full-model placebo (#1064): per race one permutation of its runners on both boards
+    (the races and runners in sorted order, numpy default_rng(seed)) moves the residual
+    ln(p / q_proj) across them, the same permutation at T-11 and T-6; each checkpoint's p is
+    exp(ln_q_proj + the permuted residual) renormalised per race x checkpoint. A runner on one
+    board only keeps its residual; rows of other checkpoints and every other column unchanged.
+    #1148: each of `columns` is a p, every one moved by the same permutation (several policies'
+    p on the same runners, one permutation per seed)."""
+    out = rows.copy()
+    cp = rows["checkpoint"].to_numpy()
+    index = {
+        c: pd.DataFrame(
+            {
+                "race_id": rows["race_id"].astype(str).to_numpy(dtype=object)[at],
+                "horse_id": rows["horse_id"].astype(str).to_numpy(dtype=object)[at],
+                f"i{c}": at,
+            }
+        )
+        for c in CHECKPOINTS
+        for at in [np.flatnonzero(cp == c)]
+    }
+    both = index[WATCH].merge(index[CONFIRM], on=["race_id", "horse_id"], validate="one_to_one")
+    both = both.sort_values(["race_id", "horse_id"], ignore_index=True)
+    race = pd.factorize(both["race_id"].to_numpy(dtype=object), sort=True)[0]
+    u = np.random.default_rng(seed).random(len(both))
+    source = np.lexsort((u, race))  # within each race's block, its runners in the order of u
+    board = np.flatnonzero(np.isin(cp, CHECKPOINTS))
+    ln_q = rows["ln_q_proj"].to_numpy(dtype=float)
+    races = rows["race_id"].astype(str).to_numpy(dtype=object)[board]
+    for column in columns:
+        resid = np.log(rows[column].to_numpy(dtype=float)) - ln_q
+        new = resid.copy()
+        for c in CHECKPOINTS:
+            at = both[f"i{c}"].to_numpy(dtype=np.int64)
+            new[at] = resid[at[source]]
+        table = pd.DataFrame({"race": races, "cp": cp[board], "ln_p": ln_q[board] + new[board]})
+        groups = table.groupby(["race", "cp"], sort=False)["ln_p"]
+        table["e"] = np.exp(table["ln_p"] - groups.transform("max"))
+        total = table.groupby(["race", "cp"], sort=False)["e"].transform("sum")
+        p = rows[column].to_numpy(dtype=float).copy()
+        p[board] = (table["e"] / total).to_numpy(dtype=float)
+        out[column] = p
+    return out
+
+
 def placebo_full_null(
     rows: pd.DataFrame,
     policy: Callable[[pd.DataFrame], pd.DataFrame],
@@ -87,12 +138,10 @@ def placebo_full_null(
     seeds: Iterable[int],
 ) -> pd.DataFrame:
     """Per seed, `policy` (rows -> bets with stake and payout, its own selection steps inside) on
-    `watch_confirm.placebo_full(rows, seed=seed)`, settled: n_bets and 100 x paid / staked."""
-    from horsetrack.countries.japan.research import watch_confirm as wc
-
+    `placebo_full(rows, seed=seed)`, settled: n_bets and 100 x paid / staked."""
     out = []
     for seed in check_seeds(seeds):
-        bets = policy(wc.placebo_full(rows, seed=seed))
+        bets = policy(placebo_full(rows, seed=seed))
         out.append((seed, len(bets), mining.per_100(bets)))
     return _frame(out)
 
@@ -113,18 +162,16 @@ def placebo_full_runs(
     columns: Sequence[str] = ("p",),
 ) -> dict[str, pd.DataFrame | str]:
     """`placebo_full_null` for every policy of a study at once (#1148): per seed ONE
-    `watch_confirm.placebo_full` of `rows` (each of `columns` a policy's p, every one moved by
-    that one permutation), then `policies(fake)`, each policy's (variant, bets) with every
-    fitting and selection step rerun on the permuted rows (or the exception that stopped it),
-    each settled at once and released. Per variant its rows (`COLUMNS`, a row per seed) or the
-    error text that stopped it."""
-    from horsetrack.countries.japan.research import watch_confirm as wc
-
+    `placebo_full` of `rows` (each of `columns` a policy's p, every one moved by that one
+    permutation), then `policies(fake)`, each policy's (variant, bets) with every fitting and
+    selection step rerun on the permuted rows (or the exception that stopped it), each settled
+    at once and released. Per variant its rows (`COLUMNS`, a row per seed) or the error text
+    that stopped it."""
     seeds = check_seeds(seeds)
     got: dict[str, list[tuple[int, int, float]]] = {}
     errors: dict[str, str] = {}
     for seed in seeds:
-        fake = wc.placebo_full(rows, seed=seed, columns=columns)
+        fake = placebo_full(rows, seed=seed, columns=columns)
         for variant, bets in policies(fake):
             if variant in errors:
                 continue
@@ -290,7 +337,7 @@ def p_against_cash(bets: pd.DataFrame, *, n_boot: int, seed: int) -> float | Non
     """The one-sided p of the bets' return per ¥100 against cash (100): (1 + the replicates at or
     below 100) / (1 + n_boot), over the replicates of the meeting bootstrap behind the headline's
     CI (`core.eval.bootstrap.cluster_means`, the per-bet returns clustered by meeting_id, the same
-    n_boot and seed as `watch_confirm._settle`), so it is below 1 - level exactly when the CI's
+    n_boot and seed as `_settle`), so it is below 1 - level exactly when the CI's
     lower bound clears 100. None without a bet."""
     if not len(bets):
         return None
@@ -320,6 +367,36 @@ NO_P2 = dict.fromkeys(("p_against_cash", "sd_per_100", "bets_needed")) | {
 CAP_NOTE = "day_cap"  # a protocol-2 record's notes: why its descriptive capped figure is missing
 
 
+def _settle(bets: pd.DataFrame, *, n_boot: int, level: float, seed: int) -> dict:
+    """The bets' number, refunds and meetings, return per 100 yen and one-sided meeting-bootstrap
+    bounds (mining._settle's, on any set of bets)."""
+    if bets.empty:
+        return dict(mining._NO_BET)
+    stake = bets["stake"].to_numpy(dtype=float)
+    payout = bets["payout"].to_numpy(dtype=float)
+    index = pd.RangeIndex(len(bets))
+    interval = paired_bootstrap(
+        pd.Series(100.0 * payout / stake, index=index),
+        pd.Series(bets["meeting_id"].astype(str).to_numpy(dtype=object), index=index),
+        n_boot=n_boot,
+        level=level,
+        seed=seed,
+    )
+    refund = (
+        bets["refund"].to_numpy(dtype=bool)
+        if "refund" in bets.columns
+        else np.zeros(len(bets), dtype=bool)
+    )
+    return {
+        "n_bets": len(bets),
+        "n_refunds": int(refund.sum()),
+        "n_meetings": int(bets["meeting_id"].nunique()),
+        "return_per_100": 100.0 * float(payout.sum()) / float(stake.sum()),
+        "ci_lo": interval.lo,
+        "ci_hi": interval.hi,
+    }
+
+
 def descriptive_cap(
     bets: pd.DataFrame, *, checkpoint: int, ratio, cap_yen: int | None
 ) -> day_cap.Capped | str:
@@ -336,14 +413,11 @@ def uncapped_summary(
     bets: pd.DataFrame, capped: day_cap.Capped | str, *, n_boot: int, level: float, seed: int
 ) -> dict:
     """A protocol-2 variant's figures (#1148): the headline of every bet, uncapped
-    (`watch_confirm._settle`'s), the day cap's return (`capped`, `descriptive_cap` of the same
-    bets) and its days and drops descriptive beside it, `cash_and_power`. A `capped` text (the
-    cap could not be applied) leaves the capped return, days and drops None and the text under
-    `CAP_NOTE`."""
-    from horsetrack.countries.japan.research import watch_confirm as wc
-
+    (`_settle`'s), the day cap's return (`capped`, `descriptive_cap` of the same bets) and its
+    days and drops descriptive beside it, `cash_and_power`. A `capped` text (the cap could not be
+    applied) leaves the capped return, days and drops None and the text under `CAP_NOTE`."""
     kept = bets.reset_index(drop=True)
-    summary = wc._settle(kept, n_boot=n_boot, level=level, seed=seed)
+    summary = _settle(kept, n_boot=n_boot, level=level, seed=seed)
     if isinstance(capped, str):
         summary |= {
             "return_per_100_uncapped": mining.per_100(bets),

@@ -10,6 +10,9 @@ Conventions in every diagram:
   module path. A dashed arrow is a flow that does not run yet.
 - A thick-bordered box (class `owner`) is an owner decision: nothing downstream of it moves without
   the owner's answer on a ticket.
+- A box or legend entry naming one of the 81 shelved modules #1227 archived (the list:
+  [docs/archive-index.md](archive-index.md)) names code last present at `a593b4c`, not on `main`, and
+  its commands are gone; the files it wrote, its records and its leaderboard rows are kept.
 
 Simplified diagrams of the models themselves, in six views from the decision to the race-day
 timeline, are in [docs/modeling.md](modeling.md); view 4 here stays at the level of the evaluation
@@ -355,8 +358,8 @@ flowchart TD
 | per-fold nowcast and ordering | `countries/japan/models/v0/nowcast_folds.py` (`horsetrack japan nowcast-fit --folds --variant {reform,full-era}`, #794; Quinella and bracket cells, #795), `countries/japan/models/v0/ordering.py` (`horsetrack japan ordering-fit --folds`, #797); under `models/japan/v0/` (view 1b) |
 | live nowcast | `countries/japan/models/v0/nowcast_folds.py` (`fit_live`, `nowcast-fit --live`, #796): Win and Place at T-11 and T-6 from the history, every other cell from our logged development days; current.json's "nowcast" names it, the replaced fit kept as "previous_nowcast" |
 | mining members and gradient-boosting variants | the mining harness `countries/japan/research/mining.py` (#807, #808; `core/eval/fdr.py`, #806) and its families (`money_flow.py`, `market_form_run.py`, `cross_pool_mining.py`, `same_day_mining.py`, `jrdb_mining.py`, `debut_mining.py`, `layoff_mining.py`, `absorption_mining.py`, `draw_mining.py` under `countries/japan/research/`), `countries/japan/research/ensemble_gbm.py` (#813); their out-of-fold rows under `features/japan/members/` |
-| C4 stack, ensemble fit | `countries/japan/research/ensemble.py` (`horsetrack japan ensemble stack\|fit-live [--v2]`, #812, #835) over `countries/japan/models/meta.py` and `countries/japan/models/stacking.py`; `models/japan/v0/ensemble-<id>.json` and current.json's "ensemble" entry, the earlier entry kept as `previous_ensemble` |
-| plan family | `countries/japan/betting/plans.py` (`PLAN_GRID`, `build_plan`, #815), run by `countries/japan/research/plans_run.py` (`horsetrack japan plans-run freeze\|run [--v2]`, #816, #835); its records become leaderboard rows through `countries/japan/research/leaderboard_backfill.py` |
+| C4 stack, ensemble fit | `countries/japan/research/ensemble.py` (`horsetrack japan ensemble stack\|fit-live [--v2]`, #812, #835; module and command archived by #1227) over `countries/japan/models/meta.py` and `countries/japan/models/stacking.py`; `models/japan/v0/ensemble-<id>.json` and current.json's "ensemble" entry, the earlier entry kept as `previous_ensemble` |
+| plan family | `countries/japan/betting/plans.py` (`PLAN_GRID`, `build_plan`, #815), run by `countries/japan/research/plans_run.py` (`horsetrack japan plans-run freeze\|run [--v2]`, #816, #835; module and command archived by #1227); its records become leaderboard rows through `countries/japan/research/leaderboard_backfill.py` |
 | private leaderboard | view 2b and view 4 |
 | board projected to the final | `countries/japan/research/predicted_final.py` (`project_board`) with the nowcast current.json names, called from `countries/japan/board/best_bets.py` |
 | member inputs live, p_ensemble | `countries/japan/board/ensemble_live.py` (`member_inputs_live`: the day's odds log through the frame's `panel_values` and the card log through `market_form`; `ensemble_p`, #814), called by `countries/japan/board/server.py` |

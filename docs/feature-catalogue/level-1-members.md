@@ -6,7 +6,7 @@ The six families in this part are the "level-1" members of the original C2/C3 pl
 hand-built feature. Each reads race results and the race card from the store and never reads a price at level 1
 (D10). Each is fitted per D9 walk-forward quarter, and each writes a per-runner out-of-fold export under
 `$HORSETRACK_DATA_DIR/features/japan/` (race_id, horse_id, race_date, oof_fold and the model's output columns).
-`research/member_exports.py` (#1024) turns those exports into stack members `<stem>-t11` and `<stem>-t6`.
+`a593b4c:research/member_exports.py` (#1024) turns those exports into stack members `<stem>-t11` and `<stem>-t6`.
 For each family this part lists what the model reads and derives, then the member output as one row.
 
 Two facts apply to the whole group:
@@ -14,7 +14,7 @@ Two facts apply to the whole group:
 - **None of these members is in any C4 stack.** `stack_c4_v1`, `stack_c4_v2`, `stack_c4_v3` and the debut/maiden
   segment stack list only the mining, board and GBM members. `export_level1` has never been run (there is no
   `level1-manifest.json` and no level-1 file under `features/japan/members/`). So far the only consumer of these
-  members is #98's meld (`studies/meld.py`), which melds rating, ability and the six interaction members.
+  members is #98's meld (`a593b4c:studies/meld.py`), which melds rating, ability and the six interaction members.
 - **None has a live implementation.** Nothing under `board/` computes them. They are research-only.
 
 All six also share these rules unless a family says otherwise:
@@ -51,7 +51,7 @@ The export holds every priced starter from 2014-06-07. Rows are out of fold from
 
 | | |
 |---|---|
-| duplicates | Horse ability is built five other ways. (1) #92's `u` uses this rating as a feature. (2) #93's `ix_base`. (3) #97's speed `theta` is time-based, not order-based. (4) JRDB IDM in `research/jrdb_mining.py`. (5) The frame's `mining_dm`/`mining_tm` (JRA-VAN DM/TM indices). The layoff is coded as a fixed variance jump after 90 days. `research/layoff_mining.py` instead uses days since the last run, and #97 uses per-day drift. |
+| duplicates | Horse ability is built five other ways. (1) #92's `u` uses this rating as a feature. (2) #93's `ix_base`. (3) #97's speed `theta` is time-based, not order-based. (4) JRDB IDM in `a593b4c:research/jrdb_mining.py`. (5) The frame's `mining_dm`/`mining_tm` (JRA-VAN DM/TM indices). The layoff is coded as a fixed variance jump after 90 days. `a593b4c:research/layoff_mining.py` instead uses days since the last run, and #97 uses per-day drift. |
 | evidence | `docs/experiments/rating-japan.md`, "What this rules out". The member is distinct from the market: it correlates well below E38's bound. Its stage-2 weight beside ln q is negative, meaning the market over-weights what it measures. It does not beat D4's calibrated market. The random walk adds nothing: every fold picks the grid's lower edge, drift 0. `docs/experiments/meld-japan.md`: it beats the market-only stage-2 meta only with a negative weight, which corrects calibration and is not an edge. Private: `$HORSETRACK_DATA_DIR/reports/rating-japan-7ec8931213c6.md`; `janitor-review-2026-12-05/what-failed.md` lists it as failed at the final price. |
 
 ### Open questions for the owner
@@ -93,7 +93,7 @@ the JRA-VAN pedigree, so every figure is withheld (D21). The export is
 
 | | |
 |---|---|
-| duplicates | Jockey and trainer effects are also built as: `research/market_form.py`'s A/E against q_final (30, 90, 365 days, shrunk); #129's connection rates (`handicap/factors.py`, the same formula as the E34 comparator); `research/same_day_mining.py`'s jockey wins today. The sire effect is also built as: #95's `g_sire` (netkeiba names, by surface × band); `research/debut_mining.py`'s sire, dam and damsire debut A/E; `research/draw_mining.py`'s sire-line going bias. `ix_base` (#93) is this model without the sire. |
+| duplicates | Jockey and trainer effects are also built as: `research/market_form.py`'s A/E against q_final (30, 90, 365 days, shrunk); #129's connection rates (`handicap/factors.py`, the same formula as the E34 comparator); `a593b4c:research/same_day_mining.py`'s jockey wins today. The sire effect is also built as: #95's `g_sire` (netkeiba names, by surface × band); `a593b4c:research/debut_mining.py`'s sire, dam and damsire debut A/E; `a593b4c:research/draw_mining.py`'s sire-line going bias. `ix_base` (#93) is this model without the sire. |
 | evidence | Withheld (D21): `$HORSETRACK_DATA_DIR/reports/ability-japan-12b1eed01095-9a3f58d49fb3.md` (v2) and the private registry. `janitor-review-2026-12-05/what-failed.md` lists ability as "no verdict recorded in the repo". |
 
 ### Open questions for the owner
@@ -116,27 +116,27 @@ the JRA-VAN pedigree, so every figure is withheld (D21). The export is
 
 These are #92's model without the sire (the "base"), plus one block of interaction terms per member. Each block is
 fitted with the same discounted Plackett-Luce likelihood and the same empirical-Bayes prior variances. The model is
-in `models/interactions.py` and the run in `studies/interactions.py`. The source is the netkeiba JRA store only,
+in `a593b4c:models/interactions.py` and the run in `a593b4c:studies/interactions.py`. The source is the netkeiba JRA store only,
 so the figures are public. The export is `features/japan/interactions-japan-2dde55836222-28bea4f0bfa3.parquet` (v2).
 
-The base is `AbilityModel(k=3)` with fixed discounts (1, 0.5, 0.25) (`studies/interactions.py:166`), feature
+The base is `AbilityModel(k=3)` with fixed discounts (1, 0.5, 0.25) (`a593b4c:studies/interactions.py:166`), feature
 `rating` (#91 at the fold's pair) and entities `jockey_key`, `trainer_key` (`:170`). The members' blocks are at
-`studies/interactions.py:176-195`.
+`a593b4c:studies/interactions.py:176-195`.
 
 | feature | where | source | formula | known when | missing | scaling |
 |---|---|---|---|---|---|---|
-| `race_utc` (post time) | `src/horsetrack/countries/japan/studies/interactions.py:458-468` | store `races.post_time_local`, `race_date`, `race_no` | post time in JST converted to UTC. Without a post time: race_no minutes after midnight. | n/a | fallback stand-in | n/a |
-| `debut` / `debut_flag` | `src/horsetrack/countries/japan/studies/interactions.py:486-488` | the level-1 frame (JRA starters from 2010) | 1 / "debut" on the horse's first start in the frame, else 0 / None | at the race | none. The flag is "no cell" off a debut. | indicator |
-| `transfer` | `src/horsetrack/countries/japan/studies/interactions.py:489-492`; rule `models/interactions.py:247-286` | `trainer_key` per run | on from the run where a new trainer has had the horse for 2 consecutive runs (`STABLE_RUNS`, `:167`), and on every later run with that trainer. A one-off spell never turns it on. | at the race (card trainer) | missing trainer: off, and no change | indicator |
-| structured aptitude covariates [1, z, z², dirt] | `src/horsetrack/countries/japan/models/interactions.py:333-336`, z standardised in `_structured_term` `:349-365` | `races.distance_m`, `surface` | per horse a_h + b_h·z + c_h·z² + e_h·1{dirt}, with z = (d − mean) / sd over the training rows. Each coefficient has its own N(0, τ_k²). | card | missing distance: z = 0 (the mean distance) | standardised distance |
-| low-rank U_r·W_c terms | `src/horsetrack/countries/japan/models/interactions.py:368-378` | (trainer, venue) and (horse, venue) | rank one. W is centred and scaled to unit RMS over the training columns. U ~ N(0, τ²). | card | unseen column: 0 | unit-RMS contrast |
-| variance-component cells | `src/horsetrack/countries/japan/models/interactions.py` (`VARIANCE_COMPONENT`) | (horse, jockey), (trainer, venue), (trainer, debut_flag) | one N(0, τ²) effect per cell seen in training | quarterly fit | missing key: no cell (0) | utility |
-| `n_prior` (cell size) | `src/horsetrack/countries/japan/models/interactions.py:197-217` | the cells above | runs of the cell with a strictly earlier race_utc | strictly before | missing key: 0 | count. Descriptive only (the cell-size table). |
-| **members `u_base`, `u_horse_x_jockey`, `u_trainer_x_track`, `u_horse_aptitude`, `u_trainer_debut`, `u_transfer_step`** (v3: `u_all_blocks`) | `src/horsetrack/countries/japan/studies/interactions.py:1714` | the fits above | u of each member. The stems `ix_<block>_v1` take log-softmax within the race. | card-only | — | utility |
+| `race_utc` (post time) | `a593b4c:src/horsetrack/countries/japan/studies/interactions.py:458-468` | store `races.post_time_local`, `race_date`, `race_no` | post time in JST converted to UTC. Without a post time: race_no minutes after midnight. | n/a | fallback stand-in | n/a |
+| `debut` / `debut_flag` | `a593b4c:src/horsetrack/countries/japan/studies/interactions.py:486-488` | the level-1 frame (JRA starters from 2010) | 1 / "debut" on the horse's first start in the frame, else 0 / None | at the race | none. The flag is "no cell" off a debut. | indicator |
+| `transfer` | `a593b4c:src/horsetrack/countries/japan/studies/interactions.py:489-492`; rule `a593b4c:models/interactions.py:247-286` | `trainer_key` per run | on from the run where a new trainer has had the horse for 2 consecutive runs (`STABLE_RUNS`, `:167`), and on every later run with that trainer. A one-off spell never turns it on. | at the race (card trainer) | missing trainer: off, and no change | indicator |
+| structured aptitude covariates [1, z, z², dirt] | `a593b4c:src/horsetrack/countries/japan/models/interactions.py:333-336`, z standardised in `_structured_term` `:349-365` | `races.distance_m`, `surface` | per horse a_h + b_h·z + c_h·z² + e_h·1{dirt}, with z = (d − mean) / sd over the training rows. Each coefficient has its own N(0, τ_k²). | card | missing distance: z = 0 (the mean distance) | standardised distance |
+| low-rank U_r·W_c terms | `a593b4c:src/horsetrack/countries/japan/models/interactions.py:368-378` | (trainer, venue) and (horse, venue) | rank one. W is centred and scaled to unit RMS over the training columns. U ~ N(0, τ²). | card | unseen column: 0 | unit-RMS contrast |
+| variance-component cells | `a593b4c:src/horsetrack/countries/japan/models/interactions.py` (`VARIANCE_COMPONENT`) | (horse, jockey), (trainer, venue), (trainer, debut_flag) | one N(0, τ²) effect per cell seen in training | quarterly fit | missing key: no cell (0) | utility |
+| `n_prior` (cell size) | `a593b4c:src/horsetrack/countries/japan/models/interactions.py:197-217` | the cells above | runs of the cell with a strictly earlier race_utc | strictly before | missing key: 0 | count. Descriptive only (the cell-size table). |
+| **members `u_base`, `u_horse_x_jockey`, `u_trainer_x_track`, `u_horse_aptitude`, `u_trainer_debut`, `u_transfer_step`** (v3: `u_all_blocks`) | `a593b4c:src/horsetrack/countries/japan/studies/interactions.py:1714` | the fits above | u of each member. The stems `ix_<block>_v1` take log-softmax within the race. | card-only | — | utility |
 
 | | |
 |---|---|
-| duplicates | `trainer_debut` overlaps `research/debut_mining.py`'s trainer debut A/E. `transfer` overlaps `research/market_form.py`'s "first run for a new trainer" (different rule: first run versus a stable change of 2+ runs). `horse_aptitude` overlaps JRDB KKA's records by condition and the frame's `ck_horse` career counts. Here distance is a continuous quadratic, but #95 and #438 use the b4 bands. The `debut` flag uses the same rule as #95's `debut` segment but differs from `debut_mining`'s debut (first run in any jurisdiction, from the frame's `runs` block). |
+| duplicates | `trainer_debut` overlaps `a593b4c:research/debut_mining.py`'s trainer debut A/E. `transfer` overlaps `research/market_form.py`'s "first run for a new trainer" (different rule: first run versus a stable change of 2+ runs). `horse_aptitude` overlaps JRDB KKA's records by condition and the frame's `ck_horse` career counts. Here distance is a continuous quadratic, but #95 and #438 use the b4 bands. The `debut` flag uses the same rule as #95's `debut` segment but differs from `debut_mining`'s debut (first run in any jurisdiction, from the frame's `runs` block). |
 | evidence | `docs/experiments/interactions-japan.md`, "What this rules out". Horse × jockey, the declared negative control, is ruled out above a small spread. Trainer × track has a small standalone gain and is priced. trainer_debut, horse_aptitude and transfer_step each gain standalone. At the final price no block member adds, with tight upper bounds. The base adds to the market-only meta only with a negative weight. `docs/experiments/meld-japan.md`: the six members are near copies of one another. The v3 `all_blocks` member is pre-registered but not run (`what-failed.md`: "pending"). |
 
 ### Open questions for the owner
@@ -159,21 +159,21 @@ The base is `AbilityModel(k=3)` with fixed discounts (1, 0.5, 0.25) (`studies/in
 
 These add field-strength terms to #92's pooled ability model: the mean and max rating of the other runners, and
 field mean × own rating. Each variant is the ability model with its terms as extra features. The model is in
-`models/competition.py` and the run in `studies/competition.py`. They are built on #92's base, so they inherit the
+`a593b4c:models/competition.py` and the run in `a593b4c:studies/competition.py`. They are built on #92's base, so they inherit the
 JRA-VAN sire and are withheld (D21). **No export exists on disk**: the run predates #751's export code, and there is
 no `competition-japan-*.parquet` under `features/japan/`.
 
 | feature | where | source | formula | known when | missing | scaling |
 |---|---|---|---|---|---|---|
-| `field_mean` | `src/horsetrack/countries/japan/models/competition.py:88` | #91's `mu_before` at the fold's drift (`studies/competition.py:426`) | the mean of mu_before over the race's other runners | before the race (final starters) | model: NaN for a lone runner. The study fills it with 0 (`studies/competition.py:426`). | raw rating units |
-| `field_max` | `src/horsetrack/countries/japan/models/competition.py:90-95` | as above | the max over the others (the second best for the top runner) | as above | as above | raw |
-| `field_x_rating` | `src/horsetrack/countries/japan/models/competition.py:104` | as above | field_mean × own mu_before | as above | 0 where field_mean is undefined | raw product |
-| `race_comparability` (R_eff) | `src/horsetrack/countries/japan/models/competition.py:186-199`; graph `:153-173` | starters of races in the 365 days before the fold's first day (`studies/competition.py:104`) | mean effective resistance over the race's runner pairs, on the graph of horses who met (weight 1/(n−1) per pair) | strictly before the fold (00:00 JST) | +inf if a pair is unconnected; NaN for one runner | resistance. A diagnostic only (REFF buckets). Not a model input. |
-| **members `u_field_mean`, `u_field_max`, `u_field_x_rating`, `u_field_all`** (+ `se_u_*`) | `src/horsetrack/countries/japan/studies/competition.py:451-465` | #92's model + terms | u per variant. The stem `competition_v1` is `u_field_all`, log-softmaxed. | card-only | — | utility |
+| `field_mean` | `a593b4c:src/horsetrack/countries/japan/models/competition.py:88` | #91's `mu_before` at the fold's drift (`a593b4c:studies/competition.py:426`) | the mean of mu_before over the race's other runners | before the race (final starters) | model: NaN for a lone runner. The study fills it with 0 (`a593b4c:studies/competition.py:426`). | raw rating units |
+| `field_max` | `a593b4c:src/horsetrack/countries/japan/models/competition.py:90-95` | as above | the max over the others (the second best for the top runner) | as above | as above | raw |
+| `field_x_rating` | `a593b4c:src/horsetrack/countries/japan/models/competition.py:104` | as above | field_mean × own mu_before | as above | 0 where field_mean is undefined | raw product |
+| `race_comparability` (R_eff) | `a593b4c:src/horsetrack/countries/japan/models/competition.py:186-199`; graph `:153-173` | starters of races in the 365 days before the fold's first day (`a593b4c:studies/competition.py:104`) | mean effective resistance over the race's runner pairs, on the graph of horses who met (weight 1/(n−1) per pair) | strictly before the fold (00:00 JST) | +inf if a pair is unconnected; NaN for one runner | resistance. A diagnostic only (REFF buckets). Not a model input. |
+| **members `u_field_mean`, `u_field_max`, `u_field_x_rating`, `u_field_all`** (+ `se_u_*`) | `a593b4c:src/horsetrack/countries/japan/studies/competition.py:451-465` | #92's model + terms | u per variant. The stem `competition_v1` is `u_field_all`, log-softmaxed. | card-only | — | utility |
 
 | | |
 |---|---|
-| duplicates | `research/board_shape.py` (favourite share, entropy, top-two gap) is the market's version of field strength. The rating member already centres mu on the race mean. Within a race, field_mean_i = (Σmu − mu_i)/(n − 1), a linear function of the runner's own rating (see question 1). |
+| duplicates | `a593b4c:research/board_shape.py` (favourite share, entropy, top-two gap) is the market's version of field strength. The rating member already centres mu on the race mean. Within a race, field_mean_i = (Σmu − mu_i)/(n − 1), a linear function of the runner's own rating (see question 1). |
 | evidence | Withheld (D21): `$HORSETRACK_DATA_DIR/reports/competition-japan-476eebce5491-9a3f58d49fb3.md`. `docs/experiments/competition-japan.md` states no direction. `what-failed.md`: "no verdict recorded in the repo". |
 
 ### Open questions for the owner
@@ -193,30 +193,30 @@ no `competition-japan-*.parquet` under `features/japan/`.
 
 This is a sire × surface × distance-band prior on the ability utility scale: g(sire, cell) + damsire_weight ×
 g(damsire, cell), fitted by top-3 Plackett-Luce on progeny runs before each quarter. It is fed to #92's model as an
-unpenalised feature for horses with fewer than 30 prior starts. The model is in `models/lineage.py` and the run in
-`studies/lineage.py`. It uses the netkeiba pedigree, by normalised names, and refuses JRDB UKC columns, so its
+unpenalised feature for horses with fewer than 30 prior starts. The model is in `a593b4c:models/lineage.py` and the run in
+`a593b4c:studies/lineage.py`. It uses the netkeiba pedigree, by normalised names, and refuses JRDB UKC columns, so its
 figures are public. The export is `features/japan/lineage-japan-f5c6a8bf139f-130112341e22.parquet`.
 
 | feature | where | source | formula | known when | missing | scaling |
 |---|---|---|---|---|---|---|
-| `surface`, `dist_band` | `src/horsetrack/countries/japan/studies/lineage.py:519-528` | store `races.surface`, `distance_m` | turf or dirt, else None. Band b4: ≤1400, ≤1800, ≤2200 m, longer (`studies/debut_members.distance_band`, `:136`). | card | jump: None | label |
-| `race_utc` (lineage clock) | `src/horsetrack/countries/japan/studies/lineage.py:529` | race_date | 12:00 JST on the race day | n/a | — | n/a |
-| pedigree keys | `netkeiba_pedigree`, `src/horsetrack/countries/japan/studies/lineage.py:331` | netkeiba `horse_pedigree.sire_name_norm`, `dam_name_norm`, `dam_sire_name_norm` | names used as ids | static | blank name: None | — |
-| `g_sire`, cell deviations d[s, c] | `LineagePrior.fit`, `src/horsetrack/countries/japan/models/lineage.py:240-277` | progeny runs strictly before the quarter's start | u = g(sire, cell) + w·g(damsire, cell), with g = g_sire + d. τ_sire by empirical Bayes; τ_cell fixed at 0.1 or 0.3 (`studies/lineage.py:133`). A fit needs at least 50 sires (`:122`). | before the quarter (up to a quarter stale) | stallion with no progeny run: 0. Cell without a parameter: g_sire (`models/lineage.py:313-316`). | utility |
-| `n_runs`, `n_horses` per sire cell | `src/horsetrack/countries/japan/models/lineage.py:197` | as above | progeny runs and distinct progeny before t | strictly before | — | count. Descriptive. |
-| `relationship_matrix` (Wright's A) | `src/horsetrack/countries/japan/models/lineage.py:123` | pedigree | tabular additive relationship over ancestors | static | unknown parent counts 0 | built, not used by the prior |
-| **feature `lineage`** | `src/horsetrack/countries/japan/studies/lineage.py:286-295`; `prior_mean` `models/lineage.py:318-327` | the above | the prior mean at the horse's (surface, band), with no trainer term, for a horse with fewer than 30 prior starts in the frame (`prior_starts`, `:268`). Otherwise 0. Rows before the first quarter: 0. Variants: τ_cell ∈ {0.1, 0.3} × damsire_weight ∈ {0, 0.25} (`:133-134`). | before the quarter | 30+ starts and unknown sire both give 0, with no indicator. Jump rows get g_sire. | utility, unpenalised coefficient |
-| `debut`, `first_surface`, `first_distance` | `src/horsetrack/countries/japan/studies/lineage.py:209-225` | the horse's earlier runs in the frame | no earlier run / none on this surface / none in this band | strictly before | missing surface or band: never "first" | flags (scoring segments) |
-| **members `u_ability_netkeiba`, `u_lineage_t<τ>_d<w>`** (+ `se_u_*`) | `src/horsetrack/countries/japan/studies/lineage.py:762-771` | #92's model (netkeiba sire) + `lineage` | u per variant | card-only | — | utility |
+| `surface`, `dist_band` | `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:519-528` | store `races.surface`, `distance_m` | turf or dirt, else None. Band b4: ≤1400, ≤1800, ≤2200 m, longer (`studies/debut_members.distance_band`, `:136`). | card | jump: None | label |
+| `race_utc` (lineage clock) | `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:529` | race_date | 12:00 JST on the race day | n/a | — | n/a |
+| pedigree keys | `netkeiba_pedigree`, `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:331` | netkeiba `horse_pedigree.sire_name_norm`, `dam_name_norm`, `dam_sire_name_norm` | names used as ids | static | blank name: None | — |
+| `g_sire`, cell deviations d[s, c] | `LineagePrior.fit`, `a593b4c:src/horsetrack/countries/japan/models/lineage.py:240-277` | progeny runs strictly before the quarter's start | u = g(sire, cell) + w·g(damsire, cell), with g = g_sire + d. τ_sire by empirical Bayes; τ_cell fixed at 0.1 or 0.3 (`a593b4c:studies/lineage.py:133`). A fit needs at least 50 sires (`:122`). | before the quarter (up to a quarter stale) | stallion with no progeny run: 0. Cell without a parameter: g_sire (`a593b4c:models/lineage.py:313-316`). | utility |
+| `n_runs`, `n_horses` per sire cell | `a593b4c:src/horsetrack/countries/japan/models/lineage.py:197` | as above | progeny runs and distinct progeny before t | strictly before | — | count. Descriptive. |
+| `relationship_matrix` (Wright's A) | `a593b4c:src/horsetrack/countries/japan/models/lineage.py:123` | pedigree | tabular additive relationship over ancestors | static | unknown parent counts 0 | built, not used by the prior |
+| **feature `lineage`** | `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:286-295`; `prior_mean` `a593b4c:models/lineage.py:318-327` | the above | the prior mean at the horse's (surface, band), with no trainer term, for a horse with fewer than 30 prior starts in the frame (`prior_starts`, `:268`). Otherwise 0. Rows before the first quarter: 0. Variants: τ_cell ∈ {0.1, 0.3} × damsire_weight ∈ {0, 0.25} (`:133-134`). | before the quarter | 30+ starts and unknown sire both give 0, with no indicator. Jump rows get g_sire. | utility, unpenalised coefficient |
+| `debut`, `first_surface`, `first_distance` | `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:209-225` | the horse's earlier runs in the frame | no earlier run / none on this surface / none in this band | strictly before | missing surface or band: never "first" | flags (scoring segments) |
+| **members `u_ability_netkeiba`, `u_lineage_t<τ>_d<w>`** (+ `se_u_*`) | `a593b4c:src/horsetrack/countries/japan/studies/lineage.py:762-771` | #92's model (netkeiba sire) + `lineage` | u per variant | card-only | — | utility |
 
 | | |
 |---|---|
-| duplicates | The sire effect is also #92's `sire_id` effect (JRA-VAN id, all runs, no cell). Others: `research/debut_mining.py`'s sire, dam and damsire debut A/E by surface and distance band; `research/draw_mining.py`'s sire-line going bias; JRDB `jrdb_horse_pedigree` (UKC). The b4 bands are shared with #438 and consistent; #93 uses continuous distance. |
+| duplicates | The sire effect is also #92's `sire_id` effect (JRA-VAN id, all runs, no cell). Others: `a593b4c:research/debut_mining.py`'s sire, dam and damsire debut A/E by surface and distance band; `a593b4c:research/draw_mining.py`'s sire-line going bias; JRDB `jrdb_horse_pedigree` (UKC). The b4 bands are shared with #438 and consistent; #93 uses continuous distance. |
 | evidence | `docs/experiments/lineage-japan.md`, "What this rules out". Standalone, the null is ruled out for every variant and segment; the gain is largest on debuts and at τ_cell 0.3 with the damsire at ¼. At the final price a gain is ruled out, and the pooled stage-2 weight is negative. This matches 08's expectation that the market prices pedigree. |
 
 ### Open questions for the owner
 
-1. `member_exports.py` still marks lineage "not landed" (`NOT_LANDED`, `LEVEL1["lineage_v1"]` with no column), but
+1. `a593b4c:research/member_exports.py` still marks lineage "not landed" (`NOT_LANDED`, `LEVEL1["lineage_v1"]` with no column), but
    the export exists. Which variant should `lineage_v1` be?
 2. The prior is refitted once a quarter, so a sire's newest crops reach it up to three months late. Refit monthly?
 3. A horse with 30+ starts and a horse with an unknown sire both get 0. Should there be an indicator?
@@ -232,8 +232,8 @@ figures are public. The export is `features/japan/lineage-japan-f5c6a8bf139f-130
 The race-level model (#96) predicts each race's top-3 finish time as par(cell) + day variant. Same-day results
 published before t move the variant. The horse-level model (#97) adds a per-horse random-walk speed θ, a style ×
 pace term and a weight term. The result is an expected time `mu_s` per runner, turned into a win probability by
-Plackett-Luce or Henery. The models are in `models/speed.py`, `speed_runs.py`, `speed_horse.py` and
-`speed_prior.py`; the runs are `studies/speed_run.py` (#305), `speed_prior_run.py` (#328) and `p_speed.py` (#347,
+Plackett-Luce or Henery. The models are in `models/speed.py`, `a593b4c:models/speed_runs.py`, `a593b4c:models/speed_horse.py` and
+`a593b4c:models/speed_prior.py`; the runs are `studies/speed_run.py` (#305), `a593b4c:studies/speed_prior_run.py` (#328) and `a593b4c:studies/p_speed.py` (#347,
 #753). The source is the netkeiba JRA store, so the figures are public. Jump races are excluded. **No export exists
 on disk**: the run predates #753's export code, and there is no `p-speed-japan-*.parquet` under `features/japan/`.
 
@@ -241,25 +241,25 @@ on disk**: the run predates #753's export code, and there is no `p-speed-japan-*
 |---|---|---|---|---|---|---|
 | `top3_time_s` (race target) | `src/horsetrack/countries/japan/studies/speed_run.py:173` | store `runners.finish_pos`, `finish_time_s` | the mean over 1st, 2nd, and the 3rd-placed runners as one slot at their mean, using timed runners only | result (post + 30 min) | race with no timed placed runner: dropped | seconds |
 | par keys `track, surface, distance, layout, rail, class_level` | `src/horsetrack/countries/japan/studies/speed_run.py:134-141` | `races.venue, surface, distance_m, course_config, rail_setting, race_class` | categorical cell | card | null: "unknown" (rail is unknown on every race, layout on most, per `speed-japan.md`) | category |
-| `result_available_utc` | `src/horsetrack/countries/japan/models/speed_runs.py:149`; lag `studies/speed_run.py:116` | post time | post_utc + 30 min (an owner rule; its truth is an assumption in the ledger) | — | no post time: race dropped | — |
-| `par(cell)` | `src/horsetrack/countries/japan/models/speed.py:382` (fit `:242`) | training races | ML par per cell under a Student-t error (5 df, `studies/p_speed.py:115`) | fitted on the fold's training races | unseen cell: race not predicted (counted) | seconds |
+| `result_available_utc` | `a593b4c:src/horsetrack/countries/japan/models/speed_runs.py:149`; lag `studies/speed_run.py:116` | post time | post_utc + 30 min (an owner rule; its truth is an assumption in the ledger) | — | no post time: race dropped | — |
+| `par(cell)` | `src/horsetrack/countries/japan/models/speed.py:382` (fit `:242`) | training races | ML par per cell under a Student-t error (5 df, `a593b4c:studies/p_speed.py:115`) | fitted on the fold's training races | unseen cell: race not predicted (counted) | seconds |
 | day variant v(day, track, surface) | `src/horsetrack/countries/japan/models/speed.py:401-410` | that day's group results | posterior mean from residuals of races published strictly before t; prior N(0, τ²) | at t: same-day results published before t | nothing published: the prior | seconds |
 | `expected_top3_time` | `src/horsetrack/countries/japan/models/speed.py:439-445` | the two rows above | par + variant mean + γ·pace_r | at t | — | seconds |
-| `style` | `src/horsetrack/countries/japan/models/speed_runs.py:234` (`_styles`, `:196`) | `runners.running_positions`, `field_size` | #129's first-corner rule: the most frequent style over the newest 5 starts with a first-corner position, ties to the more forward style | starts published strictly before t | none: null (no style slope) | category |
-| `early_pos_mean3` | `src/horsetrack/countries/japan/models/speed_runs.py:235` (`_early`, `:209`; per start `:165`) | as above | the mean over the newest 3 starts of (first-corner position − 1)/(field size − 1) | as above | none: NaN | 0-1 |
-| `weight_kg` | `src/horsetrack/countries/japan/models/speed_runs.py:150` | `runners.actual_wt_kg` | weight carried | card | missing: race not predicted (counted) | kg, centred at the fit runs' mean (`speed_horse.py:382`) |
-| `pace_r` | `src/horsetrack/countries/japan/models/speed_horse.py:167-178` | `early_pos_mean3` of the card | the race's mean non-null early_pos_mean3 less the fit runs' mean (`:381`) | at t | no value in the race: 0 (no pace term) | centred |
-| θ_i(t) | Kalman filter in `src/horsetrack/countries/japan/models/speed_horse.py` (`_forward`, `:240`); drift `:659` | the horse's timed runs vs their baselines | random walk: variance + drift × days (drift ∈ {0, 0.004} s²/day, `studies/p_speed.py:102`), prior N(m0, s0²) | runs published strictly before t | no run: the population prior | seconds |
-| `mu_s` | `src/horsetrack/countries/japan/models/speed_horse.py:661-667` | the rows above | E[top3] + m0 + θ̃ + (b[style] − γ)·pace_r + w·(weight − w_ref) | at t | — | seconds |
-| `sd_s` | `src/horsetrack/countries/japan/models/speed_horse.py:673` | the rows above | sqrt(Var θ + k(σ² + V_card)) | at t | — | seconds |
-| `p_speed` | `src/horsetrack/countries/japan/models/speed_horse.py:752-775`; scale `studies/p_speed.py:386`, fitted on earlier folds up to train_end (`:405`) | `mu_s` | PL: softmax(−(mu − min)/scale), with scale = 1 / the conditional-logit coefficient. Henery: P(fastest) for normal times. | at t | — | probability |
-| **member `logp_<method>:drift=<d>:t_df=none`** | `src/horsetrack/countries/japan/studies/p_speed.py:632`, `:646` | `p_speed` | ln p_speed per normal grid point. The stem `p_speed_v1` uses `logp_pl:drift=0.004:t_df=none`. | **predicted at the off** (`DECISION_MIN = 0`, `:116`) | — | log-probability |
-| carry-over variant prior (`CarryOverPrior`) | `src/horsetrack/countries/japan/models/speed_prior.py:62` | earlier days, or the same day's other surface | previous_day (half-life decay) / other_surface (weight) / both | before t | — | not used by p_speed's export |
-| `same_day_bias` | `src/horsetrack/countries/japan/models/speed_horse.py:778` | the day's published results | draw-third and style mean of (nf − pos)/(nf − 1) − 0.5, unshrunk | before t | none: 0 | not used by the member. E32 (`studies/same_day_bias.py`) uses `handicap/track_bias` instead. |
+| `style` | `a593b4c:src/horsetrack/countries/japan/models/speed_runs.py:234` (`_styles`, `:196`) | `runners.running_positions`, `field_size` | #129's first-corner rule: the most frequent style over the newest 5 starts with a first-corner position, ties to the more forward style | starts published strictly before t | none: null (no style slope) | category |
+| `early_pos_mean3` | `a593b4c:src/horsetrack/countries/japan/models/speed_runs.py:235` (`_early`, `:209`; per start `:165`) | as above | the mean over the newest 3 starts of (first-corner position − 1)/(field size − 1) | as above | none: NaN | 0-1 |
+| `weight_kg` | `a593b4c:src/horsetrack/countries/japan/models/speed_runs.py:150` | `runners.actual_wt_kg` | weight carried | card | missing: race not predicted (counted) | kg, centred at the fit runs' mean (`a593b4c:models/speed_horse.py:382`) |
+| `pace_r` | `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py:167-178` | `early_pos_mean3` of the card | the race's mean non-null early_pos_mean3 less the fit runs' mean (`:381`) | at t | no value in the race: 0 (no pace term) | centred |
+| θ_i(t) | Kalman filter in `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py` (`_forward`, `:240`); drift `:659` | the horse's timed runs vs their baselines | random walk: variance + drift × days (drift ∈ {0, 0.004} s²/day, `a593b4c:studies/p_speed.py:102`), prior N(m0, s0²) | runs published strictly before t | no run: the population prior | seconds |
+| `mu_s` | `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py:661-667` | the rows above | E[top3] + m0 + θ̃ + (b[style] − γ)·pace_r + w·(weight − w_ref) | at t | — | seconds |
+| `sd_s` | `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py:673` | the rows above | sqrt(Var θ + k(σ² + V_card)) | at t | — | seconds |
+| `p_speed` | `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py:752-775`; scale `a593b4c:studies/p_speed.py:386`, fitted on earlier folds up to train_end (`:405`) | `mu_s` | PL: softmax(−(mu − min)/scale), with scale = 1 / the conditional-logit coefficient. Henery: P(fastest) for normal times. | at t | — | probability |
+| **member `logp_<method>:drift=<d>:t_df=none`** | `a593b4c:src/horsetrack/countries/japan/studies/p_speed.py:632`, `:646` | `p_speed` | ln p_speed per normal grid point. The stem `p_speed_v1` uses `logp_pl:drift=0.004:t_df=none`. | **predicted at the off** (`DECISION_MIN = 0`, `:116`) | — | log-probability |
+| carry-over variant prior (`CarryOverPrior`) | `a593b4c:src/horsetrack/countries/japan/models/speed_prior.py:62` | earlier days, or the same day's other surface | previous_day (half-life decay) / other_surface (weight) / both | before t | — | not used by p_speed's export |
+| `same_day_bias` | `a593b4c:src/horsetrack/countries/japan/models/speed_horse.py:778` | the day's published results | draw-third and style mean of (nf − pos)/(nf − 1) − 0.5, unshrunk | before t | none: 0 | not used by the member. E32 (`a593b4c:studies/same_day_bias.py`) uses `handicap/track_bias` instead. |
 
 | | |
 |---|---|
-| duplicates | Same-day track state is also built as: `research/same_day_mining.py` (draw and style bias, market calibration by style); `handicap/track_bias.py` (#138, E32); `speed_horse.same_day_bias`. Style and early position are #129's code, reused (the same formula). `research/draw_mining.py`'s running-style bias and JRDB's pace forecast are other versions. Weight is also `research/market_form.py`'s weight against the race standard and `draw_mining`'s weight against the field. θ overlaps #91's rating (results), JRDB IDM, and the frame's `mining_dm`/`mining_tm` (JRA-VAN time indices). See also the handicap speed study (#219). |
+| duplicates | Same-day track state is also built as: `a593b4c:research/same_day_mining.py` (draw and style bias, market calibration by style); `a593b4c:handicap/track_bias.py` (#138, E32); `speed_horse.same_day_bias`. Style and early position are #129's code, reused (the same formula). `a593b4c:research/draw_mining.py`'s running-style bias and JRDB's pace forecast are other versions. Weight is also `research/market_form.py`'s weight against the race standard and `draw_mining`'s weight against the field. θ overlaps #91's rating (results), JRDB IDM, and the frame's `mining_dm`/`mining_tm` (JRA-VAN time indices). See also the handicap speed study (#219). |
 | evidence | `docs/experiments/speed-japan.md`: the race-level same-day variant clearly improves the top-3 time forecast. Its "Carry-over" section: the previous-day prior helps on a day's first races, and the other-surface prior alone hurts. `docs/experiments/p-speed-japan.md`, "What this rules out": at the final price a gain is ruled out above a small bound (normal error); standalone it is far behind the market; the pooled weight is negative. The Student-t points are underpowered (#651, pending). `docs/ledger.md` row E39 (#347). |
 
 ### Open questions for the owner
@@ -278,13 +278,13 @@ on disk**: the run predates #753's export code, and there is no `p-speed-japan-*
 
 ---
 
-## How level-1 members reach the C4 stack (`research/member_exports.py` #1024, `models/stacking.py`, `models/meta.py`)
+## How level-1 members reach the C4 stack (`a593b4c:research/member_exports.py` #1024, `models/stacking.py`, `models/meta.py`)
 
 These are features of the stack, not new raw features.
 
-**Export to members** (`research/member_exports.py`):
+**Export to members** (`a593b4c:research/member_exports.py`):
 
-- `LEVEL1` maps stem → (export, column, transform) (`src/horsetrack/countries/japan/research/member_exports.py:58-68`):
+- `LEVEL1` maps stem → (export, column, transform) (`a593b4c:src/horsetrack/countries/japan/research/member_exports.py:58-68`):
   - `rating_v1` ← `logp`
   - `ability_v1` ← ln `p_ability`
   - `ix_<block>_v1` ← `u_<block>`
@@ -322,15 +322,15 @@ These are features of the stack, not new raw features.
   An optional (ln q)² term is available.
 - Segment interactions add m_k × z_j terms.
 - The C4 ensemble uses the offset form with `era_pre_reform` as its only segment column, and only when the
-  training rows hold both eras (`research/ensemble.py:524-533`). It fits at `ln_q_final` and predicts at
+  training rows hold both eras (`a593b4c:research/ensemble.py:524-533`). It fits at `ln_q_final` and predicts at
   `ln_q_proj`.
 
 **Which members the stacks take:**
 
-- `ensemble.V2_GROUPS` (`src/horsetrack/countries/japan/research/ensemble.py:154-168`): board_flow, board_crosspool,
+- `ensemble.V2_GROUPS` (`a593b4c:src/horsetrack/countries/japan/research/ensemble.py:154-168`): board_flow, board_crosspool,
   board_absorption, draw, form_ae, debut, layoff, jrdb_v1, same_day and the eight gbm v1 variants.
-- `stack_v3.V3_GROUPS` (`research/stack_v3.py:75`): v2's set with jrdb_v2 in place of jrdb_v1.
-- The debut/maiden segment (`research/ensemble.py:179-191`): v2's set plus comparables_v1.
+- `stack_v3.V3_GROUPS` (`a593b4c:research/stack_v3.py:75`): v2's set with jrdb_v2 in place of jrdb_v1.
+- The debut/maiden segment (`a593b4c:research/ensemble.py:179-191`): v2's set plus comparables_v1.
 - **No level-1 stem appears in any of them.**
 
 | stack feature | where | formula | missing | scaling | era |

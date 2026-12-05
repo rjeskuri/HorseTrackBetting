@@ -12,10 +12,10 @@ error. Seven modules build one:
 | C1 structural | `models/nowcast.py` | #85 | our own logs and JRA-VAN history | the D2 grid (60, 30, 16, 5, 2, 1 min) | phi x board + (1 - phi) x a logistic-normal late composition | can be loaded behind the shadow's draws interface (`models/v0/loader.py`); not the current pointer |
 | v0 drift | `models/v0/nowcast.py` | #116 | our own logs | the D2 grid | shrunk mean move per (pool, tau, odds band) | **yes**: `current.json` "nowcast" is a v0 fit (#796's live fit) |
 | v0 fold drift | `models/v0/nowcast_folds.py` | #794, #795, #796 | JRA-VAN history | T-11, T-6 at their real ages | the same cells, one fit per walk-forward fold, with an era term | the live fit (`live_fit`) is the pointer above |
-| T-6 v1 | `models/v0/nowcast_t6.py` | #1050 | JRA-VAN history | T-6 | band cells, ridge, gradient boosting | features only (`nowcast_t6_live`), no live fit, no caller |
-| T-6 v2 | `models/v0/nowcast_t6_v2.py` | #1091 | JRA-VAN history | T-6 | #1050's boosting plus six packs | features only (`nowcast_t6_live`), no live fit, no caller |
-| Team-Nave late | `models/v0/nowcast_tn.py` | #1135 | Team-Nave (frame `tn_late_t<k>`) | T-6 to T-1, pooled | increment over T-6 v2: ridge, boosting, inner-CV `select` | features only (`nowcast_tn_live`), no live fit, no caller |
-| Late panel | `research/late_panel.py` | #1092 | our own logs | T-6 to T-1.5 | T-6 v1 carried forward plus a ridge, leave one day out | features only (`late_inputs_live`), no caller |
+| T-6 v1 | `a593b4c:models/v0/nowcast_t6.py` | #1050 | JRA-VAN history | T-6 | band cells, ridge, gradient boosting | features only (`nowcast_t6_live`), no live fit, no caller |
+| T-6 v2 | `a593b4c:models/v0/nowcast_t6_v2.py` | #1091 | JRA-VAN history | T-6 | #1050's boosting plus six packs | features only (`nowcast_t6_live`), no live fit, no caller |
+| Team-Nave late | `a593b4c:models/v0/nowcast_tn.py` | #1135 | Team-Nave (frame `tn_late_t<k>`) | T-6 to T-1, pooled | increment over T-6 v2: ridge, boosting, inner-CV `select` | features only (`nowcast_tn_live`), no live fit, no caller |
+| Late panel | `a593b4c:research/late_panel.py` | #1092 | our own logs | T-6 to T-1.5 | T-6 v1 carried forward plus a ridge, leave one day out | features only (`late_inputs_live`), no caller |
 
 Shared notation: O is a Win price (decimal odds), q = (1/O) normalised over the runners priced on that board, and
 y = ln O_final - ln O_t is the target. Every model below predicts y and projects ln O_hat = ln O_t + y_hat. "Final" is
@@ -95,18 +95,18 @@ It supplies `ln_q_proj` for most mining families (the fold nowcasts under `model
 The final Win price predicted at T-6 from the T-6 board, the T-11 to T-6 move, and the race type. Flat races only:
 jump races are dropped and counted. Six variants: band cells, ridge, and four HistGradientBoosting grid points. They
 are fitted per walk-forward fold from 2020-Q1 and exported out of fold as `ln_q_proj_t6v1`. Module:
-`src/horsetrack/countries/japan/models/v0/nowcast_t6.py`.
+`a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py`.
 
 | Name | module:line | Source | Formula | Known when | Missing | Scaling | Era | Live | Duplicates | Evidence |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `ln_o_t6` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:237` | JRA-VAN T-6 Win board (`history_checkpoint`) | ln O_T6 | stamp <= post - 6, read at post - 6 + lag_s | a runner unpriced at T-6 has no row | log | `era_pre` beside it | `nowcast_t6_live` (display-only, no live fit) | `ln_o` (Team-Nave), `win_odds` (late panel, raw) | measured against #794's fold nowcast and the random walk (`docs/experiments/nowcast-t6-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-t6/japan-nowcast-t6-v1-7f7233e4fbc5-20261201T054857Z.md` |
-| `band` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:281` | O_T6 | `nowcast_v0.yaml` bands (as v0) | as above | never | one-hot in ridge; not an input to the boosting | as above | as above | v0's band | as above |
-| `m` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:229` | T-11 and T-6 Win boards | ln q_T6 - ln q_T11, each q normalised over its own board (a runner scratched between the boards stays in T-11's sum) | both boards by the history rule | **NaN** when unpriced at T-11 or there is no T-11 board; ridge: 0 plus a missing flag (:627); boosting: NaN native | raw (ridge penalty on the unstandardised value) | none | as above | `move_t6` (late panel: NaN unless the page clock updated), `move_t6` (Team-Nave: no update check), `path_move_early` (T-6 v2), draw's `late_move` (T-30 to checkpoint), move_interaction's observed move | as above |
-| `m_rank` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:233` | m | rank of m in the race (1 = the largest m; ties go to the lower horse number) | as above | NaN without m | rank | none | as above | none | as above |
-| `class_group` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:195` | the card `races.race_class` (store `races.parquet`) | `race_types.yaml` `class_group` map | the card (00:00 JST race day) | `unknown`; in the boosting, an `unknown` code is NaN | one-hot / categorical | none | as above | `race_types.segment_labels` class group (same map); T-6 v2's `rt_race_class` (the raw class) | as above |
-| `surface` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:196` | the card `races.surface` | turf or dirt (jump races dropped) | the card | `unknown` | one-hot / categorical | none | as above | many families read the card's surface | as above |
-| `field_band` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:192` | the count of runners priced on the T-6 Win board | <= 10, 11-14, 15-18 (`FIELD_EDGES`) | the T-6 board | never | categorical | none | as above | **different edges** in `race_types.yaml` `field_band` (<= 8, 9-12, 13+) | as above |
-| `era_pre` | `src/horsetrack/countries/japan/models/v0/nowcast_t6.py:551` | race date | race day < 2014-06-07 (`PRICE_ERA_START`) | known | never | 0/1 | **era indicator** (ridge, boosting); band cells use #794's era term | n/a | spine `era_pre_reform` (same date) | as above |
+| `ln_o_t6` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:237` | JRA-VAN T-6 Win board (`history_checkpoint`) | ln O_T6 | stamp <= post - 6, read at post - 6 + lag_s | a runner unpriced at T-6 has no row | log | `era_pre` beside it | `nowcast_t6_live` (display-only, no live fit) | `ln_o` (Team-Nave), `win_odds` (late panel, raw) | measured against #794's fold nowcast and the random walk (`docs/experiments/nowcast-t6-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-t6/japan-nowcast-t6-v1-7f7233e4fbc5-20261201T054857Z.md` |
+| `band` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:281` | O_T6 | `nowcast_v0.yaml` bands (as v0) | as above | never | one-hot in ridge; not an input to the boosting | as above | as above | v0's band | as above |
+| `m` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:229` | T-11 and T-6 Win boards | ln q_T6 - ln q_T11, each q normalised over its own board (a runner scratched between the boards stays in T-11's sum) | both boards by the history rule | **NaN** when unpriced at T-11 or there is no T-11 board; ridge: 0 plus a missing flag (:627); boosting: NaN native | raw (ridge penalty on the unstandardised value) | none | as above | `move_t6` (late panel: NaN unless the page clock updated), `move_t6` (Team-Nave: no update check), `path_move_early` (T-6 v2), draw's `late_move` (T-30 to checkpoint), move_interaction's observed move | as above |
+| `m_rank` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:233` | m | rank of m in the race (1 = the largest m; ties go to the lower horse number) | as above | NaN without m | rank | none | as above | none | as above |
+| `class_group` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:195` | the card `races.race_class` (store `races.parquet`) | `race_types.yaml` `class_group` map | the card (00:00 JST race day) | `unknown`; in the boosting, an `unknown` code is NaN | one-hot / categorical | none | as above | `race_types.segment_labels` class group (same map); T-6 v2's `rt_race_class` (the raw class) | as above |
+| `surface` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:196` | the card `races.surface` | turf or dirt (jump races dropped) | the card | `unknown` | one-hot / categorical | none | as above | many families read the card's surface | as above |
+| `field_band` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:192` | the count of runners priced on the T-6 Win board | <= 10, 11-14, 15-18 (`FIELD_EDGES`) | the T-6 board | never | categorical | none | as above | **different edges** in `race_types.yaml` `field_band` (<= 8, 9-12, 13+) | as above |
+| `era_pre` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6.py:551` | race date | race day < 2014-06-07 (`PRICE_ERA_START`) | known | never | 0/1 | **era indicator** (ridge, boosting); band cells use #794's era term | n/a | spine `era_pre_reform` (same date) | as above |
 
 The ridge design (`_ridge_design` :622) adds the interactions m x band and m x class group. The boosting
 (`_hgb_matrix` :673) sees `ln_o_t6`, m, `m_rank`, class group, surface, field band and `era_pre`. It is early-stopped
@@ -127,7 +127,7 @@ on the latest tenth of each fold's training days.
 
 #1050's rows and inputs (all of the T-6 v1 table above, by reference) plus six packs. Each pack is added alone to
 #1050's `hgb-d5-lr0.1`, and `all` adds every pack. Exported out of fold as `ln_q_proj_t6v2`. Module:
-`src/horsetrack/countries/japan/models/v0/nowcast_t6_v2.py`. The `cross-pool` variant is the offset the Team-Nave
+`a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6_v2.py`. The `cross-pool` variant is the offset the Team-Nave
 model learns on (`OFFSET_VARIANT`).
 
 Known when, for every board column: rows readable by the T-6 history board (stamp + lag_s, never inside
@@ -138,7 +138,7 @@ them natively. Scaling: none (boosting). Era: #1050's `era_pre`, plus the year t
 
 | Name | module:line | Source | Formula | Missing | Live | Duplicates | Evidence |
 |---|---|---|---|---|---|---|---|
-| `path_n` | `src/horsetrack/countries/japan/models/v0/nowcast_t6_v2.py:371` | every JRA-VAN Win capture from the T-20 board to T-6 | the number of path points in the race (the same value for every runner) | 0 points gives NaN for the others | `nowcast_t6_live` | `n_snapshots_10m` (Team-Nave, per board) | measured against v1, v0 and the random walk (`docs/experiments/nowcast-t6-v2-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-t6-v2/japan-nowcast-t6-v2-307bc514c26d-20261204T025055Z.md` |
+| `path_n` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_t6_v2.py:371` | every JRA-VAN Win capture from the T-20 board to T-6 | the number of path points in the race (the same value for every runner) | 0 points gives NaN for the others | `nowcast_t6_live` | `n_snapshots_10m` (Team-Nave, per board) | measured against v1, v0 and the random walk (`docs/experiments/nowcast-t6-v2-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-t6-v2/japan-nowcast-t6-v2-307bc514c26d-20261204T025055Z.md` |
 | `path_move_early` | `...nowcast_t6_v2.py:358` | path | ln q on the latest point by T-11 less ln q on the runner's first point | NaN without either | as above | `m` (v1) spans T-11 to T-6; this spans T-20 to T-11 | as above |
 | `path_slope` | `...nowcast_t6_v2.py:363` | path | least-squares slope of ln q on minutes | NaN with fewer than 2 points | as above | `velocity` (Team-Nave: one interval only) | as above |
 | `path_vol` | `...nowcast_t6_v2.py:364` | path | sqrt(sum of squared moves / minutes spanned) | as above | as above | none | as above |
@@ -186,7 +186,7 @@ One pooled model over the decision times T-6 to T-1 on Team-Nave's late boards. 
 #1091's T-6 forecast: target y - d6, prediction y_hat = d6 + f(x). Variants: rw, t6v2, ridge, two boosting settings,
 and `select` (feature set x ridge penalty x half-life chosen by inner chronological CV on winner log-likelihood).
 Rows that are not executable are predicted but never trained on. Module:
-`src/horsetrack/countries/japan/models/v0/nowcast_tn.py`. It reads the frame directly (`load_frame` :1559, the
+`a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_tn.py`. It reads the frame directly (`load_frame` :1559, the
 columns of `frame_columns` :356).
 
 Known when, for every board column: block `tn_late_t<k>`, each pool's `board_available` board (rule 2, #1147) at
@@ -197,7 +197,7 @@ features standardised per fold on training rows (`_standardise` :811), with NaN 
 
 | Name | module:line | Source | Formula | Missing | Live | Duplicates | Evidence |
 |---|---|---|---|---|---|---|---|
-| `ln_o` | `src/horsetrack/countries/japan/models/v0/nowcast_tn.py:508` | `tn_late_t<k>_win_odds` | ln O_k | runner unpriced at k: no row | `nowcast_tn_live` (display-only) | `ln_o_t6` (v1), `win_odds` (late panel) | measured against rw and t6v2, plus the Win policy against both nulls (`docs/experiments/nowcast-tn-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-tn/japan-nowcast-tn-v2-1dc88ab595a2-20261205T022712Z.md` |
+| `ln_o` | `a593b4c:src/horsetrack/countries/japan/models/v0/nowcast_tn.py:508` | `tn_late_t<k>_win_odds` | ln O_k | runner unpriced at k: no row | `nowcast_tn_live` (display-only) | `ln_o_t6` (v1), `win_odds` (late panel) | measured against rw and t6v2, plus the Win policy against both nulls (`docs/experiments/nowcast-tn-japan.md`, "What this rules out"); the figures are withheld; private `$HORSETRACK_DATA_DIR/reports/nowcast-tn/japan-nowcast-tn-v2-1dc88ab595a2-20261205T022712Z.md` |
 | `ln_q` | `...nowcast_tn.py:509` | as above | ln of the normalised 1/O over the race's runners priced at k | as above | as above | every family's ln q | as above |
 | `stamp_offset_s` | `...nowcast_tn.py:523` | `tn_late_t<k>_stamp_utc`, spine `post_utc` | post - stamp, in seconds | NaN without either | as above | v0's tau (discrete) | as above |
 | `age_s` | `...nowcast_tn.py:564` | `tn_late_t<k>_age_s` | (post - k) - stamp, in seconds | as given | as above | `path_age`, `page_age_min` | as above |
@@ -227,7 +227,7 @@ features standardised per fold on training rows (`_standardise` :811), with NaN 
 
 The sub-T-6 panel from our own JRA odds logs, one row per race x runner x k for k in 6, 5, 4, 3, 2.5, 2 and 1.5 min.
 It carries a descriptive late forecast: the T-6 v1 forecast carried forward as an offset, plus a ridge fitted
-**leave one day out**. Module: `src/horsetrack/countries/japan/research/late_panel.py`. Each pool's board at k is
+**leave one day out**. Module: `a593b4c:src/horsetrack/countries/japan/research/late_panel.py`. Each pool's board at k is
 `late_window.board_at`'s: the latest capture whose rows of that pool were fetched by post - k. A row fetched later is
 never read.
 
@@ -236,7 +236,7 @@ with **no flag** (:472).
 
 | Name | module:line | Source | Formula | Known when | Missing | Live | Duplicates | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| `win_odds` | `src/horsetrack/countries/japan/research/late_panel.py:341` | logged Win board at k | O_k (raw, not logged) | fetched by post - k | runner unpriced: no row | `late_inputs_live` | `ln_o` (Team-Nave), `ln_o_t6` | descriptive only: "Nothing yet" (`docs/experiments/late-panel-japan.md`, "What this rules out"); private `$HORSETRACK_DATA_DIR/reports/late-panel-japan.md` |
+| `win_odds` | `a593b4c:src/horsetrack/countries/japan/research/late_panel.py:341` | logged Win board at k | O_k (raw, not logged) | fetched by post - k | runner unpriced: no row | `late_inputs_live` | `ln_o` (Team-Nave), `ln_o_t6` | descriptive only: "Nothing yet" (`docs/experiments/late-panel-japan.md`, "What this rules out"); private `$HORSETRACK_DATA_DIR/reports/late-panel-japan.md` |
 | `page_age_min` | `...late_panel.py:342` | the board's page clock | (post - k) - page clock, in minutes | as above | NaN without a clock | yes | `age_s`, `path_age` | as above |
 | `move_t11`, `move_t6` | `...late_panel.py:347` | Win boards at k and at post - 11 / post - 6 | ln q_k - ln q_ref | as above | **NaN unless the board at k has a later page clock than the reference** (`updated_*`) | yes | Team-Nave `move_*` (0 on a repeat), v1 `m` | as above |
 | `updated_t11`, `updated_t6` | `...late_panel.py:345` | page clocks | the board at k is newer than the reference | as above | False without both clocks | yes | Team-Nave's `executable` "new decision" test | as above |
@@ -268,25 +268,25 @@ nearly every consumer as outcomes only and are not listed per consumer.
 
 | Block | Consumer (read at) | Columns read | Used as | Block rule / availability |
 |---|---|---|---|---|
-| `spine` | every frame reader; `research/move_interaction.py:1762`, `research/watch_confirm.py:2089` read it straight from the files | keys, `venue`, `race_no`, `post_utc`, `era_pre_reform` | keys, decision times; the era is recomputed from the date in money_flow (`research/money_flow.py:391`) and T-6 v1 rather than read | runners rule: 00:00 JST race day; no avail column |
-| `card` | `research/debut_mining.py:678` | `race_class`, `surface`, `distance_m`, `trainer_code` | debut segment and A/E cells | races/runners offset 00:00 JST race day (`field_size`, `is_scratched` are the accepted results-derived leak) |
-| `card` | `research/draw_mining.py:484`, `:513` | `venue`, `surface`, `distance_m`, `rail_setting`, `draw`, `actual_wt_kg`, `is_scratched` | draw-bias cell, weight vs field | as above |
-| `card` | `research/layoff_mining.py:413` | `jockey_code`, `trainer_code`, `actual_wt_kg` | trainer layoff A/E, weight | as above |
-| `card` | `research/same_day_mining.py:613` | `surface`, `distance_m`, `draw`, `jockey_code`, `is_scratched` | same-day bias cells | as above |
-| `card` | `research/absorption_mining.py:422`, `research/absorption_interactions.py:861` | `surface` | going-change grouping | as above |
+| `spine` | every frame reader; `a593b4c:research/move_interaction.py:1762`, `a593b4c:research/watch_confirm.py:2089` read it straight from the files | keys, `venue`, `race_no`, `post_utc`, `era_pre_reform` | keys, decision times; the era is recomputed from the date in money_flow (`research/money_flow.py:391`) and T-6 v1 rather than read | runners rule: 00:00 JST race day; no avail column |
+| `card` | `a593b4c:research/debut_mining.py:678` | `race_class`, `surface`, `distance_m`, `trainer_code` | debut segment and A/E cells | races/runners offset 00:00 JST race day (`field_size`, `is_scratched` are the accepted results-derived leak) |
+| `card` | `a593b4c:research/draw_mining.py:484`, `:513` | `venue`, `surface`, `distance_m`, `rail_setting`, `draw`, `actual_wt_kg`, `is_scratched` | draw-bias cell, weight vs field | as above |
+| `card` | `a593b4c:research/layoff_mining.py:413` | `jockey_code`, `trainer_code`, `actual_wt_kg` | trainer layoff A/E, weight | as above |
+| `card` | `a593b4c:research/same_day_mining.py:613` | `surface`, `distance_m`, `draw`, `jockey_code`, `is_scratched` | same-day bias cells | as above |
+| `card` | `a593b4c:research/absorption_mining.py:422`, `a593b4c:research/absorption_interactions.py:861` | `surface` | going-change grouping | as above |
 | `card` | `research/race_types.py:182` (through `mask_at`) | `race_class`, `surface`, `distance_m`, `weight_type` | segment labels | as above, masked at post - k |
-| `card` | `models/v0/nowcast_tn.py:1559`; `research/flag_timing.py:1051`, `research/flag_timing_v2.py:1938` | `race_class`, `surface` | class group, surface; jump filter | as above |
-| `card_weights` | `research/layoff_mining.py:413` | `horse_wt_kg` | body weight vs own median | gate post_utc - 60 min (always open at T-11/T-6) |
-| `card_going` | `research/absorption_mining.py:422` | `going` + `card_going_avail_utc` | going change (gated on its avail) | gate post_utc - 60 min |
-| `card_going` | `research/draw_mining.py:513`; `research/race_types.py:182` | `going` | sire-going cell; going label | as above (draw reads the value without its avail column, safe only for k <= 60) |
-| `pedigree` | `research/draw_mining.py:513` | `ped_sire_name`, `ped_sire_lineage_name` | sire line | static (`horse_pedigree`) |
-| `sale` | `research/debut_mining.py:678` | `sale_price_yen` | sale price | column rule `sales.available_utc` (latest sale before the race) |
-| `runner_extra` | `research/debut_mining.py:678` (`runner_extra_avail_utc` checked at :684) | `runner_extra_owner_code` | owner debut A/E | `runner_extras` offset 00:00 JST race day |
-| `runs` (long) | `research/debut_mining.py:625`, `research/layoff_mining.py:388` | horse, date, jurisdiction, surface, distance, trainer/jockey, weight, finish, `win_odds`, scratched | form history, strictly before race day in each family | `horse_runs`: a run is known from 00:00 JST the next day |
-| `board_t11`, `board_t6` | `research/money_flow.py:465`, `research/cross_pool_mining.py:496`, `research/same_day_mining.py:613`, `research/ensemble_gbm.py:1161`, `research/race_types.py:182`; files direct in `research/move_interaction.py:1769`, `research/watch_confirm.py:2069` | `board_t<k>_win_odds` | ln q at the checkpoint (market term), same_day's favourite q, the fav and field labels, the decision price | odds_timeseries; JRA-VAN boards at stamp <= post - k, read at stamp + lag_s (`history_checkpoint`) |
-| `captures` (long) | `research/money_flow.py:458`, `research/absorption_mining.py:419`, `research/absorption_interactions.py:860`, `research/cross_pool_mining.py:533`, `research/cross_pool_lead.py:1111`, `research/draw_mining.py:518`, `research/ensemble_gbm.py:1181` (feeds `rule_features`); live `board/ensemble_live.py:253` (`panel_values`) | `stamp_utc`, `min_to_post`, `win_odds`, `place_lo`/`place_hi`, `scratched`, the four pool totals, `avail_utc` (cross_pool_lead) | every board-flow, cross-pool, absorption, trajectory, sales, timing and late-move feature | odds_timeseries; `avail_utc` = stamp + lag_s; families filter on stamp <= post - k themselves |
-| `pairs_board` (pairs) | `research/cross_pool_mining.py:534`, `research/cross_pool_lead.py:1112` | `pool`, `pair`, `checkpoint`, `odds` | Quinella and bracket implied shares, Quinella lead | odds_timeseries, avail |
-| `tn_late_t<k>` (k = 15, 11 .. 1) | `models/v0/nowcast_tn.py:1559` (t1-t7, t11, t6); `research/flag_timing.py:1051`, `research/flag_timing_v2.py:1938` (all k) | `win_odds`, `stamp_utc`, `prev_stamp_utc`, `prev_win_odds`, `age_s`, `n_snapshots_10m`, `win_avail_utc` (v2 and tn), `post_close` (v1) | the board, velocity, acceleration, executability | `avail` (set in the block): `board_available` at post - k + Team-Nave's lag, cutoff post - k (rule 2; the frozen v1 family names rule 1) |
+| `card` | `a593b4c:models/v0/nowcast_tn.py:1559`; `a593b4c:research/flag_timing.py:1051`, `a593b4c:research/flag_timing_v2.py:1938` | `race_class`, `surface` | class group, surface; jump filter | as above |
+| `card_weights` | `a593b4c:research/layoff_mining.py:413` | `horse_wt_kg` | body weight vs own median | gate post_utc - 60 min (always open at T-11/T-6) |
+| `card_going` | `a593b4c:research/absorption_mining.py:422` | `going` + `card_going_avail_utc` | going change (gated on its avail) | gate post_utc - 60 min |
+| `card_going` | `a593b4c:research/draw_mining.py:513`; `research/race_types.py:182` | `going` | sire-going cell; going label | as above (draw reads the value without its avail column, safe only for k <= 60) |
+| `pedigree` | `a593b4c:research/draw_mining.py:513` | `ped_sire_name`, `ped_sire_lineage_name` | sire line | static (`horse_pedigree`) |
+| `sale` | `a593b4c:research/debut_mining.py:678` | `sale_price_yen` | sale price | column rule `sales.available_utc` (latest sale before the race) |
+| `runner_extra` | `a593b4c:research/debut_mining.py:678` (`runner_extra_avail_utc` checked at :684) | `runner_extra_owner_code` | owner debut A/E | `runner_extras` offset 00:00 JST race day |
+| `runs` (long) | `a593b4c:research/debut_mining.py:625`, `a593b4c:research/layoff_mining.py:388` | horse, date, jurisdiction, surface, distance, trainer/jockey, weight, finish, `win_odds`, scratched | form history, strictly before race day in each family | `horse_runs`: a run is known from 00:00 JST the next day |
+| `board_t11`, `board_t6` | `research/money_flow.py:465`, `a593b4c:research/cross_pool_mining.py:496`, `a593b4c:research/same_day_mining.py:613`, `a593b4c:research/ensemble_gbm.py:1161`, `research/race_types.py:182`; files direct in `a593b4c:research/move_interaction.py:1769`, `a593b4c:research/watch_confirm.py:2069` | `board_t<k>_win_odds` | ln q at the checkpoint (market term), same_day's favourite q, the fav and field labels, the decision price | odds_timeseries; JRA-VAN boards at stamp <= post - k, read at stamp + lag_s (`history_checkpoint`) |
+| `captures` (long) | `research/money_flow.py:458`, `a593b4c:research/absorption_mining.py:419`, `a593b4c:research/absorption_interactions.py:860`, `a593b4c:research/cross_pool_mining.py:533`, `a593b4c:research/cross_pool_lead.py:1111`, `a593b4c:research/draw_mining.py:518`, `a593b4c:research/ensemble_gbm.py:1181` (feeds `rule_features`); live `board/ensemble_live.py:253` (`panel_values`) | `stamp_utc`, `min_to_post`, `win_odds`, `place_lo`/`place_hi`, `scratched`, the four pool totals, `avail_utc` (cross_pool_lead) | every board-flow, cross-pool, absorption, trajectory, sales, timing and late-move feature | odds_timeseries; `avail_utc` = stamp + lag_s; families filter on stamp <= post - k themselves |
+| `pairs_board` (pairs) | `a593b4c:research/cross_pool_mining.py:534`, `a593b4c:research/cross_pool_lead.py:1112` | `pool`, `pair`, `checkpoint`, `odds` | Quinella and bracket implied shares, Quinella lead | odds_timeseries, avail |
+| `tn_late_t<k>` (k = 15, 11 .. 1) | `a593b4c:models/v0/nowcast_tn.py:1559` (t1-t7, t11, t6); `a593b4c:research/flag_timing.py:1051`, `a593b4c:research/flag_timing_v2.py:1938` (all k) | `win_odds`, `stamp_utc`, `prev_stamp_utc`, `prev_win_odds`, `age_s`, `n_snapshots_10m`, `win_avail_utc` (v2 and tn), `post_close` (v1) | the board, velocity, acceleration, executability | `avail` (set in the block): `board_available` at post - k + Team-Nave's lag, cutoff post - k (rule 2; the frozen v1 family names rule 1) |
 
 The market-form family (`research/market_form.py` `load_runs`) and `board/ensemble_live.py`'s form history read the
 jravan `runners`/`races` store tables, **not** the frame's `runs` block. So two form histories exist. JRDB (`jrdb_mining`)
@@ -335,21 +335,21 @@ in `board/plans_live.py:238`. Training used the fold nowcasts' `ln_q_proj`.
 |---|---|---|---|
 | money flow (`money_flow.FEATURE_COLUMNS`, member `board_flow_v1`) | `research/money_flow.py` on the capture panel | `ensemble_live.member_inputs_live` (`board/ensemble_live.py:236`) | **live** (the same code path), but no member live fit is persisted (#992) |
 | market form (`market_form.FEATURES`, member `form_ae_v1`) | `research/market_form.py` / `market_form_run.py` | `member_inputs_live` via `market_form.features_at` | **live**, the same caveat |
-| cross-pool (`board_crosspool_v1`) | `research/cross_pool_mining.py` | none | no |
-| absorption (`board_absorption_v1`, `absorption_ix_*`) | `research/absorption_mining.py`, `absorption_interactions.py` | none (scratch timing would need the live panel) | no |
-| draw (`draw_v1`) | `research/draw_mining.py` | none | no |
-| layoff (`layoff_v1`) | `research/layoff_mining.py` | none | no |
-| same-day (`same_day_v1`) | `research/same_day_mining.py` | none | no |
-| debut (`debut_v1`, segment stack) | `research/debut_mining.py` | none | no |
-| JRDB (`jrdb_v1`, `jrdb_v2`) | `research/jrdb_mining.py` | none | no |
-| GBM members (`gbm_*_v1`, `gbm_*_v2`) and `rule_features` packs | `research/ensemble_gbm.py`, `research/rule_features.py` | none; `ensemble_p` cannot evaluate a tree model | no |
-| level-1 exports (rating, ability, interactions, competition, lineage, p_speed) | `research/member_exports.py` | none | no (and not in any stack) |
+| cross-pool (`board_crosspool_v1`) | `a593b4c:research/cross_pool_mining.py` | none | no |
+| absorption (`board_absorption_v1`, `absorption_ix_*`) | `a593b4c:research/absorption_mining.py`, `a593b4c:research/absorption_interactions.py` | none (scratch timing would need the live panel) | no |
+| draw (`draw_v1`) | `a593b4c:research/draw_mining.py` | none | no |
+| layoff (`layoff_v1`) | `a593b4c:research/layoff_mining.py` | none | no |
+| same-day (`same_day_v1`) | `a593b4c:research/same_day_mining.py` | none | no |
+| debut (`debut_v1`, segment stack) | `a593b4c:research/debut_mining.py` | none | no |
+| JRDB (`jrdb_v1`, `jrdb_v2`) | `a593b4c:research/jrdb_mining.py` | none | no |
+| GBM members (`gbm_*_v1`, `gbm_*_v2`) and `rule_features` packs | `a593b4c:research/ensemble_gbm.py`, `a593b4c:research/rule_features.py` | none; `ensemble_p` cannot evaluate a tree model | no |
+| level-1 exports (rating, ability, interactions, competition, lineage, p_speed) | `a593b4c:research/member_exports.py` | none | no (and not in any stack) |
 | v0 drift projection | `models/v0/nowcast.py`, `nowcast_folds.live_fit` | `current.json` "nowcast" via `models/v0/loader.py`; `board/best_bets.py` projects with it | **live** |
 | C1 structural projection | `models/nowcast.py` | `ShadowNowcast`, only if the pointer names a C1 fit | loadable, not current |
-| T-6 v1 inputs | `models/v0/nowcast_t6.py` | `nowcast_t6_live` (`models/v0/nowcast_t6.py:289`) | features only: no live fit, no caller |
-| T-6 v2 inputs (path, cross-pool, volume, race type) | `models/v0/nowcast_t6_v2.py` | `nowcast_t6_live` (`models/v0/nowcast_t6_v2.py:797`, rule 2 by default) | features only; the model view is `NOT_LIVE`; no live fit, no caller |
-| Team-Nave late inputs | `models/v0/nowcast_tn.py` | `nowcast_tn_live` (`models/v0/nowcast_tn.py:645`) on live `teamnave_odds` rows | features only; `d6` is NaN live (no offset); no live fit, no caller |
-| late panel inputs | `research/late_panel.py` | `late_inputs_live` (`research/late_panel.py:395`) | features only; no card, so labels are `unknown`; no caller |
+| T-6 v1 inputs | `a593b4c:models/v0/nowcast_t6.py` | `nowcast_t6_live` (`a593b4c:models/v0/nowcast_t6.py:289`) | features only: no live fit, no caller |
+| T-6 v2 inputs (path, cross-pool, volume, race type) | `a593b4c:models/v0/nowcast_t6_v2.py` | `nowcast_t6_live` (`a593b4c:models/v0/nowcast_t6_v2.py:797`, rule 2 by default) | features only; the model view is `NOT_LIVE`; no live fit, no caller |
+| Team-Nave late inputs | `a593b4c:models/v0/nowcast_tn.py` | `nowcast_tn_live` (`a593b4c:models/v0/nowcast_tn.py:645`) on live `teamnave_odds` rows | features only; `d6` is NaN live (no offset); no live fit, no caller |
+| late panel inputs | `a593b4c:research/late_panel.py` | `late_inputs_live` (`a593b4c:research/late_panel.py:395`) | features only; no card, so labels are `unknown`; no caller |
 | T-11 / T-6 boards | `snapshot.history_checkpoint` (stamp + lag) | `snapshot.live_checkpoint_by_stamp` (page clock floored to the minute, first fetch), both via `board_available` | **live**, one rule (#1141) |
 | segment labels | `research/race_types.segment_labels` | the same function on the live card (`ensemble_live.entry_for`) | live |
 | era segment | `era_pre_reform` | fixed 0 (`LIVE_SEGMENTS`) | live by construction |

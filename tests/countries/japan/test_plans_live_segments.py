@@ -1,15 +1,14 @@
 """Ticket #1033, review round 1: a segment plan family's rows keep their segment, on the leaderboard
 (`research/leaderboard_backfill.py`) and on /best (`board/plans_live.py`).
 
-`japan-plans-seg-debut-maiden-v1` (`research.plans_run.SEGMENTS["debut_maiden"]`) is scored on
-the debut and maiden races only, from the segment stack's p. Its family id starts with
-`japan-plans-`, so the plan adapter and /best both read it. Contract pinned here:
+`japan-plans-seg-debut-maiden-v1` was scored on the debut and maiden races only, from the segment
+stack's p. Its family id starts with `japan-plans-`, so the plan adapter and /best both read it.
+Contract pinned here:
 
 - `leaderboard_backfill.legacy_rows(registry)`: every row of a segment plan family states its race
-  type. Its `segment` is not "all" and names the segment ("debut_maiden"), so the run must carry the
-  segment to its records (for example params["segment"]). The format of the label is the coder's
-  choice. Rows of a plan family without a segment (v1, v2) keep segment "all". The segment family
-  loses no row: it has as many rows as v2 run on the same grid.
+  type. Its `segment` is not "all" and names the segment ("debut_maiden"), read from the record's
+  params["segment"]. Rows of a plan family without a segment (v2) keep segment "all". The segment
+  family loses no row: it has as many rows as v2 on the same grid.
 - `plans_live.race_plan(race, rows=..., ...)`: a segment family's row is a candidate only for a
   race whose `research.race_types.segment_labels` (its card's race_class and surface, the board)
   match the segment, here debut_maiden "yes" (a DEBUT or MAIDEN race). Every other race never
@@ -17,15 +16,16 @@ the debut and maiden races only, from the segment stack's p. Its family id start
   takes the best all-race row, or has no plan when only segment rows are eligible. A debut or
   maiden race takes the segment row when it ranks first and buys on the board.
 
-The segment rows come from the real path: `plans_run.run_study` for the segment family and for v2
-on `plans_run_support`'s synthetic races and stacks (the same world as
-research/test_ensemble_segments.py), then `legacy_rows`. Whatever label the coder gives the rows
-reaches `race_plan` unchanged. For /best those rows get a shrunk return and counts above the
-thresholds (`dataclasses.replace`); the build would set these. The race, board, live fits and
-member inputs are `best_bets_fakes`' (as test_plans_live.py). The pointer has the all-race
-"ensemble" entry and a "debut_maiden" segment entry with the same steered fit, so p, and with it
-the expected tickets worked out by hand, is the same whichever entry a race reads. Every value is
-made up (D21).
+#1227 archived the writer (`research.plans_run`); its records stay in the registry, so the rows
+come from hand-made records shaped as it wrote them (one per variant x checkpoint: params
+selection, kind, rule, pool, ci_level, the segment family's params["segment"], a cover variant's
+params["pairing"]; development 'return_per_100', 'n_meetings', 'gain_per_100'), then
+`legacy_rows`. Whatever label the adapter gives the rows reaches `race_plan` unchanged. For /best
+those rows get a shrunk return and counts above the thresholds (`dataclasses.replace`); the build
+would set these. The race, board, live fits and member inputs are `best_bets_fakes`' (as
+test_plans_live.py). The pointer has the all-race "ensemble" entry and a "debut_maiden" segment
+entry with the same steered fit, so p, and with it the expected tickets worked out by hand, is the
+same whichever entry a race reads. Every value is made up (D21).
 """
 
 from __future__ import annotations
@@ -33,15 +33,13 @@ from __future__ import annotations
 import dataclasses
 import importlib
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from horsetrack.core import paths
-from horsetrack.core.eval import holdout as holdout_module
 from horsetrack.core.eval.leaderboard import LeaderboardRow
-from horsetrack.core.eval.registry import RunRecord
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.countries.japan.board.snapshot import RaceBoard
 from horsetrack.countries.japan.models.v0.loader import EnsembleEntry
 from horsetrack.countries.japan.models.v0.shadow_values import ShadowModels
@@ -55,9 +53,7 @@ from decision_fakes import shipped_primary_min
 from shadow_fakes import FakeWin
 
 UTC = timezone.utc
-RESEARCH_TESTS = Path(__file__).resolve().parent / "research"  # plans_run_support's folder
 SEG_PLANS = "japan-plans-seg-debut-maiden-v1"
-SEG_STACK = "stack_seg_debut_maiden_v1"
 V2_PLANS = "japan-plans-v2"
 NAME = "debut_maiden"
 SEGMENT = (("debut_maiden", "yes"),)
@@ -73,12 +69,6 @@ class _Module:
 pl = _Module()
 
 
-def plans_run():
-    from horsetrack.countries.japan.research import plans_run as module
-
-    return module
-
-
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     d = tmp_path / "data"
@@ -87,45 +77,59 @@ def data_dir(tmp_path, monkeypatch):
     return d
 
 
-# =========================================================================== the plan runs
+# =========================================================================== the plan records
 #
-# plans_run_support's races with their card's class, as in research/test_ensemble_segments.py:
-# A1, B1 and B2 are maiden or debut races, A2 and C1 class races. The segment stack's p is the
-# reference's decoy numbers. The all-race v2 stack's p is the reference's stack numbers.
+# One grid for both families: (pool, cover_n, k) at T-11 and T-6, the cover variant paired with
+# its upside-only twin, each rule's placebo a comparator, and one variant with no bet.
 
-SEG_CLASS = {
-    "A1": "MAIDEN",
-    "A2": "C1",
-    "B1": "DEBUT",
-    "B2": "MAIDEN",
-    "C1": "G3",
-    "PRE": "MAIDEN",
-    "NOORD": "DEBUT",
-    "NOFIT": "MAIDEN",
-    "HELD": "MAIDEN",
-}
-NO_SEG_P = frozenset({("B2", 11)})
+GRID = (("WIN", None, 2.0), ("QUINELLA", None, 1.25), ("QUINELLA", 2, 1.25), ("WIN", None, 1.1))
+NO_BET = ("WIN", None, 1.1)
+CHECKPOINTS = (11, 6)
 
 
-def plan_races(P) -> list:
-    order = ("PRE", "A1", "HELD", "A2", "NOORD", "B1", "B2", "NOFIT", "C1")
-    return [dataclasses.replace(P.make_race(n), race_class=SEG_CLASS[n]) for n in order]
+def _variant(pool, cover_n, k, checkpoint, *, placebo=False) -> str:
+    n = "-" if cover_n is None else str(cover_n)
+    name = f"{pool}|cover{n}|k{k:g}@T-{checkpoint}"
+    return f"placebo:{name}" if placebo else name
 
 
-def plan_oof(P, against: str) -> pd.DataFrame:
-    rows = []
-    for name in P.CARD:
-        for row in P.oof_rows(name):
-            stem, ck = row["member"].rsplit("-t", 1)
-            ck = int(ck)
-            if stem == P.STACK:  # the reference's stack numbers: the all-race stack
-                rows.append({**row, "member": f"{against}-t{ck}"})
-            elif name != "C1" and (name, ck) not in NO_SEG_P:  # the decoy numbers
-                rows.append({**row, "member": f"{SEG_STACK}-t{ck}"})
-    frame = pd.DataFrame(rows)
-    frame["horse_no"] = frame["horse_no"].astype("int64")
-    frame["member_train_end"] = pd.to_datetime(frame["member_train_end"]).astype("datetime64[ns]")
-    return frame
+def _dev(metric: str, value: float, lo=None, hi=None, n: int = 0) -> FoldMetric:
+    return FoldMetric(fold="development", metric=metric, value=value, lo=lo, hi=hi, n=n)
+
+
+def _plan_record(family, segment, spec, checkpoint, *, placebo, serial) -> RunRecord:
+    pool, cover_n, k = spec
+    params = {
+        "selection": f"predicted_final@T-{checkpoint}",
+        "kind": "comparator" if placebo else "rule",
+        "rule": f"{pool}: cover {cover_n}, upside k {k}; 100 yen a ticket",
+        "pool": pool,
+        "ci_level": 0.95,
+    }
+    if segment is not None:
+        params["segment"] = dict(segment)
+    metrics = []
+    if spec != NO_BET:
+        ret = 90.0 + 3.5 * serial
+        metrics += [_dev("return_per_100", ret, ret - 30.0, ret + 31.5, 120 + serial)]
+        metrics += [_dev("n_meetings", float(20 + serial), n=120 + serial)]
+    if cover_n is not None:
+        params["pairing"] = {"rule": f"cover {cover_n} + upside vs upside only"}
+        metrics += [_dev("gain_per_100", 4.25, -6.0, 14.5, 80)]
+    return RunRecord(
+        hypothesis_id=f"E{serial}",
+        family_id=family,
+        variant=_variant(pool, cover_n, k, checkpoint, placebo=placebo),
+        ticket=1033 if segment is not None else 816,
+        git_sha="0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        data_builds={"results": "a" * 64},
+        sources=("jravan", "jra"),
+        fold_scheme="walk_forward:quarter:expanding:embargo7",
+        components={"plan": "synthetic"},
+        params=params,
+        metrics=tuple(metrics),
+        status="scored" if metrics else "failed",
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,39 +140,22 @@ class Board:
 
 @pytest.fixture(scope="module")
 def board(tmp_path_factory) -> Board:
-    """The segment family and v2, each frozen and run on the same races, then backfilled."""
+    """The segment family and v2, each run on the same grid, then backfilled."""
     root = tmp_path_factory.mktemp("plans-seg-rows").resolve()
-
-    def never(*args, **kwargs):
-        raise AssertionError("LockedHoldout.open was called: the plan runs never open it")
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.syspath_prepend(str(RESEARCH_TESTS))
-        P = importlib.import_module("plans_run_support")
-        mp.setenv(paths.DATA_DIR_VAR, str(root / "data"))
-        mp.setattr(holdout_module.LockedHoldout, "open", never)
-        pr = plans_run()
-        seg = pr.SEGMENTS[NAME]
-        assert seg["family_id"] == SEG_PLANS and seg["stack"] == SEG_STACK
-        assert pr.V2["family_id"] == V2_PLANS
-        oof = plan_oof(P, seg["against"])
-        assert seg["against"] == pr.V2["stack"], "premise: v2 reads the stack the family pairs with"
-        registry = P.temp_registry(root / "reg")
-        for names in (seg, pr.V2):
-            registry.freeze_family(names["family_id"], pr.family_spec(**names))
-            pr.run_study(
-                races=plan_races(P),
-                oof_p=oof,
-                nowcast_for=P.fold_nowcasts().nowcast_for,
-                ordering_for=P.ordering_folds().for_date,
-                registry=registry,
-                out_dir=root / "data" / "reports" / names["family_id"],
-                seed=P.SEED,
-                n_boot=P.N_BOOT,
-                **names,
-            )
-        rows = legacy_rows(registry)
-        records = {f: registry.records(f) for f in (SEG_PLANS, V2_PLANS)}
+    (root / "reg").mkdir()
+    registry = Registry(root / "reg" / "japan.jsonl", holdout_log=root / "holdout_log.jsonl")
+    serial = 0
+    for family, segment in ((SEG_PLANS, SEGMENT), (V2_PLANS, None)):
+        for checkpoint in CHECKPOINTS:
+            for spec in GRID:
+                for placebo in (False, True):
+                    serial += 1
+                    rec = _plan_record(
+                        family, segment, spec, checkpoint, placebo=placebo, serial=serial
+                    )
+                    registry.append(rec)
+    rows = legacy_rows(registry)
+    records = {f: registry.records(f) for f in (SEG_PLANS, V2_PLANS)}
     return Board(rows, records)
 
 

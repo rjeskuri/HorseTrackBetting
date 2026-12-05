@@ -4,7 +4,8 @@ What the janitor sweep (#1186, 2026-12-05) moved, removed or condensed, and wher
 files: in git history at `d4e33c9`, the sweep's base (`git show d4e33c9:<path>`). Data-folder files: under
 `$HORSETRACK_DATA_DIR/archive/2026-12-05/<same relative path>`. Nothing in the registry, `docs/ledger.md` or
 `docs/experiments/registry/` was touched, and no raw data was moved. Every removal was checked first with
-`grep -rln <file name> tests src scripts .github docs`.
+`grep -rln <file name> tests src scripts .github docs`. Later passes have their own sections below, each naming the
+commit that last holds what it removed.
 
 ## Repository
 
@@ -135,3 +136,69 @@ Kept because the ticket is open: #1027, #1032, #1143 (owner: keep #1143's paths)
 ###1188 (live sessions), and #228, #304, #323, #343, #35, #353, #414, #430, #464, #465, #572, #580, #617, #629, #715,
 ###862, #864, #89, #920 (status blocked, proposed or needs-input; most are clean, about 650-700 MB each). Also kept: the
 local research worktree (not a ticket, never pushed).
+
+## Tier 1 of the test triage (#1227, 2026-12-05)
+
+The owner archived the 81 shelved research modules together with the tests that cover only them (triage: the private
+`reports/janitor-review-2026-12-05/astra-tests-1.md` and `astra-tests-2.md`). Everything removed was last present at
+`a593b4c`, main just before this change: `git show a593b4c:<path>` gives the full text, `git ls-tree -r --name-only
+a593b4c -- src tests` the old tree. No result, report or registry record was touched: the registry, `docs/ledger.md`,
+`docs/experiments/` (reports and the registry summary), the leaderboard, the holdout logs and every file under
+`$HORSETRACK_DATA_DIR` are as they were, so each archived study's rows still rank. `tests/test_archive_tier1.py` pins
+that no kept module imports or names an archived one and that the CLI keeps every other command.
+
+| What | Change | Full text |
+|---|---|---|
+| 81 modules under `src/horsetrack/countries/japan/` (listed below) | removed | `git show a593b4c:src/horsetrack/countries/japan/<dir>/<module>.py` |
+| 40 CLI commands registered from them in `src/horsetrack/cli.py` (listed below) | removed; `japan mining money-flow` and every other command kept | `git show a593b4c:src/horsetrack/cli.py` |
+| 116 test files covering only those modules (100 test modules, 16 helpers) | removed | `git show a593b4c:tests/<path>` |
+| 11 test files that also covered kept code | the archived modules' tests cut out, the rest kept | `git show a593b4c:tests/<path>` |
+| `research/watch_confirm.py`'s `placebo_full`, `_settle`, `WATCH`, `CONFIRM`, `CHECKPOINTS` | copied unchanged into `research/nulls.py`, which read them from there | `git show a593b4c:src/horsetrack/countries/japan/research/watch_confirm.py` |
+| `docs/feature-catalogue.md` and its parts | each reference to an archived module prefixed `a593b4c:` | edits only |
+| `docs/golden.md`, `MODEL_CARD.md`, `docs/modeling.md`, `docs/architecture.md` | archived modules and commands dropped from the module index and the register, or marked archived | edits only |
+
+The modules, by folder under `src/horsetrack/countries/japan/`:
+
+- `betting/` (1): hedge.
+- `handicap/` (3): track_bias, track_bias_null, track_bias_report.
+- `models/` (11): competition, decision, exotic, interactions, lineage, meld, meta_adapter, shadow, speed_horse,
+  speed_prior, speed_runs.
+- `models/v0/` (3): nowcast_t6, nowcast_t6_v2, nowcast_tn.
+- `research/` (35): absorption_interactions, absorption_mining, bet_ledger, board_shape, coplacer_refine,
+  cross_pool_lead, cross_pool_mining, debut_mining, draw_mining, ensemble, ensemble_gbm, exacta_ceiling,
+  exacta_loss_avoidance, flag_timing, flag_timing_v2, hedge_day, hedge_run, joined_coverage, jrdb_mining, late_confirm,
+  late_innovation, late_panel, late_window, layoff_mining, member_exports, member_filter, move_interaction, plans_run,
+  race_type_search, rule_features, same_day_mining, stack_v3, tyb_lag, watch_confirm, win5_study.
+- `studies/` (28): avoidance, avoidance_price, beta_clustered, board_quality, board_vs_final, calibrated_market,
+  competition, coplacer, debut_prior, entropy_tail, exotic_c5, form_bands, form_bands_net, handicap_speed, interactions,
+  jrdb_board, late_path, late_path_study, lineage, meld, p_speed, same_day_bias, selection, selection_run, shadow_run,
+  speed_prior_run, tail_beta, tail_hinge.
+
+The commands: `japan` win5-study, exacta-ceiling, late-path-study, nowcast-t6, nowcast-t6-v2, nowcast-tn,
+selection-run, competition-study, debut-prior, exotic-c5, interaction-study, lineage-study, joined-coverage,
+member-filter, ensemble-gbm, ensemble, stack-v3, plans-run, watch-confirm, move-interaction, absorption-interactions,
+board-shape, coplacer-refine, cross-pool-lead, race-types, hedge, hedge-day, late-window, late-panel, late-confirm,
+late-innovation, flag-timing, tyb-lag; `japan mining` same-day, layoff, absorption, cross-pool, draw, debut, jrdb.
+
+The tests, by folder: `tests/` 5 (with `nowcast_tn_synth.py`), `tests/countries/japan/` 50 (with seven `*_synth.py`
+worlds), `tests/countries/japan/research/` 45 (with six `*_support.py` helpers), `tests/countries/japan/handicap/` 10
+(with `day_variance_store.py`), `tests/countries/japan/models/` 3, `tests/countries/japan/studies/` 2 (with
+`exotic_c5_world.py`) and `tests/countries/japan/betting/` 1. The test files cut down rather than removed:
+`tests/core/eval/test_segment_roi.py`, `tests/countries/japan/models/test_v0_loader.py`,
+`tests/countries/japan/research/{test_day_cap_research,test_leaderboard_backfill,test_win5_study}.py`,
+`tests/countries/japan/{test_plans_live_segments,test_speed_horse,test_speed_prior,test_study_sources}.py`,
+`tests/test_eval_protocol_v2.py` and `tests/test_protocol_2_nulls.py`.
+
+Checked and kept on purpose:
+
+- Five config files only archived modules read, each the pre-registered input of a frozen family (its values are in
+  that family's frozen spec): `countries/japan/config/{avoidance_price,board_vs_final,jrdb_board,late_path,
+  selection_family}.yaml`.
+- The pre-registration specs of archived studies, as records of what was frozen:
+  `docs/specs/{exacta-ceiling-prereg,exotic-c5-prereg,debut-prior-prereg,shadow-calibration-prereg,
+  win5-carryover-study}.md` (their run commands are gone), and the precedent citations in `docs/specs/as-of.md`,
+  `board-feed.md`, `features.md` and `spread-scan-prereg.md`.
+- `research/nulls.py`'s `spec_body` text still names `watch_confirm.placebo_full`: it is the text the protocol-2
+  families froze in their specs (hashed in the registry), so a body built today matches theirs.
+- The append-only docs (the ledger, the study reports, the registry summary) and the leaderboard: historical prose,
+  untouched.
