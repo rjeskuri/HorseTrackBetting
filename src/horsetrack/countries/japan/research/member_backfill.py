@@ -764,7 +764,8 @@ def _keys(values) -> np.ndarray:
 def _losses(preds: pd.DataFrame, races: set[str], outcomes: pd.DataFrame) -> pd.Series:
     """Per race of `races`, the winner log loss of `preds` (p renormalised over the starters)."""
     race = _keys(preds["race_id"])
-    at = np.isin(race, np.array(sorted(races), dtype=object))
+    # a set lookup per row: np.isin on object arrays compares every row with every race
+    at = np.fromiter((r in races for r in race), dtype=bool, count=len(race))
     rows = pd.DataFrame(
         {
             "race_id": race[at],
