@@ -258,3 +258,46 @@ None yet; any follow-up is filed `status:proposed` under epic #1136 after the ru
 - **Leaderboard.** The private leaderboard (`horsetrack japan leaderboard`) holds 37 v2 rows: 26 variant rows and
   11 pairing rows. Of these, 3 are ranked, 14 are listed but not ranked and 20 are descriptive.
 - Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.
+
+### Re-run on the full flat universe: `japan-flag-timing-v2-flat` (2026-12-05)
+
+- **Why.** The first v2 run above was scored on a narrowed universe: 719 debut and maiden flat races (the
+  incumbent's exports held 740 races at both checkpoints), not the 3,406 flat races of v1's run. #1148's
+  protocol-2 rerun had rewritten `stack_c4_v2_flat_r100q0` on v2's members including `debut_v1`, a DEBUT and
+  MAIDEN member present since 2026-12-04, and the v2 stack drops every race a present member lacks
+  (`absent='drop'`). The owner decided on 2026-12-05 that JRDB and debut join the stack in #1160, so the
+  incumbent this ticket means is v2's members without `debut_v1`. The shared exports' problem is filed as #1180;
+  those files belong to #1148's records and are left as they are. The first v2 run stays on the record, as an
+  exploratory read.
+- **Incumbent.** `stack_c4_v2_nodebut_flat_r100q0` at T-11 and T-6, its own member under
+  `$HORSETRACK_DATA_DIR/features/japan/members/`, written by `horsetrack japan flag-timing export-incumbent`
+  (`flag_timing_v2.export_incumbent`, never over an existing file). It is #1045's flat grid point (ridge 100, no
+  quadratic, flat only), refitted out of fold through `watch_confirm`'s `_prepare` and `_points` on v2's members
+  less `debut_v1`. `jrdb_v1` has no export and is left out as missing, so 15 members are stacked. It covers 3,412
+  races at T-11, 3,445 at T-6 and 3,406 at both, on 181 race days from 2025-04-05 to 2026-11-23. No holdout day
+  is read, and the mining frame's jump races are left out. Its stack folds' train_ends are those of #1148's
+  protocol-2 folds.
+- **Spec and records.** `japan-flag-timing-v2-flat`, spec sha256 `0d33b7088b3e...`. It was frozen by
+  `freeze --v2 --family-id japan-flag-timing-v2-flat` after the export and before
+  `run --v2 --family-id japan-flag-timing-v2-flat` read a row. The design is v2's, unchanged: the same 26 variants,
+  rule, margin, stage, nulls and thresholds. Only the incumbent differs. The frozen body names the incumbent and
+  how it was exported (members, the excluded member and why, the point), and names the first v2 run as an
+  exploratory read seen before this freeze. 26 records, none failed, each carrying git `62551fe`.
+- **Coverage (counts of races and days only).** 3,325 development flat races on 177 race days (2025-04-05 to
+  2026-11-23: 1,501 races on 79 days in 2025, 1,824 races on 98 days in 2026), 466 meetings. Dropped before
+  scoring: 81 vendor-gap races, 0 jump races, 0 races without both exports. Holdout: 0 holdout days in the inputs,
+  and `LockedHoldout` was never opened. Every race has a board at every k. Boards not out in time: 1,639 races at
+  T-3, 3,200 at T-2 and 3,317 at T-1. The timed and dynamic variants decide on 3,325 races under each arrival
+  scenario.
+- **Private report.** `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v2-flat-00127a1eeae54cb9.md`
+  (the same sections as v2's report).
+- **Leaderboard.** The private leaderboard was rebuilt after a backup. It holds 37 rows of this family: 26 variant
+  rows and 11 pairing rows. Of these, 3 are ranked, 14 are listed but not ranked and 20 are descriptive. The public
+  leaderboard and the registry summary are not regenerated here.
+- **Stated limitation: the dynamic variant's stage extrapolates in age.** The pooled stage is fitted on the
+  playable blocks' boards (T-6, T-3 and T-2), so it learns its rho x age_s term only over those boards' ages. At D
+  the dynamic variant applies the stage to the latest board out by D, whose age_s is larger than the ages the stage
+  was fitted on. The rho x age_s term is then used outside the range it was fitted over, so the dynamic rows
+  measure an extrapolated stage, not the stage on boards like the ones it learnt from. A later family should fit
+  the stage on boards with the ages it is applied to, or bound age_s; this one keeps the frozen design.
+- Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.
