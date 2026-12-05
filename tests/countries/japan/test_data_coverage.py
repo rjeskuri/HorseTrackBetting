@@ -377,6 +377,28 @@ def test_every_input_names_layers_a_role_and_existing_supplies() -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_no_supply_names_a_table_its_source_retired() -> None:
+    """A retired table is no longer built (`SourceConfig.retired_tables`, #1198), so no input may
+    be supplied by it; a source without a config file (jravan) retires nothing."""
+    from horsetrack.core.config import load_source
+
+    config_dir = REPO_ROOT / "src" / "horsetrack" / "countries" / "japan" / "config"
+    retired = {
+        source: set(load_source("japan", source).retired_tables)
+        if (config_dir / f"{source}.yaml").is_file()
+        else set()
+        for source in SOURCES
+    }
+    assert {"horse_runs", "horses", "meetings"} <= retired["jra"]  # the check has teeth
+    named = sorted(
+        f"{inp.name}: {s.source}/{s.table}.{s.column}"
+        for inp in cv.load_inputs()
+        for s in inp.supplies
+        if s.table in retired.get(s.source, set())
+    )
+    assert not named, "supplies name retired tables:\n" + "\n".join(named)
+
+
 def test_every_layer_of_the_stack_has_an_input() -> None:
     covered = {layer for inp in cv.load_inputs() for layer in inp.layers}
     assert LAYERS <= covered, f"no input in {sorted(LAYERS - covered)}"

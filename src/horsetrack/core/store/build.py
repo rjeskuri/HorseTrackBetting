@@ -85,6 +85,7 @@ class BuildSummary:
     extra_columns: dict[str, list[str]] = field(default_factory=dict)  # dropped parser columns
     parser_versions: dict[str, str] = field(default_factory=dict)
     rows: dict[str, int] = field(default_factory=dict)
+    retired: list[str] = field(default_factory=list)  # tables the source retired: not written
     enrichment: dict[str, Any] = field(default_factory=dict)
     date_min: str | None = None
     date_max: str | None = None
@@ -108,6 +109,8 @@ class BuildSummary:
             f"rows: {rows}",
             f"race dates: {self.date_min} .. {self.date_max}",
         ]
+        if self.retired:
+            out.append(f"retired, not built: {', '.join(self.retired)}")
         if e:
             out.append(
                 f"runners enriched from horse_runs: {e['matched']} of {e['eligible']} starters"
@@ -751,9 +754,13 @@ def build_tables(
     page_types: list[str] | None = None,
     workers: int | None = None,
     limit: int | None = None,
+    retired: Iterable[str] = (),
 ) -> BuildSummary:
     """Parse what is new, then rewrite every table. `page_types` / `limit` (pages per type, newest
-    keys first) restrict the parsing of this run only. Safe to run while a backfill adds pages."""
+    keys first) restrict the parsing of this run only. Safe to run while a backfill adds pages.
+    `retired`: the tables the source retired (`SourceConfig.retired_tables`), never written; a
+    file of one already on disk is left as it is. Runners are still enriched from the parsed
+    horse_runs rows whether or not that table is retired."""
     started = time.monotonic()
     summary = BuildSummary(source)
     going_type = getattr(get_adapter(source), "going_page_type", None)
@@ -780,13 +787,16 @@ def build_tables(
         frames, included = _collect(cache, wanted, summary)
 
     present_types = {page_type for page_type, _ in wanted}
-    tables = _assemble(frames, source, summary, present_types, going_pages)
+    assembled = _assemble(frames, source, summary, present_types, going_pages)
+    retired = set(retired)
+    summary.retired = [name for name in schemas.TABLES if name in retired]
+    tables = {name: frame for name, frame in assembled.items() if name not in retired}
     _write_tables(tables, processed_dir(source))
 
     included = _account(summary, pages, jobs, included)
     summary.snapshot_id = snapshot_id(included)
     summary.rows = {name: len(frame) for name, frame in tables.items()}
-    races = tables["races"]
+    races = assembled["races"]
     run_dates = races.loc[races["status"].eq("run"), "race_date"].dropna()
     summary.date_min = min(run_dates).isoformat() if len(run_dates) else None
     summary.date_max = max(run_dates).isoformat() if len(run_dates) else None
