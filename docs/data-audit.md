@@ -4,9 +4,9 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ## Flags
 
-- Store tables no frame block reads (18 of 58): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/races, jra/runners, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions, jravan/workouts
+- Store tables no frame block reads (17 of 58): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/races, jra/runners, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions
 - Tables no block reads with no reason (not retired, kept or Hong Kong) (0): none
-- Frame blocks declared but not built (16 of 79): board_eve, board_morning, board_t60, board_t30, board_t20, jrdb_joa, log_t3, log_t2, log_pairs, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6
+- Frame blocks declared but not built (16 of 80): board_eve, board_morning, board_t60, board_t30, board_t20, jrdb_joa, log_t3, log_t2, log_pairs, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6
 - Sources pulled but not parsed (25): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, jrdb/UKC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
 - Raw types expected but missing (licensed sources' withheld) (0): none
 - Store tables expected but missing (licensed sources' withheld) (0): none
@@ -30,7 +30,6 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - jravan/horse_runs: kept: built by `jravan horse-runs` from the jravan races and runners; the frame's runs block reads those tables and the form tables directly, so no module reads it today
 - jravan/meetings: kept: the race days `jrdb backfill` fetches (jrdb/backfill.py)
 - jravan/mining_prediction_versions: kept: every version of the JRA-VAN mining predictions, read by the debut mining study (the owner's rule C, jravan.mining.mining_at)
-- jravan/workouts: kept: read by the debut and layoff mining studies and the debut members; its frame block is being built in #1197
 - jra/horse_runs: retired, not built: empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table; JRA-VAN supplies every run (jravan/horse_runs, the frame's runs block)
 - jra/horses: retired, not built: empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table; JRA-VAN supplies the horse masters (jravan/horses)
 - jra/incidents: retired, not built: empty: the JRA results parser writes no incident rows (scratches, falls and demotions are runner columns), and no code reads the table
@@ -56,7 +55,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - refresh: JV-Link stored and time-series exports on the Windows VM, shipped by hand over SSH into raw/jravan/_incoming; `horsetrack japan jravan dump` into interim records, then the per-table commands (`jravan races`, `runners`, `timeseries`, ...)
 - raw types: _delta_843, probe, records, stored, timeseries
 - store tables: jravan/breeders, jravan/breeding_horses, jravan/career_counts, jravan/course_notes, jravan/dividends, jravan/exclusions, jravan/final_odds, jravan/form_races, jravan/form_runners, jravan/horse_extras, jravan/horse_pedigree, jravan/horse_runs, jravan/horses, jravan/jockeys, jravan/lineages, jravan/meetings, jravan/mining_prediction_versions, jravan/mining_predictions, jravan/odds_timeseries, jravan/owners, jravan/pool_votes, jravan/produce, jravan/race_extras, jravan/races, jravan/runner_extras, jravan/runners, jravan/sales, jravan/schedule, jravan/special_registrations, jravan/trainers, jravan/workouts
-- frame blocks: breeder_master, pedigree, ck_horse, ck_jockey, ck_trainer, course_note, pairs_board, y_price, exclusions, runs, horse_extra, horse_static, jockey_master, mining_dm, mining_tm, board_eve, board_morning, board_t60, board_t30, board_t20, board_t11, board_t6, captures, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6, owner_master, race_extra, race_extra_going, y_race_extra, card, card_going, y_result, spine, track_first, track_last, trainer_master, runner_extra, y_runner_extra, card_weights, log_t3, log_t2, special_reg, schedule, sale, tn_late_t15, tn_late_t11, tn_late_t10, tn_late_t9, tn_late_t8, tn_late_t7, tn_late_t6, tn_late_t5, tn_late_t4, tn_late_t3, tn_late_t2, tn_late_t1, wx_t180, wx_t60, wx_t0
+- frame blocks: breeder_master, pedigree, ck_horse, ck_jockey, ck_trainer, course_note, pairs_board, y_price, exclusions, runs, horse_extra, horse_static, jockey_master, mining_dm, mining_tm, board_eve, board_morning, board_t60, board_t30, board_t20, board_t11, board_t6, captures, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6, owner_master, race_extra, race_extra_going, y_race_extra, card, card_going, y_result, spine, track_first, track_last, trainer_master, runner_extra, y_runner_extra, card_weights, log_t3, log_t2, special_reg, schedule, sale, tn_late_t15, tn_late_t11, tn_late_t10, tn_late_t9, tn_late_t8, tn_late_t7, tn_late_t6, tn_late_t5, tn_late_t4, tn_late_t3, tn_late_t2, tn_late_t1, wx_t180, wx_t60, wx_t0, jv_workouts
 
 ### jrdb
 
@@ -680,5 +679,9 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - withheld (D21): reads a licensed table
 
 ### wx_t0
+
+- withheld (D21): reads a licensed table
+
+### jv_workouts
 
 - withheld (D21): reads a licensed table
