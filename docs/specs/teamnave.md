@@ -42,7 +42,10 @@ recorded), `pending` (neither), `abandoned` (each pulled kind of a race jravan m
 `no_race` (no reply cached, a permanent no-race recorded) and `not_pulled` (SANTAN); vendor gaps
 are not a status, they are in the coverage report's shares table; `build` writes `teamnave_odds`;
 `coverage` writes the private coverage report. `fetch` exits 1 when it stops early, with the
-reason.
+reason. `build` skips a reply it cannot read (not zstd, a `ret` that is not 0, a shape the parser
+refuses, such as labels out of order; #1220) and goes on: it prints each skipped path with its
+reason, the count per kind and year, and the unpaired FUKU and WIDE snapshots (see Replies). It
+exits 1 only on an I/O failure or a row that does not fit the table's schema.
 
 ## The race list
 
@@ -107,6 +110,14 @@ objects (the vendor's known issue without `opt=ALL`); they read the same. A pric
 zero, however spelt (`"0"`, `"0.0"`, `"00"`: a board before the votes), is unpriced, its row and
 stamp kept with null odds; `"取消"` scratched; `""` no combination (UMATAN's same-horse pairs,
 SANTAN's impossible ones): no row.
+
+FUKU and WIDE pair their `-min` and `-max` snapshots by the `rlsdttm` label, not by position: the
+vendor sometimes serves one more snapshot on one side (2022-11-27 Tokyo 4R WIDE: 179 and 180,
+#1220). `seq` is the snapshot's index in the `-min` list. A snapshot on the `-min` side only keeps
+its rows with null `odds_hi`; one on the `-max` side only gives no row; both are counted
+(`min_only`, `max_only`) and printed by `build`. A label repeated on one side pairs with the same
+repeat on the other. Labels both sides hold but in a different order are an unreadable reply,
+which `build` skips and counts per kind and year, never stopping.
 
 - `ret` 0: cached as served, an empty reply too (a bracket quinella pool that was not sold,
   races of 8 runners or fewer, answers ret 0 with no combination).
