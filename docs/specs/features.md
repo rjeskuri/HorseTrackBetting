@@ -227,6 +227,10 @@ mining DM/TM, every value a float64.
   G2 6, G1 7; `STYLE_CUTS` (0.15, 0.4, 0.7); `SMILE_BOUNDS` (1300, 1899, 2100, 2700) m;
   `HANDEDNESS` (JRA venues and the active NAR venues; Niigata's 1000 m straight is its own
   direction).
+- **DM and TM in the history build**: the frame's mining rows carry their record's creation stamp
+  (rule C of #406, no fallback), and in the backfilled history that stamp is after the post, so
+  the history build has DM and TM `not_yet_available` at both decision times (2026-12-05 build).
+  They take values only where a row was created before the decision, as on days logged live.
 
 | Feature | Definition | Missing |
 |---|---|---|
