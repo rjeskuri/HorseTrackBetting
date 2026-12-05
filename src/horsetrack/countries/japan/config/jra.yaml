@@ -13,6 +13,27 @@ hosts:
   db: https://db.netkeiba.com        # race lists and results (history); private use only
   race: https://race.netkeiba.com    # monthly calendar, five-run cards; private use only
 
+# Store tables `store build` no longer writes for jra (#1198): table -> why. Their old files are moved to the
+# data dir's archive by hand, never deleted; raw pages stay. Every other jra table is kept (data_audit.KEPT_TABLES).
+retired_tables:
+  horse_runs: >-
+    empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table;
+    JRA-VAN supplies every run (jravan/horse_runs, the frame's runs block)
+  horses: >-
+    empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table;
+    JRA-VAN supplies the horse masters (jravan/horses)
+  incidents: >-
+    empty: the JRA results parser writes no incident rows (scratches, falls and demotions are
+    runner columns), and no code reads the table
+  meetings: >-
+    a full duplicate of the JRA-VAN meetings table (jravan/meetings), and no code reads it; the
+    jra races still carry each race day and venue
+  running_comments: >-
+    empty: netkeiba co-running comment pages are not pulled or parsed for JRA, and no code reads
+    the table
+  sectionals: >-
+    empty: netkeiba sectional pages are not pulled or parsed for JRA, and no code reads the table
+
 # Short code -> netkeiba venue number (characters 5-6 of a race id) and the name the site prints.
 venues:
   SAP: {number: "01", name: 札幌}

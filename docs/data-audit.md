@@ -4,11 +4,39 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ## Flags
 
-- Store tables no frame block reads (24 of 64): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/horse_runs, jra/horses, jra/incidents, jra/meetings, jra/races, jra/runners, jra/running_comments, jra/sectionals, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions, jravan/workouts
-- Frame blocks declared but not built (28 of 79): board_eve, board_morning, board_t60, board_t30, board_t20, jrdb_kyi, jrdb_cyb, jrdb_joa, jrdb_tyb, jrdb_cha, y_jrdb_sed, y_jrdb_skb, log_t3, log_t2, log_pairs, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6, horse_static, track_first, track_last, wx_t180, wx_t60, wx_t0
-- Sources pulled but not parsed (26): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/_incoming, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, jrdb/UKC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
+- Store tables no frame block reads (18 of 58): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/races, jra/runners, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions, jravan/workouts
+- Tables no block reads with no reason (not retired, kept or Hong Kong) (0): none
+- Frame blocks declared but not built (16 of 79): board_eve, board_morning, board_t60, board_t30, board_t20, jrdb_joa, log_t3, log_t2, log_pairs, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6
+- Sources pulled but not parsed (25): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, jrdb/UKC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
 - Raw types expected but missing (licensed sources' withheld) (0): none
 - Store tables expected but missing (licensed sources' withheld) (0): none
+
+## Tables no block reads, and why
+
+- hkjc/dividends: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/horse_runs: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/horses: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/incidents: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/meetings: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/races: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/runners: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/running_comments: Hong Kong is paused: kept as ported, read by no block until it resumes
+- hkjc/sectionals: Hong Kong is paused: kept as ported, read by no block until it resumes
+- jra/dividends: kept: read by bets/settle.py, logger/compact.py and the studies; under D21 the only dividends whose figures may be public
+- jra/horse_pedigree: kept: the jrdb build merges JRDB UKC over it into jrdb_horse_pedigree, and the lineage study reads it
+- jra/races: kept: read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many studies; under D21 the only results source whose figures may be public
+- jra/runners: kept: read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many studies; under D21 the only results source whose figures may be public
+- jra/win5: kept: the WIN5 history; JRA-VAN dividends carry no WIN5
+- jravan/horse_runs: kept: built by `jravan horse-runs` from the jravan races and runners; the frame's runs block reads those tables and the form tables directly, so no module reads it today
+- jravan/meetings: kept: the race days `jrdb backfill` fetches (jrdb/backfill.py)
+- jravan/mining_prediction_versions: kept: every version of the JRA-VAN mining predictions, read by the debut mining study (the owner's rule C, jravan.mining.mining_at)
+- jravan/workouts: kept: read by the debut and layoff mining studies and the debut members; its frame block is being built in #1197
+- jra/horse_runs: retired, not built: empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table; JRA-VAN supplies every run (jravan/horse_runs, the frame's runs block)
+- jra/horses: retired, not built: empty: netkeiba horse pages are not pulled or parsed for JRA, and no code reads the table; JRA-VAN supplies the horse masters (jravan/horses)
+- jra/incidents: retired, not built: empty: the JRA results parser writes no incident rows (scratches, falls and demotions are runner columns), and no code reads the table
+- jra/meetings: retired, not built: a full duplicate of the JRA-VAN meetings table (jravan/meetings), and no code reads it; the jra races still carry each race day and venue
+- jra/running_comments: retired, not built: empty: netkeiba co-running comment pages are not pulled or parsed for JRA, and no code reads the table
+- jra/sectionals: retired, not built: empty: netkeiba sectional pages are not pulled or parsed for JRA, and no code reads the table
 
 ## Sources
 
@@ -26,7 +54,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 - withheld (D21)
 - refresh: JV-Link stored and time-series exports on the Windows VM, shipped by hand over SSH into raw/jravan/_incoming; `horsetrack japan jravan dump` into interim records, then the per-table commands (`jravan races`, `runners`, `timeseries`, ...)
-- raw types: _delta_843, _incoming, probe, records, stored, stored_shift, timeseries
+- raw types: _delta_843, probe, records, stored, timeseries
 - store tables: jravan/breeders, jravan/breeding_horses, jravan/career_counts, jravan/course_notes, jravan/dividends, jravan/exclusions, jravan/final_odds, jravan/form_races, jravan/form_runners, jravan/horse_extras, jravan/horse_pedigree, jravan/horse_runs, jravan/horses, jravan/jockeys, jravan/lineages, jravan/meetings, jravan/mining_prediction_versions, jravan/mining_predictions, jravan/odds_timeseries, jravan/owners, jravan/pool_votes, jravan/produce, jravan/race_extras, jravan/races, jravan/runner_extras, jravan/runners, jravan/sales, jravan/schedule, jravan/special_registrations, jravan/trainers, jravan/workouts
 - frame blocks: breeder_master, pedigree, ck_horse, ck_jockey, ck_trainer, course_note, pairs_board, y_price, exclusions, runs, horse_extra, horse_static, jockey_master, mining_dm, mining_tm, board_eve, board_morning, board_t60, board_t30, board_t20, board_t11, board_t6, captures, pairs_eve, pairs_morning, pairs_t60, pairs_t30, pairs_t20, pairs_t11, pairs_t6, owner_master, race_extra, race_extra_going, y_race_extra, card, card_going, y_result, spine, track_first, track_last, trainer_master, runner_extra, y_runner_extra, card_weights, log_t3, log_t2, special_reg, schedule, sale, tn_late_t15, tn_late_t11, tn_late_t10, tn_late_t9, tn_late_t8, tn_late_t7, tn_late_t6, tn_late_t5, tn_late_t4, tn_late_t3, tn_late_t2, tn_late_t1, wx_t180, wx_t60, wx_t0
 
@@ -51,7 +79,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - refresh: netkeiba pages through `horsetrack scrape` (core.ingest), the store by `horsetrack store build`; the pages before 2026-11-24 came with the HKTrack port
 - raw types: fixture, pedigree_card, racecard, racelist, result_live, results, win5_day, win5_probe, win5_year
 - raw files: 66,760; last run 2026-12-04
-- store tables: jra/dividends, jra/horse_pedigree, jra/horse_runs, jra/horses, jra/incidents, jra/meetings, jra/races, jra/runners, jra/running_comments, jra/sectionals, jra/win5
+- store tables: jra/dividends, jra/horse_pedigree, jra/races, jra/runners, jra/win5
 - frame blocks: none
 - missing raw types (expected, no file): none
 - missing store tables (expected, not built): none
@@ -70,7 +98,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 - refresh: `horsetrack japan weather fetch` by hand, then `horsetrack japan weather build`
 - raw types: amedas_hourly
-- raw files: 3,336; last run 2026-11-29
+- raw files: 3,348; last run 2026-12-05
 - store tables: jra/weather
 - frame blocks: wx_t180, wx_t60, wx_t0
 - missing raw types (expected, no file): none
@@ -143,21 +171,6 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - 2026-11-19 to 2026-11-19 (by scraped_utc); 32,668 rows on 1 days; 0 gap days
 - 13 columns; read by: none
 
-### jra/horse_runs
-
-- no race day; 0 rows
-- 23 columns; read by: none
-
-### jra/horses
-
-- no race day; 0 rows
-- 12 columns; read by: none
-
-### jra/incidents
-
-- no race day; 0 rows
-- 5 columns; read by: none
-
 ### jra/jrdb_exacta_odds
 
 - withheld (D21)
@@ -190,11 +203,6 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 - withheld (D21)
 
-### jra/meetings
-
-- 2010-01-05 to 2026-11-23; 4,873 rows; 1,831 race days; 0 races; 3 gap days
-- 8 columns; read by: none
-
 ### jra/odds_timeseries
 
 - 2026-11-21 to 2026-11-22; 675,366 rows; 2 race days; 24 races; 0 gap days
@@ -210,19 +218,9 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - 2010-01-05 to 2026-11-23; 824,386 rows; 1,831 race days; 58,406 races; 3 gap days
 - 40 columns; read by: none
 
-### jra/running_comments
-
-- no race day; 0 rows
-- 6 columns; read by: none
-
-### jra/sectionals
-
-- no race day; 0 rows
-- 10 columns; read by: none
-
 ### jra/weather
 
-- 2003-10-01 to 2026-11-01 (by obs_utc); 2,428,416 rows on 8,433 days; 0 gap days
+- 2003-10-01 to 2026-11-30 (by obs_utc); 2,436,756 rows on 8,461 days; 0 gap days
 - 10 columns; read by: wx_t180, wx_t60, wx_t0
 
 ### jra/win5

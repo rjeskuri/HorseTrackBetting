@@ -23,6 +23,13 @@ and frame block by frame block, and where it stops (ticket #1187).
 - Flags: tables no block reads, blocks declared but not built, raw types (and sources) with no
   store table parsed from them, and the raw types and store tables a source's refresh should
   leave (`expected_types`, `expected_tables`) that are not there.
+- Retired and kept tables (#1198): the jra store tables the jra source retired
+  (`load_source("japan", "jra").retired_tables`, shown as `jra/<table>`) are listed as retired
+  with their reason, built or not; they are never expected (so never missing), and a raw type
+  parsed only into retired tables is not "pulled but not parsed". Every table no block reads gets
+  its reason: retired, kept (`KEPT_TABLES`, `<store>/<table>` -> why it stays), or Hong Kong
+  paused (the hkjc store); the rest are `DataAudit.unexplained_tables`, flagged on a line of
+  their own.
 
 `render_report` is the private view with every figure (JRA-VAN, JRDB and Team-Nave ones too),
 written to `reports_dir() / REPORT_NAME` through `write_report`; `render_summary` is the public
@@ -46,6 +53,7 @@ import pyarrow.parquet as pq
 import typer
 
 from horsetrack.core import env, paths
+from horsetrack.core.config import load_source
 from horsetrack.core.eval.holdout import HoldoutConfigError, is_holdout_day
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_withheld, write_report
 from horsetrack.countries.japan.frame import spec
@@ -243,6 +251,49 @@ SOURCES: tuple[Source, ...] = (
     ),
 )
 
+# Store tables no frame block reads that stay, and why (#1198): plain text, no figure (the public
+# summary shows them). Retired tables come from the jra source config (`retired_tables`).
+KEPT_TABLES: dict[str, str] = {
+    "jra/races": (
+        "read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many "
+        "studies; under D21 the only results source whose figures may be public"
+    ),
+    "jra/runners": (
+        "read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many "
+        "studies; under D21 the only results source whose figures may be public"
+    ),
+    "jra/dividends": (
+        "read by bets/settle.py, logger/compact.py and the studies; under D21 the only "
+        "dividends whose figures may be public"
+    ),
+    "jra/horse_pedigree": (
+        "the jrdb build merges JRDB UKC over it into jrdb_horse_pedigree, and the lineage study "
+        "reads it"
+    ),
+    "jra/win5": "the WIN5 history; JRA-VAN dividends carry no WIN5",
+    "jravan/horse_runs": (
+        "built by `jravan horse-runs` from the jravan races and runners; the frame's runs block "
+        "reads those tables and the form tables directly, so no module reads it today"
+    ),
+    "jravan/meetings": "the race days `jrdb backfill` fetches (jrdb/backfill.py)",
+    "jravan/mining_prediction_versions": (
+        "every version of the JRA-VAN mining predictions, read by the debut mining study (the "
+        "owner's rule C, jravan.mining.mining_at)"
+    ),
+    "jravan/workouts": (
+        "read by the debut and layoff mining studies and the debut members; its frame block is "
+        "being built in #1197"
+    ),
+}
+HONG_KONG_STORE = "hkjc"
+PAUSED = "Hong Kong is paused: kept as ported, read by no block until it resumes"
+
+
+def retired_tables() -> dict[str, str]:
+    """The store tables the jra source retired (`retired_tables` in config/jra.yaml), as
+    `jra/<table>` -> why."""
+    return {f"jra/{name}": why for name, why in load_source(COUNTRY, "jra").retired_tables.items()}
+
 
 # ------------------------------------------------------------------------------------------------
 # The audit's records
@@ -309,6 +360,8 @@ class DataAudit:
     calendar: tuple[date, ...] = ()
     missing_types: tuple[str, ...] = ()  # `<source>/<type>`
     missing_tables: tuple[str, ...] = ()
+    unexplained_tables: tuple[str, ...] = ()  # unread, and neither retired, kept nor Hong Kong
+    retired_tables: Mapping[str, str] = field(default_factory=dict)  # `jra/<table>` -> why
 
 
 # ------------------------------------------------------------------------------------------------
@@ -689,7 +742,10 @@ def _walk(folder: Path) -> tuple[int, float | None]:
 
 
 def _audit_source(
-    source: Source, tables: list[TableAudit], blocks_of: Callable[[str], tuple[str, ...]]
+    source: Source,
+    tables: list[TableAudit],
+    blocks_of: Callable[[str], tuple[str, ...]],
+    retired: Mapping[str, str],
 ) -> SourceAudit:
     root = paths.data_dir()
     files_by_type: dict[str, int] = defaultdict(int)
@@ -734,8 +790,27 @@ def _audit_source(
         parses={k: tuple(v) for k, v in source.parses.items()},
         withheld=is_withheld((source.name,)) or any(t.withheld for t in own),
         missing_types=tuple(k for k in source.expected_types if k not in files_by_type),
-        missing_tables=tuple(t for t in source.expected_tables if t not in found),
+        missing_tables=tuple(
+            t for t in source.expected_tables if t not in found and t not in retired
+        ),
     )
+
+
+def _retired_only(source: SourceAudit, kind: str, retired: Mapping[str, str]) -> bool:
+    """`kind` is parsed only into retired tables."""
+    named = source.parses.get(kind, ())
+    return bool(named) and all(n in retired for n in named)
+
+
+def _reason(name: str, retired: Mapping[str, str]) -> str | None:
+    """Why a table no block reads stays, or None (unexplained)."""
+    if name in retired:
+        return f"retired: {retired[name]}"
+    if name in KEPT_TABLES:
+        return f"kept: {KEPT_TABLES[name]}"
+    if name.split("/")[0] == HONG_KONG_STORE:
+        return PAUSED
+    return None
 
 
 def _parsed_into(source: SourceAudit, kind: str, tables: Iterable[str]) -> list[str]:
@@ -770,20 +845,24 @@ def audit(
         if t.first_date is not None and t.last_date is not None and country == COUNTRY:
             gaps = tuple(d for d in calendar if t.first_date <= d <= t.last_date and d not in days)
         tables.append(replace(t, gap_days=gaps, blocks=blocks_of(t.name)))
-    source_audits = tuple(_audit_source(s, tables, blocks_of) for s in sources)
+    retired = retired_tables()
+    source_audits = tuple(_audit_source(s, tables, blocks_of, retired) for s in sources)
     names = [t.name for t in tables]
     unparsed: list[str] = []
     for s in source_audits:
         for kind in s.raw_types:
-            if not _parsed_into(s, kind, names):
+            if not _retired_only(s, kind, retired) and not _parsed_into(s, kind, names):
                 unparsed.append(f"{s.name}/{kind}")
         if s.raw_files and not s.tables:
             unparsed.append(s.name)
+    unread = tuple(t.name for t in tables if not t.blocks)
     return DataAudit(
         tables=tuple(tables),
         blocks=block_audits,
         sources=source_audits,
-        unread_tables=tuple(t.name for t in tables if not t.blocks),
+        unread_tables=unread,
+        unexplained_tables=tuple(t for t in unread if _reason(t, retired) is None),
+        retired_tables=retired,
         unbuilt_blocks=tuple(b.name for b in block_audits if not b.built_years),
         unparsed=tuple(unparsed),
         calendar=tuple(calendar),
@@ -841,6 +920,8 @@ def _flags(a: DataAudit, public: bool = False) -> list[str]:
         "",
         f"- Store tables no frame block reads ({len(a.unread_tables)} of {len(a.tables)}): "
         f"{_names(a.unread_tables)}",
+        f"- Tables no block reads with no reason (not retired, kept or Hong Kong) "
+        f"({len(a.unexplained_tables)}): {_names(a.unexplained_tables)}",
         f"- Frame blocks declared but not built ({len(a.unbuilt_blocks)} of {len(a.blocks)}): "
         f"{_names(a.unbuilt_blocks)}",
         f"- Sources pulled but not parsed ({len(a.unparsed)}): {_names(a.unparsed)}",
@@ -848,6 +929,23 @@ def _flags(a: DataAudit, public: bool = False) -> list[str]:
         f"- Store tables expected but missing{note} ({len(tables)}): {_names(tables)}",
         "",
     ]
+
+
+def _reasons(a: DataAudit) -> list[str]:
+    """Why each table no block reads stays (retired, kept, Hong Kong paused, or no reason), then
+    the retired tables not on disk. Plain text, no figure: both views show it."""
+    built = {t.name for t in a.tables}
+    lines = ["## Tables no block reads, and why", ""]
+    for name in a.unread_tables:
+        why = _reason(name, a.retired_tables)
+        if name in a.retired_tables:
+            why = f"retired, old file still on disk (not rebuilt): {a.retired_tables[name]}"
+        lines.append(f"- {name}: {why or 'no reason given (flagged)'}")
+    for name, why in a.retired_tables.items():
+        if name not in a.unread_tables:
+            state = "old file still on disk (not rebuilt)" if name in built else "not built"
+            lines.append(f"- {name}: retired, {state}: {why}")
+    return [*lines, ""]
 
 
 def _missing_lines(s: SourceAudit) -> list[str]:
@@ -958,6 +1056,7 @@ def render_report(a: DataAudit) -> str:
         "Holdout days are counted, never read.",
         "",
         *_flags(a),
+        *_reasons(a),
         "## Sources",
         "",
     ]
@@ -984,6 +1083,7 @@ def render_summary(a: DataAudit) -> str:
         "figures are in the private report. Holdout days are counted, never read.",
         "",
         *_flags(a, public=True),
+        *_reasons(a),
         "## Sources",
         "",
     ]
@@ -1062,7 +1162,8 @@ def data_audit_command(
     except (paths.DataDirNotSet, LicensedOutputInRepo, ValueError, KeyError, OSError) as exc:
         _die(f"data-audit failed: {type(exc).__name__}: {exc}")
     typer.echo(
-        f"{len(result.tables)} tables ({len(result.unread_tables)} no block reads), "
+        f"{len(result.tables)} tables ({len(result.unread_tables)} no block reads, "
+        f"{len(result.unexplained_tables)} of them with no reason), "
         f"{len(result.blocks)} blocks ({len(result.unbuilt_blocks)} not built), "
         f"{len(result.unparsed)} pulls not parsed, {len(result.missing_types)} raw types and "
         f"{len(result.missing_tables)} tables expected but missing"

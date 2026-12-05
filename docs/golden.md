@@ -45,9 +45,9 @@ Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/
 
 | Table | Where | Grain | Key | Builder |
 |---|---|---|---|---|
-| `meetings`, `races`, `runners`, `dividends` | `processed/jra/`, `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
-| `horses`, `horse_pedigree`, `horse_runs` | both | horse; horse; run on the form table | `horse_id`; `horse_id, race_date, race_index` | `store build`; `jravan masters`, `horse_runs.py` |
-| `sectionals`, `incidents`, `running_comments` | `processed/jra/` | runner section, incident text, comment | `race_id, horse_no[, section_no]` | `store build` |
+| `meetings`, `races`, `runners`, `dividends` | `processed/jra/` (no `meetings`), `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
+| `horses`, `horse_pedigree`, `horse_runs` | both (jra: `horse_pedigree` only) | horse; horse; run on the form table | `horse_id`; `horse_id, race_date, race_index` | `store build`; `jravan masters`, `horse_runs.py` |
+| `sectionals`, `incidents`, `running_comments` | retired for jra (#1198) | runner section, incident text, comment | `race_id, horse_no[, section_no]` | none for jra (`store build` writes them for hkjc) |
 | `track_condition`, `win_sales`, `weather` | `processed/jra/` | one publication; one station hour | `race_date, venue, surface, published_utc`; `race_id, published_utc`; `station_id, obs_utc` | `fetch-going`, `fetch-win-sales`, `weather build` |
 | `jrdb_*` (above) | `processed/jra/` | JRDB row matched to a runner, race or meeting | `race_id, horse_no`; `race_id`; `race_date, venue` | `jrdb build` |
 | `win5` | `processed/jra/win5.parquet` | WIN5 day | `race_date` | `win5-history` |
@@ -59,6 +59,14 @@ Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/
 | `special_registrations`, `schedule`, `course_notes` | `processed/jravan/` | TK, YS, CS records | `race_id` or `race_date, venue` | `jravan notices` |
 | `odds_timeseries` | `processed/jravan/`, `processed/jra/` | one board row per day file | `race_id`, stamp | `jravan timeseries`; `compact` |
 | `teamnave_odds` | `processed/teamnave/` | race x kind x snapshot x combination | `race_id, kind, seq, combination` | `teamnave build` |
+
+Retired (#1198): `jra/horses`, `jra/horse_runs`, `jra/sectionals`, `jra/incidents` and `jra/running_comments`
+held no row and nothing read them (no JRA parser fills them; JRA-VAN supplies horses and runs), so `store build`
+no longer writes them (`retired_tables` in `config/jra.yaml`, with each reason); their old files are archived in
+the data dir and the raw pages stay. `jra/meetings` is retired too: a full duplicate of `jravan/meetings` that
+nothing reads. The other jra tables stay: `races`, `runners` and `dividends` feed settlement, the JRDB join and
+the studies and are the only results D21 lets us publish; `horse_pedigree` is the base of the JRDB pedigree merge
+and the lineage study; `win5` has no JRA-VAN equivalent (`data_audit.KEPT_TABLES`).
 
 Derived files: member exports `features/japan/members/`, nowcast exports `features/japan/nowcast_t6/`,
 `nowcast_t6_v2/`, `nowcast_tn/`, `late_panel/`, `scratch_times/`, `payout_rates/`; fits and the live pointer
@@ -110,8 +118,10 @@ directly, not from the frame. Which blocks to build is the owner's pick from #11
 
 ## 4. Features and their evidence
 
-Full catalogue (every family's features, formula, availability, missing values): `docs/feature-catalogue.md`
-(#1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
+**What gets built next: [feature-spec.md](feature-spec.md)** (#1209, the owner's feature grill of 2026-12-05): the
+ground rules (availability, missing-value taxonomy and study, scaling, era) and one definition per concept for the
+rebuilt feature store. Full catalogue of the old families (every feature, formula, availability, missing values):
+`docs/feature-catalogue.md` (#1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
 final price, early years), walk-forward confirmation (the survivors together), and stack v3's leave-one-member-out
 at T-6 (log loss, no interval). Caveat: a log-loss gain measured at the projected price also rewards a feature
 that only predicts the late price move (section 5). Returns at the final price are the real test.
@@ -198,7 +208,10 @@ This epic's order (#1185):
 3. #1188 feature catalogue: `docs/feature-catalogue.md`.
 4. #1189 check that `raw/jravan/stored_shift/`, `_incoming/` and `backups/` are redundant before clearing them.
 5. #1191 build the frame blocks the owner picks from the audit's not-built list.
-6. Then the features, built from the data; then the model discussion with the owner.
+6. #1197 JRA-VAN workouts block; #1198 retire the netkeiba duplicates; #1199 the odds checkpoint grid; #984 JRDB
+   JOA from 2003-10-04.
+7. #1209 the feature spec ([feature-spec.md](feature-spec.md)), then the feature store in three waves; then the
+   model discussion with the owner.
 
 Separately: #1190, the 即PAT placer's next pools and receipts. Open threads the model discussion inherits: #992
 (member live fits), #1172 and #1143 (longer scored history), #1180 (the flat incumbent export), #1153 (timed
@@ -232,6 +245,7 @@ Repository and tooling
 - `docs/feature-catalogue.md`: every Japan family's features (module:line, source, formula, availability, missing
   values, scaling, era, live, duplicates, evidence) and the cross-family comparison; one part per group under
   `docs/feature-catalogue/` (#1188).
+- `docs/feature-spec.md`: the rebuilt features' rules and one definition per concept (#1209).
 
 Core (`core/`)
 - `core/{env,paths}.py`: settings from the environment or `.env`; `HORSETRACK_DATA_DIR` and the data layout.
@@ -313,7 +327,8 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
 - `blocks/`: `spine.py`; `runs.py` (#907); `static.py` (#905); `career.py` (#904); `jrdb.py` (#903, #910,
   #924); `prices.py` (#897); `sale.py` (#914); `track.py` (#921); `mining.py` and `exclusions.py` (#917);
   `race_extra.py` (#911); `runner_extras.py` (#912); `people.py` (#913); `captures.py` (#899); `board.py`
-  (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906).
+  (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906);
+  `workouts.py` (#1197, `jv_workouts`: the last 3 JRA-VAN workouts before the race, 14/28-day counts).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,

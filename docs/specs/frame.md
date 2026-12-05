@@ -791,6 +791,32 @@ and `jrdb_exacta_odds`, joined on `race_id`. One block per family:
   owner's availability rule for their tables (#988).
 - A repeated `(race_id, horse_no)` in a source year is a ValueError. JRDB is private (D21).
 
+## The JRA-VAN workouts block (#1197)
+
+`blocks/workouts.py` declares `jv_workouts`, a runners block from 2003 with source jravan and
+rule `avail`, from the jravan `workouts` table (#229, `handicap/workouts_jravan.py`, 2003 on; its
+`race_date` is the workout date). It keeps raw facts only; `jrdb_cha` (the JRDB workouts, above)
+is a separate block and both are kept.
+
+- A workout counts for a runner when its publication, (workout_date + 1 day) 00:00 JST
+  (`handicap.workouts_jravan.published_at`, the owner on #229), is at or before 00:00 JST of the
+  race date: a workout of the day before counts, one of race day or later never does.
+- The history is read through `spec.read_year` for the race year and the previous calendar year
+  (holdout days dropped, their row groups unread), for the spine's horses and the carried columns
+  only. A January race sees December, the frame's first race day its late-September 2003
+  workouts; a workout before 1 January of the previous year is never seen.
+- `jv_workouts_<k>_*`, k = 1..3, newest first by (workout_date, workout_time): `date` (date32),
+  `days_before` (int64, race_date - workout_date), `time`, `centre`, `course` (string), `furlongs`
+  (int64), `split_first_s`, `split_mid_s`, `final_furlong_s` (float64), as stored (a null stays
+  null); a slot past the horse's counting workouts is all null. `effort` and `partner` are empty
+  in every year and not carried.
+- `jv_workouts_n_14d`, `jv_workouts_n_28d` (int64) count the counting workouts with
+  1 <= days_before <= 14 and <= 28, 0 when none.
+- `jv_workouts_avail_utc` is 00:00 JST of race_date on every row, the latest publication a
+  counting workout can have. `has_workouts` (int8) is 1 when the horse has a counting workout,
+  else 0 with every slot null and both counts 0; it is not named `has_jv_workouts`, whose check
+  would require the counts null.
+
 ## Loading and masking
 
 `load.py` and `mask.py` (#894). Each takes `blocks=`, the whole block set (name -> `Block`, the
@@ -964,3 +990,4 @@ owner rules (docs/specs/as-of.md, Rules per table), and the blocks of #910 to #9
 | - | - | - | - | #926 Backfill JMA hourly weather to 2003-10 through core.ingest |
 | - | - | - | - | #927 Survey sources none of JRA-VAN, JRDB, JMA or JRA carry |
 | - | - | - | - | #928 Describe the master frame in architecture, modeling and model card |
+| `jv_workouts` | runners | jravan (workouts, #229) | avail | #1197 Frame block for JRA-VAN workouts |
