@@ -296,3 +296,72 @@ def test_load_pairs_filters_pools_and_checkpoints(data: Path) -> None:
     whole = load_pairs(blocks=ls.BLOCKS)
     assert set(whole["pool"]) == set(ls.POOLS)
     assert set(whole["checkpoint"]) == {"eve", "morning", "t6", "t3", "t2"}
+
+
+# ---------------------------------------------------------------------------------------------
+# #1221: `load_pairs` accepts every checkpoint of the single grid (#1199), not a stale literal.
+# `frame.load.CHECKPOINTS` is the names `load_pairs(checkpoints=...)` accepts: exactly
+# `blocks.pairs.PAIR_CHECKPOINTS` with `blocks.logs.CHECKPOINTS`' names; any other is a ValueError.
+# ---------------------------------------------------------------------------------------------
+
+# names of #1199's grid the old literal refused (docs/specs/frame.md, frame.checkpoints.GRID)
+GRID_ONLY = ("open", "t55", "t15", "t10", "t5", "t4", "t1")
+
+
+def _pair_keys(checkpoints: set[str]) -> list[tuple]:
+    """The fixture's pair keys at `checkpoints`, one per block row, in key order."""
+    keys = [
+        tuple(r[k] for k in ls.PAIRS_KEY)
+        for year in YEARS
+        for name in ls.PAIR_FIXTURES
+        for r in ls.pair_rows(name, year)
+        if r["checkpoint"] in checkpoints
+    ]
+    return sorted(keys)
+
+
+def test_load_pairs_accepts_every_grid_checkpoint(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horsetrack.countries.japan.frame.blocks.pairs import PAIR_CHECKPOINTS
+
+    assert set(GRID_ONLY) <= set(PAIR_CHECKPOINTS)
+    # the synthetic pair block carries a row set at every checkpoint of the pair panel
+    monkeypatch.setitem(ls.PAIRS_CHECKPOINTS, "pairs_board", tuple(PAIR_CHECKPOINTS))
+    ls.write_frame(data)
+    ls.write_pairs(data)
+
+    def keys(frame: pd.DataFrame) -> list[tuple]:
+        return [tuple(r) for r in frame.loc[:, list(ls.PAIRS_KEY)].itertuples(index=False)]
+
+    for cp in PAIR_CHECKPOINTS:
+        frame = load_pairs(blocks=ls.BLOCKS, checkpoints=[cp])
+        assert set(frame["checkpoint"]) == {cp}, cp
+        assert keys(frame) == _pair_keys({cp}), cp
+    asked = ["open", "t5", "t1", "t3"]
+    frame = load_pairs(blocks=ls.BLOCKS, checkpoints=asked)
+    assert keys(frame) == _pair_keys(set(asked))
+    frame = load_pairs(blocks=ls.BLOCKS, years=[2004], pools=["QUINELLA"], checkpoints=["t15"])
+    assert keys(frame) == [
+        k for k in _pair_keys({"t15"}) if k[0].startswith("jra:2004") and k[1] == "QUINELLA"
+    ]
+    assert len(frame) == len(ls.COMBOS)
+
+
+@pytest.mark.parametrize(
+    "asked", [["t7"], ["noon"], ["t0"], ["t65"], ["T5"], ["t5", "t7"], ["open", "close"]]
+)
+def test_load_pairs_refuses_a_checkpoint_off_the_grid(data: Path, asked: list[str]) -> None:
+    ls.write_frame(data)
+    ls.write_pairs(data)
+    bad = [cp for cp in asked if cp not in ("t5", "open")]
+    with pytest.raises(ValueError, match=re.escape(repr(bad))):
+        load_pairs(blocks=ls.BLOCKS, checkpoints=asked)
+
+
+def test_load_checkpoints_are_the_pair_grid_and_the_log_checkpoints() -> None:
+    from horsetrack.countries.japan.frame import load
+    from horsetrack.countries.japan.frame.blocks import logs, pairs
+
+    assert set(load.CHECKPOINTS) == set(pairs.PAIR_CHECKPOINTS) | set(logs.CHECKPOINTS)
+    assert set(GRID_ONLY) <= set(load.CHECKPOINTS)

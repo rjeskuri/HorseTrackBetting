@@ -6,7 +6,8 @@ only its keys and the asked columns (with the block's `has` and `avail` columns)
 has no file for a year before its `first_year`: there its columns are null, its `has` flags 0.
 `load_pairs(years,
 pools=..., checkpoints=..., columns=...)` concatenates every `pairs` block's files, filtered on
-`pool` and `checkpoint`, sorted by key. `blocks` is the whole block set (name -> Block, the spine
+`pool` and `checkpoint` (`CHECKPOINTS`: the pair panel's grid with the log blocks' checkpoints),
+sorted by key. `blocks` is the whole block set (name -> Block, the spine
 included), `registry()` by default.
 """
 
@@ -20,12 +21,14 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from horsetrack.countries.japan.frame.blocks import registry
+from horsetrack.countries.japan.frame.blocks import logs, registry
+from horsetrack.countries.japan.frame.blocks.pairs import PAIR_CHECKPOINTS
 from horsetrack.countries.japan.frame.blocks.spine import SPINE
 from horsetrack.countries.japan.frame.spec import KEYS, Block, Column, block_file, frame_dir
 
 POOLS = ("QUINELLA", "BRACKET_QUINELLA")
-CHECKPOINTS = ("eve", "morning", "t60", "t30", "t20", "t11", "t6", "t3", "t2")
+# the pair panel's grid (frame.checkpoints.CHECKPOINTS) and the log blocks' checkpoints (#1221)
+CHECKPOINTS = tuple(dict.fromkeys((*PAIR_CHECKPOINTS, *logs.CHECKPOINTS)))
 FLAGS = ("has", "avail")  # the kinds a block's asked column brings along
 _TIMESTAMP = re.compile(r"timestamp\[(\w+), (\S+)\]")
 
