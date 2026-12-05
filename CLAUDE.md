@@ -21,6 +21,8 @@ price that pays, on walk-forward splits, with the null result as the starting po
 - Named test files: `uv run pytest -q {files}`, with `{files}` replaced by their paths
 - Real-page tests (marker `local`, need `$HORSETRACK_DATA_DIR/fixtures`, skipped when absent):
   `uv run pytest -m local -q`
+- Local Python is 3.14, pinned by `.python-version` to match CI. A worktree gets it once its branch
+  has the file (its next `uv run` rebuilds its `.venv`); never build a separate venv.
 
 ## Layout
 - `src/horsetrack/core` holds only HTTP/ingest, storage, pari-mutuel pricing maths and the eval harness.
