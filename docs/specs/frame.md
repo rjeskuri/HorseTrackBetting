@@ -509,9 +509,9 @@ and the checkpoint blocks (#900).
       then gets its eve rows (with their age); a race with no row by then has no morning board;
     - `t<k>`: the latest non-post-close row of the whole day file stamped at or before
       post - max(k, post_close_min) min, so at t11 and t6 the board it makes is
-      `history_checkpoint`. Before 2023 JRA-VAN has no board after about T-6 before the
-      post-close, so `t5` to `t1` hold the T-6 board with its age: nothing is invented, and a race
-      with no board before a checkpoint is missing there.
+      `history_checkpoint`. JRA-VAN's history has no pre-close board after about T-6 to T-5 (the
+      later captures are post-close), so `t5` to `t1` hold that board with its age: nothing is
+      invented, and a race with no board before a checkpoint is missing there.
 
     A `__pool__` row without an investment is skipped, and at one stamp the later row wins, as on
     the board.
