@@ -156,9 +156,11 @@ class Registry:
 
 
 def default_registry() -> Registry:
-    """Every concept built: `debut` (the reference concept, spec 1.5)."""
-    from horsetrack.countries.japan.features import debut  # debut declares through this module
+    """Every concept built: `debut` (the reference concept, spec 1.5) and `jrdb` (#1213)."""
+    # the concepts declare through this module
+    from horsetrack.countries.japan.features import debut, jrdb
 
     registry = Registry()
     registry.register(debut.CONCEPT)
+    registry.register(jrdb.CONCEPT)
     return registry
