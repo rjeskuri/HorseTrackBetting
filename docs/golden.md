@@ -103,8 +103,10 @@ the `pairs_*` summaries and the `log_*` blocks (outside #1191), and `jrdb_joa`, 
 
 ## 4. Features and their evidence
 
-Full catalogue (every family's features, formula, availability, missing values): `docs/feature-catalogue.md`
-(#1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
+**What gets built next: [feature-spec.md](feature-spec.md)** (#1209, the owner's feature grill of 2026-12-05): the
+ground rules (availability, missing-value taxonomy and study, scaling, era) and one definition per concept for the
+rebuilt feature store. Full catalogue of the old families (every feature, formula, availability, missing values):
+`docs/feature-catalogue.md` (#1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
 final price, early years), walk-forward confirmation (the survivors together), and stack v3's leave-one-member-out
 at T-6 (log loss, no interval). Caveat: a log-loss gain measured at the projected price also rewards a feature
 that only predicts the late price move (section 5). Returns at the final price are the real test.
@@ -191,7 +193,10 @@ This epic's order (#1185):
 3. #1188 feature catalogue: `docs/feature-catalogue.md`.
 4. #1189 check that `raw/jravan/stored_shift/`, `_incoming/` and `backups/` are redundant before clearing them.
 5. #1191 build the frame blocks the owner picks from the audit's not-built list.
-6. Then the features, built from the data; then the model discussion with the owner.
+6. #1197 JRA-VAN workouts block; #1198 retire the netkeiba duplicates; #1199 the odds checkpoint grid; #984 JRDB
+   JOA from 2003-10-04.
+7. #1209 the feature spec ([feature-spec.md](feature-spec.md)), then the feature store in three waves; then the
+   model discussion with the owner.
 
 Separately: #1190, the 即PAT placer's next pools and receipts. Open threads the model discussion inherits: #992
 (member live fits), #1172 and #1143 (longer scored history), #1180 (the flat incumbent export), #1153 (timed
@@ -225,6 +230,7 @@ Repository and tooling
 - `docs/feature-catalogue.md`: every Japan family's features (module:line, source, formula, availability, missing
   values, scaling, era, live, duplicates, evidence) and the cross-family comparison; one part per group under
   `docs/feature-catalogue/` (#1188).
+- `docs/feature-spec.md`: the rebuilt features' rules and one definition per concept (#1209).
 
 Core (`core/`)
 - `core/{env,paths}.py`: settings from the environment or `.env`; `HORSETRACK_DATA_DIR` and the data layout.
