@@ -426,8 +426,9 @@ def nowcast_fit_command(
         str | None,
         typer.Option(
             "--variant",
-            help="With --folds: reform (training from 2014-06-07) or full-era (every day file, "
-            "with the era term).",
+            help="With --folds: reform (training from 2014-06-07), full-era (every day file, "
+            "with the era term) or full-era-2003 (full-era's fits on every fold from 2009-Q3, "
+            "#1143).",
         ),
     ] = None,
     live: Annotated[
