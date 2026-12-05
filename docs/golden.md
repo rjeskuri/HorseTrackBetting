@@ -352,6 +352,10 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
   `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
   report, `docs/experiments/speed-figure-japan.md`).
+- Market (#1212, spec 2.1): `market.py` (the concept `market` on the odds checkpoint grid: Win and Place ln
+  shares, moves, phases, late share, velocity and acceleration on distinct stamps, the fresher of JRA-VAN and
+  Team-Nave with a source flag, cross-pool Harville gaps for Place, Quinella, Bracket, Wide, Exacta and Trio, pool
+  totals, growth, new money and money ratios; a live builder from our logs; `coverage_report`, private).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
