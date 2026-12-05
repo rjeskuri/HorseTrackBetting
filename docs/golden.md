@@ -296,6 +296,10 @@ Japan models (`countries/japan/models/`)
   `features/japan/nowcast_t6_v2/`); `v0/nowcast_tn.py` (#1135, `features/japan/nowcast_tn/`).
 - `countries/japan/models/{decision,shadow}.py` (#100, #101, #618): the C6 decision layer and shadow scoring;
   `meta_adapter.py`; run by `studies/shadow_run.py` (`docs/specs/shadow-calibration-prereg.md`).
+- `studies/training_span.py` and `studies/training_span_run.py` (#1216, `horsetrack japan training-span`,
+  `docs/experiments/training-span-japan.md`): a basic within-race conditional logit (ln q offset at 1, six form
+  features) trained from 2003 with `era x ln q` against from 2014-06-07, scored on the same D9 test quarters;
+  private `reports/training-span/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
