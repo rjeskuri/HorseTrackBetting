@@ -11,7 +11,8 @@
 - `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
   name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
   (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept,
-  `jrdb`, `jrdb_joa`, `form`, `connections`, `body_weight` and `workouts`).
+  `jrdb`, `jrdb_joa`, `form`, `connections`, `body_weight`, `workouts`, `pedigree` and
+  `attributes`).
 """
 
 from __future__ import annotations
@@ -159,15 +160,18 @@ class Registry:
 def default_registry() -> Registry:
     """Every concept built: `debut` (the reference concept, spec 1.5), `jrdb` (#1213, spec 2.7),
     `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2), `connections` (#1236, spec 2.3),
-    `body_weight` (#1238, spec 2.4) and `workouts` (#1237, spec 2.4)."""
+    `body_weight` (#1238, spec 2.4), `workouts` (#1237, spec 2.4), `pedigree` and `attributes`
+    (#1239, spec 2.6)."""
     # the concepts declare through this module
     from horsetrack.countries.japan.features import (
+        attributes,
         body_weight,
         connections,
         debut,
         form,
         jrdb,
         jrdb_joa,
+        pedigree,
         workouts,
     )
 
@@ -179,4 +183,6 @@ def default_registry() -> Registry:
     registry.register(connections.CONCEPT)
     registry.register(body_weight.CONCEPT)
     registry.register(workouts.CONCEPT)
+    registry.register(pedigree.CONCEPT)
+    registry.register(attributes.CONCEPT)
     return registry

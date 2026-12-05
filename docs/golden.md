@@ -366,6 +366,12 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   against a walk-forward par per centre, course and season, latest, best and trend; JRDB's CYB training
   evaluation and CHA effort one-hot; workouts in 28 days and the best final furlong against the trainer's decayed
   pattern over his earlier runners; an unobserved window NaN `source_not_yet_existing`, never 0).
+- Pedigree and attributes (#1239, spec 2.6): `pedigree.py` (the concept `pedigree`: sire and dam-sire decayed,
+  shrunk win and top-3 rates and A/E by surface, distance band and going with exposure and the lineage level
+  rule, the sire's and the dam's offspring on debut and in their first 3 runs, the dam's produce record, the
+  breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
+  concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
+  prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,

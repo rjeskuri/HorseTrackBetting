@@ -369,6 +369,117 @@ odds; situations from the horse's any-jurisdiction history, a NAR class never a 
 index is 1 + form's `runs_since_layoff`; no people master is read; a card stamped after the
 decision time makes every feature of the runner `not_yet_available`.
 
+## The pedigree concept: `pedigree` (spec 2.6, #1239)
+
+`pedigree.py` builds the sire's and the dam sire's aptitude, the precocity of the sire's and the
+dam's offspring, the dam's produce record, the breeder's record and the sale price relative to its
+sale, every value a float64.
+
+- **Starts**: the non-scratched JRA rows of `runs`, each counted once its `avail_utc` (00:00 JST of
+  the day after its race_date) is at or before the decision time, so no start of the race day counts;
+  holdout days' runs are dropped in the scan. A start is a win at finish_pos 1 and a top 3 at
+  finish_pos <= 3; its q = (1/win_odds) / the sum of 1/win_odds over its race's priced runners (none
+  without a price). Its career position counts the horse's runs in any jurisdiction (holdout days
+  dropped) in (race_date, race_id) order: the debut is position 0, the first 3 runs positions 0 to 2.
+- **Who is related**: a horse's sire, dam, dam sire and the lineage ids of its sire and dam sire come
+  from the frame's `pedigree` block, its birth date and breeder code from `horse_static`: the
+  runner's own row for the runner, and for every other horse its latest development row with the
+  block's flag set among the spine years up to the row's year (both blocks are static, known at any
+  t). The blocks start in 2003, so a parent's table sees a pre-2003 start only of a horse with a
+  spine row from 2003 on; the tables burn in over 2003 to about 2005.
+- **Tables**: `sire` and `dam_sire` count the starts of the horses with the runner's sire / dam sire
+  in the current race's cell: surface, distance band (the number of `DISTANCE_BOUNDS` the distance
+  exceeds) and going group (`GOING_GROUPS`), the current race's from `card` and `card_going` (each
+  once its stamp is known), a past start's from its own runs row. `sire_debut` and `sire_first3`
+  count the sire's offspring's debut and first-3 starts in any cell; `dam_produce`, `dam_debut` and
+  `dam_first3` the dam's earlier foals' (born before the runner) starts, debut starts and first-3
+  starts; `breeder` the starts of the other horses with the runner's breeder code.
+- **Leave-one-out**: no start of the runner itself ever counts in its own tables; the population
+  rates include it.
+- **Values**: a start weighs w = 0.5 ** (days before the race / `HALF_LIFE_DAYS`). With W, Y, T3 the
+  weighted starts, wins and top 3s of the table, Yp and Ep the weighted wins and q of its priced
+  starts, K = `PRIOR_STARTS`, and m_win, m_top3 the weighted rates of the table's population (every
+  JRA start in the cell for `sire` and `dam_sire`, every debut or first-3 start for the precocity
+  tables, every start for `dam_produce` and `breeder`) known at the decision time:
+  `<table>_win_rate` = (Y + K m_win) / (W + K), `<table>_top3_rate` = (T3 + K m_top3) / (W + K),
+  `<table>_ae` = (Yp + K m_win) / (Ep + K m_win), `<table>_starts` = the raw count. A table without a
+  start reads (m_win, m_top3, 1.0) with exposure 0; a start without a price counts in the rates and
+  the exposure, never in A/E.
+- **The level rule** (`sire`, `dam_sire`): a parent with fewer than `THIN_STARTS` starts in the cell
+  takes its line's win, top-3 and A/E values in that cell (every horse whose parent in the same role
+  carries the parent's lineage id, the runner excluded); `<table>_starts` stays the parent's own
+  count. A parent without a lineage id keeps its own values however thin. Most sires and dam sires
+  carry no lineage id in the frame, so the rule is rare.
+- **Sale**: `sale_price_rel` = ln(sale_price_yen / the median price of its sale): the runner's sale
+  (sale_code, sale_date), counted once its sale_avail_utc is known; the median (numpy's, the mean of
+  the middle two for an even count) over the distinct horses carrying that sale on a development sale
+  row of a race day on or before the row's, the runner included.
+- **Constants**: `HALF_LIFE_DAYS` 730, `PRIOR_STARTS` 20, `THIN_STARTS` 20, `FIRST_RUNS` 3,
+  `DISTANCE_BOUNDS` (1300, 1899, 2100, 2700) m (form's bands), `GOING_GROUPS` GOOD alone and GOOD TO
+  YIELDING, SOFT and HEAVY one group. The half-life, prior strength and level threshold are
+  provisional: spec 1.5 has the half-life and the prior strength chosen by chronological CV, a later
+  study.
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `sire_win_rate`, `sire_top3_rate`, `sire_ae`, `sire_starts` | the sire's other offspring's starts in the cell; the sire line below `THIN_STARTS` | no pedigree row or sire id, an unset horse_id `history_absent`; no going or card `not_published`; going or card not yet known `not_yet_available` |
+| `dam_sire_win_rate`, `dam_sire_top3_rate`, `dam_sire_ae`, `dam_sire_starts` | the other horses with the dam sire, in the cell; the dam-sire line below `THIN_STARTS` | as `sire_*`, for the dam sire id |
+| `sire_debut_*`, `sire_first3_*` | the sire's other offspring's debut / first-3 starts, any cell | no pedigree row or sire id, an unset horse_id `history_absent` |
+| `dam_produce_*`, `dam_debut_*`, `dam_first3_*` | the dam's earlier foals' starts / debut starts / first-3 starts | no pedigree row, dam id or birth date, an unset horse_id `history_absent` |
+| `breeder_*` | the other horses with the breeder code, every start | no horse_static row or breeder code, an unset horse_id `history_absent` |
+| `sale_price_rel` | ln(price / its sale's median) | no sale on the row `observed_absence`; sale not yet known `not_yet_available`; no positive price `not_published`; an unset horse_id `history_absent` |
+
+Each `*` is the four stats `win_rate`, `top3_rate`, `ae` and `starts`. Each feature's full text,
+inputs, availability and era note are its `Feature` declaration in `pedigree.py`.
+
+Rulings of #1239 (the tests pin them): two concepts, `pedigree` and `attributes`, each its own
+module; the parent, dam and breeder tables count JRA starts only, the debut and first-3 positions
+count runs in any jurisdiction; leave-one-out drops every start of the runner from its parent, dam
+and breeder tables while the population means include them; the dam tables take earlier foals only,
+the dam-sire table every horse with that dam sire; the cell is surface x distance band x two going
+groups; the breeder comes from `horse_static.horse_breeder_code`; a horse without a sale is
+`observed_absence`.
+
+## The attributes concept: `attributes` (spec 2.6, #1239)
+
+`attributes.py` builds age, sex, career, the owner's record and size, the stable's size and origin,
+every value a float64.
+
+- **Runs**: the non-scratched rows of `runs` in any jurisdiction, each counted once its `avail_utc`
+  is at or before the decision time (no run of the race day); holdout days' runs are dropped in the
+  scan. A JRA start is a run with jurisdiction "jra", its q as in `pedigree`.
+- **Owner**: the owner the runner's own `runner_extra` row names (`runner_extra_owner_code`, once its
+  stamp is known). The owner's starts are the JRA starts whose own runner_extra row names that owner,
+  the runner's earlier starts included (the owner's record, not a leave-one-out table); weighted and
+  shrunk as in `pedigree` with this module's `HALF_LIFE_DAYS` and `PRIOR_STARTS`, toward the weighted
+  win rate of every JRA start known at the decision time. runner_extra starts in 2003, so an owner's
+  record burns in over its first years.
+- **Sizes**: `owner_size` and `stable_size` count the distinct horses with a JRA start for the owner
+  / the card's trainer at most `SIZE_WINDOW_DAYS` days before the race date (unset horse_ids never
+  counted). A start counts from its avail_utc until 00:00 JST of the day after race_date plus
+  `SIZE_WINDOW_DAYS`, the same window for every decision time on the race's day.
+- **Constants**: `HALF_LIFE_DAYS` 365, `PRIOR_STARTS` 20, `SIZE_WINDOW_DAYS` 365 (provisional, as in
+  `pedigree`); `IMPORTED_CODES` {"2", "3"}, the produce import type codes (産駒持込区分) of a horse
+  foaled abroad: 2 輸入内国産扱い and 3 輸入; 0 is domestic and 1 (持込) a horse imported in foal and
+  foaled in Japan.
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `age_months` | completed calendar months from horse_static's birth date to the race date | no birth date (no horse_static row), an unset horse_id `history_absent` |
+| `sex_female`, `sex_gelding` | 1 when the card's printed sex code is M / G (never horse_static's current sex) | no card row or sex `not_published`; card not yet known `not_yet_available` |
+| `career_starts`, `career_wins` | the horse's runs and wins in any jurisdiction (0 for a debut) | an unset horse_id `history_absent` |
+| `career_class_reached` | the highest `form.CLASS_LEVELS` level of its JRA starts | no run `structurally_undefined`; only NAR or overseas runs, an unset horse_id `history_absent`; no JRA class on the ladder `not_published` |
+| `career_win_prize_log` | log1p of the winner's prize (runs.prize, yen) over its JRA wins; 0.0 without a JRA win | only NAR or overseas runs, an unset horse_id `history_absent` |
+| `owner_win_rate`, `owner_ae`, `owner_starts` | the owner's shrunk win rate, A/E against the final price, and starts | no runner_extra row or owner code `not_published`; row not yet known `not_yet_available` |
+| `owner_size` | distinct horses with an owner's start in the window | as `owner_win_rate` |
+| `stable_size` | distinct horses with a JRA start for the card's trainer in the window, 0 without one | no card trainer `not_published`; card not yet known `not_yet_available` |
+| `origin_imported` | 1 when horse_static's import type code is in `IMPORTED_CODES` | null code `not_published`; no horse_static row, an unset horse_id `history_absent` |
+| `origin_nar_history`, `origin_overseas_history` | 1 when the horse has a known NAR / overseas run | an unset horse_id `history_absent` |
+
+Rulings of #1239 (the tests pin them): earnings are the winner's prize of JRA wins; the stable is
+its size only (the trainer's rates and A/E belong to the connections concept, #1236); the owner gets
+a win rate, A/E, starts and size; sex is the card's printed code.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history
