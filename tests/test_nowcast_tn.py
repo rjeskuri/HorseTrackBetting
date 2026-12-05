@@ -7,7 +7,8 @@ Module under test: `horsetrack.countries.japan.models.v0.nowcast_tn` (new), and 
 `horsetrack japan nowcast-tn freeze|run` (registered in `horsetrack.cli` like `nowcast-t6`). The
 names below are the tests' choice; extra keyword arguments with defaults are free. Contract:
 
-- `FAMILY_ID = "japan-nowcast-tn-v1"`; `KS`, the decision-time grid (6, 5, 4, 3, 2, 1);
+- `FAMILY_ID = "japan-nowcast-tn-v2"` (v1 is the superseded first run, kept on the record);
+  `KS`, the decision-time grid (6, 5, 4, 3, 2, 1);
   `VARIANTS`, every variant: the comparators "rw" (y_hat 0) and "t6v2" (y_hat d6), "ridge", at
   least one "hgb-..." whose name is a key of `nowcast_t6.HGB_GRID` (#1050's grid or a frozen
   subset), and "select" (features, regularisation and recency picked per fold by inner
@@ -157,7 +158,7 @@ from nowcast_tn_synth import LAG, OFFSET_COLUMN, TN_KS, Race, Snapshot
 
 MODULE = "horsetrack.countries.japan.models.v0.nowcast_tn"
 COUNTRY = "japan"
-FAMILY_ID = "japan-nowcast-tn-v1"
+FAMILY_ID = "japan-nowcast-tn-v2"
 KS = (6, 5, 4, 3, 2, 1)
 EXEC_KS = (6, 5, 4, 3, 2)  # post - 1 is never executable (owner 2026-12-04)
 OFFSET_VARIANT = "cross-pool"  # #1091's best, the frozen default

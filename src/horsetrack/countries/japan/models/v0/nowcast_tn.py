@@ -1,7 +1,8 @@
 """#1135: the final Win price forecast re-fitted on Team-Nave's late boards (epic #1136): ONE pooled
 model over the decision times T-6 .. T-1 (the owner's "Timed policy", 2026-12-04, and decisions of
 2026-12-05), learning only the increment over #1091's JRA-VAN T-6 forecast:
-`horsetrack japan nowcast-tn freeze|run`.
+`horsetrack japan nowcast-tn freeze|run`. The family is `japan-nowcast-tn-v2`: v1 is the superseded
+first run, before a row at k needed a new decision to be executable, kept on the record.
 
 Rows (`features(frame, k, *, offsets)`, pure): the master frame's rule-2 `tn_late_t<j>` blocks
 (#1147; the block owns the selector: its board is the one `board.availability.board_available`
@@ -120,7 +121,7 @@ from horsetrack.countries.japan.teamnave.gaps import vendor_gap
 
 COUNTRY = "japan"
 TICKET = 1135
-FAMILY_ID = "japan-nowcast-tn-v1"
+FAMILY_ID = "japan-nowcast-tn-v2"  # v1, the superseded first run before the new-decision rule, kept
 HYPOTHESIS_ID = t6.HYPOTHESIS_ID
 SOURCES = ("teamnave", "jravan")  # Team-Nave's boards; the JRA-VAN card, finals and dividends
 SPAN_START = date(2020, 9, 26)  # Team-Nave's snapshot history (teamnave.fetch.FIRST_DAY)
