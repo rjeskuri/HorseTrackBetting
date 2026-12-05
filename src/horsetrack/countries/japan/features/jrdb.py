@@ -4,7 +4,8 @@ Inputs: the frame blocks `jrdb_kyi`, `jrdb_cyb`, `jrdb_kka` (#910: `jrdb_<fam>_*
 `jrdb_<fam>_avail_utc` and `has_jrdb_<fam>`) and `board_<cp>` for each cp of
 `frame.checkpoints.CHECKPOINTS` that is built (until #1199's grid lands), read column-scoped and
 joined to the spine on (race_id, horse_id); and the JRDB year-pack check's excluded-field list
-(`jrdb.yearpack`). JOA waits for #984; CHA is wave 2 and TYB a label: neither is read here.
+(`jrdb.yearpack`). JOA is the concept `jrdb_joa` (`jrdb_joa.py`, #1225), which shares this module's
+helpers; CHA is wave 2 and TYB a label: neither is read here.
 
 Availability (spec 1.1): a JRDB item counts only where `jrdb_<fam>_avail_utc` is at or before the
 decision time, post_utc minus 3 or 10 minutes (00:00 JST of the race day without a post time).
@@ -219,35 +220,88 @@ def _declare(name: str, formula: str, inputs: tuple[str, ...], availability: str
     return Feature(**fields)
 
 
+def _number_feature(column: str, formula: str = "", **kw) -> Feature:
+    """A frame column kept as a number."""
+    fam = _family(column)
+    formula = formula or f"the {column} frame column as printed ({_REASONS_TEXT})"
+    kw.setdefault("transform", "none: the block's number")
+    return _declare(column, formula, (f"frame:jrdb_{fam}",), _AVAIL.format(fam=fam), **kw)
+
+
+def _code_feature(column: str, **kw) -> Feature:
+    """A code or letter field kept as a string."""
+    fam = _family(column)
+    return _declare(
+        column,
+        f"the {column} code as a string, 1.0 -> '1' ({_REASONS_TEXT})",
+        (f"frame:jrdb_{fam}",),
+        _AVAIL.format(fam=fam),
+        transform="native categorical string (one-hot in a linear model); never a number",
+        **kw,
+    )
+
+
+def _market_features(
+    fam: str, printed: str, base_odds: str, ratio: str, gaps: dict[str, str], **kw
+) -> list[Feature]:
+    """One family's printed flag, base odds against the board and index rank against price rank."""
+    source = f"frame:jrdb_{fam}"
+    inputs = (source, *(f"frame:{b}" for b in BOARDS))
+    board_rule = (
+        _AVAIL.format(fam=fam) + "; the board row (board_<cp>) whose avail_utc is the latest at "
+        "or before the decision time (board/availability, stamp + lag)"
+    )
+    out = [
+        _declare(
+            printed,
+            f"1 where {fam.upper()} printed the runner and it is available, 0 where "
+            f"{fam.upper()} did not print it",
+            (source,),
+            _AVAIL.format(fam=fam),
+            reasons=frozenset({Reason.NOT_YET_AVAILABLE, Reason.SOURCE_NOT_YET_EXISTING}),
+            transform="none: 0 or 1",
+            **kw,
+        ),
+        _declare(
+            ratio,
+            f"ln({base_odds} / win odds of the latest eligible board row)",
+            inputs,
+            board_rule,
+            transform="log ratio",
+            **kw,
+        ),
+    ]
+    for index, gap in gaps.items():
+        out.append(
+            _declare(
+                gap,
+                f"rank of {index} in the race (1 = highest) minus the rank of the latest eligible "
+                "board win odds (1 = lowest), over the race's runners with both",
+                inputs,
+                board_rule,
+                transform="signed rank difference",
+                **kw,
+            )
+        )
+    return out
+
+
 def _features() -> tuple[Feature, ...]:
     out = []
     for column in INDICES:
-        fam = _family(column)
         if column in MARKS:
-            formula = (
-                f"JRDB's {column} mark code read as printed, a number (a lower code is a stronger "
-                f"mark; spec 2.7) ({_REASONS_TEXT})"
+            out.append(
+                _number_feature(
+                    column,
+                    f"JRDB's {column} mark code read as printed, a number (a lower code is a "
+                    f"stronger mark; spec 2.7) ({_REASONS_TEXT})",
+                    transform="none: the mark code as printed, a number (lower = stronger mark, "
+                    "spec 2.7)",
+                )
             )
-            transform = "none: the mark code as printed, a number (lower = stronger mark, spec 2.7)"
         else:
-            formula = f"the {column} frame column as printed ({_REASONS_TEXT})"
-            transform = "none: the block's number"
-        out.append(
-            _declare(
-                column, formula, (f"frame:jrdb_{fam}",), _AVAIL.format(fam=fam), transform=transform
-            )
-        )
-    for column in CODES:
-        fam = _family(column)
-        out.append(
-            _declare(
-                column,
-                f"the {column} code as a string, 1.0 -> '1' ({_REASONS_TEXT})",
-                (f"frame:jrdb_{fam}",),
-                _AVAIL.format(fam=fam),
-                transform="native categorical string (one-hot in a linear model); never a number",
-            )
-        )
+            out.append(_number_feature(column))
+    out.extend(_code_feature(column) for column in CODES)
     kka = ("frame:jrdb_kka",)
     for g in KKA_GROUPS:
         counts = "+".join(f"jrdb_kka_{g}_{p}" for p in PLACES)
@@ -271,41 +325,7 @@ def _features() -> tuple[Feature, ...]:
                     transform="shrunk rate toward the population mean, no future leakage",
                 )
             )
-    out.append(
-        _declare(
-            PRINTED,
-            "1 where KYI printed the runner and it is available, 0 where KYI did not print it",
-            ("frame:jrdb_kyi",),
-            _AVAIL.format(fam="kyi"),
-            reasons=frozenset({Reason.NOT_YET_AVAILABLE, Reason.SOURCE_NOT_YET_EXISTING}),
-            transform="none: 0 or 1",
-        )
-    )
-    boards = tuple(f"frame:{b}" for b in BOARDS)
-    board_rule = (
-        _AVAIL.format(fam="kyi") + "; the board row (board_<cp>) whose avail_utc is the latest at "
-        "or before the decision time (board/availability, stamp + lag)"
-    )
-    out.append(
-        _declare(
-            RATIO,
-            f"ln({BASE_ODDS} / win odds of the latest eligible board row)",
-            ("frame:jrdb_kyi", *boards),
-            board_rule,
-            transform="log ratio",
-        )
-    )
-    for index, gap in RANK_GAPS.items():
-        out.append(
-            _declare(
-                gap,
-                f"rank of {index} in the race (1 = highest) minus the rank of the latest eligible "
-                "board win odds (1 = lowest), over the race's runners with both",
-                ("frame:jrdb_kyi", *boards),
-                board_rule,
-                transform="signed rank difference",
-            )
-        )
+    out.extend(_market_features("kyi", PRINTED, BASE_ODDS, RATIO, RANK_GAPS))
     return tuple(out)
 
 
@@ -365,6 +385,7 @@ def _source(
     at: pd.Series,
     day: pd.Series,
     excluded: frozenset[str],
+    since: date,
 ) -> _Source:
     avail, has = f"jrdb_{fam}_avail_utc", f"has_jrdb_{fam}"
     frame = _read_block(f"jrdb_{fam}", year, [*columns, avail, has], index, required=True)
@@ -375,7 +396,7 @@ def _source(
     else:  # no avail column: nothing is known
         stamp = pd.Series(pd.NaT, index=frame.index, dtype="datetime64[us, UTC]")
     on_time = (stamp <= at).to_numpy(bool)
-    early = (day < pd.Timestamp(COVERAGE[fam])).to_numpy()
+    early = (day < pd.Timestamp(since)).to_numpy()
     return _Source(frame, printed, printed & on_time, early, excluded)
 
 
@@ -514,59 +535,63 @@ def _columns_of(fam: str) -> list[str]:
     return named
 
 
-def build(rows: pd.DataFrame, decision: str, year: int) -> pd.DataFrame:
-    """Every feature of the concept for `rows` (keys, race_date, post_utc) of `year`."""
+@dataclass
+class _Spine:
+    """The spine rows of a build, at their decision times, and the columns built for them."""
+
+    rows: pd.DataFrame
+    index: pd.MultiIndex
+    day: pd.Series
+    at: pd.Series
+    out: dict[str, object]
+
+    def put(self, name: str, values: pd.Series | np.ndarray, reason: np.ndarray) -> None:
+        self.out[name] = values
+        self.out[name + REASON_SUFFIX] = pd.Series(reason, dtype=object)
+
+
+def _spine(rows: pd.DataFrame, decision: str) -> _Spine:
     rows = rows.reset_index(drop=True)
     index = pd.MultiIndex.from_frame(rows[list(KEYS)].astype(str))
     day = pd.to_datetime(rows["race_date"])
     at = decision_utc(rows, decision)
     at = at.where(at.notna(), day.dt.tz_localize(TOKYO).dt.tz_convert("UTC"))
-    excluded = _excluded_columns()
-    src = {f: _source(f, year, _columns_of(f), index, at, day, excluded) for f in FAMILIES}
-    out: dict[str, object] = {k: rows[k].astype(str) for k in KEYS}
+    return _Spine(rows, index, day, at, {k: rows[k].astype(str) for k in KEYS})
 
-    def put(name: str, values: pd.Series | np.ndarray, reason: np.ndarray) -> None:
-        out[name] = values
-        out[name + REASON_SUFFIX] = pd.Series(reason, dtype=object)
 
-    for column in INDICES:
+def _put_columns(
+    sp: _Spine, src: dict[str, _Source], indices: tuple[str, ...], codes: tuple[str, ...]
+) -> None:
+    """The indices as numbers and the codes as strings, each from its family's block."""
+    for column in indices:
         it = _item(src[_family(column)], column)
-        put(column, _number(it), it.reason)
-    for column in CODES:
+        sp.put(column, _number(it), it.reason)
+    for column in codes:
         it = _item(src[_family(column)], column)
-        put(column, _code(it), it.reason)
+        sp.put(column, _code(it), it.reason)
 
-    daily = _kka_daily(year)
-    for g in KKA_GROUPS:
-        items = [_item(src["kka"], c) for c in _kka_columns(g)]
-        ok = np.logical_and.reduce([it.ok for it in items])
-        reason = np.full(len(rows), None, dtype=object)
-        for it in reversed(items):  # the first count's reason wins, a build failure above all
-            reason = np.where(pd.notna(it.reason), it.reason, reason)
-        failed = np.logical_or.reduce([it.reason == Reason.BUILD_FAILURE.value for it in items])
-        reason[failed] = Reason.BUILD_FAILURE.value
-        reason[ok] = None
-        first, second, third, rest = (_number(it).to_numpy() for it in items)
-        starts = first + second + third + rest
-        prior_w, prior_t = _kka_priors(daily, day, g)
-        put(f"jrdb_kka_{g}_starts", np.where(ok, starts, np.nan), reason)
-        win = (first + SHRINK_STARTS * prior_w) / (starts + SHRINK_STARTS)
-        top3 = (first + second + third + SHRINK_STARTS * prior_t) / (starts + SHRINK_STARTS)
-        put(f"jrdb_kka_{g}_win_rate", np.where(ok, win, np.nan), reason.copy())
-        put(f"jrdb_kka_{g}_top3_rate", np.where(ok, top3, np.nan), reason.copy())
 
-    kyi = src["kyi"]
-    printed = np.where(kyi.known, 1.0, np.where(kyi.printed, np.nan, 0.0))
-    printed_reason = np.full(len(rows), None, dtype=object)
-    printed_reason[kyi.printed & ~kyi.known] = Reason.NOT_YET_AVAILABLE.value
-    early = kyi.early & ~kyi.known
-    printed[early] = np.nan
-    printed_reason[early] = Reason.SOURCE_NOT_YET_EXISTING.value
-    put(PRINTED, printed, printed_reason)
+def _put_market(
+    sp: _Spine,
+    src: _Source,
+    year: int,
+    printed: str,
+    base_odds: str,
+    ratio: str,
+    gaps: dict[str, str],
+) -> None:
+    """One family's `_market_features`: printed flag, base odds ratio, index-price rank gaps."""
+    flag = np.where(src.known, 1.0, np.where(src.printed, np.nan, 0.0))
+    flag_reason = np.full(len(sp.rows), None, dtype=object)
+    flag_reason[src.printed & ~src.known] = Reason.NOT_YET_AVAILABLE.value
+    early = src.early & ~src.known
+    flag[early] = np.nan
+    flag_reason[early] = Reason.SOURCE_NOT_YET_EXISTING.value
+    sp.put(printed, flag, flag_reason)
 
-    odds = _board_odds(year, index, at).to_numpy()
+    odds = _board_odds(year, sp.index, sp.at).to_numpy()
     priced = ~np.isnan(odds)
-    base_item = _item(kyi, BASE_ODDS)
+    base_item = _item(src, base_odds)
     base = _number(base_item).to_numpy()
     base_ok = base_item.ok & (np.nan_to_num(base, nan=0.0) > 0)
     reason = base_item.reason.copy()
@@ -574,21 +599,52 @@ def build(rows: pd.DataFrame, decision: str, year: int) -> pd.DataFrame:
     reason[base_ok & ~priced] = Reason.NOT_YET_AVAILABLE.value
     both = base_ok & priced
     with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = np.where(both, np.log(np.where(both, base / odds, 1.0)), np.nan)
-    put(RATIO, ratio, reason)
+        log_ratio = np.where(both, np.log(np.where(both, base / odds, 1.0)), np.nan)
+    sp.put(ratio, log_ratio, reason)
 
-    races = rows["race_id"].astype(str)
-    for column, gap in RANK_GAPS.items():
-        it = _item(kyi, column)
+    races = sp.rows["race_id"].astype(str)
+    for column, gap in gaps.items():
+        it = _item(src, column)
         value = _number(it)
         valid = it.ok & priced
         index_rank = value.where(valid).groupby(races).rank(ascending=False, method="min")
         price_rank = pd.Series(odds).where(valid).groupby(races).rank(method="min")
         reason = it.reason.copy()
         reason[it.ok & ~priced] = Reason.NOT_YET_AVAILABLE.value
-        put(gap, (index_rank - price_rank).where(valid).astype("float64").to_numpy(), reason)
+        sp.put(gap, (index_rank - price_rank).where(valid).astype("float64").to_numpy(), reason)
 
-    return pd.DataFrame(out)
+
+def build(rows: pd.DataFrame, decision: str, year: int) -> pd.DataFrame:
+    """Every feature of the concept for `rows` (keys, race_date, post_utc) of `year`."""
+    sp = _spine(rows, decision)
+    excluded = _excluded_columns()
+    src = {
+        f: _source(f, year, _columns_of(f), sp.index, sp.at, sp.day, excluded, COVERAGE[f])
+        for f in FAMILIES
+    }
+    _put_columns(sp, src, INDICES, CODES)
+
+    daily = _kka_daily(year)
+    for g in KKA_GROUPS:
+        items = [_item(src["kka"], c) for c in _kka_columns(g)]
+        ok = np.logical_and.reduce([it.ok for it in items])
+        reason = np.full(len(sp.rows), None, dtype=object)
+        for it in reversed(items):  # the first count's reason wins, a build failure above all
+            reason = np.where(pd.notna(it.reason), it.reason, reason)
+        failed = np.logical_or.reduce([it.reason == Reason.BUILD_FAILURE.value for it in items])
+        reason[failed] = Reason.BUILD_FAILURE.value
+        reason[ok] = None
+        first, second, third, rest = (_number(it).to_numpy() for it in items)
+        starts = first + second + third + rest
+        prior_w, prior_t = _kka_priors(daily, sp.day, g)
+        sp.put(f"jrdb_kka_{g}_starts", np.where(ok, starts, np.nan), reason)
+        win = (first + SHRINK_STARTS * prior_w) / (starts + SHRINK_STARTS)
+        top3 = (first + second + third + SHRINK_STARTS * prior_t) / (starts + SHRINK_STARTS)
+        sp.put(f"jrdb_kka_{g}_win_rate", np.where(ok, win, np.nan), reason.copy())
+        sp.put(f"jrdb_kka_{g}_top3_rate", np.where(ok, top3, np.nan), reason.copy())
+
+    _put_market(sp, src["kyi"], year, PRINTED, BASE_ODDS, RATIO, RANK_GAPS)
+    return pd.DataFrame(sp.out)
 
 
 def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
