@@ -307,7 +307,8 @@ the private audit's Floor 0.
 - `ck_horse`, `ck_jockey`, `ck_trainer` (the CK career counts, point in time from 2007-10-06, earlier by subtraction).
 - `exclusions` (the JG lists).
 - `jrdb_kyi`, `jrdb_cyb`, `jrdb_cha`, `jrdb_tyb`, `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, the pending
-  `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`, and `jrdb_joa` (not built: no `raw/jrdb/JOA`, #984).
+  `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`, and `jrdb_joa` (built since, #984; the feature
+  concept `jrdb_joa`, outside this grep, reads it).
 - `mining_dm`, `mining_tm` (JRA-VAN's mining predictions).
 - `race_extra`, `race_extra_going`, `runner_extra` (all columns except the owner code).
 - `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master`, `horse_static`.
