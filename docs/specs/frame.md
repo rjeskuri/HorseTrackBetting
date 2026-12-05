@@ -873,8 +873,8 @@ panel.
 
 `load_pairs(years=None, *, pools=None, checkpoints=None, columns=None, blocks=None)` reads every
 `pairs` block's files. They are filtered on `pool` (`QUINELLA`, `BRACKET_QUINELLA`) and
-`checkpoint` (`eve`, `morning`, `t60`, `t30`, `t20`, `t11`, `t6`, `t3`, `t2`), concatenated with
-their columns unioned, and sorted by key with a RangeIndex. `columns` keeps the blocks declaring one
+`checkpoint` (the pair panel's grid, `frame.checkpoints.CHECKPOINTS`, with the log blocks'
+checkpoints, both taken from their modules), concatenated with their columns unioned, and sorted by key with a RangeIndex. `columns` keeps the blocks declaring one
 of them, each with its keys, those columns and its `has` and `avail` columns. An unknown pool or
 checkpoint is a ValueError, and so is a block set without a `pairs` block.
 
