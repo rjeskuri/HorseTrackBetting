@@ -497,8 +497,8 @@ is a property of the file and not of each study. The solid arrows run in code on
 arrows are the wiring still to do: no derivation script calls `mask_at` or `frame_features` yet,
 so each mining family applies its own as-of rule to the columns it loads, and the form member
 still reads the store tables the blocks are built from rather than the frame. The
-track-condition blocks (`track_first`, `track_last`, #921) are built in code, but they hold no
-file until #228's backfill writes `processed/jra/track_condition.parquet`.
+track-condition blocks (`track_first`, `track_last`, #921) have a file for every year (#1191), but
+they hold no values until #228's backfill writes `processed/jra/track_condition.parquet`.
 
 ## 4. Governance and evaluation
 
