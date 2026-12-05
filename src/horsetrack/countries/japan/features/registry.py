@@ -158,9 +158,17 @@ class Registry:
 
 def default_registry() -> Registry:
     """Every concept built: `debut` (the reference concept, spec 1.5), `jrdb` (#1213, spec 2.7),
-    `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2) and `connections` (#1236, spec 2.3)."""
+    `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2), `connections` (#1236, spec 2.3) and
+    `body_weight` (#1238, spec 2.4)."""
     # the concepts declare through this module
-    from horsetrack.countries.japan.features import connections, debut, form, jrdb, jrdb_joa
+    from horsetrack.countries.japan.features import (
+        body_weight,
+        connections,
+        debut,
+        form,
+        jrdb,
+        jrdb_joa,
+    )
 
     registry = Registry()
     registry.register(debut.CONCEPT)
@@ -168,4 +176,5 @@ def default_registry() -> Registry:
     registry.register(jrdb_joa.CONCEPT)
     registry.register(form.CONCEPT)
     registry.register(connections.CONCEPT)
+    registry.register(body_weight.CONCEPT)
     return registry
