@@ -80,6 +80,7 @@ flowchart TB
         NCF["Drift nowcast per walk-forward fold at the boards' real ages, T-11 and T-6<br/>(JRA-VAN history boards read at stamp + lag), Win, Place, Quinella and bracket cells,<br/>pre-2014 moves through an era term (D10 as amended)<br/>#794, #795 japan/models/v0/nowcast_folds.py<br/>built"]
         NCL["Live nowcast: T-11 and T-6 from the history,<br/>the ages under T-6 and the pools the history lacks from our logged days<br/>#796 japan/models/v0/nowcast_folds.py (fit_live)<br/>built"]
         EXN["Exotic price nowcast: the final Wide, Exacta, Trio and Trifecta<br/>prices from the T-11 and T-6 Win and Quinella boards<br/>#833, checked on our logged exotic boards #834<br/>planned"]
+        NTN["Pooled final Win price from the latest usable Team-Nave board, T-6 to T-1,<br/>conditioned on its stamp offset and age; the increment over #1091's T-6 forecast,<br/>scored as the Win policy's settled return<br/>#1135 japan/models/v0/nowcast_tn.py<br/>built"]
     end
     subgraph L2["C2: per-horse ability and interactions"]
         ABIL["Dynamic rating #91 japan/models/rating.py;<br/>top-3 Plackett-Luce ability, pooled jockey, trainer, sire<br/>#92 japan/models/ability.py<br/>built, not adopted"]
@@ -139,12 +140,13 @@ flowchart TB
     STK1 --> PLAN
     STK2 --> PLAN
     NCL -->|"on race day"| PLAN
+    STK2 -->|"p at T-6"| NTN
 
     classDef v0 fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
     classDef built fill:#dcfce7,stroke:#15803d,color:#052e16
     classDef planned fill:#f3f4f6,stroke:#6b7280,stroke-dasharray: 5 5,color:#111827
     class NC0,CAL,RES,ORD,SV v0
-    class ASOF,BOARD,SLOG,NC1,ABIL,STAKE,SPEED,INTR,META,EXO,SDEC,NCF,NCL,STK1,STK2,ORDF,PLAN built
+    class ASOF,BOARD,SLOG,NC1,ABIL,STAKE,SPEED,INTR,META,EXO,SDEC,NCF,NCL,NTN,STK1,STK2,ORDF,PLAN built
     class EXN planned
 ```
 

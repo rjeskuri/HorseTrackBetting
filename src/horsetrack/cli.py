@@ -68,6 +68,7 @@ from horsetrack.countries.japan.logger.systemd import systemd_command
 from horsetrack.countries.japan.models.v0.nowcast_store import nowcast_fit_command
 from horsetrack.countries.japan.models.v0.nowcast_t6 import nowcast_t6_app
 from horsetrack.countries.japan.models.v0.nowcast_t6_v2 import nowcast_t6_v2_app
+from horsetrack.countries.japan.models.v0.nowcast_tn import nowcast_tn_app
 from horsetrack.countries.japan.models.v0.ordering import ordering_fit_command
 from horsetrack.countries.japan.research.absorption_interactions import (
     absorption_interactions_app,
@@ -151,6 +152,7 @@ japan.command("late-path-study")(late_path_study_command)
 japan.command("nowcast-fit")(nowcast_fit_command)
 japan.add_typer(nowcast_t6_app, name="nowcast-t6")
 japan.add_typer(nowcast_t6_v2_app, name="nowcast-t6-v2")
+japan.add_typer(nowcast_tn_app, name="nowcast-tn")
 japan.command("ordering-fit")(ordering_fit_command)
 japan.command("ability-study")(ability_study_command)
 japan.command("selection-run")(selection_run_command)
