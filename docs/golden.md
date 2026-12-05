@@ -1,0 +1,310 @@
+# Golden document: Japan data, features, models and plan
+
+Start here. As of 2026-12-05 (#1186, epic #1185). Public: no JRDB, JRA-VAN or Team-Nave figure appears (D21);
+figures live in private reports under `$HORSETRACK_DATA_DIR/reports/`, named by path. Dead formulations:
+[what-failed.md](what-failed.md). Every module: the [module index](#module-index) at the end. Governance:
+[problem-statement.md](problem-statement.md), [ledger.md](ledger.md) (grep it, never read it whole). Module
+paths in sections 1 to 6 are relative to `src/horsetrack/countries/japan/` unless they start with `core/`.
+
+## 1. Objective and status
+
+The question: at a decision time before the off, does any Win bet (Win first; Place, Wide and exotics later)
+return more than its stake at the final price that pays, on walk-forward development folds? The null result is
+the starting point. Everything is a ranked leaderboard row; nothing is adopted (D16, D17, D19).
+
+| Level | Today |
+|---|---|
+| Confirmed betting policy | **None.** No option on the leaderboard has a lower bound above 100 per ¥100. |
+| Research candidates | `jrdb_v2` alone on the rule p x projected final dividend >= 1 + margin (#1042, #1160), and stack v3 (`stack_c4_v3`, #1160). Neither has a lower bound above 100; both rest on the last few scored quarters. Figures: `reports/ensemble/japan-ensemble-c4-v3-8024ec563a2257a8.md`. |
+| Deployable model | **None scores live.** `current.json`'s ensemble entry (`stack_c4_v2`) has no member live fits (section 5). The C6 shadow decider runs on the v0 calibration, ordering and drift-nowcast fits, shadow only. The 即PAT placer (`bets/pat.py`) is paper unless the owner arms the day. |
+
+The owner's direction (epic #1185, 2026-12-05): the stacked models as built are not the intended ensemble. First
+see all the data, build the features from it, then discuss the model.
+
+## 2. Data dictionary
+
+Pipeline: raw cache (`raw/<source>/`) -> store tables (`processed/<source>/`, `docs/specs/store.md`) -> master
+frame blocks (`processed/japan/frame/`, section 3). Paths are relative to `$HORSETRACK_DATA_DIR`. All HTTP goes
+through `core.ingest`; storage timestamps are UTC. Holdout days are downloaded and flagged, never opened without
+`LockedHoldout.open`. **Nothing refreshes on its own on the Mac today**: no horsetrack LaunchAgent is installed
+(checked 2026-12-05); every command below is run by hand except the VM logger's timer.
+
+| Source | Raw | Store / output | Builder | Refresh today | Coverage | Known gaps | Available at t |
+|---|---|---|---|---|---|---|---|
+| JRA official pages, our odds logger | `raw/jra/` page cache and `manifest.sqlite`; day logs `odds_snapshots/jra/<date>/<VENUE>.jsonl.gz`; VM copy `vm/htb-vm/` | `processed/jra/odds_timeseries/<date>.parquet`; `win_sales`, `track_condition` | `japan log-day`, `japan compact`, `japan pull-vm`, `japan fetch-win-sales`, `japan fetch-going` | VM: systemd timer every 30 min (`logger/systemd.py`, `scripts/vm_setup.sh`; its state on the VM not checked here). Mac: `logger/launchd.py` exists, not installed; `pull-vm`, `board-serve`, `shadow-day` by hand on race days | logged race days from 2026-11-21 | unlogged days; holdout days logged, never opened | `board/availability.py` `board_available` (#1141): a board stamped by the cutoff and fetched by the decision; 即PAT closes at post - 1 min (`docs/specs/pat-placer.md`) |
+| JRA-VAN DataLab (licensed) | `raw/jravan/` (JV-Data export) | `processed/jravan/` tables (below) and `odds_timeseries/<date>.parquet`; unmapped dump `interim/jravan/records/` | `japan jravan <command>` (`docs/specs/jravan.md`) | manual: the owner exports with JV-Link on the Windows VM and copies to `raw/jravan/`; deltas merged (#843); every rebuild by hand | form from 1954 (the `runs` block); time-series odds from 2003-10-04 (FRAME_START); spans in the private `reports/data-coverage.md` | pre-close history checkpoints are T-11 and T-6 at stamp plus lag; the T-1 and T-0 captures are post-close (#792, #1103); `stored_shift/` and `_incoming/` redundancy under #1189 | per table in `config/availability.yaml` (`docs/specs/as-of.md`): final odds and votes label only; jockey and trainer masters current value (accepted look-ahead, #376); lag file `reports/jravan-board-lag.json` (#791) |
+| JRDB member files (licensed) | `raw/jrdb/`; spec pages `raw/jrdb-docs/` | `processed/jra/jrdb_pre_race`, `jrdb_post_race`, `jrdb_workouts`, `jrdb_races`, `jrdb_meetings`, `jrdb_{quinella,wide,exacta}_odds`, `jrdb_horse_pedigree` | `japan jrdb fetch`, `jrdb backfill`, `jrdb build` (`docs/specs/jrdb-fetch.md`) | by hand; the nightly LaunchAgent (#718) exists, not installed | member files from 1999 (#923) | KYI and CYB not frame blocks; TYB has no release rule (#832) | KYI, CYB, KKA at 00:00 JST race day (assumes year packs equal the original pre-race files, not verified); TYB label only |
+| Team-Nave GAMBLE-OS (withheld) | `raw/teamnave/odds/<date>/<rcs>-<rno>-<KIND>.json.zst` | `processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet` | `japan teamnave fetch`, `build`, `coverage`, `parity` (`docs/specs/teamnave.md`) | by hand (`fetch --days new`); `teamnave install-agent` (17:15 and 09:00 JST) exists, not installed | JRA races from 2020-09-26 | vendor gaps (`config/teamnave.yaml`); not every minute kept; SANTAN not pulled (#1131) | Team-Nave's lag calibrated on the overlap with our logs (`reports/teamnave-board-lag.json`, #1147), read through `board_available` |
+| netkeiba and JRA history (ported from HKTrack) | `raw/jra/` page cache | `processed/jra/` store tables (below) | `horsetrack store build` (`core/store/build.py`); pages via `horsetrack scrape` | rebuilt from the cache on demand | 2010-01-05 to 2026-11-23 (`docs/data-coverage.md`) | no final odds beyond Win; results-derived card columns (accepted leak, owner 2026-11-25) | `config/availability.yaml` through the as-of views |
+| JMA AMeDAS weather | `raw/jma/` station-month pages | `processed/jra/weather.parquet` (table `weather`) | `japan weather fetch`, `weather build` (`docs/specs/weather.md`) | manual | station months from 2003-10 (#926) | frame blocks `wx_*` not built | lag in `config/jma.yaml` (owner decision) |
+| NAR (nar.netkeiba) | `raw/nar/` | NAR odds and race lists for the logger | `countries/japan/nar/` | on demand, slow by rule | partial (`docs/research/nar-data-access.md`) | | form only |
+| HKJC (paused) | `raw/hkjc/` | `processed/hkjc/` | `countries/hongkong/hkjc/` | none | | | |
+| Our own records | | shadow log `shadow/japan/<date>.jsonl`; bet log `bets/japan/<date>.jsonl` (hash-chained) and `.settled.json`; registry `registry/japan.jsonl` | `shadow-day`, `bets record|settle`, `registry.append` | live on race days | from 2026-11-21 | | |
+
+Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/jravan.md`):
+
+| Table | Where | Grain | Key | Builder |
+|---|---|---|---|---|
+| `meetings`, `races`, `runners`, `dividends` | `processed/jra/`, `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
+| `horses`, `horse_pedigree`, `horse_runs` | both | horse; horse; run on the form table | `horse_id`; `horse_id, race_date, race_index` | `store build`; `jravan masters`, `horse_runs.py` |
+| `sectionals`, `incidents`, `running_comments` | `processed/jra/` | runner section, incident text, comment | `race_id, horse_no[, section_no]` | `store build` |
+| `track_condition`, `win_sales`, `weather` | `processed/jra/` | one publication; one station hour | `race_date, venue, surface, published_utc`; `race_id, published_utc`; `station_id, obs_utc` | `fetch-going`, `fetch-win-sales`, `weather build` |
+| `jrdb_*` (above) | `processed/jra/` | JRDB row matched to a runner, race or meeting | `race_id, horse_no`; `race_id`; `race_date, venue` | `jrdb build` |
+| `win5` | `processed/jra/win5.parquet` | WIN5 day | `race_date` | `win5-history` |
+| `form_races`, `form_runners` | `processed/jravan/` | NAR and overseas runs (form only, D20) | as `races`, `runners` | `jravan races`, `runners` |
+| `final_odds`, `pool_votes` | `processed/jravan/` | combination per pool | `race_id` | `jravan final-odds`, `votes` |
+| `jockeys`, `trainers`, `horse_extras`, `owners`, `breeders` | `processed/jravan/` | one master row | code | `jravan masters`, `people` |
+| `breeding_horses`, `produce`, `lineages`, `sales` | `processed/jravan/` | bloodline rows; sale | code | `jravan bloodlines`, `sales` |
+| `race_extras`, `runner_extras`, `career_counts`, `exclusions`, `mining_predictions`, `workouts` | `processed/jravan/` | race; runner; career version; exclusion; prediction; workout | `race_id[, horse_no]` | `jravan race-extras`, `runner-extras`, `career-counts`, `exclusions`, `mining`, `workouts` |
+| `special_registrations`, `schedule`, `course_notes` | `processed/jravan/` | TK, YS, CS records | `race_id` or `race_date, venue` | `jravan notices` |
+| `odds_timeseries` | `processed/jravan/`, `processed/jra/` | one board row per day file | `race_id`, stamp | `jravan timeseries`; `compact` |
+| `teamnave_odds` | `processed/teamnave/` | race x kind x snapshot x combination | `race_id, kind, seq, combination` | `teamnave build` |
+
+Derived files: member exports `features/japan/members/`, nowcast exports `features/japan/nowcast_t6/`,
+`nowcast_t6_v2/`, `nowcast_tn/`, `late_panel/`, `scratch_times/`, `payout_rates/`; fits and the live pointer
+`models/japan/v0/` (`current.json`). Sources surveyed but not pulled (#927, 2026-11-30): netkeiba's free pages
+(breeder, birthplace, offer price), JBIS (stallion fees and sale results, slow by robots rule), the clubs' offer
+lists and gridded weather (ERA5-Land, IMERG); the JRHA forbids scraping; full survey in git history (see
+[archive-index.md](archive-index.md)).
+
+## 3. The master frame
+
+One row per JRA runner per development day from 2003-10-04, raw columns only (owner 2026-11-30: no derived
+features in the frame), a block per source and a file per year under `processed/japan/frame/{runners,long,pairs}/`.
+Read with `frame.load.load_frame(years, columns=...)` and `load_pairs`; mask to a decision time with
+`frame.mask.mask_at`; `y_*` columns are labels. Spec `docs/specs/frame.md`; dictionary
+`docs/specs/frame-dictionary.md` (generated, large: open the block you need).
+
+**79 blocks declared, 51 built** (checked against `frame.blocks.registry()` and the folders on 2026-12-05).
+
+| Group | Built | Declared, not built (28) |
+|---|---|---|
+| Spine, card, notices | `spine`, `card`, `card_going`, `card_weights`, `exclusions`, `schedule`, `special_reg`, `course_note`, `race_extra`, `race_extra_going`, `runner_extra` | `horse_static` |
+| People, breeding, sale | `jockey_master`, `trainer_master`, `owner_master`, `breeder_master`, `horse_extra`, `pedigree`, `sale` | |
+| Form, careers | `runs` (long), `ck_horse`, `ck_jockey`, `ck_trainer`, `mining_dm`, `mining_tm` | `track_first`, `track_last` |
+| JRA-VAN boards | `captures` (long), `board_t11`, `board_t6`, `pairs_board` | `board_eve`, `board_morning`, `board_t60`, `board_t30`, `board_t20`, `pairs_eve`, `pairs_morning`, `pairs_t60`, `pairs_t30`, `pairs_t20`, `pairs_t11`, `pairs_t6` |
+| Our logs | | `log_t3`, `log_t2`, `log_pairs` |
+| Team-Nave boards | `tn_late_t15`, `tn_late_t11` ... `tn_late_t1` (12) | |
+| JRDB | `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (the last three rule `pending`) | `jrdb_kyi`, `jrdb_cyb`, `jrdb_cha`, `jrdb_joa`, `jrdb_tyb`, `y_jrdb_sed`, `y_jrdb_skb` |
+| Weather | | `wx_t180`, `wx_t60`, `wx_t0` |
+| Labels | `y_result`, `y_price`, `y_race_extra`, `y_runner_extra` | |
+
+The gap that matters most: JRDB's KYI and CYB (the strongest inputs so far) are read from `jrdb_pre_race`
+directly, not from the frame. Which blocks to build is the owner's pick from #1187's audit (#1191).
+
+## 4. Features and their evidence
+
+Full catalogue (every family's features, formula, availability, missing values): `docs/feature-catalogue.md`
+(planned, #1188). Evidence so far comes from three tests: mining discovery (one feature at a time against the
+final price, early years), walk-forward confirmation (the survivors together), and stack v3's leave-one-member-out
+at T-6 (log loss, no interval). Caveat: a log-loss gain measured at the projected price also rewards a feature
+that only predicts the late price move (section 5). Returns at the final price are the real test.
+
+| Pack (member, module, ticket) | What it holds | Status |
+|---|---|---|
+| JRDB indices (`jrdb_v2`, `research/jrdb_mining.py`, #823, #1042) | KYI IDM and indices, CYB workout and fitness, KKA records, base odds less the board, pace forecast | **Useful, provisional**: the largest leave-one-out gain in v3 and the leading candidate alone; not confirmed |
+| Layoff (`layoff_v1`, #828) | days since the last run, workouts since, weight against own median, trainer layoff A/E | Inconclusive, positive: small leave-one-out gain |
+| Weight-announcement move (`board_absorption_v1`, #829) | the Win move around the body-weight post | Inconclusive, positive: small leave-one-out gain; the race-level flags cannot enter a within-race model |
+| Draw x late move (`draw_v1`, #830) | late move, field size and weight crossed with it, sire going bias | Inconclusive, positive: small gain, possibly a nowcast correction |
+| Debut pack (`debut_v1`, #827) | sire, dam, breeder and trainer debut A/E, age, workouts before debut | Inconclusive: covers debut and maiden races only; belongs in a segment model (never run) |
+| Money flow (`board_flow_v1`, #810), cross-pool (`board_crosspool_v1`, #821), market form (`form_ae_v1`, #811), same-day (`same_day_v1`, #824) | flow against the stock; implied shares across pools; jockey and trainer A/E; today's results | Weak: no clear leave-one-out gain; their stand-alone bets lost ([what-failed.md](what-failed.md)); untested inside one model |
+| GBM v1 on flow and form (#813) | 8 boosting variants | Weak: no leave-one-out gain |
+| Public form, ability, speed, lineage members (#91, #93, #347, #538, #219, #573, #98) | ratings, interactions, speed figures, lineage | Rejected as stand-alone stage-2 members at the final price (ledger) |
+| Calibrated market (#114, D4) | normalised q with a spline | The baseline, not an edge (#87 E9) |
+| Not tested or not wired | price ratios, timing, trajectory and sales (#1025 packs, #1125); d-hat and the unexpected move (#1070, protocol 1 only); weather (blocks unbuilt); KYI and CYB as frame blocks; comparables (#1007); JV-Data DM and TM (no version known by t on discovery rows); TYB (no release rule) | Open |
+
+Figures: `reports/mining/*-confirmation-*.md`, `reports/ensemble/japan-ensemble-c4-v3-8024ec563a2257a8.md`.
+
+## 5. How the models are built today
+
+In plain language, five floors, each handing the next a file:
+
+1. **Frame** (section 3). No model family calls `mask_at` (only `research/race_types.py` does); each does its
+   own timing.
+2. **Mining families** (`research/mining.py` and one module per family). Each derives its own features from
+   the frame. Discovery (to 2019): one conditional logit per feature, `u = ln q_final + b x`, BH at q 0.10 with a
+   placebo. Confirmation (walk-forward quarters from 2020): the survivors together, unpenalised by default
+   (`RIDGE = 0.0`; `jrdb_v2` uses ridge 10), fitted at `ln q_final`, predicted at `ln_q_proj` (the fold nowcast,
+   `models/japan/v0/folds/full-era/`, #794). The out-of-fold prediction is the **member**
+   (`features/japan/members/<stem>-t<k>.parquet`: `logp`, `p`, fold, train end). Fold coefficients are discarded.
+3. **GBM members** (`research/ensemble_gbm.py`, #813): 8 boosting variants on the flow and form features only.
+4. **The C4 stack** (`research/ensemble.py` v2, `research/stack_v3.py` v3): `models/stacking.py` joins the
+   members with provenance checks; `models/meta.py` fits `u = ln q + sum a_k m_k`, ridge on the a's, fitted at
+   `ln q_final`, predicted at `ln_q_proj`. v3: 17 members, absent members at logp 0, ridge 1, and the rule
+   p x projected final dividend >= 1 + margin at the flat stake, uncapped, with both nulls (#1148).
+5. **Live**: `japan ensemble fit-live --v2` writes `models/japan/v0/ensemble-<id>.json` and points
+   `current.json` at it; `board/ensemble_live.py` recomputes each member on race day for the shadow page and
+   /best (`board/plans_live.py`).
+
+What the review of 2026-12-05 found (details: the private
+`reports/janitor-review-2026-12-05/model-build-audit.md`):
+
+- **The live fit cannot score.** `fit_live` writes `member_fits` null for every member (its command passes none;
+  no code writes a member live fit; #992 proposed), and the pointer moves anyway for the all-race entry.
+  `ensemble_p` then raises "no live fit". Even with #992, only flow and form have live inputs
+  (`ensemble_live.COLUMNS`), and the GBM models are never saved.
+- **The stack's inputs are near-duplicates.** Every member exports `log softmax(ln q_proj + f_k(x))`, so all
+  share the term `ln q_proj`; the stack's weights are unstable and their sum acts as a hidden coefficient on the
+  projection. Fix: export `f_k(x)`, or one model.
+- **No shared feature layer.** Nine frame builders re-derive features per study; features persist only as
+  member log-probabilities, so no model sees the union and the live path re-implements each family.
+- **Few scored quarters.** The stack scores a fold only after 5 seasons of member predictions; members start in
+  2020, so v3 is scored on the last seven quarters. The amended 8-quarter warm-up (#1142,
+  `config/folds.yaml` `warmups.stack_min_train`) is read by `core/eval/folds.py` and #1135, not by the stack
+  (#1172, #1143).
+- **Three missing-value conventions.** Mining drops a race where any runner lacks a survivor; layoff, JRDB and
+  others fill the race mean (`fill_unknown`); GBM routes NaN, and the stack keeps an absent member at logp 0 only
+  under `absent='zero'`. The frame's NaN plus `has_<block>` rule is not carried into the models.
+- **The log-loss diagnostic mixes two things**: predicting the move from T-6 to the off, and beating the final
+  price. Score information against the final price, and the price forecast apart (as #1135 does).
+- **Rules and caps differ across families** (p / q_proj >= k grids and capped scoring in families frozen before
+  #1162; v3's rule uncapped), so leaderboard rows mix rules.
+
+Model register:
+
+| Role | Model | Where | Command |
+|---|---|---|---|
+| Crowd baseline | normalised q with D4's calibration spline | `models/japan/v0/win_calibration-*.json`, `japan-calibrated-market-final-win` | in `current.json` |
+| Betting price at t | the random walk (the decision board itself); learned forecasts bet worse (#1135) | `board/availability.py` | |
+| Final-price forecast (as a forecast) | `nowcast-t6-v2` (#1091), the pooled late model (#1135) | `models/v0/nowcast_t6_v2.py`, `nowcast_tn.py` | `japan nowcast-t6-v2 freeze|run`, `nowcast-tn freeze|run` |
+| `ln_q_proj` of every mining and stack frame | v0 drift nowcast per fold (#794) | `models/japan/v0/folds/full-era/` | `models/v0/nowcast_folds.py` |
+| Leading member | `jrdb_v2` | `features/japan/members/jrdb_v2-t{11,6}.parquet` | `japan mining jrdb confirm --v2`, scored by `japan stack-v3 run` |
+| Research stack | `stack_c4_v3` | `research/stack_v3.py`, `japan-ensemble-c4-v3` | `japan stack-v3 run` (heavy: one at a time) |
+| Live pointer | `stack_c4_v2` (cannot score) | `models/japan/v0/ensemble-<id>.json` | `japan ensemble fit-live --v2` |
+| Shadow decider (C6) | v0 calibration, ordering, drift nowcast | `models/decision.py`, `current.json` | `japan shadow-day` |
+
+## 6. The plan
+
+This epic's order (#1185):
+
+1. #1186 this sweep: golden.md, what-failed.md, CLAUDE.md as a map, stale docs archived.
+2. #1187 data coverage audit: `horsetrack japan data-audit`, every source, table and frame block (section 7).
+3. #1188 feature catalogue: `docs/feature-catalogue.md`.
+4. #1189 check that `raw/jravan/stored_shift/`, `_incoming/` and `backups/` are redundant before clearing them.
+5. #1191 build the frame blocks the owner picks from the audit's not-built list.
+6. Then the features, built from the data; then the model discussion with the owner.
+
+Separately: #1190, the 即PAT placer's next pools and receipts. Open threads the model discussion inherits: #992
+(member live fits), #1172 and #1143 (longer scored history), #1180 (the flat incumbent export), #1153 (timed
+policy), #1125 (GBM v2).
+
+## 7. Data coverage
+
+Filled by #1187: its `horsetrack japan data-audit` command writes the private `reports/data-audit.md` and a
+public-safe summary for this section. Until then: [data-coverage.md](data-coverage.md), generated by
+`horsetrack japan coverage --write-doc` (`research/coverage.py`) per model input, licensed supplies withheld
+(their figures in the private `reports/data-coverage.md`).
+
+## Module index
+
+Every module CLAUDE.md listed before #1186, one line each. New modules are indexed here, not in CLAUDE.md.
+Paths are under `src/horsetrack/`, or under the folder a group's heading names, unless they start with
+`docs/`, `tests/`, `scripts/` or a data-dir folder (`raw/`, `reports/`, `features/`, `models/`).
+
+Repository and tooling
+- `cli.py`: the CLI root; commands live in their own modules and register on the `japan` group.
+- `scripts/verify.sh`: the whole suite plus lint, as CI runs it; `.githooks/`: `pre-commit` (format, lint, no
+  commits on main), `pre-push` (no pushes to main, no force pushes).
+- `tests/`: the suite; `tests/fixtures/synthetic/`: the only committed fixtures; `tests/test_append_only_docs.py`:
+  the union-merge and append-only checks.
+- `docs/problem-statement.md`, `docs/ledger.md`, `docs/experiment-report.md`: the signed statement, the
+  known-vs-assumed ledger, the report template; `docs/experiments/*.md`: study reports (append-only);
+  `docs/modeling.md`: the models in six diagrams; `docs/leaderboard/japan.md`: the public leaderboard (large).
+
+Core (`core/`)
+- `core/{env,paths}.py`: settings from the environment or `.env`; `HORSETRACK_DATA_DIR` and the data layout.
+- `core/{config,pricing}.py`: configuration; pari-mutuel pricing maths.
+- `core/ingest/`: cache-first, rate-limited HTTP with a circuit breaker.
+- `core/store/`: the store's tables and readers (`docs/specs/store.md`); as-of views (`docs/specs/as-of.md`).
+- `core/eval/`: the evaluation harness. `holdout.py`: the locked final holdout. `registry.py`: the append-only,
+  hash-chained run registry (`registry/<country>.jsonl`) and its generated summary
+  `docs/experiments/registry/<country>/` (one file per family, `README.md` index). `reports.py`: `write_report`,
+  licensed outputs kept out of the tree. `leaderboard.py`: every option ranked by shrunk return per ¥100 with SPA
+  p per family (#1161), spec `docs/specs/leaderboard.md`.
+
+Japan config (`countries/<country>/config/`)
+- `holdout.yaml` (#71): holdout start and seed; `scoring.yaml` (#69); `folds.yaml` (#70; `warmups:`, #1142);
+  `betting.yaml`: flat stake and placer limits; `jma.yaml`: weather lag; `teamnave.yaml`: vendor gaps.
+
+Japan sources (`countries/japan/{jra,nar,jrdb,jravan,logger}/`)
+- `jravan/notices.py` (#915): TK, YS, CS as `special_registrations`, `schedule`, `course_notes`; frame blocks in
+  `frame/blocks/notices.py`.
+- `jravan/runner_extras.py`, `jravan/runner_extras.yaml` (#912): SE items the runners builder skips.
+- `jravan/people.py` (#913): UM static items, owners, breeders. `jravan/sales.py` (#914): HS sale prices.
+  `jravan/races.py`: RA races and meetings.
+- `jrdb/fetch.py` (#718, `docs/specs/jrdb-fetch.md`): a race day's member files, keychain login, LaunchAgent.
+- `jrdb/backfill.py` (#923): member files from 1999. `jrdb/catalogue.py` (#922): JRDB's public index against
+  `raw/jrdb`, private `reports/jrdb-catalogue.md`. `jrdb/tables.py` (#924, #752): the JRDB store tables.
+
+Japan research (`countries/japan/research/`)
+- Leaderboard: `leaderboard_build.py` (#452, `japan leaderboard`), `leaderboard_backfill.py` (#451, legacy
+  families into rows).
+- Pools: `win5.py`, `win5_backfill.py`, `win5_study.py` (#135); `pool_scan.py` (#429); `pool_depth.py` (#432,
+  `docs/specs/pool-depth-prereg.md`); `spread_scan.py` (#503); `exacta_ceiling.py` (#431,
+  `docs/specs/exacta-ceiling-prereg.md`).
+- Coverage and replays: `joined_coverage.py` (#418); `predicted_final.py` (#713), `predicted_final_inputs.py`
+  (#798); `member_filter.py` (#716, #799).
+- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `tyb_lag.py` (#832); `late_window.py`
+  (#793, `docs/experiments/late-window-japan.md`); `late_panel.py` (#1092, `features/japan/late_panel/`,
+  `docs/experiments/late-panel-japan.md`); `late_confirm.py` (#1073); `late_innovation.py` (#1070,
+  `docs/experiments/late-innovation-japan.md`); `flag_timing.py`, `flag_timing_v2.py` (#1134,
+  `docs/experiments/flag-timing-japan.md`).
+- Evaluation helpers: `nulls.py` (#1141, #1148: placebo-full and odds-matched nulls); `pre_reform_takeout.py`
+  (#805, pre-2014 payout rates).
+- Mining harness and families: `mining.py` (#807, #808; members under `features/japan/members/`);
+  `market_form.py`, `market_form_run.py` (#811); `money_flow.py` (#810); `layoff_mining.py` (#828);
+  `absorption_mining.py` (#829); `same_day_mining.py` (#824); `cross_pool_mining.py` (#821); `draw_mining.py`
+  (#830); `debut_mining.py` (#827); `jrdb_mining.py` (#823, #1042).
+- Ensembles: `ensemble.py` (#812, #835, #1033; live fit `models/japan/v0/ensemble-<id>.json`); `stack_v3.py`
+  (#1160); `ensemble_gbm.py` (#813, #1025; `docs/experiments/ensemble-gbm-japan.md`,
+  `docs/experiments/gbm-v2-japan.md`); `rule_features.py` (#1025); `member_exports.py` (#1024,
+  `level1-manifest.json`); `plans_run.py` (#816, #835, #1033).
+- Policies on the stack: `watch_confirm.py` (#1045, #1064, #1065, #1141); `board_shape.py` (#1072);
+  `cross_pool_lead.py` (#1071, `docs/experiments/cross-pool-lead-japan.md`); `absorption_interactions.py`
+  (#1069, `docs/experiments/absorption-interactions-japan.md`); `move_interaction.py` (#1068); `hedge_run.py`
+  (#1029, with `betting/hedge.py`); `hedge_day.py` (#1030); `race_type_search.py` (#1031).
+
+Japan models (`countries/japan/models/`)
+- `meta.py` (#87): the C4 meta-model; `meld.py` (#98, run by `studies/meld.py`); `stacking.py` (#418, #1026):
+  the level-2 join with provenance checks.
+- `v0/nowcast_t6.py` (#1050, `features/japan/nowcast_t6/`); `v0/nowcast_t6_v2.py` (#1091,
+  `features/japan/nowcast_t6_v2/`); `v0/nowcast_tn.py` (#1135, `features/japan/nowcast_tn/`).
+- `countries/japan/models/{decision,shadow}.py` (#100, #101, #618): the C6 decision layer and shadow scoring;
+  `meta_adapter.py`; run by `studies/shadow_run.py` (`docs/specs/shadow-calibration-prereg.md`).
+
+Japan betting and bets
+- `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
+  families still cap, D19 as amended 2026-12-05), `hedge.py` (#1029).
+- `countries/japan/bets/`: `log.py` (#453, ¥30,000 race-day cap on played bets; stake in
+  `countries/japan/config/betting.yaml`), `settle.py` (#454), `shortlist.py` (#455), `cli.py`
+  (`docs/specs/bet-log.md`), `pat.py` (#1111, the 即PAT placer, `docs/specs/pat-placer.md`).
+
+Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
+- `spec.py` (FRAME_START, `Block`, `read_year`), `rules.py` (availability rules), `checkpoints.py` (#899),
+  `build.py` (byte-stable builds), `dictionary.py` and `check.py` (#895), `cli.py` (`frame build`), `load.py`
+  (#894), `mask.py` (#894), `ck_backfill.py` (#918, #919), `ck_conditions.yaml` (#904).
+- `blocks/`: `spine.py`; `runs.py` (#907); `static.py` (#905); `career.py` (#904); `jrdb.py` (#903, #910,
+  #924); `prices.py` (#897); `sale.py` (#914); `track.py` (#921); `mining.py` and `exclusions.py` (#917);
+  `race_extra.py` (#911); `runner_extras.py` (#912); `people.py` (#913); `captures.py` (#899); `board.py`
+  (#900); `pairs.py` (#901); `logs.py` (#902); `tn_late.py` (#1130, #1147); `blocks/weather.py` (#906).
+
+Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
+- `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
+  private `reports/jma-weather-fetch.md`).
+
+Team-Nave (`countries/japan/teamnave/`, `docs/specs/teamnave.md`)
+- `fetch.py` (#1129, #1137); `cache.py` (`raw/teamnave/odds/<YYYY-MM-DD>/<rcs>-<rno>-<KIND>.json.zst`);
+  `parse.py`; `gaps.py` (`config/teamnave.yaml`); `tables.py` (`teamnave_odds`); `coverage.py`
+  (`reports/teamnave-coverage.md`); `forward.py` (#1132, `raw/teamnave/_early.json`, install-agent); `parity.py`
+  (#1132, #1147: `reports/teamnave-parity.md`, `reports/teamnave-board-lag.json`); frame blocks in
+  `frame/blocks/tn_late.py`.
+
+Board (`countries/japan/board/`, `docs/specs/board-at-t.md`)
+- `availability.py` (#1141): `board_available`, the one availability rule; `snapshot.py`
+  (`live_checkpoint_by_stamp`, #1103); `feed.py` (`docs/specs/board-feed.md`); `ensemble_live.py` (#814, #1033);
+  `plans_live.py` (#820, #1033).
+
+Elsewhere
+- `countries/hongkong/hkjc/`: the Hong Kong source (paused).
+- Not indexed one by one: `countries/japan/studies/` (one module per earlier study), `handicap/`, `shadow/`,
+  `logger/`, `jra/`, `nar/`; each module's docstring names its ticket.

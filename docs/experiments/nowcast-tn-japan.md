@@ -142,37 +142,7 @@ is measured at k = 6, 5 and 4 only. In v1 every record was scored, under the rul
 
 ## Run (v1, superseded, kept)
 
-- Data: the twelve rule-2 `tn_late_t<k>` blocks for 2020 to 2026, each year's build record naming
-  `reports/teamnave-board-lag.json` among its inputs (checked before the run), the frame's spine, card, `y_price`
-  and `y_result` blocks, #1091's `cross-pool` export and the `stack_c4_v2-t6` export.
-- Commands: `uv run horsetrack japan nowcast-tn freeze`, then `OMP_NUM_THREADS=6 uv run horsetrack japan nowcast-tn
-  run` (about 20 minutes), at git `eb861ff` (2026-12-05), on the development frame only (holdout days are not in
-  the frame and are asked again at the call; none was read).
-- The family's spec (`nowcast_tn.family_spec`) was frozen before any data file was read: spec sha256
-  `ba560af98bcc7027df788ff2d7ce540d9ce2303ed054523cd368c80c06425877`. `run` refuses unless the family is frozen
-  with exactly that spec.
-- 66 records, all scored: 36 forecast records (six variants x six decision times, variants `<variant>:t<k>`, each
-  with its metrics for 17 folds, one per quarter from 2022Q4 to 2026Q4, and pooled) and 30 policy records (six
-  variants x five executable decision times, `<variant>:t<k>:policy`), sources teamnave and jravan, ticket 1135,
-  hypothesis E19. Builds `processed/japan/frame@4efd8e4d8e4211ae`,
-  `features/japan/nowcast_t6_v2/cross-pool.parquet@d2762dd6d4d6a5bd`,
-  `features/japan/members/stack_c4_v2-t6.parquet@9ab0efe13296711b` and
-  `reports/teamnave-board-lag.json@96943a7d7f7c2dc8`. Each forecast record holds the races dropped by reason, the
-  lag it read the blocks under, each fold's train end, training and test rows, the boosting's iterations and
-  validation days, and `select`'s chosen set, penalty and half-life with its inner log-likelihoods; each policy
-  record holds its eligible rows, bets, return, interval, SE, p against cash, the return without the top payouts,
-  the difference against t6v2 and both nulls by seed.
-- Private outputs, written outside the repository with the sources teamnave and jravan:
-  - the report `$HORSETRACK_DATA_DIR/reports/nowcast-tn/japan-nowcast-tn-v1-ba560af98bcc-20261205T010052Z.md`
-    (counts and drops by k, the remaining-move share by actual stamp offset and by nominal k, the pooled accuracy
-    and gains per k, the per-fold gains over t6v2, accuracy by stamp offset, board age and path coverage, the
-    policy tables with both nulls, the fits by fold);
-  - the exports, since replaced by v2's at the same paths,
-    `$HORSETRACK_DATA_DIR/features/japan/nowcast_tn/<variant>.parquet` (race_id, horse_id, horse_no,
-    k, fold, train_end, stamp_utc, stamp_offset_s, age_s, executable, y_hat, ln_q_proj_tn, ln_o_proj_tn) and their
-    `manifest.json` (spec hash, git sha, rows and sha256 per file, rows per fold).
-- The committed summary `docs/experiments/registry/japan/japan-nowcast-tn-v1.md` lists the records with every
-  value withheld.
+Superseded by "Run (v2, the measurement)" above. Full text: git show d4e33c9:docs/experiments/nowcast-tn-japan.md.
 
 ## Alternatives rejected and why
 
