@@ -349,7 +349,9 @@ def run_checks(source: str, *, config: SourceConfig, write_report: bool = True) 
         source, "dividends", ["race_id", "pool", "combination", "dividend", "is_refund"]
     )
     children = {"runners": runners, "dividends": dividends}
-    for name in RACE_CHILD_TABLES:
+    # a table the source retired is not built: not loaded, not checked (#1198)
+    child_names = [n for n in RACE_CHILD_TABLES if n in children or n not in config.retired_tables]
+    for name in child_names:
         if name not in children:
             children[name] = _load(source, name, ["race_id"])
 
@@ -359,7 +361,7 @@ def run_checks(source: str, *, config: SourceConfig, write_report: bool = True) 
         check_unique_runners(runners),
         check_field_size(races, runners),
         check_win_dividend(races, runners, dividends, config),
-        *(check_orphans(name, children[name], races) for name in RACE_CHILD_TABLES),
+        *(check_orphans(name, children[name], races) for name in child_names),
     ]
     record = _build_record(source)
     result.integrity = [

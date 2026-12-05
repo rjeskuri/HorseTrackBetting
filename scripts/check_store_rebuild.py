@@ -266,8 +266,11 @@ def rebuild(work: Path, source: str, workers: int) -> list[str]:
     """Run the store build (and for jra the JRDB build) with the work dir as the data dir."""
     os.environ["HORSETRACK_DATA_DIR"] = str(work)  # read on every call; the workers inherit it
     from horsetrack.core.store.build import build_tables
+    from horsetrack.core.store.cli import source_config
 
-    lines = build_tables(source, workers=workers).lines()
+    # as `store build` does: the tables the source retired (#1198) are not rebuilt
+    retired = source_config(source).retired_tables
+    lines = build_tables(source, workers=workers, retired=retired).lines()
     if source == "jra":
         from horsetrack.countries.japan.jrdb import tables as jrdb_tables
 

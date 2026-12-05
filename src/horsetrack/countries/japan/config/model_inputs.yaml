@@ -195,7 +195,6 @@ inputs:
     supplies:
       - {source: jra, table: runners, column: finish_pos}
       - {source: jravan, table: runners, column: finish_pos}
-      - {source: jra, table: horse_runs, column: placing_raw}
       - {source: jravan, table: horse_runs, column: placing_raw}
     tickets: [403, 377, 404]
     note: >-
@@ -224,12 +223,11 @@ inputs:
     supplies:
       - {source: jra, table: runners, column: horse_id}
       - {source: jravan, table: runners, column: horse_id}
-      - {source: jra, table: horses, column: horse_id}
       - {source: jravan, table: horses, column: horse_id}
     tickets: [370, 404]
     note: >-
-      netkeiba's horse profiles are not scraped, so the jra `horses` master is empty; the jravan
-      horse master (#370) holds the export's.
+      netkeiba's horse profiles are not scraped, so the jra `horses` master is retired (#1198);
+      the jravan horse master (#370) holds the export's.
   jockey:
     layers: [C2]
     role: feature_at_t
@@ -634,7 +632,6 @@ inputs:
     layers: [C1, C2, C3, C4, C5, C6]
     role: conditioner
     supplies:
-      - {source: jra, table: meetings, column: race_date}
       - {source: jravan, table: meetings, column: race_date}
     tickets: [404]
     note: The walk-forward folds split by race day (#70).
@@ -642,7 +639,6 @@ inputs:
     layers: [C1, C2, C3, C4, C5, C6]
     role: conditioner
     supplies:
-      - {source: jra, table: meetings, column: meeting_id}
       - {source: jravan, table: meetings, column: meeting_id}
     tickets: [404]
     note: The D7 bootstrap resamples whole meetings (#69).
