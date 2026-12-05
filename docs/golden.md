@@ -352,6 +352,10 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
   `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
   report, `docs/experiments/speed-figure-japan.md`).
+- Fitness (spec 2.4): `body_weight.py` (#1238, the concept `body_weight`: the announced weight from
+  `card_weights`, counting only from its `card_weights_avail_utc` stamp; the change from the newest known past
+  weight, the deviation from the horse's decayed normal and its z within the horse, `first_weigh_in` for a true
+  debut).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
