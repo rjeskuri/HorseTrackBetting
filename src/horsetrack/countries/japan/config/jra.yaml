@@ -25,6 +25,9 @@ retired_tables:
   incidents: >-
     empty: the JRA results parser writes no incident rows (scratches, falls and demotions are
     runner columns), and no code reads the table
+  meetings: >-
+    a full duplicate of the JRA-VAN meetings table (jravan/meetings), and no code reads it; the
+    jra races still carry each race day and venue
   running_comments: >-
     empty: netkeiba co-running comment pages are not pulled or parsed for JRA, and no code reads
     the table

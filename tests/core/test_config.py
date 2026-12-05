@@ -289,18 +289,19 @@ def test_loaders_are_cached_and_cache_clear_drops_them():
 # ---------------------------------------------------------------- retired store tables (#1198)
 #
 # `SourceConfig.retired_tables: dict[str, str]` (store table -> why it is retired), empty by
-# default. jra.yaml retires the five netkeiba tables that hold no row and that no code reads; every
-# name must be a store table (`core.store.schemas.TABLES`), checked when the config loads.
+# default. jra.yaml retires the five netkeiba tables that hold no row and that no code reads, and
+# `meetings`, a full duplicate of jravan/meetings with no live consumer; every name must be a store
+# table (`core.store.schemas.TABLES`), checked when the config loads.
 
-JRA_RETIRED = {"horse_runs", "horses", "incidents", "running_comments", "sectionals"}
-JRA_KEPT = {"races", "runners", "dividends", "meetings", "horse_pedigree", "win_sales"}
+JRA_RETIRED = {"horse_runs", "horses", "incidents", "meetings", "running_comments", "sectionals"}
+JRA_KEPT = {"races", "runners", "dividends", "horse_pedigree", "win_sales"}
 
 
 def _with_retired(base: SourceConfig, retired) -> SourceConfig:
     return SourceConfig.model_validate({**base.model_dump(), "retired_tables": retired})
 
 
-def test_jra_retires_exactly_the_five_empty_netkeiba_tables_each_with_a_reason(jra, raw):
+def test_jra_retires_exactly_the_six_netkeiba_tables_each_with_a_reason(jra, raw):
     assert set(raw["retired_tables"]) == JRA_RETIRED  # declared in the YAML, not in code
     assert set(jra.retired_tables) == JRA_RETIRED
     for name, reason in jra.retired_tables.items():

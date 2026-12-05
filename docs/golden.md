@@ -45,7 +45,7 @@ Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/
 
 | Table | Where | Grain | Key | Builder |
 |---|---|---|---|---|
-| `meetings`, `races`, `runners`, `dividends` | `processed/jra/`, `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
+| `meetings`, `races`, `runners`, `dividends` | `processed/jra/` (no `meetings`), `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
 | `horses`, `horse_pedigree`, `horse_runs` | both (jra: `horse_pedigree` only) | horse; horse; run on the form table | `horse_id`; `horse_id, race_date, race_index` | `store build`; `jravan masters`, `horse_runs.py` |
 | `sectionals`, `incidents`, `running_comments` | retired for jra (#1198) | runner section, incident text, comment | `race_id, horse_no[, section_no]` | none for jra (`store build` writes them for hkjc) |
 | `track_condition`, `win_sales`, `weather` | `processed/jra/` | one publication; one station hour | `race_date, venue, surface, published_utc`; `race_id, published_utc`; `station_id, obs_utc` | `fetch-going`, `fetch-win-sales`, `weather build` |
@@ -63,10 +63,10 @@ Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/
 Retired (#1198): `jra/horses`, `jra/horse_runs`, `jra/sectionals`, `jra/incidents` and `jra/running_comments`
 held no row and nothing read them (no JRA parser fills them; JRA-VAN supplies horses and runs), so `store build`
 no longer writes them (`retired_tables` in `config/jra.yaml`, with each reason); their old files are archived in
-the data dir and the raw pages stay. The other jra tables stay: `races`, `runners` and `dividends` feed
-settlement, the JRDB join and the studies and are the only results D21 lets us publish; `meetings` is built with
-`races`; `horse_pedigree` is the base of the JRDB pedigree merge and the lineage study; `win5` has no JRA-VAN
-equivalent (`data_audit.KEPT_TABLES`).
+the data dir and the raw pages stay. `jra/meetings` is retired too: a full duplicate of `jravan/meetings` that
+nothing reads. The other jra tables stay: `races`, `runners` and `dividends` feed settlement, the JRDB join and
+the studies and are the only results D21 lets us publish; `horse_pedigree` is the base of the JRDB pedigree merge
+and the lineage study; `win5` has no JRA-VAN equivalent (`data_audit.KEPT_TABLES`).
 
 Derived files: member exports `features/japan/members/`, nowcast exports `features/japan/nowcast_t6/`,
 `nowcast_t6_v2/`, `nowcast_tn/`, `late_panel/`, `scratch_times/`, `payout_rates/`; fits and the live pointer

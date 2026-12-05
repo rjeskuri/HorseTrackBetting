@@ -1033,11 +1033,12 @@ def test_the_report_and_summary_show_a_timestamp_tables_span_and_years(
 # Retired and kept tables (#1198)
 #
 # Contract:
-# - The jra source config retires five netkeiba tables (`load_source("japan", "jra")
-#   .retired_tables`, table -> reason, the store table `jra/<table>`); hkjc retires none.
+# - The jra source config retires six netkeiba tables (`load_source("japan", "jra")
+#   .retired_tables`, table -> reason, the store table `jra/<table>`): the five empty ones and
+#   `meetings`, a full duplicate of jravan/meetings; hkjc retires none.
 # - `da.KEPT_TABLES`, a mapping `<store>/<table>` -> reason (plain text), names at least the jra
-#   tables kept with a live consumer: races, runners, dividends, meetings, horse_pedigree, win5. No
-#   retired table is kept.
+#   tables kept with a live consumer: races, runners, dividends, horse_pedigree, win5. No retired
+#   table is kept, so jra/meetings is not.
 # - `DataAudit.unread_tables` stays every table no block reads. Each has a reason, or is
 #   unexplained: an `hkjc/...` table because Hong Kong is paused, a `KEPT_TABLES` one by its
 #   reason, a retired table still on disk by its retirement. `DataAudit.unexplained_tables` holds
@@ -1049,8 +1050,9 @@ def test_the_report_and_summary_show_a_timestamp_tables_span_and_years(
 # - A raw type whose `parses` tables are all retired is never in `DataAudit.unparsed`; one with a
 #   kept table among them still is while none of its tables exists (Hong Kong's included).
 
-KEPT_JRA = ("jra/races", "jra/runners", "jra/dividends", "jra/meetings", "jra/horse_pedigree",
-            "jra/win5")  # fmt: skip
+KEPT_JRA = ("jra/races", "jra/runners", "jra/dividends", "jra/horse_pedigree", "jra/win5")
+JRA_RETIRED = ("jra/horse_runs", "jra/horses", "jra/incidents", "jra/meetings",
+               "jra/running_comments", "jra/sectionals")  # fmt: skip
 HKJC_TABLES = ("hkjc/races", "hkjc/runners", "hkjc/sectionals")
 SMALL = pa.schema([("race_id", pa.string()), ("race_date", pa.date32()), ("x", pa.string())])
 
@@ -1099,9 +1101,9 @@ def test_kept_tables_name_every_jra_table_with_a_live_consumer_and_no_retired_on
     for name, reason in kept.items():
         assert re.fullmatch(r"[a-z]+/[a-z0-9_]+", name), name
         assert isinstance(reason, str) and reason.strip(), name
+    assert "jra/meetings" not in kept  # a full duplicate of jravan/meetings: retired, not kept
     assert not set(kept) & set(jra_retired())
-    assert set(jra_retired()) == {"jra/horse_runs", "jra/horses", "jra/incidents",
-                                  "jra/running_comments", "jra/sectionals"}  # fmt: skip
+    assert set(jra_retired()) == set(JRA_RETIRED)
 
 
 # store tables beyond the kept, Hong Kong and stale retired ones; blocks; the unexplained
@@ -1170,7 +1172,7 @@ def test_every_retired_table_is_shown_retired_with_its_reason_built_or_not(bare:
     small_table("jra/horses")  # one retired table's old file still on disk
     audit = da.audit(sources=sources(), blocks={})
     retired = jra_retired()
-    assert len(retired) == 5
+    assert set(retired) == set(JRA_RETIRED)
     for text in (da.render_report(audit), da.render_summary(audit)):
         for name, reason in retired.items():
             assert shows_reason(text, name, "retired"), name
@@ -1178,12 +1180,13 @@ def test_every_retired_table_is_shown_retired_with_its_reason_built_or_not(bare:
 
 
 def test_a_retired_table_is_never_expected_so_never_missing(bare: Path) -> None:
-    small_table("jra/meetings")
+    small_table("jra/runners")  # a kept table on disk: not missing either
     expecting = da.Source(
         name="netkeiba", raw=("raw/jra",), refresh="synthetic",
-        parses={"results": ("jra/races", "jra/meetings"), "sectional": ("jra/sectionals",)},
-        expected_tables=("jra/sectionals", "jra/races", "jra/horses", "jra/meetings", "jra/win5",
-                         "jra/running_comments"),
+        parses={"results": ("jra/races", "jra/runners", "jra/meetings"),
+                "sectional": ("jra/sectionals",)},
+        expected_tables=("jra/sectionals", "jra/races", "jra/horses", "jra/meetings",
+                         "jra/runners", "jra/win5", "jra/running_comments"),
     )  # fmt: skip
     audit = da.audit(sources=[expecting], blocks={})
     s = one(audit.sources, "netkeiba")
@@ -1198,9 +1201,11 @@ def test_a_raw_type_parsed_only_into_retired_tables_is_not_unparsed(bare: Path) 
         touch(bare / "raw" / "hkjc" / kind / "2019" / f"{kind}-1.html")
     audit = da.audit(blocks={})
     unparsed = set(audit.unparsed)
-    assert not {"netkeiba/sectional", "netkeiba/corunning", "netkeiba/horse"} & unparsed
+    # fixture feeds only jra/meetings, retired with the other netkeiba tables
+    retired = {"netkeiba/sectional", "netkeiba/corunning", "netkeiba/horse", "netkeiba/fixture"}
+    assert not retired & unparsed
     # kept tables not built yet: still flagged; Hong Kong is paused, not retired
-    assert {"netkeiba/results", "netkeiba/fixture", "netkeiba/pedigree_card"} <= unparsed
+    assert {"netkeiba/results", "netkeiba/pedigree_card"} <= unparsed
     assert {"hktrack/sectional", "hktrack/results"} <= unparsed
 
 

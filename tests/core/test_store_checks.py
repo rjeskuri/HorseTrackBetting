@@ -454,7 +454,8 @@ RETIRED_SETS = [
     ("sectionals",),
     ("incidents", "running_comments"),
     ("horses", "horse_runs"),
-    RETIRABLE,  # the five jra retires
+    ("meetings",),
+    (*RETIRABLE, "meetings"),  # the six jra retires
 ]
 
 

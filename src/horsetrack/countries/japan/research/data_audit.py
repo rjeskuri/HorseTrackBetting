@@ -266,10 +266,6 @@ KEPT_TABLES: dict[str, str] = {
         "read by bets/settle.py, logger/compact.py and the studies; under D21 the only "
         "dividends whose figures may be public"
     ),
-    "jra/meetings": (
-        "built with races from the same results and fixture pages by the same store build; no "
-        "module reads it today, it is the races' meeting calendar and costs nothing to keep"
-    ),
     "jra/horse_pedigree": (
         "the jrdb build merges JRDB UKC over it into jrdb_horse_pedigree, and the lineage study "
         "reads it"

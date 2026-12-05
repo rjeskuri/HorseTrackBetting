@@ -326,7 +326,8 @@ RETIRED_SETS = [
     ("sectionals",),
     ("incidents", "running_comments"),
     ("horses", "horse_runs"),
-    ("sectionals", "incidents", "running_comments", "horses", "horse_runs"),  # what jra retires
+    ("meetings",),  # computed from races: races and runners stay byte for byte as before
+    ("sectionals", "incidents", "running_comments", "horses", "horse_runs", "meetings"),  # jra's
 ]
 OLD_NS = 1_600_000_000 * 10**9
 
@@ -440,7 +441,7 @@ def test_a_retired_tables_rows_never_fail_the_build(data, monkeypatch):
 
 
 def test_check_passes_for_a_source_whose_retired_tables_are_absent(built_root, monkeypatch):
-    names = ("sectionals", "incidents", "running_comments", "horses", "horse_runs")
+    names = ("sectionals", "incidents", "running_comments", "horses", "horse_runs", "meetings")
     for name in names:
         tables.table_path(SOURCE, name).unlink()
     config = retiring(names)
