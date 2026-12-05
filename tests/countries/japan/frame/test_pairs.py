@@ -20,7 +20,8 @@ Contract pinned here (the coder follows it):
       '0000' (no votes) is not a scratch; bracket pairs keep their odds) and `pool_yen` (that
       pool's `__pool__` investment at that capture).
     - Ruling (reversible, this test-author's): at a t<k> checkpoint `age_s` is
-      ((post - k min) - stamp_utc) in seconds; at eve and morning it is not pinned.
+      ((post - k min) - stamp_utc) in seconds; at eve and morning it is not pinned (#1199 pins
+      it, below).
     - The labels `y_final_odds` (jravan final_odds.odds), `y_final_votes` (pool_votes.votes),
       `y_dividend` (dividends.dividend, null on a refund row or where the pair paid nothing) and
       `y_refund` (true on a refund row, false on a paid row; null or false without a row), by
@@ -44,6 +45,20 @@ Contract pinned here (the coder follows it):
 
 All data is synthetic and under tmp_path (HORSETRACK_DATA_DIR points there); the lag values are
 made up (D21); the holdout days are a stand-in for `is_holdout_day`.
+
+Ticket #1199 (one checkpoint grid) amends the contract above:
+
+- `pairs.PAIR_CHECKPOINTS` names the pair panel's checkpoints and the `pairs_<cp>` blocks, in
+  `frame.checkpoints.CHECKPOINTS` order: either every name of CHECKPOINTS (the grid 'open', 'eve',
+  'morning', 't60' ... 't10' every 5 minutes, 't5' to 't1', and the legacy 't11', 't6') or the
+  measured subset ('open', 'eve', 'morning', 't60', 't30', 't20', 't15', 't10', 't5', 't3', 't1')
+  plus the legacy names. The tests accept either. `pairs_board` holds a row per pair at each of
+  them where the race has that board, and nothing at any other checkpoint.
+- Each checkpoint's board is `checkpoint_rows`' (#1199): 'open' the race's first board, 'morning'
+  the as-of board at 09:00 JST of the race date (no longer the first capture at or after 07:00).
+- `age_s` is the board's age at its checkpoint at every checkpoint (it was null at eve and
+  morning): (checkpoint time - stamp_utc) in seconds, the checkpoint time post - k min at t<k>,
+  00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open (0).
 """
 
 from __future__ import annotations
@@ -52,8 +67,9 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow as pa
@@ -85,17 +101,82 @@ from frame_synth import Race, Runner
 QN = "QUINELLA"
 BQ = "BRACKET_QUINELLA"
 POOL_TOTAL = "__pool__"
-CHECKPOINTS = ("eve", "morning", "t60", "t30", "t20", "t11", "t6")
-MINUTES = {"t60": 60, "t30": 30, "t20": 20, "t11": 11, "t6": 6}
+TOKYO = ZoneInfo("Asia/Tokyo")
+# the grid and the legacy checkpoints (#1199), restated here, never imported
+GRID = (
+    "open",
+    "eve",
+    "morning",
+    "t60",
+    "t55",
+    "t50",
+    "t45",
+    "t40",
+    "t35",
+    "t30",
+    "t25",
+    "t20",
+    "t15",
+    "t10",
+    "t5",
+    "t4",
+    "t3",
+    "t2",
+    "t1",
+)
+LEGACY = ("t11", "t6")
+ALL_CHECKPOINTS = GRID + LEGACY
+# the pair grid the ticket allows when every 5-minute pair checkpoint does not fit the Mac
+PAIR_SUBSET = (
+    "open",
+    "eve",
+    "morning",
+    "t60",
+    "t30",
+    "t20",
+    "t15",
+    "t10",
+    "t5",
+    "t3",
+    "t1",
+    "t11",
+    "t6",
+)
+MINUTES = {cp: int(cp[1:]) for cp in ALL_CHECKPOINTS if cp.startswith("t")}
 PAIRS = "pairs_board"
-SUMMARIES = tuple(f"pairs_{cp}" for cp in CHECKPOINTS)
-ALL_BLOCKS = [PAIRS, *SUMMARIES]
 PANEL_KEY = ("race_id", "pool", "pair", "checkpoint")
 LABELS = ("y_final_odds", "y_final_votes", "y_dividend", "y_refund")
 PANEL_COLUMNS = (*PANEL_KEY, "stamp_utc", "avail_utc", "age_s", "odds", "pool_yen", *LABELS)
 SCRATCH_TEXTS = frozenset({"SCR", "****", "----"})  # stripped; '0000' is no votes, not a scratch
 LAG_60 = BoardLag(lag_s=60, post_close_min=3)
 LAG_137 = BoardLag(lag_s=137, post_close_min=3)
+
+
+def pair_checkpoints() -> tuple[str, ...]:
+    """The pair panel's checkpoints, `pairs.PAIR_CHECKPOINTS`: one of the two the ticket allows."""
+    chosen = tuple(pairs_block.PAIR_CHECKPOINTS)
+    assert chosen in (ALL_CHECKPOINTS, PAIR_SUBSET), chosen
+    return chosen
+
+
+def summaries() -> tuple[str, ...]:
+    return tuple(f"pairs_{cp}" for cp in pair_checkpoints())
+
+
+def all_blocks() -> list[str]:
+    return [PAIRS, *summaries()]
+
+
+def checkpoint_time(day: date, post: datetime, cp: str, stamp: datetime) -> datetime:
+    """When a board at `cp` is read (#1199): post - k min at t<k>, 00:00 JST of the race date at
+    eve, 09:00 JST at morning, the board's own stamp at open."""
+    if cp == "open":
+        return stamp
+    if cp == "eve":
+        return datetime(day.year, day.month, day.day, tzinfo=TOKYO).astimezone(timezone.utc)
+    if cp == "morning":
+        return datetime(day.year, day.month, day.day, 9, tzinfo=TOKYO).astimezone(timezone.utc)
+    return post - timedelta(minutes=MINUTES[cp])
 
 
 def summary_columns(cp: str) -> tuple[str, ...]:
@@ -196,19 +277,23 @@ class Board:
         return self.day_odds(pool, pair, stamp)
 
 
-# post 15:40 JST = 06:40Z on 2025-03-01; 00:00 JST is 2025-02-28T15:00Z, 07:00 JST 22:00Z.
-# Brackets 1,1,2,3,3: the bracket pairs are 1,1 1,2 1,3 2,3 3,3. Horse 2 is scratched from
-# 06:12Z (t20, t11 and t6 see it; t30 does not); QN 4,5 is unpriced at 06:34Z (t6).
+FAR_TS = ("t60", "t55", "t50", "t45", "t40", "t35")  # every board RA to RC hold at post - 60
+LATE_TS = ("t5", "t4", "t3", "t2", "t1")  # post - 6 and later: one board under post_close_min 3
+
+# post 15:40 JST = 06:40Z on 2025-03-01; 00:00 JST is 2025-02-28T15:00Z, 07:00 JST 22:00Z, 09:00
+# JST 2025-03-01T00:00Z. Brackets 1,1,2,3,3: the bracket pairs are 1,1 1,2 1,3 2,3 3,3. Horse 2
+# is scratched from 06:12Z (t25 to t1, t11 and t6 see it; t30 does not); QN 4,5 is unpriced at
+# 06:34Z (t5 to t1 and t6).
 RA = Board(
     "jra:2025-03-01:TOK:11",
     "15:40",
     ("2021100111", "2021100112", "2021100113", "2021100114", "2021100115"),
     (1, 1, 2, 3, 3),
     (
-        "2025-02-28T10:00Z",  # an earlier eve capture
+        "2025-02-28T10:00Z",  # open: the first board, an earlier eve capture
         "2025-02-28T12:30Z",  # eve: the latest before 00:00 JST
-        "2025-02-28T22:00Z",  # morning: 07:00 JST itself
-        "2025-02-28T23:30Z",
+        "2025-02-28T22:00Z",  # 07:00 JST itself: the capture panel's morning kind
+        "2025-02-28T23:30Z",  # morning: the latest at or before 09:00 JST
         "2025-03-01T05:40Z",  # post - 60
         "2025-03-01T06:08Z",  # post - 32
         "2025-03-01T06:12Z",  # post - 28: horse 2 scratched from here
@@ -218,11 +303,16 @@ RA = Board(
         "2025-03-01T06:38Z",  # post - 2: post-close, never used
     ),
     {
+        "open": "2025-02-28T10:00Z",
         "eve": "2025-02-28T12:30Z",
-        "morning": "2025-02-28T22:00Z",
-        "t60": "2025-03-01T05:40Z",
+        "morning": "2025-02-28T23:30Z",
+        **dict.fromkeys(FAR_TS, "2025-03-01T05:40Z"),
         "t30": "2025-03-01T06:08Z",
+        "t25": "2025-03-01T06:12Z",
         "t20": "2025-03-01T06:20Z",
+        "t15": "2025-03-01T06:20Z",
+        "t10": "2025-03-01T06:29Z",
+        **dict.fromkeys(LATE_TS, "2025-03-01T06:34Z"),
         "t11": "2025-03-01T06:29Z",
         "t6": "2025-03-01T06:34Z",
     },
@@ -238,9 +328,9 @@ RB = Board(
     ("2021100011", "2021100012", "2021100013"),
     (1, 2, 2),
     (
-        "2025-02-28T11:00Z",
-        "2025-02-28T22:05Z",
-        "2025-03-01T00:05Z",  # post - 60
+        "2025-02-28T11:00Z",  # open and eve
+        "2025-02-28T22:05Z",  # morning (07:05 JST)
+        "2025-03-01T00:05Z",  # post - 60 (09:05 JST: after 09:00, never the morning)
         "2025-03-01T00:33Z",  # post - 32
         "2025-03-01T00:44Z",  # post - 21
         "2025-03-01T00:53Z",  # post - 12
@@ -248,11 +338,16 @@ RB = Board(
         "2025-03-01T01:03Z",  # post - 2
     ),
     {
+        "open": "2025-02-28T11:00Z",
         "eve": "2025-02-28T11:00Z",
         "morning": "2025-02-28T22:05Z",
-        "t60": "2025-03-01T00:05Z",
+        **dict.fromkeys(FAR_TS, "2025-03-01T00:05Z"),
         "t30": "2025-03-01T00:33Z",
+        "t25": "2025-03-01T00:33Z",
         "t20": "2025-03-01T00:44Z",
+        "t15": "2025-03-01T00:44Z",
+        "t10": "2025-03-01T00:53Z",
+        **dict.fromkeys(LATE_TS, RB_T6),
         "t11": "2025-03-01T00:53Z",
         "t6": RB_T6,
     },
@@ -271,7 +366,7 @@ RC = Board(
     ("2021200051", "2021200052"),
     (1, 2),
     (
-        "2025-02-28T23:00Z",
+        "2025-02-28T23:00Z",  # open and morning
         "2025-03-01T02:00Z",
         "2025-03-01T02:30Z",
         "2025-03-01T02:40Z",
@@ -280,36 +375,39 @@ RC = Board(
         "2025-03-01T02:58Z",  # post - 2
     ),
     {
+        "open": "2025-02-28T23:00Z",
         "morning": "2025-02-28T23:00Z",
-        "t60": "2025-03-01T02:00Z",
+        **dict.fromkeys(FAR_TS, "2025-03-01T02:00Z"),
         "t30": "2025-03-01T02:30Z",
+        "t25": "2025-03-01T02:30Z",
         "t20": "2025-03-01T02:40Z",
+        "t15": "2025-03-01T02:40Z",
+        "t10": "2025-03-01T02:49Z",
+        **dict.fromkeys(LATE_TS, "2025-03-01T02:54Z"),
         "t11": "2025-03-01T02:49Z",
         "t6": "2025-03-01T02:54Z",
     },
 )
-# 2024: post 14:25 JST = 05:25Z on 2024-12-28; one capture serves t60, t30 and t20, another t11
-# and t6.
+# 2024: post 14:25 JST = 05:25Z on 2024-12-28; one capture serves t60 to t20, another t15 to t1,
+# t11 and t6.
 RD = Board(
     "jra:2024-12-28:NAK:09",
     "14:25",
     ("2020100091", "2020100092"),
     (1, 2),
     (
-        "2024-12-27T12:00Z",
-        "2024-12-27T22:00Z",
-        "2024-12-28T04:25Z",
-        "2024-12-28T05:10Z",
+        "2024-12-27T12:00Z",  # open and eve
+        "2024-12-27T22:00Z",  # morning
+        "2024-12-28T04:25Z",  # post - 60
+        "2024-12-28T05:10Z",  # post - 15
         "2024-12-28T05:23Z",  # post - 2
     ),
     {
+        "open": "2024-12-27T12:00Z",
         "eve": "2024-12-27T12:00Z",
         "morning": "2024-12-27T22:00Z",
-        "t60": "2024-12-28T04:25Z",
-        "t30": "2024-12-28T04:25Z",
-        "t20": "2024-12-28T04:25Z",
-        "t11": "2024-12-28T05:10Z",
-        "t6": "2024-12-28T05:10Z",
+        **dict.fromkeys((*FAR_TS, "t30", "t25", "t20"), "2024-12-28T04:25Z"),
+        **dict.fromkeys(("t15", "t10", *LATE_TS, "t11", "t6"), "2024-12-28T05:10Z"),
     },
 )
 # a day the holdout stand-in holds
@@ -320,16 +418,16 @@ RH = Board(
     (1, 2),
     ("2025-03-01T12:00Z", "2025-03-01T22:00Z", "2025-03-02T05:40Z", "2025-03-02T06:30Z"),
     {
+        "open": "2025-03-01T12:00Z",
         "eve": "2025-03-01T12:00Z",
         "morning": "2025-03-01T22:00Z",
-        "t60": "2025-03-02T05:40Z",
-        "t30": "2025-03-02T05:40Z",
-        "t20": "2025-03-02T05:40Z",
-        "t11": "2025-03-02T05:40Z",
-        "t6": "2025-03-02T06:30Z",
+        **dict.fromkeys((*FAR_TS, "t30", "t25", "t20", "t15", "t11"), "2025-03-02T05:40Z"),
+        **dict.fromkeys(("t10", *LATE_TS, "t6"), "2025-03-02T06:30Z"),
     },
 )
 DAY_BOARDS = (RA, RB, RC)
+# the checkpoints whose RA board (06:12Z or later) has horse 2 scratched, by hand
+RA_SCRATCHED = frozenset({"t25", "t20", "t15", "t10", *LATE_TS, "t11", "t6"})
 
 # The final jravan rows: (race_id, pool, combination) -> (final odds, votes); dividends rows
 # (race_id, pool, combination, dividend, is_refund) in table order. Horse 2 of RA is scratched:
@@ -566,23 +664,24 @@ def pair_text(pair: tuple[int, int]) -> str:
 
 
 def expected_panel(boards: tuple[Board, ...], lag: BoardLag) -> dict[tuple, dict]:
-    """(race_id, pool, pair, checkpoint) -> the panel's board values."""
+    """(race_id, pool, pair, checkpoint) -> the panel's board values, at the pair checkpoints."""
+    chosen = pair_checkpoints()
     out: dict[tuple, dict] = {}
     for b in boards:
         for cp, stamp in b.checkpoints.items():
+            if cp not in chosen:
+                continue
             at = fs.utc(stamp)
+            age = (checkpoint_time(b.day, b.post_utc, cp, at) - at).total_seconds()
             for pool, pairs in ((QN, b.qn_pairs()), (BQ, b.bq_pairs())):
                 for pair in pairs:
-                    row = {
+                    out[(b.race_id, pool, pair_text(pair), cp)] = {
                         "stamp_utc": at,
                         "avail_utc": at + timedelta(seconds=lag.lag_s),
+                        "age_s": age,
                         "odds": b.board_odds(pool, pair, stamp),
                         "pool_yen": b.total(pool, stamp),
                     }
-                    if cp in MINUTES:
-                        decision = b.post_utc - timedelta(minutes=MINUTES[cp])
-                        row["age_s"] = (decision - at).total_seconds()
-                    out[(b.race_id, pool, pair_text(pair), cp)] = row
     return out
 
 
@@ -679,8 +778,8 @@ def check_summary(row: dict, want: dict | None, cp: str, where: object) -> None:
         )
 
 
-def build(year: int, blocks: list[str] = ALL_BLOCKS) -> None:
-    build_year(year, blocks=list(blocks))
+def build(year: int, blocks: list[str] | None = None) -> None:
+    build_year(year, blocks=list(all_blocks() if blocks is None else blocks))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -694,7 +793,10 @@ def test_pair_odds_at_each_checkpoint_match_the_day_rows(data: Path) -> None:
     assert (block.panel, block.rule) == ("pairs", "avail")
     assert tuple(block.key) == PANEL_KEY
     assert block.first_year == 2003  # every year is built
-    for cp in CHECKPOINTS:
+    # one pairs_<cp> block per pair checkpoint, and no other (#1199)
+    registered = {n for n in found if n.startswith("pairs_") and n != PAIRS}
+    assert registered == set(summaries())
+    for cp in pair_checkpoints():
         summary = found[f"pairs_{cp}"]
         assert (summary.panel, summary.rule) == ("runners", "avail"), cp
         assert summary.first_year == 2003, cp
@@ -711,7 +813,7 @@ def test_pair_odds_at_each_checkpoint_match_the_day_rows(data: Path) -> None:
         want = expected_panel(DAY_BOARDS, lag)
         assert all(n == 1 for n in keys.values()), [k for k, n in keys.items() if n > 1]
         assert set(keys) == set(want), set(keys) ^ set(want)
-        assert {r["checkpoint"] for r in rows} == set(CHECKPOINTS)
+        assert {r["checkpoint"] for r in rows} == set(pair_checkpoints())
         for r in rows:
             key = tuple(r[k] for k in PANEL_KEY)
             expected = want[key]
@@ -731,6 +833,22 @@ def test_pair_odds_at_each_checkpoint_match_the_day_rows(data: Path) -> None:
     # NAK:09 of 2024 is not in the 2025 file; t30 at TOK:01 is 2 minutes old
     assert not {k for k in rows if k[0] == RD.race_id}
     assert rows[(RB.race_id, BQ, "2,2", "t30")]["age_s"] == pytest.approx(120.0)
+    # #1199: an age at open, eve and morning too. TOK:11's first board (10:00Z) is 0 s old at
+    # open; its eve (12:30Z) 2 h 30 min old at 00:00 JST (15:00Z); its morning, the 23:30Z board
+    # (not the 07:00 JST one), 30 min old at 09:00 JST; NAK:05's morning (23:00Z) an hour old
+    for cp, stamp, age in (
+        ("open", "2025-02-28T10:00Z", 0.0),
+        ("eve", "2025-02-28T12:30Z", 9000.0),
+        ("morning", "2025-02-28T23:30Z", 1800.0),
+    ):
+        pick = rows[(RA.race_id, QN, "3,5", cp)]
+        assert pick["stamp_utc"] == fs.utc(stamp), cp
+        assert pick["age_s"] == pytest.approx(age), cp
+        assert pick["odds"] == pytest.approx(RA.day_odds(QN, (3, 5), stamp)), cp
+    assert rows[(RC.race_id, BQ, "1,2", "morning")]["age_s"] == pytest.approx(3600.0)
+    # no row at a checkpoint off the pair grid, nor at eve for NAK:05 (no capture before 00:00 JST)
+    assert {k[3] for k in rows} <= set(pair_checkpoints())
+    assert not {k for k in rows if k[0] == RC.race_id and k[3] == "eve"}
     schema = pq.read_schema(block_file(data, PAIRS, 2025))
     for name in ("stamp_utc", "avail_utc"):
         kind = schema.field(name).type
@@ -742,10 +860,10 @@ def test_pairs_naming_a_scratched_runner_have_no_odds_but_bracket_pairs_stay(dat
     build(2025)
     rows = {tuple(r[k] for k in PANEL_KEY): r for r in rows_of(data, PAIRS, 2025)}
     with_two = [p for p in RA.qn_pairs() if 2 in p]
-    for cp in CHECKPOINTS:
+    for cp in pair_checkpoints():
         stamp = RA.checkpoints[cp]
         gone = RA.scratched(2, stamp)
-        assert gone == (cp in ("t20", "t11", "t6")), cp
+        assert gone == (cp in RA_SCRATCHED), cp
         for pair in RA.qn_pairs():
             row = rows[(RA.race_id, QN, pair_text(pair), cp)]  # the row stays
             if pair in with_two and gone:
@@ -763,7 +881,7 @@ def test_pairs_naming_a_scratched_runner_have_no_odds_but_bracket_pairs_stay(dat
             assert RA.day_odds(QN, (1, 2), stamp) is not None
 
     # the scratched runner's summaries are null; the others' shares leave its pairs out
-    for cp in CHECKPOINTS:
+    for cp in pair_checkpoints():
         got = summary_rows(data, cp, 2025, DAY_BOARDS)
         want = expected_summary(RA, cp, LAG_60)
         gone = RA.scratched(2, RA.checkpoints[cp])
@@ -805,9 +923,9 @@ def test_jravan_cancel_texts_scratch_a_runner_and_no_votes_does_not(
     for key, expected in want.items():
         for name, value in expected.items():
             assert same(rows[key][name], value), (text, key, name, rows[key][name], value)
-    for cp in CHECKPOINTS:
+    for cp in pair_checkpoints():
         stamp = board.checkpoints[cp]
-        gone = scratches and cp in ("t20", "t11", "t6")
+        gone = scratches and cp in RA_SCRATCHED
         assert board.scratched(2, stamp) is gone, (text, cp)
         # QN 1,2's stale day-file price: null once horse 2 is scratched, else the board's
         stale = board.day_odds(QN, (1, 2), stamp)
@@ -840,6 +958,8 @@ def test_same_bracket_pairs_are_keyed_x_x(data: Path) -> None:
     rows = rows_of(data, PAIRS, 2025)
     for board in DAY_BOARDS:
         for cp in board.checkpoints:
+            if cp not in pair_checkpoints():
+                continue
             mine = [r for r in rows if (r["race_id"], r["checkpoint"]) == (board.race_id, cp)]
             brackets = {r["pair"]: r for r in mine if r["pool"] == BQ}
             quinellas = {r["pair"]: r for r in mine if r["pool"] == QN}
@@ -914,7 +1034,7 @@ def test_per_horse_share_rank_and_min_odds_match_hand_values(data: Path) -> None
         )
 
     # every runner of every race at every checkpoint, worked out from the boards
-    for cp in CHECKPOINTS:
+    for cp in pair_checkpoints():
         got = summary_rows(data, cp, 2025, DAY_BOARDS)
         assert set(got) == {(b.race_id, h) for b in DAY_BOARDS for h in b.nos}, cp
         for b in DAY_BOARDS:
@@ -944,7 +1064,7 @@ def test_final_odds_votes_and_dividends_are_y_columns(data: Path) -> None:
     for name, column in declared.items():
         if name.startswith("y_"):
             assert column.kind in ("label", "has"), (name, column.kind)
-    for cp in CHECKPOINTS:  # the summaries carry no label
+    for cp in pair_checkpoints():  # the summaries carry no label
         columns = found[f"pairs_{cp}"].columns()
         assert not [c.name for c in columns if c.kind == "label" or c.name.startswith("y_")], cp
 
@@ -1003,7 +1123,7 @@ def test_holdout_day_files_are_never_opened(data: Path, monkeypatch: pytest.Monk
         assert set(Counter(tuple(r[k] for k in PANEL_KEY) for r in rows)) == set(
             expected_panel(DAY_BOARDS, LAG_60)
         )
-        for name in ALL_BLOCKS:
+        for name in all_blocks():
             record = fs.read_json(
                 data / "processed" / "japan" / "frame" / "_build" / f"{name}-2025.json"
             )
@@ -1124,7 +1244,7 @@ def test_describe_covers_every_built_column(data: Path) -> None:
     world(data, LAG_60)
     build(2025)
     found = frame_blocks.registry()
-    for name in ALL_BLOCKS:
+    for name in all_blocks():
         declared = found[name].columns()
         schema = pq.read_schema(block_file(data, name, 2025))
         # every built column is declared, in the order written, and nothing else is declared
@@ -1146,7 +1266,7 @@ def test_describe_covers_every_built_column(data: Path) -> None:
         ("y_refund", "dividends"),
     ):
         assert table in by_name[label].source, (label, by_name[label].source)
-    for cp in CHECKPOINTS:
+    for cp in pair_checkpoints():
         columns = {c.name: c for c in found[f"pairs_{cp}"].columns()}
         assert set(summary_columns(cp)) <= set(columns), cp
         assert columns["race_id"].kind == "key" and columns["horse_id"].kind == "key"
@@ -1156,7 +1276,7 @@ def test_describe_covers_every_built_column(data: Path) -> None:
             assert columns[value].kind == "feature", (cp, value)
     # a rebuild writes the same declared columns
     build(2025)
-    for name in ALL_BLOCKS:
+    for name in all_blocks():
         assert pq.read_schema(block_file(data, name, 2025)).names == [
             c.name for c in found[name].columns()
         ], name

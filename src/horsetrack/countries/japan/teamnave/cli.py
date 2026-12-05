@@ -1,5 +1,5 @@
-"""`horsetrack japan teamnave fetch|status|build|coverage` (#1129) and `install-agent|parity`
-(#1132; docs/specs/teamnave.md)."""
+"""`horsetrack japan teamnave fetch|status|build|coverage` (#1129), `install-agent|parity`
+(#1132) and `grid-parity` (#1199; docs/specs/teamnave.md)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,15 @@ from datetime import date
 
 import typer
 
-from horsetrack.countries.japan.teamnave import cache, coverage, fetch, forward, parity, tables
+from horsetrack.countries.japan.teamnave import (
+    cache,
+    coverage,
+    fetch,
+    forward,
+    grid_parity,
+    parity,
+    tables,
+)
 
 EXIT_ERROR = 1
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -160,4 +168,16 @@ def parity_command() -> None:
     except (cache.CacheError, OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from None
     for line in parity.summary_lines(result):
+        typer.echo(line)
+
+
+@teamnave_app.command("grid-parity")
+def grid_parity_command() -> None:
+    """Write the private JRA-VAN history vs Team-Nave report on the grid's overlap (the built
+    board_<cp> and tn_late_<cp> blocks) and append its registry record."""
+    try:
+        result = grid_parity.run()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from None
+    for line in grid_parity.summary_lines(result):
         typer.echo(line)

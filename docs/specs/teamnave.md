@@ -12,7 +12,8 @@ count.
 The owner's scope of 2026-12-04 (the ticket's comments): every bet type but the trifecta, from
 2020-09-26 to the latest race day of the store that is over, holdout days included, in a table of
 its own, and no merge with the jravan or logger tables; its late-board frame blocks are
-`frame/blocks/tn_late.py`'s `tn_late_t15` … `tn_late_t1` (#1130). The trifecta
+`frame/blocks/tn_late.py`'s `tn_late_t15` … `tn_late_t1` (#1130), on the checkpoint grid's names
+(#1199). The trifecta
 (SANTAN) is left to #1131.
 
 ## Commands
@@ -25,9 +26,11 @@ horsetrack japan teamnave coverage [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 horsetrack japan teamnave fetch --days new [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--retry-permanent]   (#1132)
 horsetrack japan teamnave install-agent                                          (#1132)
 horsetrack japan teamnave parity                                                 (#1132)
+horsetrack japan teamnave grid-parity                                            (#1199)
 ```
 
-`fetch --days new`, `install-agent` and `parity` are in "Forward capture" below.
+`fetch --days new`, `install-agent` and `parity` are in "Forward capture" below; `grid-parity` in
+"Grid parity".
 
 | option | meaning |
 |---|---|
@@ -287,6 +290,42 @@ board's lag the seconds from its stamp to the logger's first fetch of it (`fetch
   shares per day, and every race x pool x k whose boards differ, by race id and reason. The record's
   metrics are `agree_share_t<k>` and `stamp_gap_mean_min_t<k>` / `stamp_gap_median_min_t<k>`, one
   fold per pool.
+
+### Grid parity
+
+`horsetrack japan teamnave grid-parity` (`grid_parity.run`, #1199) compares JRA-VAN's history
+with Team-Nave on the checkpoint grid's overlap, on the built frame blocks
+([frame.md](frame.md), "The board checkpoint blocks" and "The Team-Nave late-board blocks"): at
+each checkpoint both cover, `grid_parity.CHECKPOINTS` (the grid t-checkpoints of at most 15
+minutes, taken from `frame.checkpoints`: t15, t10, t5 to t1), `board_<cp>` against
+`tn_late_<cp>`, runner by runner (race_id, horse_id). It is what lets the feature layer take
+"the freshest board at t from either source, with a source flag" (golden.md); that rule is not
+built here.
+
+- `grid_parity.agreement(board, teamnave, checkpoint)`, pure, one row per pool (WIN, PLACE). A
+  runner is on a source for a pool when that source prices it there (WIN `win_odds`, PLACE
+  `place_lo` not null), so a runner scratched on one board is on the other only; a race is on a
+  source when one of its runners is. Coverage: races and runners on both, JRA-VAN only,
+  Team-Nave only and neither. A race's stamp on a source is the latest `stamp_utc` of its
+  runners on it: `equal_stamp_share` over the races on both, and the stamp gap, JRA-VAN minus
+  Team-Nave in minutes (negative: JRA-VAN's board is the older), its median and 10% and 90%
+  quantiles (numpy, linear). Agreement: two prices agree when they are the same number of tenths
+  (`rint(10 * odds)` equal, JRA-VAN's float32 widened first); JRA quotes in tenths, so a tick's
+  difference disagrees. PLACE needs both `place_lo` and `place_hi` (two missing `place_hi`
+  agree). `agree_share` over the runners on both, `agree_share_equal_stamp` over those in races
+  with equal stamps. A share or gap over nothing is NaN; a checkpoint off the overlap is a
+  ValueError.
+- `grid_parity.run(years=None, registry=None, path=None)` reads
+  `processed/japan/frame/runners/{board_<cp>,tn_late_<cp>}/<YYYY>.parquet`, one year at a time
+  and column-scoped; `years` None is every year from 2020 with one of those files, and a year read
+  must have all of them (a missing one is a FileNotFoundError, recorded as a failed run). Races
+  before 2020-09-26 are dropped, and so is a holdout day's race (`is_holdout_day` on the
+  race_id's date; the spine holds none), counted and named nowhere. The report goes to
+  `$HORSETRACK_DATA_DIR/reports/teamnave-grid-parity.md` through `write_report` (sources
+  `teamnave`, `jravan`), never into the repository (D21). Each run appends one registry record
+  to family `japan-teamnave-grid-parity-v1` (frozen with `grid_parity.family_spec()` first;
+  metrics `agree_share`, `agree_share_equal_stamp`, `equal_stamp_share`, `stamp_gap_median_min`
+  per pool and checkpoint), a failure as failed before it is raised.
 
 ### `as_teamnave`
 

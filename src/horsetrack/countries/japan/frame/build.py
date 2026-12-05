@@ -16,12 +16,16 @@ and `os.replace`, so the same inputs give the same bytes, with its build record
 block built from the spine the spine file) and the block's counts; no wall time. A year without a
 development race day writes no spine and no block built from it, and a long block built from its
 sources with no row in the year writes nothing. The frame dir is checked to lie outside the
-repository before anything is read or written.
+repository before anything is read or written. Each run of consecutive named blocks of one
+module (such as `pairs_board` and the `pairs_<cp>` blocks) is built inside `spec.sharing()`, so
+they share a value they all compute (the pair boards, #1199), each block still recording the
+inputs and counts that value came from; it is freed when the run ends.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import subprocess
@@ -46,6 +50,7 @@ from horsetrack.countries.japan.frame.spec import (
     block_file,
     collecting,
     frame_dir,
+    sharing,
 )
 
 BUILD_DIR = "_build"
@@ -97,15 +102,17 @@ def _build_wide(
         return {SPINE: 0}
     rows = {SPINE: _write(root, found[SPINE], year, spine, collected, version)}
     spine_file = FRAME_SUBDIR / block_file(found[SPINE], year)
-    for name in names:
-        block = found[name]
-        if name == SPINE or block.first_year > year:
-            continue
-        with collecting() as collected:
-            frame = block.build(year, spine.copy())
-        _check(block, frame, spine)
-        collected.inputs[spine_file.as_posix()] = root / block_file(found[SPINE], year)
-        rows[name] = _write(root, block, year, frame, collected, version)
+    for _, run in itertools.groupby(names, key=lambda n: getattr(found[n].build, "__module__", n)):
+        with sharing():  # a run of one module's blocks shares what they compute, then frees it
+            for name in run:
+                block = found[name]
+                if name == SPINE or block.first_year > year:
+                    continue
+                with collecting() as collected:
+                    frame = block.build(year, spine.copy())
+                _check(block, frame, spine)
+                collected.inputs[spine_file.as_posix()] = root / block_file(found[SPINE], year)
+                rows[name] = _write(root, block, year, frame, collected, version)
     return rows
 
 
