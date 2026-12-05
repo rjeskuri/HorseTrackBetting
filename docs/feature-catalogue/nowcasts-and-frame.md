@@ -306,14 +306,14 @@ the private audit's Floor 0.
   post.
 - `ck_horse`, `ck_jockey`, `ck_trainer` (the CK career counts, point in time from 2007-10-06, earlier by subtraction).
 - `exclusions` (the JG lists).
-- `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`, `jrdb_tyb` (not built), `jrdb_kka`, `jrdb_bac`, `jrdb_kab`,
-  `jrdb_oz`, and the pending `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`.
+- `jrdb_kyi`, `jrdb_cyb`, `jrdb_cha`, `jrdb_tyb`, `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, the pending
+  `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds`, and `jrdb_joa` (not built: no `raw/jrdb/JOA`, #984).
 - `mining_dm`, `mining_tm` (JRA-VAN's mining predictions).
 - `race_extra`, `race_extra_going`, `runner_extra` (all columns except the owner code).
-- `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master`, `horse_static` (not built).
+- `horse_extra`, `owner_master`, `breeder_master`, `jockey_master`, `trainer_master`, `horse_static`.
 - `special_reg`, `schedule`, `course_note` (the TK, YS and CS notices).
-- `track_first`, `track_last` (cushion and moisture, not built).
-- `wx_t180`, `wx_t60`, `wx_t0` (weather, not built).
+- `track_first`, `track_last` (cushion and moisture; year files built, no values until #228 writes `track_condition`).
+- `wx_t180`, `wx_t60`, `wx_t0` (weather).
 - `sale`'s other columns, the `card`'s names, prize, course config and season, and `card_weights`'
   `horse_wt_change_kg`.
 
