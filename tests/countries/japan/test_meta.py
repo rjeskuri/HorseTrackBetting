@@ -896,3 +896,38 @@ def test_a_cluster_col_that_is_missing_or_splits_a_race_is_refused(planted, colu
         fit_meta(frame, spec(MEMBERS), cluster_col=column)
     with pytest.raises(error):
         encompassing(frame, "p_form", cluster_col=column)
+
+
+# ---------------------------------------------------------------------------------------------
+# Race weights (#1068; #1228): only their ratios matter, for coef and both standard errors
+# ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ridge", [0.0, 50.0], ids=["ridge 0", "ridge 50"])
+def test_fit_meta_with_weights_rescaled_by_a_constant_is_the_same_fit(planted, ridge):
+    """The planted races at meetings of 12 with recency-like race weights (mean near 0.3, 10-fold
+    spread): weights times 4 or 0.05 give the same coef, se and se_cluster Series, and weights of
+    1 are the fit without weights (loglik too)."""
+    frame = with_meetings(planted)
+    s = spec(MEMBERS, segment_cols=["z_class"], ridge=ridge)
+    codes = codes_of(frame["race_id"])
+    rng = np.random.default_rng(8721)
+    n_races = codes.max() + 1
+    by_race = 0.5 ** (np.arange(n_races)[::-1] / 400) * np.exp(rng.uniform(-1.2, 1.2, n_races))
+    weights = 0.3 * by_race[codes]
+
+    base = fit_meta(frame, s, cluster_col="meeting", weights=weights)
+    for c in (4.0, 0.05):
+        fit = fit_meta(frame, s, cluster_col="meeting", weights=c * weights)
+        moved = (fit.coef - base.coef).abs()
+        assert (moved < 1e-6 * base.se).all(), (moved.tolist(), base.se.tolist())
+        pd.testing.assert_series_equal(fit.se_cluster, base.se_cluster, rtol=1e-6)
+        pd.testing.assert_series_equal(fit.se, base.se, rtol=1e-6)
+
+    plain = fit_meta(frame, s, cluster_col="meeting")
+    unit = fit_meta(frame, s, cluster_col="meeting", weights=np.ones(len(frame)))
+    pd.testing.assert_series_equal(unit.coef, plain.coef, rtol=1e-6)
+    pd.testing.assert_series_equal(unit.se, plain.se, rtol=1e-6)
+    pd.testing.assert_series_equal(unit.se_cluster, plain.se_cluster, rtol=1e-6)
+    assert unit.loglik == pytest.approx(plain.loglik, abs=1e-8)
+    assert unit.n_races == plain.n_races

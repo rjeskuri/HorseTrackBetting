@@ -43,9 +43,13 @@ knowledge of JRDB's member data, until measured: each manifest entry records `pu
 | SED, SKB | 成績データ and its extension: results | after the races | `--families` only |
 | SEC | results served only as .lzh | after the races | `--families` only; stored as served, not unpacked (no decoder) |
 
-The nightly fetch does not take JOA, OZ, OW, OU, OT or HJC. Only the backfill asks for them, at
-the datazip shapes (the day file and the year pack), and records each file JRDB does not serve
-there as missing. No .lzh is asked for them, so neither command leaves an .lzh alone in
+The nightly fetch does not take JOA, OZ, OW, OU, OT or HJC. Only the backfill asks for them: OZ,
+OW, OU, OT and HJC at the datazip shapes (the day file and the year pack), recording each file JRDB
+does not serve there as missing. JOA has no folder on JRDB (`/member/datazip/Joa/` and
+`/member/data/Joa/` answered 404 on 2026-11-30): it comes only inside the PACI eve bundle, whose
+day files `/member/datazip/Paci/<yyyy>/PACI<yymmdd>.zip` the backfill asks for in its place, from
+2003-10-04 (`frame.spec.FRAME_START`) on (see the carrier rule under "The backfill"). PACI has no
+year pack. No .lzh is asked for any of them, so neither command leaves an .lzh alone in
 `raw/jrdb/JOA/`, which would stop the build.
 
 ## What is written
@@ -146,7 +150,8 @@ user logged in) and `security` allowed to read the item: if macOS asks on the fi
 ## The backfill
 
 Code: `src/horsetrack/countries/japan/jrdb/backfill.py` (#923), registered beside the fetch. It
-takes a family's history from 1999, the six families never pulled before included, with the
+takes a family's history from 1999 (JOA's from 2003-10-04, by carrier), the six families never
+pulled before included, with the
 fetch's own code for every request, file and manifest entry.
 
 ```
@@ -156,7 +161,7 @@ horsetrack japan jrdb backfill --families X,Y [--from YYYY] [--to YYYY-MM-DD] [-
 
 | option | meaning |
 |---|---|
-| `--families` | required: any of the fetch's zip families (BAC, KAB, KYI, CYB, CHA, KKA, UKC, TYB, SED, SKB) and JOA, OZ, OW, OU, OT, HJC, all at the datazip shapes. An unknown code, the lzh family SEC included: exit 2, nothing sent or written |
+| `--families` | required: any of the fetch's zip families (BAC, KAB, KYI, CYB, CHA, KKA, UKC, TYB, SED, SKB) and JOA, OZ, OW, OU, OT, HJC, all at the datazip shapes but JOA, which comes by carrier (below). An unknown code, the lzh family SEC included: exit 2, nothing sent or written |
 | `--from` | the first year (YYYY); default 1999 |
 | `--to` | the last day (YYYY-MM-DD), inclusive; default today in Asia/Tokyo. A day after today, or before 1 January of `--from`: exit 2 |
 | `--dry-run` | resolves the login, prints the URL path of every file a real run now would request, in its order; held, recorded-missing and holdout files are only counted; sends and writes nothing |
@@ -182,6 +187,30 @@ A pack is stored as `raw/jrdb/<FAM>/<FAM>_<YYYY>.zip`, as served, its `.txt` mem
 beside it under their base names by the day file's rules (a member written over any of the same
 name), and recorded by a `files` entry of the same keys. `tables.collect` reads each day's
 delivery once.
+
+JOA by carrier (#984). JRDB serves JOA only inside the PACI eve bundle, as zip day files with no
+year pack. For JOA the plan is, in place of the pack and day-file rules above:
+
+- The PACI day file `https://jrdb.com/member/datazip/Paci/<yyyy>/PACI<yymmdd>.zip` of every race
+  day of the `meetings` table in the range on or after 2003-10-04 (`frame.spec.FRAME_START`, the
+  frame's first day), whatever `--from` says, that is not a holdout day, not held and not recorded
+  missing (or `--retry-missing` is given). Nothing before 2003-10-04 is asked for; a JOA-only
+  range wholly before it is an empty plan (exit 0). The floor is JOA's alone: other families
+  named beside it keep their own range. No JOA pack or JOA day file is ever asked for.
+- A PACI file is planned, requested, recorded (`files` entry or `missing`) and held as a day file
+  is, among the day files in the family's place. It is stored as served at
+  `raw/jrdb/PACI/PACI<yymmdd>.zip`, and only its JOA members are unpacked: the safe `.txt`
+  members (the day file's rules) whose base name starts with the letters JOA and no others, in
+  any case (`JOA251205.txt`, `joa251205.txt`; not `KYI251205JOA.txt`), written to
+  `raw/jrdb/JOA/` under their base names. Every other member stays in the zip.
+- A missing PACI file is recorded and nothing stands in for it.
+- A held PACI file is never asked for again. When its zip is on disk and its day is not a holdout
+  day, a real run unpacks its JOA members from that zip, read only, before its first request, and
+  adds no `files` entry; a held zip that does not open stops the run, naming it, before anything
+  is sent. A held holdout day's zip is not opened.
+
+`tables.collect(["JOA"])` reads `raw/jrdb/JOA/*.txt`; the PACI folder is read only when PACI is
+named, which the build does not do.
 
 Everything else is the fetch's: a held file is never requested, the stop rule, the closed hours
 (a run starting in them sends nothing and exits 0; one reaching them stops before its next
