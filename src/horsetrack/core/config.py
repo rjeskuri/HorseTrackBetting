@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from horsetrack.core.store import schemas
 
 _COUNTRIES = Path(__file__).resolve().parent.parent / "countries"
 
@@ -126,6 +128,17 @@ class SourceConfig(_Strict):
     pools: dict[str, Pool]
     odds_display: dict[str, float] = Field(default_factory=dict)
     http: Http
+    # store tables this source no longer builds (#1198): table -> why. `store build` skips them,
+    # the store checks do not need them and the data audit shows them as retired.
+    retired_tables: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("retired_tables")
+    @classmethod
+    def _store_tables_only(cls, value: dict[str, str]) -> dict[str, str]:
+        unknown = sorted(name for name in value if name not in schemas.TABLES)
+        if unknown:
+            raise ValueError(f"retired_tables names no store table: {', '.join(unknown)}")
+        return value
 
     def pool_by_label(self, label: str) -> Pool | None:
         """The pool a Japanese or English label names (English in any case), else None."""

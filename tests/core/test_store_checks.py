@@ -437,3 +437,72 @@ def test_a_comparison_that_drops_every_race_is_not_a_pass():
 def test_checks_need_built_tables(raw_root):
     with pytest.raises(FileNotFoundError, match="store build"):
         run()
+
+
+# ---------------------------------------------------------------- retired tables (#1198)
+#
+# `SourceConfig.retired_tables` (table -> reason): a table the source retired is no longer built,
+# so its missing file is not a failure for that source; the same table missing for a source that
+# kept it still fails (today: FileNotFoundError naming the store build). The other child tables
+# are checked exactly as before.
+
+# orphan checks of the synthetic build (test_fixture_build_passes_every_check): race ids checked
+ORPHANS_CHECKED = {"runners": 3, "dividends": 3, "sectionals": 1, "incidents": 3,
+                   "running_comments": 1}  # fmt: skip
+RETIRABLE = ("sectionals", "incidents", "running_comments", "horses", "horse_runs")
+RETIRED_SETS = [
+    ("sectionals",),
+    ("incidents", "running_comments"),
+    ("horses", "horse_runs"),
+    RETIRABLE,  # the five jra retires
+]
+
+
+def retiring(base, names):
+    from horsetrack.core.config import SourceConfig
+
+    reasons = {name: f"synthetic: {name} retired for this test" for name in names}
+    return SourceConfig.model_validate({**base.model_dump(), "retired_tables": reasons})
+
+
+@pytest.mark.parametrize("retired", RETIRED_SETS, ids=lambda names: "+".join(names))
+def test_a_retired_tables_missing_file_is_not_a_failure(built_root, retired):
+    for name in retired:
+        tables.table_path(SOURCE, name).unlink()
+    result = checks.run_checks(SOURCE, config=retiring(HKJC, retired))
+    assert result.ok, result.error_line()
+    assert not [c.name for c in result.failures]
+    found = by_name(result)
+    for name in CHILD_TABLES:
+        if name in retired:
+            assert found.get(f"orphan race ids in {name}") is None or (
+                found[f"orphan race ids in {name}"].level != checks.FAIL
+            )
+        else:  # every kept child is still checked, on the same race ids
+            check = found[f"orphan race ids in {name}"]
+            assert (check.level, check.checked) == (checks.OK, ORPHANS_CHECKED[name]), name
+    assert found["unique (race_id, horse_id)"].checked == 12
+    assert found["winner odds vs WIN dividend"].checked == 2
+
+
+@pytest.mark.parametrize("missing", ["sectionals", "incidents", "running_comments"])
+def test_the_same_table_missing_for_a_source_that_kept_it_still_fails(built_root, missing):
+    # the config retires the other two child tables, not this one
+    others = [t for t in ("sectionals", "incidents", "running_comments") if t != missing]
+    for name in (missing, *others):
+        tables.table_path(SOURCE, name).unlink()
+    config = retiring(HKJC, others)
+    try:
+        result = checks.run_checks(SOURCE, config=config)
+    except FileNotFoundError as error:
+        assert missing in str(error) and "store build" in str(error)
+        return
+    assert not result.ok and any(missing in c.name for c in result.failures)
+
+
+def test_a_source_without_retired_tables_still_needs_every_child_table(built_root):
+    tables.table_path(SOURCE, "sectionals").unlink()
+    with pytest.raises(FileNotFoundError, match="store build"):
+        checks.run_checks(SOURCE, config=HKJC)
+    # the same missing file passes once the source retires it
+    assert checks.run_checks(SOURCE, config=retiring(HKJC, ["sectionals"])).ok

@@ -284,3 +284,53 @@ def test_loaders_are_cached_and_cache_clear_drops_them():
     assert load_country_yaml("japan", "jra") is raw_first
     load_country_yaml.cache_clear()
     assert load_country_yaml("japan", "jra") is not raw_first
+
+
+# ---------------------------------------------------------------- retired store tables (#1198)
+#
+# `SourceConfig.retired_tables: dict[str, str]` (store table -> why it is retired), empty by
+# default. jra.yaml retires the five netkeiba tables that hold no row and that no code reads; every
+# name must be a store table (`core.store.schemas.TABLES`), checked when the config loads.
+
+JRA_RETIRED = {"horse_runs", "horses", "incidents", "running_comments", "sectionals"}
+JRA_KEPT = {"races", "runners", "dividends", "meetings", "horse_pedigree", "win_sales"}
+
+
+def _with_retired(base: SourceConfig, retired) -> SourceConfig:
+    return SourceConfig.model_validate({**base.model_dump(), "retired_tables": retired})
+
+
+def test_jra_retires_exactly_the_five_empty_netkeiba_tables_each_with_a_reason(jra, raw):
+    assert set(raw["retired_tables"]) == JRA_RETIRED  # declared in the YAML, not in code
+    assert set(jra.retired_tables) == JRA_RETIRED
+    for name, reason in jra.retired_tables.items():
+        assert isinstance(reason, str) and reason.strip(), name
+    assert not JRA_KEPT & set(jra.retired_tables)
+
+
+def test_retired_tables_default_to_none_and_hong_kong_retires_nothing(jra):
+    assert load_source("hongkong", "hkjc").retired_tables == {}
+    whole = {k: v for k, v in jra.model_dump().items() if k != "retired_tables"}
+    assert SourceConfig.model_validate(whole).retired_tables == {}
+
+
+def test_every_store_table_may_be_retired_and_the_mapping_is_kept_as_given(jra):
+    from horsetrack.core.store import schemas
+
+    for name in sorted(schemas.TABLES):
+        config = _with_retired(jra, {name: f"synthetic reason for {name}"})
+        assert config.retired_tables == {name: f"synthetic reason for {name}"}
+    several = {"sectionals": "no rows", "weather": "moved elsewhere", "win_sales": "superseded"}
+    assert _with_retired(jra, several).retired_tables == several
+
+
+@pytest.mark.parametrize(
+    "name", ["nonesuch", "win5", "jra/sectionals", "Sectionals", "sectionals ", "odds_timeseries"]
+)
+def test_a_retired_name_that_is_not_a_store_table_is_refused(jra, name):
+    # the field exists and takes a store table, so the name is what fails below
+    assert _with_retired(jra, {"sectionals": "no rows"}).retired_tables == {"sectionals": "no rows"}
+    with pytest.raises(ValidationError):
+        _with_retired(jra, {name: "a reason"})
+    with pytest.raises(ValidationError):  # one bad name among good ones still fails
+        _with_retired(jra, {"sectionals": "no rows", name: "a reason"})
