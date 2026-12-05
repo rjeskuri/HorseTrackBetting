@@ -127,6 +127,7 @@ from horsetrack.countries.japan.studies.late_path_study import late_path_study_c
 from horsetrack.countries.japan.studies.lineage import lineage_study_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.selection_run import selection_run_command
+from horsetrack.countries.japan.studies.training_span_run import training_span_command
 from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
 app = typer.Typer(no_args_is_help=True)
@@ -164,6 +165,7 @@ japan.command("debut-prior")(debut_prior_command)
 japan.command("exotic-c5")(exotic_c5_command)
 japan.command("interaction-study")(interactions.interaction_study_command)
 japan.command("lineage-study")(lineage_study_command)
+japan.command("training-span")(training_span_command)
 japan.command("coverage")(coverage_command)
 japan.command("joined-coverage")(joined_coverage_command)
 japan.command("data-audit")(data_audit_command)
