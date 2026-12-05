@@ -152,8 +152,10 @@ def fit_meta(
 ) -> MetaFit:
     """The meta-model's conditional-logit maximum likelihood on `frame` (see the module doc).
     A `cluster_col` the frame lacks is a KeyError; one that splits a race a ValueError. `weights`
-    (one positive value per row, constant within a race) weights each race's likelihood term
-    (`condlogit`, #1068); None is the unweighted fit."""
+    (one positive value per row, constant within a race) weights each race's likelihood term,
+    information and clustered score (`condlogit`, #1068, #1228), normalised to mean 1 over the
+    races in the likelihood, so only their ratios matter; `loglik` is then the weighted
+    log-likelihood at those normalised weights. None is the unweighted fit."""
     if not isinstance(spec, MetaSpec):
         raise TypeError(f"spec must be a MetaSpec, got {type(spec).__name__}")
     if cluster_col is not None and cluster_col not in frame.columns:
