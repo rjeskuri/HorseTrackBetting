@@ -719,18 +719,19 @@ def _softmax(theta: np.ndarray) -> np.ndarray:
     return e / e.sum(axis=1, keepdims=True)
 
 
-def _inverse(fisher: np.ndarray) -> np.ndarray:
-    """The pseudo-inverses of a stack of Fisher matrices; one that cannot be inverted is 0."""
+def _inverse(fisher: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The pseudo-inverses of a stack of Fisher matrices, and which could not be inverted (0)."""
+    failed = np.zeros(len(fisher), dtype=bool)
     try:
-        return np.linalg.pinv(fisher, rcond=RCOND, hermitian=True)
+        return np.linalg.pinv(fisher, rcond=RCOND, hermitian=True), failed
     except np.linalg.LinAlgError:
         out = np.zeros_like(fisher)
         for i, f in enumerate(fisher):
             try:
                 out[i] = np.linalg.pinv(f, rcond=RCOND, hermitian=True)
             except np.linalg.LinAlgError:
-                pass
-        return out
+                failed[i] = True
+        return out, failed
 
 
 def _fit(
@@ -771,7 +772,9 @@ def _fit(
             fisher[broken], grad[broken] = 0.0, 0.0
             if members is not None:  # in the bracket strengths
                 fisher, grad = np.matmul(np.matmul(members.T, fisher), members), grad @ members
-            step = np.matmul(_inverse(fisher), grad[:, :, None])[:, :, 0]
+            inverse, singular = _inverse(fisher)
+            broken |= singular
+            step = np.matmul(inverse, grad[:, :, None])[:, :, 0]
             if members is not None:
                 step = step @ members.T
             alpha = np.ones(len(a))
