@@ -125,8 +125,8 @@ time for the flag; a wide interval rules nothing out.
 `leaderboard_backfill` reads every record as the Win row `japan-flag-timing-v1/<variant>` (68 rows, the
 non-playable `@1`, `@15` and `@11->1` rows descriptive) and every pairing as a descriptive row
 `japan-flag-timing-v1/<variant>/vs:<against>`. On the run's records that is 114 rows (68 variant rows and 46
-pairing rows; 58 ranked, 56 descriptive with the reason in the note). All are licensed (Team-Nave, JRA-VAN,
-JRDB): listed by option id only, no rank or figure here (D21).
+pairing rows; the non-playable variant rows and every pairing row descriptive with the reason in the note).
+All are licensed (Team-Nave, JRA-VAN, JRDB): listed by option id only, no rank or figure here (D21).
 
 ## Follow-ups filed
 
@@ -239,30 +239,27 @@ None yet; any follow-up is filed `status:proposed` under epic #1136 after the ru
   `run --v2` read a row. 26 records, none failed, each carrying git `b2e8f02`. The Team-Nave blocks were read
   under rule 2: every `tn_late_t<k>` build record for k in 15, 11 .. 1 and the years 2020 to 2026 (84) lists
   `reports/teamnave-board-lag.json` at its current sha256.
-- **Coverage (counts of races and days only).** 719 development flat races on 172 race days (2025-04-06 to
-  2026-11-23: 346 races on 78 days in 2025, 373 races on 94 days in 2026), 382 meetings. Dropped before
-  scoring: 21 vendor-gap races, 0 jump races, 0 races without both exports. Holdout: 0 holdout days in the
-  inputs, because the master frame carries none (2026-11-29, a holdout day, is absent from it) and the run
-  drops any it finds; `LockedHoldout` was never opened. Every race has a board at every k. Boards not out in
-  time: 376 races at T-3, 695 at T-2 and all 719 at T-1. The timed and dynamic variants decide on 719 races
-  under each arrival scenario.
+- **Coverage.** Withheld (D21): the scored races, race days and meetings, the races dropped before scoring
+  (vendor gaps, jump races, races without both exports), the boards missing or not out in time per k and the
+  races the timed and dynamic variants decide on are in the private report's Counts and Coverage sections.
+  Holdout: the master frame carries no holdout day and the run drops any it finds; `LockedHoldout` was never
+  opened.
 - **Scope of the universe.** The incumbent's exports on disk (`stack_c4_v2_flat_r100q0-t11` and `-t6`,
-  rewritten on 2026-12-05 by #1148's protocol-2 rerun) cover 741 and 778 races, 740 at both checkpoints.
-  Every one of them is also a `debut_v1` race: the v2 stack drops any race a present member lacks
-  (`absent='drop'`), and `debut_v1`, a DEBUT and MAIDEN member, has been present since 2026-12-04. This run's
-  universe is therefore those debut and maiden flat races of the stack folds 2025-04 to 2026-10. v1's run had
-  3,406 races, every flat race of the same folds.
+  rewritten on 2026-12-05 by #1148's protocol-2 rerun) hold only `debut_v1` races: the v2 stack drops any race
+  a present member lacks (`absent='drop'`), and `debut_v1`, a DEBUT and MAIDEN member, has been present since
+  2026-12-04. This run's universe is therefore the debut and maiden flat races of the stack folds, a narrow
+  subset of the flat races v1's run scored (the counts are in the private reports).
 - **Private report.** `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v2-decf91c80d6f5649.md`
   (coverage by k, the timed boards, every variant with both nulls, the return by stamp offset and age band,
   the pairings, stability, the history labels).
 - **Leaderboard.** The private leaderboard (`horsetrack japan leaderboard`) holds 37 v2 rows: 26 variant rows and
-  11 pairing rows. Of these, 3 are ranked, 14 are listed but not ranked and 20 are descriptive.
+  11 pairing rows. Which are ranked, listed unranked or descriptive, and why, is in the private leaderboard.
 - Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.
 
 ### Re-run on the full flat universe: `japan-flag-timing-v2-flat` (2026-12-05)
 
-- **Why.** The first v2 run above was scored on a narrowed universe: 719 debut and maiden flat races (the
-  incumbent's exports held 740 races at both checkpoints), not the 3,406 flat races of v1's run. #1148's
+- **Why.** The first v2 run above was scored on a narrowed universe: the debut and maiden flat races only (the
+  incumbent's exports held no other race at both checkpoints), not every flat race of v1's run. #1148's
   protocol-2 rerun had rewritten `stack_c4_v2_flat_r100q0` on v2's members including `debut_v1`, a DEBUT and
   MAIDEN member present since 2026-12-04, and the v2 stack drops every race a present member lacks
   (`absent='drop'`). The owner decided on 2026-12-05 that JRDB and debut join the stack in #1160, so the
@@ -273,31 +270,51 @@ None yet; any follow-up is filed `status:proposed` under epic #1136 after the ru
   `$HORSETRACK_DATA_DIR/features/japan/members/`, written by `horsetrack japan flag-timing export-incumbent`
   (`flag_timing_v2.export_incumbent`, never over an existing file). It is #1045's flat grid point (ridge 100, no
   quadratic, flat only), refitted out of fold through `watch_confirm`'s `_prepare` and `_points` on v2's members
-  less `debut_v1`. `jrdb_v1` has no export and is left out as missing, so 15 members are stacked. It covers 3,412
-  races at T-11, 3,445 at T-6 and 3,406 at both, on 181 race days from 2025-04-05 to 2026-11-23. No holdout day
-  is read, and the mining frame's jump races are left out. Its stack folds' train_ends are those of #1148's
-  protocol-2 folds.
+  less `debut_v1`. `jrdb_v1` has no export and is left out as missing, so 15 members are stacked. Its coverage
+  at each checkpoint is withheld (D21) and is read from its files; the races the run scores are in the private
+  report. No holdout day is read, and the mining frame's jump races are left out. Its stack folds' train_ends
+  are those of #1148's protocol-2 folds.
 - **Spec and records.** `japan-flag-timing-v2-flat`, spec sha256 `0d33b7088b3e...`. It was frozen by
   `freeze --v2 --family-id japan-flag-timing-v2-flat` after the export and before
   `run --v2 --family-id japan-flag-timing-v2-flat` read a row. The design is v2's, unchanged: the same 26 variants,
   rule, margin, stage, nulls and thresholds. Only the incumbent differs. The frozen body names the incumbent and
   how it was exported (members, the excluded member and why, the point), and names the first v2 run as an
-  exploratory read seen before this freeze. 26 records, none failed, each carrying git `62551fe`.
-- **Coverage (counts of races and days only).** 3,325 development flat races on 177 race days (2025-04-05 to
-  2026-11-23: 1,501 races on 79 days in 2025, 1,824 races on 98 days in 2026), 466 meetings. Dropped before
-  scoring: 81 vendor-gap races, 0 jump races, 0 races without both exports. Holdout: 0 holdout days in the inputs,
-  and `LockedHoldout` was never opened. Every race has a board at every k. Boards not out in time: 1,639 races at
-  T-3, 3,200 at T-2 and 3,317 at T-1. The timed and dynamic variants decide on 3,325 races under each arrival
-  scenario.
+  exploratory read seen before this freeze. 26 records, none failed, each carrying git `62551fe`. This family is
+  superseded by `japan-flag-timing-v2-flat2` (below), because its frozen body named a count withheld under D21;
+  its records stay in the private registry and its preset is removed from the code.
+- **Coverage.** Withheld (D21), as for the first v2 run: the counts are in the private report's Counts and
+  Coverage sections. Holdout days are dropped before anything is scored, and `LockedHoldout` was never opened.
 - **Private report.** `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v2-flat-00127a1eeae54cb9.md`
   (the same sections as v2's report).
 - **Leaderboard.** The private leaderboard was rebuilt after a backup. It holds 37 rows of this family: 26 variant
-  rows and 11 pairing rows. Of these, 3 are ranked, 14 are listed but not ranked and 20 are descriptive. The public
-  leaderboard and the registry summary are not regenerated here.
+  rows and 11 pairing rows; which are ranked, listed unranked or descriptive is in the private leaderboard. The
+  public leaderboard and the registry summary are not regenerated here.
 - **Stated limitation: the dynamic variant's stage extrapolates in age.** The pooled stage is fitted on the
   playable blocks' boards (T-6, T-3 and T-2), so it learns its rho x age_s term only over those boards' ages. At D
   the dynamic variant applies the stage to the latest board out by D, whose age_s is larger than the ages the stage
   was fitted on. The rho x age_s term is then used outside the range it was fitted over, so the dynamic rows
   measure an extrapolated stage, not the stage on boards like the ones it learnt from. A later family should fit
   the stage on boards with the ages it is applied to, or bound age_s; this one keeps the frozen design.
+- Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.
+
+### `japan-flag-timing-v2-flat2`, superseding `japan-flag-timing-v2-flat` (2026-12-05)
+
+- **Why.** `japan-flag-timing-v2-flat`'s frozen body named, in its exploratory read of the first v2 run, a race
+  count withheld under D21 (`docs/specs/teamnave.md`: no Team-Nave value or count in the repository). A frozen
+  body cannot change, so that family is superseded and its preset removed from the code; its records stay in the
+  private registry and its leaderboard rows stay. This report's coverage lines above now point to the private
+  reports instead of giving counts.
+- **Design.** `japan-flag-timing-v2-flat2` is the same design on the same incumbent
+  (`stack_c4_v2_nodebut_flat_r100q0`, not re-exported): the same 26 variants, rule, margin, stage, nulls and
+  thresholds. Its frozen body differs only in its id and its exploratory reads, which name the first v2 run
+  without a count and `japan-flag-timing-v2-flat` as seen before this freeze. `japan-flag-timing-v2`'s body is
+  unchanged (spec sha256 `1471c6f7c669...`).
+- **Spec and records.** Spec sha256 `5b708e507688...`, frozen by
+  `freeze --v2 --family-id japan-flag-timing-v2-flat2` before `run --v2 --family-id japan-flag-timing-v2-flat2`
+  read a row. 26 records, none failed, each carrying git `dfaa1fd`: the run used the working tree with the
+  preset change from this report's commit applied but not yet committed (the frozen spec hash pins the body).
+  Holdout days are dropped before anything is scored, and `LockedHoldout` was never opened.
+- **Private report.** `$HORSETRACK_DATA_DIR/reports/flag-timing/japan-flag-timing-v2-flat2-e980cc1bb4c7bbe2.md`.
+- **Leaderboard.** The private leaderboard was rebuilt after a backup. It holds 37 rows of this family: 26 variant
+  rows and 11 pairing rows. The public leaderboard and the registry summary are not regenerated here.
 - Every figure is withheld (D21): every record names the licensed sources Team-Nave, JRA-VAN and JRDB.

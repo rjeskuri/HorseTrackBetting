@@ -67,7 +67,10 @@ flat incumbent now covers debut and maiden races only (#1180). `export_incumbent
 japan flag-timing export-incumbent`) refits #1045's flat grid point on v2's members less
 `debut_v1` (the owner: JRDB and debut join the stack in #1160) as its own member
 `FLAT_INCUMBENT`, never over an existing file; `FLAT_FAMILY` (`flat_spec`; `freeze --v2|run --v2
---family-id japan-flag-timing-v2-flat`) is this design on it, the first v2 run an exploratory read.
+--family-id japan-flag-timing-v2-flat2`) is this design on it, the first v2 run an exploratory read.
+It supersedes `japan-flag-timing-v2-flat`, the same design on the same incumbent, whose frozen body
+named a count withheld under D21; that family's records stay in the private registry, its preset
+is gone.
 """
 
 from __future__ import annotations
@@ -126,12 +129,20 @@ EXCLUDED_MEMBERS = {
 NODEBUT_STACK = "stack_c4_v2_nodebut"
 INCUMBENT_POINT = (100.0, False)  # #1045's flat incumbent's (ridge, quadratic)
 FLAT_INCUMBENT = wc._stem(NODEBUT_STACK, *INCUMBENT_POINT, flat=True)
-FLAT_FAMILY = f"{FAMILY}-flat"
+# `-flat2` supersedes `-flat`, whose frozen body named a count withheld under D21: the same design
+# on the same incumbent; `-flat`'s records stay in the private registry
+FLAT_FAMILY = f"{FAMILY}-flat2"
 PRIOR_V2_READ = (
     "japan-flag-timing-v2 (spec sha256 1471c6f7..., run at b2e8f02 on 2026-12-05): this design on "
-    "#1045's flat incumbent as its exports then stood, 719 debut and maiden flat races (#1180), "
-    "seen before this freeze; the design here is unchanged from it (the same variants, rule, "
-    "margin, stage, nulls and thresholds), only the incumbent differs"
+    "#1045's flat incumbent as its exports then stood, the debut and maiden flat races only "
+    "(#1180; the counts in the private report), seen before this freeze; the design here is "
+    "unchanged from it (the same variants, rule, margin, stage, nulls and thresholds), only the "
+    "incumbent differs"
+)
+SUPERSEDED_FLAT_READ = (
+    "japan-flag-timing-v2-flat (spec sha256 0d33b708..., run at 62551fe on 2026-12-05): this same "
+    "design on this same incumbent, seen before this freeze; superseded by this family because "
+    "its frozen body named a count withheld under D21; its records stay in the private registry"
 )
 MOVE_C = v1.MOVE_C
 STAGE_RIDGE = v1.STAGE_RIDGE
@@ -323,7 +334,7 @@ def flat_spec(**overrides) -> FlagSpec:
         "family_id": FLAT_FAMILY,
         "incumbent": FLAT_INCUMBENT,
         "incumbent_export": export,
-        "exploratory_reads": (PRIOR_V2_READ,),
+        "exploratory_reads": (PRIOR_V2_READ, SUPERSEDED_FLAT_READ),
     }
     return FlagSpec(**(base | overrides))
 

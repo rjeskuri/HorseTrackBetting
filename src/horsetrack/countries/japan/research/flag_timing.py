@@ -1080,7 +1080,7 @@ V2_OPTION = typer.Option(
 FAMILY_ID_OPTION = typer.Option(
     "",
     "--family-id",
-    help="With --v2: a v2 family of flag_timing_v2.PRESETS, e.g. japan-flag-timing-v2-flat (the "
+    help="With --v2: a v2 family of flag_timing_v2.PRESETS, e.g. japan-flag-timing-v2-flat2 (the "
     "full flat universe's incumbent); default japan-flag-timing-v2.",
 )
 
