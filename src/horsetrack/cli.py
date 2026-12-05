@@ -108,6 +108,7 @@ from horsetrack.countries.japan.research.predicted_final import predicted_final_
 from horsetrack.countries.japan.research.race_type_search import race_types_app
 from horsetrack.countries.japan.research.same_day_mining import same_day_app
 from horsetrack.countries.japan.research.spread_scan import spread_scan_app
+from horsetrack.countries.japan.research.stack_v3 import stack_v3_app
 from horsetrack.countries.japan.research.tyb_lag import tyb_lag_app
 from horsetrack.countries.japan.research.watch_confirm import watch_confirm_app
 from horsetrack.countries.japan.research.win5_backfill import win5_history_command
@@ -168,6 +169,7 @@ japan.add_typer(member_filter_app, name="member-filter")
 japan.add_typer(market_form_app, name="market-form")
 japan.add_typer(ensemble_gbm_app, name="ensemble-gbm")
 japan.add_typer(ensemble_app, name="ensemble")
+japan.add_typer(stack_v3_app, name="stack-v3")
 japan.add_typer(plans_run_app, name="plans-run")
 japan.add_typer(watch_confirm_app, name="watch-confirm")
 japan.add_typer(move_interaction_app, name="move-interaction")
