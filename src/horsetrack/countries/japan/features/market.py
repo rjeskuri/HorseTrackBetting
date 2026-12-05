@@ -40,11 +40,13 @@ A point after d, and every feature that needs it, is `not_yet_available`.
   low end), Exacta and Trio from the latest priced Team-Nave snapshot stamped by a Team-Nave grid
   point up to the point and out by d (repeated polls of one stamp: the last one). A pool's field is
   the runners its priced combinations name (Place: its priced runners); a field too small to rank
-  (fewer than k + 1, or under two priced combinations) is `structurally_undefined`. A bracket's
-  fitted total is split among its horses as their Win shares split it. `xp_<pool>_ln_implied_d` =
-  ln of the fitted strength at d, `xp_<pool>_gap_<t15|d>` = ln(implied / Win share) there,
-  `xp_<pool>_gap_change` = gap_d - gap_t15. A Team-Nave pool before 2020-09-26 (race date) is
-  `source_not_yet_existing`, from then on without a snapshot `not_yet_available`.
+  (fewer than k + 1, or under two priced combinations) is `structurally_undefined`, as is a fit
+  that runs to the boundary (a strength reaching 1) or does not converge. The bracket fit moves
+  one strength per bracket, its horses split as their Win shares split it.
+  `xp_<pool>_ln_implied_d` = ln of the fitted strength at d, `xp_<pool>_gap_<t15|d>` =
+  ln(implied / Win share) there, `xp_<pool>_gap_change` = gap_d - gap_t15. A Team-Nave pool
+  before 2020-09-26 (race date) is `source_not_yet_existing`, from then on without a snapshot
+  `not_yet_available`.
 - **Money** (JRA-VAN board totals, the board resolved among JRA-VAN boards only):
   `money_<pool>_log1p_<cp>` = log1p(yen), a null or negative total `not_published`;
   `money_<pool>_growth_<a>_<b>` the log1p difference over PHASES, negative increments kept;
@@ -114,8 +116,12 @@ MONEY_POOLS = {"win": "win_pool_yen", "place": "place_pool_yen"}
 MONEY_POOLS |= {"quinella": "quinella_pool_yen", "bracket": "bracket_pool_yen"}
 NEW_MONEY = (("t60", "t20"), ("t20", "d"))
 RATIO_POOLS = ("place", "quinella", "bracket")
-MAX_ITERATIONS = 60  # the Harville fit's Fisher scoring steps
+MAX_ITERATIONS = 100  # the Harville fit's Fisher scoring steps
 STEP_TOLERANCE = 1e-11  # a fit stops once no ln strength moves more than this
+GRADIENT_TOLERANCE = 1e-10  # or once the score's largest component is below this
+LOSS_TOLERANCE = 1e-14  # or once a step lowers the loss by no more than this (relative)
+BOUNDARY = 1e-9  # a fit with a strength above 1 - this runs to the boundary: no interior fit
+RCOND = 1e-10  # the Fisher pseudo-inverse drops directions below this share of the largest
 FIT_CHUNK = 256  # races fitted together (each race's arithmetic is its own)
 
 _NAT = np.iinfo(np.int64).min  # NaT as int64 nanoseconds
@@ -678,20 +684,25 @@ def _model(shape: _Shape, p: np.ndarray, jacobian: bool):
     """The Harville probability of every combination (R x C) for strengths `p` (R x n, summing to
     1), and with `jacobian` its derivative in the ln strengths (R x C x n)."""
     races, n = p.shape
-    placed = p[:, shape.tuples]  # R x T x k
-    left = np.empty_like(placed)
-    left[:, :, 0] = 1.0
-    left[:, :, 1:] = 1.0 - np.cumsum(placed, axis=2)[:, :, :-1]
-    left = np.maximum(left, 1e-300)
-    h = np.prod(placed / left, axis=2)  # R x T
+    k = shape.tuples.shape[1]
+    placed = [p[:, shape.tuples[:, s]] for s in range(k)]  # each R x T: the s-th place's strength
+    left = [np.ones_like(placed[0])]  # the strength not yet placed before place s
+    for s in range(1, k):
+        left.append(np.maximum(left[-1] - placed[s - 1], 1e-300))
+    h = placed[0].copy()  # R x T: each ordered tuple's probability
+    for s in range(1, k):
+        h *= placed[s] / left[s]
     m = (shape.incidence @ h.T).T
     if not jacobian:
         return m
-    inv = 1.0 / left
-    after = np.cumsum(inv[:, :, ::-1], axis=2)[:, :, ::-1] - inv  # sum over later places
-    weight = h[:, :, None] * (1.0 + placed * after)
+    inv = [1.0 / x for x in left]
+    after, later = [], np.zeros_like(h)  # per place, the sum of 1 / left over the later places
+    for s in reversed(range(k)):
+        after.insert(0, later)
+        later = later + inv[s]
+    weight = np.stack([h * (1.0 + placed[s] * after[s]) for s in range(k)], axis=2)
     first = (shape.scatter @ weight.reshape(races, -1).T).T.reshape(races, shape.size, n)
-    total = (shape.incidence @ (h * inv.sum(axis=2)).T).T
+    total = (shape.incidence @ (h * later).T).T
     return m, first - total[:, :, None] * p[:, None, :]
 
 
@@ -708,50 +719,89 @@ def _softmax(theta: np.ndarray) -> np.ndarray:
     return e / e.sum(axis=1, keepdims=True)
 
 
-def _fit(shape: _Shape, pi: np.ndarray, init: np.ndarray) -> np.ndarray:
+def _inverse(fisher: np.ndarray) -> np.ndarray:
+    """The pseudo-inverses of a stack of Fisher matrices; one that cannot be inverted is 0."""
+    try:
+        return np.linalg.pinv(fisher, rcond=RCOND, hermitian=True)
+    except np.linalg.LinAlgError:
+        out = np.zeros_like(fisher)
+        for i, f in enumerate(fisher):
+            try:
+                out[i] = np.linalg.pinv(f, rcond=RCOND, hermitian=True)
+            except np.linalg.LinAlgError:
+                pass
+        return out
+
+
+def _fit(
+    shape: _Shape, pi: np.ndarray, init: np.ndarray, groups: tuple[int, ...] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """ln strengths (R x n) maximising sum pi log(m / M), the Harville probabilities m of the
-    priced combinations (pi > 0) renormalised; Fisher scoring from `init` with a halving step."""
+    priced combinations (pi > 0) renormalised; Fisher scoring from `init` with a halving step.
+    With `groups` (the brackets) the fit moves one strength per bracket and holds the split within
+    a bracket as `init` has it (the Win shares), since the pool identifies only a bracket's total.
+    Beside them, per race, whether the fit is interior: it converged within MAX_ITERATIONS (no ln
+    strength moves more than STEP_TOLERANCE, the gradient is below GRADIENT_TOLERANCE, a step
+    lowers the loss by LOSS_TOLERANCE or less, or none lowers it) and
+    no strength runs to 1 (`BOUNDARY`), as when a Place favourite's normalised implied share
+    reaches 1/k. Directions the pool cannot identify are left as `init` has them (a pseudo-inverse
+    with RCOND)."""
+    members = None if groups is None else np.eye(max(groups) + 1)[list(groups)]  # n x brackets
     mask = pi > 0
     pi = pi / pi.sum(axis=1, keepdims=True)
     theta = np.log(init / init.sum(axis=1, keepdims=True))
     p = _softmax(theta)
-    loss = _loss(pi, mask, _model(shape, p, False))
-    active = np.ones(len(theta), dtype=bool)
-    for _ in range(MAX_ITERATIONS):
-        if not active.any():
-            break
-        a = np.flatnonzero(active)
-        m, jac = _model(shape, p[a], True)
-        keep = mask[a]
-        mu = np.where(keep, m / (m * keep).sum(axis=1)[:, None], 0.0)
-        score = jac / np.where(m > 0, m, 1.0)[:, :, None]
-        mean = (mu[:, :, None] * score).sum(axis=1)
-        grad = ((pi[a] - mu)[:, :, None] * score).sum(axis=1)
-        centred = score - mean[:, None, :]
-        fisher = np.matmul((centred * mu[:, :, None]).transpose(0, 2, 1), centred)
-        inverse = np.linalg.pinv(fisher, rcond=1e-13, hermitian=True)
-        step = np.matmul(inverse, grad[:, :, None])[:, :, 0]
-        alpha = np.ones(len(a))
-        start, before = theta[a].copy(), loss[a].copy()
-        taken = np.zeros(len(a), dtype=bool)
-        for _ in range(40):
-            trial = start + alpha[:, None] * step
-            p_trial = _softmax(trial)
-            l_trial = _loss(pi[a], keep, _model(shape, p_trial, False))
-            better = (l_trial <= before + 1e-14 * np.abs(before)) & ~taken
-            theta[a[better]], p[a[better]], loss[a[better]] = (
-                trial[better],
-                p_trial[better],
-                l_trial[better],
-            )
-            taken |= better
-            if taken.all():
+    with np.errstate(all="ignore"):
+        loss = _loss(pi, mask, _model(shape, p, False))
+        active, failed = np.ones(len(theta), dtype=bool), ~np.isfinite(loss)
+        active &= ~failed
+        for _ in range(MAX_ITERATIONS):
+            if not active.any():
                 break
-            alpha = np.where(taken, alpha, alpha / 2)
-        moved = np.abs(alpha[:, None] * step).max(axis=1)
-        active[a[(moved < STEP_TOLERANCE) | ~taken]] = False
+            a = np.flatnonzero(active)
+            m, jac = _model(shape, p[a], True)
+            keep = mask[a]
+            mu = np.where(keep, m / (m * keep).sum(axis=1)[:, None], 0.0)
+            score = jac / np.where(m > 0, m, 1.0)[:, :, None]
+            mean = (mu[:, :, None] * score).sum(axis=1)
+            grad = ((pi[a] - mu)[:, :, None] * score).sum(axis=1)
+            centred = score - mean[:, None, :]
+            fisher = np.matmul((centred * mu[:, :, None]).transpose(0, 2, 1), centred)
+            broken = ~(np.isfinite(fisher).all(axis=(1, 2)) & np.isfinite(grad).all(axis=1))
+            fisher[broken], grad[broken] = 0.0, 0.0
+            if members is not None:  # in the bracket strengths
+                fisher, grad = np.matmul(np.matmul(members.T, fisher), members), grad @ members
+            step = np.matmul(_inverse(fisher), grad[:, :, None])[:, :, 0]
+            if members is not None:
+                step = step @ members.T
+            alpha = np.ones(len(a))
+            start, before = theta[a].copy(), loss[a].copy()
+            taken = np.zeros(len(a), dtype=bool)
+            for _ in range(30):
+                trial = start + alpha[:, None] * step
+                p_trial = _softmax(trial)
+                l_trial = _loss(pi[a], keep, _model(shape, p_trial, False))
+                better = np.isfinite(l_trial) & (p_trial.max(axis=1) <= 1.0 - 1e-12)
+                better &= (l_trial < before) & ~taken  # only a strict decrease is a step
+                theta[a[better]], p[a[better]], loss[a[better]] = (
+                    trial[better],
+                    p_trial[better],
+                    l_trial[better],
+                )
+                taken |= better
+                if taken.all():
+                    break
+                alpha = np.where(taken, alpha, alpha / 2)
+            moved = np.abs(alpha[:, None] * step).max(axis=1)
+            flat = np.abs(grad).max(axis=1) < GRADIENT_TOLERANCE
+            settled = before - loss[a] <= LOSS_TOLERANCE * np.maximum(1.0, np.abs(before))
+            edge = p[a].max(axis=1) >= 1.0 - BOUNDARY  # running to the boundary: no interior fit
+            failed[a[broken | edge]] = True
+            stop = (moved < STEP_TOLERANCE) | flat | settled | ~taken | broken | edge
+            active[a[stop]] = False
+    interior = ~active & ~failed & (p.max(axis=1) < 1.0 - BOUNDARY)
     top = theta.max(axis=1, keepdims=True)
-    return theta - (top + np.log(np.exp(theta - top).sum(axis=1, keepdims=True)))
+    return theta - (top + np.log(np.exp(theta - top).sum(axis=1, keepdims=True))), interior
 
 
 @dataclass
@@ -765,8 +815,9 @@ class _Job:
     groups: tuple[int, ...] | None = None
 
 
-def _run(jobs: dict[tuple, tuple[_Shape, _Job]]) -> dict[tuple, np.ndarray]:
-    """ln strength per job (over its field rows), races of one shape fitted together."""
+def _run(jobs: dict[tuple, tuple[_Shape, _Job]]) -> dict[tuple, np.ndarray | None]:
+    """ln strength per job (over its field rows; None: no interior fit), races of one shape
+    fitted together."""
     by_shape: dict[int, list[tuple]] = defaultdict(list)
     shapes: dict[int, _Shape] = {}
     for key, (shape, _) in jobs.items():
@@ -779,21 +830,9 @@ def _run(jobs: dict[tuple, tuple[_Shape, _Job]]) -> dict[tuple, np.ndarray]:
             chunk = keys[start : start + FIT_CHUNK]
             pi = np.stack([jobs[k][1].pi for k in chunk])
             init = np.stack([jobs[k][1].init for k in chunk])
-            for key, ln_p in zip(chunk, _fit(shape, pi, init), strict=True):
-                job = jobs[key][1]
-                out[key] = _split_brackets(ln_p, job) if job.groups is not None else ln_p
-    return out
-
-
-def _split_brackets(ln_p: np.ndarray, job: _Job) -> np.ndarray:
-    """A bracket's fitted total split among its horses as their Win shares (`init`) split it."""
-    groups = np.asarray(job.groups)
-    p, out = np.exp(ln_p), ln_p.copy()
-    for g in np.unique(groups):
-        members = np.flatnonzero(groups == g)
-        if len(members) > 1:
-            share = job.init[members] / job.init[members].sum()
-            out[members] = np.log(p[members].sum() * share)
+            ln_p, interior = _fit(shape, pi, init, jobs[chunk[0]][1].groups)
+            for key, row, ok in zip(chunk, ln_p, interior, strict=True):
+                out[key] = row if ok else None
     return out
 
 
@@ -831,21 +870,26 @@ def _pair_rows(table: pd.DataFrame, races: _Races, decision: str) -> pd.DataFram
     (race_id, pool, pair, checkpoint, stamp_utc, avail_utc, odds; `pairs_board`'s columns): the
     freshest board (race stamp, the latest over its pairs) at the grid points up to the point out
     by d, a tie to the later point."""
-    pool = table["pool"].astype(str).map({v: _PAIR_POOL[k] for k, v in PAIR_POOLS.items()})
-    point = table["checkpoint"].astype(str).map({cp: j for j, cp in enumerate(GRID)})
-    race = races.ids.get_indexer(table["race_id"].astype(str))
-    keep = pool.notna().to_numpy() & point.notna().to_numpy() & (race >= 0)
+    pools = {v: _PAIR_POOL[k] for k, v in PAIR_POOLS.items()}
+    pool = _by_value(table["pool"], lambda v: [pools.get(x, -1) for x in v])
+    point = _by_value(
+        table["checkpoint"], lambda v: [GRID.index(x) if x in GRID else -1 for x in v]
+    )
+    race = _by_value(table["race_id"], lambda v: races.ids.get_indexer(v))
+    legs = _by_value(table["pair"], _two_numbers)
+    keep = (pool >= 0) & (point >= 0) & (race >= 0) & (legs >= 0).all(axis=1)
     if not keep.any():
         return _reduced(_PAIR_COLUMNS)
     t = pd.DataFrame(
         {
             "race": race[keep],
-            "pool": pool.to_numpy()[keep].astype(np.int64),
-            "board": point.to_numpy()[keep].astype(np.int64),
-            "stamp": _ns(table["stamp_utc"].to_numpy()[keep]),
-            "avail": _ns(table["avail_utc"].to_numpy()[keep]),
-            "pair": table["pair"].astype(str).to_numpy()[keep],
-            "odds": _num(table["odds"].to_numpy()[keep]),
+            "pool": pool[keep],
+            "board": point[keep],
+            "stamp": _ns(table["stamp_utc"])[keep],
+            "avail": _ns(table["avail_utc"])[keep],
+            "h1": legs[keep, 0],
+            "h2": legs[keep, 1],
+            "odds": _num(table["odds"])[keep],
         }
     )
     boards = t.groupby(["race", "pool", "board"], sort=True).agg(
@@ -868,11 +912,24 @@ def _pair_rows(table: pd.DataFrame, races: _Races, decision: str) -> pd.DataFram
         chosen.append(found.groupby(["race", "pool"]).tail(1).assign(point=p))
     picked = pd.concat(chosen)[["race", "pool", "board", "point"]]
     rows = t.merge(picked, on=["race", "pool", "board"], how="inner")
-    horses = rows["pair"].str.extract(r"^\s*(\d+)\D+(\d+)\s*$")
-    h1, h2 = (pd.to_numeric(horses[i], errors="coerce") for i in (0, 1))
-    good = h1.notna() & h2.notna()
-    rows = rows.assign(h1=h1, h2=h2).loc[good]
-    return rows.astype({"h1": np.int64, "h2": np.int64})[list(_PAIR_COLUMNS)]
+    return rows[list(_PAIR_COLUMNS)]
+
+
+def _by_value(values: pd.Series, convert) -> np.ndarray:
+    """`convert` applied once per distinct value of `values` (its categories) and spread back to
+    the rows; a missing value takes the result for an empty text."""
+    series = values if isinstance(values.dtype, pd.CategoricalDtype) else values.astype("category")
+    categories = [str(c) for c in series.cat.categories]
+    mapped = np.asarray(convert([*categories, ""]))
+    return mapped[series.cat.codes.to_numpy()]  # code -1 (missing) takes the last, ""
+
+
+def _two_numbers(texts: list[str]) -> np.ndarray:
+    """Per text 'a,b' (two positive numbers, any separator) its numbers, else (-1, -1)."""
+    found = pd.Series(texts, dtype=object).str.extract(r"^\s*(\d+)\D+(\d+)\s*$")
+    numbers = found.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    numbers = np.where(np.isfinite(numbers) & (numbers > 0), numbers, -1)
+    return numbers.astype(np.int64).reshape(-1, 2)
 
 
 def _snapshot_rows(
@@ -1170,8 +1227,11 @@ def _put_cross_pool(
     for key, ln_p in _run(jobs).items():
         rows_ = jobs[key][1].rows
         for target in targets[key]:
-            values[target][rows_] = ln_p
-            codes[target][rows_] = OK
+            if ln_p is None:  # no interior fit
+                codes[target][rows_] = UN
+            else:
+                values[target][rows_] = ln_p
+                codes[target][rows_] = OK
     for pool in TN_KINDS:
         for p in XP_POINTS:
             codes[pool, p] = np.where(races.teamnave, codes[pool, p], NEW)
@@ -1325,7 +1385,8 @@ def _read_pairs(year: int, races: _Races, decision: str) -> pd.DataFrame:
             & (ds.field("race_id") < high)
             & ds.field("checkpoint").isin(list(GRID))
         )
-        table = pq.read_table(path, columns=columns, filters=where)
+        text = ["race_id", "pool", "pair", "checkpoint"]  # read as categories, never per-row text
+        table = pq.read_table(path, columns=columns, filters=where, read_dictionary=text)
         if table.num_rows:
             parts.append(_pair_rows(table.to_pandas(), races, decision))
     return pd.concat(parts, ignore_index=True) if parts else _reduced(_PAIR_COLUMNS)

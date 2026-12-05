@@ -316,7 +316,10 @@ Team-Nave's lag). Odds are read as stored (`board_<cp>`'s float32 widened, never
 - **The Harville fit** (`_fit`): the maximum-likelihood strengths of a pool's normalised implied
   probabilities (Fisher scoring, no shrinkage), exact when the pool is priced by Harville. Place
   ranks the first 3 for 8+ priced runners, the first 2 for 5 to 7, none for 4 or fewer. A bracket
-  identifies only its horses' total, which is split among them as their Win shares split it.
+  identifies only its horses' total, so the fit moves one strength per bracket and splits it among
+  its horses as their Win shares split it. A fit that runs to the boundary (a strength reaching 1,
+  as when a Place favourite's normalised implied share reaches 1/k) or does not converge is
+  `structurally_undefined`.
 
 | Feature | Definition |
 |---|---|
