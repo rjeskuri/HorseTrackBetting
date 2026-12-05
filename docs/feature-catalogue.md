@@ -8,7 +8,7 @@ the code. It describes the code at commit `d4e33c9`; a later change can move a l
 
 ## How to read it
 
-Each family has its own section in one of the five parts below: a paragraph on what the family is and its modules, a
+Each family has its own section in one of the six parts below: a paragraph on what the family is and its modules, a
 table of its features, and **Open questions for the owner** to take into the review session. A row can group features
 that share every field except a window (for example "A/E over 30, 90 and 365 days"). The fields are:
 
@@ -78,6 +78,12 @@ result, a member's result as a bettor, a stack leave-one-out) is cited by its pa
 - [Frame blocks read directly as features](feature-catalogue/nowcasts-and-frame.md#frame-blocks-read-directly-as-features), and the blocks no family reads
 - [The live side](feature-catalogue/nowcasts-and-frame.md#the-live-side-boardensemble_livepy-boardsnapshotpy) (`board/ensemble_live.py`, `board/snapshot.py`)
 
+**[The studies' own inputs: debut and maiden members, handicap factors, track bias](feature-catalogue/studies-and-handicap.md)**
+- [Debut and maiden members](feature-catalogue/studies-and-handicap.md#debut-and-maiden-members-japan-debut-maiden-members-v2-438) (`japan-debut-maiden-members-v2`, #438)
+- [Handicap factors and score](feature-catalogue/studies-and-handicap.md#handicap-factors-and-score-japan-handicap-speed-96-final-win-v2-129-219) (#129, #219)
+- [Within-day track bias](feature-catalogue/studies-and-handicap.md#within-day-track-bias-japan-same-day-bias-final-win-138-348) (#138, #348)
+- [Other study inputs](feature-catalogue/studies-and-handicap.md#other-study-inputs-434-435-102-218-474-462-573) (#434, #435, #102, #218, #474, #462, #573)
+
 ## Across families
 
 The same ideas recur across the families with different formulas, fills, scales and clocks. This section collects
@@ -107,15 +113,18 @@ the families (linked) and the lines.
   shortens the layoff (`research/layoff_mining.py:280`). Both members are in the v2 and v3 stacks.
 - **`trainer_debut_ae`**: [market form][mform] counts a horse's first jravan run as its debut, so a NAR transfer's
   first JRA run is a "debut" (`research/market_form.py:250`); [debut][debut] uses the first run of any jurisdiction
-  (`research/debut_mining.py:481`). #93's `trainer_debut` block in [interactions][ix] and `studies/debut_prior.py`
-  (#573) are a third and fourth version.
+  (`research/debut_mining.py:481`). #93's `trainer_debut` block in [interactions][ix] and #573's segment label (first
+  row in the JRA results store from 2010, `studies/debut_prior.py:77`; [other study inputs][studyx]) are a third and
+  fourth version.
 
 **Same idea, different formula.**
 
 - **Price moves** (at least eight): [money flow][mflow] slopes, shortenings and flows (`research/money_flow.py:208`,
   `:222`); [draw][draw]'s `late_move`, the ln share change from T-30 (`research/draw_mining.py:186`); the incumbent's
   projected move `m` (`research/watch_confirm.py:651`), reused by [move interaction][move], [cross-pool lead][xlead],
-  [late confirm][lconfirm] and the GBM's `move_projected`; the observed T-11 to T-6 move in [move
+  [late confirm][lconfirm] and the GBM's `move_projected`; #438's `late_win`, the ln share move to T-2 from T-20 and
+  T-5 ([debut members][dmem], `studies/debut_members.py:1046`); #102's `path_change`, a 5-minute odds ratio
+  ([other study inputs][studyx]); the observed T-11 to T-6 move in [move
   interaction][move] (`:551`) and [late innovation][linnov] (`:382`); [flag timing][flag]'s `m` on Team-Nave
   boards; [T-6 v1][t6v1]'s `m` (`models/v0/nowcast_t6.py:229`); [T-6 v2][t6v2]'s `path_move_early`; [late
   panel][lpanel]'s `move_t11` / `move_t6` (`research/late_panel.py:347`); [Team-Nave][tn]'s `move_*`
@@ -126,7 +135,9 @@ the families (linked) and the lines.
   ([GBM][gbm]).
 - **d_hat and c1_drift**: the same quantity, the projected final less the board, on two nowcasts: [late
   innovation][linnov]'s `d_hat` on #1050 (`research/late_innovation.py:381`) and [rule features][rules]'
-  `c1_drift` on #794 (`research/rule_features.py:273`).
+  `c1_drift` on #794 (`research/rule_features.py:273`). #102's `c1_drift` is a third quantity under the same name, the
+  mean ratio of the board share to C1's drawn final share, less 1 (`studies/late_path.py:261`; [other study
+  inputs][studyx]).
 - **Velocity** (five definitions): [rule features][rules] from the earliest capture in the window
   (`research/rule_features.py:321`); [flag timing][flag] v1 `rate_prev` from the previous snapshot and
   `rate_window` over label minutes, not stamp gaps (`research/flag_timing.py:177`, `:180`); flag timing v2 from the
@@ -142,7 +153,9 @@ the families (linked) and the lines.
   identity.
 - **Board shape**: [rule features][rules]' `win_rank`, `fav_q` and `flat_quintile` read the observed board
   (`research/rule_features.py:265-269`); [board shape][shape]'s `board_rank`, `fav_share` and `entropy_norm` read
-  the projected shares (`research/board_shape.py:158`, `:162`), although its docstring says the decision board.
+  projected shares, q = exp(`ln_q_proj`) normalised, which is what board shape calls the decision board
+  (`research/board_shape.py:9`, `:136-138`, `:158`, `:162`), not the observed board. #462's `rank_t` and `entropy_t`
+  read the observed board at t ([other study inputs][studyx]).
 - **Board or page age** (four units and rules): [rule features][rules]' `*_board_age` in minutes by stamp
   (`research/rule_features.py:431`); [cross-pool lead][xlead]'s `*_board_age_s` in seconds by availability
   (`research/cross_pool_lead.py:386`); [late confirm][lconfirm]'s `*_age_min` by page clock
@@ -157,28 +170,44 @@ the families (linked) and the lines.
 - **Jockey and trainer form**: [market form][mform]'s A/E over 30 to 365 days, prior 10
   (`research/market_form.py:293`); [same-day][sameday]'s `jockey_ae_today`, today only, prior 1
   (`research/same_day_mining.py:336`); [ability][ability]'s shrunk quarterly jockey and trainer effects; #129's
-  connection rates (`handicap/factors.py`).
+  `jockey_rate` / `trainer_rate`, win rates over 365 days shrunk 20 rides toward the window's rate, with no market
+  reference ([handicap factors][hcap], `handicap/factors.py:496`).
 - **Carried weight**: [market form][mform] subtracts the race's modal weight (`research/market_form.py:305`);
   [draw][draw] the field mean (`research/draw_mining.py:191`); [p_speed][speed] centres on the fit runs' mean
-  (`models/speed_runs.py:150`).
+  (`models/speed_horse.py:382`); #129's `wt_carried_change` is today's weight less the last start's
+  ([handicap factors][hcap], `handicap/factors.py:491`).
 - **Draw and track bias**: [draw][draw]'s walk-forward `draw_bias`, shrunk won less q_final with prior 20
   (`research/draw_mining.py:199`); [same-day][sameday]'s `draw_bias_today` on finish scores with prior 5
-  (`research/same_day_mining.py:352`); [p_speed][speed]'s same-day variant; `handicap/track_bias.py` (#138).
-- **Workouts** (hill only everywhere): [layoff][layoff]'s `workouts_since_run` with no window
-  (`research/layoff_mining.py:272`); [debut][debut]'s `workouts_before` over 180 days
-  (`research/debut_mining.py:395`); #438's `workouts_jravan` against a par ([debut][debut] notes).
+  (`research/same_day_mining.py:352`); [p_speed][speed]'s same-day variant; #138's within-day posterior on a shrunk
+  history prior, which #348 folds into one `bias` column ([track bias][tbias], `handicap/track_bias.py:462`,
+  `studies/same_day_bias.py:90`); #129's `draw_bias`, wins against 1/n by draw third with prior 2, no market
+  ([handicap factors][hcap], `handicap/factors.py:535`).
+- **Workouts**: [layoff][layoff]'s `workouts_since_run`, hill only, with no window (`research/layoff_mining.py:272`);
+  [debut][debut]'s `workouts_before`, hill only, over 180 days (`research/debut_mining.py:395`); #438's
+  `workouts_jravan`, the best final furlong against a par and its trend over hill **and** wood workouts in 365 days
+  (`studies/debut_members.py:984`), and its private `workouts_jrdb` on JRDB's CHA (`handicap/workouts.py:392`)
+  ([debut members][dmem]); #229's own `workout_features` reads the same JRA-VAN times with no window
+  (`handicap/workouts_jravan.py:405`).
 - **Body weight**: [layoff][layoff]'s weight against the horse's expanding median (`research/layoff_mining.py:264`);
-  #438's race-day weight and change.
+  #438's raw race-day weight and its printed change, gated at post - 60 ([debut members][dmem],
+  `studies/debut_members.py:300`); #129's `body_wt_change`, the same store column read with no time gate ([handicap
+  factors][hcap], `handicap/factors.py:490`).
 - **Horse ability** (six versions): [rating][rating], [ability][ability]'s `u`, [interactions][ix]' `ix_base`,
-  [p_speed][speed]'s `theta`, JRDB's IDM ([JRDB][jrdb]) and the frame's `mining_dm` / `mining_tm`.
-- **Sire and pedigree** (five versions): [draw][draw]'s `sire_going_bias`, [debut][debut]'s parent A/E, [lineage][lineage]'s
-  prior, [ability][ability]'s `sire_id` effect and JRDB's `kka_sire_*` / `kka_damsire_*` ([JRDB][jrdb]).
+  [p_speed][speed]'s `theta`, JRDB's IDM ([JRDB][jrdb]) and the frame's `mining_dm` / `mining_tm`. #129's speed figures
+  (`speed_best` and the rest, [handicap factors][hcap]) are a seventh, on the same #96 model as p_speed; #438 reads
+  [ability][ability]'s `u` again as a member input ([debut members][dmem]).
+- **Sire and pedigree** (six versions): [draw][draw]'s `sire_going_bias`, [debut][debut]'s parent A/E, [lineage][lineage]'s
+  prior, [ability][ability]'s `sire_id` effect, JRDB's `kka_sire_*` / `kka_damsire_*` ([JRDB][jrdb]) and #438's
+  `pedigree_prior`, the shrunk logit of the share of the field the sire's offspring beat per surface and distance band
+  ([debut members][dmem], `studies/debut_members.py:363`).
 - **Career counts and JRDB copies**: JRDB's KKA counts overlap the CK career-count blocks (#904) and the frame's
   `jrdb_kka` ([JRDB][jrdb]); `kyi_idm` equals [debut][debut]'s private `jrdb_idm`, and `kyi_days_since_stabled`
   equals [layoff][layoff]'s private `jrdb_days_since_stabled` (`research/layoff_mining.py:224-229`).
 - **Trainer change and distance aptitude**: #93's transfer step after two runs with the new trainer
   ([interactions][ix]) against [market form][mform]'s first run for a new trainer (`research/market_form.py:355`);
-  #93's continuous distance against #95's and #438's four distance bands ([lineage][lineage]).
+  #93's continuous distance against #95's, #438's and #129's four distance bands ([lineage][lineage], [debut
+  members][dmem], [handicap factors][hcap]). #129's `jockey_change` is a third jockey-change flag beside [market
+  form][mform]'s `jockey_changed`, read from the store's final card.
 - **Misleading names**: [money flow][mflow]'s `_60` features and [absorption][absorb]'s `win_weight_move` are
   morning-to-T-k moves, because the history panel holds no capture between the morning and post - 60
   (`research/money_flow.py:203-205`, `research/absorption_mining.py:265`).
@@ -212,8 +241,11 @@ Five rules are in use, often for the same kind of input.
   (`research/late_panel.py:347`).
 - **An explicit missing flag**, the frame's NaN plus `has_<block>` rule, appears only in #1069's `<e>_missing`
   ([absorption][absorb], `research/absorption_interactions.py:147-151`, with NaN interactions then set to 0 at
-  `:497`), [layoff][layoff]'s `no_run_found`, #438's debut members, [T-6 v1][t6v1]'s flag for `m` and
-  [Team-Nave][tn]'s ridge flags.
+  `:497`), [layoff][layoff]'s `no_run_found`, #438's debut members (a `<feature>:missing` column per fold when its
+  training rows hold both known and missing values, the value itself at the training mean; [debut members][dmem],
+  `studies/debut_members.py:566`), #129's handicap factors (a Boolean `<column>_missing` companion for every value
+  column, nothing imputed in the table; [handicap factors][hcap], `handicap/factors.py:216`), [T-6 v1][t6v1]'s flag
+  for `m` and [Team-Nave][tn]'s ridge flags.
 
 Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`, 1 in its other ratios, 10 in
 [market form][mform], [layoff][layoff] and [debut][debut], 20 in [draw][draw]'s bias cells, 5 in
@@ -322,8 +354,11 @@ Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`
 - **Nowcasts**: only the v0 drift fit is live (`current.json` "nowcast"); `nowcast_t6_live`, `nowcast_tn_live` and
   `late_inputs_live` are display-only with no caller and no live fit; Team-Nave's `d6` is NaN live; the late panel's
   live labels are always "unknown" ([nowcasts][t6v1]).
+- **#438's horse member** is wired to the shadow page but fed nothing: `board/server.py:210` calls `build_shadow`
+  without `member_inputs`, and the feed shows no `p_member` without a JRDB workout value, so every DEBUT and MAIDEN
+  race shows the "no JRDB" status ([debut members][dmem]).
 - **Everything else** (layoff, draw, debut, JRDB, cross-pool, absorption, same-day, every group C feature, the six
-  level-1 members) has no live implementation.
+  level-1 members, #129's handicap factors, #138's track bias and the other study inputs) has no live implementation.
 
 [harness]: feature-catalogue/form-mining.md#the-mining-harness-researchminingpy-807-808
 [layoff]: feature-catalogue/form-mining.md#layoff-and-fitness-japan-mining-layoff-v1-member-layoff_v1-828
@@ -357,3 +392,7 @@ Shrinkage priors are just as mixed: none in [same-day][sameday]'s `fav_ae_today`
 [lpanel]: feature-catalogue/nowcasts-and-frame.md#late-panel-and-its-late-forecast-japan-late-panel-v1-1092
 [frame]: feature-catalogue/nowcasts-and-frame.md#frame-blocks-read-directly-as-features
 [live]: feature-catalogue/nowcasts-and-frame.md#the-live-side-boardensemble_livepy-boardsnapshotpy
+[dmem]: feature-catalogue/studies-and-handicap.md#debut-and-maiden-members-japan-debut-maiden-members-v2-438
+[hcap]: feature-catalogue/studies-and-handicap.md#handicap-factors-and-score-japan-handicap-speed-96-final-win-v2-129-219
+[tbias]: feature-catalogue/studies-and-handicap.md#within-day-track-bias-japan-same-day-bias-final-win-138-348
+[studyx]: feature-catalogue/studies-and-handicap.md#other-study-inputs-434-435-102-218-474-462-573
