@@ -13,6 +13,7 @@ Research and tooling for pari-mutuel horse racing, one folder per country (Japan
 - Verify, the whole suite plus lint (CI runs the same): `scripts/verify.sh`
 - Named test files: `uv run pytest -q {files}`, with `{files}` replaced by their paths
 - Real-page tests (marker `local`, need `$HORSETRACK_DATA_DIR/fixtures`, skipped when absent): `uv run pytest -m local -q`
+- Local Python is 3.14, pinned by `.python-version` to match CI: a worktree gets it once its branch has the file (the next `uv run` rebuilds its `.venv`), so never build a separate venv.
 
 ## Where things live
 - [docs/architecture.md](docs/architecture.md): Mermaid diagrams of the system, the race-day flow, the store, governance and the harness workflow. When an epic changes one of these flows, its last ticket updates this file.
