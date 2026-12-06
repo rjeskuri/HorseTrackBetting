@@ -1275,8 +1275,8 @@ Panel runners, rule avail, sources jra, first year 2026.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AO | a |
 | `horse_id` | key | string | jravan/runners.horse_id | AO | a |
-| `log_t3_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc (WIN, else PLACE) | AO | as |
-| `log_t3_age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AO | at |
+| `log_t3_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (WIN, else PLACE) | AO | as |
+| `log_t3_age_s` | feature | float64 | spine.post_utc - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AO | at |
 | `log_t3_win_odds` | feature | float32 | jra/odds_timeseries.odds (WIN) | AO | d |
 | `log_t3_place_lo` | feature | float32 | jra/odds_timeseries.odds (PLACE) | AO | d |
 | `log_t3_place_hi` | feature | float32 | jra/odds_timeseries.odds_hi (PLACE) | AO | d |
@@ -1300,8 +1300,8 @@ Panel runners, rule avail, sources jra, first year 2026.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AP | a |
 | `horse_id` | key | string | jravan/runners.horse_id | AP | a |
-| `log_t2_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc (WIN, else PLACE) | AP | as |
-| `log_t2_age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AP | at |
+| `log_t2_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (WIN, else PLACE) | AP | as |
+| `log_t2_age_s` | feature | float64 | spine.post_utc - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AP | at |
 | `log_t2_win_odds` | feature | float32 | jra/odds_timeseries.odds (WIN) | AP | d |
 | `log_t2_place_lo` | feature | float32 | jra/odds_timeseries.odds (PLACE) | AP | d |
 | `log_t2_place_hi` | feature | float32 | jra/odds_timeseries.odds_hi (PLACE) | AP | d |
@@ -1326,10 +1326,10 @@ Panel pairs, rule avail, sources jra, first year 2026.
 | `race_id` | key | string | jra/odds_timeseries.race_id | AQ | aw |
 | `pool` | key | string | jra/odds_timeseries.pool | AQ | ax |
 | `pair` | key | string | jra/odds_timeseries.combination | AQ | ay |
-| `checkpoint` | key | string | jra/odds_timeseries.snapshot_utc | AQ | az |
-| `stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc | AQ | ba |
+| `checkpoint` | key | string | jra/odds_timeseries.source_update_utc, else snapshot_utc | AQ | az |
+| `stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc | AQ | ba |
 | `avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AQ | av |
-| `age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AQ | bb |
+| `age_s` | feature | float64 | spine.post_utc - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AQ | bb |
 | `odds` | feature | float64 | jra/odds_timeseries.odds | AQ | bc |
 | `pool_yen` | feature | float64 | jra/odds_timeseries.investment (the pool's __pool__ row) | AQ | bd |
 
@@ -2757,7 +2757,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 - **as**: the page clock of the runner's WIN row on the board (its PLACE row's without one)
 - **at**: seconds from the page clock to the scheduled post
 - **au**: true where the board's WIN or PLACE row is 'SCR'
-- **av**: the latest fetched_utc among the race's rows the board read
+- **av**: the latest, over the race's rows the board read, of each row's first fetch of the official page it shows
 - **aw**: the race
 - **ax**: QUINELLA or BRACKET_QUINELLA
 - **ay**: 'a,b' with a < b (QUINELLA), 'x,y' with x <= y (BRACKET_QUINELLA, brackets)

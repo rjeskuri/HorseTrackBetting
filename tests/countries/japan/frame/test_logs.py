@@ -9,8 +9,14 @@ Contract pinned here (the coder follows it):
   `logger.compact.DAY_SCHEMA`), one per spine day, and never a holdout day's file
   (`is_holdout_day` on the day, looked up at the call), even when the spine handed in names it.
 - The board of a race at t<k> (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
-  post_utc=post, k=k, now=post)` on the day file's rows. In a compacted file the page clock is the
-  row's snapshot_utc (the file has no source_update_utc).
+  post_utc=post, k=k, now=post)` on the day file's rows. The page clock is the row's
+  `source_update_utc` (the JRA page's official as-of time, kept by compaction since #1256), else
+  its snapshot_utc (docs/specs/board-at-t.md); the fixtures of #902 carry none, so theirs is the
+  snapshot.
+- (#1256) One official board polled twice is one board: its stamp and age come from the official
+  time, the checkpoint picks it by the official time (never the capture's snapshot_utc), and its
+  availability is the first fetch of that official board, not a re-poll's (each row's first fetch
+  of the official page it shows; the board's `avail_utc` the latest of those).
 - `log_<cp>`, per spine runner (its horse_no):
   - `log_<cp>_stamp_utc`: the page clock of the runner's WIN row on the board (its PLACE row's
     without one; an SCR row counts) - Ruling (reversible, this test-author's), as `board_<cp>`;
@@ -947,3 +953,236 @@ def test_describe_covers_every_built_column(data: Path) -> None:
     for name in ("stamp_utc", "avail_utc"):
         kind = schema.field(name).type
         assert pa.types.is_timestamp(kind) and kind.tz in ("UTC", "+00:00"), (name, kind)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1256: one official board polled twice is one board, aged and picked by its official time
+# ---------------------------------------------------------------------------------------------
+
+# The day file's schema with the official page time: DAY_SCHEMA once #1256 adds the column.
+OFFICIAL_SCHEMA = (
+    DAY_SCHEMA
+    if "source_update_utc" in DAY_SCHEMA.names
+    else DAY_SCHEMA.append(pa.field("source_update_utc", pa.timestamp("us", tz="UTC")))
+)
+OFF_DAY = date(2026, 11, 14)
+OFF_RACE = "jra:2026-11-14:TOK:11"  # post 15:40 JST = 06:40Z
+OFF_POST = fs.utc("2026-11-14T06:40:00Z")
+OFF_HORSES = ("2024100111", "2024100112", "2024100113")
+OFF_PAIR = (1, 2)
+# Each page of a poll is fetched this many seconds after the poll's first fetch (WIN first, the
+# Quinella page last): the board's avail_utc is the latest page of the poll it reads.
+OFF_PAGE_S = {WIN: 0, PLACE: 3, QN: 5}
+
+
+@dataclass(frozen=True)
+class Official:
+    """One official board: its page time (seconds from the post; None: the page printed none) and
+    its polls, each (first fetch, snapshot_utc) in seconds from the post. Every poll of a board
+    shows the same prices; `n` sets them, so boards differ."""
+
+    n: int
+    clock: int | None
+    polls: tuple[tuple[int, int], ...]
+
+
+def off_win(h: int, n: int) -> float:
+    return round(2.0 + h + 0.5 * n, 2)
+
+
+def off_place(h: int, n: int) -> tuple[float, float]:
+    lo = round(1.1 + 0.1 * h + 0.05 * n, 3)
+    return lo, round(lo + 0.3, 3)
+
+
+def off_qn(n: int) -> float:
+    return round(5.0 + 1.25 * n, 2)
+
+
+def off_total(n: int) -> float:
+    return float(100_000 + 1_000 * n)
+
+
+def off_at(seconds: int) -> datetime:
+    return OFF_POST + timedelta(seconds=seconds)
+
+
+# Board A, official post - 400 s, polled twice well before T-3. Board B, official post - 200 s
+# (before T-3's cutoff, post - 180 s): its first poll's pages are fetched from post - 185 s but the
+# capture's snapshot_utc is post - 176 s, past the cutoff; re-polled at post - 130 s (between
+# the cutoffs) and post - 65 s (past T-2). Board C, official post - 90 s (past T-2's cutoff, post
+# - 120 s), fetched before the post: on neither board.
+BOARD_A = Official(0, -400, ((-395, -390), (-335, -330)))
+BOARD_B = Official(1, -200, ((-185, -176), (-130, -125), (-65, -60)))
+BOARD_C = Official(2, -90, ((-85, -80),))
+OFF_BOARDS = (BOARD_A, BOARD_B, BOARD_C)
+
+
+def official_rows(boards: tuple[Official, ...] = OFF_BOARDS, race_id: str = OFF_RACE) -> list[dict]:
+    """Every row of every poll, in OFFICIAL_SCHEMA's columns."""
+    rows = []
+    for board in boards:
+        clock = None if board.clock is None else off_at(board.clock)
+        for first, snap in board.polls:
+
+            def base(
+                pool: str,
+                combination: str,
+                first: int = first,
+                snap: int = snap,
+                clock: datetime | None = clock,
+            ) -> dict:
+                fetched = off_at(first + OFF_PAGE_S[pool])
+                return {
+                    "race_id": race_id,
+                    "venue": fs.venue_of(race_id),
+                    "race_no": fs.race_no_of(race_id),
+                    "pool": pool,
+                    "combination": combination,
+                    "snapshot_utc": off_at(snap),
+                    "fetched_utc": fetched,
+                    "source_update_utc": clock,
+                    "post_utc": OFF_POST,
+                    "minutes_to_post": (OFF_POST - fetched).total_seconds() / 60,
+                    "is_final_capture": False,
+                    "is_final_state": False,
+                }
+
+            for h in range(1, len(OFF_HORSES) + 1):
+                lo, hi = off_place(h, board.n)
+                rows.append(base(WIN, str(h)) | {"odds": off_win(h, board.n)})
+                rows.append(base(PLACE, str(h)) | {"odds": lo, "odds_hi": hi})
+            rows.append(base(QN, "{},{}".format(*OFF_PAIR)) | {"odds": off_qn(board.n)})
+            rows.append(base(WIN, POOL_TOTAL) | {"investment": off_total(board.n)})
+    return rows
+
+
+def official_spine(race_id: str = OFF_RACE) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "race_id": [race_id] * len(OFF_HORSES),
+            "horse_id": list(OFF_HORSES),
+            "horse_no": list(range(1, len(OFF_HORSES) + 1)),
+            "race_date": [OFF_DAY] * len(OFF_HORSES),
+            "post_utc": [OFF_POST] * len(OFF_HORSES),
+        }
+    )
+
+
+@pytest.fixture
+def official_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A data dir whose 2026-11-14 day file holds OFF_BOARDS' polls, source_update_utc included."""
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    hold(monkeypatch, frozenset())
+    path = day_path(root, OFF_DAY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(official_rows(), schema=OFFICIAL_SCHEMA), path)
+    return root
+
+
+def build_official(name: str, spine: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The log block `name` built in process (its declared build) on the official spine."""
+    blocks = {block.name: block for block in logs_block.BLOCKS}
+    return blocks[name].build(YEAR, official_spine() if spine is None else spine)
+
+
+def official_runner(cp: str, spine: pd.DataFrame | None = None) -> dict[int, dict]:
+    """horse_no -> the built log_<cp> row of the official race."""
+    frame = build_official(f"log_{cp}", spine)
+    nos = {horse_id: n for n, horse_id in enumerate(OFF_HORSES, start=1)}
+    return {nos[row["horse_id"]]: row for row in frame.to_dict("records")}
+
+
+def official_pair(cp: str) -> dict:
+    frame = build_official(PAIRS)
+    rows = [
+        r
+        for r in frame.to_dict("records")
+        if r["race_id"] == OFF_RACE and r["pool"] == QN and r["checkpoint"] == cp
+    ]
+    assert [r["pair"] for r in rows] == ["{},{}".format(*OFF_PAIR)], rows
+    return rows[0]
+
+
+def test_a_board_polled_twice_is_one_board_stamped_and_aged_by_its_official_time(
+    official_day: Path,
+) -> None:
+    # T-3 and T-2 both read board B (official post - 200 s); B was polled three times, with
+    # snapshot_utc post - 176, - 125 and - 60 s, yet it is one board: stamp post - 200 s, age 200 s,
+    # whichever poll the checkpoint saw last.
+    for cp in CPS:
+        rows = official_runner(cp)
+        assert sorted(rows) == [1, 2, 3], (cp, rows)
+        for h, row in rows.items():
+            label = (cp, h)
+            assert row[f"has_log_{cp}"] == 1, label
+            assert utc_of(col(row, cp, "stamp_utc")) == off_at(BOARD_B.clock), label
+            assert col(row, cp, "age_s") == pytest.approx(200.0, abs=1e-6), label
+            assert col(row, cp, "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), label
+            lo, hi = off_place(h, BOARD_B.n)
+            assert col(row, cp, "place_lo") == pytest.approx(lo), label
+            assert col(row, cp, "place_hi") == pytest.approx(hi), label
+            assert row[pool_column(cp, WIN)] == pytest.approx(off_total(BOARD_B.n)), label
+        # the pair rows of the same board carry the same official stamp and age
+        pair = official_pair(cp)
+        assert utc_of(pair["stamp_utc"]) == off_at(BOARD_B.clock), cp
+        assert pair["age_s"] == pytest.approx(200.0, abs=1e-6), cp
+        assert pair["odds"] == pytest.approx(off_qn(BOARD_B.n)), cp
+
+
+def test_availability_is_the_first_fetch_of_the_official_board(official_day: Path) -> None:
+    # Board B's first poll fetched its pages from post - 185 s, its Quinella page last at post -
+    # 180 s; the re-polls (pages fetched to post - 125 s and post - 60 s, both before the post) do
+    # not move it: avail_utc is post - 180 s at T-3 and at T-2 alike, for runners and pairs.
+    first = off_at(BOARD_B.polls[0][0] + max(OFF_PAGE_S.values()))
+    assert first == fs.utc("2026-11-14T06:37:00Z")  # by hand
+    for cp in CPS:
+        for h, row in official_runner(cp).items():
+            got = utc_of(col(row, cp, "avail_utc"))
+            assert got == first, (cp, h, got)
+        assert utc_of(official_pair(cp)["avail_utc"]) == first, cp
+
+
+def test_the_checkpoint_board_is_picked_by_its_official_time(official_day: Path) -> None:
+    # T-3 (cutoff post - 180 s): board B is official at post - 200 s, so it is the T-3 board, though
+    # its first capture's snapshot_utc (post - 176 s) is past the cutoff; board A is older.
+    t3 = official_runner("t3")
+    for h, row in t3.items():
+        assert col(row, "t3", "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), h
+        assert col(row, "t3", "win_odds") != pytest.approx(off_win(h, BOARD_A.n)), h
+    # T-2 (cutoff post - 120 s): board C, official post - 90 s, is fetched before the post but is
+    # official past the cutoff, so T-2 still reads board B.
+    for h, row in official_runner("t2").items():
+        assert col(row, "t2", "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), h
+        assert col(row, "t2", "win_odds") != pytest.approx(off_win(h, BOARD_C.n)), h
+    # the live board on the same rows (board.snapshot.live_checkpoint, the page clock) agrees
+    same_rows = file_rows(official_day, OFF_DAY)
+    for cp, k in CPS.items():
+        live = live_checkpoint(same_rows, OFF_RACE, post_utc=OFF_POST, k=k, now=OFF_POST)
+        assert live is not None, cp
+        rows = official_runner(cp)
+        for h, win in live.win.items():
+            assert col(rows[h], cp, "win_odds") == pytest.approx(win), (cp, h)
+
+
+def test_a_row_without_an_official_time_is_clocked_by_its_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A page that printed no official time (source_update_utc null): its page clock is its
+    # snapshot_utc (docs/specs/board-at-t.md, as the live board), so each poll is its own board.
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    hold(monkeypatch, frozenset())
+    bare = (Official(0, None, ((-255, -250),)), Official(1, None, ((-195, -190),)))
+    path = day_path(root, OFF_DAY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(official_rows(bare), schema=OFFICIAL_SCHEMA), path)
+    rows = official_runner("t3")
+    assert sorted(rows) == [1, 2, 3]
+    for h, row in rows.items():
+        assert row["has_log_t3"] == 1, h
+        assert utc_of(col(row, "t3", "stamp_utc")) == off_at(-190), h
+        assert col(row, "t3", "age_s") == pytest.approx(190.0, abs=1e-6), h
+        assert utc_of(col(row, "t3", "avail_utc")) == off_at(-195 + OFF_PAGE_S[QN]), h
+        assert col(row, "t3", "win_odds") == pytest.approx(off_win(h, 1)), h

@@ -9,6 +9,9 @@ Contract pinned here:
   odds, odds_hi, investment, status_raw, is_final_capture, dividend, is_refund.
 - snapshot_utc, fetched_utc and post_utc are tz-aware UTC timestamps in the Parquet schema, even
   when a column is all null; absent optional keys (fetched_utc, odds_hi, investment) are null.
+- (#1256) source_update_utc (the JRA page's official as-of time) is a tz-aware UTC column of
+  SCHEMA and DAY_SCHEMA, carried as logged; null when the row has none or a null one, never
+  snapshot_utc or fetched_utc substituted.
 - minutes_to_post = (post_utc - (fetched_utc or snapshot_utc)) in minutes, from the venue's own
   sidecar by race number; negative after the post; null when the venue has no sidecar or the
   sidecar has no entry for the race.
@@ -344,6 +347,79 @@ def test_fetched_utc_is_preferred_over_snapshot_utc():
     assert got["2"] == pytest.approx(10 + 40 / 60)
     assert got["3"] == pytest.approx(13.0)
     assert got["1"] == got["4"] == pytest.approx(10.0)
+
+
+def test_the_official_page_time_is_kept_as_source_update_utc():
+    # (#1256) A logged row's source_update_utc (the JRA page's own as-of time) is a tz-aware UTC
+    # column of the day file (SCHEMA and DAY_SCHEMA), carried as logged; absent or null it is
+    # null, never the row's snapshot_utc or fetched_utc.
+    from horsetrack.countries.japan.logger.compact import DAY_SCHEMA, SCHEMA
+
+    assert "source_update_utc" in SCHEMA.names
+    assert "source_update_utc" in DAY_SCHEMA.names
+    write_sidecar("TOK", {11: at(D, 6, 40)})
+    first, again, final = at(D, 6, 30), at(D, 6, 31, 10), at(D, 6, 42)
+    official = at(D, 6, 29, 40)  # one official board, polled at `first` and `again`
+    later = at(D, 6, 30, 55)
+    fetched = {"fetched_utc": first - timedelta(seconds=4)}
+    write_log(
+        "TOK",
+        [
+            [
+                price("TOK", 11, "WIN", "1", 3.2, first, source_update_utc=official, **fetched),
+                price("TOK", 11, "WIN", "2", 7.5, first, source_update_utc=official, **fetched),
+                total("TOK", 11, "WIN", 50_000.0, first) | {"source_update_utc": official},
+            ],
+            [
+                price("TOK", 11, "WIN", "1", 3.2, again, source_update_utc=official),
+                price("TOK", 11, "WIN", "2", 7.4, again, source_update_utc=later),
+                price("TOK", 11, "WIN", "3", 9.9, again, source_update_utc=None),
+            ],
+            [
+                {
+                    k: v
+                    for k, v in price("TOK", 11, "WIN", "1", 3.0, final).items()
+                    if k != "source_update_utc"
+                },
+                price(
+                    "TOK",
+                    11,
+                    "WIN",
+                    "2",
+                    7.0,
+                    final,
+                    source_update_utc=None,
+                    status_raw="最終オッズ",
+                ),
+            ],
+        ],
+    )
+
+    schema, rows = read_day(compact_day(D))
+
+    assert_utc_timestamp(schema, "source_update_utc")
+    got = {(r["combination"], r["snapshot_utc"]): r["source_update_utc"] for r in rows}
+    want = {
+        ("1", first): official,
+        ("2", first): official,
+        (POOL, first): official,
+        ("1", again): official,  # the same official board polled again keeps its official time
+        ("2", again): later,
+        ("3", again): None,  # logged null
+        ("1", final): None,  # not logged at all
+        ("2", final): None,  # the final state's page prints no official time
+    }
+    assert set(got) == set(want)
+    for k, expected in want.items():
+        if expected is None:
+            assert is_null(got[k]), (k, got[k])
+        else:
+            assert got[k] == expected, (k, got[k])
+            assert got[k].utcoffset() == timedelta(0), k
+    final_state = {
+        r["combination"]: r["is_final_state"] for r in rows if r["snapshot_utc"] == final
+    }
+    assert final_state == {"1": False, "2": True}
 
 
 def test_without_post_times_minutes_to_post_is_null():
