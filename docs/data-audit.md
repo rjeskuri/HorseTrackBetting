@@ -4,10 +4,10 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ## Flags
 
-- Store tables no frame block reads (17 of 62): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/races, jra/runners, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions
-- Tables no block reads with no reason (not retired, kept or Hong Kong) (0): none
-- Frame blocks declared but not built (4 of 108): jrdb_joa, log_t3, log_t2, log_pairs
-- Sources pulled but not parsed (25): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, jrdb/UKC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
+- Store tables no frame block reads (19 of 64): hkjc/dividends, hkjc/horse_runs, hkjc/horses, hkjc/incidents, hkjc/meetings, hkjc/races, hkjc/runners, hkjc/running_comments, hkjc/sectionals, jra/dividends, jra/horse_pedigree, jra/jrdb_horse_pedigree, jra/odds_timeseries.bak-2026-12-06, jra/races, jra/runners, jra/win5, jravan/horse_runs, jravan/meetings, jravan/mining_prediction_versions
+- Tables no block reads with no reason (not retired, kept or Hong Kong) (2): jra/jrdb_horse_pedigree, jra/odds_timeseries.bak-2026-12-06
+- Frame blocks declared but not built (0 of 108): none
+- Sources pulled but not parsed (24): jra/official_card_racelist, jra/official_menu, jra/official_racelist, jra/official_results_racelist, jra/probe_228, jravan/_delta_843, jravan/probe, jrdb/HJC, jrdb/JRDB, jrdb/OT, jrdb/PACH, jrdb/PACI, jrdb/SEC, teamnave/probe, netkeiba/racecard, netkeiba/racelist, netkeiba/result_live, netkeiba/win5_probe, nar/netkeiba, nar/policy, nar, hktrack/entries, hktrack/hkjc, hktrack/racecard
 - Raw types expected but missing (licensed sources' withheld) (0): none
 - Store tables expected but missing (licensed sources' withheld) (0): none
 
@@ -24,6 +24,8 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - hkjc/sectionals: Hong Kong is paused: kept as ported, read by no block until it resumes
 - jra/dividends: kept: read by bets/settle.py, logger/compact.py and the studies; under D21 the only dividends whose figures may be public
 - jra/horse_pedigree: kept: the jrdb build merges JRDB UKC over it into jrdb_horse_pedigree, and the lineage study reads it
+- jra/jrdb_horse_pedigree: no reason given (flagged)
+- jra/odds_timeseries.bak-2026-12-06: no reason given (flagged)
 - jra/races: kept: read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many studies; under D21 the only results source whose figures may be public
 - jra/runners: kept: read by bets/settle.py, the jrdb build join (jrdb/join.py, jrdb/tables.py) and many studies; under D21 the only results source whose figures may be public
 - jra/win5: kept: the WIN5 history; JRA-VAN dividends carry no WIN5
@@ -43,7 +45,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 - refresh: the odds logger on race days (LaunchAgent horsetrack.japan.logger, `horsetrack japan launchd`; `log-day`), the VM's copy pulled by `horsetrack japan pull-vm` (LaunchAgent horsetrack.pull-vm.<host>), the day files built by `horsetrack japan compact`
 - raw types: jra, official_card_racelist, official_menu, official_odds, official_racelist, official_results_racelist, probe_228
-- raw files: 34,798; last run 2026-12-05
+- raw files: 34,798; last run 2026-12-06
 - store tables: jra/odds_timeseries
 - frame blocks: log_t3, log_t2, log_pairs
 - missing raw types (expected, no file): none
@@ -62,7 +64,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 - withheld (D21)
 - refresh: nightly LaunchAgent horsetrack.japan.jrdb-fetch (`horsetrack japan jrdb fetch`), `jrdb backfill` by hand, the tables by `jrdb build`
 - raw types: BAC, CHA, CYB, HJC, JOA, JRDB, KAB, KKA, KYI, OT, OU, OW, OZ, PACH, PACI, SEC, SED, SKB, TYB, UKC
-- store tables: jra/jrdb_exacta_odds, jra/jrdb_meetings, jra/jrdb_post_race, jra/jrdb_pre_race, jra/jrdb_quinella_odds, jra/jrdb_races, jra/jrdb_wide_odds, jra/jrdb_workouts
+- store tables: jra/jrdb_exacta_odds, jra/jrdb_horse_pedigree, jra/jrdb_meetings, jra/jrdb_post_race, jra/jrdb_pre_race, jra/jrdb_quinella_odds, jra/jrdb_races, jra/jrdb_wide_odds, jra/jrdb_workouts
 - frame blocks: jrdb_exacta_odds, jrdb_kab, y_jrdb_sed, y_jrdb_skb, jrdb_kyi, jrdb_cyb, jrdb_joa, jrdb_tyb, jrdb_kka, jrdb_oz, jrdb_quinella_odds, jrdb_bac, jrdb_wide_odds, jrdb_cha
 
 ### teamnave
@@ -174,6 +176,10 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 - withheld (D21)
 
+### jra/jrdb_horse_pedigree
+
+- withheld (D21)
+
 ### jra/jrdb_meetings
 
 - withheld (D21)
@@ -204,8 +210,13 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 
 ### jra/odds_timeseries
 
+- 2026-11-21 to 2026-11-30; 3,448,234 rows; 4 race days; 60 races; 1 gap days
+- 18 columns; read by: log_t3, log_t2, log_pairs
+
+### jra/odds_timeseries.bak-2026-12-06
+
 - 2026-11-21 to 2026-11-22; 675,366 rows; 2 race days; 24 races; 0 gap days
-- 16 columns; read by: log_t3, log_t2, log_pairs
+- 16 columns; read by: none
 
 ### jra/races
 
@@ -568,7 +579,7 @@ Built by `horsetrack japan data-audit --write-doc` (#1187). A table, source or f
 ### log_pairs
 
 - panel pairs; reads jra/odds_timeseries
-- not built
+- built 2026 to 2026 (1 years), 7,196 rows
 
 ### mining_dm
 
