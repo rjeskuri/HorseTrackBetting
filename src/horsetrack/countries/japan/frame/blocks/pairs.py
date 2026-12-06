@@ -1,16 +1,26 @@
 """The Quinella and bracket pair panel `pairs_board` and the per-horse summaries `pairs_<cp>`
-(#901, #1199; docs/specs/frame.md, "The pair panel"; docs/specs/board-at-t.md, "Quinella and
-bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of `frame.checkpoints.CHECKPOINTS`).
+(#901, #1199, #1258; docs/specs/frame.md, "The pair panel"; docs/specs/board-at-t.md,
+"Quinella and bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of
+`frame.checkpoints.CHECKPOINTS`). `blocks(rule=...)` gives them under one of RULES; `BLOCKS`
+(the registry's) are rule 2's.
 
-- The lag is `board.snapshot.load_board_lag()`, read first (a missing lag file is
-  `BoardLagUnknown`); the lag file is an input of the build record.
+- The lag, read first (a missing lag file is `BoardLagUnknown`) and an input of the build record:
+  rule 2 (#1258) the logger lag model (`captures.pool_lags`: `board.snapshot.load_board_lag()`,
+  `reports/logger-board-lag.json` when it exists), each of QUINELLA, BRACKET_QUINELLA, WIN and
+  PLACE its own lag (`load_board_lag(pool=P)`: the file's `pools[P]`, else its top level); rule 1
+  (#901, #1199, kept for frozen studies) the JRA-VAN lag file `reports/jravan-board-lag.json`.
 - Each spine day's `processed/jravan/odds_timeseries/<YYYY-MM-DD>.parquet` is read one day at a
   time, column-scoped and kept to the WIN, PLACE, QUINELLA and BRACKET_QUINELLA rows, and never
   opened for a holdout day (`is_holdout_day` on the file name's date, looked up at the call,
   whatever the spine handed in names; counted `holdout_day`). A missing day file is counted
   (`missing_day_file`). Only the spine's races are kept. Each checkpoint's rows are
-  `frame.checkpoints.checkpoint_rows` (one `DayCheckpoints` per day serves every checkpoint).
-- The pair blocks named one after another in one build call share the year's boards
+  `frame.checkpoints.checkpoint_rows` of the rule (one `DayCheckpoints` per day serves every
+  checkpoint). Rule 2: at t<k>, eve and morning each pool's board is its own latest stamp out by
+  the checkpoint's fixed decision time (stamp + that pool's lag_s <= post - k min, 00:00 or 09:00
+  JST), not post-close and priced (a page without a price passed over, the runners it names 'SCR'
+  staying scratched), taken whole; open each pool's first board. Rule 1: per (pool, combination)
+  the latest row stamped by post - k min (`checkpoint_rows`' rule 1).
+- The pair blocks of one rule named one after another in one build call share the year's boards
   (`spec.shared`, #1199): each checkpoint's boards are computed once, by whichever block needs
   them first, and every block that uses them records the day files, the lag file and the counts
   that computation read, as when it computes them alone. Naming `pairs_board` with the
@@ -19,29 +29,32 @@ bracket"), at the checkpoints `PAIR_CHECKPOINTS` (every name of `frame.checkpoin
   pair of a race at each checkpoint where its board has the pair. `pair` is 'a,b' with a < b
   (QUINELLA) or 'x,y' with x <= y (BRACKET_QUINELLA, '1,1' a same-bracket pair); a combination
   that is not two positive numbers (or a QUINELLA naming one horse twice) is dropped, counted
-  `unreadable_pair`. `odds` is null when a QUINELLA pair names a runner scratched on that board
-  (its WIN or PLACE status_raw, stripped, 'SCR', '****' or '----'; `SCRATCH_TEXTS`); bracket
-  pairs keep theirs. `pool_yen` is the pool's `__pool__` investment on that board. `age_s` is the
+  `unreadable_pair`. `odds` is null when a QUINELLA pair names a runner scratched on the race's
+  WIN or PLACE board at cp (its status_raw, stripped, 'SCR', '****' or '----'; `SCRATCH_TEXTS`;
+  rule 2: or named 'SCR' on a page passed over); bracket pairs keep theirs. `stamp_utc` is the
+  pair row's stamp (rule 2: its pool's board's) and `avail_utc` that stamp + lag_s (rule 2: its
+  pool's lag_s). `pool_yen` is the pool's `__pool__` investment on that board. `age_s` is the
   board's age at its checkpoint, (`checkpoints.checkpoint_utc` - stamp) in seconds: post - k min
   at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open. The
-  labels
-  `y_final_odds`, `y_final_votes`, `y_dividend` (null on a refund row or without a paid row) and
-  `y_refund` come from jravan final_odds, pool_votes and dividends by (race_id, pool, pair).
+  labels `y_final_odds`, `y_final_votes`, `y_dividend` (null on a refund row or without a paid
+  row) and `y_refund` come from jravan final_odds, pool_votes and dividends by (race_id, pool,
+  pair).
 - `pairs_<cp>`, a runners block per checkpoint, raw transforms of the race's board at cp: the qn
   share of h (sum of 1/odds over the priced QUINELLA pairs holding h, over that sum over every
   priced pair, so the shares sum to 2), its rank (1 for the largest, ties the lowest rank, over
   the race's unscratched runners), its shortest priced pair, and the same share and rank over the
   bracket pairs holding h's bracket (`runners.bracket`; a same-bracket pair counted once). A
   runner scratched on that board has null values; `has_pairs_<cp>` is 1 where the race has the
-  board and the runner a horse_no, and `pairs_<cp>_avail_utc` is then the board's latest stamp
-  (its pair, WIN and PLACE rows) + lag_s.
+  board and the runner a horse_no, and `pairs_<cp>_avail_utc` is then the latest availability of
+  the race's QUINELLA, BRACKET_QUINELLA, WIN and PLACE rows used (each its stamp + its pool's
+  lag_s; rule 1: the board's latest stamp + lag_s), so at or before post - k under rule 2.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +67,7 @@ import pyarrow.parquet as pq
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
+from horsetrack.countries.japan.frame.blocks import captures
 from horsetrack.countries.japan.frame.checkpoints import (
     CHECKPOINTS,
     DayCheckpoints,
@@ -99,6 +113,18 @@ _DAY_COLUMNS = [
 _UTC = "datetime64[us, UTC]"
 _TIMES = "jravan/odds_timeseries.snapshot_utc"
 _RULE = "boards.jravan_boards (availability.yaml): snapshot_utc + lag_s, no post-close row (#792)"
+_RULE_2 = (
+    "boards.jravan_boards (availability.yaml), rule 2 (#1258): snapshot_utc + the pool's lag_s of "
+    "the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row "
+    "(#792); each pool's latest priced board out by the checkpoint's decision time, taken whole"
+)
+RULES = (1, 2)  # 1: #901/#1199 as frozen; 2: #1258, each pool's latest board out by the decision
+_PAIR_AVAIL = {1: "stamp_utc + lag_s", 2: "stamp_utc + the pool's lag_s"}
+_SUMMARY_AVAIL = {
+    1: "the board's latest stamp + lag_s; null without the board",
+    2: "the latest availability (stamp + the pool's lag_s) of the race's QUINELLA, "
+    "BRACKET_QUINELLA, WIN and PLACE boards; null without the board",
+}
 _LABEL = "label_only (availability.yaml): a label, never known at t"
 _PAID = "dividends: post_utc + 30 min (availability.yaml); in the frame a label"
 _NULLABLE = {
@@ -171,19 +197,38 @@ def _legs(pool: str, text: object) -> tuple[int, int] | None:
     return a, b
 
 
-def _board(rows: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ...]:
+def _board(
+    rows: pd.DataFrame,
+    cp: str,
+    lag: BoardLag,
+    pool_lags: Mapping[str, BoardLag] | None = None,
+    passed: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, ...]:
     """The board of a day's checkpoint `rows` at `cp`: its pair rows (with `a`, `b`), its
-    scratched runners (race_id, horse_no) and each race's latest stamp (race_id, board_utc)."""
+    scratched runners (race_id, horse_no; with rule 2's `passed`, the rows pages passed over name
+    'SCR', theirs too) and each race's latest stamp and availability (race_id, board_utc,
+    avail_utc). A row is out at its stamp + its pool's lag_s (`pool_lags`, else `lag`)."""
     total = rows["combination"] == POOL_TOTAL
     horse = rows["pool"].isin(list(RUNNER_POOLS)) & ~total
     scr = horse & is_scratch(rows["status_raw"])
+    named = rows.loc[scr, ["race_id", "combination"]]
+    if passed is not None:
+        named = pd.concat(
+            [named, passed.loc[passed["pool"].isin(list(RUNNER_POOLS)), ["race_id", "combination"]]]
+        )
     scratches = pd.DataFrame(
         {
-            "race_id": rows.loc[scr, "race_id"].astype(object).to_numpy(),
-            "horse_no": pd.to_numeric(rows.loc[scr, "combination"], errors="coerce").to_numpy(),
+            "race_id": named["race_id"].astype(object).to_numpy(),
+            "horse_no": pd.to_numeric(named["combination"], errors="coerce").to_numpy(),
         }
     )
     scratches = scratches.dropna().astype({"horse_no": "int64"}).drop_duplicates()
+    lags = dict(pool_lags or {})
+
+    def out_at(found: pd.DataFrame) -> pd.Series:
+        """Each of `found`'s rows' availability: its stamp + its pool's lag_s."""
+        lag_s = found["pool"].map(lambda pool: lags.get(pool, lag).lag_s).astype("float64")
+        return found["snapshot_utc"].astype(_UTC) + pd.to_timedelta(lag_s.to_numpy(), unit="s")
 
     pairs = rows.loc[rows["pool"].isin(list(PAIR_POOLS)) & ~total].reset_index(drop=True)
     cache: dict[tuple[str, object], tuple[int, int] | None] = {}
@@ -212,7 +257,7 @@ def _board(rows: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ..
     )
     stamp = pairs["snapshot_utc"].astype(_UTC)
     out["stamp_utc"] = stamp
-    out["avail_utc"] = stamp + timedelta(seconds=lag.lag_s)
+    out["avail_utc"] = out_at(pairs)
     at = checkpoint_utc(cp, pairs["race_id"], pairs["post_utc"].astype(_UTC), stamp)
     out["age_s"] = (at - stamp).dt.total_seconds()
     gone = set(zip(scratches["race_id"], scratches["horse_no"], strict=True))
@@ -235,8 +280,14 @@ def _board(rows: pd.DataFrame, cp: str, lag: BoardLag) -> tuple[pd.DataFrame, ..
     out = out.merge(totals, on=["race_id", "pool"], how="left", validate="many_to_one")
 
     used = rows.loc[(horse | rows["pool"].isin(list(PAIR_POOLS))) & ~total]
-    latest = used["snapshot_utc"].astype(_UTC).groupby(used["race_id"].astype(object)).max()
-    stamps = latest.rename("board_utc").rename_axis("race_id").reset_index()
+    race = used["race_id"].astype(object)
+    stamps = pd.DataFrame(
+        {
+            "board_utc": used["snapshot_utc"].astype(_UTC).groupby(race).max(),
+            "avail_utc": out_at(used).groupby(race).max(),
+        }
+    )
+    stamps = stamps.rename_axis("race_id").reset_index()
     stamps = stamps.loc[stamps["race_id"].isin(set(race_ids))].reset_index(drop=True)
     return out, scratches, stamps
 
@@ -251,26 +302,31 @@ class _YearBoards:
 
 
 def _boards(
-    year: int, spine: pd.DataFrame, checkpoints: tuple[str, ...]
-) -> tuple[BoardLag, dict[str, tuple[pd.DataFrame, ...]]]:
-    """The lag and, per checkpoint, the year's boards concatenated over its days. Inside one
-    build the pair blocks share them: a checkpoint's boards are computed once, the day files read
-    once for every checkpoint not yet computed, and each block records the inputs and counts as
-    if it had computed them itself."""
-    lag = _lag()
+    year: int, spine: pd.DataFrame, checkpoints: tuple[str, ...], rule: int = 2
+) -> dict[str, tuple[pd.DataFrame, ...]]:
+    """Per checkpoint, the year's boards under `rule` concatenated over its days. Inside one
+    build the pair blocks of one rule share them: a checkpoint's boards are computed once, the day
+    files read once for every checkpoint not yet computed, and each block records the inputs and
+    counts as if it had computed them itself."""
+    if rule == 1:
+        lag, lags = _lag(), None
+    else:
+        lag, lags = captures.pool_lags((*RUNNER_POOLS, *PAIR_POOLS))
     races = frozenset(spine["race_id"].dropna())
     dates = frozenset(pd.to_datetime(spine["race_date"]).dt.date)
-    kept = shared((PAIRS, year, lag, races, dates), _YearBoards)
+    each = None if lags is None else tuple(sorted(lags.items()))
+    kept = shared((PAIRS, year, rule, lag, each, races, dates), _YearBoards)
     pending = [cp for cp in checkpoints if cp not in kept.boards]
     if pending:
         days, counted = Collected(), {cp: Collected() for cp in pending}
         parts: dict[str, list[tuple[pd.DataFrame, ...]]] = {cp: [] for cp in pending}
         with collecting(days):
             for day in _days(year, spine):
-                points = DayCheckpoints(day, lag=lag)
+                points = DayCheckpoints(day, lag=lag, rule=rule, pool_lags=lags)
                 for cp in pending:
                     with collecting(counted[cp]):
-                        parts[cp].append(_board(points.rows(cp), cp, lag))
+                        board = _board(points.rows(cp), cp, lag, lags, points.scratches(cp))
+                        parts[cp].append(board)
         for cp in pending:
             with collecting(counted[cp]):
                 if parts[cp]:
@@ -278,7 +334,10 @@ def _boards(
                         pd.concat([p[i] for p in parts[cp]], ignore_index=True) for i in range(3)
                     )
                 else:
-                    board = _board(checkpoint_rows(_empty_day(), checkpoint=cp, lag=lag), cp, lag)
+                    empty = checkpoint_rows(
+                        _empty_day(), checkpoint=cp, lag=lag, rule=rule, pool_lags=lags
+                    )
+                    board = _board(empty, cp, lag, lags)
             kept.boards[cp] = (board, counted[cp])
         if kept.days is None:
             kept.days = days
@@ -286,7 +345,7 @@ def _boards(
         replay(kept.days)
     for cp in checkpoints:
         replay(kept.boards[cp][1])
-    return lag, {cp: kept.boards[cp][0] for cp in checkpoints}
+    return {cp: kept.boards[cp][0] for cp in checkpoints}
 
 
 def _empty_day() -> pd.DataFrame:
@@ -310,9 +369,9 @@ def _empty_day() -> pd.DataFrame:
 # ---------------------------------------------------------------------------------------------
 
 
-def build_pairs(year: int, spine: pd.DataFrame) -> pd.DataFrame:
-    """The pair panel rows of `spine`'s development days of `year`, sorted by key."""
-    _, boards = _boards(year, spine, PAIR_CHECKPOINTS)
+def build_pairs(year: int, spine: pd.DataFrame, rule: int = 2) -> pd.DataFrame:
+    """The pair panel rows of `spine`'s development days of `year` under `rule`, by key."""
+    boards = _boards(year, spine, PAIR_CHECKPOINTS, rule)
     panel = pd.concat([boards[cp][0] for cp in PAIR_CHECKPOINTS], ignore_index=True)
     panel = panel.drop(columns=["a", "b"])
     panel = panel.merge(_labels(year, spine), on=_JOIN, how="left", validate="many_to_one")
@@ -397,10 +456,10 @@ def _typed(frame: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------------------------
 
 
-def _summary_builder(cp: str) -> Callable[[int, pd.DataFrame], pd.DataFrame]:
+def _summary_builder(cp: str, rule: int) -> Callable[[int, pd.DataFrame], pd.DataFrame]:
     def build(year: int, spine: pd.DataFrame) -> pd.DataFrame:
-        lag, boards = _boards(year, spine, (cp,))
-        return build_summary(cp, year, spine, boards[cp], lag)
+        boards = _boards(year, spine, (cp,), rule)
+        return build_summary(cp, year, spine, boards[cp])
 
     return build
 
@@ -424,7 +483,7 @@ def _brackets(year: int, spine: pd.DataFrame) -> pd.Series:
 
 
 def build_summary(
-    cp: str, year: int, spine: pd.DataFrame, board: tuple[pd.DataFrame, ...], lag: BoardLag
+    cp: str, year: int, spine: pd.DataFrame, board: tuple[pd.DataFrame, ...]
 ) -> pd.DataFrame:
     """The pairs_<cp> rows of `spine`, in its order, from the year's boards at `cp`."""
     pairs, scratches, stamps = board
@@ -435,8 +494,8 @@ def build_summary(
             "bracket": _brackets(year, spine).to_numpy(),
         }
     )
-    board_utc = runners[["race_id"]].merge(stamps, on="race_id", how="left", validate="many_to_one")
-    board_utc = board_utc["board_utc"].astype(_UTC)
+    found = runners[["race_id"]].merge(stamps, on="race_id", how="left", validate="many_to_one")
+    board_utc = found["board_utc"].astype(_UTC)
     drawn = runners["horse_no"].to_numpy() > 0
     has = board_utc.notna().to_numpy() & drawn
     gone = runners.merge(
@@ -484,7 +543,7 @@ def build_summary(
     values[f"qn_{cp}_min_odds"] = per["min_odds"].astype("float64").where(live).to_numpy()
     values[f"bq_{cp}_share"] = bq_share.to_numpy(dtype="float64")
     values[f"bq_{cp}_rank"] = _rank(bq_share, runners["race_id"])
-    avail = (board_utc + timedelta(seconds=lag.lag_s)).where(has)
+    avail = found["avail_utc"].astype(_UTC).where(has)
     values[f"pairs_{cp}_avail_utc"] = avail.astype(_UTC).array
     values[f"has_pairs_{cp}"] = has.astype("int8")
     return pd.DataFrame(values, index=spine.index)
@@ -502,9 +561,11 @@ def _rank(share: pd.Series, races: pd.Series) -> pd.api.extensions.ExtensionArra
 # ---------------------------------------------------------------------------------------------
 
 
-def _pair_columns() -> list[Column]:
+def _pair_columns(rule: int = 2) -> list[Column]:
+    text = _RULE if rule == 1 else _RULE_2
+
     def board(name: str, kind: str, dtype: str, source: str, note: str = "") -> Column:
-        return Column(name, kind, dtype, source, _RULE, note=note)
+        return Column(name, kind, dtype, source, text, note=note)
 
     def label(name: str, dtype: str, table: str, column: str, note: str) -> Column:
         rule = _PAID if table == "dividends" else f"{table}: {_LABEL}"
@@ -523,7 +584,7 @@ def _pair_columns() -> list[Column]:
         ),
         board("checkpoint", "key", "string", _TIMES, f"one of {', '.join(PAIR_CHECKPOINTS)}"),
         board("stamp_utc", "feature", "timestamp[us, UTC]", _TIMES, "the pair row's stamp"),
-        board("avail_utc", "avail", "timestamp[us, UTC]", _TIMES, "stamp_utc + lag_s"),
+        board("avail_utc", "avail", "timestamp[us, UTC]", _TIMES, _PAIR_AVAIL[rule]),
         board(
             "age_s",
             "feature",
@@ -571,12 +632,13 @@ def _pair_columns() -> list[Column]:
     ]
 
 
-def _summary_columns(cp: str) -> Callable[[], list[Column]]:
+def _summary_columns(cp: str, rule: int = 2) -> Callable[[], list[Column]]:
+    text = _RULE if rule == 1 else _RULE_2
     source = f"pairs_board at {cp} (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA)"
 
     def columns() -> list[Column]:
         def value(name: str, dtype: str, note: str, src: str = source) -> Column:
-            return Column(name, "feature", dtype, src, _RULE, note=note)
+            return Column(name, "feature", dtype, src, text, note=note)
 
         def key(name: str) -> Column:
             spine = f"jravan/runners.{name} (the spine)"
@@ -616,15 +678,15 @@ def _summary_columns(cp: str) -> Callable[[], list[Column]]:
                 "avail",
                 "timestamp[us, UTC]",
                 _TIMES,
-                _RULE,
-                note="the board's latest stamp + lag_s; null without the board",
+                text,
+                note=_SUMMARY_AVAIL[rule],
             ),
             Column(
                 f"has_pairs_{cp}",
                 "has",
                 "int8",
                 source,
-                _RULE,
+                text,
                 note="1 where the race has the board and the runner a horse_no, else 0",
             ),
         ]
@@ -632,25 +694,36 @@ def _summary_columns(cp: str) -> Callable[[], list[Column]]:
     return columns
 
 
-BLOCKS = (
-    Block(
-        name=PAIRS,
-        panel="pairs",
-        rule=block_rule("odds_timeseries"),
-        sources=("jravan",),
-        build=build_pairs,
-        columns=_pair_columns,
-        key=KEY,
-    ),
-    *(
+def blocks(*, rule: int = 2) -> tuple[Block, ...]:
+    """`pairs_board` and every `pairs_<cp>` under `rule` (RULES; module docstring)."""
+    if rule not in RULES:
+        raise ValueError(f"rule must be one of {RULES}, got {rule!r}")
+
+    def build(year: int, spine: pd.DataFrame) -> pd.DataFrame:
+        return build_pairs(year, spine, rule)
+
+    return (
         Block(
-            name=f"pairs_{cp}",
-            panel="runners",
+            name=PAIRS,
+            panel="pairs",
             rule=block_rule("odds_timeseries"),
             sources=("jravan",),
-            build=_summary_builder(cp),
-            columns=_summary_columns(cp),
-        )
-        for cp in PAIR_CHECKPOINTS
-    ),
-)
+            build=build,
+            columns=lambda: _pair_columns(rule),
+            key=KEY,
+        ),
+        *(
+            Block(
+                name=f"pairs_{cp}",
+                panel="runners",
+                rule=block_rule("odds_timeseries"),
+                sources=("jravan",),
+                build=_summary_builder(cp, rule),
+                columns=_summary_columns(cp, rule),
+            )
+            for cp in PAIR_CHECKPOINTS
+        ),
+    )
+
+
+BLOCKS = blocks(rule=2)
