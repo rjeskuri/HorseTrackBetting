@@ -84,28 +84,57 @@ interactions with runner features (for example `missing_board x ln q`) or by rou
 
 ## 2. Concepts
 
-### 2.1 Market (the odds checkpoint grid, #1199)
+### 2.1 Market (the odds checkpoint grid, #1199; amended 2026-12-06)
+**One odds source: what our logger sees.** Owner, 2026-12-06: "We will never be pulling live data from the sources
+except our logger. So for odds we need to update to match just the odds we are pulling live, not have multiple
+sources of odds." Live odds come only from our logger (the JRA official pages, every pool). History is built to
+emulate it:
+- **One official-board stream.** JRA-VAN (2003 on: Win, Place, Quinella, Bracket Quinella), Team-Nave (2020-09-26
+  on: every pool but Trifecta, minute boards T-15 to T-1) and our own logs are carriers of the same official JRA
+  boards, keyed by (race, pool, combination, official stamp). Carrier provenance stays outside the features: no
+  source flag. An overlap check (complete boards by race, pool and stamp) proves the carriers agree before they are
+  merged; conflicts are investigated, never settled by carrier preference.
+- **Availability = official stamp + the logger's first-seen delay**, a versioned lag model calibrated on our logs
+  by official stamp (not by price matching), per pool where the evidence supports it. Logged days use the actual
+  fetch times.
+- **Selection at a fixed decision time**: at each grid point the latest *coherent pool board* available by that
+  time (one stamp per pool, its combinations together; never stitched from older stamps); each pool keeps its own
+  stamp and age.
+
 Checkpoints: `open`, `eve`, `morning` (latest board at or before 09:00 JST), every 5 minutes T-60 to T-5, then T-4
-to T-1. Each is the as-of board with its stamp and age. JRA-VAN supplies Win, Place, Quinella and Bracket Quinella
-from 2003; Team-Nave every pool but Trifecta, minute by minute T-15 to T-1, from 2020-09-26; where both exist the
-fresher board is used with a source flag, after the parity check.
+to T-1. **Every checkpoint holds the last known board (as-of) and its age; no feature is NaN because a carrier
+was coarse.** A value is missing only when no board at all exists before the checkpoint (or the pool did not exist
+yet, `source_not_yet_existing`), and the missing-value study (#1215) sets its fill.
+
+**Two tiers by cadence.**
+- *Coarse tier*, trained on 2003 on: levels, ranks, cross-pool gaps and phase moves on the grid points open, eve,
+  morning, T-60 .. T-10 (and the as-of value at later points), computed live on the same grid from the logger.
+- *Late tier*, the minute-sensitive features (velocity, acceleration, update counts) between T-15 and the decision:
+  defined in every era on the boards actually available, with the elapsed minutes between them as a companion
+  feature, so pre-2020 rows carry the coarser value (e.g. the T-11 to T-6 boards) rather than NaN; minute detail
+  from 2020-09-26 (Team-Nave) and 2023 (JRA-VAN). Windows stay inside T-15, where minute coverage exists.
 
 Per runner, at decision time d, Win and Place:
-- **Level**: ln share at every grid point up to d.
+- **Level**: ln share at every grid point up to d (as-of).
 - **Moves**: the ln share change between consecutive grid points; phase moves open to morning, morning to T-60,
   T-60 to T-20, T-20 to T-10, T-10 to T-5, T-5 to d; the late share of the total move (the part of open to d after
   T-20).
-- **Velocity and acceleration**: ln share change per minute between the distinct board stamps actually used, over
-  the last 5, 10 and 20 minutes; acceleration as a true second difference per minute; NaN when boards repeat, with
-  board age and the distinct-update count alongside.
+- **Velocity and acceleration** (odds only, no money weighting): ln share change per minute between the latest
+  distinct boards available, over windows inside T-15 (5 and 10 minutes before d); each window point takes the
+  board available by that point's own time (owner, 2026-12-06), all at or before d; acceleration as a second
+  difference per minute; the minutes between the boards used and the distinct-update count alongside. With no
+  pool money visible live, the direction of money is read from shares: Win versus Place share velocity, and the
+  velocity of each cross-pool gap.
 - **Cross-pool**: from Place (both ends of its range), Quinella, Bracket Quinella (and Wide, Exacta, Trio from
-  Team-Nave), the implied win strength (Harville-type fit) and `ln(implied share / Win share)`; the change of each
-  gap between grid points (which pool leads).
-- **Money**: per race, log pool totals at each grid point and their growth; per runner, the share of new money
-  between two grid points relative to its prior share; cross-pool money ratios.
+  2020-09-26, `source_not_yet_existing` before), the implied win strength (Harville-type fit) and
+  `ln(implied share / Win share)`; the change of each gap between grid points (which pool leads).
+- **No money features.** JRA's pages show pool totals only after sales close, so pool totals, growth, new-money
+  shares and money ratios cannot be seen live and are not built for any model (owner, 2026-12-06).
 
-Before 2020 the late points hold the T-11 and T-6 boards with their ages; the minute-level late features are
-learned from 2020 on (Team-Nave) and 2023 on (JRA-VAN).
+**Parity**, two tests: (1) exact replay of logged days (2026-11-28 on, holdout days excluded) through the history
+path and the live builder, comparing selected stamps, prices, ages, values and reasons at T-10 and T-3; (2) the
+historical emulation (carriers + lag model) against what the logger actually saw on separate days, reported by pool
+and decision (an empirical check, not exact equality).
 
 ### 2.2 Horse ability and form
 - **Ability**: the external figures as inputs (JRDB's IDM and indices; JRA-VAN mining DM/TM only where a version
