@@ -41,12 +41,14 @@ odds_timeseries/`, no `fetched_utc`) is in a bettor's hand only after its stamp 
 availability lag, and the captures stamped just before the post (the T-1/T-0 captures) are
 post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
 
-- `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None)` reads `lag_s` and
-  `post_close_min` from the private lag file, `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`
-  by default (resolved at the call), which #791's `horsetrack japan board-lag run` writes. A
-  missing file is `BoardLagUnknown`, naming that command; a value that is not a whole number of at
-  least 0 is a ValueError. The values are JRA-VAN-derived and never appear in the repository
-  (D21).
+- `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None, *, pool=None)` reads `lag_s` and
+  `post_close_min` from the private lag file, by default (`board_lag_path()`, resolved at the call)
+  `$HORSETRACK_DATA_DIR/reports/logger-board-lag.json` when it exists (#1257's `horsetrack japan
+  logger-lag run`: the logger's first fetch of each official stamp), else
+  `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (#791's `horsetrack japan board-lag run`).
+  With `pool`, the values of the file's `pools[pool]` entry when it has one, else the top-level
+  (WIN) ones. A missing file is `BoardLagUnknown`, naming both commands; a value that is not a
+  whole number of at least 0 is a ValueError. The values never appear in the repository (D21).
 - `board_at(rows, race_id, t, post_utc=post, jravan_lag=lag)`: a row without a fetch time
   (`fetched_utc` null or absent) is available at `snapshot_utc + lag_s`, and a row stamped fewer
   than `post_close_min` minutes before `post_utc` (the keyword, not the row's own post) is on no

@@ -292,7 +292,12 @@ Japan research (`countries/japan/research/`)
   and frame block (dates, race days and races by year, rows, non-null shares by year, gap days, missing kinds,
   refresh and last run, carrying block; flags: tables no block reads, blocks not built, pulls not parsed), the
   private `reports/data-audit.md` and the public summary `docs/data-audit.md`.
-- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`).
+- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `logger_lag.py` (#1257,
+  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v1`: the logger's lag keyed by
+  (race, pool, official stamp), never by price, conflicting captures quarantined, per pool;
+  `reports/logger-board-lag.json`, which `board.snapshot.load_board_lag` prefers over #791's file; the
+  JRA-VAN and Team-Nave identity check against the logged boards with conflicts by cause, missed boards
+  and logger outages in the private `reports/logger-carrier-identity.json`).
 - Evaluation helpers: `nulls.py` (#1141, #1148: placebo-full and odds-matched nulls; #1227: holds the full
   placebo `placebo_full` and the settlement `_settle` it took from the archived `watch_confirm.py`);
   `pre_reform_takeout.py` (#805, pre-2014 payout rates).
