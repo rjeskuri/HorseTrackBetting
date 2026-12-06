@@ -67,6 +67,20 @@ Ticket #1147 (the one availability rule with Team-Nave's own lag) amends the con
   another stamp, never another poll of the same one). `_n_snapshots_10m` counts the distinct
   priced Win boards out by the decision stamped in (post - k - 10 min, post - k].
   `_post_close` is "the named board (stamp_utc) is out, stamp + lag_s, at or after the post".
+
+Ticket #1258 (the latest coherent pool board available at the decision) amends it again:
+
+- `tn_late.RULES == (1, 2, 3)`; the registered blocks (`BLOCKS`) are rule 3's, its columns rule
+  2's. Rules 1 and 2 stay selectable with `tn_late.block(k, rule=...)`; the tests above pin rule 2
+  (the `data` fixture puts `block(k, rule=2)` in the registry's place) and rule 1 (`built`).
+- Rule 3: the decision is the cutoff, post - k min, never moved by a lag. A Team-Nave row is out
+  at its stamp + the logger lag model's lag of its pool (`board.snapshot.load_board_lag(pool=)`,
+  WIN for TAN and PLACE for FUKU, `reports/logger-board-lag.json`, an input of the build), never
+  Team-Nave's own calibrated lag. Each pool's board is the one `board_available` names at
+  decision = cutoff = post - k with that lag, so every board used is out by post - k:
+  `_stamp_utc`, `_age_s` and `_win_avail_utc` (stamp + the WIN lag) are the Win board's,
+  `_place_stamp_utc`, `_place_age_s`, `_place_avail_utc` (stamp + the PLACE lag) the Place
+  board's, `_avail_utc` the later availability.
 """
 
 from __future__ import annotations
@@ -459,6 +473,9 @@ def tn_module():
     return importlib.import_module("horsetrack.countries.japan.frame.blocks.tn_late")
 
 
+REGISTERED = tn_module().BLOCKS  # the registry's tn_late blocks, as imported (#1258: rule 3's)
+
+
 def hold(monkeypatch: pytest.MonkeyPatch, held: frozenset[date]) -> list[date]:
     """Make exactly `held` the holdout days, for the store reader and the block alike."""
     asked = fs.stand_in(monkeypatch, held)
@@ -467,7 +484,8 @@ def hold(monkeypatch: pytest.MonkeyPatch, held: frozenset[date]) -> list[date]:
 
 
 @pytest.fixture
-def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def registered_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The synthetic world under the registry's own blocks (#1258: rule 3's)."""
     root = (tmp_path / "data").resolve()
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
     hold(monkeypatch, frozenset())
@@ -475,6 +493,15 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     write_tn_lag(root, TN_A)
     write_lag(root, JRAVAN_DECOY)
     return root
+
+
+@pytest.fixture
+def data(registered_data: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The synthetic world under rule 2, which #1147's tests pin (#1258 moves the registry to rule
+    3): `tn_late.block(k, rule=2)` stands in the registry's place."""
+    module = tn_module()
+    monkeypatch.setattr(module, "BLOCKS", tuple(module.block(k, rule=2) for k in KS))
+    return registered_data
 
 
 def block_of(name: str):
@@ -736,9 +763,11 @@ def test_twelve_tn_late_blocks_are_registered(data: Path) -> None:
         for suffix in NEW_SUFFIXES:  # #1147: Win's and Place's own availability are features
             assert kinds[f"tn_late_t{k}_{suffix}"] == "feature", (name, suffix)
         assert not any(c.kind == "label" for c in block.columns()), name
-    # #1147: the frozen rule 1 keeps its name, its eleven columns and its kinds
+    # #1147: the frozen rule 1 keeps its name, its eleven columns and its kinds; #1258 adds rule 3
     module = tn_module()
-    assert tuple(module.RULES) == (1, 2)
+    assert tuple(module.RULES) == (1, 2, 3)
+    registered = {block.name: block for block in REGISTERED}
+    assert sorted(registered) == sorted(NAMES)
     for k in KS:
         old = module.block(k, rule=1)
         assert old.name == f"tn_late_t{k}" and (old.panel, old.rule) == ("runners", "avail")
@@ -747,7 +776,14 @@ def test_twelve_tn_late_blocks_are_registered(data: Path) -> None:
         assert sorted(c.name for c in new.columns()) == sorted(all_columns(k)), k
         assert [c.name for c in found[f"tn_late_t{k}"].columns()] == [
             c.name for c in new.columns()
-        ], f"the registered tn_late_t{k} is not rule 2's"
+        ], f"the stand-in tn_late_t{k} is not rule 2's"
+        # #1258: rule 3, the registered block, has rule 2's columns and kinds
+        third = module.block(k, rule=3)
+        assert third.name == f"tn_late_t{k}" and (third.panel, third.rule) == ("runners", "avail")
+        assert {c.name: c.kind for c in third.columns()} == {c.name: c.kind for c in new.columns()}
+        assert [c.name for c in registered[f"tn_late_t{k}"].columns()] == [
+            c.name for c in third.columns()
+        ], f"the registered tn_late_t{k} is not rule 3's"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1249,3 +1285,116 @@ def test_holdout_day_is_never_read(data: Path, monkeypatch: pytest.MonkeyPatch) 
         for k in KS:
             assert not any(key[0] == RH.race_id for key in rows[k]), k
         check_all(rows, TN_A, RACES)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1258: rule 3, decided at post - k with the logger's lag per pool (the registered blocks)
+# ---------------------------------------------------------------------------------------------
+
+LOGGER_WIN = BoardLag(lag_s=240, post_close_min=3)  # the model's top level and its WIN entry
+LOGGER_PLACE = BoardLag(lag_s=135, post_close_min=3)
+LOGGER_LAG_FILE = "logger-board-lag.json"
+
+
+def write_logger_lag(data: Path) -> None:
+    def entry(lag: BoardLag) -> dict:
+        return {"lag_s": lag.lag_s, "post_close_min": lag.post_close_min}
+
+    payload = {
+        **entry(LOGGER_WIN),
+        "pools": {"WIN": entry(LOGGER_WIN), "PLACE": entry(LOGGER_PLACE)},
+        "family_id": "japan-logger-lag-v1",
+        "note": "synthetic",
+    }
+    path = data / "reports" / LOGGER_LAG_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def out_by(offsets: tuple[int, ...], k: int, lag: BoardLag) -> int | None:
+    """The latest timed snapshot out by post - k at `lag` (stamp + lag_s <= post - k): the
+    smallest offset >= k + lag_s / 60."""
+    eligible = [o for o in offsets if o * 60 >= k * 60 + lag.lag_s]
+    return min(eligible) if eligible else None
+
+
+def expected_rule_3(race: TN, h: int, k: int) -> dict | None:
+    w, p = out_by(race.tan, k, LOGGER_WIN), out_by(race.fuku, k, LOGGER_PLACE)
+    if w is None or p is None:
+        return None  # not reached in RA and RB at any k
+    scratched = race.scratched(h, w) or race.scratched(h, p)
+    lo, hi = place_odds(race, h, p)
+    win_out = race.stamp(w) + timedelta(seconds=LOGGER_WIN.lag_s)
+    place_out = race.stamp(p) + timedelta(seconds=LOGGER_PLACE.lag_s)
+    return {
+        "stamp_utc": race.stamp(w),
+        "age_s": float((w - k) * 60),
+        "win_odds": None if scratched else win_odds(race, h, w),
+        "win_avail_utc": win_out,
+        "place_stamp_utc": race.stamp(p),
+        "place_age_s": float((p - k) * 60),
+        "place_lo": None if scratched else lo,
+        "place_hi": None if scratched else hi,
+        "place_avail_utc": place_out,
+        "avail_utc": max(win_out, place_out),
+        "scratched": scratched,
+    }
+
+
+def built_registered(data: Path, ks: tuple[int, ...] = KS) -> dict[int, dict[tuple, dict]]:
+    """The registered tn_late blocks of `ks` built for YEAR, the logger lag file written beside
+    Team-Nave's (TN_A) and the JRA-VAN one (a decoy each)."""
+    assert tn_module().BLOCKS is REGISTERED
+    write_logger_lag(data)
+    return _built(YEAR, ks, [f"tn_late_t{k}" for k in ks])
+
+
+def test_rule_3_decides_at_post_minus_k_with_the_loggers_lag_of_each_pool(
+    registered_data: Path,
+) -> None:
+    """Win rows out at stamp + 240 s, Place rows at stamp + 135 s, both by post - k: at k 3
+    TOK:11's Win board is the post - 8 snapshot and its Place board post - 6 (rule 2, at
+    Team-Nave's 79.5 s and decided at post - 3 + 79.5 s, takes post - 3 and post - 4)."""
+    rows = built_registered(registered_data)
+    one = (RA.race_id, RA.horses[0])
+    assert utc_of(col(rows[3][one], 3, "stamp_utc")) == RA.stamp(8)
+    assert utc_of(col(rows[3][one], 3, "place_stamp_utc")) == RA.stamp(6)
+    for k in KS:
+        for race in (RA, RB):
+            for h in race.nos:
+                want = expected_rule_3(race, h, k)
+                assert want is not None, (race.race_id, k)
+                row = rows[k][(race.race_id, race.horses[h - 1])]
+                label = (race.race_id, h, k)
+                assert row[f"has_tn_late_t{k}"] == 1, label
+                for suffix, value in want.items():
+                    got = col(row, k, suffix)
+                    if value is None:
+                        assert missing(got), (label, suffix, got)
+                    elif isinstance(value, datetime):
+                        assert utc_of(got) == value, (label, suffix, got, value)
+                    elif isinstance(value, bool):
+                        assert bool(got) is value, (label, suffix, got)
+                    else:
+                        assert got == pytest.approx(value), (label, suffix, got, value)
+        # every board of every race is out by post - k
+        for (race_id, _horse_id), row in rows[k].items():
+            if row[f"has_tn_late_t{k}"] != 1:
+                continue
+            post = next(r.post_utc for r in RACES if r.race_id == race_id)
+            for suffix in ("avail_utc", "win_avail_utc", "place_avail_utc"):
+                got = col(row, k, suffix)
+                if not missing(got):
+                    assert utc_of(got) <= post - timedelta(minutes=k), (race_id, k, suffix)
+
+
+def test_rule_3_build_record_names_the_logger_lag_file_and_not_team_naves(
+    registered_data: Path,
+) -> None:
+    built_registered(registered_data, ks=(6, 2))
+    key = f"reports/{LOGGER_LAG_FILE}"
+    digest = hashlib.sha256((registered_data / key).read_bytes()).hexdigest()
+    for name in ("tn_late_t6", "tn_late_t2"):
+        inputs = fs.read_json(frame_dir() / BUILD_DIR / f"{name}-{YEAR}.json")["inputs"]
+        assert inputs.get(key) == {"sha256": digest, "of": "file"}, (name, sorted(inputs))
+        assert f"reports/{TN_LAG_FILE}" not in inputs, (name, sorted(inputs))

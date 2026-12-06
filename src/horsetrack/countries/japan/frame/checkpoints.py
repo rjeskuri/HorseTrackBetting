@@ -16,8 +16,21 @@ docs/specs/frame.md, "The capture panel" and "The board checkpoint blocks"), on 
   at or after 07:00 JST, `PANEL_MORNING_JST`; not the 09:00 JST morning checkpoint) and 'window'
   (every capture stamped from post - 60 min to post - post_close_min, both ends included). A
   capture keeps one kind, eve before morning before window.
-- `checkpoint_rows(day, checkpoint=, lag=)`: one row per (race_id, pool, combination), `__pool__`
-  totals included, each checkpoint computed from the day file alone:
+- `checkpoint_rows(day, checkpoint=, lag=, rule=1, pool_lags=None)`: one row per (race_id, pool,
+  combination), `__pool__` totals included, each checkpoint computed from the day file alone,
+  under one of `RULES`. Rule 2 (#1258, the board blocks' and pair blocks' registered rule), at
+  every checkpoint but 'open': the checkpoint's fixed decision time d (post - k min at t<k>,
+  00:00 JST of the race date at eve, 09:00 JST at morning), never moved by the lag. A board is
+  the rows of one (race_id, pool, stamp), out at the stamp + its pool's lag_s (`pool_lags[pool]`,
+  else `lag`; its post_close_min too). The eligible rows are out by d (inclusive), not
+  post-close and usable, both filters before the choice; each (race_id, pool) takes the latest
+  eligible stamp with a price (a WIN/PLACE/pair row with odds and no scratch text; in a (race_id,
+  pool) the day holds only totals of, a usable total) and every row of that stamp, no other: a
+  combination the stamp lacks is absent, never taken from an older stamp, and the pool's total
+  comes from that stamp alone. `DayCheckpoints.scratches(cp)` gives the rows of the eligible
+  pages newer than their pool's board (so without a price) that name a runner 'SCR' (#1141's
+  `board_available` carries those scratches only). 'open' is rule 1's under both rules. Rule 1
+  (the default, #899/#1199, kept for frozen studies and the live callers):
   - 'open': the race's first board of each pool: every row of the pool at the earliest stamp of
     the race's rows of that pool with a post and stamped at or before post - post_close_min (a
     combination that capture lacks is not taken from a later one). Taken per pool because a
@@ -32,21 +45,24 @@ docs/specs/frame.md, "The capture panel" and "The board checkpoint blocks"), on 
     post - max(k, post_close_min) min, so at t11 and t6 the board those rows make is
     `board.snapshot.history_checkpoint`.
   A `__pool__` row without an investment is no total and is skipped, as the board skips it. At one
-  stamp the later row wins. `DayCheckpoints(day, lag=).rows(checkpoint)` gives the same rows at
-  any number of checkpoints of one day, its (race_id, pool, combination) groups and stamp order
-  found once (`checkpoint_rows` is one such call).
+  stamp the later row wins. `DayCheckpoints(day, lag=, rule=, pool_lags=).rows(checkpoint)` gives
+  the same rows at any number of checkpoints of one day, its (race_id, pool, combination) groups
+  and stamp order found once (`checkpoint_rows` is one such call), vectorised over the day.
 - `checkpoint_utc(checkpoint, race_ids, posts, stamps)`: when a board at the checkpoint is read,
   per row: post - k min at 't<k>', 00:00 JST of the race date at 'eve', 09:00 JST at 'morning'
-  and the row's own stamp at 'open'. A board's age at its checkpoint is that time - its stamp.
+  and the row's own stamp at 'open' (rule 2's decision time but at 'open'). A board's age at its
+  checkpoint is that time - its stamp.
 - `is_scratch(status)`: true where a WIN or PLACE row's status_raw, stripped of padding, is one of
   `SCRATCH_TEXTS`: 'SCR' (our logs) or JRA-VAN's '****' (cancelled after sale) and '----'
   (cancelled before sale); '0000' (no votes) is no scratch (docs/specs/jravan.md).
 
-The history rows carry no fetch time, so stamps alone decide; availability is stamp + lag_s.
+The history rows carry no fetch time, so stamps alone decide; availability is stamp + lag_s
+(rule 2: the pool's lag_s).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
 
 import numpy as np
@@ -84,6 +100,7 @@ WINDOW_MIN = 60  # the window opens at post - 60 min
 PANEL_MORNING_JST = timedelta(hours=7)  # the panel's morning kind: the first at or after 07:00
 MORNING_CHECKPOINT_JST = timedelta(hours=9)  # the morning checkpoint: the board at 09:00 JST
 _KEY = ["race_id", "pool", "combination"]
+RULES = (1, 2)  # 1: #899/#1199 as frozen; 2: #1258, each pool's latest board out by the decision
 
 
 def kept_captures(day: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
@@ -110,24 +127,50 @@ def kept_captures(day: pd.DataFrame, *, lag: BoardLag) -> pd.DataFrame:
     return kept
 
 
-def checkpoint_rows(day: pd.DataFrame, *, checkpoint: str, lag: BoardLag) -> pd.DataFrame:
-    """The rows of `day` on the board named `checkpoint`, one per (race_id, pool, combination),
-    in `day`'s columns and order."""
-    return DayCheckpoints(day, lag=lag).rows(checkpoint)
+def checkpoint_rows(
+    day: pd.DataFrame,
+    *,
+    checkpoint: str,
+    lag: BoardLag,
+    rule: int = 1,
+    pool_lags: Mapping[str, BoardLag] | None = None,
+) -> pd.DataFrame:
+    """The rows of `day` on the board named `checkpoint` under `rule` (RULES), one per (race_id,
+    pool, combination), in `day`'s columns and order."""
+    return DayCheckpoints(day, lag=lag, rule=rule, pool_lags=pool_lags).rows(checkpoint)
 
 
 class DayCheckpoints:
     """`checkpoint_rows` of one day at as many checkpoints as asked: the day's (race_id, pool,
     combination) groups and each group's rows in (stamp, position) order are found once, so a
-    checkpoint costs its row mask and one pass over that order (#1199)."""
+    checkpoint costs its row mask and one pass over that order (#1199). Rule 2 (#1258) reads each
+    pool's lag from `pool_lags` (else `lag`); rule 1 takes none."""
 
-    def __init__(self, day: pd.DataFrame, *, lag: BoardLag) -> None:
-        self.day, self.lag = day, lag
+    def __init__(
+        self,
+        day: pd.DataFrame,
+        *,
+        lag: BoardLag,
+        rule: int = 1,
+        pool_lags: Mapping[str, BoardLag] | None = None,
+    ) -> None:
+        if rule not in RULES:
+            raise ValueError(f"rule must be one of {RULES}, got {rule!r}")
+        if pool_lags and rule == 1:
+            raise ValueError("pool_lags is rule 2's: rule 1 reads one lag")
+        self.day, self.lag, self.rule = day, lag, rule
         # stamps and posts as UTC nanoseconds; a comparison with a missing one is false
         self._stamp, self._post = _nanos(day["snapshot_utc"]), _nanos(day["post_utc"])
         self._dated = (self._stamp != _NAT) & (self._post != _NAT)
-        self._on_board = self._before(lag.post_close_min)
+        # each row's pool lag (`lag` for every pool under rule 1, and for a row without a pool):
+        # out at its stamp + lag_s, on no board when stamped within post_close_min of its post
+        codes, names = pd.factorize(day["pool"])
+        lags = [*(dict(pool_lags or {}).get(name, lag) for name in names), lag]
+        self._lag_ns = np.array([b.lag_s * 10**9 for b in lags], dtype=np.int64)[codes]
+        close = np.array([b.post_close_min * _NANOS_PER_MIN for b in lags], dtype=np.int64)
+        self._on_board = self._dated & (self._stamp <= self._post - close[codes])
         self._midnight: np.ndarray | None = None
+        self._boards: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # rule 2's, by checkpoint
         # a __pool__ row without an investment is no total and is never on a board
         total = day["combination"] == POOL_TOTAL
         self._usable = ~(total & day["investment"].isna()).to_numpy(bool)
@@ -143,16 +186,79 @@ class DayCheckpoints:
         rank = pd.factorize(stamps, sort=True)[0]
         self._order = np.argsort(_combined(group, rank, dense=False), kind="stable")
         self._group = group[self._order]  # each sorted row's group
+        if rule == 2:
+            self._priced_rows(total.fillna(False).to_numpy(bool))
 
     def rows(self, checkpoint: str) -> pd.DataFrame:
         """The day's rows on the board named `checkpoint` (`checkpoint_rows`)."""
         if checkpoint not in CHECKPOINTS:
             raise ValueError(f"no checkpoint {checkpoint!r} (have {CHECKPOINTS})")
-        eligible = (self._mask(checkpoint) & self._usable)[self._order]
+        if self.rule == 1:
+            mask = self._mask(checkpoint) & self._usable
+        else:
+            mask = self._rule_2(checkpoint)[0]
+        eligible = mask[self._order]
         taken, group = self._order[eligible], self._group[eligible]
         last = np.ones(len(taken), dtype=bool)
         last[:-1] = group[1:] != group[:-1]
         return self.day.iloc[np.sort(taken[last])]
+
+    def scratches(self, checkpoint: str) -> pd.DataFrame:
+        """Rule 2: the day's rows naming a runner 'SCR' on a page passed over at `checkpoint` (out
+        by the decision, not post-close, newer than its pool's board and so without a price), in
+        `day`'s order; none under rule 1 or at 'open'."""
+        if checkpoint not in CHECKPOINTS:
+            raise ValueError(f"no checkpoint {checkpoint!r} (have {CHECKPOINTS})")
+        if self.rule == 1:
+            return self.day.iloc[:0]
+        return self.day.iloc[np.flatnonzero(self._rule_2(checkpoint)[1])]
+
+    def _priced_rows(self, total: np.ndarray) -> None:
+        """Rule 2: each row that prices its board (a price, not scratched, not a total; in a
+        (race_id, pool) the day holds no other row of, a usable total, so a pool read for its
+        totals alone has boards of its totals) and each that names a runner 'SCR'."""
+        status = self.day["status_raw"]
+        scratch = is_scratch(status).to_numpy(bool)
+        priced = ~total & self.day["odds"].notna().to_numpy(bool) & ~scratch
+        combos = np.zeros(self._race_pool.max(initial=-1) + 1, dtype=bool)
+        combos[self._race_pool[~total]] = True
+        self._priced = np.where(combos[self._race_pool], priced, total & self._usable)
+        named = status.astype("string").str.strip().eq(SCRATCH_TEXTS[0]).fillna(False)
+        self._named_scr = ~total & named.to_numpy(bool)
+
+    def _rule_2(self, checkpoint: str) -> tuple[np.ndarray, np.ndarray]:
+        """Rule 2's (board rows, passed-over scratch rows) at `checkpoint`. A board is the rows of
+        one (race_id, pool, stamp), out at the stamp + the pool's lag_s. The eligible rows are out
+        by the checkpoint's decision time (inclusive) and not post-close, both before the choice;
+        each (race_id, pool) takes the latest eligible stamp with a price and every row of it, no
+        other ('open': each pool's first board, as rule 1)."""
+        if checkpoint not in self._boards:
+            if checkpoint == "open":
+                board, passed = self._mask("open") & self._usable, np.zeros(len(self.day), bool)
+            else:
+                decision = self._decision(checkpoint)
+                out = self._race_pool_known & self._on_board & self._usable & (decision != _NAT)
+                out &= self._stamp + self._lag_ns <= decision
+                chosen = np.full(self._race_pool.max(initial=-1) + 1, _NAT)
+                priced = out & self._priced
+                np.maximum.at(chosen, self._race_pool[priced], self._stamp[priced])
+                at = chosen[self._race_pool]
+                board = out & (at != _NAT) & (self._stamp == at)
+                passed = out & self._named_scr & (at != _NAT) & (self._stamp > at)
+            self._boards[checkpoint] = (board, passed)
+        return self._boards[checkpoint]
+
+    def _decision(self, checkpoint: str) -> np.ndarray:
+        """Rule 2's decision time per row (UTC nanoseconds, `_NAT` where unknown), never moved by
+        a lag: post - k min at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning."""
+        if checkpoint in MINUTES:
+            at = self._post - MINUTES[checkpoint] * _NANOS_PER_MIN
+            return np.where(self._post != _NAT, at, _NAT)
+        midnight = self._midnights()
+        if checkpoint == "morning":
+            nine = midnight + int(MORNING_CHECKPOINT_JST.total_seconds()) * 10**9
+            return np.where(midnight != _NAT, nine, _NAT)
+        return midnight
 
     def _mask(self, checkpoint: str) -> np.ndarray:
         """Each day row that may stand on the board at `checkpoint`."""

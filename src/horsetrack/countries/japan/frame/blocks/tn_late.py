@@ -1,11 +1,11 @@
-"""The Team-Nave late-board blocks (#1130, #1147, #1199; docs/specs/frame.md, "The Team-Nave
-late-board blocks"): the runners blocks `tn_late_t<k>`, k in `KS`, each spine runner's Win and
-Place board at post - k min, from the store table `teamnave_odds`. `KS` is the grid's
+"""The Team-Nave late-board blocks (#1130, #1147, #1199, #1258; docs/specs/frame.md, "The
+Team-Nave late-board blocks"): the runners blocks `tn_late_t<k>`, k in `KS`, each spine runner's
+Win and Place board at post - k min, from the store table `teamnave_odds`. `KS` is the grid's
 t-checkpoints of at most 15 minutes (`frame.checkpoints.GRID` and `MINUTES`: 15, 10, 5, 4, 3, 2,
 1), so `tn_late_<cp>` and `board_<cp>` name one checkpoint, and the legacy 11, 9, 8, 7 and 6.
-`block(k, rule=...)` builds a block under one of RULES; `BLOCKS` (the registry's) are rule 2's.
+`block(k, rule=...)` builds a block under one of RULES; `BLOCKS` (the registry's) are rule 3's.
 
-Both rules:
+Every rule:
 - Each of the year's spine days is read on its own through `spec.read_year`
   (`read_store_table` of `teamnave_odds/<KIND>/<YYYY>`, source `teamnave`), kinds TAN and FUKU,
   column-scoped, only the day's timed rows (stamp_utc not null: a `PRE-LAST-ODDS` or `LAST-ODDS`
@@ -20,6 +20,20 @@ Both rules:
   board kept), `avail_utc` (the block's availability) and `has_tn_late_t<k>` (1 where the runner
   has a row on a picked board, else 0 with every other column null; counted
   `rows_without_tn_late_t<k>`).
+
+Rule 3 (#1258, the latest board available at the fixed decision, the logger's lag):
+- The lag is the logger lag model (`captures.pool_lags`: `board.snapshot.load_board_lag()`,
+  `reports/logger-board-lag.json` when it exists, an input of the build), each pool its own
+  (`load_board_lag(pool=)`, WIN for TAN and PLACE for FUKU); Team-Nave's calibrated lag and the
+  JRA-VAN lag file are never read.
+- The decision is the cutoff, post - k min, never moved by a lag: each pool's board is the one
+  `board_available` names at decision = cutoff = post - k, a row out at its stamp + its pool's
+  lag_s, so every board used is out by post - k. Everything else is rule 2's at that decision
+  and those lags: the columns and their meaning, `prev_*` (cutoff one minute before the Win
+  stamp) and `n_snapshots_10m` (the distinct priced Win boards out by post - k stamped in
+  (post - k - 10 min, post - k]); but `post_close`, as no board out by post - k is out at the
+  post, is rule 1's flag on the logger's post_close_min: post - stamp_utc is fewer than the named
+  pool's post_close_min minutes (the board kept).
 
 Rule 2 (#1147, the one availability rule with Team-Nave's own lag):
 - The lag is Team-Nave's calibrated lag, `teamnave.parity.load_lag()` (the private
@@ -85,7 +99,7 @@ GRID_KS = tuple(
 )
 LEGACY_KS = (11, 9, 8, 7, 6)  # #1130's minutes off the grid, kept registered
 KS = tuple(sorted({*GRID_KS, *LEGACY_KS}, reverse=True))  # minutes before the post
-RULES = (1, 2)  # 1: #1130/#1141 as frozen; 2: #1147, board_available at Team-Nave's lag
+RULES = (1, 2, 3)  # 1: #1130/#1141 frozen; 2: #1147, Team-Nave's lag; 3: #1258, the logger's
 FIRST_YEAR = 2020  # Team-Nave's history starts 2020-09-26
 WIN, PLACE = "TAN", "FUKU"
 POOL = {WIN: "WIN", PLACE: "PLACE"}  # board_available's pool of each kind
@@ -203,9 +217,33 @@ _FEATURES_2 = {
     "place_age_s": (f"{_SOURCE}.stamp_utc ({PLACE})", "(post - k min) - place_stamp_utc, in s"),
     "place_avail_utc": (f"{_SOURCE}.stamp_utc ({PLACE})", "the Place board's stamp + lag_s"),
 }
+_RULE_3 = (
+    "boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board "
+    "board_available names at the decision post - {k} min (never moved by a lag), a row available "
+    "at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, "
+    "japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged"
+)
+_LOGGER = "reports/logger-board-lag.json"
+_FEATURES_3 = {
+    **_FEATURES_2,
+    "post_close": (
+        f"{_SOURCE}.stamp_utc; {_LOGGER} post_close_min",
+        "post - stamp_utc is fewer than the logger model's post_close_min minutes (the board is "
+        "kept)",
+    ),
+    "win_avail_utc": (
+        f"{_SOURCE}.stamp_utc ({WIN}); {_LOGGER}",
+        "the Win board's stamp + the logger model's WIN lag_s",
+    ),
+    "place_avail_utc": (
+        f"{_SOURCE}.stamp_utc ({PLACE}); {_LOGGER}",
+        "the Place board's stamp + the logger model's PLACE lag_s",
+    ),
+}
 _AVAIL_NOTE = {
     1: "the latest of the race's picked Win and Place stamps + lag_s",
     2: "the later of win_avail_utc and place_avail_utc",
+    3: "the later of win_avail_utc and place_avail_utc, so at or before post - k min",
 }
 
 
@@ -218,9 +256,9 @@ def _suffix_types(rule: int) -> dict[str, pa.DataType]:
     return _SUFFIX_TYPES if rule == 1 else _SUFFIX_TYPES_2
 
 
-def _columns(k: int, rule: int = 2) -> list[Column]:
-    name, text = f"tn_late_t{k}", (_RULE if rule == 1 else _RULE_2).format(k=k)
-    found = _FEATURES if rule == 1 else _FEATURES_2
+def _columns(k: int, rule: int = 3) -> list[Column]:
+    name, text = f"tn_late_t{k}", {1: _RULE, 2: _RULE_2, 3: _RULE_3}[rule].format(k=k)
+    found = {1: _FEATURES, 2: _FEATURES_2, 3: _FEATURES_3}[rule]
     features = [
         Column(
             f"{name}_{suffix}",
@@ -520,28 +558,45 @@ def _gone(board: Board | None) -> set[str]:
 
 
 def _day_rows_2(
-    year: int, day: date, races: pd.DataFrame, k: int, lag: parity.TeamNaveLag, kinds: list[str]
+    year: int,
+    day: date,
+    races: pd.DataFrame,
+    k: int,
+    lag: parity.TeamNaveLag | dict[str, BoardLag],
+    kinds: list[str],
 ) -> pd.DataFrame | None:
-    """Rule 2: one day's boards at post - k: one row per (race_id, horse_no) on a named board."""
+    """Rules 2 and 3: one day's boards at post - k: one row per (race_id, horse_no) on a named
+    board. `lag` is Team-Nave's (rule 2: one lag, decided at post - k + lag_s) or each kind's
+    logger lag (rule 3, a mapping: decided at post - k)."""
     rows = {kind: _board_rows(_read_day(kind, year, day), kind) for kind in kinds}
-    shift = timedelta(seconds=lag.lag_s)
+    if isinstance(lag, parity.TeamNaveLag):
+        lag_s = dict.fromkeys((WIN, PLACE), lag.lag_s)
+        shift = timedelta(seconds=lag.lag_s)
+    else:
+        lag_s = {kind: lag[kind].lag_s for kind in (WIN, PLACE)}
+        shift = timedelta(0)
     out = []
     for race_id, post_utc in zip(races["race_id"], races["post_utc"], strict=True):
         race_id, post = str(race_id), post_utc.to_pydatetime()
         cutoff = post - timedelta(minutes=k)
         decision = cutoff + shift
         win_rows = rows.get(WIN, {}).get(race_id)
-        win = _named(win_rows, race_id, WIN, decision, lag.lag_s, cutoff)
-        place = _named(rows.get(PLACE, {}).get(race_id), race_id, PLACE, decision, lag.lag_s,
+        win = _named(win_rows, race_id, WIN, decision, lag_s[WIN], cutoff)
+        place = _named(rows.get(PLACE, {}).get(race_id), race_id, PLACE, decision, lag_s[PLACE],
                        cutoff)  # fmt: skip
         if win is None and place is None:
             continue
         named = win if win is not None else place
+        if isinstance(lag, parity.TeamNaveLag):
+            post_close = named.avail_utc >= post
+        else:  # rule 3: out by post - k, so flagged by the stamp (rule 1's flag, the logger's)
+            closes = lag[WIN if win is not None else PLACE].post_close_min
+            post_close = post - named.stamp_utc < timedelta(minutes=closes)
         prev = None
         if win is not None:
             before = win.stamp_utc - timedelta(minutes=1)
-            prev = _named(win_rows, race_id, WIN, decision, lag.lag_s, before)
-        n10 = _path(win_rows, decision, lag.lag_s, cutoff)
+            prev = _named(win_rows, race_id, WIN, decision, lag_s[WIN], before)
+        n10 = _path(win_rows, decision, lag_s[WIN], cutoff)
         gone = _gone(win) | _gone(place)
         on_place = _runners(place)
         avail = max(b.avail_utc for b in (win, place) if b is not None)
@@ -561,7 +616,7 @@ def _day_rows_2(
                     "prev_stamp_utc": None if prev is None else prev.stamp_utc,
                     "prev_win_odds": None if prev is None else prev.odds.get(horse),
                     "n_snapshots_10m": n10,
-                    "post_close": named.avail_utc >= post,
+                    "post_close": post_close,
                     "avail_utc": avail,
                     "win_avail_utc": None if win is None else win.avail_utc,
                     "place_stamp_utc": None if place is None else place.stamp_utc,
@@ -589,10 +644,17 @@ def _teamnave_lag() -> parity.TeamNaveLag:
     return lag
 
 
-def _build(k: int, year: int, spine: pd.DataFrame, rule: int = 2) -> pd.DataFrame:
+def _build(k: int, year: int, spine: pd.DataFrame, rule: int = 3) -> pd.DataFrame:
     name = f"tn_late_t{k}"
     # a missing lag file (BoardLagUnknown, TeamNaveLagUnknown) stops the build before any day
-    lag = captures.board_lag() if rule == 1 else _teamnave_lag()
+    lag: BoardLag | parity.TeamNaveLag | dict[str, BoardLag]
+    if rule == 1:
+        lag = captures.board_lag()
+    elif rule == 2:
+        lag = _teamnave_lag()
+    else:
+        _, pools = captures.pool_lags(POOL.values())
+        lag = {kind: pools[pool] for kind, pool in POOL.items()}
     day_rows = _day_rows if rule == 1 else _day_rows_2
     types = _suffix_types(rule)
     races = _races(spine, year)
@@ -639,8 +701,8 @@ def _plain(values: pd.Series, kind: pa.DataType) -> pd.Series:
     return pd.to_numeric(values).astype("Float64")
 
 
-def block(k: int, *, rule: int = 2) -> Block:
-    """The block `tn_late_t<k>` under `rule` (RULES; module docstring)."""
+def block(k: int, *, rule: int = 3) -> Block:
+    """The block `tn_late_t<k>` under `rule` (RULES; module docstring; 3 the registry's)."""
     _check(rule)
 
     def build(year: int, spine: pd.DataFrame) -> pd.DataFrame:
