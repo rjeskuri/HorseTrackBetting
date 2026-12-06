@@ -26,7 +26,9 @@ expected value out from the descriptions by hand or from first principles.
   - from 2020 (Team-Nave's first year): `tn_late_t<k>` for every k of `tn_late.KS` (rule 3, the
     same selection with the logger's lags), and the store table `teamnave_odds/<KIND>/<YYYY>` for
     TAN, FUKU, WIDE, UMATAN and SANFUKU (one row group per race day, a pad race outside the spine
-    in each file, a held day's rows flagged `is_holdout_day`);
+    in each file, a held day's rows flagged `is_holdout_day`). A page may be stamped at any time
+    (as the real table holds the exotic pools' boards from the day before): its row's `race_date`
+    is the race's, its `stamp_utc` the page's;
   - the logger lag model `reports/logger-board-lag.json` (#1257), a lag per pool (`LAGS`). Neither
     Team-Nave's own lag file nor #791's JRA-VAN lag file is written.
 - `write_logs(data, races)`: our compacted logs (`processed/jra/odds_timeseries/<day>.parquet`,

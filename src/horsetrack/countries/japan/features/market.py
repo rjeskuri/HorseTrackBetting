@@ -37,7 +37,8 @@ acceleration, update count and elapsed minutes over the windows [s, d], s = max(
 pool's distinct boards that are its as-of board at some instant of [s, d] (the board out by s, then
 every board coming out until d); the board age at d; cross-pool Harville strengths (`_fit`) of
 Place (both ends), Quinella, Bracket Quinella, Wide (low end), Exacta and Trio, their gap to the Win
-share at t15 (Place, Quinella, Bracket) and d, the gap change, and the gap velocity on the
+share at t15 and d (every pool alike: the pool's board out by the point beside the Win board out by
+it), the gap change, and the gap velocity on the
 velocity's board rule, each window board paired with the Win board as-of at its instant (s for the
 board out by s, else its out time; a board whose instant has no Win board out is not used). Each
 fit starts from the Win board as-of at its pool board's out time, whose shares also split a
@@ -197,11 +198,10 @@ def _feature(
     )
 
 
-def _xp_names(pool: str) -> tuple[str, ...]:
-    """The cross-pool features of `pool`: Wide, Exacta and Trio have no gap_t15 or gap_change."""
+def _xp_names() -> tuple[str, ...]:
+    """The cross-pool features of every pool, Wide, Exacta and Trio alike (Team-Nave's table holds
+    their boards from the day before)."""
     late = tuple(f"gap_{what}_{w}m" for what in ("velocity", "elapsed") for w in WINDOWS)
-    if pool in TN_ONLY:
-        return ("ln_implied_d", "gap_d", *late)
     return ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *late)
 
 
@@ -326,7 +326,7 @@ def _declarations() -> tuple[Feature, ...]:
                 f"boards' stamps; {rule}; fewer than two boards structurally undefined"
             )
             texts[f"gap_elapsed_{w}m"] = f"the minutes between those two boards' stamps; {rule}"
-        for what in _xp_names(pool):
+        for what in _xp_names():
             elapsed = what.startswith("gap_elapsed")
             out.append(
                 _feature(
@@ -962,7 +962,8 @@ def _tn_captures(
 ) -> _Captures:
     """Team-Nave's captures of the day's carried races, every kind of TN_KINDS (one capture per
     poll, `seq`); the exotic kinds keep their boards from post - EXOTIC_KEEP_MIN on and the latest
-    priced one before (the windows and d lie after T-15)."""
+    one before that the stream keeps (t15, the windows and d lie from T-15 on, when every older
+    board is out, so the selection there is the unpruned one)."""
     if day < TN_FIRST_DAY or not carried.any():
         return _Captures.concat([])
     where = (ds.field("race_date") == pa.scalar(day, pa.date32())) & ds.field(
@@ -1011,15 +1012,23 @@ def _tn_captures(
 
 
 def _recent(c: _Captures, races: _Races) -> np.ndarray:
-    """The rows stamped from post - EXOTIC_KEEP_MIN on, and the rows of each race's latest priced
-    stamp before that."""
+    """The rows (of one pool) stamped from post - EXOTIC_KEEP_MIN on, and the rows of each race's
+    latest stamp before that whose board the stream keeps: priced and not quarantined (a
+    quarantined one gives way to the stamp before it)."""
     cutoff = np.where(races.post != _NAT, races.post - EXOTIC_KEEP_MIN * _NS_MIN, _FAR)[c.race]
     late = c.stamp >= cutoff
-    priced = np.isfinite(c.odds) & (c.odds > 0)
-    before = np.full(races.count, _NAT, dtype=np.int64)
-    early = ~late & priced
-    np.maximum.at(before, c.race[early], c.stamp[early])
-    return late | (c.stamp == before[c.race])
+    keep = late.copy()
+    left = ~late & np.isfinite(c.odds) & (c.odds > 0)  # priced rows of the stamps still to try
+    while left.any():
+        latest = np.full(races.count, _NAT, dtype=np.int64)
+        np.maximum.at(latest, c.race[left], c.stamp[left])
+        tried = ~late & (c.stamp == latest[c.race])
+        boards = _merge_captures(c.where(tried), unpriced_conflicts=True)
+        bad = np.zeros(races.count, dtype=bool)
+        bad[boards.race[boards.bad]] = True
+        keep |= tried & ~bad[c.race]
+        left &= bad[c.race] & (c.stamp < latest[c.race])
+    return keep
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1670,11 +1679,8 @@ def _put_cross_pool(
     plan: dict[str, dict] = {}
     for pool in XP_POOLS:
         p = POOLS.index(XP_POOL[pool])
-        at = {"d": sel.at(p, races.d)}
-        wins = {"d": win_board[jd]}
-        if "gap_t15" in _xp_names(pool):
-            at["t15"] = sel.at(p, times[:, j15])
-            wins["t15"] = win_board[j15]
+        at = {"d": sel.at(p, races.d), "t15": sel.at(p, times[:, j15])}
+        wins = {"d": win_board[jd], "t15": win_board[j15]}
         windows = {}
         for w in WINDOWS:
             windows[w] = _gap_window(sel, p, w)
@@ -1703,10 +1709,9 @@ def _put_cross_pool(
         out.put(f"xp_{pool}_ln_implied_d", implied, _first(override, why))
         gaps = {point: gap(at[point], wins[point]) for point in at}
         out.put(f"xp_{pool}_gap_d", gaps["d"][0], _first(override, gaps["d"][1]))
-        if "t15" in gaps:
-            out.put(f"xp_{pool}_gap_t15", gaps["t15"][0], _first(override, gaps["t15"][1]))
-            change = gaps["d"][0] - gaps["t15"][0]
-            out.put(f"xp_{pool}_gap_change", change, _first(override, gaps["d"][1], gaps["t15"][1]))
+        out.put(f"xp_{pool}_gap_t15", gaps["t15"][0], _first(override, gaps["t15"][1]))
+        change = gaps["d"][0] - gaps["t15"][0]
+        out.put(f"xp_{pool}_gap_change", change, _first(override, gaps["d"][1], gaps["t15"][1]))
         for w, win in windows.items():
             (g_old, c_old), (g_new, c_new) = gap(*win["old"]), gap(*win["new"])
             minutes = (win["stamp_new"] - win["stamp_old"]) / _NS_MIN

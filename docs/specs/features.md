@@ -338,7 +338,7 @@ rounded; every price is compared and used at float32 precision. No feature reads
 | `{win,place}_velocity_<W>m`, `_elapsed_<W>m` | (level on the newest board - level on the oldest) / the minutes between their stamps; those minutes |
 | `{win,place}_accel_<W>m`, `_updates_<W>m` | 2 (v2 - v1) / (s3 - s1) on the newest three boards; the number of boards used |
 | `{win,place}_board_age_s` | d minus the stamp of the board at d (s) |
-| `xp_<pool>_ln_implied_d`, `_gap_d`, `_gap_t15`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at d and (not Wide, Exacta, Trio) t15; gap_d - gap_t15 |
+| `xp_<pool>_ln_implied_d`, `_gap_d`, `_gap_t15`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at d and t15, every pool alike (Team-Nave's table holds Wide, Exacta and Trio boards from the day before; none out by t15 `not_yet_available`); gap_d - gap_t15 |
 | `xp_<pool>_gap_velocity_<W>m`, `_gap_elapsed_<W>m` | the gap on the newest and oldest pool boards of the velocity's rule, each against the Win board as-of at its instant (s for the board out by s, else its out time), over the minutes between the two pool boards' stamps; those minutes |
 
 The live builder (`live({"card": <spine rows plus "bracket">, "logs": <our logs>}, decision)`) runs

@@ -10,7 +10,8 @@ Contract pinned here (the coder follows it):
   JSON reports through `core.eval.reports.write_report` (refused inside the repository).
 - **One odds stream.** The JRA-VAN grid blocks (`board_<cp>` for cp of `checkpoints.CHECKPOINTS`
   and `pairs/pairs_board`, both #1258's rule 2), Team-Nave (`tn_late_t<k>`, rule 3, and the store
-  table `teamnave_odds/<KIND>/<YYYY>` for TAN, FUKU, WIDE, UMATAN and SANFUKU; from 2020-09-26)
+  table `teamnave_odds/<KIND>/<YYYY>` for TAN, FUKU, WIDE, UMATAN and SANFUKU; from 2020-09-26;
+  its exotic kinds hold boards from the day before, not only the T-15 .. T-1 minute boards)
   and our logs (`processed/jra/odds_timeseries/<day>.parquet`) carry one official board stream,
   keyed by (race, pool, combination, official stamp). No feature names a carrier (no
   `tn_source_*`). A carried board is out at its stamp + the logger lag model's lag of its pool
@@ -54,18 +55,21 @@ Contract pinned here (the coder follows it):
   for 8+ priced runners, 2 for 5 to 7, `structurally_undefined` for 4 or fewer; Bracket
   Quinella, sold only for 9 or more runners: `structurally_undefined` for a race of 8 or fewer).
   `xp_<pool>_ln_implied_d` = ln strength on the board at d; `xp_<pool>_gap_<t15|d>` =
-  ln(implied / Win share) on the boards out by that point; `xp_<pool>_gap_change` = gap_d -
-  gap_t15. Wide, Exacta and Trio have no `gap_t15` and no `gap_change` (no carrier holds a board
-  of theirs before T-15, so history would leave them empty while live could fill them); their
-  change is read by their gap velocity inside T-15.
+  ln(implied / Win share) on the pool's board and the Win board out by that point (the
+  availability-first selection above); `xp_<pool>_gap_change` = gap_d - gap_t15. Every pool
+  alike: Wide, Exacta and Trio carry `gap_t15` and `gap_change` like Place, Quinella and Bracket
+  (Team-Nave's table holds their boards from the day before, so one is out by T-15 on carried
+  races from 2020-09-26). No board of the pool out by t15 (as a board stamped T-15, out only after
+  it): `gap_t15` and `gap_change` are `not_yet_available`.
   **Gap velocity**, every pool, on the velocity's board rule: the boards used are the pool's
   distinct boards that are its as-of board at some instant of [s, d], s = max(d - W, T-15); a
   board's instant is s for the board out by s, else its out time; its gap pairs it with the Win
   board as-of at that same instant. `xp_<pool>_gap_velocity_<W>m` = (gap on the newest board -
   gap on the oldest) / the minutes between those two pool boards' stamps,
   `xp_<pool>_gap_elapsed_<W>m` those minutes; fewer than two boards: `structurally_undefined`
-  (no board out by d at all: `not_yet_available`). Wide, Exacta and Trio before 2020-09-26 (race
-  date): `source_not_yet_existing`; from then on without a board out: `not_yet_available`.
+  (no board out by d at all: `not_yet_available`). Every Wide, Exacta and Trio feature before
+  2020-09-26 (race date): `source_not_yet_existing`; from then on without a board out by its
+  point (t15 for `gap_t15`): `not_yet_available`.
 - **No money.** No `money_*` or `*new_money*` feature, and nothing reads a pool total: the
   synthetic grid blocks have no `_pool_yen` column and pairs_board no `pool_yen`.
 - **Parity 1 (exact replay):** on a logged day `features.parity.parity` answers "parity" at T-3
@@ -140,8 +144,7 @@ XP_POOLS = ("place_lo", "place_hi", "quinella", "bracket", "wide", "exacta", "tr
 JV_XP = ("place_lo", "place_hi", "quinella", "bracket")  # carried by JRA-VAN from 2003
 TN_ONLY = ("wide", "exacta", "trio")  # carried by Team-Nave from 2020-09-26 (and our logs)
 LATE_XP = ("gap_velocity_5m", "gap_velocity_10m", "gap_elapsed_5m", "gap_elapsed_10m")
-XP_WHAT = ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *LATE_XP)  # Place, Quinella, Bracket
-TN_WHAT = ("ln_implied_d", "gap_d", *LATE_XP)  # Wide, Exacta, Trio: no gap_t15, no gap_change
+XP_WHAT = ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *LATE_XP)  # every pool alike
 COARSE = GRID[3:13]  # t60 .. t15, every 5 minutes
 
 
@@ -205,8 +208,7 @@ PINNED = (
     *(late(p) for p in SIDES),
     *(f(p, w) for f in (velocity, accel, updates, elapsed) for p in SIDES for w in WINDOWS),
     *(age(p) for p in SIDES),
-    *(xp(pool, what) for pool in JV_XP for what in XP_WHAT),
-    *(xp(pool, what) for pool in TN_ONLY for what in TN_WHAT),
+    *(xp(pool, what) for pool in XP_POOLS for what in XP_WHAT),
 )
 
 
@@ -379,12 +381,55 @@ XP.tn = [
 ]
 
 
+def tn_page(pool: str, p: Sequence[float], stamp) -> object:
+    """One Team-Nave exotic board priced exactly from Harville strengths p."""
+    if pool == "wide":
+        return combo_page(
+            "QUINELLA_PLACE", stamp, priced(ms.wide(p), 0.75), priced(ms.wide(p), 1.5)
+        )
+    if pool == "exacta":
+        return combo_page("FORECAST", stamp, priced(ms.exacta(p), 0.75))
+    return combo_page("TRIO", stamp, priced(ms.trio(p), 0.75))
+
+
+# EVE (2026, a day nobody logged: carried only): eight runners. JRA-VAN Win from P8 at T-17, from
+# Q8 at T-11 and from R8 at T-6 (out T-16:40, T-10:40, T-5:40). Team-Nave's table holds the exotic
+# pools' boards from the day before: Wide, Exacta and Trio from A8 at 21:00 JST the day before;
+# Exacta and Trio also from B8 at T-20 (out T-19:20); Wide and Trio from C8 at T-15 (out T-14:20,
+# after T-15); every pool from P8 at T-11 (out T-10:20) and from D8 at T-5 (out T-4:20). Out by
+# T-15 (EVE_T15): Wide's board from the day before, Exacta's and Trio's T-20 board.
+EVE = Race("jra:2026-12-19:NAK:05", "12:00", 8, 18)
+P8 = (0.28, 0.20, 0.15, 0.12, 0.09, 0.07, 0.05, 0.04)
+Q8 = (0.24, 0.21, 0.16, 0.12, 0.10, 0.07, 0.06, 0.04)
+R8 = (0.21, 0.23, 0.17, 0.12, 0.10, 0.08, 0.05, 0.04)
+A8 = (0.20, 0.24, 0.16, 0.12, 0.10, 0.08, 0.06, 0.04)
+B8 = (0.25, 0.22, 0.14, 0.13, 0.09, 0.08, 0.05, 0.04)
+C8 = (0.32, 0.18, 0.15, 0.11, 0.08, 0.07, 0.05, 0.04)
+D8 = (0.30, 0.19, 0.16, 0.11, 0.09, 0.06, 0.05, 0.04)
+EVE_TN = {
+    "wide": ((EVE.jst(-1, 21, 0), A8), (EVE.t(15), C8), (EVE.t(11), P8), (EVE.t(5), D8)),
+    "exacta": ((EVE.jst(-1, 21, 0), A8), (EVE.t(20), B8), (EVE.t(11), P8), (EVE.t(5), D8)),
+    "trio": (
+        (EVE.jst(-1, 21, 0), A8),
+        (EVE.t(20), B8),
+        (EVE.t(15), C8),
+        (EVE.t(11), P8),
+        (EVE.t(5), D8),
+    ),
+}
+EVE_T15 = {"wide": A8, "exacta": B8, "trio": B8}
+EVE.jv = [
+    runner_page("WIN", EVE.t(m), [0.8 / x for x in s]) for m, s in ((17, P8), (11, Q8), (6, R8))
+]
+EVE.tn = [tn_page(pool, p, stamp) for pool, boards in EVE_TN.items() for stamp, p in boards]
+
+
 # The logged days (2026): eight runners. A logged schedule: eve 18:00 JST the day before (also the
 # first board, open), morning 08:30, two minutes before each of t60 .. t20 (T-62 .. T-22), then
 # every minute T-17 to T-1; Win and Place at each stamp, a function of its minute m and the race's
 # shift. Our logger fetches each page 45 s after its stamp unless a race says otherwise; the
 # carriers carry the same official boards (JRA-VAN coarse, Team-Nave every minute T-15 to T-1).
-P8 = (0.28, 0.20, 0.15, 0.12, 0.09, 0.07, 0.05, 0.04)
+# Their combination pools are priced from P8 (above).
 FETCH = timedelta(seconds=45)
 
 
@@ -514,7 +559,10 @@ LD2.jv = [
 HELDR = Race("jra:2026-11-15:TOK:01", "10:05", 2, 17)
 HELDR.jv = short_pages(HELDR)
 
-RACES = (BASE, NONE, PLACE6, PRE, FIRST, TN, CONFLICT, XP, LA1, LA2, LA3, LB1, LC, LD1, LD2, HELDR)
+RACES = (
+    *(BASE, NONE, PLACE6, PRE, FIRST, TN, CONFLICT, XP, EVE),
+    *(LA1, LA2, LA3, LB1, LC, LD1, LD2, HELDR),
+)
 YEARS = (2019, 2020, 2021, 2026)
 
 
@@ -624,7 +672,12 @@ def live_inputs(data: Path, day: date) -> dict:
     return {"card": card_of(data, day), "logs": logs_of(data, day)}
 
 
+def built_column(row: dict, name: str) -> None:
+    assert name in row and name + "__reason" in row, f"{name}: not built"
+
+
 def present(row: dict, name: str, expected: float, *, tol: float = 1e-9) -> None:
+    built_column(row, name)
     got, why = row[name], row[name + "__reason"]
     assert not syn.isnull(got), f"{name}: missing ({why}), expected {expected}"
     assert syn.isnull(why), f"{name}: present with a reason {why!r}"
@@ -632,6 +685,7 @@ def present(row: dict, name: str, expected: float, *, tol: float = 1e-9) -> None
 
 
 def missing(row: dict, name: str, reason: str | None = None) -> None:
+    built_column(row, name)
     got, why = row[name], row[name + "__reason"]
     assert syn.isnull(got), f"{name}: {got}, expected missing ({reason})"
     assert not syn.isnull(why), f"{name}: missing without a reason"
@@ -669,13 +723,17 @@ def test_the_registry_declares_the_amended_market_features_and_no_money_or_sourc
     for name in PINNED:
         assert Reason.NOT_YET_AVAILABLE in declared[name].reasons, name
     for pool in TN_ONLY:
-        for what in TN_WHAT:
+        for what in XP_WHAT:
             assert Reason.SOURCE_NOT_YET_EXISTING in declared[xp(pool, what)].reasons
-        # no carrier holds a Wide, Exacta or Trio board before T-15: no gap on the coarse grid
-        # before it, and no change from it
-        coarse = [xp(pool, f"gap_{cp}") for cp in GRID[: GRID.index("t15") + 1]]
-        built_anyway = [n for n in (*coarse, xp(pool, "gap_change")) if n in declared]
-        assert not built_anyway, built_anyway
+    # every pool's gap at t15 and its change, Wide, Exacta and Trio alike (Team-Nave's table holds
+    # their boards from the day before): no board out by the point, a runner its board or the Win
+    # board leaves unpriced, a field the fit cannot rank; and Team-Nave's era for its pools
+    each = {Reason.NOT_YET_AVAILABLE, Reason.NOT_PUBLISHED, Reason.STRUCTURALLY_UNDEFINED}
+    for pool in XP_POOLS:
+        reasons = each | ({Reason.SOURCE_NOT_YET_EXISTING} if pool in TN_ONLY else set())
+        for what in ("gap_t15", "gap_change"):
+            lacking = reasons - set(declared[xp(pool, what)].reasons)
+            assert not lacking, (xp(pool, what), sorted(r.value for r in lacking))
     undefined = [late(p) for p in SIDES] + [xp(p, "ln_implied_d") for p in ("place_lo", "bracket")]
     undefined += [f(p, w) for f in (velocity, accel) for p in SIDES for w in WINDOWS]
     undefined += [f(p, w) for f in (gap_velocity, gap_elapsed) for p in XP_POOLS for w in WINDOWS]
@@ -765,7 +823,8 @@ def test_a_race_without_any_board_is_not_yet_available(built: Path, decision: st
         for name in names:
             missing(got[key], name, NY)
         for pool in TN_ONLY:
-            missing(got[key], xp(pool, "gap_d"), NEW)  # 2019: Team-Nave did not exist yet
+            for what in ("gap_t15", "gap_d", "gap_change"):
+                missing(got[key], xp(pool, what), NEW)  # 2019: Team-Nave did not exist yet
 
 
 @pytest.mark.parametrize("decision", DECISIONS)
@@ -774,7 +833,7 @@ def test_team_nave_pools_before_its_first_day_are_source_not_yet_existing(
 ) -> None:
     y2019, y2020, y2021 = (store(built, decision, y) for y in (2019, 2020, 2021))
     for pool in TN_ONLY:
-        for what in TN_WHAT:
+        for what in XP_WHAT:
             name = xp(pool, what)
             for h in (1, 2, 3):
                 missing(y2019[BASE.key(h)], name, NEW)
@@ -994,8 +1053,8 @@ def win_shares() -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
 
 def test_cross_pool_gaps_and_their_change_on_the_grid(built: Path) -> None:
     """XP: gap_<cp> pairs each pool's board out by cp with the Win board out by cp. Wide, Exacta
-    and Trio are built without gap_t15 and gap_change: Team-Nave's first board (T-15) is out only
-    at T-14:20, as no carrier holds one earlier."""
+    and Trio's only board stamped by T-15 is the T-15 one, out only at T-14:20: none is out by
+    t15, so their gap_t15 and gap_change are not yet available (never a later board's)."""
     t10, t3 = store(built, "T-10", 2021), store(built, "T-3", 2021)
     q_p, q_q, q_r = win_shares()
     for h in range(1, 8):
@@ -1014,10 +1073,37 @@ def test_cross_pool_gaps_and_their_change_on_the_grid(built: Path) -> None:
         for pool in TN_ONLY:
             for row in (r10, r3):
                 for what in ("gap_t15", "gap_change"):
-                    assert xp(pool, what) not in row and xp(pool, what) + "__reason" not in row
+                    missing(row, xp(pool, what), NY)
     # every pool rates horse 1 above its Win share at d (0.30 or 0.26 against 0.19 at T-3)
     for pool in XP_POOLS:
         assert t3[XP.key(1)][xp(pool, "gap_d")] > 0.15, pool
+
+
+def test_wide_exacta_and_trio_gaps_at_t15_take_the_board_out_by_t15(built: Path) -> None:
+    """EVE (Team-Nave's boards from the day before): t15 holds each pool's board out by T-15,
+    availability first: Wide its board from the day before (its T-15 board is out only at
+    T-14:20), Exacta and Trio their T-20 board (never the older one from the day before, nor
+    Trio's T-15 board), each beside the Win board out by T-15 (P8, T-17). At T-10 every pool holds
+    its T-11 board (P8) beside Win from Q8; at T-3 its T-5 board (D8) beside Win from R8.
+    gap_change = gap_d - gap_t15."""
+    t10, t3 = store(built, "T-10", 2026), store(built, "T-3", 2026)
+    q15, q10, q3 = (shares([0.8 / x for x in s], stored32=True) for s in (P8, Q8, R8))
+    at_d = {
+        (decision, h): math.log(end[h - 1] / q[h])
+        for decision, end, q in (("T-10", P8, q10), ("T-3", D8, q3))
+        for h in range(1, 9)
+    }
+    for (decision, h), value in at_d.items():
+        for pool in TN_ONLY:
+            present(
+                {"T-10": t10, "T-3": t3}[decision][EVE.key(h)], xp(pool, "gap_d"), value, tol=FIT
+            )
+    for (decision, h), value in at_d.items():
+        row = {"T-10": t10, "T-3": t3}[decision][EVE.key(h)]
+        for pool, held in EVE_T15.items():
+            at15 = math.log(held[h - 1] / q15[h])
+            present(row, xp(pool, "gap_t15"), at15, tol=FIT)
+            present(row, xp(pool, "gap_change"), value - at15, tol=FIT)
 
 
 def test_cross_pool_gap_velocity_runs_on_each_pools_own_boards_in_the_window(built: Path) -> None:
@@ -1115,12 +1201,26 @@ def test_a_logged_race_is_built_from_its_logs_by_first_fetch_in_history(built: P
 
 
 def test_a_logged_race_reads_every_pool_from_its_logs(built: Path) -> None:
-    """LA1's and LB1's logs price Quinella, Wide, Exacta and Trio from P8 (no carrier does)."""
-    t3 = store(built, "T-3", 2026)
+    """LA1's and LB1's logs price Quinella, Wide, Exacta and Trio from P8 (no carrier does) at
+    T-17, T-11 and T-5, each out at its fetch 45 s on. LB1's gaps, every pool alike: at t15 the
+    T-17 board beside the T-16 Win page (fetched T-15:15); at T-10 the T-11 board beside the T-11
+    Win page; at T-3 the T-5 board beside the T-4 Win page (fetched T-3:15)."""
+    t3, t10 = store(built, "T-3", 2026), store(built, "T-10", 2026)
+    logged_pools = ("quinella", "wide", "exacta", "trio")
     for race in (LA1, LB1):
-        for pool in ("quinella", "wide", "exacta", "trio"):
+        for pool in logged_pools:
             for h in range(1, 9):
                 present(t3[race.key(h)], xp(pool, "ln_implied_d"), math.log(P8[h - 1]), tol=FIT)
+    y = {m: lg_y(m, 1) for m in (16, 11, 4)}
+    for pools in (("quinella",), TN_ONLY):  # Quinella's gaps first, then Wide, Exacta and Trio's
+        for h in range(1, 9):
+            at15 = math.log(P8[h - 1]) - y[16][h]
+            for got, m in ((t10, 11), (t3, 4)):
+                row = got[LB1.key(h)]
+                for pool in pools:
+                    present(row, xp(pool, "gap_d"), math.log(P8[h - 1]) - y[m][h], tol=FIT)
+                    present(row, xp(pool, "gap_t15"), at15, tol=FIT)
+                    present(row, xp(pool, "gap_change"), y[16][h] - y[m][h], tol=FIT)
 
 
 def test_a_race_without_fetch_times_or_without_logs_is_built_from_the_carriers(
