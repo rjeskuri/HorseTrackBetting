@@ -74,6 +74,7 @@ from horsetrack.countries.japan.research.data_audit import data_audit_command
 from horsetrack.countries.japan.research.exacta_impact import exacta_impact_command
 from horsetrack.countries.japan.research.exacta_rules import exacta_rules_command
 from horsetrack.countries.japan.research.leaderboard_build import leaderboard_command
+from horsetrack.countries.japan.research.logger_lag import logger_lag_app
 from horsetrack.countries.japan.research.market_form_run import market_form_app
 from horsetrack.countries.japan.research.money_flow import money_flow_app
 from horsetrack.countries.japan.research.pool_depth import pool_depth_app
@@ -119,6 +120,7 @@ japan.add_typer(spread_scan_app, name="spread-scan")
 japan.add_typer(predicted_final_app, name="predicted-final")
 japan.add_typer(market_form_app, name="market-form")
 japan.add_typer(board_lag_app, name="board-lag")
+japan.add_typer(logger_lag_app, name="logger-lag")
 japan.add_typer(payout_rates_app, name="payout-rates")
 japan.add_typer(bets_app, name="bets")
 japan.add_typer(frame_app, name="frame")

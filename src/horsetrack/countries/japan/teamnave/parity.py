@@ -418,10 +418,14 @@ def checkpoint_agreement(
 # --------------------------------------------------------------------------- the thinning
 
 
-def read_teamnave(race_ids: Iterable[str], kinds: Iterable[str] = tuple(POOLS)) -> pd.DataFrame:
+def read_teamnave(
+    race_ids: Iterable[str], kinds: Iterable[str] = tuple(POOLS), *, extra: Iterable[str] = ()
+) -> pd.DataFrame:
     """`teamnave_odds` rows of `race_ids` (JRA ids; others skipped) and `kinds`, development days
-    only (`read_development`: a holdout day is never read)."""
+    only (`read_development`: a holdout day is never read); `extra` names further columns of
+    `tables.SCHEMA` to read (#1257 reads `scratched`)."""
     columns = ["race_id", "kind", "stamp_label", "stamp_utc", "combination", "odds", "odds_hi"]
+    columns += [name for name in extra if name not in columns]
     items = {}
     for race_id in dict.fromkeys(str(r) for r in race_ids):
         try:

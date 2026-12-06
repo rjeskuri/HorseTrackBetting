@@ -109,23 +109,40 @@ class BoardLag:
 
 
 class BoardLagUnknown(FileNotFoundError):
-    """The private lag file is missing: `horsetrack japan board-lag run` (#791) writes it."""
+    """The private lag file is missing: `horsetrack japan logger-lag run` (#1257) or `horsetrack
+    japan board-lag run` (#791) writes it."""
 
 
 LAG_FILE = "jravan-board-lag.json"
 LAG_COMMAND = "horsetrack japan board-lag run"
+LOGGER_LAG_FILE = "logger-board-lag.json"  # #1257: the logger's lag by official stamp, preferred
+LOGGER_LAG_COMMAND = "horsetrack japan logger-lag run"
 HISTORY_CHECKPOINTS = (11, 6)  # minutes before the post: the JRA-VAN history boards T-11, T-6
 
 
-def load_board_lag(path: Path | None = None) -> BoardLag:
-    """The lag from `path`, else `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (resolved at
-    the call); only its `lag_s` and `post_close_min` are read. A missing file is `BoardLagUnknown`,
-    a value that is not a whole number of at least 0 a ValueError."""
-    path = paths.reports_dir() / LAG_FILE if path is None else path
+def board_lag_path() -> Path:
+    """The lag file `load_board_lag()` reads, resolved at the call: `$HORSETRACK_DATA_DIR/reports/
+    logger-board-lag.json` (#1257) when it exists, else #791's `jravan-board-lag.json`."""
+    logger = paths.reports_dir() / LOGGER_LAG_FILE
+    return logger if logger.is_file() else paths.reports_dir() / LAG_FILE
+
+
+def load_board_lag(path: Path | None = None, *, pool: str | None = None) -> BoardLag:
+    """The lag from `path`, else `board_lag_path()` (the logger's lag file when it exists, else
+    #791's); only its `lag_s` and `post_close_min` are read, with `pool` those of the file's
+    `pools[pool]` entry when it has one (#1257), else the top-level ones. A missing file is
+    `BoardLagUnknown`, a value that is not a whole number of at least 0 a ValueError."""
+    path = board_lag_path() if path is None else path
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
-        raise BoardLagUnknown(f"no JRA-VAN board lag at {path}: run `{LAG_COMMAND}`") from exc
+        raise BoardLagUnknown(
+            f"no board lag at {path}: run `{LOGGER_LAG_COMMAND}` or `{LAG_COMMAND}`"
+        ) from exc
+    if pool is not None and isinstance(raw, dict):
+        pools = raw.get("pools")
+        entry = pools.get(pool) if isinstance(pools, dict) else None
+        raw = entry if isinstance(entry, dict) else raw
     values = {}
     for name in ("lag_s", "post_close_min"):
         value = raw.get(name) if isinstance(raw, dict) else None
