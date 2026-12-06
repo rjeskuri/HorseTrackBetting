@@ -32,6 +32,13 @@ Contract pinned here (the coder follows it):
   pool), in history exactly as live; a race without log rows, or whose log rows have no fetch
   time, from the JRA-VAN and Team-Nave carriers. A holdout day is never built, its log never
   opened.
+- **A logged race as of d.** At decision d (post - k) a logged race's captures are merged and
+  quarantined on its rows fetched by d only (`fetched_utc`, else `snapshot_utc`), in history and
+  live alike, whatever rows the builder is handed: a capture fetched after d changes nothing at d
+  (it neither quarantines a page clock already out by d nor adds a combination to its board).
+  Within the captures fetched by d, a combination one page clock shows in two states (two prices,
+  or priced against unpriced or scratched) quarantines that board, as in #1257: it is never
+  selected and the latest older board stands in.
 - **Levels** `<p>_ln_share_<cp>` (p `win` on WIN odds, `place` on PLACE's low end) = ln q, q =
   (1/O) / sum(1/O) over the race's runners priced on the pool's board; a runner the board does not
   price is `not_published`. `<p>_rank_<cp>` = 1 + the number of runners with a larger share
@@ -73,7 +80,9 @@ Contract pinned here (the coder follows it):
 - **No money.** No `money_*` or `*new_money*` feature, and nothing reads a pool total: the
   synthetic grid blocks have no `_pool_yen` column and pairs_board no `pool_yen`.
 - **Parity 1 (exact replay):** on a logged day `features.parity.parity` answers "parity" at T-3
-  and T-10 (every feature's value and reason: stamps through the ages, prices through the levels).
+  and T-10 (every feature's value and reason: stamps through the ages, prices through the levels),
+  the live builder handed, per race, only the log rows fetched by that race's d = post - k (a row
+  without a fetch time never reaches it), history built from its normal inputs (the whole day).
 - **Parity 2 (emulation):** `emulation_report(days, *, path)` counts, per pool (WIN and PLACE at
   least) and decision, each race of the days by the carriers' board at d (as history builds an
   unlogged race) against the logs' board at d: "same" (one stamp, equal prices), "conflict" (one
@@ -532,6 +541,32 @@ LA3.log = log_pages(LA3, 3)
 LB1 = Race("jra:2026-12-05:NAK:01", "10:10", 8, 13)
 LB1.log = log_pages(LB1, 1, pools=True)
 carried(LB1, 1)
+
+
+def bumped(odds: Sequence[float], h: int) -> tuple[float, ...]:
+    """`odds` with horse h's price 0.5 higher."""
+    return tuple(round(o + 0.5, 1) if i == h else o for i, o in enumerate(odds, start=1))
+
+
+# LB2: logged normally (shift 4, no carrier) but for three page clocks the logger fetched again
+# later, after a decision time:
+# - the Win page stamped T-4 (first fetched T-3:15) again at T-2:30, after T-3, with horse 1 at
+#   another price;
+# - the Win page stamped T-11 (first fetched T-10:15) again at T-9:30, after T-10 but before T-3,
+#   with horse 2 at another price: at T-3 both differing captures are fetched by d;
+# - the Place page stamped T-11, first fetched (T-10:15) without horse 5, again at T-2:00, after
+#   both decision times, pricing horse 5 too (the other prices unchanged).
+LB2 = Race("jra:2026-12-05:NAK:02", "10:40", 8, 19)
+LB2_SHIFT = 4
+LB2.log = [
+    *(p for p in log_pages(LB2, LB2_SHIFT) if not (p.pool == "PLACE" and p.stamp == LB2.t(11))),
+    runner_page(
+        "PLACE", LB2.t(11), *lg_place(11, LB2_SHIFT), absent=(5,), fetched=LB2.t(11) + FETCH
+    ),
+    runner_page("WIN", LB2.t(4), bumped(lg_win(4, LB2_SHIFT), 1), fetched=LB2.t(2.5)),
+    runner_page("WIN", LB2.t(11), bumped(lg_win(11, LB2_SHIFT), 2), fetched=LB2.t(9.5)),
+    runner_page("PLACE", LB2.t(11), *lg_place(11, LB2_SHIFT), fetched=LB2.t(2)),
+]
 # LC: a log without fetch times (other prices than the carriers'), JRA-VAN at T-22, T-17, T-11.
 LC = Race("jra:2026-11-21:KYO:01", "10:05", 8, 14)
 LC.log = [p for p in log_pages(LC, 2, with_fetch=False) if m_of(LC, p.stamp) in (22, 17, 11)]
@@ -561,7 +596,7 @@ HELDR.jv = short_pages(HELDR)
 
 RACES = (
     *(BASE, NONE, PLACE6, PRE, FIRST, TN, CONFLICT, XP, EVE),
-    *(LA1, LA2, LA3, LB1, LC, LD1, LD2, HELDR),
+    *(LA1, LA2, LA3, LB1, LB2, LC, LD1, LD2, HELDR),
 )
 YEARS = (2019, 2020, 2021, 2026)
 
@@ -669,7 +704,29 @@ def logs_of(data: Path, day: date) -> pd.DataFrame:
 
 
 def live_inputs(data: Path, day: date) -> dict:
+    """The live builder's inputs with the whole day's log (rows fetched after d included)."""
     return {"card": card_of(data, day), "logs": logs_of(data, day)}
+
+
+DECISION_MIN = {"T-3": 3, "T-10": 10}
+
+
+def seen_by(logs: pd.DataFrame, card: pd.DataFrame, decision: str) -> pd.DataFrame:
+    """The log rows the logger had fetched by their race's decision time d = post - k (the card's
+    post): what live holds at d. A row without a fetch time never reaches live."""
+    post = card.drop_duplicates("race_id").set_index("race_id")["post_utc"]
+    d = pd.to_datetime(logs["race_id"].map(post), utc=True) - timedelta(
+        minutes=DECISION_MIN[decision]
+    )
+    fetched = pd.to_datetime(logs["fetched_utc"], utc=True)
+    keep = (fetched.notna() & d.notna() & (fetched <= d)).to_numpy()
+    return logs.loc[keep].reset_index(drop=True)
+
+
+def replay_inputs(data: Path, day: date, decision: str) -> dict:
+    """The live builder's inputs at `decision`: per race, only the log rows fetched by its d."""
+    card = card_of(data, day)
+    return {"card": card, "logs": seen_by(logs_of(data, day), card, decision)}
 
 
 def built_column(row: dict, name: str) -> None:
@@ -1235,6 +1292,88 @@ def test_a_race_without_fetch_times_or_without_logs_is_built_from_the_carriers(
 
 
 # ---------------------------------------------------------------------------------------------
+# A logged race as of d: the captures fetched by d, in history and live alike
+# ---------------------------------------------------------------------------------------------
+
+SIDES_AT_D = ("history", "live on the rows fetched by d", "live on the whole day's log")
+
+
+def lb2_rows(data: Path, side: str, decision: str) -> dict[tuple[str, str], dict]:
+    """LB2's day at `decision` as one side builds it: the history store, or the live builder on
+    the rows the logger had fetched by d, or on the whole day's log (rows after d included)."""
+    if side == "history":
+        return store(data, decision, 2026)
+    card, logs = card_of(data, DAY_B), logs_of(data, DAY_B)
+    if side == SIDES_AT_D[1]:
+        logs = seen_by(logs, card, decision)
+    return syn.by_key(market.CONCEPT.live({"card": card, "logs": logs}, decision))
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_a_capture_fetched_after_d_does_not_quarantine_a_page_out_by_d(
+    built: Path, side: str
+) -> None:
+    """LB2. At T-3 the Win page stamped T-4 is out by d (fetched T-3:15); its re-fetch at another
+    price comes after d, so t3 holds it, never the T-5 page that would stand in for a quarantined
+    T-4. At T-10 the same for the T-11 Win page (re-fetched at T-9:30, after T-10)."""
+    y = {m: lg_y(m, LB2_SHIFT) for m in range(1, 23)}
+    t3, t10 = lb2_rows(built, side, "T-3"), lb2_rows(built, side, "T-10")
+    for h in range(1, 9):
+        row = t3[LB2.key(h)]
+        present(row, level("win", "t3"), y[4][h], tol=MIXED)
+        present(row, age("win"), 60.0)
+        # 5 minutes [T-8, T-3]: T-9 (out by T-8) .. T-4, the T-4 page counted once
+        present(row, velocity("win", 5), (y[4][h] - y[9][h]) / 5.0, tol=MIXED)
+        present(row, elapsed("win", 5), 5.0)
+        present(row, updates("win", 5), 6.0)
+        present(row, accel("win", 5), second(y, 6, 5, 4, h), tol=MIXED)
+        # 10 minutes [T-13, T-3]: T-14 .. T-4 without the T-11 page, quarantined at T-3 (both its
+        # differing captures are fetched by then): ten boards
+        present(row, velocity("win", 10), (y[4][h] - y[14][h]) / 10.0, tol=MIXED)
+        present(row, elapsed("win", 10), 10.0)
+        present(row, updates("win", 10), 10.0)
+        row = t10[LB2.key(h)]
+        present(row, level("win", "t10"), y[11][h], tol=MIXED)
+        present(row, age("win"), 60.0)
+        # [T-15, T-10]: T-16 (out by T-15) .. T-11 (out T-10:15)
+        for w in WINDOWS:
+            present(row, velocity("win", w), (y[11][h] - y[16][h]) / 5.0, tol=MIXED)
+            present(row, elapsed("win", w), 5.0)
+            present(row, updates("win", w), 6.0)
+            present(row, accel("win", w), second(y, 13, 12, 11, h), tol=MIXED)
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_a_combination_seen_only_after_d_does_not_join_the_board_at_d(
+    built: Path, side: str
+) -> None:
+    """LB2's Place page stamped T-11 (out T-10:15, t10's board at both decisions) lacks horse 5
+    in every capture fetched by either d; the capture pricing him is fetched at T-2:00. So horse 5
+    is not_published at t10, and the others' shares are over the seven runners priced."""
+    place11 = ln_shares(lg_place(11, LB2_SHIFT)[0], (5,))
+    for decision in DECISIONS:
+        got = lb2_rows(built, side, decision)
+        missing(got[LB2.key(5)], level("place", "t10"), NP)
+        missing(got[LB2.key(5)], rank("place", "t10"), NP)
+        for h in (1, 2, 3, 4, 6, 7, 8):
+            present(got[LB2.key(h)], level("place", "t10"), place11[h], tol=MIXED)
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_two_differing_captures_both_fetched_by_d_still_quarantine_the_page(
+    built: Path, side: str
+) -> None:
+    """LB2's Win page stamped T-11: at T-3 both its captures (T-10:15, and T-9:30 with horse 2 at
+    another price) are fetched by d, so it is quarantined and t10 holds the T-12 page (out by
+    T-10), never the first capture's T-11 prices."""
+    y12, y11 = lg_y(12, LB2_SHIFT), lg_y(11, LB2_SHIFT)
+    t3 = lb2_rows(built, side, "T-3")
+    for h in range(1, 9):
+        present(t3[LB2.key(h)], level("win", "t10"), y12[h], tol=MIXED)
+    assert any(abs(y12[h] - y11[h]) > 1e-3 for h in range(1, 9))
+
+
+# ---------------------------------------------------------------------------------------------
 # Parity 1: exact replay of the logged days
 # ---------------------------------------------------------------------------------------------
 
@@ -1244,7 +1383,11 @@ def test_a_race_without_fetch_times_or_without_logs_is_built_from_the_carriers(
 def test_the_live_builder_replays_a_logged_day_exactly(
     built: Path, day: date, decision: str
 ) -> None:
-    report = parity(NAME, day, live_inputs(built, day), decision=decision)
+    """Live holds, per race, only the log rows fetched by its d; history the whole day. DAY_B's
+    LB2 re-fetches page clocks after d, so a history that reads those rows cannot match."""
+    inputs = replay_inputs(built, day, decision)
+    assert 0 < len(inputs["logs"]) < len(logs_of(built, day))  # live gets rows, not the day's all
+    report = parity(NAME, day, inputs, decision=decision)
     assert report.status == "parity", {
         "mismatches": {k: len(v) for k, v in report.mismatches.items() if v},
         "only_live": report.only_live,

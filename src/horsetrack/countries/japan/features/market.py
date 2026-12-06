@@ -21,7 +21,9 @@ pool, official stamp); a board is the priced combinations of one key. No feature
   float32); a stamp they price differently is quarantined. A quarantined stamp is never selected.
 - A race whose log rows carry fetch times is built from its logs alone (every pool), in history as
   live; any other race from JRA-VAN and Team-Nave. A holdout day is never built, its log never
-  opened.
+  opened. At d a logged race's captures are merged and quarantined on its rows fetched by d only
+  (`fetched_utc`, else `snapshot_utc`), whatever rows the builder is handed: a capture fetched
+  after d changes nothing at d.
 
 **Selection.** At an instant t a pool's board is its latest-stamped board out by t, taken whole (a
 combination it lacks has no price). A grid point's time is post - k min at t<k>, 00:00 JST of the
@@ -713,10 +715,12 @@ _LOG_COLUMNS = [
 
 
 def _log_captures(logs: pd.DataFrame, races: _Races) -> tuple[_Captures, np.ndarray]:
-    """The captures of the races whose log rows carry fetch times, and per race whether it is one
-    of them. A logged board is one (race, pool, page clock floored to the minute), out at the
-    earliest fetch of its captures (`fetched_utc`, else `snapshot_utc`); a row without a page clock
-    (the final board) or a pool total makes no board."""
+    """The captures of the races whose log rows carry fetch times, as of each race's d, and per
+    race whether it is one of them (on all its rows: a race whose rows all come after d is logged,
+    with no board at d). A logged board is one (race, pool, page clock floored to the minute), out
+    at the earliest fetch of its captures (`fetched_utc`, else `snapshot_utc`); only the rows
+    fetched by d are captures, so a later fetch neither quarantines a board nor adds to it. A row
+    without a page clock (the final board) or a pool total makes no board."""
     logged = np.zeros(races.count, dtype=bool)
     if logs is None or len(logs) == 0 or races.count == 0:
         return _Captures.concat([]), logged
@@ -732,14 +736,16 @@ def _log_captures(logs: pd.DataFrame, races: _Races) -> tuple[_Captures, np.ndar
     hit = keep & (fetched != _NAT)
     logged[np.unique(race[hit])] = True
     clock = _ns(logs["source_update_utc"])
-    keep &= logged[np.maximum(race, 0)] & (clock != _NAT)
+    snapshot = _ns(logs["snapshot_utc"])
+    seen = np.where(fetched != _NAT, fetched, snapshot)
+    by_d = (seen != _NAT) & (seen <= races.d[np.maximum(race, 0)])
+    keep &= logged[np.maximum(race, 0)] & (clock != _NAT) & by_d
     if not keep.any():
         return _Captures.concat([]), logged
     idx = np.flatnonzero(keep)
     race, pool = race[idx], pool[idx]
     stamp = clock[idx] // _NS_MIN * _NS_MIN
-    snapshot = _ns(logs["snapshot_utc"])[idx]
-    seen = np.where(fetched[idx] != _NAT, fetched[idx], snapshot)
+    snapshot, seen = snapshot[idx], seen[idx]
     legs = _legs_of(list(combo_names))[combo_codes[idx]].copy()
     ok = _normalised(pool, legs, races, race)
     scratched = is_scratch(logs["status_raw"].iloc[idx]).to_numpy()
@@ -1832,7 +1838,8 @@ def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
 
 def live(inputs: dict, decision: str) -> pd.DataFrame:
     """The live builder: `{"card": <the day's spine rows plus "bracket">, "logs": <the day's rows
-    of our logs>}` in; a logged race (its rows carry fetch times) is built as history builds it."""
+    of our logs>}` in; a logged race (its rows carry fetch times) is built as history builds it,
+    on its rows fetched by d."""
     card, logs = inputs.get("card"), inputs.get("logs")
     if not isinstance(card, pd.DataFrame) or not isinstance(logs, pd.DataFrame):
         raise ValueError(
@@ -1891,7 +1898,8 @@ def _same_board(s: _Boards, starts: np.ndarray, a: int, b: int) -> bool:
 def emulation_report(days: Iterable[date], *, path: Path | str) -> Path:
     """Parity 2: per pool and decision, each race of `days` by the carriers' board at d (as history
     builds an unlogged race: JRA-VAN and Team-Nave, out at stamp + the pool's lag) against the
-    logs' board at d (out at its first fetch): "same" (one stamp, equal prices), "conflict" (one
+    logs' board at d (on the captures fetched by d, out at its first fetch): "same" (one stamp,
+    equal prices), "conflict" (one
     stamp, prices or membership differ), "older" / "newer" (the carriers' stamp against the logs'),
     "carrier_missing", "logged_missing" (a race and pool neither holds is not counted). JSON
     through `write_report`; a holdout day is a ValueError naming it, before anything is read."""
@@ -1912,14 +1920,15 @@ def emulation_report(days: Iterable[date], *, path: Path | str) -> Path:
                 continue
             rows = spine.iloc[idx].reset_index(drop=True)
             races = _races(rows, DECISIONS[0])
-            captures, _ = _log_captures(_read_log(day), races)
-            logged = _stream([_merge_captures(captures, unpriced_conflicts=True)])
+            log = _read_log(day)
             carriers = _carriers(year, day, idx, jv, _read_pairs(year, day.month), lags)
             carried = _stream(carriers(races, np.ones(races.count, dtype=bool)))
             for decision in DECISIONS:
                 d = races.post - DECISION_MINUTES[decision] * _NS_MIN
                 d = np.where(races.post != _NAT, d, _NAT)
                 races.d = d
+                captures, _ = _log_captures(log, races)  # the rows fetched by this d
+                logged = _stream([_merge_captures(captures, unpriced_conflicts=True)])
                 _count(counts, decision, races, logged, carried)
     body = {"concept": NAME, "days": [d.isoformat() for d in wanted], "pools": counts}
     text = json.dumps(body, indent=2)

@@ -8,10 +8,16 @@ built at T-3 and T-10, and each day's compacted log `processed/jra/odds_timeseri
 and is skipped where no data directory is set. With the data directory present, a missing
 compacted log or store is a failure: the definition of done asks for parity on both days.
 
+The exact replay hands the live builder, per race, only the log rows fetched by that race's
+decision time d = post - k (the card's post; a row without a fetch time never reaches it), as live
+holds them at d; history keeps its normal inputs (the whole day). So any history dependence on rows
+fetched after d shows as a mismatch.
+
 A comparison that covers nothing proves nothing, so each day must reach both sides: the frame
 spine holds every race of the day's compacted log (races with fetch times), the market store holds
-rows of each of them, and the parity compares a non-zero number of rows; each day alone adds races
-to the emulation report. A day short of one of these fails, its message naming the missing input.
+rows of each of them, the rows fetched by d are a non-empty, strict part of the day's log, and the
+parity compares a non-zero number of rows; each day alone adds races to the emulation report. A day
+short of one of these fails, its message naming the missing input.
 
 D21: no figure of a real board appears in an assertion or a message, only feature names, counts
 and keys.
@@ -20,7 +26,7 @@ and keys.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -58,8 +64,23 @@ def spine_of(day: date) -> pd.DataFrame:
     return spine.filter(pc.equal(spine["race_date"], day)).to_pandas()
 
 
+DECISION_MIN = {"T-3": 3, "T-10": 10}
+
+
+def seen_by(logs: pd.DataFrame, card: pd.DataFrame, decision: str) -> pd.DataFrame:
+    """The log rows the logger had fetched by their race's decision time d = post - k (the card's
+    post): what live holds at d. A row without a fetch time, or of a race off the card, never
+    reaches live."""
+    post = card.drop_duplicates("race_id").set_index("race_id")["post_utc"]
+    race = logs["race_id"].astype(str)
+    d = pd.to_datetime(race.map(post), utc=True) - timedelta(minutes=DECISION_MIN[decision])
+    fetched = pd.to_datetime(logs["fetched_utc"], utc=True)
+    keep = (fetched.notna() & d.notna() & (fetched <= d)).to_numpy()
+    return logs.loc[keep].reset_index(drop=True)
+
+
 def real_inputs(data: Path, day: date) -> dict:
-    """The day's card (spine rows plus the card block's bracket) and its compacted logs."""
+    """The day's card (spine rows plus the card block's bracket) and its whole compacted log."""
     spine = spine_of(day)
     columns = ["race_id", "horse_id", "bracket"]
     card_path = frame_dir() / "runners" / "card" / f"{day.year}.parquet"
@@ -120,7 +141,13 @@ def test_a_real_logged_day_replays_exactly(day: date, decision: str) -> None:
     history = read_rows("market", decision, [probe], years=[day.year], day=day)
     gap = store_gap(day, decision, logged, history)
     assert gap is None, gap
-    report = parity("market", day, inputs, decision=decision)
+    seen = seen_by(inputs["logs"], inputs["card"], decision)
+    assert 0 < len(seen) < len(inputs["logs"]), (
+        f"{day}: the live builder at {decision} would get {len(seen)} of the day's "
+        f"{len(inputs['logs'])} log rows; the replay needs the rows fetched by each race's d, a "
+        "non-empty, strict part of the day's log"
+    )
+    report = parity("market", day, {"card": inputs["card"], "logs": seen}, decision=decision)
     compared = len(history) - len(report.only_history)
     assert compared > 0, f"{day}: the parity at {decision} compared no row"
     differing = {name: len(keys) for name, keys in report.mismatches.items() if keys}
