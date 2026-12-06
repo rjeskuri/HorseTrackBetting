@@ -32,13 +32,14 @@ and the identity file go through `write_report`, which refuses the repository.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NamedTuple, NoReturn
 
 import numpy as np
 import pandas as pd
@@ -99,6 +100,8 @@ LOG_KEYS = ("race_id", "pool", "combination", "odds", "odds_hi", "status_raw", "
             "fetched_utc", "source_update_utc")  # fmt: skip
 JRAVAN_COLUMNS = ["race_id", "pool", "combination", "snapshot_utc", "odds", "odds_hi", "status_raw"]
 _KEY = ["race_id", "pool", "stamp"]
+STAMPED_COLUMNS = [*_KEY, "combination", "odds", "odds_hi", "fetched", "scratched"]
+_CHUNK_ROWS = 200_000  # venue-log rows made into a frame at a time while a day is read
 _VENUE_LOG = re.compile(r"([A-Z]{3})\.jsonl\.gz")
 _DAY_DIR = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -235,19 +238,14 @@ def _boards(rows: pd.DataFrame) -> pd.DataFrame:
     if rows.empty:
         return _empty(BOARD_COLUMNS)
 
-    def text(values: pd.Series) -> pd.Series:
-        return values.astype(str).fillna("-")  # pandas 3 keeps NaN missing through astype(str)
-
-    token = (
-        text(_numbers(rows, "odds"))
-        + "/"
-        + text(_numbers(rows, "odds_hi"))
-        + "/"
-        + text(rows["scratched"])
+    # each combination's distinct (odds, odds_hi, scratched) states per stamp; NaN equals NaN
+    states = rows[[*_KEY, "combination"]].assign(
+        odds=_numbers(rows, "odds"), odds_hi=_numbers(rows, "odds_hi"), scratched=rows["scratched"]
     )
-    states = rows[[*_KEY, "combination"]].assign(token=token)
-    distinct = states.groupby([*_KEY, "combination"], sort=False)["token"].nunique()
-    conflicted = set(distinct[distinct > 1].reset_index()[_KEY].itertuples(index=False, name=None))
+    states = states.dropna(subset=[*_KEY, "combination"]).drop_duplicates()
+    clash = states.duplicated([*_KEY, "combination"])
+    conflicted = set(states.loc[clash, _KEY].itertuples(index=False, name=None))
+    del states, clash
     out = rows.groupby(_KEY, sort=True)["fetched"].min().reset_index()
     out = out.rename(columns={"stamp": "stamp_utc", "fetched": "first_fetch_utc"})
     out["delay_s"] = (out["first_fetch_utc"] - out["stamp_utc"]).dt.total_seconds()
@@ -413,8 +411,12 @@ def carrier_identity(carrier: pd.DataFrame, logged: pd.DataFrame, *, source: str
     stamp, NaN without a logged board). Boards pair by stamp, never by price."""
     if carrier.empty:
         return _empty(IDENTITY_COLUMNS)
+    return _identity(carrier, _stamped_rows(logged), source)
+
+
+def _identity(carrier: pd.DataFrame, stamped: pd.DataFrame, source: str) -> pd.DataFrame:
+    """`carrier_identity` on logged rows already stamped (`_stamped_rows` or `_read_day`)."""
     theirs = _carrier_rows(carrier, source)
-    stamped = _stamped_rows(logged)
     stamped = stamped[
         stamped["race_id"].astype(str).isin(set(theirs["race_id"]))
         & stamped["pool"].astype(str).isin(set(theirs["pool"]))
@@ -476,11 +478,20 @@ def outages(logged: pd.DataFrame, posts: Mapping[str, datetime]) -> list[dict[st
     the window's edges included (a late start or an early stop is an outage)."""
     if logged.empty:
         return []
+    return _outages(_fetch_times(logged), posts)
+
+
+def _fetch_times(logged: pd.DataFrame) -> pd.DataFrame:
+    """Each row's meeting ("day:venue") and fetch time; a row without a readable time left out."""
     fetched = _utc(logged["snapshot_utc"])
     if "fetched_utc" in logged.columns:
         fetched = _utc(logged["fetched_utc"]).fillna(fetched)
     meeting = [":".join(str(r).split(":")[1:3]) for r in logged["race_id"]]
-    times = pd.DataFrame({"meeting": meeting, "at": fetched}).dropna()
+    return pd.DataFrame({"meeting": meeting, "at": fetched}).dropna()
+
+
+def _outages(times: pd.DataFrame, posts: Mapping[str, datetime]) -> list[dict[str, Any]]:
+    """`outages` on `_fetch_times`'s frame (repeated times allowed)."""
     by_meeting: dict[str, list[pd.Timestamp]] = {}
     for race_id, post in posts.items():
         key = ":".join(str(race_id).split(":")[1:3])
@@ -539,33 +550,88 @@ def resolve_days(requested: list[date] | None) -> tuple[list[date], list[str]]:
     return days, notes
 
 
-def _read_day(day: date, builds: dict[str, str]) -> tuple[pd.DataFrame, dict[str, datetime]]:
-    """The day's logged rows (LOG_KEYS only, every venue log of the folder) and its post times."""
+class _Day(NamedTuple):
+    """A logged day reduced while it is read: `stamped` (`_stamped_rows`' rows, STAMPED_COLUMNS
+    only), `fetches` (`_fetch_times`, each (meeting, time) once), the race ids in log order and
+    their post times."""
+
+    stamped: pd.DataFrame
+    fetches: pd.DataFrame
+    race_ids: list[str]
+    posts: dict[str, datetime]
+
+
+def _compact(stamped: pd.DataFrame) -> pd.DataFrame:
+    """`_stamped_rows`' frame kept to STAMPED_COLUMNS, the prices as numbers (`_numbers` later
+    rounds them exactly as it rounds the logged text)."""
+    out = stamped.loc[:, STAMPED_COLUMNS]
+    return out.assign(
+        odds=parity._column(out, "odds").astype("float64"),
+        odds_hi=parity._column(out, "odds_hi").astype("float64"),
+    ).reset_index(drop=True)
+
+
+def _read_day(day: date, builds: dict[str, str]) -> _Day:
+    """The day's logged rows (every venue log of the folder), streamed: each block of
+    _CHUNK_ROWS rows is stamped, kept to the board columns and its fetch times as it is read, so
+    no day is ever held as raw rows. The build hash is chained over the blocks' row hashes."""
     if is_holdout_day(COUNTRY, day):  # never reached through resolve_days; a guard all the same
         raise RuntimeError(f"{day} is a holdout day")
     folder = _day_folder(day)
     columns: dict[str, list[Any]] = {key: [] for key in LOG_KEYS}
+    stamped: list[pd.DataFrame] = []
+    fetches: list[pd.DataFrame] = []
+    races: dict[str, None] = {}
+    digest = hashlib.sha256()
+
+    def flush() -> None:
+        if not columns["race_id"]:
+            return
+        chunk = pd.DataFrame(columns, columns=list(LOG_KEYS))
+        for values in columns.values():
+            values.clear()
+        hashed = pd.util.hash_pandas_object(chunk.astype(str), index=False).to_numpy()
+        digest.update(hashed.tobytes())  # _frame_hash's sha256 over row hashes, fed per block
+        rows = _compact(_stamped_rows(chunk))
+        if not rows.empty:
+            stamped.append(rows)
+        times = _fetch_times(chunk).drop_duplicates()
+        if not times.empty:
+            fetches.append(times)
+
     venues = []
     for log in sorted(folder.iterdir()):
         found = _VENUE_LOG.fullmatch(log.name)
         if found is None:
             continue
         venues.append(found[1])
-        for rows in odds_log.iter_members(log):
-            for row in rows:
-                if str(row.get("race_id", "")).startswith("jra:"):
+        for member in odds_log.iter_members(log):
+            for row in member:
+                race_id = str(row.get("race_id", ""))
+                if race_id.startswith("jra:"):
+                    races[race_id] = None
                     for key in LOG_KEYS:
                         columns[key].append(row.get(key))
-    logged = pd.DataFrame(columns, columns=list(LOG_KEYS))
-    builds[f"jra:{day.isoformat()}"] = f"odds_log@{_frame_hash(logged.astype(str))}"
+            if len(columns["race_id"]) >= _CHUNK_ROWS:
+                flush()
+    flush()
+    builds[f"jra:{day.isoformat()}"] = f"odds_log@{digest.hexdigest()[:16]}"
+    if stamped:
+        rows = pd.concat(stamped, ignore_index=True)
+    else:
+        rows = _compact(_stamped_rows(pd.DataFrame({key: [] for key in LOG_KEYS})))
+    times = pd.concat(fetches, ignore_index=True).drop_duplicates() if fetches else None
+    if times is None:
+        times = pd.DataFrame({"meeting": pd.Series(dtype=object),
+                              "at": pd.Series(dtype="datetime64[ns, UTC]")})  # fmt: skip
     by_venue = {venue: post_times_for(day, venue) for venue in venues}
     posts: dict[str, datetime] = {}
-    for race_id in dict.fromkeys(logged["race_id"].astype(str)):
+    for race_id in races:
         _, _, venue, number = race_id.split(":")
         post = by_venue.get(venue, {}).get(int(number))
         if post is not None:
             posts[race_id] = post
-    return logged, posts
+    return _Day(rows, times, list(races), posts)
 
 
 def _read_carriers(
@@ -802,13 +868,13 @@ def run(requested: list[date] | None = None) -> dict[str, Any]:
         boards, identity, outs = [], [], []
         posts: dict[str, datetime] = {}
         for day in days:
-            logged, day_posts = _read_day(day, builds)
-            posts.update(day_posts)
-            boards.append(logged_boards(logged))
-            outs += outages(logged, day_posts)
-            race_ids = list(dict.fromkeys(logged["race_id"].astype(str)))
-            for source, carrier in _read_carriers(day, race_ids, builds).items():
-                identity.append(carrier_identity(carrier, logged, source=source))
+            logged = _read_day(day, builds)
+            posts.update(logged.posts)
+            boards.append(_boards(logged.stamped))
+            outs += _outages(logged.fetches, logged.posts)
+            for source, carrier in _read_carriers(day, logged.race_ids, builds).items():
+                if not carrier.empty:
+                    identity.append(_identity(carrier, logged.stamped, source))
             del logged
         found = pd.concat(boards, ignore_index=True)
         if found.empty:
