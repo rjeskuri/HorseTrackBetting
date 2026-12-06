@@ -9,16 +9,23 @@ blocks"): the runners blocks `log_t3` and `log_t2` and the pairs block `log_pair
   day file is counted (`missing_day_file`). The logs start 2026-11, so 2026 is the first year.
 - The board of a race at t<k> (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
   post_utc=post, k=k, now=post)`, post the spine's post_utc: the rows fetched by the post whose
-  page clock (in a compacted file its snapshot_utc) is at or before post - k min, the latest of
-  each price by fetch time. The rows handed to it are first kept to the latest of each (race_id,
-  pool, combination) by fetch time, which leaves its board unchanged.
+  page clock is at or before post - k min, the latest of each price by fetch time. The page clock
+  is the row's `source_update_utc` (the JRA page's official as-of time, kept by compaction since
+  #1256), else its snapshot_utc (the capture's time; docs/specs/board-at-t.md), so one official
+  board polled twice is one board, picked, stamped and aged by its official time. The rows handed
+  to it are first kept to the latest of each (race_id, pool, combination) by fetch time among those
+  rows, which leaves its board unchanged; a day file without the column (written before #1256) is
+  clocked by snapshot_utc.
+- Availability stays the fetch: each row the board reads is available at the first fetch of the
+  official page it shows (the earliest fetched_utc, by the post, of the rows with its (race_id,
+  pool, combination) and its page clock), so a re-poll of the same official board never moves it;
+  the board's `avail_utc` is the latest of those over the rows it read.
 - `log_<cp>`, per spine runner (its horse_no): `stamp_utc`, the page clock of its WIN row on the
   board (its PLACE row's without one); `age_s`, post - that page clock in seconds; `win_odds`,
   `place_lo`, `place_hi` (null where unpriced or scratched); `scratched` (in the board's
   `scratched`); `<pool>_pool_yen` per pool of `TOTAL_POOLS`, the board's `totals[pool]`; and
-  `avail_utc`, the latest fetched_utc among the rows the board read. `has_log_<cp>` is 1 where the
-  runner has a WIN or PLACE row on the board, else 0 with every other column null (counted
-  `rows_without_log_<cp>`).
+  `avail_utc`, the board's, as above. `has_log_<cp>` is 1 where the runner has a WIN or PLACE row
+  on the board, else 0 with every other column null (counted `rows_without_log_<cp>`).
 - `log_pairs` (key race_id, pool, pair, checkpoint): the board's `quinella` ('a,b', a < b) and
   `bracket` ('x,y', x <= y) pairs at t3 and t2, so a Quinella pair naming a scratched runner is
   absent; `stamp_utc` (the pair row's page clock), `avail_utc` (the race's board's, as above),
@@ -48,6 +55,7 @@ from horsetrack.countries.japan.board.snapshot import (
     WIN,
     RaceBoard,
     _latest,
+    _page_clock,
     live_checkpoint,
 )
 from horsetrack.countries.japan.frame.rules import block_rule
@@ -85,7 +93,14 @@ _READ = [
     "investment",
     "status_raw",
 ]
+_OFFICIAL = "source_update_utc"  # read where the day file has it (compacted since #1256)
+_FIRST = "_first_fetched_utc"  # each kept row's first fetch of the official page it shows
 _SOURCE = f"{SOURCE}/{TABLE}"
+_CLOCK = f"{_SOURCE}.{_OFFICIAL}, else snapshot_utc"
+_AVAIL_NOTE = (
+    "the latest, over the race's rows the board read, of each row's first fetch of the official "
+    "page it shows"
+)
 _TS = pa.timestamp("us", "UTC")
 _RUNNER_TYPES = {
     "stamp_utc": _TS,
@@ -159,7 +174,8 @@ def _days(year: int, spine: pd.DataFrame) -> Iterator[pa.Table]:
             count("missing_day_file", 1)
             continue
         add_input(path)
-        yield pq.read_table(path, columns=_READ, filters=_FILTERS)
+        columns = _READ + [_OFFICIAL] * (_OFFICIAL in pq.read_schema(path).names)
+        yield pq.read_table(path, columns=columns, filters=_FILTERS)
 
 
 def _boards(
@@ -172,20 +188,31 @@ def _boards(
         frame = table.select(["race_id", "pool", "combination", "fetched_utc"]).to_pandas()
         fetched = pd.to_datetime(frame["fetched_utc"], utc=True)
         snap = pd.to_datetime(table.column("snapshot_utc").to_pandas(), utc=True)
+        clock = snap  # the page clock: the official time, else the capture's (_page_clock)
+        if _OFFICIAL in table.column_names:
+            official = pd.to_datetime(table.column(_OFFICIAL).to_pandas(), utc=True)
+            clock = official.where(official.notna(), snap)
+        frame["clock"] = clock
         post = pd.to_datetime(frame["race_id"].map(posts), utc=True)
         for cp in checkpoints:
             cutoff = post - pd.Timedelta(minutes=CHECKPOINTS[cp])
-            used = (fetched.notna() & (snap <= cutoff) & (fetched <= post)).to_numpy(dtype=bool)
+            used = (fetched.notna() & (clock <= cutoff) & (fetched <= post)).to_numpy(dtype=bool)
+            seen = frame.loc[used]
+            # each row's first fetch of the official page it shows: a re-poll keeps the first
+            first = seen.groupby(["race_id", "pool", "combination", "clock"], dropna=False)[
+                "fetched_utc"
+            ].transform("min")
             # the latest of each (race_id, pool, combination) by fetch time, ties the later row
             # (as board.snapshot._latest takes them), back in file order
             kept = (
-                frame.loc[used]
-                .sort_values("fetched_utc", kind="stable")
+                seen.sort_values("fetched_utc", kind="stable")
                 .drop_duplicates(["race_id", "pool", "combination"], keep="last")
                 .index.sort_values()
             )
             races: dict[str, list[dict[str, Any]]] = {}
-            for row in table.take(pa.array(kept.to_numpy(), pa.int64())).to_pylist():
+            rows = table.take(pa.array(kept.to_numpy(), pa.int64())).to_pylist()
+            for row, at in zip(rows, first.loc[kept], strict=True):
+                row[_FIRST] = at.to_pydatetime()
                 races.setdefault(row["race_id"], []).append(row)
             for race_id, rows in races.items():
                 logged = _logged(race_id, rows, posts[race_id].to_pydatetime(), CHECKPOINTS[cp])
@@ -202,14 +229,15 @@ def _logged(race_id: str, rows: list[dict[str, Any]], post: datetime, k: int) ->
     return _Logged(
         board=board,
         post=post,
-        avail=max(fetched for fetched, _ in latest.values()),
+        avail=max(row[_FIRST] for _, row in latest.values()),
         rows={key: row for key, (_, row) in latest.items()},
     )
 
 
 def _clock(row: dict[str, Any]) -> datetime:
-    """The row's page clock: in a compacted file, its snapshot_utc."""
-    clock = _instant(row["snapshot_utc"])
+    """The row's page clock: its source_update_utc (the page's official time), else its
+    snapshot_utc (`board.snapshot._page_clock`)."""
+    clock = _page_clock(row)
     assert clock is not None  # live_checkpoint keeps only rows with one
     return clock
 
@@ -293,12 +321,12 @@ def _runner_columns(cp: str) -> list[Column]:
         ),
         feature(
             "stamp_utc",
-            f"{_SOURCE}.snapshot_utc (WIN, else PLACE)",
+            f"{_CLOCK} (WIN, else PLACE)",
             "the page clock of the runner's WIN row on the board (its PLACE row's without one)",
         ),
         feature(
             "age_s",
-            f"spine.post_utc - {_SOURCE}.snapshot_utc",
+            f"spine.post_utc - ({_CLOCK})",
             "seconds from the page clock to the scheduled post",
         ),
         feature("win_odds", f"{_SOURCE}.odds (WIN)", "null where unpriced or scratched"),
@@ -316,7 +344,7 @@ def _runner_columns(cp: str) -> list[Column]:
             "timestamp[us, UTC]",
             f"{_SOURCE}.fetched_utc",
             rule,
-            note="the latest fetched_utc among the race's rows the board read",
+            note=_AVAIL_NOTE,
         ),
         Column(
             f"has_{name}",
@@ -386,18 +414,18 @@ def _pair_columns() -> list[Column]:
             f"{_SOURCE}.combination",
             "'a,b' with a < b (QUINELLA), 'x,y' with x <= y (BRACKET_QUINELLA, brackets)",
         ),
-        column("checkpoint", "key", f"{_SOURCE}.snapshot_utc", "t3 or t2"),
-        column("stamp_utc", "feature", f"{_SOURCE}.snapshot_utc", "the pair row's page clock"),
+        column("checkpoint", "key", _CLOCK, "t3 or t2"),
+        column("stamp_utc", "feature", _CLOCK, "the pair row's page clock"),
         column(
             "avail_utc",
             "avail",
             f"{_SOURCE}.fetched_utc",
-            "the latest fetched_utc among the race's rows the board read",
+            _AVAIL_NOTE,
         ),
         column(
             "age_s",
             "feature",
-            f"spine.post_utc - {_SOURCE}.snapshot_utc",
+            f"spine.post_utc - ({_CLOCK})",
             "seconds from the pair row's page clock to the scheduled post",
         ),
         column(

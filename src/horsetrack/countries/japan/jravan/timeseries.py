@@ -240,6 +240,7 @@ def _rows(table: pa.Table, races: pa.Table, paid: pa.Table) -> pa.Table:
     match = pc.index_in(_join_key(table), value_set=paid["key"])
     columns = {
         "fetched_utc": pa.nulls(n, _UTC),
+        "source_update_utc": pa.nulls(n, _UTC),  # JV-Data prints no page clock (#1256)
         "post_utc": post,
         "minutes_to_post": minutes,
         "is_final_capture": pa.array(final, pa.bool_()),

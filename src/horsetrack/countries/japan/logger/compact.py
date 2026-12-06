@@ -11,6 +11,11 @@ Python dict per row (a tier-2 day runs to millions of rows):
 
 - race_id, venue, race_no, pool, combination: venue is the log file's; race_no from the race_id.
 - snapshot_utc, fetched_utc: as logged, tz-aware UTC; fetched_utc null when absent or null.
+  snapshot_utc is the capture's time, fetched_utc the page's fetch.
+- source_update_utc (#1256): the JRA page's official as-of time, as logged, tz-aware UTC; null when
+  absent or null (a page that prints none, the final state's among them), never filled from
+  snapshot_utc or fetched_utc. It is the page clock (docs/specs/board-at-t.md): one official board
+  polled twice shows the same source_update_utc under two snapshot_utc values.
 - post_utc: the *scheduled* post time from the venue's own sidecar, by race number; not the actual
   off. Where the sidecar has no entry for the race (or there is no sidecar), the meeting's stored
   race card (`processed/jra/upcoming/jra_<date>_<VENUE>/races.parquet`, `post_time_local`, Tokyo
@@ -25,9 +30,10 @@ Python dict per row (a tier-2 day runs to millions of rows):
   `processed/<source>/dividends.parquet`; null without a match or without the table.
 - is_final_state (`DAY_SCHEMA` only): the logged row shows the page's final state
   (docs/specs/board-at-t.md, `board.snapshot._is_final`: `source_update_utc` null and 最終オッズ
-  in `page_state` or `status_raw`), the two fields compaction does not keep (#411). The day file
-  is `DAY_SCHEMA`, `SCHEMA` (shared with the JRA-VAN series, `jravan/timeseries.py`, which records
-  no page state) plus this column; a reader of `SCHEMA`'s columns reads either.
+  in `page_state` or `status_raw`), read from the logged row since compaction does not keep
+  `page_state` (#411). The day file is `DAY_SCHEMA`, `SCHEMA` (shared with the JRA-VAN series,
+  `jravan/timeseries.py`, which records no page state and writes source_update_utc null) plus this
+  column; a reader of `SCHEMA`'s columns reads either.
 
 Identical logs give identical bytes: rows are sorted on their content, the schema is fixed, and the
 file carries no wall-clock metadata.
@@ -64,6 +70,7 @@ SCHEMA = pa.schema(
         ("combination", pa.string()),
         ("snapshot_utc", _UTC),
         ("fetched_utc", _UTC),
+        ("source_update_utc", _UTC),  # the page's official as-of time (#1256)
         ("post_utc", _UTC),
         ("minutes_to_post", pa.float64()),  # to the scheduled post, not the actual off
         ("odds", pa.float64()),
@@ -89,6 +96,7 @@ _SORT_COLUMNS = (
     "snapshot_utc",
     "venue",
     "fetched_utc",
+    "source_update_utc",
     "is_final_capture",
     "odds",
     "odds_hi",
@@ -187,6 +195,7 @@ def _record(row: dict[str, Any], venue: str, post_times: dict[int, datetime]) ->
         "combination": row.get("combination"),
         "snapshot_utc": snapshot,
         "fetched_utc": fetched,
+        "source_update_utc": _instant(row.get("source_update_utc")),
         "post_utc": post,
         "minutes_to_post": minutes,
         "odds": _number(row.get("odds")),
