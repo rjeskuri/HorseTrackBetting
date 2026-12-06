@@ -358,10 +358,11 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   running style and projected pace, market-relative form, layoffs, changes since the last run, mining DM/TM);
   `speed_figure_validation.py` (`run_validation`: Spearman of `figure_best3` against finish order, private
   report, `docs/experiments/speed-figure-japan.md`).
-- Market (#1212, spec 2.1): `market.py` (the concept `market` on the odds checkpoint grid: Win and Place ln
-  shares, moves, phases, late share, velocity and acceleration on distinct stamps, the fresher of JRA-VAN and
-  Team-Nave with a source flag, cross-pool Harville gaps for Place, Quinella, Bracket, Wide, Exacta and Trio, pool
-  totals, growth, new money and money ratios; a live builder from our logs; `coverage_report`, private).
+- Market (#1212, spec 2.1): `market.py` (the concept `market` on the odds checkpoint grid from one official-board
+  stream of JRA-VAN, Team-Nave and our logs, a logged race from its logs alone: Win and Place ln shares and ranks,
+  moves, phases, late share, velocity, acceleration, updates and elapsed minutes on distinct boards, cross-pool
+  Harville gaps and gap velocity for Place, Quinella, Bracket, Wide, Exacta and Trio; a live builder from our logs;
+  `coverage_report` and `emulation_report`, private).
 - Connections (#1236, spec 2.3): `connections.py` (the concept `connections`: jockey and trainer decayed win and
   top-3 rates and A/E against the final price, shrunk with exposure, by surface x SMILE band, venue, situation and
   the jockey's price band; the jockey-trainer pair; the trainer by run and campaign index; `SPEC` frozen as

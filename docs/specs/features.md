@@ -294,25 +294,32 @@ the model step.
 
 ## The market concept: `market` (spec 2.1, #1212)
 
-`market.py` builds the market features on the odds checkpoint grid (`frame.checkpoints.GRID`), 248
-features, every value a float64. Inputs: `board_<cp>` (JRA-VAN Win, Place and pool totals) at every
-grid point, `tn_late_<cp>` (Team-Nave Win and Place, t15 to t1, from 2020), `pairs/pairs_board`
-(JRA-VAN Quinella and Bracket Quinella, read a month at a time), the card's `bracket` and the
-store table `teamnave_odds/<KIND>` (WIDE, UMATAN, SANFUKU, a race day at a time, out at stamp +
-Team-Nave's lag). Odds are read as stored (`board_<cp>`'s float32 widened, never rounded).
+`market.py` builds the market features on the odds checkpoint grid (`frame.checkpoints.GRID`), 194
+features, every value a float64, from one stream of official boards keyed by (race, pool, stamp).
+Its carriers: the grid blocks `board_<cp>` (JRA-VAN Win and Place) and `pairs/pairs_board`
+(Quinella, Bracket Quinella), the store table `teamnave_odds/<KIND>` (TAN, FUKU, WIDE, UMATAN,
+SANFUKU, a race day at a time) and our compacted logs `processed/jra/odds_timeseries/<day>`; plus
+the card's `bracket` and the logger lag model `reports/logger-board-lag.json`. Odds are never
+rounded; every price is compared and used at float32 precision. No feature reads a pool total.
 
-- **Times**: d = post - 3 or 10 min; a grid point's time is post - k min (t<k>), 00:00 JST (eve),
-  09:00 JST (morning) or its board's own stamp (open). Points after d, and every feature that needs
-  one, are `not_yet_available`; "d" in a name is the last point up to d (t3 at T-3, t10 at T-10).
-- **The board used at a point**: the freshest race stamp among both sources' boards at the points
-  up to it that are out by d; a stamp tie goes to JRA-VAN; Place comes from Win's board. Money
-  resolves among JRA-VAN boards only (Team-Nave has no totals). Quinella and Bracket Quinella take
-  the freshest `pairs_board` board the same way; Wide, Exacta and Trio the latest priced Team-Nave
-  snapshot stamped by a Team-Nave grid point up to the point and out by d.
+- **Times**: d = post - 3 or 10 min; a grid point's time is post - k min (t<k>), 00:00 JST of the
+  race date (eve), 09:00 JST (morning), or the pool's first board (open). Points after d, and every
+  feature that needs one, are `not_yet_available`; "d" in a name is t3 at T-3 and t10 at T-10.
+- **Availability**: a carried board is out at its stamp + its pool's lag in the logger lag model
+  (no other lag file is read); a logged board (stamp: the page clock to the minute) at its first
+  fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
+  otherwise the stamp is quarantined and the latest older board stands in. A race whose log rows
+  carry fetch times is built from its logs alone, in history and live alike; other races from the
+  carriers.
+- **The board at a point**: each pool's latest-stamped board out by the point's own time, taken
+  whole; a runner it lacks is `not_published`.
+- **Velocity on distinct boards**: windows W of 5 and 10 min, s = max(d - W, T-15); the boards used
+  are the pool's distinct boards that are its as-of board at some instant of [s, d]. Fewer than 2
+  (3 for accel) is `structurally_undefined`, none out by d `not_yet_available`.
 - **Reasons**: no board `not_yet_available`; a runner the board does not price (scratched or
-  unpriced) or a null pool total `not_published`; a zero denominator, too few distinct stamps, no
-  new money, a field too small to rank `structurally_undefined`; a Team-Nave pool before
-  2020-09-26 (by race date) `source_not_yet_existing`.
+  unpriced) `not_published`; a zero denominator, too few boards, a field too small to rank,
+  Bracket Quinella in a race of 8 or fewer runners `structurally_undefined`; Wide, Exacta and Trio
+  before 2020-09-26 (by race date) `source_not_yet_existing`.
 - **The Harville fit** (`_fit`): the maximum-likelihood strengths of a pool's normalised implied
   probabilities (Fisher scoring, no shrinkage), exact when the pool is priced by Harville. Place
   ranks the first 3 for 8+ priced runners, the first 2 for 5 to 7, none for 4 or fewer. A bracket
@@ -323,31 +330,28 @@ Team-Nave's lag). Odds are read as stored (`board_<cp>`'s float32 widened, never
 
 | Feature | Definition |
 |---|---|
-| `{win,place}_ln_share_<cp>` | ln q on the board used, q = (1/O) / sum (1/O) over the priced, unscratched runners (Place: `place_lo`) |
+| `{win,place}_ln_share_<cp>` | ln q on the board at cp, q = (1/O) / sum (1/O) over the priced, unscratched runners (Place: `place_lo`) |
+| `{win,place}_rank_<cp>` | 1 + the number of runners with a strictly larger share at cp |
 | `{win,place}_move_<a>_<b>` | level(b) - level(a), consecutive points; 0 when one board holds both |
 | `{win,place}_phase_<a>_<b>` | the same over open-morning, morning-t60, t60-t20, t20-t10, t10-t5, t5-d |
 | `{win,place}_late_share` | (level(d) - level(t20)) / (level(d) - level(open)) |
-| `{win,place}_velocity_<W>m`, `_accel_<W>m` | per minute on the distinct stamps used at the points in [d - W, d], W 5, 10, 20: newest minus oldest; 2 (v2 - v1) / (s3 - s1) on the newest three |
-| `{win,place}_updates_<W>m`, `_board_age_s` | the distinct stamps counted; d minus the stamp used at d (s) |
-| `tn_source_<cp>` | 1 when the board used at cp (t15, t10, t5..t1) is Team-Nave's |
-| `xp_<pool>_ln_implied_d`, `_gap_t15`, `_gap_d`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at t15 and d; gap_d - gap_t15 |
-| `money_<pool>_log1p_<cp>` | log1p of the race's win, place, quinella, bracket pool (yen) |
-| `money_<pool>_growth_<a>_<b>` | its difference over the six phases, negative increments kept |
-| `win_new_money_ratio_<a>_<b>` | ((q_b W_b - q_a W_a) / (W_b - W_a)) / q_a, (t60, t20) and (t20, d), q and W on one JRA-VAN board |
-| `money_<pool>_win_ln_ratio_d` | ln(pool / Win pool) at d, place, quinella, bracket |
+| `{win,place}_velocity_<W>m`, `_elapsed_<W>m` | (level on the newest board - level on the oldest) / the minutes between their stamps; those minutes |
+| `{win,place}_accel_<W>m`, `_updates_<W>m` | 2 (v2 - v1) / (s3 - s1) on the newest three boards; the number of boards used |
+| `{win,place}_board_age_s` | d minus the stamp of the board at d (s) |
+| `xp_<pool>_ln_implied_d`, `_gap_d`, `_gap_t15`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at d and (not Wide, Exacta, Trio) t15; gap_d - gap_t15 |
+| `xp_<pool>_gap_velocity_<W>m`, `_gap_elapsed_<W>m` | the gap on the newest and oldest pool boards of the velocity's rule, each against the Win board as-of at its instant (s for the board out by s, else its out time), over the minutes between the two pool boards' stamps; those minutes |
 
-The live builder (`live({"card": <spine rows plus "bracket">, "logs": <our logs>}, decision)`)
-resamples our logs to the grid with the frame's own rule (`DayCheckpoints`), a row out at the first
-fetch of its stamp and its odds widened from float32 as `board_<cp>` stores them, and runs the
-history's function; it has no Team-Nave input, so a day whose history holds Team-Nave boards or
-snapshots differs there. `coverage_report(decision, path=, years=)` writes the present and missing
-counts per year and feature through `write_report` (a private report). Each feature's full text,
-inputs, availability and era note are its `Feature` declaration.
+The live builder (`live({"card": <spine rows plus "bracket">, "logs": <our logs>}, decision)`) runs
+the history's per-day function on the day's logs, so a logged race replays exactly.
+`coverage_report(decision, path=, years=)` writes the present and missing counts per year and
+feature, and `emulation_report(days, path=)` the carriers' board at d against the logs' per pool
+and decision (same, conflict, older, newer, carrier_missing, logged_missing), both through
+`write_report` (private reports; a holdout day is refused). Each feature's full text, inputs,
+availability and era note are its `Feature` declaration.
 
-Rulings of #1212 (beyond those its tests pin): Quinella and Bracket Quinella stay JRA-VAN only
-(Team-Nave's UMAFUKU and WAKU have no grid block and no parity check yet); Place ranks two places
-for 5 to 7 priced runners and none for 4 or fewer; a scratched or unpriced runner and a null pool
-total are `not_published`; Wide uses its low end.
+Rulings of #1212 (beyond those its tests pin): Place ranks two places for 5 to 7 priced runners and
+none for 4 or fewer; a scratched or unpriced runner is `not_published`; Wide uses its low end; a
+pool board whose instant has no Win board out yet is not used for the gap velocity.
 
 ## The connections concept: `connections` (spec 2.3, #1236)
 
