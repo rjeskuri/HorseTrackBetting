@@ -294,7 +294,7 @@ the model step.
 
 ## The market concept: `market` (spec 2.1, #1212)
 
-`market.py` builds the market features on the odds checkpoint grid (`frame.checkpoints.GRID`), 194
+`market.py` builds the market features on the odds checkpoint grid (`frame.checkpoints.GRID`), 200
 features, every value a float64, from one stream of official boards keyed by (race, pool, stamp).
 Its carriers: the grid blocks `board_<cp>` (JRA-VAN Win and Place) and `pairs/pairs_board`
 (Quinella, Bracket Quinella), the store table `teamnave_odds/<KIND>` (TAN, FUKU, WIDE, UMATAN,
@@ -310,7 +310,9 @@ rounded; every price is compared and used at float32 precision. No feature reads
   fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
   otherwise the stamp is quarantined and the latest older board stands in. A race whose log rows
   carry fetch times is built from its logs alone, in history and live alike; other races from the
-  carriers.
+  carriers. At d a logged race's captures are merged and quarantined on its rows fetched by d only
+  (`fetched_utc`, else `snapshot_utc`), whatever rows the builder is handed, so a capture fetched
+  after d changes nothing at d.
 - **The board at a point**: each pool's latest-stamped board out by the point's own time, taken
   whole; a runner it lacks is `not_published`.
 - **Velocity on distinct boards**: windows W of 5 and 10 min, s = max(d - W, T-15); the boards used
