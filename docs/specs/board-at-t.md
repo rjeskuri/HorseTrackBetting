@@ -41,12 +41,14 @@ odds_timeseries/`, no `fetched_utc`) is in a bettor's hand only after its stamp 
 availability lag, and the captures stamped just before the post (the T-1/T-0 captures) are
 post-close. The rule is `boards.jravan_boards` in `config/availability.yaml`.
 
-- `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None)` reads `lag_s` and
-  `post_close_min` from the private lag file, `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json`
-  by default (resolved at the call), which #791's `horsetrack japan board-lag run` writes. A
-  missing file is `BoardLagUnknown`, naming that command; a value that is not a whole number of at
-  least 0 is a ValueError. The values are JRA-VAN-derived and never appear in the repository
-  (D21).
+- `BoardLag(lag_s, post_close_min)`. `load_board_lag(path=None, *, pool=None)` reads `lag_s` and
+  `post_close_min` from the private lag file, by default (`board_lag_path()`, resolved at the call)
+  `$HORSETRACK_DATA_DIR/reports/logger-board-lag.json` when it exists (#1257's `horsetrack japan
+  logger-lag run`: the logger's first fetch of each official stamp), else
+  `$HORSETRACK_DATA_DIR/reports/jravan-board-lag.json` (#791's `horsetrack japan board-lag run`).
+  With `pool`, the values of the file's `pools[pool]` entry when it has one, else the top-level
+  (WIN) ones. A missing file is `BoardLagUnknown`, naming both commands; a value that is not a
+  whole number of at least 0 is a ValueError. The values never appear in the repository (D21).
 - `board_at(rows, race_id, t, post_utc=post, jravan_lag=lag)`: a row without a fetch time
   (`fetched_utc` null or absent) is available at `snapshot_utc + lag_s`, and a row stamped fewer
   than `post_close_min` minutes before `post_utc` (the keyword, not the row's own post) is on no
@@ -99,8 +101,8 @@ pool's close behind both.
   row out by the decision.
 - A row is out at its `fetched_utc`, else at its stamp + `lag_s`; a board at its first row's. The
   lag is the caller's, per source (JRA-VAN history: the JRA-VAN lag file; Team-Nave history:
-  Team-Nave's own calibrated lag, `teamnave.parity.load_lag()`, #1147; our logs: 0, the fetch
-  time).
+  Team-Nave's own calibrated lag, `teamnave.parity.load_lag()`, #1147, or under the Team-Nave
+  blocks' rule 3 the logger lag model of the pool, #1258; our logs: 0, the fetch time).
 - Both predicates first: the eligible boards are those stamped at or before the cutoff and out by
   the decision, inclusive (out exactly at the decision counts). The choice is made among them
   only, so a newer board not yet out is never waited for and a late response carrying an older
@@ -127,6 +129,35 @@ stay reproducible):
 - `models.v0.nowcast_t6_v2.nowcast_t6_live` (rule 2): the T-11 and T-6 boards
   `live_checkpoint_by_stamp`'s at `now`, the packs on the rows out by `now`, each at its stamp
   (rule 1, the older reader: the page clock with no lag).
+
+## The grid blocks at a fixed decision (#1258)
+
+The frame's grid blocks select, at each checkpoint's fixed wall-clock decision time, the latest
+coherent board of each pool available by then (docs/feature-spec.md 2.1). The decision is never
+moved by a lag: post - k min at `t<k>`, 00:00 JST of the race date at eve, 09:00 JST at morning;
+'open' stays each pool's first board. Availability is first, the choice second:
+
+- A board is the rows of one (race, pool, stamp). It is out at its stamp + the pool's lag
+  (history: the logger lag model, `board.snapshot.load_board_lag(pool=P)` of
+  `reports/logger-board-lag.json`, #1257, its `pools[P]` entry else its top level) or at the first
+  fetch of that official page (our logs).
+- Eligible: out by the decision (inclusive) and not post-close (a history row stamped fewer than
+  the pool's `post_close_min` minutes before the post is on no board); both filters before the
+  choice. The choice is the latest eligible stamp with a price per (race, pool), and only that
+  stamp's combinations: a combination the board lacks is absent (a runner has no price there),
+  never filled from an older stamp; a pool total comes from its own pool's chosen board. A board
+  without a price is passed over for the latest older priced eligible one, and the runners such a
+  page names `SCR` stay scratched; a partial priced board is taken as it is. Each pool keeps its
+  own stamp, age (decision - stamp) and availability.
+- The rule is versioned (`RULES` of each module), the older one kept for frozen studies:
+  `frame.checkpoints.checkpoint_rows(rule=2, pool_lags=)` (vectorised, the JRA-VAN day frames,
+  read by `board_<cp>` and the pair blocks under their rule 2), the log blocks' rule 2
+  (`board_available` per pool at decision post - k, lag 0, cutoff the decision to the minute, as
+  `live_checkpoint_by_stamp` at now = post - k) and the Team-Nave blocks' rule 3
+  (`board_available` at decision = cutoff = post - k with the logger lag of each pool). Rule 1 of
+  `checkpoint_rows` (the default, which `board/ensemble_live.py` and `models/v0/nowcast_folds.py`
+  read) picks per (pool, combination) the latest row stamped by the checkpoint and only then masks
+  by availability (docs/specs/frame.md, "The board checkpoint blocks").
 
 ## Final-state rule
 

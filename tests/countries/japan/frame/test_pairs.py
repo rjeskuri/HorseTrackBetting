@@ -59,6 +59,22 @@ Ticket #1199 (one checkpoint grid) amends the contract above:
 - `age_s` is the board's age at its checkpoint at every checkpoint (it was null at eve and
   morning): (checkpoint time - stamp_utc) in seconds, the checkpoint time post - k min at t<k>,
   00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open (0).
+
+Ticket #1258 versions the selection rule. `pairs.blocks(*, rule)` gives the pair blocks
+(`pairs_board` and every `pairs_<cp>`, the same names) under rule 1 or 2; the registry's are rule
+2's. Everything above is rule 1, kept for frozen studies; the tests above pin it (the autouse
+`legacy_rule` fixture puts `pairs.blocks(rule=1)` in the registry's place). Rule 2:
+- The lag is the logger model, `board.snapshot.load_board_lag()` (`reports/logger-board-lag.json`
+  when it exists), each pool's `load_board_lag(pool=P)` (its `pools[P]` entry, else the top level).
+- At t<k> (decision post - k min, never moved by the lag) each pool's board, QUINELLA,
+  BRACKET_QUINELLA, WIN and PLACE alike, is its own latest stamp out by the decision (stamp + that
+  pool's lag_s <= post - k) and not post-close, taken whole; 'open' is each pool's first board.
+- `pairs_board`: a pair row's `stamp_utc` is its pool's board's, `avail_utc` that stamp + its
+  pool's lag_s, `age_s` (post - k) - stamp_utc (0 at open), `pool_yen` its pool's total on that
+  board; a QUINELLA pair naming a runner scratched on the race's WIN or PLACE board has null odds.
+- `pairs_<cp>`: the shares and ranks of those boards; `pairs_<cp>_avail_utc` the latest
+  availability among the race's QUINELLA, BRACKET_QUINELLA, WIN and PLACE boards, so at or before
+  post - k.
 """
 
 from __future__ import annotations
@@ -98,6 +114,7 @@ from horsetrack.countries.japan.frame.blocks import pairs as pairs_block
 import frame_synth as fs
 from frame_synth import Race, Runner
 
+REGISTERED = pairs_block.BLOCKS  # the registry's pair blocks, as imported (#1258: rule 2's)
 QN = "QUINELLA"
 BQ = "BRACKET_QUINELLA"
 POOL_TOTAL = "__pool__"
@@ -610,11 +627,20 @@ def world(data: Path, lag: BoardLag, boards: tuple[Board, ...] = DAY_BOARDS) -> 
 
 
 @pytest.fixture
-def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def registered_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty data dir under the registry's own pair blocks (#1258: rule 2's)."""
     root = (tmp_path / "data").resolve()
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
     hold(monkeypatch, frozenset())
     return root
+
+
+@pytest.fixture
+def data(registered_data: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty data dir under rule 1: #1258 keeps the frozen blocks the tests of #901 and #1199
+    pin, `pairs.blocks(rule=1)`, standing in the registry's place."""
+    monkeypatch.setattr(pairs_block, "BLOCKS", tuple(pairs_block.blocks(rule=1)))
+    return registered_data
 
 
 def hold(monkeypatch: pytest.MonkeyPatch, held: frozenset[date]) -> list[date]:
@@ -1280,3 +1306,160 @@ def test_describe_covers_every_built_column(data: Path) -> None:
         assert pq.read_schema(block_file(data, name, 2025)).names == [
             c.name for c in found[name].columns()
         ], name
+
+
+# ---------------------------------------------------------------------------------------------
+# #1258: rule 2, each pool's own board out by the decision (the registered blocks)
+# ---------------------------------------------------------------------------------------------
+
+# post 15:40 JST = 06:40Z on 2025-03-08: a board of every pool every minute from post - 30 to
+# post - 1; brackets 1,1,2,3 (bracket pairs 1,1 1,2 1,3 2,3); horse 4 scratched from post - 5
+RP_POST = fs.utc("2025-03-08T06:40:00Z")
+
+
+def rp_stamp(m: int) -> str:
+    return (RP_POST - timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%MZ")
+
+
+RP = Board(
+    "jra:2025-03-08:TOK:11",
+    "15:40",
+    ("2022100111", "2022100112", "2022100113", "2022100114"),
+    (1, 1, 2, 3),
+    tuple(rp_stamp(m) for m in range(30, 0, -1)),
+    {},
+    scratched_from=((4, rp_stamp(5)),),
+)
+# the logger lag model: the top level (WIN, and PLACE, which has no entry) and its pair pools
+RULE_2_TOP = BoardLag(lag_s=120, post_close_min=3)
+RULE_2_POOLS = {QN: BoardLag(lag_s=200, post_close_min=3), BQ: BoardLag(lag_s=30, post_close_min=3)}
+JRAVAN_DECOY = BoardLag(lag_s=60, post_close_min=3)  # rule 1's file, never read by rule 2
+
+
+def write_logger_lag(data: Path) -> None:
+    def entry(lag: BoardLag) -> dict:
+        return {"lag_s": lag.lag_s, "post_close_min": lag.post_close_min}
+
+    payload = {
+        **entry(RULE_2_TOP),
+        "pools": {"WIN": entry(RULE_2_TOP), **{p: entry(v) for p, v in RULE_2_POOLS.items()}},
+        "family_id": "japan-logger-lag-v1",
+        "note": "synthetic",
+    }
+    path = data / "reports" / "logger-board-lag.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def rule_2_lag(pool: str) -> BoardLag:
+    return RULE_2_POOLS.get(pool, RULE_2_TOP)
+
+
+def out_minutes(k: int, lag: BoardLag) -> int:
+    """Minutes before the post of the latest whole-minute stamp out by post - k (stamp + lag_s
+    <= post - k), not post-close."""
+    return max(k + -(-lag.lag_s // 60), lag.post_close_min)
+
+
+def rule_2_boards(cp: str) -> dict[str, int] | None:
+    """Pool -> minutes before the post of RP's board at `cp` under rule 2 (open: the first
+    board, post - 30); None where RP has no board (every pool alike in this fixture)."""
+    if cp == "open":
+        return dict.fromkeys(("WIN", "PLACE", QN, BQ), 30)
+    if cp not in MINUTES:
+        return None  # eve and morning: nothing before post - 30
+    chosen = {pool: out_minutes(MINUTES[cp], rule_2_lag(pool)) for pool in ("WIN", "PLACE", QN, BQ)}
+    return None if max(chosen.values()) > 30 else chosen
+
+
+def rule_2_expected(cp: str) -> tuple[dict[tuple, dict], dict[int, dict | None]]:
+    """RP's pairs_board rows and pairs_<cp> values at `cp` under rule 2, from the stamps alone."""
+    chosen = rule_2_boards(cp)
+    if chosen is None:
+        return {}, {h: {"has": 0} for h in RP.nos}
+    win_stamp = rp_stamp(chosen["WIN"])
+    gone = {h for h in RP.nos if RP.scratched(h, win_stamp)}
+    panel: dict[tuple, dict] = {}
+    avail = []
+    for pool, pairs in ((QN, RP.qn_pairs()), (BQ, RP.bq_pairs())):
+        text = rp_stamp(chosen[pool])
+        at = fs.utc(text)
+        out = at + timedelta(seconds=rule_2_lag(pool).lag_s)
+        avail.append(out)
+        d = at if cp == "open" else RP_POST - timedelta(minutes=MINUTES[cp])
+        age = (d - at).total_seconds()
+        for pair in pairs:
+            named = pool == QN and bool(gone & set(pair))
+            panel[(RP.race_id, pool, pair_text(pair), cp)] = {
+                "stamp_utc": at,
+                "avail_utc": out,
+                "age_s": float(age),
+                "odds": None if named else RP.day_odds(pool, pair, text),
+                "pool_yen": RP.total(pool, text),
+            }
+    for pool in ("WIN", "PLACE"):
+        avail.append(fs.utc(rp_stamp(chosen[pool])) + timedelta(seconds=rule_2_lag(pool).lag_s))
+    live = [h for h in RP.nos if h not in gone]
+    qn = {
+        p: panel[(RP.race_id, QN, pair_text(p), cp)]["odds"]
+        for p in RP.qn_pairs()
+        if panel[(RP.race_id, QN, pair_text(p), cp)]["odds"] is not None
+    }
+    bq = {p: panel[(RP.race_id, BQ, pair_text(p), cp)]["odds"] for p in RP.bq_pairs()}
+    qn_total, bq_total = sum(1 / o for o in qn.values()), sum(1 / o for o in bq.values())
+    qn_share = {h: sum(1 / o for p, o in qn.items() if h in p) / qn_total for h in live}
+    bracket = {x: sum(1 / o for p, o in bq.items() if x in p) / bq_total for x in set(RP.brackets)}
+    bq_share = {h: bracket[RP.brackets[h - 1]] for h in live}
+    qn_rank, bq_rank = min_rank(qn_share), min_rank(bq_share)
+    summary: dict[int, dict | None] = {h: None for h in RP.nos}
+    for h in live:
+        summary[h] = {
+            "share": qn_share[h],
+            "rank": qn_rank[h],
+            "min_odds": min(o for p, o in qn.items() if h in p),
+            "bq_share": bq_share[h],
+            "bq_rank": bq_rank[h],
+            "avail": max(avail),
+            "has": 1,
+        }
+    return panel, summary
+
+
+def test_rule_2_gives_each_pair_pool_its_own_board_out_by_the_decision(
+    registered_data: Path,
+) -> None:
+    """The registered pair blocks on RP under the logger model (QUINELLA 200 s, BRACKET_QUINELLA
+    30 s, WIN and PLACE 120 s): at t3 the Quinella pairs read the board stamped post - 7, the
+    bracket pairs post - 4 and the scratches the WIN and PLACE boards of post - 5 (horse 4 out
+    from there), each pool's availability at or before post - 3. Rule 1 would read post - 3 for
+    every pool, out after its checkpoint."""
+    data = registered_data
+    assert pairs_block.BLOCKS is REGISTERED
+    world(data, JRAVAN_DECOY, (RP,))
+    write_logger_lag(data)
+    build(2025)
+    got = {tuple(r[k] for k in PANEL_KEY): r for r in rows_of(data, PAIRS, 2025)}
+    want: dict[tuple, dict] = {}
+    for cp in pair_checkpoints():
+        want |= rule_2_expected(cp)[0]
+    # by hand at t3: Quinella post - 7, bracket post - 4, horse 4's Quinella pairs unpriced
+    t3 = rule_2_expected("t3")[0]
+    assert t3[(RP.race_id, QN, "1,2", "t3")]["stamp_utc"] == fs.utc("2025-03-08T06:33Z")
+    assert t3[(RP.race_id, BQ, "1,2", "t3")]["stamp_utc"] == fs.utc("2025-03-08T06:36Z")
+    assert t3[(RP.race_id, QN, "1,4", "t3")]["odds"] is None
+    assert set(got) == set(want), sorted(set(got) ^ set(want))[:6]
+    for key, values in want.items():
+        for name, value in values.items():
+            assert same(got[key][name], value), (key, name, got[key][name], value)
+    for key, row in got.items():
+        cp = key[3]
+        if cp in MINUTES:
+            assert row["avail_utc"] <= RP_POST - timedelta(minutes=MINUTES[cp]), key
+    for cp in pair_checkpoints():
+        rows = summary_rows(data, cp, 2025, (RP,))
+        summary = rule_2_expected(cp)[1]
+        for h in RP.nos:
+            check_summary(rows[(RP.race_id, h)], summary[h], cp, (cp, h))
+            out = rows[(RP.race_id, h)][f"pairs_{cp}_avail_utc"]
+            if cp in MINUTES and not missing(out):
+                assert out <= RP_POST - timedelta(minutes=MINUTES[cp]), (cp, h)

@@ -29,7 +29,12 @@ import pyarrow.parquet as pq
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import is_holdout_day
-from horsetrack.countries.japan.board.snapshot import LAG_FILE, BoardLag, load_board_lag
+from horsetrack.countries.japan.board.snapshot import (
+    LAG_FILE,
+    BoardLag,
+    board_lag_path,
+    load_board_lag,
+)
 from horsetrack.countries.japan.frame.checkpoints import is_scratch, kept_captures
 from horsetrack.countries.japan.frame.rules import block_rule
 from horsetrack.countries.japan.frame.spec import Block, Column, add_input, count, frame_dir
@@ -100,6 +105,18 @@ def board_lag() -> BoardLag:
     lag = load_board_lag(lag_path)
     add_input(lag_path)
     return lag
+
+
+def pool_lags(pools: Iterable[str]) -> tuple[BoardLag, dict[str, BoardLag]]:
+    """#1258: the logger lag model (`board.snapshot.load_board_lag()`: `reports/logger-board-
+    lag.json`, family japan-logger-lag-v1, when it exists) and each of `pools`' own lag (the file's
+    `pools[P]` entry, else its top level), the file made an input of the build (BoardLagUnknown
+    without one)."""
+    lag_path = board_lag_path()
+    lag = load_board_lag(lag_path)
+    lags = {pool: load_board_lag(lag_path, pool=pool) for pool in pools}
+    add_input(lag_path)
+    return lag, lags
 
 
 def spine_runners(spine: pd.DataFrame) -> pd.DataFrame:

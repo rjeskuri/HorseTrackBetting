@@ -9,8 +9,14 @@ Contract pinned here (the coder follows it):
   `logger.compact.DAY_SCHEMA`), one per spine day, and never a holdout day's file
   (`is_holdout_day` on the day, looked up at the call), even when the spine handed in names it.
 - The board of a race at t<k> (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
-  post_utc=post, k=k, now=post)` on the day file's rows. In a compacted file the page clock is the
-  row's snapshot_utc (the file has no source_update_utc).
+  post_utc=post, k=k, now=post)` on the day file's rows. The page clock is the row's
+  `source_update_utc` (the JRA page's official as-of time, kept by compaction since #1256), else
+  its snapshot_utc (docs/specs/board-at-t.md); the fixtures of #902 carry none, so theirs is the
+  snapshot.
+- (#1256) One official board polled twice is one board: its stamp and age come from the official
+  time, the checkpoint picks it by the official time (never the capture's snapshot_utc), and its
+  availability is the first fetch of that official board, not a re-poll's (each row's first fetch
+  of the official page it shows; the board's `avail_utc` the latest of those).
 - `log_<cp>`, per spine runner (its horse_no):
   - `log_<cp>_stamp_utc`: the page clock of the runner's WIN row on the board (its PLACE row's
     without one; an SCR row counts) - Ruling (reversible, this test-author's), as `board_<cp>`;
@@ -38,6 +44,22 @@ Contract pinned here (the coder follows it):
 All data is synthetic, written under tmp_path (HORSETRACK_DATA_DIR points there); the holdout days
 are a stand-in for `is_holdout_day`. Expected values are worked out by hand from the capture tables
 below, and also checked against `live_checkpoint` on the file's own rows.
+
+Ticket #1258 versions the selection rule. `logs.blocks(*, rule)` gives `log_t3`, `log_t2` and
+`log_pairs` (the same names) under rule 1 or 2; the registry's are rule 2's. Everything above is
+rule 1, kept for frozen studies, and the tests above pin it (`hold` puts `logs.blocks(rule=1)` in
+the registry's place). Rule 2, the live board at the fixed decision d = post - k min:
+- Only rows fetched at or before d are read. Per pool, the board is the latest official page (its
+  page clock) whose first fetch is at or before d, and only that page's rows (a runner the page
+  does not show has no price there, never one from an older page); its availability is that
+  first fetch.
+- `log_<cp>`: `stamp_utc` and `age_s` (d - stamp, seconds) are the race's WIN page's; `win_odds`
+  from the WIN page, `place_lo`/`place_hi` from the PLACE page; and, as `board_<cp>` under rule 2,
+  `_win_avail_utc` (the WIN page's first fetch), `_place_stamp_utc`, `_place_age_s` and
+  `_place_avail_utc` (the PLACE page's). `_avail_utc` is the latest availability of the boards
+  used, so at or before d.
+- `log_pairs`: each pair's `stamp_utc` is its pool's page's, `age_s` d - that stamp, `avail_utc`
+  at or before d.
 """
 
 from __future__ import annotations
@@ -57,7 +79,7 @@ import pytest
 
 import horsetrack.core.eval.holdout as holdout_module
 from horsetrack.core import paths
-from horsetrack.countries.japan.board.snapshot import live_checkpoint
+from horsetrack.countries.japan.board.snapshot import live_checkpoint, live_checkpoint_by_stamp
 from horsetrack.countries.japan.logger.compact import DAY_SCHEMA
 
 # isort: split
@@ -77,6 +99,7 @@ from horsetrack.countries.japan.frame.blocks import logs as logs_block
 import frame_synth as fs
 from frame_synth import Race, Runner
 
+REGISTERED = logs_block.BLOCKS  # the registry's log blocks, as imported (#1258: rule 2's)
 YEAR = 2026
 KEYS = ("race_id", "horse_id")
 CPS = {"t3": 3, "t2": 2}
@@ -383,9 +406,11 @@ def world(data: Path, logs: tuple[Log, ...] = LOGS) -> None:
 
 
 def hold(monkeypatch: pytest.MonkeyPatch, held: frozenset[date]) -> list[date]:
-    """Make exactly `held` the holdout days, for the store reader and the log blocks alike."""
+    """Make exactly `held` the holdout days, for the store reader and the log blocks alike; and
+    (#1258) put rule 1's blocks, which the tests of #902 and #1256 pin, in the registry's place."""
     asked = fs.stand_in(monkeypatch, held)
     monkeypatch.setattr(logs_block, "is_holdout_day", holdout_module.is_holdout_day, raising=False)
+    monkeypatch.setattr(logs_block, "BLOCKS", tuple(logs_block.blocks(rule=1)))
     return asked
 
 
@@ -947,3 +972,408 @@ def test_describe_covers_every_built_column(data: Path) -> None:
     for name in ("stamp_utc", "avail_utc"):
         kind = schema.field(name).type
         assert pa.types.is_timestamp(kind) and kind.tz in ("UTC", "+00:00"), (name, kind)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1256: one official board polled twice is one board, aged and picked by its official time
+# ---------------------------------------------------------------------------------------------
+
+# The day file's schema with the official page time: DAY_SCHEMA once #1256 adds the column.
+OFFICIAL_SCHEMA = (
+    DAY_SCHEMA
+    if "source_update_utc" in DAY_SCHEMA.names
+    else DAY_SCHEMA.append(pa.field("source_update_utc", pa.timestamp("us", tz="UTC")))
+)
+OFF_DAY = date(2026, 11, 14)
+OFF_RACE = "jra:2026-11-14:TOK:11"  # post 15:40 JST = 06:40Z
+OFF_POST = fs.utc("2026-11-14T06:40:00Z")
+OFF_HORSES = ("2024100111", "2024100112", "2024100113")
+OFF_PAIR = (1, 2)
+# Each page of a poll is fetched this many seconds after the poll's first fetch (WIN first, the
+# Quinella page last): the board's avail_utc is the latest page of the poll it reads.
+OFF_PAGE_S = {WIN: 0, PLACE: 3, QN: 5}
+
+
+@dataclass(frozen=True)
+class Official:
+    """One official board: its page time (seconds from the post; None: the page printed none) and
+    its polls, each (first fetch, snapshot_utc) in seconds from the post. Every poll of a board
+    shows the same prices; `n` sets them, so boards differ."""
+
+    n: int
+    clock: int | None
+    polls: tuple[tuple[int, int], ...]
+
+
+def off_win(h: int, n: int) -> float:
+    return round(2.0 + h + 0.5 * n, 2)
+
+
+def off_place(h: int, n: int) -> tuple[float, float]:
+    lo = round(1.1 + 0.1 * h + 0.05 * n, 3)
+    return lo, round(lo + 0.3, 3)
+
+
+def off_qn(n: int) -> float:
+    return round(5.0 + 1.25 * n, 2)
+
+
+def off_total(n: int) -> float:
+    return float(100_000 + 1_000 * n)
+
+
+def off_at(seconds: int) -> datetime:
+    return OFF_POST + timedelta(seconds=seconds)
+
+
+# Board A, official post - 400 s, polled twice well before T-3. Board B, official post - 200 s
+# (before T-3's cutoff, post - 180 s): its first poll's pages are fetched from post - 185 s but the
+# capture's snapshot_utc is post - 176 s, past the cutoff; re-polled at post - 130 s (between
+# the cutoffs) and post - 65 s (past T-2). Board C, official post - 90 s (past T-2's cutoff, post
+# - 120 s), fetched before the post: on neither board.
+BOARD_A = Official(0, -400, ((-395, -390), (-335, -330)))
+BOARD_B = Official(1, -200, ((-185, -176), (-130, -125), (-65, -60)))
+BOARD_C = Official(2, -90, ((-85, -80),))
+OFF_BOARDS = (BOARD_A, BOARD_B, BOARD_C)
+
+
+def official_rows(boards: tuple[Official, ...] = OFF_BOARDS, race_id: str = OFF_RACE) -> list[dict]:
+    """Every row of every poll, in OFFICIAL_SCHEMA's columns."""
+    rows = []
+    for board in boards:
+        clock = None if board.clock is None else off_at(board.clock)
+        for first, snap in board.polls:
+
+            def base(
+                pool: str,
+                combination: str,
+                first: int = first,
+                snap: int = snap,
+                clock: datetime | None = clock,
+            ) -> dict:
+                fetched = off_at(first + OFF_PAGE_S[pool])
+                return {
+                    "race_id": race_id,
+                    "venue": fs.venue_of(race_id),
+                    "race_no": fs.race_no_of(race_id),
+                    "pool": pool,
+                    "combination": combination,
+                    "snapshot_utc": off_at(snap),
+                    "fetched_utc": fetched,
+                    "source_update_utc": clock,
+                    "post_utc": OFF_POST,
+                    "minutes_to_post": (OFF_POST - fetched).total_seconds() / 60,
+                    "is_final_capture": False,
+                    "is_final_state": False,
+                }
+
+            for h in range(1, len(OFF_HORSES) + 1):
+                lo, hi = off_place(h, board.n)
+                rows.append(base(WIN, str(h)) | {"odds": off_win(h, board.n)})
+                rows.append(base(PLACE, str(h)) | {"odds": lo, "odds_hi": hi})
+            rows.append(base(QN, "{},{}".format(*OFF_PAIR)) | {"odds": off_qn(board.n)})
+            rows.append(base(WIN, POOL_TOTAL) | {"investment": off_total(board.n)})
+    return rows
+
+
+def official_spine(race_id: str = OFF_RACE) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "race_id": [race_id] * len(OFF_HORSES),
+            "horse_id": list(OFF_HORSES),
+            "horse_no": list(range(1, len(OFF_HORSES) + 1)),
+            "race_date": [OFF_DAY] * len(OFF_HORSES),
+            "post_utc": [OFF_POST] * len(OFF_HORSES),
+        }
+    )
+
+
+@pytest.fixture
+def official_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A data dir whose 2026-11-14 day file holds OFF_BOARDS' polls, source_update_utc included."""
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    hold(monkeypatch, frozenset())
+    path = day_path(root, OFF_DAY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(official_rows(), schema=OFFICIAL_SCHEMA), path)
+    return root
+
+
+def build_official(name: str, spine: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The log block `name` built in process (its declared build) on the official spine."""
+    blocks = {block.name: block for block in logs_block.BLOCKS}
+    return blocks[name].build(YEAR, official_spine() if spine is None else spine)
+
+
+def official_runner(cp: str, spine: pd.DataFrame | None = None) -> dict[int, dict]:
+    """horse_no -> the built log_<cp> row of the official race."""
+    frame = build_official(f"log_{cp}", spine)
+    nos = {horse_id: n for n, horse_id in enumerate(OFF_HORSES, start=1)}
+    return {nos[row["horse_id"]]: row for row in frame.to_dict("records")}
+
+
+def official_pair(cp: str) -> dict:
+    frame = build_official(PAIRS)
+    rows = [
+        r
+        for r in frame.to_dict("records")
+        if r["race_id"] == OFF_RACE and r["pool"] == QN and r["checkpoint"] == cp
+    ]
+    assert [r["pair"] for r in rows] == ["{},{}".format(*OFF_PAIR)], rows
+    return rows[0]
+
+
+def test_a_board_polled_twice_is_one_board_stamped_and_aged_by_its_official_time(
+    official_day: Path,
+) -> None:
+    # T-3 and T-2 both read board B (official post - 200 s); B was polled three times, with
+    # snapshot_utc post - 176, - 125 and - 60 s, yet it is one board: stamp post - 200 s, age 200 s,
+    # whichever poll the checkpoint saw last.
+    for cp in CPS:
+        rows = official_runner(cp)
+        assert sorted(rows) == [1, 2, 3], (cp, rows)
+        for h, row in rows.items():
+            label = (cp, h)
+            assert row[f"has_log_{cp}"] == 1, label
+            assert utc_of(col(row, cp, "stamp_utc")) == off_at(BOARD_B.clock), label
+            assert col(row, cp, "age_s") == pytest.approx(200.0, abs=1e-6), label
+            assert col(row, cp, "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), label
+            lo, hi = off_place(h, BOARD_B.n)
+            assert col(row, cp, "place_lo") == pytest.approx(lo), label
+            assert col(row, cp, "place_hi") == pytest.approx(hi), label
+            assert row[pool_column(cp, WIN)] == pytest.approx(off_total(BOARD_B.n)), label
+        # the pair rows of the same board carry the same official stamp and age
+        pair = official_pair(cp)
+        assert utc_of(pair["stamp_utc"]) == off_at(BOARD_B.clock), cp
+        assert pair["age_s"] == pytest.approx(200.0, abs=1e-6), cp
+        assert pair["odds"] == pytest.approx(off_qn(BOARD_B.n)), cp
+
+
+def test_availability_is_the_first_fetch_of_the_official_board(official_day: Path) -> None:
+    # Board B's first poll fetched its pages from post - 185 s, its Quinella page last at post -
+    # 180 s; the re-polls (pages fetched to post - 125 s and post - 60 s, both before the post) do
+    # not move it: avail_utc is post - 180 s at T-3 and at T-2 alike, for runners and pairs.
+    first = off_at(BOARD_B.polls[0][0] + max(OFF_PAGE_S.values()))
+    assert first == fs.utc("2026-11-14T06:37:00Z")  # by hand
+    for cp in CPS:
+        for h, row in official_runner(cp).items():
+            got = utc_of(col(row, cp, "avail_utc"))
+            assert got == first, (cp, h, got)
+        assert utc_of(official_pair(cp)["avail_utc"]) == first, cp
+
+
+def test_the_checkpoint_board_is_picked_by_its_official_time(official_day: Path) -> None:
+    # T-3 (cutoff post - 180 s): board B is official at post - 200 s, so it is the T-3 board, though
+    # its first capture's snapshot_utc (post - 176 s) is past the cutoff; board A is older.
+    t3 = official_runner("t3")
+    for h, row in t3.items():
+        assert col(row, "t3", "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), h
+        assert col(row, "t3", "win_odds") != pytest.approx(off_win(h, BOARD_A.n)), h
+    # T-2 (cutoff post - 120 s): board C, official post - 90 s, is fetched before the post but is
+    # official past the cutoff, so T-2 still reads board B.
+    for h, row in official_runner("t2").items():
+        assert col(row, "t2", "win_odds") == pytest.approx(off_win(h, BOARD_B.n)), h
+        assert col(row, "t2", "win_odds") != pytest.approx(off_win(h, BOARD_C.n)), h
+    # the live board on the same rows (board.snapshot.live_checkpoint, the page clock) agrees
+    same_rows = file_rows(official_day, OFF_DAY)
+    for cp, k in CPS.items():
+        live = live_checkpoint(same_rows, OFF_RACE, post_utc=OFF_POST, k=k, now=OFF_POST)
+        assert live is not None, cp
+        rows = official_runner(cp)
+        for h, win in live.win.items():
+            assert col(rows[h], cp, "win_odds") == pytest.approx(win), (cp, h)
+
+
+def test_a_row_without_an_official_time_is_clocked_by_its_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A page that printed no official time (source_update_utc null): its page clock is its
+    # snapshot_utc (docs/specs/board-at-t.md, as the live board), so each poll is its own board.
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    hold(monkeypatch, frozenset())
+    bare = (Official(0, None, ((-255, -250),)), Official(1, None, ((-195, -190),)))
+    path = day_path(root, OFF_DAY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(official_rows(bare), schema=OFFICIAL_SCHEMA), path)
+    rows = official_runner("t3")
+    assert sorted(rows) == [1, 2, 3]
+    for h, row in rows.items():
+        assert row["has_log_t3"] == 1, h
+        assert utc_of(col(row, "t3", "stamp_utc")) == off_at(-190), h
+        assert col(row, "t3", "age_s") == pytest.approx(190.0, abs=1e-6), h
+        assert utc_of(col(row, "t3", "avail_utc")) == off_at(-195 + OFF_PAGE_S[QN]), h
+        assert col(row, "t3", "win_odds") == pytest.approx(off_win(h, 1)), h
+
+
+# ---------------------------------------------------------------------------------------------
+# #1258: rule 2, each pool's latest official page first fetched by the decision
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Page:
+    """One official page of OFF_RACE: its pool, its page time (whole minutes before the post), `n`
+    (its prices), its fetches (seconds from the post, the first its first fetch) and the horses
+    it does not show."""
+
+    pool: str
+    clock_min: int
+    n: int
+    fetches: tuple[int, ...]
+    lacks: tuple[int, ...] = ()
+
+    @property
+    def clock(self) -> datetime:
+        return OFF_POST - timedelta(minutes=self.clock_min)
+
+
+# T-3 decides at post - 180 s, T-2 at post - 120 s. The WIN page of post - 4 min is first fetched
+# at post - 150 s (after T-3's decision, before T-2's) and does not show horse 3; the PLACE page
+# of post - 4 min is fetched at post - 200 s (before T-3's decision); the QUINELLA page of
+# post - 4 min at post - 170 s (between them).
+PAGES = (
+    Page(WIN, 8, 1, (-460,)),
+    Page(WIN, 6, 2, (-330, -250)),
+    Page(WIN, 4, 3, (-150, -100), lacks=(3,)),
+    Page(PLACE, 8, 1, (-455,)),
+    Page(PLACE, 6, 2, (-325,)),
+    Page(PLACE, 4, 3, (-200,)),
+    Page(QN, 6, 2, (-320,)),
+    Page(QN, 4, 3, (-170,)),
+)
+
+
+def page_rows() -> list[dict]:
+    rows = []
+    for page in PAGES:
+        for second in page.fetches:
+            fetched = off_at(second)
+            base = {
+                "race_id": OFF_RACE,
+                "venue": fs.venue_of(OFF_RACE),
+                "race_no": fs.race_no_of(OFF_RACE),
+                "pool": page.pool,
+                "snapshot_utc": fetched,
+                "fetched_utc": fetched,
+                "source_update_utc": page.clock,
+                "post_utc": OFF_POST,
+                "minutes_to_post": (OFF_POST - fetched).total_seconds() / 60,
+                "is_final_capture": False,
+                "is_final_state": False,
+            }
+            if page.pool == QN:
+                rows.append(base | {"combination": "1,2", "odds": off_qn(page.n)})
+                continue
+            for h in range(1, len(OFF_HORSES) + 1):
+                if h in page.lacks:
+                    continue
+                if page.pool == WIN:
+                    rows.append(base | {"combination": str(h), "odds": off_win(h, page.n)})
+                else:
+                    lo, hi = off_place(h, page.n)
+                    rows.append(base | {"combination": str(h), "odds": lo, "odds_hi": hi})
+    return rows
+
+
+@pytest.fixture
+def paged_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A data dir whose 2026-11-14 day file holds PAGES' fetches; the registry's blocks kept."""
+    root = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
+    fs.stand_in(monkeypatch, frozenset())
+    monkeypatch.setattr(logs_block, "is_holdout_day", holdout_module.is_holdout_day, raising=False)
+    path = day_path(root, OFF_DAY)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(page_rows(), schema=OFFICIAL_SCHEMA), path)
+    return root
+
+
+def paged(name: str, blocks: tuple = ()) -> pd.DataFrame:
+    """The log block `name` built in process on the official spine: the registered block, or the
+    one of `blocks`."""
+    found = {block.name: block for block in (blocks or REGISTERED)}
+    return found[name].build(YEAR, official_spine())
+
+
+def paged_runners(cp: str, blocks: tuple = ()) -> dict[int, dict]:
+    nos = {horse_id: n for n, horse_id in enumerate(OFF_HORSES, start=1)}
+    frame = paged(f"log_{cp}", blocks)
+    return {nos[row["horse_id"]]: row for row in frame.to_dict("records")}
+
+
+def test_rule_2_reads_each_pools_latest_page_first_fetched_by_the_decision(
+    paged_day: Path,
+) -> None:
+    by_page = {(p.pool, p.clock_min): p for p in PAGES}
+    win6, win4 = by_page[(WIN, 6)], by_page[(WIN, 4)]
+    place4 = by_page[(PLACE, 4)]
+    # T-3 (d = post - 180 s): the WIN page of post - 4 min is fetched only at post - 150 s, so
+    # Win reads post - 6 min (first fetched post - 330 s; its re-poll does not move it); Place
+    # reads its post - 4 min page, fetched at post - 200 s
+    rows = paged_runners("t3")
+    assert sorted(rows) == [1, 2, 3]
+    for h, row in rows.items():
+        label = ("t3", h)
+        lo, hi = off_place(h, 3)
+        assert row["has_log_t3"] == 1, label
+        assert utc_of(col(row, "t3", "stamp_utc")) == win6.clock, label
+        assert col(row, "t3", "age_s") == pytest.approx(180.0), label
+        assert col(row, "t3", "win_odds") == pytest.approx(off_win(h, 2)), label
+        assert utc_of(col(row, "t3", "win_avail_utc")) == off_at(-330), label
+        assert utc_of(col(row, "t3", "place_stamp_utc")) == place4.clock, label
+        assert col(row, "t3", "place_age_s") == pytest.approx(60.0), label
+        assert col(row, "t3", "place_lo") == pytest.approx(lo), label
+        assert col(row, "t3", "place_hi") == pytest.approx(hi), label
+        assert utc_of(col(row, "t3", "place_avail_utc")) == off_at(-200), label
+        assert utc_of(col(row, "t3", "avail_utc")) == off_at(-200), label
+    # T-2 (d = post - 120 s): Win reads the post - 4 min page, which does not show horse 3: no
+    # Win price for horse 3 (never the post - 6 min page's), its Place price and stamps stand
+    rows = paged_runners("t2")
+    for h, row in rows.items():
+        label = ("t2", h)
+        assert row["has_log_t2"] == 1, label
+        assert utc_of(col(row, "t2", "stamp_utc")) == win4.clock, label
+        assert col(row, "t2", "age_s") == pytest.approx(120.0), label
+        if h == 3:
+            assert missing(col(row, "t2", "win_odds")), label
+        else:
+            assert col(row, "t2", "win_odds") == pytest.approx(off_win(h, 3)), label
+        assert utc_of(col(row, "t2", "win_avail_utc")) == off_at(-150), label
+        assert col(row, "t2", "place_lo") == pytest.approx(off_place(h, 3)[0]), label
+        assert utc_of(col(row, "t2", "avail_utc")) == off_at(-150), label
+    # the pairs: T-3 the post - 6 min Quinella page (post - 4 min is fetched at post - 170 s),
+    # T-2 the post - 4 min one
+    frame = paged(PAIRS)
+    pairs = {r["checkpoint"]: r for r in frame.to_dict("records") if r["pool"] == QN}
+    assert sorted(pairs) == ["t2", "t3"], pairs
+    for cp, page, age in (("t3", by_page[(QN, 6)], 180.0), ("t2", by_page[(QN, 4)], 120.0)):
+        assert utc_of(pairs[cp]["stamp_utc"]) == page.clock, cp
+        assert pairs[cp]["odds"] == pytest.approx(off_qn(page.n)), cp
+        assert pairs[cp]["age_s"] == pytest.approx(age), cp
+        assert utc_of(pairs[cp]["avail_utc"]) <= OFF_POST - timedelta(minutes=CPS[cp]), cp
+    # parity with the live builder on the same rows (feature spec 2.1): `live_checkpoint_by_stamp`
+    # at now = post - k names the same Win stamp, age, first fetch and prices
+    same_rows = file_rows(paged_day, OFF_DAY)
+    for cp, k in CPS.items():
+        decided = OFF_POST - timedelta(minutes=k)
+        live = live_checkpoint_by_stamp(same_rows, OFF_RACE, post_utc=OFF_POST, k=k, now=decided)
+        assert live is not None, cp
+        for h, row in paged_runners(cp).items():
+            assert utc_of(col(row, cp, "stamp_utc")) == live.stamp_utc, (cp, h)
+            assert col(row, cp, "age_s") == pytest.approx(live.age_s), (cp, h)
+            assert utc_of(col(row, cp, "win_avail_utc")) == live.ready_utc, (cp, h)
+            if h in live.win:
+                assert col(row, cp, "win_odds") == pytest.approx(live.win[h]), (cp, h)
+            else:
+                assert missing(col(row, cp, "win_odds")), (cp, h)
+            assert col(row, cp, "place_lo") == pytest.approx(live.place[h][0]), (cp, h)
+    # rule 1 still reads what was fetched by the post: at T-3 the post - 4 min WIN page, at T-2
+    # horse 3's Win price stitched from the post - 6 min page
+    old = tuple(logs_block.blocks(rule=1))
+    t3 = paged_runners("t3", old)
+    assert col(t3[1], "t3", "win_odds") == pytest.approx(off_win(1, 3))
+    t2 = paged_runners("t2", old)
+    assert col(t2[3], "t2", "win_odds") == pytest.approx(off_win(3, 2))
+    assert not any(f"log_t2_{s}" in t2[3] for s in ("win_avail_utc", "place_stamp_utc"))

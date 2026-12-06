@@ -86,16 +86,17 @@ Read with `frame.load.load_frame(years, columns=...)` and `load_pairs`; mask to 
 `frame.mask.mask_at`; `y_*` columns are labels. Spec `docs/specs/frame.md`; dictionary
 `docs/specs/frame-dictionary.md` (generated, large: open the block you need).
 
-**108 blocks declared, 105 built** (checked against `frame.blocks.registry()` and the folders on 2026-12-05,
-after #1191, `jrdb_joa` (#984) and #1199, whose checkpoint grid added 28 board and pair blocks to the 80).
+**108 blocks declared, 108 built** (checked against `frame.blocks.registry()` and the folders on 2026-12-06,
+after #1191, `jrdb_joa` (#984), #1199, whose checkpoint grid added 28 board and pair blocks to the 80, and
+#1258, which rebuilt the board, pair and Team-Nave blocks under its selection rule and built the `log_*` blocks).
 
-| Group | Built | Declared, not built (3) |
+| Group | Built | Declared, not built (0) |
 |---|---|---|
 | Spine, card, notices | `spine`, `card`, `card_going`, `card_weights`, `exclusions`, `schedule`, `special_reg`, `course_note`, `race_extra`, `race_extra_going`, `runner_extra`, `horse_static` | |
 | People, breeding, sale | `jockey_master`, `trainer_master`, `owner_master`, `breeder_master`, `horse_extra`, `pedigree`, `sale` | |
 | Form, careers | `runs` (long), `ck_horse`, `ck_jockey`, `ck_trainer`, `mining_dm`, `mining_tm`, `jv_workouts`, `track_first`, `track_last` (no values until #228 writes `track_condition`) | |
 | JRA-VAN boards | `captures` (long), `board_<cp>` and `pairs_<cp>` at every grid checkpoint and the legacy t11 and t6 (`board_open` ... `board_t1`, `board_t11`, `board_t6`, `pairs_open` ... `pairs_t1`, `pairs_t11`, `pairs_t6`: 21 + 21), `pairs_board` (the pairs panel), every year from 2003 | |
-| Our logs | | `log_t3`, `log_t2`, `log_pairs` |
+| Our logs | `log_t3`, `log_t2`, `log_pairs` (2026, the logs start 2026-11) | |
 | Team-Nave boards | `tn_late_t15`, `tn_late_t11` ... `tn_late_t1` (12; the grid's t15, t10, t5 ... t1 and the legacy 11, 9, 8, 7, 6) | |
 | JRDB | `jrdb_kyi`, `jrdb_cyb`, `jrdb_joa`, `jrdb_cha`, `jrdb_kka`, `jrdb_bac`, `jrdb_kab`, `jrdb_oz`, `y_jrdb_sed`, `y_jrdb_skb`, `jrdb_tyb`, `jrdb_quinella_odds`, `jrdb_wide_odds`, `jrdb_exacta_odds` (the last four rule `pending`) | |
 | Weather | `wx_t180`, `wx_t60`, `wx_t0` | |
@@ -117,8 +118,7 @@ the as-of board under its own lag), with a source flag naming which one it took,
 Team-Nave's denser late boards feed one column.
 
 The gap that matters most: JRDB's KYI and CYB (the strongest inputs so far) are frame blocks since #1191, but
-`jrdb_mining` still reads `jrdb_pre_race` directly, not the frame. Still not built: the `log_*` blocks (outside
-#1191).
+`jrdb_mining` still reads `jrdb_pre_race` directly, not the frame. The `log_*` blocks are built since #1258.
 
 ## 4. Features and their evidence
 
@@ -292,7 +292,12 @@ Japan research (`countries/japan/research/`)
   and frame block (dates, race days and races by year, rows, non-null shares by year, gap days, missing kinds,
   refresh and last run, carrying block; flags: tables no block reads, blocks not built, pulls not parsed), the
   private `reports/data-audit.md` and the public summary `docs/data-audit.md`.
-- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`).
+- Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `logger_lag.py` (#1257,
+  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v1`: the logger's lag keyed by
+  (race, pool, official stamp), never by price, conflicting captures quarantined, per pool;
+  `reports/logger-board-lag.json`, which `board.snapshot.load_board_lag` prefers over #791's file; the
+  JRA-VAN and Team-Nave identity check against the logged boards with conflicts by cause, missed boards
+  and logger outages in the private `reports/logger-carrier-identity.json`).
 - Evaluation helpers: `nulls.py` (#1141, #1148: placebo-full and odds-matched nulls; #1227: holds the full
   placebo `placebo_full` and the settlement `_settle` it took from the archived `watch_confirm.py`);
   `pre_reform_takeout.py` (#805, pre-2014 payout rates).

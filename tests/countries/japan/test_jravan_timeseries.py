@@ -9,7 +9,8 @@ Contract pinned here (the coder follows it), module `horsetrack.countries.japan.
 - Columns: `race_id`, `venue` (the short code), `race_no`, `pool`, `combination` as `odds_rows`
   gives them, pool rows `__pool__` with `investment` in yen; `snapshot_utc` the record's
   発表月日時分 as UTC (JST is UTC+9), an evening-before snapshot in the race day's file;
-  `fetched_utc` null; `post_utc` the race's `post_time_local` (JST, on the race date) from
+  `fetched_utc` null; `source_update_utc` (#1256, the logger's official page time) null;
+  `post_utc` the race's `post_time_local` (JST, on the race date) from
   `processed/jravan/races.parquet`, null without a race row or a post time; `minutes_to_post`
   (`post_utc` - `snapshot_utc`) in minutes; `odds`, `odds_hi`, `status_raw`; `is_final_capture`
   on the latest `snapshot_utc` per (race_id, pool, combination), pool rows included; `dividend`,
@@ -327,7 +328,8 @@ def logged_rows(x: Snap) -> list[dict]:
     out = []
     venue, race_no = VENUES[x.venue], int(x.race)
     base = {"race_id": x.race_id, "venue": venue, "race_no": race_no,
-            "snapshot_utc": x.snapshot_utc, "fetched_utc": None}  # fmt: skip
+            "snapshot_utc": x.snapshot_utc, "fetched_utc": None,
+            "source_update_utc": None}  # fmt: skip
     for pool in TYPE_POOLS[x.rt]:
         if pool.code not in x.slots:
             continue
@@ -684,6 +686,10 @@ def test_snapshot_utc_is_the_announcement_minute_and_fetched_utc_is_null(data: P
         rows = pq.read_table(day_file(day)).to_pylist()
         assert len(rows) == 6 * len(want[day])  # WIN, PLACE, QUINELLA: a slot and a pool row each
         assert all(r["fetched_utc"] is None for r in rows)
+        # (#1256) the shared schema's official page time: JV-Data prints none, so it is null,
+        # never filled from snapshot_utc
+        assert "source_update_utc" in pq.read_schema(day_file(day)).names
+        assert all(r["source_update_utc"] is None for r in rows)
         win = {r["odds"]: r["snapshot_utc"] for r in rows if r["pool"] == "WIN" and r["odds"]}
         assert win == want[day]
         # Every row of a record, its pool rows and the O2 record's too, carries the record's time.

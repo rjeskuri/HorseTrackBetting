@@ -547,8 +547,44 @@ and the checkpoint blocks (#900).
 
 `blocks/board.py`, the runners blocks `board_<cp>` for each cp in `checkpoints.CHECKPOINTS` (the
 grid `open, eve, morning, t60` ... `t10` every 5 minutes, `t5, t4, t3, t2, t1`, and the legacy
-`t11, t6`: 21 blocks; #900, #1199; rule `avail`, `block_rule('odds_timeseries')`, every year from
-2003): each runner's WIN and PLACE board at that checkpoint.
+`t11, t6`: 21 blocks; #900, #1199, #1258; rule `avail`, `block_rule('odds_timeseries')`, every year
+from 2003): each runner's WIN and PLACE board at that checkpoint.
+
+**Rules** (`board.RULES`, `board.block(cp, rule=...)`, #1258). The registered blocks are rule 2's,
+the latest coherent pool board available at the checkpoint's fixed decision time
+(docs/feature-spec.md 2.1); rule 1 (#900, #1199) is kept for frozen studies and is what the rest
+of this section describes after rule 2:
+
+- **Rule 2's lag** is the logger lag model (#1257, family `japan-logger-lag-v1`), read first
+  through `captures.pool_lags` (`board.snapshot.load_board_lag()`: `$HORSETRACK_DATA_DIR/reports/
+  logger-board-lag.json` when it exists, an input of the build record), each pool's its own
+  (`load_board_lag(pool=P)`: the file's `pools[P]`, else its top level), for WIN, PLACE,
+  BRACKET_QUINELLA and QUINELLA. The JRA-VAN lag file is never read (unless the logger's is
+  absent, when `load_board_lag()` falls back to it and the record names it).
+- **Rule 2's board at cp** is `checkpoints.DayCheckpoints(day, rule=2, pool_lags=)`'s: at the
+  checkpoint's decision time d (post - k min at `t<k>`, 00:00 JST of the race date at eve, 09:00
+  JST at morning), never moved by the lag, each pool's board is its latest stamp out by d
+  (stamp + the pool's `lag_s` <= d, inclusive) and not post-close (stamped at least the pool's
+  `post_close_min` before the post), both filters before the choice, with a price (a page without
+  one is passed over for the latest older priced one; the runners it names `SCR` stay scratched,
+  their prices null), taken whole: a runner the board lacks has no price there, never one from an
+  older stamp, and each pool total comes from its own pool's board (the Quinella and bracket
+  pools, read for their totals alone, have boards of their totals). Open is each pool's first
+  board, as rule 1. Only the WIN and PLACE rows and the four pool totals are read, at every
+  checkpoint but open (the whole day file).
+- **Rule 2's columns** are rule 1's and four more, all kind feature: `_win_avail_utc` (the Win
+  stamp + the WIN `lag_s`), `_place_stamp_utc`, `_place_age_s` (d - the Place stamp, seconds; 0 at
+  open) and `_place_avail_utc` (the Place stamp + the PLACE `lag_s`), null without that pool's
+  board. `_stamp_utc` and `_age_s` (d - stamp) are the race's Win board's, every runner of the
+  race alike (null for a race without a Win board; a runner the Win board lacks keeps them with a
+  null `_win_odds`); `_win_odds` comes from the Win board, `_place_lo`/`_place_hi` from the Place
+  board; `_scratched` is true where the runner's WIN or PLACE row is a scratch text or a page
+  passed over names it `SCR`. `_avail_utc` (the mask's) is the latest availability among the
+  boards used (Win, Place and the four pool totals), so at `t<k>`, eve and morning every
+  availability is at or before d and the mask never hides a chosen board. `has_board_<cp>` is 1
+  when the runner is on the Win or Place board (or named by a page passed over).
+
+Rule 1:
 
 - The board of a race at cp is `checkpoint_rows(day, checkpoint=cp, lag=)` on each of the year's
   day files, read as the capture panel reads them (`captures.read_days` under
@@ -581,7 +617,7 @@ grid `open, eve, morning, t60` ... `t10` every 5 minutes, `t5, t4, t3, t2, t1`, 
 
 ## The pair panel
 
-`blocks/pairs.py` (#901, #1199) holds the Quinella and bracket boards at the checkpoints
+`blocks/pairs.py` (#901, #1199, #1258) holds the Quinella and bracket boards at the checkpoints
 `pairs.PAIR_CHECKPOINTS`, every name of `checkpoints.CHECKPOINTS` (the grid and the legacy t11
 and t6, in that order; #1199 measured one year at the full grid and it fits: the subset `open,
 eve, morning, t60, t30, t20, t15, t10, t5, t3, t1` plus the legacy names is the fallback the
@@ -596,6 +632,26 @@ the year's boards
 (see "The build", step 6): each checkpoint's boards are computed once, so
 `frame build --year Y --block pairs_board --block pairs_open ... --block pairs_t6` builds the 21
 summaries from the panel's boards in about the panel's time.
+
+**Rules** (`pairs.RULES`, `pairs.blocks(rule=...)`, #1258): the registered pair blocks are rule
+2's, the same names and columns (the pair blocks of one rule share their boards); rule 1 (#901,
+#1199) is kept for frozen studies and is what the rest of this section describes, rule 2's
+differences listed here:
+
+- **Rule 2's lag** is the logger lag model, as `board_<cp>` rule 2 (`captures.pool_lags`), each
+  of QUINELLA, BRACKET_QUINELLA, WIN and PLACE its own `lag_s`; rule 1 reads
+  `reports/jravan-board-lag.json`.
+- **Rule 2's boards**: each pool's board, the four alike, is its own latest stamp out by the
+  checkpoint's fixed decision time d (stamp + that pool's `lag_s` <= post - k min, 00:00 or 09:00
+  JST) and not post-close, priced, taken whole (`checkpoints.checkpoint_rows` rule 2); open each
+  pool's first board.
+- **Rule 2's columns**: a `pairs_board` row's `stamp_utc` is its pool's board's, `avail_utc` that
+  stamp + its pool's `lag_s`, `age_s` d - stamp_utc (0 at open); a QUINELLA pair naming a runner
+  scratched on the race's WIN or PLACE board (or named `SCR` on a page passed over) has null odds.
+  `pairs_<cp>_avail_utc` is the latest availability among the race's QUINELLA,
+  BRACKET_QUINELLA, WIN and PLACE boards, so at or before post - k.
+
+Rule 1:
 
 - `pairs_board`, panel `pairs`, rule `avail`, key `race_id, pool, pair, checkpoint`: one row per
   QUINELLA and BRACKET_QUINELLA pair of a race at each checkpoint whose board has it.
@@ -637,10 +693,37 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
 (`holdout_day`), a missing one counted (`missing_day_file`). Rule `avail`
 (`block_rule('odds_timeseries')`: fetched_utc), first year 2026 (the logs start 2026-11).
 
+**Rules** (`logs.RULES`, `logs.blocks(rule=...)`, #1258): the registered blocks (`log_t3`,
+`log_t2`, `log_pairs`, the same names) are rule 2's, the live board at the fixed decision
+d = post - k min; rule 1 (#902, #1256) is kept for frozen studies and is what the rest of this
+section describes, rule 2's differences listed here:
+
+- **Rule 2's board**: only rows fetched at or before d are read. Per pool, the board is
+  `board.availability.board_available`'s at decision d, cutoff d to the minute, lag 0 (a row out
+  at its fetch), as `board.snapshot.live_checkpoint_by_stamp` builds the live board at now = d:
+  the latest official page (its page clock to the minute) whose first fetch is at or before d,
+  priced (a page without a price passed over, its `SCR` runners staying scratched), and only that
+  page's rows; its availability is that first fetch. A pool read for its total alone (FORECAST,
+  TRIO, TIERCE) takes its latest total out by d.
+- **Rule 2's columns** of `log_<cp>`: `stamp_utc` and `age_s` (d - stamp, seconds) are the race's
+  WIN page's (null without one); `win_odds` from the WIN page, `place_lo`/`place_hi` from the PLACE
+  page; and, as `board_<cp>` rule 2, `_win_avail_utc` (the WIN page's first fetch),
+  `_place_stamp_utc`, `_place_age_s` and `_place_avail_utc` (the PLACE page's). `_avail_utc` is
+  the latest availability of the WIN, PLACE and pool-total pages used, so at or before d.
+- **Rule 2's `log_pairs`**: each pair's `stamp_utc` is its pool's page's, `avail_utc` that page's
+  first fetch (at or before d), `age_s` d - stamp_utc.
+
+Rule 1:
+
 - The board of a race at `t<k>` (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
   post_utc=post, k=k, now=post)`, post the spine's post_utc: among the rows fetched by the post
-  whose page clock (in a compacted file, snapshot_utc) is at or before post - k min, the latest of
-  each price by fetch time (docs/specs/board-at-t.md).
+  whose page clock is at or before post - k min, the latest of each price by fetch time
+  (docs/specs/board-at-t.md). The page clock is the row's `source_update_utc` (the JRA page's
+  official as-of time, kept by compaction since #1256), else its snapshot_utc (the capture's time),
+  so one official board polled twice is one board, picked, stamped and aged by its official time.
+- Availability stays the fetch (#1256): each row the board reads is available at the first fetch of
+  the official page it shows (the earliest fetched_utc by the post of the rows with its race,
+  pool, combination and page clock), so a re-poll never moves it.
 - `log_t3`, `log_t2`, runners blocks, per runner (the spine's horse_no):
   - `log_<cp>_stamp_utc` (timestamp[us, UTC]), the page clock of the runner's WIN row on the board
     (its PLACE row's without one; an SCR row counts), and `log_<cp>_age_s` (float64), post - that
@@ -650,7 +733,8 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
   - `log_<cp>_<pool>_pool_yen` (float64) for WIN, PLACE, BRACKET_QUINELLA, QUINELLA,
     QUINELLA_PLACE, FORECAST, TRIO and TIERCE, the pool name lower-cased: the board's total of
     that pool (its own latest `__pool__` row), null where it has none (#802);
-  - `log_<cp>_avail_utc`, the latest fetched_utc among the race's rows the board read;
+  - `log_<cp>_avail_utc`, the latest, over the race's rows the board read, of each row's first
+    fetch of the official page it shows;
   - `has_log_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
     every other column null (a race or day without a log, a log starting after the checkpoint, a
     runner the log never names). Counted `rows_without_log_<cp>`.
@@ -663,7 +747,7 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
 
 ## The Team-Nave late-board blocks
 
-`blocks/tn_late.py` (#1130, #1147, #1199), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10,
+`blocks/tn_late.py` (#1130, #1147, #1199, #1258), twelve runners blocks `tn_late_t<k>`, k in 15, 11, 10,
 9, 8, 7, 6, 5, 4, 3, 2 and 1: each spine runner's Win (TAN) and Place (FUKU) board at post - k min,
 from the store table `teamnave_odds` (docs/specs/store.md; Team-Nave is withheld, D21). Rule
 `avail` (`boards.teamnave_boards` in `config/availability.yaml`), first year 2020 (the history
@@ -677,9 +761,25 @@ UMAFUKU and WAKU tables are not built. `horsetrack japan teamnave grid-parity`
 (`teamnave/grid_parity.py`, docs/specs/teamnave.md) compares `board_<cp>` with `tn_late_<cp>` on
 that overlap.
 
-**Rules** (`tn_late.RULES`, `tn_late.block(k, rule=...)`). The registered blocks are rule 2's
-(#1147); rule 1 (#1130 with #1141's interim pick) is kept so frozen builds stay reproducible and is
-what the rest of this section describes, rule 2's differences listed here:
+**Rules** (`tn_late.RULES`, `tn_late.block(k, rule=...)`). The registered blocks are rule 3's
+(#1258); rule 2 (#1147) and rule 1 (#1130 with #1141's interim pick) are kept so frozen builds stay
+reproducible. Rule 1 is what the rest of this section describes, rule 2's and rule 3's differences
+listed here:
+
+- **Rule 3** is rule 2 at a fixed decision with the logger's lag: the decision is the cutoff,
+  post - k min, never moved by a lag, and a row is out at its stamp + the logger lag model's
+  `lag_s` of its pool (`captures.pool_lags`, `board.snapshot.load_board_lag(pool=)`: WIN for TAN,
+  PLACE for FUKU; `reports/logger-board-lag.json`, an input of the build), never Team-Nave's own
+  calibrated lag (its file is not read). Each pool's board is the one `board_available` names at
+  decision = cutoff = post - k with that lag, so every board used is out by post - k:
+  `_stamp_utc`, `_age_s`, `_win_avail_utc` (stamp + the WIN lag) are the Win board's,
+  `_place_stamp_utc`, `_place_age_s`, `_place_avail_utc` (stamp + the PLACE lag) the Place
+  board's, `_avail_utc` the later availability. Its columns and kinds are rule 2's; `_prev_*`
+  and `_n_snapshots_10m` follow the new decision (the board named with the cutoff one minute
+  before the Win stamp; the distinct priced Win boards out by post - k stamped in
+  (post - k - 10 min, post - k]); `_post_close`, which rule 2's definition would never set (no
+  board out by post - k is out at the post), is rule 1's flag on the logger's `post_close_min`:
+  post - `_stamp_utc` is fewer than the named pool's `post_close_min` minutes, the board kept.
 
 - **Rule 2's lag** is Team-Nave's own, calibrated on the logger overlap by
   `horsetrack japan teamnave parity` (docs/specs/teamnave.md) and read first through

@@ -135,8 +135,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_open_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | A | f |
 | `board_open_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | A | f |
 | `board_open_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | A | f |
-| `board_open_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | A | g |
-| `has_board_open` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | A | h |
+| `board_open_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | A | g |
+| `board_open_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | A | h |
+| `board_open_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | A | i |
+| `board_open_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | A | j |
+| `board_open_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | A | k |
+| `has_board_open` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | A | l |
 
 ### `board_eve`
 
@@ -147,7 +151,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | B | a |
 | `horse_id` | key | string | jravan/runners.horse_id | B | a |
 | `board_eve_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | B | b |
-| `board_eve_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | B | i |
+| `board_eve_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | B | m |
 | `board_eve_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | B | d |
 | `board_eve_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | B | d |
 | `board_eve_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | B | d |
@@ -156,8 +160,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_eve_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | B | f |
 | `board_eve_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | B | f |
 | `board_eve_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | B | f |
-| `board_eve_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | B | g |
-| `has_board_eve` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | B | h |
+| `board_eve_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | B | g |
+| `board_eve_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | B | h |
+| `board_eve_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | B | n |
+| `board_eve_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | B | j |
+| `board_eve_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | B | k |
+| `has_board_eve` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | B | l |
 
 ### `board_morning`
 
@@ -168,7 +176,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | C | a |
 | `horse_id` | key | string | jravan/runners.horse_id | C | a |
 | `board_morning_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | C | b |
-| `board_morning_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | C | j |
+| `board_morning_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | C | o |
 | `board_morning_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | C | d |
 | `board_morning_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | C | d |
 | `board_morning_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | C | d |
@@ -177,8 +185,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_morning_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | C | f |
 | `board_morning_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | C | f |
 | `board_morning_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | C | f |
-| `board_morning_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | C | g |
-| `has_board_morning` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | C | h |
+| `board_morning_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | C | g |
+| `board_morning_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | C | h |
+| `board_morning_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | C | p |
+| `board_morning_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | C | j |
+| `board_morning_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | C | k |
+| `has_board_morning` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | C | l |
 
 ### `board_t60`
 
@@ -189,7 +201,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | D | a |
 | `horse_id` | key | string | jravan/runners.horse_id | D | a |
 | `board_t60_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | D | b |
-| `board_t60_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | D | k |
+| `board_t60_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | D | q |
 | `board_t60_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | D | d |
 | `board_t60_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | D | d |
 | `board_t60_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | D | d |
@@ -198,8 +210,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t60_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | D | f |
 | `board_t60_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | D | f |
 | `board_t60_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | D | f |
-| `board_t60_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | D | g |
-| `has_board_t60` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | D | h |
+| `board_t60_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | D | g |
+| `board_t60_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | D | h |
+| `board_t60_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | D | r |
+| `board_t60_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | D | j |
+| `board_t60_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | D | k |
+| `has_board_t60` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | D | l |
 
 ### `board_t55`
 
@@ -210,7 +226,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | E | a |
 | `horse_id` | key | string | jravan/runners.horse_id | E | a |
 | `board_t55_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | E | b |
-| `board_t55_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | E | l |
+| `board_t55_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | E | s |
 | `board_t55_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | E | d |
 | `board_t55_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | E | d |
 | `board_t55_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | E | d |
@@ -219,8 +235,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t55_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | E | f |
 | `board_t55_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | E | f |
 | `board_t55_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | E | f |
-| `board_t55_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | E | g |
-| `has_board_t55` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | E | h |
+| `board_t55_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | E | g |
+| `board_t55_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | E | h |
+| `board_t55_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | E | t |
+| `board_t55_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | E | j |
+| `board_t55_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | E | k |
+| `has_board_t55` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | E | l |
 
 ### `board_t50`
 
@@ -231,7 +251,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | F | a |
 | `horse_id` | key | string | jravan/runners.horse_id | F | a |
 | `board_t50_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | F | b |
-| `board_t50_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | F | m |
+| `board_t50_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | F | u |
 | `board_t50_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | F | d |
 | `board_t50_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | F | d |
 | `board_t50_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | F | d |
@@ -240,8 +260,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t50_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | F | f |
 | `board_t50_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | F | f |
 | `board_t50_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | F | f |
-| `board_t50_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | F | g |
-| `has_board_t50` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | F | h |
+| `board_t50_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | F | g |
+| `board_t50_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | F | h |
+| `board_t50_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | F | v |
+| `board_t50_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | F | j |
+| `board_t50_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | F | k |
+| `has_board_t50` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | F | l |
 
 ### `board_t45`
 
@@ -252,7 +276,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | G | a |
 | `horse_id` | key | string | jravan/runners.horse_id | G | a |
 | `board_t45_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | G | b |
-| `board_t45_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | G | n |
+| `board_t45_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | G | w |
 | `board_t45_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | G | d |
 | `board_t45_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | G | d |
 | `board_t45_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | G | d |
@@ -261,8 +285,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t45_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | G | f |
 | `board_t45_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | G | f |
 | `board_t45_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | G | f |
-| `board_t45_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | G | g |
-| `has_board_t45` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | G | h |
+| `board_t45_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | G | g |
+| `board_t45_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | G | h |
+| `board_t45_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | G | x |
+| `board_t45_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | G | j |
+| `board_t45_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | G | k |
+| `has_board_t45` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | G | l |
 
 ### `board_t40`
 
@@ -273,7 +301,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | H | a |
 | `horse_id` | key | string | jravan/runners.horse_id | H | a |
 | `board_t40_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | H | b |
-| `board_t40_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | H | o |
+| `board_t40_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | H | y |
 | `board_t40_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | H | d |
 | `board_t40_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | H | d |
 | `board_t40_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | H | d |
@@ -282,8 +310,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t40_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | H | f |
 | `board_t40_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | H | f |
 | `board_t40_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | H | f |
-| `board_t40_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | H | g |
-| `has_board_t40` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | H | h |
+| `board_t40_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | H | g |
+| `board_t40_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | H | h |
+| `board_t40_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | H | z |
+| `board_t40_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | H | j |
+| `board_t40_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | H | k |
+| `has_board_t40` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | H | l |
 
 ### `board_t35`
 
@@ -294,7 +326,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | I | a |
 | `horse_id` | key | string | jravan/runners.horse_id | I | a |
 | `board_t35_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | I | b |
-| `board_t35_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | I | p |
+| `board_t35_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | I | aa |
 | `board_t35_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | I | d |
 | `board_t35_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | I | d |
 | `board_t35_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | I | d |
@@ -303,8 +335,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t35_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | I | f |
 | `board_t35_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | I | f |
 | `board_t35_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | I | f |
-| `board_t35_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | I | g |
-| `has_board_t35` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | I | h |
+| `board_t35_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | I | g |
+| `board_t35_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | I | h |
+| `board_t35_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | I | ab |
+| `board_t35_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | I | j |
+| `board_t35_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | I | k |
+| `has_board_t35` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | I | l |
 
 ### `board_t30`
 
@@ -315,7 +351,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | J | a |
 | `horse_id` | key | string | jravan/runners.horse_id | J | a |
 | `board_t30_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | J | b |
-| `board_t30_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | J | q |
+| `board_t30_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | J | ac |
 | `board_t30_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | J | d |
 | `board_t30_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | J | d |
 | `board_t30_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | J | d |
@@ -324,8 +360,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t30_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | J | f |
 | `board_t30_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | J | f |
 | `board_t30_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | J | f |
-| `board_t30_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | J | g |
-| `has_board_t30` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | J | h |
+| `board_t30_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | J | g |
+| `board_t30_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | J | h |
+| `board_t30_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | J | ad |
+| `board_t30_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | J | j |
+| `board_t30_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | J | k |
+| `has_board_t30` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | J | l |
 
 ### `board_t25`
 
@@ -336,7 +376,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | K | a |
 | `horse_id` | key | string | jravan/runners.horse_id | K | a |
 | `board_t25_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | K | b |
-| `board_t25_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | K | r |
+| `board_t25_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | K | ae |
 | `board_t25_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | K | d |
 | `board_t25_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | K | d |
 | `board_t25_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | K | d |
@@ -345,8 +385,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t25_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | K | f |
 | `board_t25_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | K | f |
 | `board_t25_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | K | f |
-| `board_t25_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | K | g |
-| `has_board_t25` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | K | h |
+| `board_t25_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | K | g |
+| `board_t25_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | K | h |
+| `board_t25_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | K | af |
+| `board_t25_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | K | j |
+| `board_t25_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | K | k |
+| `has_board_t25` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | K | l |
 
 ### `board_t20`
 
@@ -357,7 +401,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | L | a |
 | `horse_id` | key | string | jravan/runners.horse_id | L | a |
 | `board_t20_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | L | b |
-| `board_t20_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | L | s |
+| `board_t20_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | L | ag |
 | `board_t20_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | L | d |
 | `board_t20_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | L | d |
 | `board_t20_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | L | d |
@@ -366,8 +410,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t20_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | L | f |
 | `board_t20_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | L | f |
 | `board_t20_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | L | f |
-| `board_t20_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | L | g |
-| `has_board_t20` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | L | h |
+| `board_t20_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | L | g |
+| `board_t20_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | L | h |
+| `board_t20_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | L | ah |
+| `board_t20_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | L | j |
+| `board_t20_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | L | k |
+| `has_board_t20` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | L | l |
 
 ### `board_t15`
 
@@ -378,7 +426,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | M | a |
 | `horse_id` | key | string | jravan/runners.horse_id | M | a |
 | `board_t15_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | M | b |
-| `board_t15_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | M | t |
+| `board_t15_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | M | ai |
 | `board_t15_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | M | d |
 | `board_t15_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | M | d |
 | `board_t15_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | M | d |
@@ -387,8 +435,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t15_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | M | f |
 | `board_t15_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | M | f |
 | `board_t15_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | M | f |
-| `board_t15_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | M | g |
-| `has_board_t15` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | M | h |
+| `board_t15_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | M | g |
+| `board_t15_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | M | h |
+| `board_t15_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | M | aj |
+| `board_t15_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | M | j |
+| `board_t15_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | M | k |
+| `has_board_t15` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | M | l |
 
 ### `board_t10`
 
@@ -399,7 +451,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | N | a |
 | `horse_id` | key | string | jravan/runners.horse_id | N | a |
 | `board_t10_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | N | b |
-| `board_t10_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | N | u |
+| `board_t10_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | N | ak |
 | `board_t10_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | N | d |
 | `board_t10_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | N | d |
 | `board_t10_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | N | d |
@@ -408,8 +460,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t10_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | N | f |
 | `board_t10_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | N | f |
 | `board_t10_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | N | f |
-| `board_t10_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | N | g |
-| `has_board_t10` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | N | h |
+| `board_t10_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | N | g |
+| `board_t10_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | N | h |
+| `board_t10_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | N | al |
+| `board_t10_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | N | j |
+| `board_t10_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | N | k |
+| `has_board_t10` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | N | l |
 
 ### `board_t5`
 
@@ -420,7 +476,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | O | a |
 | `horse_id` | key | string | jravan/runners.horse_id | O | a |
 | `board_t5_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | O | b |
-| `board_t5_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | O | v |
+| `board_t5_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | O | am |
 | `board_t5_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | O | d |
 | `board_t5_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | O | d |
 | `board_t5_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | O | d |
@@ -429,8 +485,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t5_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | O | f |
 | `board_t5_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | O | f |
 | `board_t5_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | O | f |
-| `board_t5_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | O | g |
-| `has_board_t5` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | O | h |
+| `board_t5_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | O | g |
+| `board_t5_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | O | h |
+| `board_t5_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | O | an |
+| `board_t5_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | O | j |
+| `board_t5_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | O | k |
+| `has_board_t5` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | O | l |
 
 ### `board_t4`
 
@@ -441,7 +501,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | P | a |
 | `horse_id` | key | string | jravan/runners.horse_id | P | a |
 | `board_t4_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | P | b |
-| `board_t4_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | P | w |
+| `board_t4_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | P | ao |
 | `board_t4_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | P | d |
 | `board_t4_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | P | d |
 | `board_t4_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | P | d |
@@ -450,8 +510,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t4_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | P | f |
 | `board_t4_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | P | f |
 | `board_t4_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | P | f |
-| `board_t4_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | P | g |
-| `has_board_t4` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | P | h |
+| `board_t4_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | P | g |
+| `board_t4_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | P | h |
+| `board_t4_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | P | ap |
+| `board_t4_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | P | j |
+| `board_t4_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | P | k |
+| `has_board_t4` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | P | l |
 
 ### `board_t3`
 
@@ -462,7 +526,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | Q | a |
 | `horse_id` | key | string | jravan/runners.horse_id | Q | a |
 | `board_t3_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | Q | b |
-| `board_t3_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | Q | x |
+| `board_t3_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | Q | aq |
 | `board_t3_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | Q | d |
 | `board_t3_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | Q | d |
 | `board_t3_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | Q | d |
@@ -471,8 +535,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t3_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | Q | f |
 | `board_t3_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | Q | f |
 | `board_t3_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | Q | f |
-| `board_t3_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | Q | g |
-| `has_board_t3` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | Q | h |
+| `board_t3_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | Q | g |
+| `board_t3_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | Q | h |
+| `board_t3_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | Q | ar |
+| `board_t3_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | Q | j |
+| `board_t3_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | Q | k |
+| `has_board_t3` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | Q | l |
 
 ### `board_t2`
 
@@ -483,7 +551,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | R | a |
 | `horse_id` | key | string | jravan/runners.horse_id | R | a |
 | `board_t2_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | R | b |
-| `board_t2_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | R | y |
+| `board_t2_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | R | as |
 | `board_t2_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | R | d |
 | `board_t2_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | R | d |
 | `board_t2_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | R | d |
@@ -492,8 +560,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t2_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | R | f |
 | `board_t2_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | R | f |
 | `board_t2_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | R | f |
-| `board_t2_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | R | g |
-| `has_board_t2` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | R | h |
+| `board_t2_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | R | g |
+| `board_t2_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | R | h |
+| `board_t2_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | R | at |
+| `board_t2_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | R | j |
+| `board_t2_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | R | k |
+| `has_board_t2` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | R | l |
 
 ### `board_t1`
 
@@ -504,7 +576,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | S | a |
 | `horse_id` | key | string | jravan/runners.horse_id | S | a |
 | `board_t1_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | S | b |
-| `board_t1_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | S | z |
+| `board_t1_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | S | au |
 | `board_t1_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | S | d |
 | `board_t1_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | S | d |
 | `board_t1_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | S | d |
@@ -513,8 +585,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t1_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | S | f |
 | `board_t1_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | S | f |
 | `board_t1_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | S | f |
-| `board_t1_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | S | g |
-| `has_board_t1` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | S | h |
+| `board_t1_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | S | g |
+| `board_t1_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | S | h |
+| `board_t1_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | S | av |
+| `board_t1_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | S | j |
+| `board_t1_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | S | k |
+| `has_board_t1` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | S | l |
 
 ### `board_t11`
 
@@ -525,7 +601,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | T | a |
 | `horse_id` | key | string | jravan/runners.horse_id | T | a |
 | `board_t11_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | T | b |
-| `board_t11_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | T | aa |
+| `board_t11_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | T | aw |
 | `board_t11_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | T | d |
 | `board_t11_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | T | d |
 | `board_t11_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | T | d |
@@ -534,8 +610,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t11_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | T | f |
 | `board_t11_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | T | f |
 | `board_t11_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | T | f |
-| `board_t11_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | T | g |
-| `has_board_t11` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | T | h |
+| `board_t11_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | T | g |
+| `board_t11_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | T | h |
+| `board_t11_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | T | ax |
+| `board_t11_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | T | j |
+| `board_t11_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | T | k |
+| `has_board_t11` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | T | l |
 
 ### `board_t6`
 
@@ -546,7 +626,7 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `race_id` | key | string | jravan/runners.race_id | U | a |
 | `horse_id` | key | string | jravan/runners.horse_id | U | a |
 | `board_t6_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN, else PLACE) | U | b |
-| `board_t6_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | U | ab |
+| `board_t6_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | U | ay |
 | `board_t6_win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | U | d |
 | `board_t6_place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | U | d |
 | `board_t6_place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | U | d |
@@ -555,8 +635,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `board_t6_place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | U | f |
 | `board_t6_bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | U | f |
 | `board_t6_quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | U | f |
-| `board_t6_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | U | g |
-| `has_board_t6` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | U | h |
+| `board_t6_win_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (WIN) | U | g |
+| `board_t6_place_stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | U | h |
+| `board_t6_place_age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc (PLACE) | U | az |
+| `board_t6_place_avail_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc (PLACE) | U | j |
+| `board_t6_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | U | k |
+| `has_board_t6` | has | int8 | jravan/odds_timeseries (WIN, PLACE) | U | l |
 
 ### `captures`
 
@@ -566,19 +650,19 @@ Panel long, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/odds_timeseries.race_id | V |  |
 | `horse_no` | key | int64 | jravan/odds_timeseries.combination (WIN, PLACE) | V |  |
-| `stamp_utc` | key | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | ac |
-| `horse_id` | feature | string | spine.horse_id by (race_id, horse_no) | V | ad |
-| `kind` | feature | string | jravan/odds_timeseries.snapshot_utc | V | ae |
-| `avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | af |
-| `min_to_post` | feature | float64 | jravan/odds_timeseries.post_utc - snapshot_utc | V | ag |
+| `stamp_utc` | key | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | ba |
+| `horse_id` | feature | string | spine.horse_id by (race_id, horse_no) | V | bb |
+| `kind` | feature | string | jravan/odds_timeseries.snapshot_utc | V | bc |
+| `avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bd |
+| `min_to_post` | feature | float64 | jravan/odds_timeseries.post_utc - snapshot_utc | V | be |
 | `win_odds` | feature | float32 | jravan/odds_timeseries.odds (WIN) | V |  |
 | `place_lo` | feature | float32 | jravan/odds_timeseries.odds (PLACE) | V |  |
 | `place_hi` | feature | float32 | jravan/odds_timeseries.odds_hi (PLACE) | V |  |
-| `scratched` | feature | bool | jravan/odds_timeseries.status_raw (WIN, PLACE) | V | ah |
-| `win_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (WIN __pool__) | V | ai |
-| `place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | V | ai |
-| `bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | V | ai |
-| `quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | V | ai |
+| `scratched` | feature | bool | jravan/odds_timeseries.status_raw (WIN, PLACE) | V | bf |
+| `win_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (WIN __pool__) | V | bg |
+| `place_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (PLACE __pool__) | V | bg |
+| `bracket_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | V | bg |
+| `quinella_pool_yen` | feature | float64 | jravan/odds_timeseries.investment (QUINELLA __pool__) | V | bg |
 
 ### `card`
 
@@ -618,8 +702,8 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `rating` | feature | int64 | jravan/runners.rating | Y |  |  |
 | `gear_raw` | feature | string | jravan/runners.gear_raw | Y |  |  |
 | `is_scratched` | feature | bool | jravan/runners.is_scratched | Y |  | results-derived |
-| `card_avail_utc` | avail | timestamp[us, UTC] | races and runners rules (frame.rules.avail_utc) | Z | aj |  |
-| `has_card` | has | int8 | jravan/races, runners | Z | ak |  |
+| `card_avail_utc` | avail | timestamp[us, UTC] | races and runners rules (frame.rules.avail_utc) | Z | bh |  |
+| `has_card` | has | int8 | jravan/races, runners | Z | bi |  |
 
 ### `card_weights`
 
@@ -632,8 +716,8 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `horse_wt_kg` | feature | int64 | jravan/runners.horse_wt_kg | AA |  | publication-proxy |
 | `horse_wt_change_kg` | feature | int64 | jravan/runners.horse_wt_change_kg | AA |  | publication-proxy |
 | `declared_horse_wt_lb` | feature | int64 | jravan/runners.declared_horse_wt_lb | AA |  | publication-proxy |
-| `card_weights_avail_utc` | avail | timestamp[us, UTC] | runners gate of horse_wt_kg, horse_wt_change_kg, declared_horse_wt_lb (frame.rules.avail_utc) | AA | aj |  |
-| `has_card_weights` | has | int8 | jravan/runners | AA | ak |  |
+| `card_weights_avail_utc` | avail | timestamp[us, UTC] | runners gate of horse_wt_kg, horse_wt_change_kg, declared_horse_wt_lb (frame.rules.avail_utc) | AA | bh |  |
+| `has_card_weights` | has | int8 | jravan/runners | AA | bi |  |
 
 ### `card_going`
 
@@ -645,8 +729,8 @@ Panel runners, rule avail, sources jravan, first year 2003.
 | `horse_id` | key | string | jravan/runners.horse_id | W |  |  |
 | `going` | feature | string | jravan/races.going | AB |  | publication-proxy |
 | `going_raw` | feature | string | jravan/races.going_raw | AB |  | publication-proxy |
-| `card_going_avail_utc` | avail | timestamp[us, UTC] | races gate of going, going_raw (frame.rules.avail_utc) | AB | aj |  |
-| `has_card_going` | has | int8 | jravan/races | AB | ak |  |
+| `card_going_avail_utc` | avail | timestamp[us, UTC] | races gate of going, going_raw (frame.rules.avail_utc) | AB | bh |  |
+| `has_card_going` | has | int8 | jravan/races | AB | bi |  |
 
 ### `y_result`
 
@@ -670,7 +754,7 @@ Panel runners, rule label, sources jravan, first year 2003.
 | `y_race_finish_time_s` | label | double | jravan/races.finish_time_s | AC |  |
 | `y_split_times_s` | label | list<item: double> | jravan/races.split_times_s | AC |  |
 | `y_result_published_utc` | label | timestamp[us, tz=UTC] | jravan/races.result_published_utc | AC |  |
-| `y_has_result` | has | int8 | jravan/races, runners | AC | al |
+| `y_has_result` | has | int8 | jravan/races, runners | AC | bj |
 
 ### `exclusions`
 
@@ -680,11 +764,11 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `exclusions_horse_ids` | feature | list<element: string> | jravan/exclusions.horse_id | AE | am |
-| `exclusions_entry_kinds` | feature | list<element: string> | jravan/exclusions.entry_kind | AE | am |
-| `exclusions_exclusion_kinds` | feature | list<element: string> | jravan/exclusions.exclusion_kind | AE | am |
-| `exclusions_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/exclusions.race_date | AE | an |
-| `has_exclusions` | has | int8 | jravan/exclusions.race_id | AE | ao |
+| `exclusions_horse_ids` | feature | list<element: string> | jravan/exclusions.horse_id | AE | bk |
+| `exclusions_entry_kinds` | feature | list<element: string> | jravan/exclusions.entry_kind | AE | bk |
+| `exclusions_exclusion_kinds` | feature | list<element: string> | jravan/exclusions.exclusion_kind | AE | bk |
+| `exclusions_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/exclusions.race_date | AE | bl |
+| `has_exclusions` | has | int8 | jravan/exclusions.race_id | AE | bm |
 
 ### `jrdb_kyi`
 
@@ -815,7 +899,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_kyi_grazing_farm_rank` | feature | string | jrdb/jrdb_pre_race.kyi_grazing_farm_rank | AG |  |
 | `jrdb_kyi_stable_rank` | feature | double | jrdb/jrdb_pre_race.kyi_stable_rank | AG |  |
 | `jrdb_kyi_avail_utc` | avail | timestamp[us, UTC] | jrdb_kyi | AG |  |
-| `has_jrdb_kyi` | has | int8 | jrdb/jrdb_pre_race | AG | ap |
+| `has_jrdb_kyi` | has | int8 | jrdb/jrdb_pre_race | AG | bn |
 
 ### `jrdb_cyb`
 
@@ -846,7 +930,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_cyb_week_before_workout_index` | feature | double | jrdb/jrdb_pre_race.cyb_week_before_workout_index | AG |  |
 | `jrdb_cyb_week_before_course` | feature | double | jrdb/jrdb_pre_race.cyb_week_before_course | AG |  |
 | `jrdb_cyb_avail_utc` | avail | timestamp[us, UTC] | jrdb_cyb | AG |  |
-| `has_jrdb_cyb` | has | int8 | jrdb/jrdb_pre_race | AG | ap |
+| `has_jrdb_cyb` | has | int8 | jrdb/jrdb_pre_race | AG | bn |
 
 ### `jrdb_joa`
 
@@ -873,7 +957,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_joa_jockey_bb_win_return` | feature | double | jrdb/jrdb_pre_race.joa_jockey_bb_win_return | AG |  |
 | `jrdb_joa_jockey_bb_top2_rate` | feature | double | jrdb/jrdb_pre_race.joa_jockey_bb_top2_rate | AG |  |
 | `jrdb_joa_avail_utc` | avail | timestamp[us, UTC] | jrdb_joa | AG |  |
-| `has_jrdb_joa` | has | int8 | jrdb/jrdb_pre_race | AG | ap |
+| `has_jrdb_joa` | has | int8 | jrdb/jrdb_pre_race | AG | bn |
 
 ### `jrdb_tyb`
 
@@ -911,7 +995,7 @@ Panel runners, rule pending, sources jra, first year 2003.
 | `jrdb_tyb_post_time` | feature | string | jrdb/jrdb_pre_race.tyb_post_time | AH |  |
 | `jrdb_tyb_fetched_utc` | feature | timestamp[us, tz=UTC] | jrdb/jrdb_pre_race.tyb_fetched_utc | AH |  |
 | `jrdb_tyb_avail_utc` | avail | timestamp[us, UTC] | jrdb_tyb | AH |  |
-| `has_jrdb_tyb` | has | int8 | jrdb/jrdb_pre_race | AH | ap |
+| `has_jrdb_tyb` | has | int8 | jrdb/jrdb_pre_race | AH | bn |
 
 ### `jrdb_kka`
 
@@ -1020,7 +1104,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_kka_damsire_dirt_top2_pct` | feature | double | jrdb/jrdb_pre_race.kka_damsire_dirt_top2_pct | AG |  |
 | `jrdb_kka_damsire_top2_avg_distance` | feature | double | jrdb/jrdb_pre_race.kka_damsire_top2_avg_distance | AG |  |
 | `jrdb_kka_avail_utc` | avail | timestamp[us, UTC] | jrdb_kka | AG |  |
-| `has_jrdb_kka` | has | int8 | jrdb/jrdb_pre_race | AG | ap |
+| `has_jrdb_kka` | has | int8 | jrdb/jrdb_pre_race | AG | bn |
 
 ### `jrdb_cha`
 
@@ -1040,7 +1124,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_cha_effort` | feature | string | jrdb/jrdb_workouts.effort | AI |  |
 | `jrdb_cha_partner` | feature | string | jrdb/jrdb_workouts.partner | AI |  |
 | `jrdb_cha_avail_utc` | avail | timestamp[us, UTC] | jrdb_cha | AI |  |
-| `has_jrdb_cha` | has | int8 | jrdb/jrdb_workouts | AI | ap |
+| `has_jrdb_cha` | has | int8 | jrdb/jrdb_workouts | AI | bn |
 
 ### `y_jrdb_sed`
 
@@ -1124,7 +1208,7 @@ Panel runners, rule label, sources jra, first year 2003.
 | `y_jrdb_sed_horse_pace_flow` | label | double | jrdb/jrdb_post_race.sed_horse_pace_flow | AJ |  |
 | `y_jrdb_sed_corner4_lane` | label | double | jrdb/jrdb_post_race.sed_corner4_lane | AJ |  |
 | `y_jrdb_sed_post_time` | label | string | jrdb/jrdb_post_race.sed_post_time | AJ |  |
-| `y_has_jrdb_sed` | has | int8 | jrdb/jrdb_post_race | AJ | ap |
+| `y_has_jrdb_sed` | has | int8 | jrdb/jrdb_post_race | AJ | bn |
 
 ### `y_jrdb_skb`
 
@@ -1174,7 +1258,7 @@ Panel runners, rule label, sources jra, first year 2003.
 | `y_jrdb_skb_hoof_state_code` | label | string | jrdb/jrdb_post_race.skb_hoof_state_code | AJ |  |
 | `y_jrdb_skb_shin_code` | label | string | jrdb/jrdb_post_race.skb_shin_code | AJ |  |
 | `y_jrdb_skb_splint_code` | label | string | jrdb/jrdb_post_race.skb_splint_code | AJ |  |
-| `y_has_jrdb_skb` | has | int8 | jrdb/jrdb_post_race | AJ | ap |
+| `y_has_jrdb_skb` | has | int8 | jrdb/jrdb_post_race | AJ | bn |
 
 ### `jrdb_bac`
 
@@ -1213,7 +1297,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_bac_betting_flags` | feature | string | jrdb/jrdb_races.bac_betting_flags | AL |  |
 | `jrdb_bac_win5_flag` | feature | double | jrdb/jrdb_races.bac_win5_flag | AL |  |
 | `jrdb_bac_avail_utc` | avail | timestamp[us, UTC] | jrdb_bac | AL |  |
-| `has_jrdb_bac` | has | int8 | jrdb/jrdb_races | AL | aq |
+| `has_jrdb_bac` | has | int8 | jrdb/jrdb_races | AL | bo |
 
 ### `jrdb_kab`
 
@@ -1251,7 +1335,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_kab_antifreeze` | feature | string | jrdb/jrdb_meetings.kab_antifreeze | AN |  |
 | `jrdb_kab_rainfall` | feature | double | jrdb/jrdb_meetings.kab_rainfall | AN |  |
 | `jrdb_kab_avail_utc` | avail | timestamp[us, UTC] | jrdb_kab | AN |  |
-| `has_jrdb_kab` | has | int8 | jrdb/jrdb_meetings | AN | ar |
+| `has_jrdb_kab` | has | int8 | jrdb/jrdb_meetings | AN | bp |
 
 ### `jrdb_oz`
 
@@ -1265,7 +1349,7 @@ Panel runners, rule avail, sources jra, first year 2003.
 | `jrdb_oz_win_odds` | feature | double | jrdb/jrdb_pre_race.oz_win_odds | AG |  |
 | `jrdb_oz_place_odds` | feature | double | jrdb/jrdb_pre_race.oz_place_odds | AG |  |
 | `jrdb_oz_avail_utc` | avail | timestamp[us, UTC] | jrdb_oz | AG |  |
-| `has_jrdb_oz` | has | int8 | jrdb/jrdb_pre_race | AG | ap |
+| `has_jrdb_oz` | has | int8 | jrdb/jrdb_pre_race | AG | bn |
 
 ### `log_t3`
 
@@ -1275,12 +1359,12 @@ Panel runners, rule avail, sources jra, first year 2026.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AO | a |
 | `horse_id` | key | string | jravan/runners.horse_id | AO | a |
-| `log_t3_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc (WIN, else PLACE) | AO | as |
-| `log_t3_age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AO | at |
+| `log_t3_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (WIN) | AO | bq |
+| `log_t3_age_s` | feature | float64 | spine.post_utc - 3 min - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AO | br |
 | `log_t3_win_odds` | feature | float32 | jra/odds_timeseries.odds (WIN) | AO | d |
 | `log_t3_place_lo` | feature | float32 | jra/odds_timeseries.odds (PLACE) | AO | d |
 | `log_t3_place_hi` | feature | float32 | jra/odds_timeseries.odds_hi (PLACE) | AO | d |
-| `log_t3_scratched` | feature | bool | jra/odds_timeseries.status_raw (WIN, PLACE) | AO | au |
+| `log_t3_scratched` | feature | bool | jra/odds_timeseries.status_raw (WIN, PLACE) | AO | bs |
 | `log_t3_win_pool_yen` | feature | float64 | jra/odds_timeseries.investment (WIN __pool__) | AO | f |
 | `log_t3_place_pool_yen` | feature | float64 | jra/odds_timeseries.investment (PLACE __pool__) | AO | f |
 | `log_t3_bracket_quinella_pool_yen` | feature | float64 | jra/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | AO | f |
@@ -1289,8 +1373,12 @@ Panel runners, rule avail, sources jra, first year 2026.
 | `log_t3_forecast_pool_yen` | feature | float64 | jra/odds_timeseries.investment (FORECAST __pool__) | AO | f |
 | `log_t3_trio_pool_yen` | feature | float64 | jra/odds_timeseries.investment (TRIO __pool__) | AO | f |
 | `log_t3_tierce_pool_yen` | feature | float64 | jra/odds_timeseries.investment (TIERCE __pool__) | AO | f |
-| `log_t3_avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AO | av |
-| `has_log_t3` | has | int8 | jra/odds_timeseries (WIN, PLACE) | AO | h |
+| `log_t3_win_avail_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc (WIN) | AO | bt |
+| `log_t3_place_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (PLACE) | AO | bu |
+| `log_t3_place_age_s` | feature | float64 | spine.post_utc - 3 min - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AO | bv |
+| `log_t3_place_avail_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc (PLACE) | AO | bw |
+| `log_t3_avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AO | bx |
+| `has_log_t3` | has | int8 | jra/odds_timeseries (WIN, PLACE) | AO | l |
 
 ### `log_t2`
 
@@ -1300,12 +1388,12 @@ Panel runners, rule avail, sources jra, first year 2026.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AP | a |
 | `horse_id` | key | string | jravan/runners.horse_id | AP | a |
-| `log_t2_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc (WIN, else PLACE) | AP | as |
-| `log_t2_age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AP | at |
+| `log_t2_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (WIN) | AP | bq |
+| `log_t2_age_s` | feature | float64 | spine.post_utc - 2 min - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AP | br |
 | `log_t2_win_odds` | feature | float32 | jra/odds_timeseries.odds (WIN) | AP | d |
 | `log_t2_place_lo` | feature | float32 | jra/odds_timeseries.odds (PLACE) | AP | d |
 | `log_t2_place_hi` | feature | float32 | jra/odds_timeseries.odds_hi (PLACE) | AP | d |
-| `log_t2_scratched` | feature | bool | jra/odds_timeseries.status_raw (WIN, PLACE) | AP | au |
+| `log_t2_scratched` | feature | bool | jra/odds_timeseries.status_raw (WIN, PLACE) | AP | bs |
 | `log_t2_win_pool_yen` | feature | float64 | jra/odds_timeseries.investment (WIN __pool__) | AP | f |
 | `log_t2_place_pool_yen` | feature | float64 | jra/odds_timeseries.investment (PLACE __pool__) | AP | f |
 | `log_t2_bracket_quinella_pool_yen` | feature | float64 | jra/odds_timeseries.investment (BRACKET_QUINELLA __pool__) | AP | f |
@@ -1314,8 +1402,12 @@ Panel runners, rule avail, sources jra, first year 2026.
 | `log_t2_forecast_pool_yen` | feature | float64 | jra/odds_timeseries.investment (FORECAST __pool__) | AP | f |
 | `log_t2_trio_pool_yen` | feature | float64 | jra/odds_timeseries.investment (TRIO __pool__) | AP | f |
 | `log_t2_tierce_pool_yen` | feature | float64 | jra/odds_timeseries.investment (TIERCE __pool__) | AP | f |
-| `log_t2_avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AP | av |
-| `has_log_t2` | has | int8 | jra/odds_timeseries (WIN, PLACE) | AP | h |
+| `log_t2_win_avail_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc (WIN) | AP | bt |
+| `log_t2_place_stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc (PLACE) | AP | bu |
+| `log_t2_place_age_s` | feature | float64 | spine.post_utc - 2 min - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AP | bv |
+| `log_t2_place_avail_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc (PLACE) | AP | bw |
+| `log_t2_avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AP | bx |
+| `has_log_t2` | has | int8 | jra/odds_timeseries (WIN, PLACE) | AP | l |
 
 ### `log_pairs`
 
@@ -1323,15 +1415,15 @@ Panel pairs, rule avail, sources jra, first year 2026.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jra/odds_timeseries.race_id | AQ | aw |
-| `pool` | key | string | jra/odds_timeseries.pool | AQ | ax |
-| `pair` | key | string | jra/odds_timeseries.combination | AQ | ay |
-| `checkpoint` | key | string | jra/odds_timeseries.snapshot_utc | AQ | az |
-| `stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.snapshot_utc | AQ | ba |
-| `avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AQ | av |
-| `age_s` | feature | float64 | spine.post_utc - jra/odds_timeseries.snapshot_utc | AQ | bb |
-| `odds` | feature | float64 | jra/odds_timeseries.odds | AQ | bc |
-| `pool_yen` | feature | float64 | jra/odds_timeseries.investment (the pool's __pool__ row) | AQ | bd |
+| `race_id` | key | string | jra/odds_timeseries.race_id | AQ | by |
+| `pool` | key | string | jra/odds_timeseries.pool | AQ | bz |
+| `pair` | key | string | jra/odds_timeseries.combination | AQ | ca |
+| `checkpoint` | key | string | jra/odds_timeseries.source_update_utc, else snapshot_utc | AQ | cb |
+| `stamp_utc` | feature | timestamp[us, UTC] | jra/odds_timeseries.source_update_utc, else snapshot_utc | AQ | cc |
+| `avail_utc` | avail | timestamp[us, UTC] | jra/odds_timeseries.fetched_utc | AQ | cd |
+| `age_s` | feature | float64 | spine.post_utc - k min - (jra/odds_timeseries.source_update_utc, else snapshot_utc) | AQ | ce |
+| `odds` | feature | float64 | jra/odds_timeseries.odds | AQ | cf |
+| `pool_yen` | feature | float64 | jra/odds_timeseries.investment (the pool's __pool__ row) | AQ | cg |
 
 ### `mining_dm`
 
@@ -1341,12 +1433,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `mining_dm_value` | feature | double | jravan/mining_predictions.value | AR | be |
-| `mining_dm_error_plus_s` | feature | double | jravan/mining_predictions.error_plus_s | AR | be |
-| `mining_dm_error_minus_s` | feature | double | jravan/mining_predictions.error_minus_s | AR | be |
-| `mining_dm_rank` | feature | int64 | jravan/mining_predictions.rank | AR | be |
-| `mining_dm_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/mining_predictions.created_utc | AR | bf |
-| `has_mining_dm` | has | int8 | jravan/mining_predictions.race_id, horse_no, kind | AR | bg |
+| `mining_dm_value` | feature | double | jravan/mining_predictions.value | AR | ch |
+| `mining_dm_error_plus_s` | feature | double | jravan/mining_predictions.error_plus_s | AR | ch |
+| `mining_dm_error_minus_s` | feature | double | jravan/mining_predictions.error_minus_s | AR | ch |
+| `mining_dm_rank` | feature | int64 | jravan/mining_predictions.rank | AR | ch |
+| `mining_dm_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/mining_predictions.created_utc | AR | ci |
+| `has_mining_dm` | has | int8 | jravan/mining_predictions.race_id, horse_no, kind | AR | cj |
 
 ### `mining_tm`
 
@@ -1356,12 +1448,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `mining_tm_value` | feature | double | jravan/mining_predictions.value | AR | be |
-| `mining_tm_error_plus_s` | feature | double | jravan/mining_predictions.error_plus_s | AR | bh |
-| `mining_tm_error_minus_s` | feature | double | jravan/mining_predictions.error_minus_s | AR | bh |
-| `mining_tm_rank` | feature | int64 | jravan/mining_predictions.rank | AR | be |
-| `mining_tm_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/mining_predictions.created_utc | AR | bf |
-| `has_mining_tm` | has | int8 | jravan/mining_predictions.race_id, horse_no, kind | AR | bi |
+| `mining_tm_value` | feature | double | jravan/mining_predictions.value | AR | ch |
+| `mining_tm_error_plus_s` | feature | double | jravan/mining_predictions.error_plus_s | AR | ck |
+| `mining_tm_error_minus_s` | feature | double | jravan/mining_predictions.error_minus_s | AR | ck |
+| `mining_tm_rank` | feature | int64 | jravan/mining_predictions.rank | AR | ch |
+| `mining_tm_avail_utc` | avail | timestamp[us, tz=UTC] | jravan/mining_predictions.created_utc | AR | ci |
+| `has_mining_tm` | has | int8 | jravan/mining_predictions.race_id, horse_no, kind | AR | cl |
 
 ### `special_reg`
 
@@ -1443,19 +1535,19 @@ Panel pairs, rule avail, sources jravan, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/odds_timeseries.race_id | V |  |
-| `pool` | key | string | jravan/odds_timeseries.pool | V | ax |
-| `pair` | key | string | jravan/odds_timeseries.combination | V | ay |
-| `checkpoint` | key | string | jravan/odds_timeseries.snapshot_utc | V | bj |
-| `stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bk |
-| `avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | af |
-| `age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | V | bl |
-| `odds` | feature | float64 | jravan/odds_timeseries.odds | V | bm |
-| `pool_yen` | feature | float64 | jravan/odds_timeseries.investment (the pool's __pool__ row) | V | bn |
-| `y_final_odds` | label | float64 | jravan/final_odds.odds (the pair's QUINELLA or BRACKET_QUINELLA row) | AW | bo |
-| `y_final_votes` | label | int64 | jravan/pool_votes.votes (the pair's QUINELLA or BRACKET_QUINELLA row) | AX | bp |
-| `y_dividend` | label | float64 | jravan/dividends.dividend (the pair's QUINELLA or BRACKET_QUINELLA row) | AY | bq |
-| `y_refund` | label | bool | jravan/dividends.is_refund (the pair's QUINELLA or BRACKET_QUINELLA row) | AY | br |
+| `race_id` | key | string | jravan/odds_timeseries.race_id | AW |  |
+| `pool` | key | string | jravan/odds_timeseries.pool | AW | bz |
+| `pair` | key | string | jravan/odds_timeseries.combination | AW | ca |
+| `checkpoint` | key | string | jravan/odds_timeseries.snapshot_utc | AW | cm |
+| `stamp_utc` | feature | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | cn |
+| `avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | co |
+| `age_s` | feature | float64 | jravan/odds_timeseries.post_utc, snapshot_utc | AW | cp |
+| `odds` | feature | float64 | jravan/odds_timeseries.odds | AW | cq |
+| `pool_yen` | feature | float64 | jravan/odds_timeseries.investment (the pool's __pool__ row) | AW | cr |
+| `y_final_odds` | label | float64 | jravan/final_odds.odds (the pair's QUINELLA or BRACKET_QUINELLA row) | AX | cs |
+| `y_final_votes` | label | int64 | jravan/pool_votes.votes (the pair's QUINELLA or BRACKET_QUINELLA row) | AY | ct |
+| `y_dividend` | label | float64 | jravan/dividends.dividend (the pair's QUINELLA or BRACKET_QUINELLA row) | AZ | cu |
+| `y_refund` | label | bool | jravan/dividends.is_refund (the pair's QUINELLA or BRACKET_QUINELLA row) | AZ | cv |
 
 ### `pairs_open`
 
@@ -1465,13 +1557,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_open_share` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_open_rank` | feature | int64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_open_min_odds` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_open_share` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_open_rank` | feature | int64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_open_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_open` | has | int8 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_open_share` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_open_rank` | feature | int64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_open_min_odds` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_open_share` | feature | float64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_open_rank` | feature | int64 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_open_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_open` | has | int8 | pairs_board at open (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_eve`
 
@@ -1481,13 +1573,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_eve_share` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_eve_rank` | feature | int64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_eve_min_odds` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_eve_share` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_eve_rank` | feature | int64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_eve_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_eve` | has | int8 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_eve_share` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_eve_rank` | feature | int64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_eve_min_odds` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_eve_share` | feature | float64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_eve_rank` | feature | int64 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_eve_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_eve` | has | int8 | pairs_board at eve (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_morning`
 
@@ -1497,13 +1589,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_morning_share` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_morning_rank` | feature | int64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_morning_min_odds` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_morning_share` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_morning_rank` | feature | int64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_morning_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_morning` | has | int8 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_morning_share` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_morning_rank` | feature | int64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_morning_min_odds` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_morning_share` | feature | float64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_morning_rank` | feature | int64 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_morning_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_morning` | has | int8 | pairs_board at morning (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t60`
 
@@ -1513,13 +1605,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t60_share` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t60_rank` | feature | int64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t60_min_odds` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t60_share` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t60_rank` | feature | int64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t60_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t60` | has | int8 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t60_share` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t60_rank` | feature | int64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t60_min_odds` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t60_share` | feature | float64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t60_rank` | feature | int64 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t60_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t60` | has | int8 | pairs_board at t60 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t55`
 
@@ -1529,13 +1621,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t55_share` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t55_rank` | feature | int64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t55_min_odds` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t55_share` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t55_rank` | feature | int64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t55_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t55` | has | int8 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t55_share` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t55_rank` | feature | int64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t55_min_odds` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t55_share` | feature | float64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t55_rank` | feature | int64 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t55_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t55` | has | int8 | pairs_board at t55 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t50`
 
@@ -1545,13 +1637,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t50_share` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t50_rank` | feature | int64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t50_min_odds` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t50_share` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t50_rank` | feature | int64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t50_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t50` | has | int8 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t50_share` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t50_rank` | feature | int64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t50_min_odds` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t50_share` | feature | float64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t50_rank` | feature | int64 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t50_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t50` | has | int8 | pairs_board at t50 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t45`
 
@@ -1561,13 +1653,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t45_share` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t45_rank` | feature | int64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t45_min_odds` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t45_share` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t45_rank` | feature | int64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t45_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t45` | has | int8 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t45_share` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t45_rank` | feature | int64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t45_min_odds` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t45_share` | feature | float64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t45_rank` | feature | int64 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t45_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t45` | has | int8 | pairs_board at t45 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t40`
 
@@ -1577,13 +1669,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t40_share` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t40_rank` | feature | int64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t40_min_odds` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t40_share` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t40_rank` | feature | int64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t40_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t40` | has | int8 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t40_share` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t40_rank` | feature | int64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t40_min_odds` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t40_share` | feature | float64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t40_rank` | feature | int64 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t40_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t40` | has | int8 | pairs_board at t40 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t35`
 
@@ -1593,13 +1685,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t35_share` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t35_rank` | feature | int64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t35_min_odds` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t35_share` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t35_rank` | feature | int64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t35_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t35` | has | int8 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t35_share` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t35_rank` | feature | int64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t35_min_odds` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t35_share` | feature | float64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t35_rank` | feature | int64 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t35_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t35` | has | int8 | pairs_board at t35 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t30`
 
@@ -1609,13 +1701,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t30_share` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t30_rank` | feature | int64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t30_min_odds` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t30_share` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t30_rank` | feature | int64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t30_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t30` | has | int8 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t30_share` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t30_rank` | feature | int64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t30_min_odds` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t30_share` | feature | float64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t30_rank` | feature | int64 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t30_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t30` | has | int8 | pairs_board at t30 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t25`
 
@@ -1625,13 +1717,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t25_share` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t25_rank` | feature | int64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t25_min_odds` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t25_share` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t25_rank` | feature | int64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t25_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t25` | has | int8 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t25_share` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t25_rank` | feature | int64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t25_min_odds` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t25_share` | feature | float64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t25_rank` | feature | int64 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t25_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t25` | has | int8 | pairs_board at t25 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t20`
 
@@ -1641,13 +1733,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t20_share` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t20_rank` | feature | int64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t20_min_odds` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t20_share` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t20_rank` | feature | int64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t20_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t20` | has | int8 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t20_share` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t20_rank` | feature | int64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t20_min_odds` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t20_share` | feature | float64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t20_rank` | feature | int64 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t20_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t20` | has | int8 | pairs_board at t20 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t15`
 
@@ -1657,13 +1749,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t15_share` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t15_rank` | feature | int64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t15_min_odds` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t15_share` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t15_rank` | feature | int64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t15_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t15` | has | int8 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t15_share` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t15_rank` | feature | int64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t15_min_odds` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t15_share` | feature | float64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t15_rank` | feature | int64 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t15_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t15` | has | int8 | pairs_board at t15 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t10`
 
@@ -1673,13 +1765,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t10_share` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t10_rank` | feature | int64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t10_min_odds` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t10_share` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t10_rank` | feature | int64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t10_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t10` | has | int8 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t10_share` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t10_rank` | feature | int64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t10_min_odds` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t10_share` | feature | float64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t10_rank` | feature | int64 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t10_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t10` | has | int8 | pairs_board at t10 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t5`
 
@@ -1689,13 +1781,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t5_share` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t5_rank` | feature | int64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t5_min_odds` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t5_share` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t5_rank` | feature | int64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t5_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t5` | has | int8 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t5_share` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t5_rank` | feature | int64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t5_min_odds` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t5_share` | feature | float64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t5_rank` | feature | int64 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t5_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t5` | has | int8 | pairs_board at t5 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t4`
 
@@ -1705,13 +1797,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t4_share` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t4_rank` | feature | int64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t4_min_odds` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t4_share` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t4_rank` | feature | int64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t4_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t4` | has | int8 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t4_share` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t4_rank` | feature | int64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t4_min_odds` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t4_share` | feature | float64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t4_rank` | feature | int64 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t4_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t4` | has | int8 | pairs_board at t4 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t3`
 
@@ -1721,13 +1813,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t3_share` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t3_rank` | feature | int64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t3_min_odds` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t3_share` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t3_rank` | feature | int64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t3_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t3` | has | int8 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t3_share` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t3_rank` | feature | int64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t3_min_odds` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t3_share` | feature | float64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t3_rank` | feature | int64 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t3_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t3` | has | int8 | pairs_board at t3 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t2`
 
@@ -1737,13 +1829,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t2_share` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t2_rank` | feature | int64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t2_min_odds` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t2_share` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t2_rank` | feature | int64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t2_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t2` | has | int8 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t2_share` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t2_rank` | feature | int64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t2_min_odds` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t2_share` | feature | float64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t2_rank` | feature | int64 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t2_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t2` | has | int8 | pairs_board at t2 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t1`
 
@@ -1753,13 +1845,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t1_share` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t1_rank` | feature | int64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t1_min_odds` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t1_share` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t1_rank` | feature | int64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t1_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t1` | has | int8 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t1_share` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t1_rank` | feature | int64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t1_min_odds` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t1_share` | feature | float64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t1_rank` | feature | int64 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t1_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t1` | has | int8 | pairs_board at t1 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t11`
 
@@ -1769,13 +1861,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t11_share` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t11_rank` | feature | int64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t11_min_odds` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t11_share` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t11_rank` | feature | int64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t11_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t11` | has | int8 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t11_share` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t11_rank` | feature | int64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t11_min_odds` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t11_share` | feature | float64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t11_rank` | feature | int64 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t11_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t11` | has | int8 | pairs_board at t11 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `pairs_t6`
 
@@ -1785,13 +1877,13 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `qn_t6_share` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bs |
-| `qn_t6_rank` | feature | int64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bt |
-| `qn_t6_min_odds` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | bu |
-| `bq_t6_share` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bv |
-| `bq_t6_rank` | feature | int64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | V | bw |
-| `pairs_t6_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | V | bx |
-| `has_pairs_t6` | has | int8 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | V | by |
+| `qn_t6_share` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cw |
+| `qn_t6_rank` | feature | int64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cx |
+| `qn_t6_min_odds` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | cy |
+| `bq_t6_share` | feature | float64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | cz |
+| `bq_t6_rank` | feature | int64 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA); jravan/runners.bracket | AW | da |
+| `pairs_t6_avail_utc` | avail | timestamp[us, UTC] | jravan/odds_timeseries.snapshot_utc | AW | db |
+| `has_pairs_t6` | has | int8 | pairs_board at t6 (jravan/odds_timeseries QUINELLA, BRACKET_QUINELLA) | AW | dc |
 
 ### `horse_extra`
 
@@ -1801,10 +1893,10 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `horse_extra_breeder_code` | feature | string | jravan/horse_extras.breeder_code (by the spine's horse_id) | AZ |  |
-| `horse_extra_breeder_name` | feature | string | jravan/horse_extras.breeder_name (by the spine's horse_id) | AZ |  |
-| `horse_extra_origin` | feature | string | jravan/horse_extras.origin (by the spine's horse_id) | AZ |  |
-| `has_horse_extra` | has | int8 | jravan/horse_extras.horse_id (by the spine's horse_id) | AZ | bz |
+| `horse_extra_breeder_code` | feature | string | jravan/horse_extras.breeder_code (by the spine's horse_id) | BA |  |
+| `horse_extra_breeder_name` | feature | string | jravan/horse_extras.breeder_name (by the spine's horse_id) | BA |  |
+| `horse_extra_origin` | feature | string | jravan/horse_extras.origin (by the spine's horse_id) | BA |  |
+| `has_horse_extra` | has | int8 | jravan/horse_extras.horse_id (by the spine's horse_id) | BA | dd |
 
 ### `owner_master`
 
@@ -1814,10 +1906,10 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |  |
-| `owner_master_code` | feature | string | jravan/owners.owner_code (by jravan/runner_extras.owner_code) | BA | ca | accepted-look-ahead |
-| `owner_master_name_full` | feature | string | jravan/owners.owner_name_full (by jravan/runner_extras.owner_code) | BA | ca | accepted-look-ahead |
-| `owner_master_name` | feature | string | jravan/owners.owner_name (by jravan/runner_extras.owner_code) | BA | ca | accepted-look-ahead |
-| `has_owner_master` | has | int8 | jravan/owners.owner_code (by jravan/runner_extras.owner_code) | BA | cb |  |
+| `owner_master_code` | feature | string | jravan/owners.owner_code (by jravan/runner_extras.owner_code) | BB | de | accepted-look-ahead |
+| `owner_master_name_full` | feature | string | jravan/owners.owner_name_full (by jravan/runner_extras.owner_code) | BB | de | accepted-look-ahead |
+| `owner_master_name` | feature | string | jravan/owners.owner_name (by jravan/runner_extras.owner_code) | BB | de | accepted-look-ahead |
+| `has_owner_master` | has | int8 | jravan/owners.owner_code (by jravan/runner_extras.owner_code) | BB | df |  |
 
 ### `breeder_master`
 
@@ -1827,10 +1919,10 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |  |
-| `breeder_master_code` | feature | string | jravan/breeders.breeder_code (by jravan/horse_extras.breeder_code) | BB | ca | accepted-look-ahead |
-| `breeder_master_name_full` | feature | string | jravan/breeders.breeder_name_full (by jravan/horse_extras.breeder_code) | BB | ca | accepted-look-ahead |
-| `breeder_master_name` | feature | string | jravan/breeders.breeder_name (by jravan/horse_extras.breeder_code) | BB | ca | accepted-look-ahead |
-| `has_breeder_master` | has | int8 | jravan/breeders.breeder_code (by jravan/horse_extras.breeder_code) | BB | cc |  |
+| `breeder_master_code` | feature | string | jravan/breeders.breeder_code (by jravan/horse_extras.breeder_code) | BC | de | accepted-look-ahead |
+| `breeder_master_name_full` | feature | string | jravan/breeders.breeder_name_full (by jravan/horse_extras.breeder_code) | BC | de | accepted-look-ahead |
+| `breeder_master_name` | feature | string | jravan/breeders.breeder_name (by jravan/horse_extras.breeder_code) | BC | de | accepted-look-ahead |
+| `has_breeder_master` | has | int8 | jravan/breeders.breeder_code (by jravan/horse_extras.breeder_code) | BC | dg |  |
 
 ### `jockey_master`
 
@@ -1840,11 +1932,11 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |  |
-| `jockey_master_name` | feature | string | jravan/jockeys.name (by jravan/runner_extras.jockey_code) | BC | ca | accepted-look-ahead |
-| `jockey_master_name_short` | feature | string | jravan/jockeys.name_short (by jravan/runner_extras.jockey_code) | BC | ca | accepted-look-ahead |
-| `jockey_master_birth_date` | feature | date32 | jravan/jockeys.birth_date (by jravan/runner_extras.jockey_code) | BC | ca | accepted-look-ahead |
-| `jockey_master_licence_issued` | feature | date32 | jravan/jockeys.licence_issued (by jravan/runner_extras.jockey_code) | BC | ca | accepted-look-ahead |
-| `has_jockey_master` | has | int8 | jravan/jockeys.jockey_code (by jravan/runner_extras.jockey_code) | BC | cd |  |
+| `jockey_master_name` | feature | string | jravan/jockeys.name (by jravan/runner_extras.jockey_code) | BD | de | accepted-look-ahead |
+| `jockey_master_name_short` | feature | string | jravan/jockeys.name_short (by jravan/runner_extras.jockey_code) | BD | de | accepted-look-ahead |
+| `jockey_master_birth_date` | feature | date32 | jravan/jockeys.birth_date (by jravan/runner_extras.jockey_code) | BD | de | accepted-look-ahead |
+| `jockey_master_licence_issued` | feature | date32 | jravan/jockeys.licence_issued (by jravan/runner_extras.jockey_code) | BD | de | accepted-look-ahead |
+| `has_jockey_master` | has | int8 | jravan/jockeys.jockey_code (by jravan/runner_extras.jockey_code) | BD | dh |  |
 
 ### `trainer_master`
 
@@ -1854,11 +1946,11 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |  |
-| `trainer_master_name` | feature | string | jravan/trainers.name (by jravan/runner_extras.trainer_code) | BD | ca | accepted-look-ahead |
-| `trainer_master_name_short` | feature | string | jravan/trainers.name_short (by jravan/runner_extras.trainer_code) | BD | ca | accepted-look-ahead |
-| `trainer_master_birth_date` | feature | date32 | jravan/trainers.birth_date (by jravan/runner_extras.trainer_code) | BD | ca | accepted-look-ahead |
-| `trainer_master_licence_issued` | feature | date32 | jravan/trainers.licence_issued (by jravan/runner_extras.trainer_code) | BD | ca | accepted-look-ahead |
-| `has_trainer_master` | has | int8 | jravan/trainers.trainer_code (by jravan/runner_extras.trainer_code) | BD | ce |  |
+| `trainer_master_name` | feature | string | jravan/trainers.name (by jravan/runner_extras.trainer_code) | BE | de | accepted-look-ahead |
+| `trainer_master_name_short` | feature | string | jravan/trainers.name_short (by jravan/runner_extras.trainer_code) | BE | de | accepted-look-ahead |
+| `trainer_master_birth_date` | feature | date32 | jravan/trainers.birth_date (by jravan/runner_extras.trainer_code) | BE | de | accepted-look-ahead |
+| `trainer_master_licence_issued` | feature | date32 | jravan/trainers.licence_issued (by jravan/runner_extras.trainer_code) | BE | de | accepted-look-ahead |
+| `has_trainer_master` | has | int8 | jravan/trainers.trainer_code (by jravan/runner_extras.trainer_code) | BE | di |  |
 
 ### `y_price`
 
@@ -1868,50 +1960,50 @@ Panel runners, rule label, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `y_final_win_odds` | label | float64 | jravan/final_odds.odds (WIN row of the runner's horse_no) | AW | cf |
-| `y_final_win_fav_rank` | label | int64 | jravan/final_odds.fav_rank (WIN row of the runner's horse_no) | AW |  |
-| `y_final_place_odds_lo` | label | float64 | jravan/final_odds.odds (PLACE row of the runner's horse_no) | AW | cf |
-| `y_final_place_odds_hi` | label | float64 | jravan/final_odds.odds_hi (PLACE row of the runner's horse_no) | AW |  |
-| `y_final_place_fav_rank` | label | int64 | jravan/final_odds.fav_rank (PLACE row of the runner's horse_no) | AW |  |
-| `y_win_votes` | label | int64 | jravan/pool_votes.votes (WIN row of the runner's horse_no) | AX |  |
-| `y_place_votes` | label | int64 | jravan/pool_votes.votes (PLACE row of the runner's horse_no) | AX |  |
-| `y_win_dividend` | label | float64 | jravan/dividends.dividend (WIN row of the runner's horse_no) | AY | bq |
-| `y_win_refund` | label | bool | jravan/dividends.is_refund (WIN row of the runner's horse_no) | AY | br |
-| `y_place_dividend` | label | float64 | jravan/dividends.dividend (PLACE row of the runner's horse_no) | AY | bq |
-| `y_place_refund` | label | bool | jravan/dividends.is_refund (PLACE row of the runner's horse_no) | AY | br |
-| `y_pool_yen_win` | label | float64 | jravan/final_odds.investment (WIN __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_place` | label | float64 | jravan/final_odds.investment (PLACE __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_bracket_quinella` | label | float64 | jravan/final_odds.investment (BRACKET_QUINELLA __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_quinella` | label | float64 | jravan/final_odds.investment (QUINELLA __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_quinella_place` | label | float64 | jravan/final_odds.investment (QUINELLA_PLACE __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_forecast` | label | float64 | jravan/final_odds.investment (FORECAST __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_trio` | label | float64 | jravan/final_odds.investment (TRIO __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_pool_yen_tierce` | label | float64 | jravan/final_odds.investment (TIERCE __pool__ row), else jravan/pool_votes.votes x 100 | BE | cg |
-| `y_div_win_combinations` | label | list<string> | jravan/dividends.combination (WIN rows of the race, table order) | AY | ch |
-| `y_div_win_yen` | label | list<int64> | jravan/dividends.dividend (WIN rows of the race, table order) | AY | ch |
-| `y_div_win_refund` | label | list<bool> | jravan/dividends.is_refund (WIN rows of the race, table order) | AY | ch |
-| `y_div_place_combinations` | label | list<string> | jravan/dividends.combination (PLACE rows of the race, table order) | AY | ch |
-| `y_div_place_yen` | label | list<int64> | jravan/dividends.dividend (PLACE rows of the race, table order) | AY | ch |
-| `y_div_place_refund` | label | list<bool> | jravan/dividends.is_refund (PLACE rows of the race, table order) | AY | ch |
-| `y_div_bracket_quinella_combinations` | label | list<string> | jravan/dividends.combination (BRACKET_QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_bracket_quinella_yen` | label | list<int64> | jravan/dividends.dividend (BRACKET_QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_bracket_quinella_refund` | label | list<bool> | jravan/dividends.is_refund (BRACKET_QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_quinella_combinations` | label | list<string> | jravan/dividends.combination (QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_quinella_yen` | label | list<int64> | jravan/dividends.dividend (QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_quinella_refund` | label | list<bool> | jravan/dividends.is_refund (QUINELLA rows of the race, table order) | AY | ch |
-| `y_div_quinella_place_combinations` | label | list<string> | jravan/dividends.combination (QUINELLA_PLACE rows of the race, table order) | AY | ch |
-| `y_div_quinella_place_yen` | label | list<int64> | jravan/dividends.dividend (QUINELLA_PLACE rows of the race, table order) | AY | ch |
-| `y_div_quinella_place_refund` | label | list<bool> | jravan/dividends.is_refund (QUINELLA_PLACE rows of the race, table order) | AY | ch |
-| `y_div_forecast_combinations` | label | list<string> | jravan/dividends.combination (FORECAST rows of the race, table order) | AY | ch |
-| `y_div_forecast_yen` | label | list<int64> | jravan/dividends.dividend (FORECAST rows of the race, table order) | AY | ch |
-| `y_div_forecast_refund` | label | list<bool> | jravan/dividends.is_refund (FORECAST rows of the race, table order) | AY | ch |
-| `y_div_trio_combinations` | label | list<string> | jravan/dividends.combination (TRIO rows of the race, table order) | AY | ch |
-| `y_div_trio_yen` | label | list<int64> | jravan/dividends.dividend (TRIO rows of the race, table order) | AY | ch |
-| `y_div_trio_refund` | label | list<bool> | jravan/dividends.is_refund (TRIO rows of the race, table order) | AY | ch |
-| `y_div_tierce_combinations` | label | list<string> | jravan/dividends.combination (TIERCE rows of the race, table order) | AY | ch |
-| `y_div_tierce_yen` | label | list<int64> | jravan/dividends.dividend (TIERCE rows of the race, table order) | AY | ch |
-| `y_div_tierce_refund` | label | list<bool> | jravan/dividends.is_refund (TIERCE rows of the race, table order) | AY | ch |
-| `y_has_price` | has | int8 | jravan/final_odds, pool_votes, dividends (WIN or PLACE row of the runner's horse_no) | AW | ci |
+| `y_final_win_odds` | label | float64 | jravan/final_odds.odds (WIN row of the runner's horse_no) | AX | dj |
+| `y_final_win_fav_rank` | label | int64 | jravan/final_odds.fav_rank (WIN row of the runner's horse_no) | AX |  |
+| `y_final_place_odds_lo` | label | float64 | jravan/final_odds.odds (PLACE row of the runner's horse_no) | AX | dj |
+| `y_final_place_odds_hi` | label | float64 | jravan/final_odds.odds_hi (PLACE row of the runner's horse_no) | AX |  |
+| `y_final_place_fav_rank` | label | int64 | jravan/final_odds.fav_rank (PLACE row of the runner's horse_no) | AX |  |
+| `y_win_votes` | label | int64 | jravan/pool_votes.votes (WIN row of the runner's horse_no) | AY |  |
+| `y_place_votes` | label | int64 | jravan/pool_votes.votes (PLACE row of the runner's horse_no) | AY |  |
+| `y_win_dividend` | label | float64 | jravan/dividends.dividend (WIN row of the runner's horse_no) | AZ | cu |
+| `y_win_refund` | label | bool | jravan/dividends.is_refund (WIN row of the runner's horse_no) | AZ | cv |
+| `y_place_dividend` | label | float64 | jravan/dividends.dividend (PLACE row of the runner's horse_no) | AZ | cu |
+| `y_place_refund` | label | bool | jravan/dividends.is_refund (PLACE row of the runner's horse_no) | AZ | cv |
+| `y_pool_yen_win` | label | float64 | jravan/final_odds.investment (WIN __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_place` | label | float64 | jravan/final_odds.investment (PLACE __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_bracket_quinella` | label | float64 | jravan/final_odds.investment (BRACKET_QUINELLA __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_quinella` | label | float64 | jravan/final_odds.investment (QUINELLA __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_quinella_place` | label | float64 | jravan/final_odds.investment (QUINELLA_PLACE __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_forecast` | label | float64 | jravan/final_odds.investment (FORECAST __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_trio` | label | float64 | jravan/final_odds.investment (TRIO __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_pool_yen_tierce` | label | float64 | jravan/final_odds.investment (TIERCE __pool__ row), else jravan/pool_votes.votes x 100 | BF | dk |
+| `y_div_win_combinations` | label | list<string> | jravan/dividends.combination (WIN rows of the race, table order) | AZ | dl |
+| `y_div_win_yen` | label | list<int64> | jravan/dividends.dividend (WIN rows of the race, table order) | AZ | dl |
+| `y_div_win_refund` | label | list<bool> | jravan/dividends.is_refund (WIN rows of the race, table order) | AZ | dl |
+| `y_div_place_combinations` | label | list<string> | jravan/dividends.combination (PLACE rows of the race, table order) | AZ | dl |
+| `y_div_place_yen` | label | list<int64> | jravan/dividends.dividend (PLACE rows of the race, table order) | AZ | dl |
+| `y_div_place_refund` | label | list<bool> | jravan/dividends.is_refund (PLACE rows of the race, table order) | AZ | dl |
+| `y_div_bracket_quinella_combinations` | label | list<string> | jravan/dividends.combination (BRACKET_QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_bracket_quinella_yen` | label | list<int64> | jravan/dividends.dividend (BRACKET_QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_bracket_quinella_refund` | label | list<bool> | jravan/dividends.is_refund (BRACKET_QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_quinella_combinations` | label | list<string> | jravan/dividends.combination (QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_quinella_yen` | label | list<int64> | jravan/dividends.dividend (QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_quinella_refund` | label | list<bool> | jravan/dividends.is_refund (QUINELLA rows of the race, table order) | AZ | dl |
+| `y_div_quinella_place_combinations` | label | list<string> | jravan/dividends.combination (QUINELLA_PLACE rows of the race, table order) | AZ | dl |
+| `y_div_quinella_place_yen` | label | list<int64> | jravan/dividends.dividend (QUINELLA_PLACE rows of the race, table order) | AZ | dl |
+| `y_div_quinella_place_refund` | label | list<bool> | jravan/dividends.is_refund (QUINELLA_PLACE rows of the race, table order) | AZ | dl |
+| `y_div_forecast_combinations` | label | list<string> | jravan/dividends.combination (FORECAST rows of the race, table order) | AZ | dl |
+| `y_div_forecast_yen` | label | list<int64> | jravan/dividends.dividend (FORECAST rows of the race, table order) | AZ | dl |
+| `y_div_forecast_refund` | label | list<bool> | jravan/dividends.is_refund (FORECAST rows of the race, table order) | AZ | dl |
+| `y_div_trio_combinations` | label | list<string> | jravan/dividends.combination (TRIO rows of the race, table order) | AZ | dl |
+| `y_div_trio_yen` | label | list<int64> | jravan/dividends.dividend (TRIO rows of the race, table order) | AZ | dl |
+| `y_div_trio_refund` | label | list<bool> | jravan/dividends.is_refund (TRIO rows of the race, table order) | AZ | dl |
+| `y_div_tierce_combinations` | label | list<string> | jravan/dividends.combination (TIERCE rows of the race, table order) | AZ | dl |
+| `y_div_tierce_yen` | label | list<int64> | jravan/dividends.dividend (TIERCE rows of the race, table order) | AZ | dl |
+| `y_div_tierce_refund` | label | list<bool> | jravan/dividends.is_refund (TIERCE rows of the race, table order) | AZ | dl |
+| `y_has_price` | has | int8 | jravan/final_odds, pool_votes, dividends (WIN or PLACE row of the runner's horse_no) | AX | dm |
 
 ### `race_extra`
 
@@ -1921,43 +2013,43 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | W |  |
 | `horse_id` | key | string | jravan/runners.horse_id | W |  |
-| `ra_weekday_code` | feature | string | jravan/race_extras.ra_weekday_code | BF |  |
-| `ra_special_race_no` | feature | string | jravan/race_extras.ra_special_race_no | BF |  |
-| `ra_race_subtitle` | feature | string | jravan/race_extras.ra_race_subtitle | BF |  |
-| `ra_race_name_paren` | feature | string | jravan/race_extras.ra_race_name_paren | BF |  |
-| `ra_race_name_en` | feature | string | jravan/race_extras.ra_race_name_en | BF |  |
-| `ra_race_subtitle_en` | feature | string | jravan/race_extras.ra_race_subtitle_en | BF |  |
-| `ra_race_name_paren_en` | feature | string | jravan/race_extras.ra_race_name_paren_en | BF |  |
-| `ra_race_name_short10` | feature | string | jravan/race_extras.ra_race_name_short10 | BF |  |
-| `ra_race_name_short6` | feature | string | jravan/race_extras.ra_race_name_short6 | BF |  |
-| `ra_race_name_short3` | feature | string | jravan/race_extras.ra_race_name_short3 | BF |  |
-| `ra_race_name_kind_code` | feature | string | jravan/race_extras.ra_race_name_kind_code | BF |  |
-| `ra_graded_edition` | feature | int64 | jravan/race_extras.ra_graded_edition | BF |  |
-| `ra_grade_code` | feature | string | jravan/race_extras.ra_grade_code | BF |  |
-| `ra_grade_code_before` | feature | string | jravan/race_extras.ra_grade_code_before | BF |  |
-| `ra_weight_type_code` | feature | string | jravan/race_extras.ra_weight_type_code | BF |  |
-| `ra_race_type_code` | feature | string | jravan/race_extras.ra_race_type_code | BF |  |
-| `ra_race_symbol_code` | feature | string | jravan/race_extras.ra_race_symbol_code | BF |  |
-| `ra_condition_code_youngest` | feature | string | jravan/race_extras.ra_condition_code_youngest | BF |  |
-| `ra_condition_code_2yo` | feature | string | jravan/race_extras.ra_condition_code_2yo | BF |  |
-| `ra_condition_code_3yo` | feature | string | jravan/race_extras.ra_condition_code_3yo | BF |  |
-| `ra_condition_code_4yo` | feature | string | jravan/race_extras.ra_condition_code_4yo | BF |  |
-| `ra_condition_code_5yo_up` | feature | string | jravan/race_extras.ra_condition_code_5yo_up | BF |  |
-| `ra_condition_name` | feature | string | jravan/race_extras.ra_condition_name | BF |  |
-| `ra_distance_m_before` | feature | int64 | jravan/race_extras.ra_distance_m_before | BF |  |
-| `ra_track_code` | feature | string | jravan/race_extras.ra_track_code | BF |  |
-| `ra_course_code` | feature | string | jravan/race_extras.ra_course_code | BF |  |
-| `ra_track_code_before` | feature | string | jravan/race_extras.ra_track_code_before | BF |  |
-| `ra_course_code_before` | feature | string | jravan/race_extras.ra_course_code_before | BF |  |
-| `ra_prize_100yen` | feature | list<int64> | jravan/race_extras.ra_prize_100yen | BF |  |
-| `ra_prize_100yen_before` | feature | list<int64> | jravan/race_extras.ra_prize_100yen_before | BF |  |
-| `ra_added_prize_100yen` | feature | list<int64> | jravan/race_extras.ra_added_prize_100yen | BF |  |
-| `ra_added_prize_100yen_before` | feature | list<int64> | jravan/race_extras.ra_added_prize_100yen_before | BF |  |
-| `ra_post_time` | feature | string | jravan/race_extras.ra_post_time | BF |  |
-| `ra_post_time_before` | feature | string | jravan/race_extras.ra_post_time_before | BF |  |
-| `ra_entries` | feature | int64 | jravan/race_extras.ra_entries | BF |  |
-| `race_extra_avail_utc` | avail | timestamp[us, UTC] | jravan/race_extras | BF | cj |
-| `has_race_extra` | has | int8 | jravan/race_extras.race_id | BF | ck |
+| `ra_weekday_code` | feature | string | jravan/race_extras.ra_weekday_code | BG |  |
+| `ra_special_race_no` | feature | string | jravan/race_extras.ra_special_race_no | BG |  |
+| `ra_race_subtitle` | feature | string | jravan/race_extras.ra_race_subtitle | BG |  |
+| `ra_race_name_paren` | feature | string | jravan/race_extras.ra_race_name_paren | BG |  |
+| `ra_race_name_en` | feature | string | jravan/race_extras.ra_race_name_en | BG |  |
+| `ra_race_subtitle_en` | feature | string | jravan/race_extras.ra_race_subtitle_en | BG |  |
+| `ra_race_name_paren_en` | feature | string | jravan/race_extras.ra_race_name_paren_en | BG |  |
+| `ra_race_name_short10` | feature | string | jravan/race_extras.ra_race_name_short10 | BG |  |
+| `ra_race_name_short6` | feature | string | jravan/race_extras.ra_race_name_short6 | BG |  |
+| `ra_race_name_short3` | feature | string | jravan/race_extras.ra_race_name_short3 | BG |  |
+| `ra_race_name_kind_code` | feature | string | jravan/race_extras.ra_race_name_kind_code | BG |  |
+| `ra_graded_edition` | feature | int64 | jravan/race_extras.ra_graded_edition | BG |  |
+| `ra_grade_code` | feature | string | jravan/race_extras.ra_grade_code | BG |  |
+| `ra_grade_code_before` | feature | string | jravan/race_extras.ra_grade_code_before | BG |  |
+| `ra_weight_type_code` | feature | string | jravan/race_extras.ra_weight_type_code | BG |  |
+| `ra_race_type_code` | feature | string | jravan/race_extras.ra_race_type_code | BG |  |
+| `ra_race_symbol_code` | feature | string | jravan/race_extras.ra_race_symbol_code | BG |  |
+| `ra_condition_code_youngest` | feature | string | jravan/race_extras.ra_condition_code_youngest | BG |  |
+| `ra_condition_code_2yo` | feature | string | jravan/race_extras.ra_condition_code_2yo | BG |  |
+| `ra_condition_code_3yo` | feature | string | jravan/race_extras.ra_condition_code_3yo | BG |  |
+| `ra_condition_code_4yo` | feature | string | jravan/race_extras.ra_condition_code_4yo | BG |  |
+| `ra_condition_code_5yo_up` | feature | string | jravan/race_extras.ra_condition_code_5yo_up | BG |  |
+| `ra_condition_name` | feature | string | jravan/race_extras.ra_condition_name | BG |  |
+| `ra_distance_m_before` | feature | int64 | jravan/race_extras.ra_distance_m_before | BG |  |
+| `ra_track_code` | feature | string | jravan/race_extras.ra_track_code | BG |  |
+| `ra_course_code` | feature | string | jravan/race_extras.ra_course_code | BG |  |
+| `ra_track_code_before` | feature | string | jravan/race_extras.ra_track_code_before | BG |  |
+| `ra_course_code_before` | feature | string | jravan/race_extras.ra_course_code_before | BG |  |
+| `ra_prize_100yen` | feature | list<int64> | jravan/race_extras.ra_prize_100yen | BG |  |
+| `ra_prize_100yen_before` | feature | list<int64> | jravan/race_extras.ra_prize_100yen_before | BG |  |
+| `ra_added_prize_100yen` | feature | list<int64> | jravan/race_extras.ra_added_prize_100yen | BG |  |
+| `ra_added_prize_100yen_before` | feature | list<int64> | jravan/race_extras.ra_added_prize_100yen_before | BG |  |
+| `ra_post_time` | feature | string | jravan/race_extras.ra_post_time | BG |  |
+| `ra_post_time_before` | feature | string | jravan/race_extras.ra_post_time_before | BG |  |
+| `ra_entries` | feature | int64 | jravan/race_extras.ra_entries | BG |  |
+| `race_extra_avail_utc` | avail | timestamp[us, UTC] | jravan/race_extras | BG | dn |
+| `has_race_extra` | has | int8 | jravan/race_extras.race_id | BG | do |
 
 ### `race_extra_going`
 
@@ -1967,12 +2059,12 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | W |  |
 | `horse_id` | key | string | jravan/runners.horse_id | W |  |
-| `ra_weather_code` | feature | string | jravan/race_extras.ra_weather_code | BG |  |
-| `ra_turf_going_code` | feature | string | jravan/race_extras.ra_turf_going_code | BG |  |
-| `ra_dirt_going_code` | feature | string | jravan/race_extras.ra_dirt_going_code | BG |  |
-| `weather` | feature | string | jravan/race_extras.weather | BG |  |
-| `race_extra_going_avail_utc` | avail | timestamp[us, UTC] | jravan/race_extras | BG | cj |
-| `has_race_extra_going` | has | int8 | jravan/race_extras.race_id | BG | ck |
+| `ra_weather_code` | feature | string | jravan/race_extras.ra_weather_code | BH |  |
+| `ra_turf_going_code` | feature | string | jravan/race_extras.ra_turf_going_code | BH |  |
+| `ra_dirt_going_code` | feature | string | jravan/race_extras.ra_dirt_going_code | BH |  |
+| `weather` | feature | string | jravan/race_extras.weather | BH |  |
+| `race_extra_going_avail_utc` | avail | timestamp[us, UTC] | jravan/race_extras | BH | dn |
+| `has_race_extra_going` | has | int8 | jravan/race_extras.race_id | BH | do |
 
 ### `y_race_extra`
 
@@ -1992,7 +2084,7 @@ Panel runners, rule label, sources jravan, first year 2003.
 | `y_ra_corner_lap` | label | list<string> | jravan/race_extras.ra_corner_lap | AC |  |
 | `y_ra_corner_order` | label | list<string> | jravan/race_extras.ra_corner_order | AC |  |
 | `y_ra_record_flag_code` | label | string | jravan/race_extras.ra_record_flag_code | AC |  |
-| `y_has_race_extra` | has | int8 | jravan/race_extras.race_id | AC | ck |
+| `y_has_race_extra` | has | int8 | jravan/race_extras.race_id | AC | do |
 
 ### `runner_extra`
 
@@ -2002,25 +2094,25 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AS |
 | `horse_id` | key | string | jravan/runners.horse_id | AS |
-| `runner_extra_horse_mark_code` | feature | string | jravan/runner_extras.horse_mark_code | BH |
-| `runner_extra_breed_code` | feature | string | jravan/runner_extras.breed_code | BH |
-| `runner_extra_coat_color_code` | feature | string | jravan/runner_extras.coat_color_code | BH |
-| `runner_extra_trainer_region_code` | feature | string | jravan/runner_extras.trainer_region_code | BH |
-| `runner_extra_trainer_code` | feature | string | jravan/runner_extras.trainer_code | BH |
-| `runner_extra_trainer_name` | feature | string | jravan/runner_extras.trainer_name | BH |
-| `runner_extra_owner_code` | feature | string | jravan/runner_extras.owner_code | BH |
-| `runner_extra_owner_name` | feature | string | jravan/runner_extras.owner_name | BH |
-| `runner_extra_silks` | feature | string | jravan/runner_extras.silks | BH |
-| `runner_extra_prev_carried_kg` | feature | float64 | jravan/runner_extras.prev_carried_kg | BH |
-| `runner_extra_blinkers_code` | feature | string | jravan/runner_extras.blinkers_code | BH |
-| `runner_extra_jockey_code` | feature | string | jravan/runner_extras.jockey_code | BH |
-| `runner_extra_jockey_name` | feature | string | jravan/runner_extras.jockey_name | BH |
-| `runner_extra_prev_jockey_code` | feature | string | jravan/runner_extras.prev_jockey_code | BH |
-| `runner_extra_prev_jockey_name` | feature | string | jravan/runner_extras.prev_jockey_name | BH |
-| `runner_extra_apprentice_code` | feature | string | jravan/runner_extras.apprentice_code | BH |
-| `runner_extra_prev_apprentice_code` | feature | string | jravan/runner_extras.prev_apprentice_code | BH |
-| `runner_extra_avail_utc` | avail | timestamp[us, UTC] | jravan/runner_extras | BH |
-| `has_runner_extra` | has | int8 | jravan/runner_extras | BH |
+| `runner_extra_horse_mark_code` | feature | string | jravan/runner_extras.horse_mark_code | BI |
+| `runner_extra_breed_code` | feature | string | jravan/runner_extras.breed_code | BI |
+| `runner_extra_coat_color_code` | feature | string | jravan/runner_extras.coat_color_code | BI |
+| `runner_extra_trainer_region_code` | feature | string | jravan/runner_extras.trainer_region_code | BI |
+| `runner_extra_trainer_code` | feature | string | jravan/runner_extras.trainer_code | BI |
+| `runner_extra_trainer_name` | feature | string | jravan/runner_extras.trainer_name | BI |
+| `runner_extra_owner_code` | feature | string | jravan/runner_extras.owner_code | BI |
+| `runner_extra_owner_name` | feature | string | jravan/runner_extras.owner_name | BI |
+| `runner_extra_silks` | feature | string | jravan/runner_extras.silks | BI |
+| `runner_extra_prev_carried_kg` | feature | float64 | jravan/runner_extras.prev_carried_kg | BI |
+| `runner_extra_blinkers_code` | feature | string | jravan/runner_extras.blinkers_code | BI |
+| `runner_extra_jockey_code` | feature | string | jravan/runner_extras.jockey_code | BI |
+| `runner_extra_jockey_name` | feature | string | jravan/runner_extras.jockey_name | BI |
+| `runner_extra_prev_jockey_code` | feature | string | jravan/runner_extras.prev_jockey_code | BI |
+| `runner_extra_prev_jockey_name` | feature | string | jravan/runner_extras.prev_jockey_name | BI |
+| `runner_extra_apprentice_code` | feature | string | jravan/runner_extras.apprentice_code | BI |
+| `runner_extra_prev_apprentice_code` | feature | string | jravan/runner_extras.prev_apprentice_code | BI |
+| `runner_extra_avail_utc` | avail | timestamp[us, UTC] | jravan/runner_extras | BI |
+| `has_runner_extra` | has | int8 | jravan/runner_extras | BI |
 
 ### `y_runner_extra`
 
@@ -2030,30 +2122,30 @@ Panel runners, rule label, sources jravan, first year 2003.
 |---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AS |
 | `horse_id` | key | string | jravan/runners.horse_id | AS |
-| `y_runner_extra_abnormal_code` | label | string | jravan/runner_extras.abnormal_code | BI |
-| `y_runner_extra_arrival_pos` | label | int64 | jravan/runner_extras.arrival_pos | BI |
-| `y_runner_extra_dead_heat_count` | label | int64 | jravan/runner_extras.dead_heat_count | BI |
-| `y_runner_extra_margin_2_code` | label | string | jravan/runner_extras.margin_2_code | BI |
-| `y_runner_extra_margin_3_code` | label | string | jravan/runner_extras.margin_3_code | BI |
-| `y_runner_extra_corner_1_pos` | label | int64 | jravan/runner_extras.corner_1_pos | BI |
-| `y_runner_extra_corner_2_pos` | label | int64 | jravan/runner_extras.corner_2_pos | BI |
-| `y_runner_extra_corner_3_pos` | label | int64 | jravan/runner_extras.corner_3_pos | BI |
-| `y_runner_extra_corner_4_pos` | label | int64 | jravan/runner_extras.corner_4_pos | BI |
-| `y_runner_extra_prize_yen` | label | int64 | jravan/runner_extras.prize_yen | BI |
-| `y_runner_extra_added_prize_yen` | label | int64 | jravan/runner_extras.added_prize_yen | BI |
-| `y_runner_extra_last_4f_s` | label | float64 | jravan/runner_extras.last_4f_s | BI |
-| `y_runner_extra_last_3f_s` | label | float64 | jravan/runner_extras.last_3f_s | BI |
-| `y_runner_extra_rival_horse_ids` | label | list<string> | jravan/runner_extras.rival_horse_ids | BI |
-| `y_runner_extra_rival_horse_names` | label | list<string> | jravan/runner_extras.rival_horse_names | BI |
-| `y_runner_extra_time_diff_s` | label | float64 | jravan/runner_extras.time_diff_s | BI |
-| `y_runner_extra_record_code` | label | string | jravan/runner_extras.record_code | BI |
-| `y_runner_extra_mining_kubun` | label | string | jravan/runner_extras.mining_kubun | BI |
-| `y_runner_extra_mining_time_s` | label | float64 | jravan/runner_extras.mining_time_s | BI |
-| `y_runner_extra_mining_error_plus_s` | label | float64 | jravan/runner_extras.mining_error_plus_s | BI |
-| `y_runner_extra_mining_error_minus_s` | label | float64 | jravan/runner_extras.mining_error_minus_s | BI |
-| `y_runner_extra_mining_rank` | label | int64 | jravan/runner_extras.mining_rank | BI |
-| `y_runner_extra_running_style_code` | label | string | jravan/runner_extras.running_style_code | BI |
-| `y_has_runner_extra` | has | int8 | jravan/runner_extras | BI |
+| `y_runner_extra_abnormal_code` | label | string | jravan/runner_extras.abnormal_code | BJ |
+| `y_runner_extra_arrival_pos` | label | int64 | jravan/runner_extras.arrival_pos | BJ |
+| `y_runner_extra_dead_heat_count` | label | int64 | jravan/runner_extras.dead_heat_count | BJ |
+| `y_runner_extra_margin_2_code` | label | string | jravan/runner_extras.margin_2_code | BJ |
+| `y_runner_extra_margin_3_code` | label | string | jravan/runner_extras.margin_3_code | BJ |
+| `y_runner_extra_corner_1_pos` | label | int64 | jravan/runner_extras.corner_1_pos | BJ |
+| `y_runner_extra_corner_2_pos` | label | int64 | jravan/runner_extras.corner_2_pos | BJ |
+| `y_runner_extra_corner_3_pos` | label | int64 | jravan/runner_extras.corner_3_pos | BJ |
+| `y_runner_extra_corner_4_pos` | label | int64 | jravan/runner_extras.corner_4_pos | BJ |
+| `y_runner_extra_prize_yen` | label | int64 | jravan/runner_extras.prize_yen | BJ |
+| `y_runner_extra_added_prize_yen` | label | int64 | jravan/runner_extras.added_prize_yen | BJ |
+| `y_runner_extra_last_4f_s` | label | float64 | jravan/runner_extras.last_4f_s | BJ |
+| `y_runner_extra_last_3f_s` | label | float64 | jravan/runner_extras.last_3f_s | BJ |
+| `y_runner_extra_rival_horse_ids` | label | list<string> | jravan/runner_extras.rival_horse_ids | BJ |
+| `y_runner_extra_rival_horse_names` | label | list<string> | jravan/runner_extras.rival_horse_names | BJ |
+| `y_runner_extra_time_diff_s` | label | float64 | jravan/runner_extras.time_diff_s | BJ |
+| `y_runner_extra_record_code` | label | string | jravan/runner_extras.record_code | BJ |
+| `y_runner_extra_mining_kubun` | label | string | jravan/runner_extras.mining_kubun | BJ |
+| `y_runner_extra_mining_time_s` | label | float64 | jravan/runner_extras.mining_time_s | BJ |
+| `y_runner_extra_mining_error_plus_s` | label | float64 | jravan/runner_extras.mining_error_plus_s | BJ |
+| `y_runner_extra_mining_error_minus_s` | label | float64 | jravan/runner_extras.mining_error_minus_s | BJ |
+| `y_runner_extra_mining_rank` | label | int64 | jravan/runner_extras.mining_rank | BJ |
+| `y_runner_extra_running_style_code` | label | string | jravan/runner_extras.running_style_code | BJ |
+| `y_has_runner_extra` | has | int8 | jravan/runner_extras | BJ |
 
 ### `runs`
 
@@ -2061,46 +2153,46 @@ Panel long, rule avail, sources jravan, first year 1954.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `horse_id` | key | string | jravan/runners.horse_id; jravan/form_runners.horse_id | BJ |  |
-| `race_id` | key | string | jravan/runners.race_id; jravan/form_runners.race_id | BJ |  |
-| `race_date` | key | date32[day] | jravan/runners.race_date; jravan/form_runners.race_date | BJ |  |
-| `jurisdiction` | key | string | jravan/runners.jurisdiction; jravan/form_runners.jurisdiction | BJ |  |
-| `venue` | key | string | jravan/runners.venue; jravan/form_runners.venue | BJ |  |
-| `race_no` | key | int64 | jravan/runners.race_no; jravan/form_runners.race_no | BJ |  |
-| `distance_m` | feature | int64 | jravan/races.distance_m; jravan/form_races.distance_m | BJ | cl |
-| `surface` | feature | string | jravan/races.surface; jravan/form_races.surface | BJ | cl |
-| `course_config` | feature | string | jravan/races.course_config; jravan/form_races.course_config | BJ | cl |
-| `going` | feature | string | jravan/races.going; jravan/form_races.going | BJ | cl |
-| `race_class` | feature | string | jravan/races.race_class; jravan/form_races.race_class | BJ | cl |
-| `race_class_raw` | feature | string | jravan/races.race_class_raw; jravan/form_races.race_class_raw | BJ | cl |
-| `weight_type` | feature | string | jravan/races.weight_type; jravan/form_races.weight_type | BJ | cl |
-| `prize` | feature | int64 | jravan/races.prize; jravan/form_races.prize | BJ | cl |
-| `field_size` | feature | int64 | jravan/races.field_size; jravan/form_races.field_size | BJ | cl |
-| `post_time_local` | feature | string | jravan/races.post_time_local; jravan/form_races.post_time_local | BJ | cl |
-| `status` | feature | string | jravan/races.status; jravan/form_races.status | BJ | cl |
-| `horse_no` | feature | int64 | jravan/runners.horse_no; jravan/form_runners.horse_no | BJ |  |
-| `bracket` | feature | int64 | jravan/runners.bracket; jravan/form_runners.bracket | BJ |  |
-| `draw` | feature | int64 | jravan/runners.draw; jravan/form_runners.draw | BJ |  |
-| `sex` | feature | string | jravan/runners.sex; jravan/form_runners.sex | BJ |  |
-| `age` | feature | int64 | jravan/runners.age; jravan/form_runners.age | BJ |  |
-| `jockey_code` | feature | string | jravan/runners.jockey_code; jravan/form_runners.jockey_code | BJ |  |
-| `jockey_name` | feature | string | jravan/runners.jockey_name; jravan/form_runners.jockey_name | BJ |  |
-| `trainer_code` | feature | string | jravan/runners.trainer_code; jravan/form_runners.trainer_code | BJ |  |
-| `trainer_name` | feature | string | jravan/runners.trainer_name; jravan/form_runners.trainer_name | BJ |  |
-| `actual_wt_kg` | feature | double | jravan/runners.actual_wt_kg; jravan/form_runners.actual_wt_kg | BJ |  |
-| `horse_wt_kg` | feature | int64 | jravan/runners.horse_wt_kg; jravan/form_runners.horse_wt_kg | BJ |  |
-| `horse_wt_change_kg` | feature | int64 | jravan/runners.horse_wt_change_kg; jravan/form_runners.horse_wt_change_kg | BJ |  |
-| `is_scratched` | feature | bool | jravan/runners.is_scratched; jravan/form_runners.is_scratched | BJ |  |
-| `finish_pos` | feature | int64 | jravan/runners.finish_pos; jravan/form_runners.finish_pos | BJ |  |
-| `placing_code` | feature | string | jravan/runners.placing_code; jravan/form_runners.placing_code | BJ |  |
-| `dead_heat` | feature | bool | jravan/runners.dead_heat; jravan/form_runners.dead_heat | BJ |  |
-| `lbw_lengths` | feature | double | jravan/runners.lbw_lengths; jravan/form_runners.lbw_lengths | BJ |  |
-| `running_positions` | feature | list<item: int32> | jravan/runners.running_positions; jravan/form_runners.running_positions | BJ |  |
-| `finish_time_s` | feature | double | jravan/runners.finish_time_s; jravan/form_runners.finish_time_s | BJ |  |
-| `last_3f_s` | feature | double | jravan/runners.last_3f_s; jravan/form_runners.last_3f_s | BJ |  |
-| `win_odds` | feature | double | jravan/runners.win_odds | BJ | cm |
-| `win_fav_rank` | feature | int64 | jravan/runners.win_fav_rank; jravan/form_runners.win_fav_rank | BJ |  |
-| `avail_utc` | avail | timestamp[us, UTC] | jravan/runners.race_date | BK |  |
+| `horse_id` | key | string | jravan/runners.horse_id; jravan/form_runners.horse_id | BK |  |
+| `race_id` | key | string | jravan/runners.race_id; jravan/form_runners.race_id | BK |  |
+| `race_date` | key | date32[day] | jravan/runners.race_date; jravan/form_runners.race_date | BK |  |
+| `jurisdiction` | key | string | jravan/runners.jurisdiction; jravan/form_runners.jurisdiction | BK |  |
+| `venue` | key | string | jravan/runners.venue; jravan/form_runners.venue | BK |  |
+| `race_no` | key | int64 | jravan/runners.race_no; jravan/form_runners.race_no | BK |  |
+| `distance_m` | feature | int64 | jravan/races.distance_m; jravan/form_races.distance_m | BK | dp |
+| `surface` | feature | string | jravan/races.surface; jravan/form_races.surface | BK | dp |
+| `course_config` | feature | string | jravan/races.course_config; jravan/form_races.course_config | BK | dp |
+| `going` | feature | string | jravan/races.going; jravan/form_races.going | BK | dp |
+| `race_class` | feature | string | jravan/races.race_class; jravan/form_races.race_class | BK | dp |
+| `race_class_raw` | feature | string | jravan/races.race_class_raw; jravan/form_races.race_class_raw | BK | dp |
+| `weight_type` | feature | string | jravan/races.weight_type; jravan/form_races.weight_type | BK | dp |
+| `prize` | feature | int64 | jravan/races.prize; jravan/form_races.prize | BK | dp |
+| `field_size` | feature | int64 | jravan/races.field_size; jravan/form_races.field_size | BK | dp |
+| `post_time_local` | feature | string | jravan/races.post_time_local; jravan/form_races.post_time_local | BK | dp |
+| `status` | feature | string | jravan/races.status; jravan/form_races.status | BK | dp |
+| `horse_no` | feature | int64 | jravan/runners.horse_no; jravan/form_runners.horse_no | BK |  |
+| `bracket` | feature | int64 | jravan/runners.bracket; jravan/form_runners.bracket | BK |  |
+| `draw` | feature | int64 | jravan/runners.draw; jravan/form_runners.draw | BK |  |
+| `sex` | feature | string | jravan/runners.sex; jravan/form_runners.sex | BK |  |
+| `age` | feature | int64 | jravan/runners.age; jravan/form_runners.age | BK |  |
+| `jockey_code` | feature | string | jravan/runners.jockey_code; jravan/form_runners.jockey_code | BK |  |
+| `jockey_name` | feature | string | jravan/runners.jockey_name; jravan/form_runners.jockey_name | BK |  |
+| `trainer_code` | feature | string | jravan/runners.trainer_code; jravan/form_runners.trainer_code | BK |  |
+| `trainer_name` | feature | string | jravan/runners.trainer_name; jravan/form_runners.trainer_name | BK |  |
+| `actual_wt_kg` | feature | double | jravan/runners.actual_wt_kg; jravan/form_runners.actual_wt_kg | BK |  |
+| `horse_wt_kg` | feature | int64 | jravan/runners.horse_wt_kg; jravan/form_runners.horse_wt_kg | BK |  |
+| `horse_wt_change_kg` | feature | int64 | jravan/runners.horse_wt_change_kg; jravan/form_runners.horse_wt_change_kg | BK |  |
+| `is_scratched` | feature | bool | jravan/runners.is_scratched; jravan/form_runners.is_scratched | BK |  |
+| `finish_pos` | feature | int64 | jravan/runners.finish_pos; jravan/form_runners.finish_pos | BK |  |
+| `placing_code` | feature | string | jravan/runners.placing_code; jravan/form_runners.placing_code | BK |  |
+| `dead_heat` | feature | bool | jravan/runners.dead_heat; jravan/form_runners.dead_heat | BK |  |
+| `lbw_lengths` | feature | double | jravan/runners.lbw_lengths; jravan/form_runners.lbw_lengths | BK |  |
+| `running_positions` | feature | list<item: int32> | jravan/runners.running_positions; jravan/form_runners.running_positions | BK |  |
+| `finish_time_s` | feature | double | jravan/runners.finish_time_s; jravan/form_runners.finish_time_s | BK |  |
+| `last_3f_s` | feature | double | jravan/runners.last_3f_s; jravan/form_runners.last_3f_s | BK |  |
+| `win_odds` | feature | double | jravan/runners.win_odds | BK | dq |
+| `win_fav_rank` | feature | int64 | jravan/runners.win_fav_rank; jravan/form_runners.win_fav_rank | BK |  |
+| `avail_utc` | avail | timestamp[us, UTC] | jravan/runners.race_date | BL |  |
 
 ### `sale`
 
@@ -2110,14 +2202,14 @@ Panel runners, rule avail, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id (the spine) | AS |  |
 | `horse_id` | key | string | jravan/runners.horse_id (the spine) | AS |  |
-| `sale_price_yen` | feature | int64 | jravan/sales.price_yen (the latest counting sale) | BL | cn |
-| `sale_date` | feature | date32 | jravan/sales.sale_end (the latest counting sale) | BL | co |
-| `sale_name` | feature | string | jravan/sales.sale_name (the latest counting sale) | BL |  |
-| `sale_code` | feature | string | jravan/sales.sale_code (the latest counting sale) | BL |  |
-| `sale_age` | feature | int64 | jravan/sales.age_at_sale (the latest counting sale) | BL |  |
-| `sale_count_before` | feature | int64 | jravan/sales.available_utc (the horse's counting sales) | BL | cp |
-| `sale_avail_utc` | avail | timestamp[us, UTC] | jravan/sales.available_utc (the latest counting sale) | BL | cq |
-| `has_sale` | has | int8 | jravan/sales.horse_id | BL | cr |
+| `sale_price_yen` | feature | int64 | jravan/sales.price_yen (the latest counting sale) | BM | dr |
+| `sale_date` | feature | date32 | jravan/sales.sale_end (the latest counting sale) | BM | ds |
+| `sale_name` | feature | string | jravan/sales.sale_name (the latest counting sale) | BM |  |
+| `sale_code` | feature | string | jravan/sales.sale_code (the latest counting sale) | BM |  |
+| `sale_age` | feature | int64 | jravan/sales.age_at_sale (the latest counting sale) | BM |  |
+| `sale_count_before` | feature | int64 | jravan/sales.available_utc (the horse's counting sales) | BM | dt |
+| `sale_avail_utc` | avail | timestamp[us, UTC] | jravan/sales.available_utc (the latest counting sale) | BM | du |
+| `has_sale` | has | int8 | jravan/sales.horse_id | BM | dv |
 
 ### `spine`
 
@@ -2125,14 +2217,14 @@ Panel runners, rule avail, sources jravan, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BM |  |
-| `horse_id` | key | string | jravan/runners.horse_id | BM | cs |
-| `race_date` | feature | date32 | jravan/runners.race_date | BM |  |
-| `venue` | feature | string | jravan/runners.venue | BM |  |
-| `race_no` | feature | int64 | jravan/runners.race_no | BM |  |
-| `horse_no` | feature | int64 | jravan/runners.horse_no | BM | ct |
-| `post_utc` | feature | timestamp[us, UTC] | jravan/races.race_date + post_time_local | BN | cu |
-| `era_pre_reform` | feature | int8 | jravan/runners.race_date (models.v0.store.with_era) | BM | cv |
+| `race_id` | key | string | jravan/runners.race_id | BN |  |
+| `horse_id` | key | string | jravan/runners.horse_id | BN | dw |
+| `race_date` | feature | date32 | jravan/runners.race_date | BN |  |
+| `venue` | feature | string | jravan/runners.venue | BN |  |
+| `race_no` | feature | int64 | jravan/runners.race_no | BN |  |
+| `horse_no` | feature | int64 | jravan/runners.horse_no | BN | dx |
+| `post_utc` | feature | timestamp[us, UTC] | jravan/races.race_date + post_time_local | BO | dy |
+| `era_pre_reform` | feature | int8 | jravan/runners.race_date (models.v0.store.with_era) | BN | dz |
 
 ### `horse_static`
 
@@ -2142,15 +2234,15 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `horse_birth_date` | feature | date32 | jravan/produce.birth_date | BO |  |
-| `horse_sex` | feature | string | jravan/produce.sex | BO |  |
-| `horse_colour` | feature | string | jravan/produce.colour, jravan/horses.colour | BP | cw |
-| `horse_import_type_code` | feature | string | jravan/produce.import_type_code | BO |  |
-| `horse_import_year` | feature | int64 | jravan/produce.import_year | BO |  |
-| `horse_breeder_code` | feature | string | jravan/produce.breeder_code | BO |  |
-| `horse_origin` | feature | string | jravan/produce.origin, jravan/horses.origin | BP | cw |
-| `horse_import_type` | feature | string | jravan/horses.import_type | BP | cx |
-| `has_horse_static` | has | int8 | jravan/produce.horse_id, jravan/horses.horse_id | BO | cy |
+| `horse_birth_date` | feature | date32 | jravan/produce.birth_date | BP |  |
+| `horse_sex` | feature | string | jravan/produce.sex | BP |  |
+| `horse_colour` | feature | string | jravan/produce.colour, jravan/horses.colour | BQ | ea |
+| `horse_import_type_code` | feature | string | jravan/produce.import_type_code | BP |  |
+| `horse_import_year` | feature | int64 | jravan/produce.import_year | BP |  |
+| `horse_breeder_code` | feature | string | jravan/produce.breeder_code | BP |  |
+| `horse_origin` | feature | string | jravan/produce.origin, jravan/horses.origin | BQ | ea |
+| `horse_import_type` | feature | string | jravan/horses.import_type | BQ | eb |
+| `has_horse_static` | has | int8 | jravan/produce.horse_id, jravan/horses.horse_id | BP | ec |
 
 ### `pedigree`
 
@@ -2160,35 +2252,35 @@ Panel runners, rule static, sources jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `ped_sire_id` | feature | string | jravan/horse_pedigree.sire_id | BQ | cz |
-| `ped_sire_name` | feature | string | jravan/horse_pedigree.sire_name | BQ |  |
-| `ped_sire_name_norm` | feature | string | jravan/horse_pedigree.sire_name_norm | BQ |  |
-| `ped_dam_id` | feature | string | jravan/horse_pedigree.dam_id | BQ | cz |
-| `ped_dam_name` | feature | string | jravan/horse_pedigree.dam_name | BQ |  |
-| `ped_dam_name_norm` | feature | string | jravan/horse_pedigree.dam_name_norm | BQ |  |
-| `ped_dam_sire_id` | feature | string | jravan/horse_pedigree.dam_sire_id | BQ | cz |
-| `ped_dam_sire_name` | feature | string | jravan/horse_pedigree.dam_sire_name | BQ |  |
-| `ped_dam_sire_name_norm` | feature | string | jravan/horse_pedigree.dam_sire_name_norm | BQ |  |
-| `ped_sire_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BR | da |
-| `ped_sire_origin` | feature | string | jravan/breeding_horses.origin | BR | da |
-| `ped_sire_colour` | feature | string | jravan/breeding_horses.colour | BR | da |
-| `ped_sire_import_year` | feature | int64 | jravan/breeding_horses.import_year | BR | da |
-| `ped_sire_name_en` | feature | string | jravan/breeding_horses.name_en | BR | da |
-| `ped_dam_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BR | da |
-| `ped_dam_origin` | feature | string | jravan/breeding_horses.origin | BR | da |
-| `ped_dam_colour` | feature | string | jravan/breeding_horses.colour | BR | da |
-| `ped_dam_import_year` | feature | int64 | jravan/breeding_horses.import_year | BR | da |
-| `ped_dam_name_en` | feature | string | jravan/breeding_horses.name_en | BR | da |
-| `ped_dam_sire_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BR | da |
-| `ped_dam_sire_origin` | feature | string | jravan/breeding_horses.origin | BR | da |
-| `ped_dam_sire_colour` | feature | string | jravan/breeding_horses.colour | BR | da |
-| `ped_dam_sire_import_year` | feature | int64 | jravan/breeding_horses.import_year | BR | da |
-| `ped_dam_sire_name_en` | feature | string | jravan/breeding_horses.name_en | BR | da |
-| `ped_sire_lineage_id` | feature | string | jravan/lineages.lineage_id | BS | da |
-| `ped_sire_lineage_name` | feature | string | jravan/lineages.lineage_name | BS | da |
-| `ped_dam_sire_lineage_id` | feature | string | jravan/lineages.lineage_id | BS | da |
-| `ped_dam_sire_lineage_name` | feature | string | jravan/lineages.lineage_name | BS | da |
-| `has_pedigree` | has | int8 | jravan/horse_pedigree.horse_id | BQ | db |
+| `ped_sire_id` | feature | string | jravan/horse_pedigree.sire_id | BR | ed |
+| `ped_sire_name` | feature | string | jravan/horse_pedigree.sire_name | BR |  |
+| `ped_sire_name_norm` | feature | string | jravan/horse_pedigree.sire_name_norm | BR |  |
+| `ped_dam_id` | feature | string | jravan/horse_pedigree.dam_id | BR | ed |
+| `ped_dam_name` | feature | string | jravan/horse_pedigree.dam_name | BR |  |
+| `ped_dam_name_norm` | feature | string | jravan/horse_pedigree.dam_name_norm | BR |  |
+| `ped_dam_sire_id` | feature | string | jravan/horse_pedigree.dam_sire_id | BR | ed |
+| `ped_dam_sire_name` | feature | string | jravan/horse_pedigree.dam_sire_name | BR |  |
+| `ped_dam_sire_name_norm` | feature | string | jravan/horse_pedigree.dam_sire_name_norm | BR |  |
+| `ped_sire_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BS | ee |
+| `ped_sire_origin` | feature | string | jravan/breeding_horses.origin | BS | ee |
+| `ped_sire_colour` | feature | string | jravan/breeding_horses.colour | BS | ee |
+| `ped_sire_import_year` | feature | int64 | jravan/breeding_horses.import_year | BS | ee |
+| `ped_sire_name_en` | feature | string | jravan/breeding_horses.name_en | BS | ee |
+| `ped_dam_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BS | ee |
+| `ped_dam_origin` | feature | string | jravan/breeding_horses.origin | BS | ee |
+| `ped_dam_colour` | feature | string | jravan/breeding_horses.colour | BS | ee |
+| `ped_dam_import_year` | feature | int64 | jravan/breeding_horses.import_year | BS | ee |
+| `ped_dam_name_en` | feature | string | jravan/breeding_horses.name_en | BS | ee |
+| `ped_dam_sire_birth_year` | feature | int64 | jravan/breeding_horses.birth_year | BS | ee |
+| `ped_dam_sire_origin` | feature | string | jravan/breeding_horses.origin | BS | ee |
+| `ped_dam_sire_colour` | feature | string | jravan/breeding_horses.colour | BS | ee |
+| `ped_dam_sire_import_year` | feature | int64 | jravan/breeding_horses.import_year | BS | ee |
+| `ped_dam_sire_name_en` | feature | string | jravan/breeding_horses.name_en | BS | ee |
+| `ped_sire_lineage_id` | feature | string | jravan/lineages.lineage_id | BT | ee |
+| `ped_sire_lineage_name` | feature | string | jravan/lineages.lineage_name | BT | ee |
+| `ped_dam_sire_lineage_id` | feature | string | jravan/lineages.lineage_id | BT | ee |
+| `ped_dam_sire_lineage_name` | feature | string | jravan/lineages.lineage_name | BT | ee |
+| `has_pedigree` | has | int8 | jravan/horse_pedigree.horse_id | BR | ef |
 
 ### `tn_late_t15`
 
@@ -2196,24 +2288,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BT | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BT | a |
-| `tn_late_t15_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BT | dc |
-| `tn_late_t15_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BT | dd |
-| `tn_late_t15_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BT | de |
-| `tn_late_t15_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BT | de |
-| `tn_late_t15_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BT | de |
-| `tn_late_t15_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BT | df |
-| `tn_late_t15_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BT | dg |
-| `tn_late_t15_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BT | dh |
-| `tn_late_t15_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BT | di |
-| `tn_late_t15_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BT | dj |
-| `tn_late_t15_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BT | dk |
-| `tn_late_t15_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BT | dl |
-| `tn_late_t15_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BT | dm |
-| `tn_late_t15_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BT | dn |
-| `tn_late_t15_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BT | do |
-| `has_tn_late_t15` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BT | dp |
+| `race_id` | key | string | jravan/runners.race_id | BU | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BU | a |
+| `tn_late_t15_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BU | eg |
+| `tn_late_t15_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BU | eh |
+| `tn_late_t15_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BU | ei |
+| `tn_late_t15_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BU | ei |
+| `tn_late_t15_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BU | ei |
+| `tn_late_t15_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BU | ej |
+| `tn_late_t15_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BU | ek |
+| `tn_late_t15_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BU | el |
+| `tn_late_t15_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BU | em |
+| `tn_late_t15_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BU | en |
+| `tn_late_t15_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BU | eo |
+| `tn_late_t15_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BU | ep |
+| `tn_late_t15_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BU | eq |
+| `tn_late_t15_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BU | er |
+| `tn_late_t15_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BU | es |
+| `has_tn_late_t15` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BU | et |
 
 ### `tn_late_t11`
 
@@ -2221,24 +2313,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BU | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BU | a |
-| `tn_late_t11_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BU | dc |
-| `tn_late_t11_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BU | dd |
-| `tn_late_t11_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BU | de |
-| `tn_late_t11_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BU | de |
-| `tn_late_t11_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BU | de |
-| `tn_late_t11_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BU | df |
-| `tn_late_t11_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BU | dg |
-| `tn_late_t11_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BU | dh |
-| `tn_late_t11_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BU | di |
-| `tn_late_t11_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BU | dj |
-| `tn_late_t11_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BU | dk |
-| `tn_late_t11_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BU | dl |
-| `tn_late_t11_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BU | dm |
-| `tn_late_t11_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BU | dn |
-| `tn_late_t11_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BU | do |
-| `has_tn_late_t11` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BU | dp |
+| `race_id` | key | string | jravan/runners.race_id | BV | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BV | a |
+| `tn_late_t11_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BV | eg |
+| `tn_late_t11_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BV | eh |
+| `tn_late_t11_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BV | ei |
+| `tn_late_t11_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BV | ei |
+| `tn_late_t11_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BV | ei |
+| `tn_late_t11_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BV | ej |
+| `tn_late_t11_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BV | ek |
+| `tn_late_t11_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BV | el |
+| `tn_late_t11_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BV | em |
+| `tn_late_t11_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BV | en |
+| `tn_late_t11_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BV | eo |
+| `tn_late_t11_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BV | ep |
+| `tn_late_t11_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BV | eq |
+| `tn_late_t11_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BV | er |
+| `tn_late_t11_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BV | es |
+| `has_tn_late_t11` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BV | et |
 
 ### `tn_late_t10`
 
@@ -2246,24 +2338,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BV | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BV | a |
-| `tn_late_t10_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BV | dc |
-| `tn_late_t10_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BV | dd |
-| `tn_late_t10_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BV | de |
-| `tn_late_t10_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BV | de |
-| `tn_late_t10_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BV | de |
-| `tn_late_t10_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BV | df |
-| `tn_late_t10_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BV | dg |
-| `tn_late_t10_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BV | dh |
-| `tn_late_t10_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BV | di |
-| `tn_late_t10_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BV | dj |
-| `tn_late_t10_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BV | dk |
-| `tn_late_t10_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BV | dl |
-| `tn_late_t10_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BV | dm |
-| `tn_late_t10_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BV | dn |
-| `tn_late_t10_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BV | do |
-| `has_tn_late_t10` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BV | dp |
+| `race_id` | key | string | jravan/runners.race_id | BW | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BW | a |
+| `tn_late_t10_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BW | eg |
+| `tn_late_t10_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BW | eh |
+| `tn_late_t10_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BW | ei |
+| `tn_late_t10_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BW | ei |
+| `tn_late_t10_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BW | ei |
+| `tn_late_t10_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BW | ej |
+| `tn_late_t10_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BW | ek |
+| `tn_late_t10_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BW | el |
+| `tn_late_t10_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BW | em |
+| `tn_late_t10_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BW | en |
+| `tn_late_t10_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BW | eo |
+| `tn_late_t10_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BW | ep |
+| `tn_late_t10_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BW | eq |
+| `tn_late_t10_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BW | er |
+| `tn_late_t10_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BW | es |
+| `has_tn_late_t10` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BW | et |
 
 ### `tn_late_t9`
 
@@ -2271,24 +2363,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BW | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BW | a |
-| `tn_late_t9_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BW | dc |
-| `tn_late_t9_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BW | dd |
-| `tn_late_t9_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BW | de |
-| `tn_late_t9_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BW | de |
-| `tn_late_t9_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BW | de |
-| `tn_late_t9_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BW | df |
-| `tn_late_t9_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BW | dg |
-| `tn_late_t9_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BW | dh |
-| `tn_late_t9_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BW | di |
-| `tn_late_t9_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BW | dj |
-| `tn_late_t9_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BW | dk |
-| `tn_late_t9_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BW | dl |
-| `tn_late_t9_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BW | dm |
-| `tn_late_t9_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BW | dn |
-| `tn_late_t9_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BW | do |
-| `has_tn_late_t9` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BW | dp |
+| `race_id` | key | string | jravan/runners.race_id | BX | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BX | a |
+| `tn_late_t9_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BX | eg |
+| `tn_late_t9_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BX | eh |
+| `tn_late_t9_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BX | ei |
+| `tn_late_t9_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BX | ei |
+| `tn_late_t9_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BX | ei |
+| `tn_late_t9_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BX | ej |
+| `tn_late_t9_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BX | ek |
+| `tn_late_t9_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BX | el |
+| `tn_late_t9_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BX | em |
+| `tn_late_t9_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BX | en |
+| `tn_late_t9_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BX | eo |
+| `tn_late_t9_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BX | ep |
+| `tn_late_t9_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BX | eq |
+| `tn_late_t9_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BX | er |
+| `tn_late_t9_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BX | es |
+| `has_tn_late_t9` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BX | et |
 
 ### `tn_late_t8`
 
@@ -2296,24 +2388,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BX | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BX | a |
-| `tn_late_t8_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BX | dc |
-| `tn_late_t8_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BX | dd |
-| `tn_late_t8_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BX | de |
-| `tn_late_t8_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BX | de |
-| `tn_late_t8_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BX | de |
-| `tn_late_t8_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BX | df |
-| `tn_late_t8_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BX | dg |
-| `tn_late_t8_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BX | dh |
-| `tn_late_t8_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BX | di |
-| `tn_late_t8_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BX | dj |
-| `tn_late_t8_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BX | dk |
-| `tn_late_t8_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BX | dl |
-| `tn_late_t8_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BX | dm |
-| `tn_late_t8_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BX | dn |
-| `tn_late_t8_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BX | do |
-| `has_tn_late_t8` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BX | dp |
+| `race_id` | key | string | jravan/runners.race_id | BY | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BY | a |
+| `tn_late_t8_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BY | eg |
+| `tn_late_t8_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BY | eh |
+| `tn_late_t8_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BY | ei |
+| `tn_late_t8_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BY | ei |
+| `tn_late_t8_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BY | ei |
+| `tn_late_t8_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BY | ej |
+| `tn_late_t8_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BY | ek |
+| `tn_late_t8_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BY | el |
+| `tn_late_t8_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BY | em |
+| `tn_late_t8_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BY | en |
+| `tn_late_t8_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BY | eo |
+| `tn_late_t8_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BY | ep |
+| `tn_late_t8_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BY | eq |
+| `tn_late_t8_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BY | er |
+| `tn_late_t8_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BY | es |
+| `has_tn_late_t8` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BY | et |
 
 ### `tn_late_t7`
 
@@ -2321,24 +2413,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BY | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BY | a |
-| `tn_late_t7_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BY | dc |
-| `tn_late_t7_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BY | dd |
-| `tn_late_t7_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BY | de |
-| `tn_late_t7_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BY | de |
-| `tn_late_t7_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BY | de |
-| `tn_late_t7_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BY | df |
-| `tn_late_t7_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BY | dg |
-| `tn_late_t7_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BY | dh |
-| `tn_late_t7_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BY | di |
-| `tn_late_t7_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BY | dj |
-| `tn_late_t7_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BY | dk |
-| `tn_late_t7_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BY | dl |
-| `tn_late_t7_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BY | dm |
-| `tn_late_t7_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BY | dn |
-| `tn_late_t7_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BY | do |
-| `has_tn_late_t7` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BY | dp |
+| `race_id` | key | string | jravan/runners.race_id | BZ | a |
+| `horse_id` | key | string | jravan/runners.horse_id | BZ | a |
+| `tn_late_t7_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BZ | eg |
+| `tn_late_t7_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BZ | eh |
+| `tn_late_t7_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BZ | ei |
+| `tn_late_t7_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BZ | ei |
+| `tn_late_t7_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BZ | ei |
+| `tn_late_t7_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BZ | ej |
+| `tn_late_t7_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BZ | ek |
+| `tn_late_t7_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BZ | el |
+| `tn_late_t7_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BZ | em |
+| `tn_late_t7_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | BZ | en |
+| `tn_late_t7_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | BZ | eo |
+| `tn_late_t7_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BZ | ep |
+| `tn_late_t7_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BZ | eq |
+| `tn_late_t7_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | BZ | er |
+| `tn_late_t7_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BZ | es |
+| `has_tn_late_t7` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BZ | et |
 
 ### `tn_late_t6`
 
@@ -2346,24 +2438,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | BZ | a |
-| `horse_id` | key | string | jravan/runners.horse_id | BZ | a |
-| `tn_late_t6_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | BZ | dc |
-| `tn_late_t6_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | BZ | dd |
-| `tn_late_t6_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BZ | de |
-| `tn_late_t6_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | BZ | de |
-| `tn_late_t6_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | BZ | de |
-| `tn_late_t6_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | BZ | df |
-| `tn_late_t6_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BZ | dg |
-| `tn_late_t6_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | BZ | dh |
-| `tn_late_t6_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | BZ | di |
-| `tn_late_t6_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | BZ | dj |
-| `tn_late_t6_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | BZ | dk |
-| `tn_late_t6_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BZ | dl |
-| `tn_late_t6_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | BZ | dm |
-| `tn_late_t6_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | BZ | dn |
-| `tn_late_t6_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | BZ | do |
-| `has_tn_late_t6` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | BZ | dp |
+| `race_id` | key | string | jravan/runners.race_id | CA | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CA | a |
+| `tn_late_t6_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CA | eg |
+| `tn_late_t6_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CA | eh |
+| `tn_late_t6_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CA | ei |
+| `tn_late_t6_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CA | ei |
+| `tn_late_t6_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CA | ei |
+| `tn_late_t6_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CA | ej |
+| `tn_late_t6_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CA | ek |
+| `tn_late_t6_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CA | el |
+| `tn_late_t6_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CA | em |
+| `tn_late_t6_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CA | en |
+| `tn_late_t6_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CA | eo |
+| `tn_late_t6_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CA | ep |
+| `tn_late_t6_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CA | eq |
+| `tn_late_t6_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CA | er |
+| `tn_late_t6_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CA | es |
+| `has_tn_late_t6` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CA | et |
 
 ### `tn_late_t5`
 
@@ -2371,24 +2463,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CA | a |
-| `horse_id` | key | string | jravan/runners.horse_id | CA | a |
-| `tn_late_t5_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CA | dc |
-| `tn_late_t5_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CA | dd |
-| `tn_late_t5_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CA | de |
-| `tn_late_t5_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CA | de |
-| `tn_late_t5_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CA | de |
-| `tn_late_t5_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CA | df |
-| `tn_late_t5_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CA | dg |
-| `tn_late_t5_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CA | dh |
-| `tn_late_t5_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CA | di |
-| `tn_late_t5_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | CA | dj |
-| `tn_late_t5_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CA | dk |
-| `tn_late_t5_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CA | dl |
-| `tn_late_t5_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CA | dm |
-| `tn_late_t5_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CA | dn |
-| `tn_late_t5_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CA | do |
-| `has_tn_late_t5` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CA | dp |
+| `race_id` | key | string | jravan/runners.race_id | CB | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CB | a |
+| `tn_late_t5_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CB | eg |
+| `tn_late_t5_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CB | eh |
+| `tn_late_t5_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CB | ei |
+| `tn_late_t5_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CB | ei |
+| `tn_late_t5_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CB | ei |
+| `tn_late_t5_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CB | ej |
+| `tn_late_t5_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CB | ek |
+| `tn_late_t5_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CB | el |
+| `tn_late_t5_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CB | em |
+| `tn_late_t5_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CB | en |
+| `tn_late_t5_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CB | eo |
+| `tn_late_t5_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CB | ep |
+| `tn_late_t5_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CB | eq |
+| `tn_late_t5_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CB | er |
+| `tn_late_t5_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CB | es |
+| `has_tn_late_t5` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CB | et |
 
 ### `tn_late_t4`
 
@@ -2396,24 +2488,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CB | a |
-| `horse_id` | key | string | jravan/runners.horse_id | CB | a |
-| `tn_late_t4_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CB | dc |
-| `tn_late_t4_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CB | dd |
-| `tn_late_t4_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CB | de |
-| `tn_late_t4_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CB | de |
-| `tn_late_t4_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CB | de |
-| `tn_late_t4_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CB | df |
-| `tn_late_t4_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CB | dg |
-| `tn_late_t4_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CB | dh |
-| `tn_late_t4_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CB | di |
-| `tn_late_t4_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | CB | dj |
-| `tn_late_t4_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CB | dk |
-| `tn_late_t4_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CB | dl |
-| `tn_late_t4_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CB | dm |
-| `tn_late_t4_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CB | dn |
-| `tn_late_t4_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CB | do |
-| `has_tn_late_t4` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CB | dp |
+| `race_id` | key | string | jravan/runners.race_id | CC | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CC | a |
+| `tn_late_t4_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CC | eg |
+| `tn_late_t4_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CC | eh |
+| `tn_late_t4_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CC | ei |
+| `tn_late_t4_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CC | ei |
+| `tn_late_t4_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CC | ei |
+| `tn_late_t4_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CC | ej |
+| `tn_late_t4_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CC | ek |
+| `tn_late_t4_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CC | el |
+| `tn_late_t4_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CC | em |
+| `tn_late_t4_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CC | en |
+| `tn_late_t4_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CC | eo |
+| `tn_late_t4_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CC | ep |
+| `tn_late_t4_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CC | eq |
+| `tn_late_t4_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CC | er |
+| `tn_late_t4_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CC | es |
+| `has_tn_late_t4` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CC | et |
 
 ### `tn_late_t3`
 
@@ -2421,24 +2513,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CC | a |
-| `horse_id` | key | string | jravan/runners.horse_id | CC | a |
-| `tn_late_t3_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CC | dc |
-| `tn_late_t3_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CC | dd |
-| `tn_late_t3_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CC | de |
-| `tn_late_t3_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CC | de |
-| `tn_late_t3_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CC | de |
-| `tn_late_t3_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CC | df |
-| `tn_late_t3_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CC | dg |
-| `tn_late_t3_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CC | dh |
-| `tn_late_t3_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CC | di |
-| `tn_late_t3_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | CC | dj |
-| `tn_late_t3_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CC | dk |
-| `tn_late_t3_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CC | dl |
-| `tn_late_t3_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CC | dm |
-| `tn_late_t3_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CC | dn |
-| `tn_late_t3_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CC | do |
-| `has_tn_late_t3` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CC | dp |
+| `race_id` | key | string | jravan/runners.race_id | CD | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CD | a |
+| `tn_late_t3_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CD | eg |
+| `tn_late_t3_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CD | eh |
+| `tn_late_t3_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CD | ei |
+| `tn_late_t3_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CD | ei |
+| `tn_late_t3_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CD | ei |
+| `tn_late_t3_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CD | ej |
+| `tn_late_t3_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CD | ek |
+| `tn_late_t3_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CD | el |
+| `tn_late_t3_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CD | em |
+| `tn_late_t3_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CD | en |
+| `tn_late_t3_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CD | eo |
+| `tn_late_t3_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CD | ep |
+| `tn_late_t3_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CD | eq |
+| `tn_late_t3_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CD | er |
+| `tn_late_t3_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CD | es |
+| `has_tn_late_t3` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CD | et |
 
 ### `tn_late_t2`
 
@@ -2446,24 +2538,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CD | a |
-| `horse_id` | key | string | jravan/runners.horse_id | CD | a |
-| `tn_late_t2_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CD | dc |
-| `tn_late_t2_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CD | dd |
-| `tn_late_t2_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CD | de |
-| `tn_late_t2_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CD | de |
-| `tn_late_t2_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CD | de |
-| `tn_late_t2_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CD | df |
-| `tn_late_t2_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CD | dg |
-| `tn_late_t2_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CD | dh |
-| `tn_late_t2_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CD | di |
-| `tn_late_t2_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | CD | dj |
-| `tn_late_t2_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CD | dk |
-| `tn_late_t2_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CD | dl |
-| `tn_late_t2_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CD | dm |
-| `tn_late_t2_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CD | dn |
-| `tn_late_t2_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CD | do |
-| `has_tn_late_t2` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CD | dp |
+| `race_id` | key | string | jravan/runners.race_id | CE | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CE | a |
+| `tn_late_t2_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CE | eg |
+| `tn_late_t2_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CE | eh |
+| `tn_late_t2_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CE | ei |
+| `tn_late_t2_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CE | ei |
+| `tn_late_t2_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CE | ei |
+| `tn_late_t2_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CE | ej |
+| `tn_late_t2_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CE | ek |
+| `tn_late_t2_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CE | el |
+| `tn_late_t2_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CE | em |
+| `tn_late_t2_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CE | en |
+| `tn_late_t2_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CE | eo |
+| `tn_late_t2_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CE | ep |
+| `tn_late_t2_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CE | eq |
+| `tn_late_t2_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CE | er |
+| `tn_late_t2_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CE | es |
+| `has_tn_late_t2` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CE | et |
 
 ### `tn_late_t1`
 
@@ -2471,24 +2563,24 @@ Panel runners, rule avail, sources teamnave, first year 2020.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CE | a |
-| `horse_id` | key | string | jravan/runners.horse_id | CE | a |
-| `tn_late_t1_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CE | dc |
-| `tn_late_t1_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CE | dd |
-| `tn_late_t1_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CE | de |
-| `tn_late_t1_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CE | de |
-| `tn_late_t1_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CE | de |
-| `tn_late_t1_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CE | df |
-| `tn_late_t1_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CE | dg |
-| `tn_late_t1_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CE | dh |
-| `tn_late_t1_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CE | di |
-| `tn_late_t1_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/teamnave-board-lag.json lag_s | CE | dj |
-| `tn_late_t1_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CE | dk |
-| `tn_late_t1_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CE | dl |
-| `tn_late_t1_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CE | dm |
-| `tn_late_t1_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CE | dn |
-| `tn_late_t1_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CE | do |
-| `has_tn_late_t1` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CE | dp |
+| `race_id` | key | string | jravan/runners.race_id | CF | a |
+| `horse_id` | key | string | jravan/runners.horse_id | CF | a |
+| `tn_late_t1_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, else FUKU) | CF | eg |
+| `tn_late_t1_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc | CF | eh |
+| `tn_late_t1_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CF | ei |
+| `tn_late_t1_place_lo` | feature | float64 | teamnave/teamnave_odds.odds (FUKU) | CF | ei |
+| `tn_late_t1_place_hi` | feature | float64 | teamnave/teamnave_odds.odds_hi (FUKU) | CF | ei |
+| `tn_late_t1_scratched` | feature | bool | teamnave/teamnave_odds.scratched (TAN, FUKU) | CF | ej |
+| `tn_late_t1_prev_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN) | CF | ek |
+| `tn_late_t1_prev_win_odds` | feature | float64 | teamnave/teamnave_odds.odds (TAN) | CF | el |
+| `tn_late_t1_n_snapshots_10m` | feature | int32 | teamnave/teamnave_odds.stamp_utc (TAN) | CF | em |
+| `tn_late_t1_post_close` | feature | bool | teamnave/teamnave_odds.stamp_utc; reports/logger-board-lag.json post_close_min | CF | en |
+| `tn_late_t1_win_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN); reports/logger-board-lag.json | CF | eo |
+| `tn_late_t1_place_stamp_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU) | CF | ep |
+| `tn_late_t1_place_age_s` | feature | float64 | teamnave/teamnave_odds.stamp_utc (FUKU) | CF | eq |
+| `tn_late_t1_place_avail_utc` | feature | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (FUKU); reports/logger-board-lag.json | CF | er |
+| `tn_late_t1_avail_utc` | avail | timestamp[us, UTC] | teamnave/teamnave_odds.stamp_utc (TAN, FUKU) | CF | es |
+| `has_tn_late_t1` | has | int8 | teamnave/teamnave_odds (TAN, FUKU) | CF | et |
 
 ### `track_first`
 
@@ -2498,13 +2590,13 @@ Panel runners, rule avail, sources jra, jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `track_first_going` | feature | string | jra/track_condition.going | CF | dq |
-| `track_first_rail` | feature | string | jra/track_condition.rail | CF | dq |
-| `track_first_cushion` | feature | double | jra/track_condition.cushion | CF | dq |
-| `track_first_moisture_goal` | feature | double | jra/track_condition.moisture_goal | CF | dq |
-| `track_first_moisture_4c` | feature | double | jra/track_condition.moisture_4c | CF | dq |
-| `track_first_avail_utc` | avail | timestamp[us, UTC] | jra/track_condition.available_utc | CF | dr |
-| `has_track_first` | has | int8 | jra/track_condition.available_utc, jravan/races.surface | CF | ds |
+| `track_first_going` | feature | string | jra/track_condition.going | CG | eu |
+| `track_first_rail` | feature | string | jra/track_condition.rail | CG | eu |
+| `track_first_cushion` | feature | double | jra/track_condition.cushion | CG | eu |
+| `track_first_moisture_goal` | feature | double | jra/track_condition.moisture_goal | CG | eu |
+| `track_first_moisture_4c` | feature | double | jra/track_condition.moisture_4c | CG | eu |
+| `track_first_avail_utc` | avail | timestamp[us, UTC] | jra/track_condition.available_utc | CG | ev |
+| `has_track_first` | has | int8 | jra/track_condition.available_utc, jravan/races.surface | CG | ew |
 
 ### `track_last`
 
@@ -2514,13 +2606,13 @@ Panel runners, rule avail, sources jra, jravan, first year 2003.
 |---|---|---|---|---|---|
 | `race_id` | key | string | jravan/runners.race_id | AD |  |
 | `horse_id` | key | string | jravan/runners.horse_id | AD |  |
-| `track_last_going` | feature | string | jra/track_condition.going | CF | dt |
-| `track_last_rail` | feature | string | jra/track_condition.rail | CF | dt |
-| `track_last_cushion` | feature | double | jra/track_condition.cushion | CF | dt |
-| `track_last_moisture_goal` | feature | double | jra/track_condition.moisture_goal | CF | dt |
-| `track_last_moisture_4c` | feature | double | jra/track_condition.moisture_4c | CF | dt |
-| `track_last_avail_utc` | avail | timestamp[us, UTC] | jra/track_condition.available_utc | CF | du |
-| `has_track_last` | has | int8 | jra/track_condition.available_utc, jravan/races.surface | CF | ds |
+| `track_last_going` | feature | string | jra/track_condition.going | CG | ex |
+| `track_last_rail` | feature | string | jra/track_condition.rail | CG | ex |
+| `track_last_cushion` | feature | double | jra/track_condition.cushion | CG | ex |
+| `track_last_moisture_goal` | feature | double | jra/track_condition.moisture_goal | CG | ex |
+| `track_last_moisture_4c` | feature | double | jra/track_condition.moisture_4c | CG | ex |
+| `track_last_avail_utc` | avail | timestamp[us, UTC] | jra/track_condition.available_utc | CG | ey |
+| `has_track_last` | has | int8 | jra/track_condition.available_utc, jravan/races.surface | CG | ew |
 
 ### `wx_t180`
 
@@ -2528,16 +2620,16 @@ Panel runners, rule avail, sources jma, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CG |  |
-| `horse_id` | key | string | jravan/runners.horse_id | CG |  |
-| `wx_t180_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CH | dv |
-| `wx_t180_temp_c` | feature | float64 | jma/weather.temp_c | CH | dw |
-| `wx_t180_precip_mm` | feature | float64 | jma/weather.precip_mm | CH | dw |
-| `wx_t180_wind_ms` | feature | float64 | jma/weather.wind_ms | CH | dw |
-| `wx_t180_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CH | dw |
-| `wx_t180_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CH | dw |
-| `wx_t180_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CH | dx |
-| `has_wx_t180` | has | int8 | jma/weather | CH | dy |
+| `race_id` | key | string | jravan/runners.race_id | CH |  |
+| `horse_id` | key | string | jravan/runners.horse_id | CH |  |
+| `wx_t180_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CI | ez |
+| `wx_t180_temp_c` | feature | float64 | jma/weather.temp_c | CI | fa |
+| `wx_t180_precip_mm` | feature | float64 | jma/weather.precip_mm | CI | fa |
+| `wx_t180_wind_ms` | feature | float64 | jma/weather.wind_ms | CI | fa |
+| `wx_t180_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CI | fa |
+| `wx_t180_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CI | fa |
+| `wx_t180_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CI | fb |
+| `has_wx_t180` | has | int8 | jma/weather | CI | fc |
 
 ### `wx_t60`
 
@@ -2545,16 +2637,16 @@ Panel runners, rule avail, sources jma, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CG |  |
-| `horse_id` | key | string | jravan/runners.horse_id | CG |  |
-| `wx_t60_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CH | dz |
-| `wx_t60_temp_c` | feature | float64 | jma/weather.temp_c | CH | dw |
-| `wx_t60_precip_mm` | feature | float64 | jma/weather.precip_mm | CH | dw |
-| `wx_t60_wind_ms` | feature | float64 | jma/weather.wind_ms | CH | dw |
-| `wx_t60_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CH | dw |
-| `wx_t60_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CH | dw |
-| `wx_t60_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CH | dx |
-| `has_wx_t60` | has | int8 | jma/weather | CH | dy |
+| `race_id` | key | string | jravan/runners.race_id | CH |  |
+| `horse_id` | key | string | jravan/runners.horse_id | CH |  |
+| `wx_t60_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CI | fd |
+| `wx_t60_temp_c` | feature | float64 | jma/weather.temp_c | CI | fa |
+| `wx_t60_precip_mm` | feature | float64 | jma/weather.precip_mm | CI | fa |
+| `wx_t60_wind_ms` | feature | float64 | jma/weather.wind_ms | CI | fa |
+| `wx_t60_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CI | fa |
+| `wx_t60_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CI | fa |
+| `wx_t60_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CI | fb |
+| `has_wx_t60` | has | int8 | jma/weather | CI | fc |
 
 ### `wx_t0`
 
@@ -2562,16 +2654,16 @@ Panel runners, rule avail, sources jma, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | jravan/runners.race_id | CG |  |
-| `horse_id` | key | string | jravan/runners.horse_id | CG |  |
-| `wx_t0_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CH | ea |
-| `wx_t0_temp_c` | feature | float64 | jma/weather.temp_c | CH | dw |
-| `wx_t0_precip_mm` | feature | float64 | jma/weather.precip_mm | CH | dw |
-| `wx_t0_wind_ms` | feature | float64 | jma/weather.wind_ms | CH | dw |
-| `wx_t0_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CH | dw |
-| `wx_t0_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CH | dw |
-| `wx_t0_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CH | dx |
-| `has_wx_t0` | has | int8 | jma/weather | CH | dy |
+| `race_id` | key | string | jravan/runners.race_id | CH |  |
+| `horse_id` | key | string | jravan/runners.horse_id | CH |  |
+| `wx_t0_obs_utc` | feature | timestamp[us, UTC] | jma/weather.obs_utc | CI | fe |
+| `wx_t0_temp_c` | feature | float64 | jma/weather.temp_c | CI | fa |
+| `wx_t0_precip_mm` | feature | float64 | jma/weather.precip_mm | CI | fa |
+| `wx_t0_wind_ms` | feature | float64 | jma/weather.wind_ms | CI | fa |
+| `wx_t0_wind_dir_deg` | feature | float64 | jma/weather.wind_dir_deg | CI | fa |
+| `wx_t0_sunshine_h` | feature | float64 | jma/weather.sunshine_h | CI | fa |
+| `wx_t0_avail_utc` | avail | timestamp[us, UTC] | jma/weather.available_utc | CI | fb |
+| `has_wx_t0` | has | int8 | jma/weather | CI | fc |
 
 ### `jv_workouts`
 
@@ -2579,68 +2671,68 @@ Panel runners, rule avail, sources jravan, first year 2003.
 
 | column | kind | dtype | source | rule | note |
 |---|---|---|---|---|---|
-| `race_id` | key | string | spine (jravan/runners.race_id) | CI |  |
-| `horse_id` | key | string | spine (jravan/runners.horse_id) | CI |  |
-| `jv_workouts_1_date` | feature | date32 | jravan/workouts.workout_date (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_time` | feature | string | jravan/workouts.workout_time (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_centre` | feature | string | jravan/workouts.centre (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_course` | feature | string | jravan/workouts.course (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_furlongs` | feature | int64 | jravan/workouts.furlongs (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_1_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 1st newest counting workout) | CI | eb |
-| `jv_workouts_2_date` | feature | date32 | jravan/workouts.workout_date (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_time` | feature | string | jravan/workouts.workout_time (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_centre` | feature | string | jravan/workouts.centre (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_course` | feature | string | jravan/workouts.course (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_furlongs` | feature | int64 | jravan/workouts.furlongs (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_2_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 2nd newest counting workout) | CI | ec |
-| `jv_workouts_3_date` | feature | date32 | jravan/workouts.workout_date (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_time` | feature | string | jravan/workouts.workout_time (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_centre` | feature | string | jravan/workouts.centre (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_course` | feature | string | jravan/workouts.course (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_furlongs` | feature | int64 | jravan/workouts.furlongs (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_3_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 3rd newest counting workout) | CI | ed |
-| `jv_workouts_n_14d` | feature | int64 | jravan/workouts.workout_date (count of 1 <= days_before <= 14) | CI | ee |
-| `jv_workouts_n_28d` | feature | int64 | jravan/workouts.workout_date (count of 1 <= days_before <= 28) | CI | ee |
-| `jv_workouts_avail_utc` | avail | timestamp[us, UTC] | spine race_date (00:00 JST) | CI |  |
-| `has_workouts` | has | int8 | jravan/workouts | CI | ef |
-| `jv_workouts_covered_miho_hill` | feature | int8 | jravan/workouts.workout_date (miho hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
-| `jv_workouts_covered_miho_wood` | feature | int8 | jravan/workouts.workout_date (miho wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
-| `jv_workouts_covered_ritto_hill` | feature | int8 | jravan/workouts.workout_date (ritto hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
-| `jv_workouts_covered_ritto_wood` | feature | int8 | jravan/workouts.workout_date (ritto wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CI | eg |
-| `jv_workouts_missing` | feature | string | jravan/workouts (coverage, the horse's stored workouts) and spine horse_id | CI | eh |
+| `race_id` | key | string | spine (jravan/runners.race_id) | CJ |  |
+| `horse_id` | key | string | spine (jravan/runners.horse_id) | CJ |  |
+| `jv_workouts_1_date` | feature | date32 | jravan/workouts.workout_date (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_time` | feature | string | jravan/workouts.workout_time (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_centre` | feature | string | jravan/workouts.centre (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_course` | feature | string | jravan/workouts.course (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_furlongs` | feature | int64 | jravan/workouts.furlongs (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_1_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 1st newest counting workout) | CJ | ff |
+| `jv_workouts_2_date` | feature | date32 | jravan/workouts.workout_date (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_time` | feature | string | jravan/workouts.workout_time (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_centre` | feature | string | jravan/workouts.centre (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_course` | feature | string | jravan/workouts.course (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_furlongs` | feature | int64 | jravan/workouts.furlongs (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_2_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 2nd newest counting workout) | CJ | fg |
+| `jv_workouts_3_date` | feature | date32 | jravan/workouts.workout_date (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_days_before` | feature | int64 | spine race_date - jravan/workouts.workout_date, in days (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_time` | feature | string | jravan/workouts.workout_time (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_centre` | feature | string | jravan/workouts.centre (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_course` | feature | string | jravan/workouts.course (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_furlongs` | feature | int64 | jravan/workouts.furlongs (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_split_first_s` | feature | float64 | jravan/workouts.split_first_s (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_split_mid_s` | feature | float64 | jravan/workouts.split_mid_s (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_3_final_furlong_s` | feature | float64 | jravan/workouts.final_furlong_s (the 3rd newest counting workout) | CJ | fh |
+| `jv_workouts_n_14d` | feature | int64 | jravan/workouts.workout_date (count of 1 <= days_before <= 14) | CJ | fi |
+| `jv_workouts_n_28d` | feature | int64 | jravan/workouts.workout_date (count of 1 <= days_before <= 28) | CJ | fi |
+| `jv_workouts_avail_utc` | avail | timestamp[us, UTC] | spine race_date (00:00 JST) | CJ |  |
+| `has_workouts` | has | int8 | jravan/workouts | CJ | fj |
+| `jv_workouts_covered_miho_hill` | feature | int8 | jravan/workouts.workout_date (miho hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CJ | fk |
+| `jv_workouts_covered_miho_wood` | feature | int8 | jravan/workouts.workout_date (miho wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CJ | fk |
+| `jv_workouts_covered_ritto_hill` | feature | int8 | jravan/workouts.workout_date (ritto hill: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CJ | fk |
+| `jv_workouts_covered_ritto_wood` | feature | int8 | jravan/workouts.workout_date (ritto wood: the earliest stored workout_date of the centre and course in the whole source (every year, holdout days dropped), derived at build time) | CJ | fk |
+| `jv_workouts_missing` | feature | string | jravan/workouts (coverage, the horse's stored workouts) and spine horse_id | CJ | fl |
 
 ## Rules
 
-- **A**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); each pool's first board (its earliest non-post-close stamp)
-- **B**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the kept eve capture (frame.checkpoints.kept_captures)
-- **C**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before 09:00 JST
-- **D**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 60 min
-- **E**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 55 min
-- **F**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 50 min
-- **G**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 45 min
-- **H**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 40 min
-- **I**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 35 min
-- **J**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 30 min
-- **K**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 25 min
-- **L**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 20 min
-- **M**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 15 min
-- **N**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 10 min
-- **O**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 5 min
-- **P**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 4 min
-- **Q**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 3 min
-- **R**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 2 min
-- **S**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 1 min
-- **T**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 11 min
-- **U**: avail: snapshot_utc + lag_s, no post-close row (#792, availability.yaml); the latest row of each (pool, combination) at or before post - 6 min
+- **A**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's first board (its earliest non-post-close stamp)
+- **B**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by 00:00 JST of the race date and not post-close, taken whole (one stamp a pool, never stitched)
+- **C**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by 09:00 JST of the race date and not post-close, taken whole (one stamp a pool, never stitched)
+- **D**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 60 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **E**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 55 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **F**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 50 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **G**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 45 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **H**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 40 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **I**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 35 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **J**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 30 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **K**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 25 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **L**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 20 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **M**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 15 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **N**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 10 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **O**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 5 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **P**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 4 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **Q**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 3 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **R**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 2 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **S**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 1 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **T**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 11 min and not post-close, taken whole (one stamp a pool, never stitched)
+- **U**: avail, rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792, availability.yaml); each pool's latest priced board out by post - 6 min and not post-close, taken whole (one stamp a pool, never stitched)
 - **V**: boards.jravan_boards (availability.yaml): snapshot_utc + lag_s, no post-close row (#792)
 - **W**: the spine's keys (runners: from 00:00 JST of race_date)
 - **X**: races: from race_date 00:00 Asia/Tokyo +0 min (availability.yaml)
@@ -2660,191 +2752,222 @@ Panel runners, rule avail, sources jravan, first year 2003.
 - **AL**: jrdb_races: avail (availability.yaml)
 - **AM**: the spine's rows (joined on race_date, venue)
 - **AN**: jrdb_meetings: avail (availability.yaml)
-- **AO**: avail: fetched_utc (odds_timeseries, availability.yaml); the latest row of each price fetched by the post with its page clock at or before post - 3 min (board.snapshot.live_checkpoint)
-- **AP**: avail: fetched_utc (odds_timeseries, availability.yaml); the latest row of each price fetched by the post with its page clock at or before post - 2 min (board.snapshot.live_checkpoint)
-- **AQ**: avail: fetched_utc (odds_timeseries, availability.yaml); the board at post - 3 and post - 2 min by the page clock (board.snapshot.live_checkpoint)
+- **AO**: avail: fetched_utc (odds_timeseries, availability.yaml), rule 2 (#1258): each pool's latest official page (its page clock) first fetched by the decision post - 3 min, taken whole (board.availability.board_available, as board.snapshot.live_checkpoint_by_stamp)
+- **AP**: avail: fetched_utc (odds_timeseries, availability.yaml), rule 2 (#1258): each pool's latest official page (its page clock) first fetched by the decision post - 2 min, taken whole (board.availability.board_available, as board.snapshot.live_checkpoint_by_stamp)
+- **AQ**: avail: fetched_utc (odds_timeseries, availability.yaml), rule 2 (#1258): each pool's latest official page first fetched by the decision post - 3 or post - 2 min, taken whole (board.availability.board_available)
 - **AR**: mining_predictions: avail, from the row's created_utc, no fallback (availability.yaml, rule C of #406)
 - **AS**: the spine's
 - **AT**: special_registrations: avail (availability.yaml)
 - **AU**: schedule: avail (availability.yaml)
 - **AV**: course_notes: avail (availability.yaml)
-- **AW**: final_odds: label_only (availability.yaml): a label, never known at t
-- **AX**: pool_votes: label_only (availability.yaml): a label, never known at t
-- **AY**: dividends: post_utc + 30 min (availability.yaml); in the frame a label
-- **AZ**: horse_extras: static (availability.yaml)
-- **BA**: owners: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
-- **BB**: breeders: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
-- **BC**: jockeys: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
-- **BD**: trainers: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
-- **BE**: final_odds, pool_votes: label_only (availability.yaml): a label, never known at t
-- **BF**: race_extras: avail, 00:00 JST of race_date (availability.yaml)
-- **BG**: race_extras: avail, 00:00 JST of race_date; the weather and going codes from post_utc - 60 min (availability.yaml)
-- **BH**: runner_extras: avail (availability.yaml)
-- **BI**: label: a post-race item of the runner's SE record, never a feature at t
-- **BJ**: horse_runs: from 00:00 JST of the day after race_date (availability.yaml)
-- **BK**: horse_runs: from 00:00 JST of the day after race_date (availability.yaml): rules.avail_utc('horse_runs', ...)
-- **BL**: sales: column on available_utc (availability.yaml); a sale counts from its available_utc (00:00 JST of the day after sale_end) at or before 00:00 JST of race_date
-- **BM**: runners: from 00:00 JST of race_date (availability.yaml)
-- **BN**: races: derived post_utc, Asia/Tokyo; from 00:00 JST of race_date (availability.yaml)
-- **BO**: static: known at any t (availability.yaml, produce)
-- **BP**: static: known at any t (availability.yaml, produce); horses' value: the owner's answer 4 (2026-11-30): the static attributes of the horses current_value table enter the frame; the as-of views are unchanged
-- **BQ**: static: known at any t (availability.yaml, horse_pedigree)
-- **BR**: static: known at any t (availability.yaml, breeding_horses)
-- **BS**: static: known at any t (availability.yaml, lineages)
-- **BT**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 15 min + lag_s, cutoff post - 15 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BU**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 11 min + lag_s, cutoff post - 11 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BV**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 10 min + lag_s, cutoff post - 10 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BW**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 9 min + lag_s, cutoff post - 9 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BX**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 8 min + lag_s, cutoff post - 8 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BY**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 7 min + lag_s, cutoff post - 7 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **BZ**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 6 min + lag_s, cutoff post - 6 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CA**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 5 min + lag_s, cutoff post - 5 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CB**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 4 min + lag_s, cutoff post - 4 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CC**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 3 min + lag_s, cutoff post - 3 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CD**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 2 min + lag_s, cutoff post - 2 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CE**: boards.teamnave_boards (availability.yaml): each pool's board board_available names at the decision post - 1 min + lag_s, cutoff post - 1 min, a row available at stamp + lag_s (Team-Nave's lag file, reports/teamnave-board-lag.json); post-close boards kept and flagged (#1147)
-- **CF**: avail: from each publication's available_utc (availability.yaml)
-- **CG**: spine key
-- **CH**: avail: the observation's own available_utc (obs_utc + 2 h; no availability.yaml entry)
-- **CI**: jravan workouts: a workout counts from (workout_date + 1 day) 00:00 JST (handicap.workouts_jravan.published_at, #229), so only workouts dated before race_date; the block is known from 00:00 JST of race_date
+- **AW**: boards.jravan_boards (availability.yaml), rule 2 (#1258): snapshot_utc + the pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1), no post-close row (#792); each pool's latest priced board out by the checkpoint's decision time, taken whole
+- **AX**: final_odds: label_only (availability.yaml): a label, never known at t
+- **AY**: pool_votes: label_only (availability.yaml): a label, never known at t
+- **AZ**: dividends: post_utc + 30 min (availability.yaml); in the frame a label
+- **BA**: horse_extras: static (availability.yaml)
+- **BB**: owners: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
+- **BC**: breeders: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
+- **BD**: jockeys: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
+- **BE**: trainers: static, current values in every view, their look-ahead accepted (availability.yaml; docs/specs/as-of.md, 'Accepted look-ahead')
+- **BF**: final_odds, pool_votes: label_only (availability.yaml): a label, never known at t
+- **BG**: race_extras: avail, 00:00 JST of race_date (availability.yaml)
+- **BH**: race_extras: avail, 00:00 JST of race_date; the weather and going codes from post_utc - 60 min (availability.yaml)
+- **BI**: runner_extras: avail (availability.yaml)
+- **BJ**: label: a post-race item of the runner's SE record, never a feature at t
+- **BK**: horse_runs: from 00:00 JST of the day after race_date (availability.yaml)
+- **BL**: horse_runs: from 00:00 JST of the day after race_date (availability.yaml): rules.avail_utc('horse_runs', ...)
+- **BM**: sales: column on available_utc (availability.yaml); a sale counts from its available_utc (00:00 JST of the day after sale_end) at or before 00:00 JST of race_date
+- **BN**: runners: from 00:00 JST of race_date (availability.yaml)
+- **BO**: races: derived post_utc, Asia/Tokyo; from 00:00 JST of race_date (availability.yaml)
+- **BP**: static: known at any t (availability.yaml, produce)
+- **BQ**: static: known at any t (availability.yaml, produce); horses' value: the owner's answer 4 (2026-11-30): the static attributes of the horses current_value table enter the frame; the as-of views are unchanged
+- **BR**: static: known at any t (availability.yaml, horse_pedigree)
+- **BS**: static: known at any t (availability.yaml, breeding_horses)
+- **BT**: static: known at any t (availability.yaml, lineages)
+- **BU**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 15 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **BV**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 11 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **BW**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 10 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **BX**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 9 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **BY**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 8 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **BZ**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 7 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CA**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 6 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CB**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 5 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CC**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 4 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CD**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 3 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CE**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 2 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CF**: boards.teamnave_boards (availability.yaml), rule 3 (#1258): each pool's board board_available names at the decision post - 1 min (never moved by a lag), a row available at stamp + its pool's lag_s of the logger lag model (reports/logger-board-lag.json, japan-logger-lag-v1: WIN for TAN, PLACE for FUKU); post-close boards kept and flagged
+- **CG**: avail: from each publication's available_utc (availability.yaml)
+- **CH**: spine key
+- **CI**: avail: the observation's own available_utc (obs_utc + 2 h; no availability.yaml entry)
+- **CJ**: jravan workouts: a workout counts from (workout_date + 1 day) 00:00 JST (handicap.workouts_jravan.published_at, #229), so only workouts dated before race_date; the block is known from 00:00 JST of race_date
 
 ## Notes
 
 - **a**: the spine's key
-- **b**: the stamp of the runner's WIN row on the board (its PLACE row's without one)
+- **b**: the stamp of the race's Win board, every runner alike; null without one
 - **c**: the board's age at open: seconds from stamp_utc to the stamp itself (0)
 - **d**: null where unpriced or scratched
-- **e**: true where the WIN or PLACE row used is 'SCR' (ours) or JRA-VAN's '****' or '----'
+- **e**: true where the runner's WIN or PLACE row is 'SCR' (ours) or JRA-VAN's '****' or '----', or a page passed over names it 'SCR'
 - **f**: the race's pool total on the board; null where it has none
-- **g**: the latest stamp + lag_s among the race's WIN, PLACE and pool-total rows used
-- **h**: 1 when the runner has a WIN or PLACE row on the board, else 0
-- **i**: the board's age at eve: seconds from stamp_utc to 00:00 JST of the race date
-- **j**: the board's age at morning: seconds from stamp_utc to 09:00 JST of the race date
-- **k**: the board's age at t60: seconds from stamp_utc to post - 60 min
-- **l**: the board's age at t55: seconds from stamp_utc to post - 55 min
-- **m**: the board's age at t50: seconds from stamp_utc to post - 50 min
-- **n**: the board's age at t45: seconds from stamp_utc to post - 45 min
-- **o**: the board's age at t40: seconds from stamp_utc to post - 40 min
-- **p**: the board's age at t35: seconds from stamp_utc to post - 35 min
-- **q**: the board's age at t30: seconds from stamp_utc to post - 30 min
-- **r**: the board's age at t25: seconds from stamp_utc to post - 25 min
-- **s**: the board's age at t20: seconds from stamp_utc to post - 20 min
-- **t**: the board's age at t15: seconds from stamp_utc to post - 15 min
-- **u**: the board's age at t10: seconds from stamp_utc to post - 10 min
-- **v**: the board's age at t5: seconds from stamp_utc to post - 5 min
-- **w**: the board's age at t4: seconds from stamp_utc to post - 4 min
-- **x**: the board's age at t3: seconds from stamp_utc to post - 3 min
-- **y**: the board's age at t2: seconds from stamp_utc to post - 2 min
-- **z**: the board's age at t1: seconds from stamp_utc to post - 1 min
-- **aa**: the board's age at t11: seconds from stamp_utc to post - 11 min
-- **ab**: the board's age at t6: seconds from stamp_utc to post - 6 min
-- **ac**: the capture's stamp
-- **ad**: null where the spine has no runner of that horse_no
-- **ae**: eve, morning or window (frame.checkpoints.kept_captures)
-- **af**: stamp_utc + lag_s
-- **ag**: minutes from the stamp to the scheduled post
-- **ah**: true where the WIN or PLACE row's status_raw, stripped, is 'SCR', '****' or '----', else false
-- **ai**: the capture's pool total; null where the capture has none
-- **aj**: null without its anchor
-- **ak**: 1 where the source supplied any of the block's values for the runner, else 0
-- **al**: 1 where the source supplied any result value for the runner, else 0
-- **am**: the race's JG entries in the table's order (horse_id, entry_order), aligned across the three lists; empty for a race with none
-- **an**: the race's, whether or not it has a JG row
-- **ao**: 1 when the race has a JG row, else 0
-- **ap**: 1 when the family printed the runner (its columns not all null), else 0
-- **aq**: 1 when the family printed the race (its columns not all null), else 0
-- **ar**: 1 when the family printed the meeting day (its columns not all null), else 0
-- **as**: the page clock of the runner's WIN row on the board (its PLACE row's without one)
-- **at**: seconds from the page clock to the scheduled post
-- **au**: true where the board's WIN or PLACE row is 'SCR'
-- **av**: the latest fetched_utc among the race's rows the board read
-- **aw**: the race
-- **ax**: QUINELLA or BRACKET_QUINELLA
-- **ay**: 'a,b' with a < b (QUINELLA), 'x,y' with x <= y (BRACKET_QUINELLA, brackets)
-- **az**: t3 or t2
-- **ba**: the pair row's page clock
-- **bb**: seconds from the pair row's page clock to the scheduled post
-- **bc**: the board's price; a QUINELLA pair naming a runner scratched on it has no row
-- **bd**: the pool's total on the board; null where it has none
-- **be**: null for an unset figure
-- **bf**: null where the row has no creation stamp, or no row: in no view
-- **bg**: 1 when the table has a DM row for the runner's (race_id, horse_no), else 0
-- **bh**: TM carries no error figures: always null
-- **bi**: 1 when the table has a TM row for the runner's (race_id, horse_no), else 0
-- **bj**: one of open, eve, morning, t60, t55, t50, t45, t40, t35, t30, t25, t20, t15, t10, t5, t4, t3, t2, t1, t11, t6
-- **bk**: the pair row's stamp
-- **bl**: the board's age at its checkpoint: seconds from stamp_utc to post - k min at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open
-- **bm**: null where unpriced or, for QUINELLA, naming a runner scratched on that board
-- **bn**: the pool's total on that board; null where it has none
-- **bo**: null when the price is not a number or without a row
-- **bp**: null without a row
-- **bq**: yen per 100 as printed; null on a refund row or without a paid row
-- **br**: true on a refund row, false on a paid row, null without a row
-- **bs**: sum of 1/odds over the priced pairs holding the horse over all priced pairs (sums to 2 over a race); null when scratched
-- **bt**: 1 for the largest share, ties the lowest rank, over the unscratched runners
-- **bu**: the shortest priced pair holding the horse
-- **bv**: the qn share over the bracket pairs holding the horse's bracket, a same-bracket pair once
-- **bw**: 1 for the largest bracket share, over the unscratched runners (a bracket ties)
-- **bx**: the board's latest stamp + lag_s; null without the board
-- **by**: 1 where the race has the board and the runner a horse_no, else 0
-- **bz**: 1 where the runner's code found a horse_extras row, else 0
-- **ca**: the master's current value as exported (no history), not the race's printed one
-- **cb**: 1 where the runner's code found a owners row, else 0
-- **cc**: 1 where the runner's code found a breeders row, else 0
-- **cd**: 1 where the runner's code found a jockeys row, else 0
-- **ce**: 1 where the runner's code found a trainers row, else 0
-- **cf**: null when the price is not a number ('****' scratched after sales, '----', blank)
-- **cg**: the race's pool total in yen, refunded votes included; null where neither has it
-- **ch**: refund rows included (yen null); null without a row of the pool
-- **ci**: 1 when any of the three tables has a WIN or PLACE row of the runner, else 0
-- **cj**: null where the runner's race has no race_extras row
-- **ck**: 1 where the runner's race has a race_extras row, else 0
-- **cl**: null without the run's race
-- **cm**: a JRA run's final Win odds in every era; null for a form run
-- **cn**: nominal yen as sold (取引価格); normalising across years or markets is a modeling-time derivation, not in the frame
-- **co**: the sale's last day (sale_end)
-- **cp**: the number of the horse's sales known by 00:00 JST of race_date; 0 for none
-- **cq**: when the chosen sale is known (its available_utc)
-- **cr**: 1 when the horse has a sale known by 00:00 JST of race_date, else 0
-- **cs**: a runner without one is dropped (null_horse_id)
-- **ct**: null for an undrawn runner (#394)
-- **cu**: null without a valid post time
-- **cv**: 1 before 2014-06-07, else 0 (D10 as amended, #805)
-- **cw**: horses' value only for a horse produce has no row for
-- **cx**: horses' value only for a horse produce has no row for (produce has the code: horse_import_type_code)
-- **cy**: 1 when produce or horses has the horse, else 0
-- **cz**: a breeding_id; null where the page does not link it
-- **da**: joined on breeding_id = the pedigree row's id; null where it matches no row
-- **db**: 1 when a horse_pedigree row exists (its ancestors resolved or not), else 0
-- **dc**: the stamp of the race's Win board board_available names (the Place board's for a race with no Win board)
-- **dd**: (post - k min) - stamp_utc, in seconds
-- **de**: null where scratched or unpriced
-- **df**: scratched on the named Win or Place board, or on a newer page without a price passed over
-- **dg**: the Win board board_available names at the same decision with the cutoff one minute before stamp_utc; null without one
-- **dh**: the runner's Win odds on that board; null without one, or scratched or unpriced there
-- **di**: the race's distinct priced Win boards out by the decision stamped in (post - k - 10 min, post - k]
-- **dj**: the named board is out (stamp_utc + lag_s) at or after the post (the board is kept)
-- **dk**: the Win board's stamp + lag_s
-- **dl**: the stamp of the race's Place board board_available names
-- **dm**: (post - k min) - place_stamp_utc, in s
-- **dn**: the Place board's stamp + lag_s
-- **do**: the later of win_avail_utc and place_avail_utc
-- **dp**: 1 when the runner has a row on the picked Win or Place board, else 0
-- **dq**: the race date's first publication for the race's venue and surface; null where the page does not print it
-- **dr**: when the chosen publication was known; the race date's first publication for the race's venue and surface
-- **ds**: 1 when a publication matched (venue, race_date, surface), else 0
-- **dt**: the latest publication at or before post_utc; null where the page does not print it
-- **du**: when the chosen publication was known; the latest publication at or before post_utc
-- **dv**: the venue's station, latest observation at or before post_utc - 180 min
-- **dw**: null if missing
-- **dx**: that row's available_utc
-- **dy**: 1 when an observation was found at or before the anchor, within 6 h of it, else 0
-- **dz**: the venue's station, latest observation at or before post_utc - 60 min
-- **ea**: the venue's station, latest observation at or before post_utc - 0 min
-- **eb**: null when the horse has fewer than 1 counting workouts (the race year and the previous calendar year)
-- **ec**: null when the horse has fewer than 2 counting workouts (the race year and the previous calendar year)
-- **ed**: null when the horse has fewer than 3 counting workouts (the race year and the previous calendar year)
-- **ee**: 0 when none
-- **ef**: 1 when the horse has a counting workout (the race year and the previous calendar year), else 0
-- **eg**: 1 when the coverage start is before race_date, else 0 (0 with no rows)
-- **eh**: null when has_workouts is 1, else the first of no_horse_id, not_covered, before_window, no_workout (before_window: a stored workout before 1 January of the previous year)
+- **g**: the Win stamp + the WIN lag_s
+- **h**: the stamp of the race's Place board
+- **i**: the Place board's age at open: seconds from place_stamp_utc to the stamp itself (0)
+- **j**: the Place stamp + the PLACE lag_s
+- **k**: the latest availability (stamp + the pool's lag_s) among the race's Win, Place and pool-total boards used
+- **l**: 1 when the runner has a WIN or PLACE row on the board, else 0
+- **m**: the board's age at eve: seconds from stamp_utc to 00:00 JST of the race date
+- **n**: the Place board's age at eve: seconds from place_stamp_utc to 00:00 JST of the race date
+- **o**: the board's age at morning: seconds from stamp_utc to 09:00 JST of the race date
+- **p**: the Place board's age at morning: seconds from place_stamp_utc to 09:00 JST of the race date
+- **q**: the board's age at t60: seconds from stamp_utc to post - 60 min
+- **r**: the Place board's age at t60: seconds from place_stamp_utc to post - 60 min
+- **s**: the board's age at t55: seconds from stamp_utc to post - 55 min
+- **t**: the Place board's age at t55: seconds from place_stamp_utc to post - 55 min
+- **u**: the board's age at t50: seconds from stamp_utc to post - 50 min
+- **v**: the Place board's age at t50: seconds from place_stamp_utc to post - 50 min
+- **w**: the board's age at t45: seconds from stamp_utc to post - 45 min
+- **x**: the Place board's age at t45: seconds from place_stamp_utc to post - 45 min
+- **y**: the board's age at t40: seconds from stamp_utc to post - 40 min
+- **z**: the Place board's age at t40: seconds from place_stamp_utc to post - 40 min
+- **aa**: the board's age at t35: seconds from stamp_utc to post - 35 min
+- **ab**: the Place board's age at t35: seconds from place_stamp_utc to post - 35 min
+- **ac**: the board's age at t30: seconds from stamp_utc to post - 30 min
+- **ad**: the Place board's age at t30: seconds from place_stamp_utc to post - 30 min
+- **ae**: the board's age at t25: seconds from stamp_utc to post - 25 min
+- **af**: the Place board's age at t25: seconds from place_stamp_utc to post - 25 min
+- **ag**: the board's age at t20: seconds from stamp_utc to post - 20 min
+- **ah**: the Place board's age at t20: seconds from place_stamp_utc to post - 20 min
+- **ai**: the board's age at t15: seconds from stamp_utc to post - 15 min
+- **aj**: the Place board's age at t15: seconds from place_stamp_utc to post - 15 min
+- **ak**: the board's age at t10: seconds from stamp_utc to post - 10 min
+- **al**: the Place board's age at t10: seconds from place_stamp_utc to post - 10 min
+- **am**: the board's age at t5: seconds from stamp_utc to post - 5 min
+- **an**: the Place board's age at t5: seconds from place_stamp_utc to post - 5 min
+- **ao**: the board's age at t4: seconds from stamp_utc to post - 4 min
+- **ap**: the Place board's age at t4: seconds from place_stamp_utc to post - 4 min
+- **aq**: the board's age at t3: seconds from stamp_utc to post - 3 min
+- **ar**: the Place board's age at t3: seconds from place_stamp_utc to post - 3 min
+- **as**: the board's age at t2: seconds from stamp_utc to post - 2 min
+- **at**: the Place board's age at t2: seconds from place_stamp_utc to post - 2 min
+- **au**: the board's age at t1: seconds from stamp_utc to post - 1 min
+- **av**: the Place board's age at t1: seconds from place_stamp_utc to post - 1 min
+- **aw**: the board's age at t11: seconds from stamp_utc to post - 11 min
+- **ax**: the Place board's age at t11: seconds from place_stamp_utc to post - 11 min
+- **ay**: the board's age at t6: seconds from stamp_utc to post - 6 min
+- **az**: the Place board's age at t6: seconds from place_stamp_utc to post - 6 min
+- **ba**: the capture's stamp
+- **bb**: null where the spine has no runner of that horse_no
+- **bc**: eve, morning or window (frame.checkpoints.kept_captures)
+- **bd**: stamp_utc + lag_s
+- **be**: minutes from the stamp to the scheduled post
+- **bf**: true where the WIN or PLACE row's status_raw, stripped, is 'SCR', '****' or '----', else false
+- **bg**: the capture's pool total; null where the capture has none
+- **bh**: null without its anchor
+- **bi**: 1 where the source supplied any of the block's values for the runner, else 0
+- **bj**: 1 where the source supplied any result value for the runner, else 0
+- **bk**: the race's JG entries in the table's order (horse_id, entry_order), aligned across the three lists; empty for a race with none
+- **bl**: the race's, whether or not it has a JG row
+- **bm**: 1 when the race has a JG row, else 0
+- **bn**: 1 when the family printed the runner (its columns not all null), else 0
+- **bo**: 1 when the family printed the race (its columns not all null), else 0
+- **bp**: 1 when the family printed the meeting day (its columns not all null), else 0
+- **bq**: the page clock of the race's Win board; null without one
+- **br**: seconds from the Win board's page clock to the decision post - k min
+- **bs**: true where the board's WIN or PLACE row is 'SCR'
+- **bt**: the Win page's first fetch
+- **bu**: the page clock of the Place board
+- **bv**: seconds from the Place board's page clock to the decision post - k min
+- **bw**: the Place page's first fetch
+- **bx**: the latest first fetch of the race's Win, Place and pool-total boards used (each board's first fetch of its official page)
+- **by**: the race
+- **bz**: QUINELLA or BRACKET_QUINELLA
+- **ca**: 'a,b' with a < b (QUINELLA), 'x,y' with x <= y (BRACKET_QUINELLA, brackets)
+- **cb**: t3 or t2
+- **cc**: the pair row's page clock
+- **cd**: the first fetch of the pair's pool's page on the board
+- **ce**: seconds from the pair's page clock to the decision post - k min
+- **cf**: the board's price; a QUINELLA pair naming a runner scratched on it has no row
+- **cg**: the pool's total on the board; null where it has none
+- **ch**: null for an unset figure
+- **ci**: null where the row has no creation stamp, or no row: in no view
+- **cj**: 1 when the table has a DM row for the runner's (race_id, horse_no), else 0
+- **ck**: TM carries no error figures: always null
+- **cl**: 1 when the table has a TM row for the runner's (race_id, horse_no), else 0
+- **cm**: one of open, eve, morning, t60, t55, t50, t45, t40, t35, t30, t25, t20, t15, t10, t5, t4, t3, t2, t1, t11, t6
+- **cn**: the pair row's stamp
+- **co**: stamp_utc + the pool's lag_s
+- **cp**: the board's age at its checkpoint: seconds from stamp_utc to post - k min at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning, the stamp itself at open
+- **cq**: null where unpriced or, for QUINELLA, naming a runner scratched on that board
+- **cr**: the pool's total on that board; null where it has none
+- **cs**: null when the price is not a number or without a row
+- **ct**: null without a row
+- **cu**: yen per 100 as printed; null on a refund row or without a paid row
+- **cv**: true on a refund row, false on a paid row, null without a row
+- **cw**: sum of 1/odds over the priced pairs holding the horse over all priced pairs (sums to 2 over a race); null when scratched
+- **cx**: 1 for the largest share, ties the lowest rank, over the unscratched runners
+- **cy**: the shortest priced pair holding the horse
+- **cz**: the qn share over the bracket pairs holding the horse's bracket, a same-bracket pair once
+- **da**: 1 for the largest bracket share, over the unscratched runners (a bracket ties)
+- **db**: the latest availability (stamp + the pool's lag_s) of the race's QUINELLA, BRACKET_QUINELLA, WIN and PLACE boards; null without the board
+- **dc**: 1 where the race has the board and the runner a horse_no, else 0
+- **dd**: 1 where the runner's code found a horse_extras row, else 0
+- **de**: the master's current value as exported (no history), not the race's printed one
+- **df**: 1 where the runner's code found a owners row, else 0
+- **dg**: 1 where the runner's code found a breeders row, else 0
+- **dh**: 1 where the runner's code found a jockeys row, else 0
+- **di**: 1 where the runner's code found a trainers row, else 0
+- **dj**: null when the price is not a number ('****' scratched after sales, '----', blank)
+- **dk**: the race's pool total in yen, refunded votes included; null where neither has it
+- **dl**: refund rows included (yen null); null without a row of the pool
+- **dm**: 1 when any of the three tables has a WIN or PLACE row of the runner, else 0
+- **dn**: null where the runner's race has no race_extras row
+- **do**: 1 where the runner's race has a race_extras row, else 0
+- **dp**: null without the run's race
+- **dq**: a JRA run's final Win odds in every era; null for a form run
+- **dr**: nominal yen as sold (取引価格); normalising across years or markets is a modeling-time derivation, not in the frame
+- **ds**: the sale's last day (sale_end)
+- **dt**: the number of the horse's sales known by 00:00 JST of race_date; 0 for none
+- **du**: when the chosen sale is known (its available_utc)
+- **dv**: 1 when the horse has a sale known by 00:00 JST of race_date, else 0
+- **dw**: a runner without one is dropped (null_horse_id)
+- **dx**: null for an undrawn runner (#394)
+- **dy**: null without a valid post time
+- **dz**: 1 before 2014-06-07, else 0 (D10 as amended, #805)
+- **ea**: horses' value only for a horse produce has no row for
+- **eb**: horses' value only for a horse produce has no row for (produce has the code: horse_import_type_code)
+- **ec**: 1 when produce or horses has the horse, else 0
+- **ed**: a breeding_id; null where the page does not link it
+- **ee**: joined on breeding_id = the pedigree row's id; null where it matches no row
+- **ef**: 1 when a horse_pedigree row exists (its ancestors resolved or not), else 0
+- **eg**: the stamp of the race's Win board board_available names (the Place board's for a race with no Win board)
+- **eh**: (post - k min) - stamp_utc, in seconds
+- **ei**: null where scratched or unpriced
+- **ej**: scratched on the named Win or Place board, or on a newer page without a price passed over
+- **ek**: the Win board board_available names at the same decision with the cutoff one minute before stamp_utc; null without one
+- **el**: the runner's Win odds on that board; null without one, or scratched or unpriced there
+- **em**: the race's distinct priced Win boards out by the decision stamped in (post - k - 10 min, post - k]
+- **en**: post - stamp_utc is fewer than the logger model's post_close_min minutes (the board is kept)
+- **eo**: the Win board's stamp + the logger model's WIN lag_s
+- **ep**: the stamp of the race's Place board board_available names
+- **eq**: (post - k min) - place_stamp_utc, in s
+- **er**: the Place board's stamp + the logger model's PLACE lag_s
+- **es**: the later of win_avail_utc and place_avail_utc, so at or before post - k min
+- **et**: 1 when the runner has a row on the picked Win or Place board, else 0
+- **eu**: the race date's first publication for the race's venue and surface; null where the page does not print it
+- **ev**: when the chosen publication was known; the race date's first publication for the race's venue and surface
+- **ew**: 1 when a publication matched (venue, race_date, surface), else 0
+- **ex**: the latest publication at or before post_utc; null where the page does not print it
+- **ey**: when the chosen publication was known; the latest publication at or before post_utc
+- **ez**: the venue's station, latest observation at or before post_utc - 180 min
+- **fa**: null if missing
+- **fb**: that row's available_utc
+- **fc**: 1 when an observation was found at or before the anchor, within 6 h of it, else 0
+- **fd**: the venue's station, latest observation at or before post_utc - 60 min
+- **fe**: the venue's station, latest observation at or before post_utc - 0 min
+- **ff**: null when the horse has fewer than 1 counting workouts (the race year and the previous calendar year)
+- **fg**: null when the horse has fewer than 2 counting workouts (the race year and the previous calendar year)
+- **fh**: null when the horse has fewer than 3 counting workouts (the race year and the previous calendar year)
+- **fi**: 0 when none
+- **fj**: 1 when the horse has a counting workout (the race year and the previous calendar year), else 0
+- **fk**: 1 when the coverage start is before race_date, else 0 (0 with no rows)
+- **fl**: null when has_workouts is 1, else the first of no_horse_id, not_covered, before_window, no_workout (before_window: a stored workout before 1 January of the previous year)
