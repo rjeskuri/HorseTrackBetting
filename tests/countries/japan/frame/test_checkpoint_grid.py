@@ -28,6 +28,23 @@ Contract pinned here (the coder follows it):
 All data is synthetic and the lag values made up (D21). Expected stamps are worked out by hand
 from the captures below, or (the every-minute race) from the rule's formula, never from the code
 under test.
+
+Ticket #1258 (the latest coherent pool board available at the decision) adds a versioned rule:
+
+- `checkpoints.RULES == (1, 2)`. `checkpoint_rows(day, *, checkpoint, lag, rule=1,
+  pool_lags=None)` and `DayCheckpoints(day, *, lag, rule=1, pool_lags=None).rows(checkpoint)`:
+  rule 1, the default (what `board/ensemble_live.py`, `models/v0/nowcast_folds.py` and the frozen
+  studies read), is everything above, unchanged; any rule outside RULES is a ValueError.
+- Rule 2: each checkpoint has a fixed wall-clock decision time d, never moved by the lag: post -
+  k min at t<k>, 00:00 JST of the race date at eve, 09:00 JST at morning. A board is the rows of
+  one (race_id, pool, stamp). A pool's lag is `pool_lags[pool]` when given, else `lag`; a board
+  is out at its stamp + that lag_s. The eligible boards of a (race_id, pool) are those out by d
+  (inclusive) and not post-close (stamped at least post_close_min before the post), both applied
+  before the choice; the choice is the latest eligible stamp with a price (a page without one is
+  passed over for the latest older priced board). Coherent: every row of the chosen stamp of that
+  pool and no other row of the pool (a combination the stamp lacks is absent, never taken from an
+  older stamp; the pool's `__pool__` total only from that stamp). 'open' stays each pool's first
+  board, as under rule 1.
 """
 
 from __future__ import annotations
@@ -522,3 +539,299 @@ def test_team_nave_late_blocks_cover_every_grid_checkpoint_of_15_minutes_or_less
         assert block.first_year == 2020, cp
         # a JRA-VAN and a Team-Nave column at one checkpoint share the name's suffix
         assert f"board_{cp}" in found, cp
+
+
+def test_the_registered_board_blocks_are_the_new_rule_and_rule_1_stays_selectable(
+    data_dir: Path,
+) -> None:
+    """#1258: the registry builds `board_<cp>` under rule 2 (its columns are `board.block(cp,
+    rule=2)`'s); `board.block(cp, rule=1)` is the frozen block, the same name and panel."""
+    from horsetrack.countries.japan.frame.blocks import board as board_block
+
+    found = frame_blocks.registry()
+    for cp in CHECKPOINTS:
+        new, old = board_block.block(cp, rule=2), board_block.block(cp, rule=1)
+        assert [c.name for c in found[f"board_{cp}"].columns()] == [
+            c.name for c in new.columns()
+        ], f"the registered board_{cp} is not rule 2's"
+        for block in (new, old):
+            assert block.name == f"board_{cp}" and block.panel == "runners", cp
+            assert block.rule == "avail", cp
+    for rule in (0, 3):
+        with pytest.raises(ValueError):
+            board_block.block("t3", rule=rule)
+
+
+# ---------------------------------------------------------------------------------------------
+# Ticket #1258: rule 2, the latest coherent pool board available at the checkpoint
+# ---------------------------------------------------------------------------------------------
+
+LAG_60 = BoardLag(lag_s=60, post_close_min=3)  # a board stamped post - 4 is out at post - 3
+LAG_61 = BoardLag(lag_s=61, post_close_min=2)  # one second later: post - 5
+LAG_120 = BoardLag(lag_s=120, post_close_min=3)
+LAG_210 = BoardLag(lag_s=210, post_close_min=3)  # the ticket's example: t3 reads post - 7
+RULE_2_LAGS = (LAG_0, LAG_60, LAG_61, LAG_210)
+MIDNIGHT = utc("2025-04-04T15:00Z")  # 00:00 JST of 2025-04-05, the eve decision
+NINE = utc("2025-04-05T00:00Z")  # 09:00 JST, the morning decision
+
+
+def minus(post: str, minutes: int) -> str:
+    return (utc(post) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def out_minutes(k: int, lag: BoardLag) -> int:
+    """Minutes before the post of the latest whole-minute stamp out by post - k (stamp + lag_s
+    <= post - k) and not post-close: k + ceil(lag_s / 60), at least post_close_min."""
+    return max(k + -(-lag.lag_s // 60), lag.post_close_min)
+
+
+# post 14:20 JST = 05:20Z. Its post - 8 capture lacks WIN 2, QUINELLA 1,3 and the WIN total,
+# which post - 10 holds: rule 1 stitches them in, rule 2 leaves them out.
+S_POST = "2025-04-05T05:20Z"
+RS_PARTIAL = minus(S_POST, 8)
+RS = Race(
+    "jra:2025-04-05:HAN:07",
+    S_POST,
+    3,
+    (
+        Capture(minus(S_POST, 12)),
+        Capture(minus(S_POST, 10)),
+        Capture(RS_PARTIAL, lacks=(("WIN", "2"), ("QUINELLA", "1,3"), ("WIN", POOL_TOTAL))),
+        Capture(minus(S_POST, 1)),
+    ),
+)
+# post 14:50 JST = 05:50Z. Its post - 8 WIN page is all dashes (every WIN price null); its PLACE
+# and QUINELLA rows there are priced.
+U_POST = "2025-04-05T05:50Z"
+U_DASHES = minus(U_POST, 8)
+RU = Race(
+    "jra:2025-04-05:HAN:08",
+    U_POST,
+    2,
+    (Capture(minus(U_POST, 12)), Capture(minus(U_POST, 10)), Capture(U_DASHES)),
+)
+
+
+def rule_2(day: pd.DataFrame, cp: str, lag: BoardLag, **pool_lags: BoardLag) -> pd.DataFrame:
+    return checkpoints.checkpoint_rows(
+        day, checkpoint=cp, lag=lag, rule=2, pool_lags=pool_lags or None
+    )
+
+
+def test_rule_2_takes_the_latest_board_out_by_post_minus_k_not_one_out_after_it() -> None:
+    day = day_frame((RF, RG))
+    for lag in RULE_2_LAGS:
+        for cp in T_NAMES:
+            rows = rule_2(day, cp, lag)
+            # RF, a capture every minute from post - 62: the formula
+            m = out_minutes(MINUTES[cp], lag)
+            if m > 62:  # nothing out yet: no board, never a later one
+                assert stamps_of(rows, RF.race_id) == {}, (lag, cp)
+            else:
+                at = utc(F_POST) - timedelta(minutes=m)
+                assert stamps_of(rows, RF.race_id) == dict.fromkeys(RF.keys(), ts(at)), (lag, cp)
+                i = RF.index(at.strftime("%Y-%m-%dT%H:%MZ"))
+                assert win_of(rows, RF.race_id, 2) == pytest.approx(win_odds(RF, 2, i)), (lag, cp)
+    # the ticket's example: lag 210 s, minute stamps: t3 reads the board stamped post - 7 (out at
+    # post - 3.5), not post - 3 (rule 1's, out only at post + 0.5)
+    t3 = rule_2(day, "t3", LAG_210)
+    assert set(stamps_of(t3, RF.race_id).values()) == {ts(utc(F_POST) - timedelta(minutes=7))}
+    old = checkpoints.checkpoint_rows(day, checkpoint="t3", lag=LAG_210)
+    assert set(stamps_of(old, RF.race_id).values()) == {ts(utc(F_POST) - timedelta(minutes=3))}
+    # inclusive: under lag 60 the post - 4 board is out exactly at post - 3 and is the t3 board
+    t3 = rule_2(day, "t3", LAG_60)
+    assert set(stamps_of(t3, RF.race_id).values()) == {ts(utc(F_POST) - timedelta(minutes=4))}
+    # RG, JRA-VAN's six-minute cadence, by hand under lag 210 s and post_close_min 3: the smallest
+    # offset of (60, 54, ..., 6, 1) at or above k + 3.5 (None: no board out by post - k)
+    by_hand = {
+        "t60": None,
+        "t55": 60,
+        "t50": 54,
+        "t45": 54,
+        "t40": 48,
+        "t35": 42,
+        "t30": 36,
+        "t25": 30,
+        "t20": 24,
+        "t15": 24,
+        "t10": 18,
+        "t5": 12,
+        "t4": 12,
+        "t3": 12,
+        "t2": 6,
+        "t1": 6,
+        "t11": 18,
+        "t6": 12,
+    }
+    for cp, offset in by_hand.items():
+        got = stamps_of(rule_2(day, cp, LAG_210), RG.race_id)
+        if offset is None:
+            assert got == {}, cp
+            continue
+        at = utc(G_POST) - timedelta(minutes=offset)
+        assert got == dict.fromkeys(RG.keys(), ts(at)), cp
+        assert win_of(rule_2(day, cp, LAG_210), RG.race_id, 1) == pytest.approx(
+            win_odds(RG, 1, G_OFFSETS.index(offset))
+        ), cp
+
+
+def test_rule_2_eve_and_morning_take_the_boards_out_by_midnight_and_nine_jst() -> None:
+    day = day_frame(DAY_RACES)
+    # eve, decided at 00:00 JST: RB's 23:59 JST capture is out exactly then under lag 60 (taken),
+    # a minute late under lag 120 (its 20:00 JST capture instead); rule 1 takes 23:59 JST always
+    for lag, rb_eve in ((LAG_60, "2025-04-04T14:59Z"), (LAG_120, "2025-04-04T11:00Z")):
+        rows = rule_2(day, "eve", lag)
+        assert stamps_of(rows, RB.race_id) == dict.fromkeys(RB.keys(), ts(utc(rb_eve))), lag
+        assert stamps_of(rows, RA.race_id) == dict.fromkeys(RA.keys(), ts(utc("2025-04-04T13:00Z")))
+        for race in (RC, RD, RE):
+            assert stamps_of(rows, race.race_id) == {}, (lag, race.race_id)
+        old = checkpoints.checkpoint_rows(day, checkpoint="eve", lag=lag)
+        assert set(stamps_of(old, RB.race_id).values()) == {ts(utc("2025-04-04T14:59Z"))}
+    # morning, decided at 09:00 JST. Lag 0: RA's 09:00 JST capture is out at 09:00 and is the
+    # board as it is: WIN 2, absent there, is absent (rule 1 fills it from 08:40 JST)
+    rows = rule_2(day, "morning", LAG_0)
+    nine = "2025-04-05T00:00Z"
+    assert stamps_of(rows, RA.race_id) == dict.fromkeys(RA.keys_of(nine), ts(utc(nine)))
+    assert ("WIN", "2") not in stamps_of(rows, RA.race_id)
+    old = checkpoints.checkpoint_rows(day, checkpoint="morning", lag=LAG_0)
+    assert stamps_of(old, RA.race_id)[("WIN", "2")] == ts(utc("2025-04-04T23:40Z"))
+    # lag 60: the 09:00 JST capture is out at 09:01, so the 08:40 JST board, whole
+    for lag in (LAG_60, LAG_120):
+        rows = rule_2(day, "morning", lag)
+        got = stamps_of(rows, RA.race_id)
+        assert got == dict.fromkeys(RA.keys(), ts(utc("2025-04-04T23:40Z"))), lag
+        assert win_of(rows, RA.race_id, 2) == pytest.approx(win_odds(RA, 2, 3)), lag
+        # RB: no race-day capture by 09:00 JST: its 23:59 JST board, out long before
+        assert stamps_of(rows, RB.race_id) == dict.fromkeys(RB.keys(), ts(utc("2025-04-04T14:59Z")))
+        for race in (RC, RD, RE):
+            assert stamps_of(rows, race.race_id) == {}, (lag, race.race_id)
+
+
+def test_rule_2_takes_a_partial_board_as_it_is_and_rule_1_stitches_it() -> None:
+    day = day_frame((RS,))
+    partial = ts(utc(RS_PARTIAL))
+    older = ts(utc(minus(S_POST, 10)))
+    lacked = {("WIN", "2"), ("QUINELLA", "1,3"), ("WIN", POOL_TOTAL)}
+    for cp in ("t5", "t3", "t1"):
+        # post - 8 is out by post - 5 under lag 60 (post - 1 is post-close and late): its rows only
+        rows = rule_2(day, cp, LAG_60)
+        assert stamps_of(rows, RS.race_id) == dict.fromkeys(RS.keys_of(RS_PARTIAL), partial), cp
+        assert not lacked & set(stamps_of(rows, RS.race_id)), cp
+        # rule 1 fills the three from post - 10: one board stitched from two stamps
+        old = stamps_of(checkpoints.checkpoint_rows(day, checkpoint=cp, lag=LAG_60), RS.race_id)
+        assert old == dict.fromkeys(RS.keys_of(RS_PARTIAL), partial) | dict.fromkeys(lacked, older)
+
+
+def test_rule_2_passes_over_a_page_without_a_price() -> None:
+    rows = day_rows((RU,))
+    for row in rows:
+        if row["pool"] == "WIN" and row["combination"] != POOL_TOTAL:
+            if row["snapshot_utc"] == utc(U_DASHES):
+                row["odds"] = None
+    day = pa.Table.from_pylist(rows, schema=SCHEMA).to_pandas()
+    got = stamps_of(rule_2(day, "t3", LAG_60), RU.race_id)
+    older = ts(utc(minus(U_POST, 10)))
+    # WIN: post - 8 is out by post - 3 but has no price: the latest older priced board, post - 10;
+    # PLACE and QUINELLA keep their own post - 8 boards
+    for horse in ("1", "2"):
+        assert got[("WIN", horse)] == older, horse
+        assert got[("PLACE", horse)] == ts(utc(U_DASHES)), horse
+    assert got[("QUINELLA", "1,2")] == ts(utc(U_DASHES))
+    assert got[("WIN", POOL_TOTAL)] == older  # the total of the board used, not the passed-over one
+
+
+def test_rule_2_gives_each_pool_its_own_lag_and_its_own_stamp() -> None:
+    day = day_frame((RF,))
+    lag = LAG_60
+    place, quinella = BoardLag(lag_s=150, post_close_min=3), BoardLag(lag_s=270, post_close_min=3)
+    for cp in ("t10", "t3"):
+        k = MINUTES[cp]
+        want_m = {
+            "WIN": out_minutes(k, lag),
+            "PLACE": out_minutes(k, place),
+            "QUINELLA": out_minutes(k, quinella),
+        }
+        assert want_m == ({"WIN": 11, "PLACE": 13, "QUINELLA": 15} if k == 10 else
+                          {"WIN": 4, "PLACE": 6, "QUINELLA": 8})  # fmt: skip
+        want = {
+            (pool, comb): ts(utc(F_POST) - timedelta(minutes=want_m[pool]))
+            for pool, comb in RF.keys()
+        }
+        rows = rule_2(day, cp, lag, PLACE=place, QUINELLA=quinella)
+        assert stamps_of(rows, RF.race_id) == want, cp
+        points = checkpoints.DayCheckpoints(
+            day, lag=lag, rule=2, pool_lags={"PLACE": place, "QUINELLA": quinella}
+        )
+        assert stamps_of(points.rows(cp), RF.race_id) == want, cp
+
+
+def boards_by_pool(races: tuple[Race, ...]) -> dict[tuple[str, str], dict[datetime, set[str]]]:
+    """(race_id, pool) -> stamp -> the pool's combinations at that stamp, `__pool__` included,
+    over the captures with a post (every price of these fixtures is set)."""
+    out: dict[tuple[str, str], dict[datetime, set[str]]] = {}
+    for race in races:
+        for capture in race.captures:
+            if capture.no_post:
+                continue
+            for pool, comb in race.keys_of(capture.stamp):
+                out.setdefault((race.race_id, pool), {}).setdefault(utc(capture.stamp), set())
+                out[(race.race_id, pool)][utc(capture.stamp)].add(comb)
+    return out
+
+
+def test_rule_2_is_one_stamp_per_pool_the_latest_out_by_the_decision() -> None:
+    """Every race of the day at every checkpoint but open: per (race, pool) exactly the rows of
+    the latest stamp out by the decision time (stamp + lag_s <= d) and not post-close, or none."""
+    races = (*DAY_RACES, RS, RF, RG)
+    day = day_frame(races)
+    boards = boards_by_pool(races)
+    posts = {race.race_id: race.post_utc for race in races}
+    for lag in (LAG_0, LAG_60, LAG_210):
+        points = checkpoints.DayCheckpoints(day, lag=lag, rule=2)
+        for cp in CHECKPOINTS:
+            if cp == "open":
+                continue
+            rows = points.rows(cp)
+            assert list(rows.columns) == list(day.columns), cp
+            for race in races:
+                post = posts[race.race_id]
+                at = (
+                    post - timedelta(minutes=MINUTES[cp])
+                    if cp in MINUTES
+                    else {"eve": MIDNIGHT, "morning": NINE}[cp]
+                )
+                want: dict[tuple[str, str], pd.Timestamp] = {}
+                for (race_id, pool), stamps in boards.items():
+                    if race_id != race.race_id:
+                        continue
+                    ok = [
+                        s
+                        for s in stamps
+                        if s + timedelta(seconds=lag.lag_s) <= at
+                        and s <= post - timedelta(minutes=lag.post_close_min)
+                    ]
+                    if ok:
+                        chosen = max(ok)
+                        want |= {(pool, comb): ts(chosen) for comb in stamps[chosen]}
+                assert stamps_of(rows, race.race_id) == want, (lag, cp, race.race_id)
+
+
+def test_rule_1_is_the_default_and_rule_2_leaves_open_as_it_is() -> None:
+    assert tuple(checkpoints.RULES) == (1, 2)
+    day = day_frame((*DAY_RACES, RS, RF, RG))
+    for lag in (LAG_3, LAG_210):
+        for cp in CHECKPOINTS:
+            default = checkpoints.checkpoint_rows(day, checkpoint=cp, lag=lag)
+            pd.testing.assert_frame_equal(
+                default, checkpoints.checkpoint_rows(day, checkpoint=cp, lag=lag, rule=1)
+            )
+            pd.testing.assert_frame_equal(
+                default, checkpoints.DayCheckpoints(day, lag=lag, rule=1).rows(cp)
+            )
+        # open is each pool's first board under either rule (the same rows in the day's order)
+        old = checkpoints.checkpoint_rows(day, checkpoint="open", lag=lag)
+        new = checkpoints.checkpoint_rows(day, checkpoint="open", lag=lag, rule=2)
+        pd.testing.assert_frame_equal(old.reset_index(drop=True), new.reset_index(drop=True))
+    for rule in (0, 3):
+        with pytest.raises(ValueError):
+            checkpoints.checkpoint_rows(day, checkpoint="t3", lag=LAG_3, rule=rule)

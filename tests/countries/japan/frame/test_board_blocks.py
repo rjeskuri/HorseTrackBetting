@@ -43,6 +43,11 @@ Ticket #1199 (one checkpoint grid) amends the contract above:
   stamp itself for 'open' (age 0). It is no longer post_utc - stamp.
 - Before 2023 JRA-VAN has no board after about T-6, so 't5' to 't1' hold the T-6 board with its
   age; a race with no board before a checkpoint is missing there (has_ 0, every value null).
+
+Ticket #1258 versions the selection rule: everything above is rule 1, kept for frozen studies as
+`board.block(cp, rule=1)`; the registry's blocks move to rule 2 (availability first, coherent
+pool boards; tests/countries/japan/frame/test_board_selection_rule.py). Every test here pins
+rule 1: the autouse `legacy_rule` fixture puts rule 1's blocks in the registry's place.
 """
 
 from __future__ import annotations
@@ -66,6 +71,7 @@ from horsetrack.countries.japan.logger.compact import SCHEMA
 # isort: split
 # (its own block: the package this ticket extends sorts the same before and after)
 from horsetrack.countries.japan.frame import blocks as frame_blocks
+from horsetrack.countries.japan.frame.blocks import board as board_block
 from horsetrack.countries.japan.frame.blocks import captures as captures_block
 from horsetrack.countries.japan.frame.build import build_year
 from horsetrack.countries.japan.frame.rules import block_rule
@@ -665,6 +671,13 @@ def store_of() -> tuple[list[Race], list[Runner]]:
     runners = [Runner(b.race_id, h, n) for b in boards for n, h in enumerate(b.horses, start=1)]
     runners += [R11_EXTRA, *R12_RUNNERS, *M08_RUNNERS, *G4_RUNNERS]
     return races, runners
+
+
+@pytest.fixture(autouse=True)
+def legacy_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1258: this module pins rule 1, the frozen block: `board.block(cp, rule=1)` for every
+    checkpoint stands in the registry's place."""
+    monkeypatch.setattr(board_block, "BLOCKS", tuple(board_block.block(cp, rule=1) for cp in CPS))
 
 
 @pytest.fixture
