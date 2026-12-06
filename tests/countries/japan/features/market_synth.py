@@ -1,33 +1,45 @@
-"""Synthetic inputs of the market concept's tests (#1212): the frame's board, Team-Nave late,
-pair and card blocks, the Team-Nave store table, both lag files and our odds logs, all written
-from one description of each race, plus the Harville model the cross-pool cases price from.
+"""Synthetic inputs of the market concept's tests (#1212, docs/feature-spec.md 2.1 as amended
+2026-12-06): one description of each race, the official boards each carrier carries, written as
+every input the concept may read.
 
-Nothing here calls the code under test: the tests work every expected value out from these
-descriptions, by hand or from first principles.
+Nothing here calls the code under test. The block writers apply the frame's own selection rule
+(docs/specs/board-at-t.md, "The grid blocks at a fixed decision (#1258)") to the description, so
+the blocks hold what the real frame would build from the same carriers; the tests work every
+expected value out from the descriptions by hand or from first principles.
 
-- `Board` is one source's Win and Place board of a race at a grid point (stamp, availability,
-  prices per horse number, scratches, the four pool totals); `PairBoard` its Quinella and Bracket
-  Quinella pairs; `Snapshot` one timed Team-Nave snapshot of a kind (combination -> (odds,
-  odds_hi)).
-- `Race` holds the JRA-VAN boards (`jv`), the Team-Nave late boards (`tn`), the pair boards
-  (`pairs`) per grid point and the Team-Nave kinds' snapshots (`kinds`: WIDE, UMATAN, SANFUKU).
-  A grid point a race leaves out has no row (`has_<block>` 0).
-- `write_world(data, races)` writes, per year of the races: the spine (with its build record), the
-  card block's `bracket`, `board_<cp>` and `pairs_<cp>` for every cp of `checkpoints.GRID`,
-  `pairs/pairs_board`; from 2020 (Team-Nave's first year) `tn_late_<cp>` for the grid's Team-Nave
-  points and the store table `teamnave_odds/<KIND>/<YYYY>` (one row group per race day, a pad race
-  outside the spine in each file); and both lag files. Before 2020 no Team-Nave file exists, as in
-  the real frame.
-- `log_rows(race)` / `write_logs(data, races)`: our compacted odds logs
-  (`processed/jra/odds_timeseries/<day>.parquet`, `logger.compact.DAY_SCHEMA`) holding exactly
-  the race's JRA-VAN boards and pair boards, one capture per distinct board stamp, fetched at the
-  board's availability.
+- `Page`: one pool's official board of a race at one stamp (a whole minute): combination ->
+  (odds, odds_hi), odds None for an unpriced combination; the runners it names scratched; for our
+  logs, its first fetch (None: a log without fetch times). Combinations are written "h" (WIN,
+  PLACE), "a,b" (QUINELLA, BRACKET_QUINELLA, QUINELLA_PLACE sorted, FORECAST in order) and
+  "a,b,c" (TRIO sorted).
+- `Race`: `jv` (the JRA-VAN carrier: WIN, PLACE, QUINELLA, BRACKET_QUINELLA pages), `tn` (the
+  Team-Nave carrier: WIN, PLACE, QUINELLA_PLACE, FORECAST, TRIO pages), `log` (our logs: any pool).
+- `write_world(data, races, held=...)` writes, per year of the races:
+  - the spine (with its build record) and the card block's `bracket`;
+  - the JRA-VAN grid blocks under #1258's rule 2: `board_<cp>` for every cp of
+    `checkpoints.CHECKPOINTS` (rule 2's columns: the Win board's stamp, age and availability,
+    the Place board's own) and `pairs/pairs_board` (every checkpoint, each pool's own board). At
+    cp's fixed decision time (post - k min at t<k>, 00:00 JST of the race date at eve, 09:00 JST
+    at morning) each pool's board is its latest priced page out by then (stamp + that pool's
+    `LAGS`), not post-close; open is each pool's first page. No pool total is written anywhere
+    (no `_pool_yen` column, no `pool_yen` in pairs_board): the concept never reads one;
+  - from 2020 (Team-Nave's first year): `tn_late_t<k>` for every k of `tn_late.KS` (rule 3, the
+    same selection with the logger's lags), and the store table `teamnave_odds/<KIND>/<YYYY>` for
+    TAN, FUKU, WIDE, UMATAN and SANFUKU (one row group per race day, a pad race outside the spine
+    in each file, a held day's rows flagged `is_holdout_day`);
+  - the logger lag model `reports/logger-board-lag.json` (#1257), a lag per pool (`LAGS`). Neither
+    Team-Nave's own lag file nor #791's JRA-VAN lag file is written.
+- `write_logs(data, races)`: our compacted logs (`processed/jra/odds_timeseries/<day>.parquet`,
+  `logger.compact.DAY_SCHEMA`), one row per combination of each logged page, its page clock
+  (`source_update_utc`) the stamp and `fetched_utc` its first fetch, and a `__pool__` row per page
+  carrying an investment (which the concept never reads). `write_unreadable_log(data, day)` puts
+  bytes no parquet reader accepts at a day's log path.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import combinations, permutations
@@ -36,7 +48,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from horsetrack.countries.japan.frame.checkpoints import GRID, MINUTES
+from horsetrack.countries.japan.frame.blocks.tn_late import KS
+from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS, MINUTES
 from horsetrack.countries.japan.logger.compact import DAY_SCHEMA
 from horsetrack.countries.japan.teamnave.tables import SCHEMA as TN_SCHEMA
 
@@ -48,43 +61,52 @@ from feature_store_synth import TOKYO, Starter
 UTC = pa.timestamp("us", tz="UTC")
 TN_FIRST_DAY = date(2020, 9, 26)  # docs/feature-spec.md 1.2 and 2.1
 TN_FIRST_YEAR = 2020
-TN_POINTS = tuple(cp for cp in GRID if cp in MINUTES and MINUTES[cp] <= 15)  # t15, t10, t5..t1
-KINDS = ("WIDE", "UMATAN", "SANFUKU")  # Wide, Exacta, Trio
-POOLS = {  # the board's pool key -> (log pool name, board block column)
-    "win": ("WIN", "win_pool_yen"),
-    "place": ("PLACE", "place_pool_yen"),
-    "bracket": ("BRACKET_QUINELLA", "bracket_pool_yen"),
-    "quinella": ("QUINELLA", "quinella_pool_yen"),
+# The logger lag model's seconds per pool (#1257): Win and Place apart, so a reader that lags
+# Place by Win's lag (or by one lag for every pool) picks other boards.
+LAGS = {
+    "WIN": 20,
+    "PLACE": 80,
+    "QUINELLA": 30,
+    "BRACKET_QUINELLA": 30,
+    "QUINELLA_PLACE": 40,
+    "FORECAST": 40,
+    "TRIO": 40,
 }
-JV_LAG = {"lag_s": 20, "post_close_min": 1, "note": "synthetic"}
-TN_LAG = {"lag_s": 20.0, "adverse_lag_s": 40.0, "note": "synthetic"}
-TN_LAG_S = 20.0
+POST_CLOSE_MIN = 1
 POOL_TOTAL = "__pool__"
+TN_KINDS = {  # Team-Nave's kind -> the official pool it carries
+    "TAN": "WIN",
+    "FUKU": "PLACE",
+    "WIDE": "QUINELLA_PLACE",
+    "UMATAN": "FORECAST",
+    "SANFUKU": "TRIO",
+}
+PAIR_POOLS = ("QUINELLA", "BRACKET_QUINELLA")
 
 
 @dataclass(frozen=True)
-class Board:
+class Page:
+    pool: str
     stamp: datetime
-    avail: datetime
-    win: tuple[float | None, ...]
-    place_lo: tuple[float | None, ...]
-    place_hi: tuple[float | None, ...]
-    scratched: frozenset[int] = frozenset()
-    pools: Mapping[str, float] = field(default_factory=dict)
+    odds: Mapping[str, tuple[float | None, float | None]]
+    scratched: frozenset[str] = frozenset()
+    fetched: datetime | None = None  # our logs only
 
+    def priced(self) -> bool:
+        return any(o is not None for c, (o, _) in self.odds.items() if c not in self.scratched)
 
-@dataclass(frozen=True)
-class PairBoard:
-    stamp: datetime
-    avail: datetime
-    quinella: Mapping[tuple[int, int], float]
-    bracket: Mapping[tuple[int, int], float]
+    def price(self, combination: str) -> float | None:
+        if combination in self.scratched:
+            return None
+        return self.odds.get(combination, (None, None))[0]
 
+    def high(self, combination: str) -> float | None:
+        if combination in self.scratched:
+            return None
+        return self.odds.get(combination, (None, None))[1]
 
-@dataclass(frozen=True)
-class Snapshot:
-    stamp: datetime
-    odds: Mapping[str, tuple[float, float | None]]
+    def names(self, combination: str) -> bool:
+        return combination in self.odds or combination in self.scratched
 
 
 @dataclass
@@ -93,10 +115,9 @@ class Race:
     post: str  # JST HH:MM
     n: int  # runners, horse numbers 1..n
     number: int  # makes the horse ids unique
-    jv: dict[str, Board] = field(default_factory=dict)
-    tn: dict[str, Board] = field(default_factory=dict)
-    pairs: dict[str, PairBoard] = field(default_factory=dict)
-    kinds: dict[str, tuple[Snapshot, ...]] = field(default_factory=dict)
+    jv: list[Page] = field(default_factory=list)
+    tn: list[Page] = field(default_factory=list)
+    log: list[Page] = field(default_factory=list)
     brackets: tuple[int, ...] | None = None  # per horse number; None: the horse number
 
     @property
@@ -108,16 +129,16 @@ class Race:
         hh, mm = (int(x) for x in self.post.split(":"))
         return datetime.combine(self.day, time(hh, mm), TOKYO).astimezone(timezone.utc)
 
-    def at(self, minutes: float) -> datetime:
-        """`minutes` from the post (negative: before it), UTC."""
-        return self.post_utc + timedelta(minutes=minutes)
+    def t(self, minutes: float) -> datetime:
+        """`minutes` before the post, UTC (T-minutes)."""
+        return self.post_utc - timedelta(minutes=minutes)
 
     def jst(self, day_offset: int, hh: int, mm: int) -> datetime:
         when = datetime.combine(self.day + timedelta(days=day_offset), time(hh, mm), TOKYO)
         return when.astimezone(timezone.utc)
 
     def decision(self, decision: str) -> datetime:
-        return self.post_utc - timedelta(minutes={"T-3": 3, "T-10": 10}[decision])
+        return self.t({"T-3": 3, "T-10": 10}[decision])
 
     def horse_id(self, h: int) -> str:
         return f"{self.day.year}{self.number:02d}{h:04d}"
@@ -135,14 +156,45 @@ class Race:
         return h if self.brackets is None else self.brackets[h - 1]
 
 
-def checkpoint_time(race: Race, cp: str, stamp: datetime) -> datetime:
-    """When a board at `cp` is read (`checkpoints.checkpoint_utc`): post - k min at t<k>, 00:00
-    JST of the race date at eve, 09:00 JST at morning, the stamp itself at open."""
-    if cp in MINUTES:
-        return race.post_utc - timedelta(minutes=MINUTES[cp])
-    if cp == "open":
-        return stamp
-    return race.jst(0, 9 if cp == "morning" else 0, 0)
+# ---------------------------------------------------------------------------------------------
+# Pages
+# ---------------------------------------------------------------------------------------------
+
+
+def runner_page(
+    pool: str,
+    stamp: datetime,
+    odds: Sequence[float | None],
+    high: Sequence[float | None] | None = None,
+    *,
+    scratched: Iterable[int] = (),
+    absent: Iterable[int] = (),
+    fetched: datetime | None = None,
+) -> Page:
+    """A WIN or PLACE page, horse h priced `odds[h - 1]` (Place's high end `high[h - 1]`); the
+    `scratched` horses named SCR without a price, the `absent` ones not on the page at all."""
+    gone, out = {str(h) for h in scratched}, {str(h) for h in absent}
+    prices = {
+        str(h): (None if str(h) in gone else o, None if high is None else high[h - 1])
+        for h, o in enumerate(odds, start=1)
+        if str(h) not in out
+    }
+    return Page(pool, stamp, prices, frozenset(gone), fetched)
+
+
+def combo_page(
+    pool: str,
+    stamp: datetime,
+    odds: Mapping[tuple[int, ...], float],
+    high: Mapping[tuple[int, ...], float] | None = None,
+    *,
+    fetched: datetime | None = None,
+) -> Page:
+    prices = {
+        ",".join(str(h) for h in legs): (o, None if high is None else high[legs])
+        for legs, o in odds.items()
+    }
+    return Page(pool, stamp, prices, frozenset(), fetched)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -172,42 +224,86 @@ def top_k(p: Sequence[float], k: int) -> list[float]:
     return out
 
 
-def exacta(p: Sequence[float]) -> dict[tuple[int, int], float]:
-    return {(a, b): prob for (a, b), prob in harville_orders(p, 2).items()}
+def exacta(p: Sequence[float]) -> dict[tuple[int, ...], float]:
+    return dict(harville_orders(p, 2))
 
 
-def quinella(p: Sequence[float]) -> dict[tuple[int, int], float]:
-    out: dict[tuple[int, int], float] = {}
+def quinella(p: Sequence[float]) -> dict[tuple[int, ...], float]:
+    out: dict[tuple[int, ...], float] = {}
     for (a, b), prob in harville_orders(p, 2).items():
         pair = (min(a, b), max(a, b))
         out[pair] = out.get(pair, 0.0) + prob
     return out
 
 
-def wide(p: Sequence[float]) -> dict[tuple[int, int], float]:
+def wide(p: Sequence[float]) -> dict[tuple[int, ...], float]:
     """P(both horses of the pair finish in the first three)."""
-    out = {pair: 0.0 for pair in combinations(range(1, len(p) + 1), 2)}
+    pairs = combinations(range(1, len(p) + 1), 2)
+    out: dict[tuple[int, ...], float] = dict.fromkeys(pairs, 0.0)
     for order, prob in harville_orders(p, 3).items():
         for pair in combinations(sorted(order), 2):
             out[pair] += prob
     return out
 
 
-def trio(p: Sequence[float]) -> dict[tuple[int, int, int], float]:
-    out: dict[tuple[int, int, int], float] = {}
+def trio(p: Sequence[float]) -> dict[tuple[int, ...], float]:
+    out: dict[tuple[int, ...], float] = {}
     for order, prob in harville_orders(p, 3).items():
         key = tuple(sorted(order))
-        out[key] = out.get(key, 0.0) + prob  # type: ignore[index]
-    return out  # type: ignore[return-value]
+        out[key] = out.get(key, 0.0) + prob
+    return out
 
 
-def bracket_quinella(p: Sequence[float], brackets: Sequence[int]) -> dict[tuple[int, int], float]:
+def bracket_quinella(p: Sequence[float], brackets: Sequence[int]) -> dict[tuple[int, ...], float]:
     """P(the first two horses come from brackets x <= y): the Quinella pairs summed by bracket."""
-    out: dict[tuple[int, int], float] = {}
+    out: dict[tuple[int, ...], float] = {}
     for (a, b), prob in quinella(p).items():
         x, y = sorted((brackets[a - 1], brackets[b - 1]))
         out[(x, y)] = out.get((x, y), 0.0) + prob
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# The frame's selection rule (#1258), applied to a carrier's pages
+# ---------------------------------------------------------------------------------------------
+
+
+def lag(pool: str) -> timedelta:
+    return timedelta(seconds=LAGS[pool])
+
+
+def decision_at(race: Race, cp: str) -> datetime | None:
+    """A checkpoint's fixed decision time; None at open (each pool's first page)."""
+    if cp in MINUTES:
+        return race.t(MINUTES[cp])
+    if cp == "open":
+        return None
+    return race.jst(0, 9 if cp == "morning" else 0, 0)
+
+
+def _usable(page: Page, race: Race) -> bool:
+    """Priced and not post-close (stamped at least POST_CLOSE_MIN before the post)."""
+    return page.priced() and page.stamp <= race.t(POST_CLOSE_MIN)
+
+
+def chosen(pages: Sequence[Page], race: Race, pool: str, at: datetime | None) -> Page | None:
+    """The page of `pool` a grid block holds at decision `at`: the latest usable page out by
+    `at` (stamp + the pool's lag); at open (`at` None) the first usable page."""
+    usable = [p for p in pages if p.pool == pool and _usable(p, race)]
+    if at is None:
+        return min(usable, key=lambda p: p.stamp, default=None)
+    out = [p for p in usable if p.stamp + lag(pool) <= at]
+    return max(out, key=lambda p: p.stamp, default=None)
+
+
+def age_at(at: datetime | None, page: Page | None) -> float | None:
+    if page is None:
+        return None
+    return 0.0 if at is None else (at - page.stamp).total_seconds()
+
+
+def avail(page: Page | None) -> datetime | None:
+    return None if page is None else page.stamp + lag(page.pool)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -235,139 +331,127 @@ def _write(data: Path, panel: str, block: str, year: int, columns: dict[str, pa.
     return path
 
 
-def _price(board: Board, prices: tuple[float | None, ...], h: int) -> float | None:
-    return None if h in board.scratched else prices[h - 1]
+def _latest(*times: datetime | None) -> datetime | None:
+    known = [t for t in times if t is not None]
+    return max(known) if known else None
+
+
+def _runner_columns(
+    name: str,
+    rows: list[tuple[Race, int]],
+    pages: dict[str, tuple[datetime | None, Page | None, Page | None]],
+    odds: pa.DataType,
+) -> dict[str, pa.Array]:
+    """Rule 2's runner columns of a Win/Place block: per race (decision, Win page, Place page)."""
+    cols = _keys(rows)
+    got = [(r, h, *pages[r.race_id]) for r, h in rows]
+
+    def put(suffix: str, values: list, kind: pa.DataType) -> None:
+        cols[f"{name}_{suffix}"] = pa.array(values, kind)
+
+    def on(win: Page | None, place: Page | None, h: int) -> bool:
+        return any(p is not None and p.names(str(h)) for p in (win, place))
+
+    def gone(win: Page | None, place: Page | None, h: int) -> bool:
+        return any(p is not None and str(h) in p.scratched for p in (win, place))
+
+    put("stamp_utc", [(w or pl).stamp if (w or pl) else None for _, _, _, w, pl in got], UTC)
+    put("age_s", [age_at(at, w or pl) for _, _, at, w, pl in got], pa.float64())
+    put("win_odds", [w.price(str(h)) if w else None for _, h, _, w, _ in got], odds)
+    put("place_lo", [pl.price(str(h)) if pl else None for _, h, _, _, pl in got], odds)
+    put("place_hi", [pl.high(str(h)) if pl else None for _, h, _, _, pl in got], odds)
+    scratched = [gone(w, pl, h) if on(w, pl, h) else None for _, h, _, w, pl in got]
+    put("scratched", scratched, pa.bool_())
+    put("avail_utc", [_latest(avail(w), avail(pl)) for _, _, _, w, pl in got], UTC)
+    put("win_avail_utc", [avail(w) for _, _, _, w, _ in got], UTC)
+    put("place_stamp_utc", [pl.stamp if pl else None for _, _, _, _, pl in got], UTC)
+    put("place_age_s", [age_at(at, pl) for _, _, at, _, pl in got], pa.float64())
+    put("place_avail_utc", [avail(pl) for _, _, _, _, pl in got], UTC)
+    cols[f"has_{name}"] = pa.array([1 if on(w, pl, h) else 0 for _, h, _, w, pl in got], pa.int8())
+    return cols
 
 
 def write_board(data: Path, year: int, cp: str, rows: list[tuple[Race, int]]) -> None:
-    name = f"board_{cp}"
-    got = [(r, h, r.jv.get(cp)) for r, h in rows]
-    cols = _keys(rows)
-
-    def put(suffix: str, values: list, kind: pa.DataType) -> None:
-        cols[f"{name}_{suffix}"] = pa.array(values, kind)
-
-    put("stamp_utc", [b.stamp if b else None for _, _, b in got], UTC)
-    put(
-        "age_s",
-        [
-            (checkpoint_time(r, cp, b.stamp) - b.stamp).total_seconds() if b else None
-            for r, _, b in got
-        ],
-        pa.float64(),
-    )
-    put("win_odds", [_price(b, b.win, h) if b else None for _, h, b in got], pa.float32())
-    put("place_lo", [_price(b, b.place_lo, h) if b else None for _, h, b in got], pa.float32())
-    put("place_hi", [_price(b, b.place_hi, h) if b else None for _, h, b in got], pa.float32())
-    put("scratched", [(h in b.scratched) if b else None for _, h, b in got], pa.bool_())
-    for pool, (_, column) in POOLS.items():
-        put(column, [b.pools.get(pool) if b else None for _, _, b in got], pa.float64())
-    put("avail_utc", [b.avail if b else None for _, _, b in got], UTC)
-    cols[f"has_{name}"] = pa.array([1 if b else 0 for _, _, b in got], pa.int8())
-    _write(data, "runners", name, year, cols)
+    """`board_<cp>` under rule 2, from the JRA-VAN pages (no pool total columns)."""
+    pages = {}
+    for r, _ in rows:
+        at = decision_at(r, cp)
+        pages[r.race_id] = (at, chosen(r.jv, r, "WIN", at), chosen(r.jv, r, "PLACE", at))
+    cols = _runner_columns(f"board_{cp}", rows, pages, pa.float32())
+    _write(data, "runners", f"board_{cp}", year, cols)
 
 
-def write_tn_late(data: Path, year: int, cp: str, rows: list[tuple[Race, int]]) -> None:
-    name = f"tn_late_{cp}"
-    got = [(r, h, r.tn.get(cp)) for r, h in rows]
-    cols = _keys(rows)
+def write_tn_late(data: Path, year: int, k: int, rows: list[tuple[Race, int]]) -> None:
+    """`tn_late_t<k>` under rule 3, from the Team-Nave pages."""
+    name = f"tn_late_t{k}"
+    pages = {}
+    for r, _ in rows:
+        at = r.t(k)
+        pages[r.race_id] = (at, chosen(r.tn, r, "WIN", at), chosen(r.tn, r, "PLACE", at))
+    cols = _runner_columns(name, rows, pages, pa.float64())
 
-    def put(suffix: str, values: list, kind: pa.DataType) -> None:
-        cols[f"{name}_{suffix}"] = pa.array(values, kind)
+    def previous(r: Race) -> Page | None:
+        at, win, _ = pages[r.race_id]
+        if win is None:
+            return None
+        older = [
+            p
+            for p in r.tn
+            if p.pool == "WIN"
+            and _usable(p, r)
+            and p.stamp + lag("WIN") <= at
+            and p.stamp <= win.stamp - timedelta(minutes=1)
+        ]
+        return max(older, key=lambda p: p.stamp, default=None)
 
-    def age(r: Race, b: Board | None) -> float | None:
-        return (checkpoint_time(r, cp, b.stamp) - b.stamp).total_seconds() if b else None
-
-    put("stamp_utc", [b.stamp if b else None for _, _, b in got], UTC)
-    put("age_s", [age(r, b) for r, _, b in got], pa.float64())
-    put("win_odds", [_price(b, b.win, h) if b else None for _, h, b in got], pa.float64())
-    put("place_lo", [_price(b, b.place_lo, h) if b else None for _, h, b in got], pa.float64())
-    put("place_hi", [_price(b, b.place_hi, h) if b else None for _, h, b in got], pa.float64())
-    put("scratched", [(h in b.scratched) if b else None for _, h, b in got], pa.bool_())
-    put("prev_stamp_utc", [None for _ in got], UTC)
-    put("prev_win_odds", [None for _ in got], pa.float64())
-    put("n_snapshots_10m", [1 if b else None for _, _, b in got], pa.int32())
-    put("post_close", [False if b else None for _, _, b in got], pa.bool_())
-    put("avail_utc", [b.avail if b else None for _, _, b in got], UTC)
-    put("win_avail_utc", [b.avail if b else None for _, _, b in got], UTC)
-    put("place_stamp_utc", [b.stamp if b else None for _, _, b in got], UTC)
-    put("place_age_s", [age(r, b) for r, _, b in got], pa.float64())
-    put("place_avail_utc", [b.avail if b else None for _, _, b in got], UTC)
-    cols[f"has_{name}"] = pa.array([1 if b else 0 for _, _, b in got], pa.int8())
-    _write(data, "runners", name, year, cols)
-
-
-def _shares(race: Race, pb: PairBoard) -> dict[int, tuple[float, float, float]]:
-    """Per horse: its qn share, shortest Quinella pair and bracket share (as `pairs_<cp>`)."""
-    qn_total = sum(1.0 / o for o in pb.quinella.values())
-    bq_total = sum(1.0 / o for o in pb.bracket.values())
-    out = {}
-    for h in range(1, race.n + 1):
-        held = [o for pair, o in pb.quinella.items() if h in pair]
-        b = race.bracket(h)
-        legs = [o for pair, o in pb.bracket.items() if b in pair]
-        out[h] = (
-            sum(1.0 / o for o in held) / qn_total,
-            min(held) if held else float("nan"),
-            sum(1.0 / o for o in legs) / bq_total,
+    def recent(r: Race) -> int | None:
+        at, win, _ = pages[r.race_id]
+        if win is None:
+            return None
+        return sum(
+            1
+            for p in r.tn
+            if p.pool == "WIN"
+            and _usable(p, r)
+            and p.stamp + lag("WIN") <= at
+            and at - timedelta(minutes=10) < p.stamp <= at
         )
-    return out
 
-
-def _ranks(values: dict[int, float]) -> dict[int, int]:
-    return {h: 1 + sum(1 for w in values.values() if w > v + 1e-12) for h, v in values.items()}
-
-
-def write_pairs_summary(data: Path, year: int, cp: str, rows: list[tuple[Race, int]]) -> None:
-    name = f"pairs_{cp}"
-    shares = {r.race_id: _shares(r, r.pairs[cp]) for r, _ in rows if cp in r.pairs}
-    qn_rank = {rid: _ranks({h: v[0] for h, v in s.items()}) for rid, s in shares.items()}
-    bq_rank = {rid: _ranks({h: v[2] for h, v in s.items()}) for rid, s in shares.items()}
-
-    def pick(r: Race, h: int, i: int) -> float | None:
-        return shares[r.race_id][h][i] if r.race_id in shares else None
-
-    cols = _keys(rows)
-    cols[f"qn_{cp}_share"] = pa.array([pick(r, h, 0) for r, h in rows], pa.float64())
-    cols[f"qn_{cp}_rank"] = pa.array(
-        [qn_rank[r.race_id][h] if r.race_id in shares else None for r, h in rows], pa.int64()
+    prev = [(previous(r), h) for r, h in rows]
+    cols[f"{name}_prev_stamp_utc"] = pa.array([p.stamp if p else None for p, _ in prev], UTC)
+    cols[f"{name}_prev_win_odds"] = pa.array(
+        [p.price(str(h)) if p else None for p, h in prev], pa.float64()
     )
-    cols[f"qn_{cp}_min_odds"] = pa.array([pick(r, h, 1) for r, h in rows], pa.float64())
-    cols[f"bq_{cp}_share"] = pa.array([pick(r, h, 2) for r, h in rows], pa.float64())
-    cols[f"bq_{cp}_rank"] = pa.array(
-        [bq_rank[r.race_id][h] if r.race_id in shares else None for r, h in rows], pa.int64()
+    cols[f"{name}_n_snapshots_10m"] = pa.array([recent(r) for r, _ in rows], pa.int32())
+    cols[f"{name}_post_close"] = pa.array(
+        [False if pages[r.race_id][1] else None for r, _ in rows], pa.bool_()
     )
-    cols[f"{name}_avail_utc"] = pa.array(
-        [r.pairs[cp].avail if cp in r.pairs else None for r, _ in rows], UTC
-    )
-    cols[f"has_{name}"] = pa.array([1 if cp in r.pairs else 0 for r, _ in rows], pa.int8())
     _write(data, "runners", name, year, cols)
 
 
 def write_pairs_board(data: Path, year: int, races: Sequence[Race]) -> None:
+    """`pairs/pairs_board` under rule 2 at every checkpoint (no pool_yen, no labels)."""
     rows = []
     for r in races:
         if r.day.year != year:
             continue
-        for cp, pb in r.pairs.items():
-            jv = r.jv.get(cp)
-            age = (checkpoint_time(r, cp, pb.stamp) - pb.stamp).total_seconds()
-            for pool, prices, key in (
-                ("QUINELLA", pb.quinella, "quinella"),
-                ("BRACKET_QUINELLA", pb.bracket, "bracket"),
-            ):
-                for (a, b), odds in prices.items():
+        for cp in CHECKPOINTS:
+            at = decision_at(r, cp)
+            for pool in PAIR_POOLS:
+                page = chosen(r.jv, r, pool, at)
+                if page is None:
+                    continue
+                for pair, (odds, _) in page.odds.items():
                     rows.append(
                         {
                             "race_id": r.race_id,
                             "pool": pool,
-                            "pair": f"{a},{b}",
+                            "pair": pair,
                             "checkpoint": cp,
-                            "stamp_utc": pb.stamp,
-                            "avail_utc": pb.avail,
-                            "age_s": age,
+                            "stamp_utc": page.stamp,
+                            "avail_utc": avail(page),
+                            "age_s": age_at(at, page),
                             "odds": odds,
-                            "pool_yen": jv.pools.get(key) if jv else None,
                         }
                     )
     rows.sort(key=lambda x: (x["race_id"], x["pool"], x["pair"], x["checkpoint"]))
@@ -381,7 +465,6 @@ def write_pairs_board(data: Path, year: int, races: Sequence[Race]) -> None:
             ("avail_utc", UTC),
             ("age_s", pa.float64()),
             ("odds", pa.float64()),
-            ("pool_yen", pa.float64()),
         ]
     )
     path = syn.frame_path(data, "pairs", "pairs_board", f"{year}.parquet")
@@ -397,7 +480,7 @@ def write_card(data: Path, year: int, rows: list[tuple[Race, int]]) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
-# The Team-Nave store table and the lag files
+# The Team-Nave store table and the lag file
 # ---------------------------------------------------------------------------------------------
 
 
@@ -405,33 +488,51 @@ def tn_path(data: Path, kind: str, year: int) -> Path:
     return data / "processed" / "teamnave" / "teamnave_odds" / kind / f"{year}.parquet"
 
 
-def _pad(kind: str, year: int) -> tuple[str, date, list[dict]]:
+def _tn_rows(race_id: str, day: date, kind: str, pages: Sequence[Page], held: bool) -> list[dict]:
+    rows = []
+    for seq, page in enumerate(sorted(pages, key=lambda p: p.stamp)):
+        jst = page.stamp.astimezone(TOKYO)
+        names = sorted({*page.odds, *page.scratched})
+        for combination in names:
+            odds, hi = page.odds.get(combination, (None, None))
+            gone = combination in page.scratched
+            rows.append(
+                {
+                    "race_id": race_id,
+                    "race_date": day,
+                    "kind": kind,
+                    "seq": seq,
+                    "stamp_label": jst.strftime("%Y%m%d%H%M"),
+                    "stamp_utc": page.stamp,
+                    "combination": combination.replace(",", "-"),
+                    "odds": None if gone else odds,
+                    "odds_hi": None if gone else hi,
+                    "scratched": gone,
+                    "is_holdout_day": held,
+                }
+            )
+    return rows
+
+
+def _pad(kind: str, year: int) -> list[dict]:
     """A race outside the spine, so no file is empty (Team-Nave holds races the tests leave out)."""
     day = {2020: date(2020, 10, 3), 2021: date(2021, 10, 2)}.get(year, date(year, 11, 1))
-    race_id = f"jra:{day.isoformat()}:NAK:12"
-    combination = "1-2-3" if kind == "SANFUKU" else "1-2"
     stamp = datetime.combine(day, time(15, 30), TOKYO).astimezone(timezone.utc)
-    hi = 12.0 if kind == "WIDE" else None
-    return race_id, day, [{"stamp": stamp, "combination": combination, "odds": 10.0, "hi": hi}]
+    combination = {"TAN": "1", "FUKU": "1", "SANFUKU": "1,2,3"}.get(kind, "1,2")
+    hi = 12.0 if kind in ("FUKU", "WIDE") else None
+    page = Page(TN_KINDS[kind], stamp, {combination: (10.0, hi)})
+    return _tn_rows(f"jra:{day.isoformat()}:NAK:12", day, kind, [page], held=False)
 
 
-def write_kinds(data: Path, year: int, races: Sequence[Race]) -> None:
-    for kind in KINDS:
+def write_teamnave(data: Path, year: int, races: Sequence[Race], held: frozenset[date]) -> None:
+    for kind, pool in TN_KINDS.items():
         rows = []
         for r in races:
-            if r.day.year != year:
-                continue
-            for seq, snap in enumerate(r.kinds.get(kind, ())):
-                for combination, (odds, hi) in snap.odds.items():
-                    rows.append(
-                        _tn_row(r.race_id, r.day, kind, seq, snap.stamp, combination, odds, hi)
-                    )
-        race_id, day, pads = _pad(kind, year)
-        for x in pads:
-            rows.append(
-                _tn_row(race_id, day, kind, 0, x["stamp"], x["combination"], x["odds"], x["hi"])
-            )
-        rows.sort(key=lambda x: (x["race_date"], x["race_id"], x["seq"]))
+            if r.day.year == year:
+                pages = [p for p in r.tn if p.pool == pool]
+                rows += _tn_rows(r.race_id, r.day, kind, pages, r.day in held)
+        rows += _pad(kind, year)
+        rows.sort(key=lambda x: (x["race_date"], x["race_id"], x["seq"], x["combination"]))
         path = tn_path(data, kind, year)
         path.parent.mkdir(parents=True, exist_ok=True)
         with pq.ParquetWriter(path, TN_SCHEMA) as writer:
@@ -440,55 +541,39 @@ def write_kinds(data: Path, year: int, races: Sequence[Race]) -> None:
                 writer.write_table(part, row_group_size=part.num_rows)
 
 
-def _tn_row(
-    race_id: str,
-    day: date,
-    kind: str,
-    seq: int,
-    stamp: datetime,
-    combination: str,
-    odds: float,
-    hi: float | None,
-) -> dict:
-    jst = stamp.astimezone(TOKYO)
-    return {
-        "race_id": race_id,
-        "race_date": day,
-        "kind": kind,
-        "seq": seq,
-        "stamp_label": jst.strftime("%Y%m%d%H%M"),
-        "stamp_utc": stamp,
-        "combination": combination,
-        "odds": odds,
-        "odds_hi": hi,
-        "scratched": False,
-        "is_holdout_day": False,
+def lag_path(data: Path) -> Path:
+    return data / "reports" / "logger-board-lag.json"
+
+
+def write_lag(data: Path) -> None:
+    pools = {pool: {"lag_s": s, "post_close_min": POST_CLOSE_MIN} for pool, s in LAGS.items()}
+    body = {
+        "lag_s": LAGS["WIN"],
+        "post_close_min": POST_CLOSE_MIN,
+        "statistic": "synthetic",
+        "pools": pools,
     }
+    path = lag_path(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(body), encoding="utf-8")
 
 
-def write_lags(data: Path) -> None:
-    reports = data / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
-    (reports / "jravan-board-lag.json").write_text(json.dumps(JV_LAG), encoding="utf-8")
-    (reports / "teamnave-board-lag.json").write_text(json.dumps(TN_LAG), encoding="utf-8")
-
-
-def write_world(data: Path, races: Sequence[Race]) -> None:
+def write_world(data: Path, races: Sequence[Race], held: Iterable[date] = ()) -> None:
+    gone = frozenset(held)
     starters = [s for r in races for s in r.starters()]
     for year in sorted({r.day.year for r in races}):
         spine = syn.write_spine(data, year, starters)
         syn.write_record(data, "spine", year, spine)
         rows = _runners(races, year)
         write_card(data, year, rows)
-        for cp in GRID:
+        for cp in CHECKPOINTS:
             write_board(data, year, cp, rows)
-            write_pairs_summary(data, year, cp, rows)
         write_pairs_board(data, year, races)
         if year >= TN_FIRST_YEAR:
-            for cp in TN_POINTS:
-                write_tn_late(data, year, cp, rows)
-            write_kinds(data, year, races)
-    write_lags(data)
+            for k in KS:
+                write_tn_late(data, year, k, rows)
+            write_teamnave(data, year, races, gone)
+    write_lag(data)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -497,29 +582,24 @@ def write_world(data: Path, races: Sequence[Race]) -> None:
 
 
 def log_rows(race: Race) -> list[dict]:
-    """The race's JRA-VAN boards and pair boards as our logs: one capture per distinct board
-    stamp, every row of it fetched at the board's availability."""
-    captures: dict[datetime, tuple[Board, PairBoard | None]] = {}
-    for cp, board in race.jv.items():
-        pairs = race.pairs.get(cp)
-        assert pairs is None or (pairs.stamp, pairs.avail) == (board.stamp, board.avail)
-        captures.setdefault(board.stamp, (board, pairs))
+    """The race's logged pages: one row per combination, fetched at the page's first fetch."""
     venue, number = race.race_id.split(":")[2], int(race.race_id.split(":")[3])
     rows = []
-    for stamp in sorted(captures):
-        board, pairs = captures[stamp]
+    for page in race.log:
+        taken = page.fetched if page.fetched is not None else page.stamp + timedelta(seconds=30)
 
-        def base(pool: str, combination: str, board: Board = board) -> dict:
+        def base(combination: str, page: Page = page, taken: datetime = taken) -> dict:
             return {
                 "race_id": race.race_id,
                 "venue": venue,
                 "race_no": number,
-                "pool": pool,
+                "pool": page.pool,
                 "combination": combination,
-                "snapshot_utc": board.stamp,
-                "fetched_utc": board.avail,
+                "snapshot_utc": taken,
+                "fetched_utc": page.fetched,
+                "source_update_utc": page.stamp,
                 "post_utc": race.post_utc,
-                "minutes_to_post": (race.post_utc - board.avail).total_seconds() / 60,
+                "minutes_to_post": (race.post_utc - taken).total_seconds() / 60,
                 "odds": None,
                 "odds_hi": None,
                 "investment": None,
@@ -530,24 +610,13 @@ def log_rows(race: Race) -> list[dict]:
                 "is_final_state": False,
             }
 
-        for h in range(1, race.n + 1):
-            if h in board.scratched:
-                rows.append(base("WIN", str(h)) | {"status_raw": "SCR"})
-                rows.append(base("PLACE", str(h)) | {"status_raw": "SCR"})
+        for combination in sorted({*page.odds, *page.scratched}):
+            if combination in page.scratched:
+                rows.append(base(combination) | {"status_raw": "SCR"})
                 continue
-            rows.append(base("WIN", str(h)) | {"odds": board.win[h - 1]})
-            rows.append(
-                base("PLACE", str(h))
-                | {"odds": board.place_lo[h - 1], "odds_hi": board.place_hi[h - 1]}
-            )
-        if pairs is not None:
-            for (a, b), odds in pairs.quinella.items():
-                rows.append(base("QUINELLA", f"{a},{b}") | {"odds": odds})
-            for (x, y), odds in pairs.bracket.items():
-                rows.append(base("BRACKET_QUINELLA", f"{x},{y}") | {"odds": odds})
-        for pool, (name, _) in POOLS.items():
-            if pool in board.pools:
-                rows.append(base(name, POOL_TOTAL) | {"investment": board.pools[pool]})
+            odds, hi = page.odds[combination]
+            rows.append(base(combination) | {"odds": odds, "odds_hi": hi})
+        rows.append(base(POOL_TOTAL) | {"investment": 1.0e6 + 1.0e4 * len(rows)})
     rows.sort(key=lambda r: (r["race_id"], r["pool"], r["combination"], r["snapshot_utc"]))
     return rows
 
@@ -557,8 +626,15 @@ def log_path(data: Path, day: date) -> Path:
 
 
 def write_logs(data: Path, races: Sequence[Race]) -> None:
-    for day in sorted({r.day for r in races}):
+    for day in sorted({r.day for r in races if r.log}):
         rows = [x for r in races if r.day == day for x in log_rows(r)]
         path = log_path(data, day)
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(pa.Table.from_pylist(rows, schema=DAY_SCHEMA), path)
+
+
+def write_unreadable_log(data: Path, day: date) -> Path:
+    path = log_path(data, day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"a held day's log: never opened\n")
+    return path

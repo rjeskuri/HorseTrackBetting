@@ -1,73 +1,58 @@
-"""The concept `market` (#1212; docs/feature-spec.md 1.1 to 1.3, 2.1 and 3): the market features
-on the odds checkpoint grid (`frame.checkpoints.GRID`) at the decision times T-3 and T-10.
+"""The concept `market` (#1212; docs/feature-spec.md 1.1 to 1.3, 2.1 as amended 2026-12-06, and 3):
+the market features on the odds checkpoint grid (`frame.checkpoints.GRID`) at the decision times T-3
+and T-10, built on one official-board stream as our logger sees it.
 
-Inputs (history), read column-scoped: the frame blocks `board_<cp>` (JRA-VAN Win, Place and the
-four pool totals) for every grid point, `tn_late_<cp>` (Team-Nave Win and Place at the grid's
-points of at most 15 minutes, `TN_POINTS`; read from 2020, none before), the card block's
-`bracket`, `pairs/pairs_board` (JRA-VAN Quinella and Bracket Quinella pairs, a month at a time)
-and the store table `teamnave_odds/<KIND>/<YYYY>` for WIDE, UMATAN and SANFUKU (a race day at a
-time, from 2020-09-26), whose snapshot is out at its stamp + Team-Nave's lag
-(`teamnave.parity.load_lag()`). Odds are read as stored, never rounded (`board_<cp>` keeps float32).
+**One stream.** JRA-VAN (the grid blocks `board_<cp>` for every cp of `checkpoints.CHECKPOINTS` and
+`pairs/pairs_board`, #1258's rule 2), Team-Nave (the store table `teamnave_odds/<KIND>/<YYYY>` for
+TAN, FUKU, WIDE, UMATAN and SANFUKU, from 2020-09-26) and our logs
+(`processed/jra/odds_timeseries/<day>.parquet`) carry the same official boards, keyed by (race,
+pool, official stamp); a board is the priced combinations of one key. No feature names a carrier.
 
-Times: d is post_utc minus 3 or 10 minutes. A grid point's time is post - k min at t<k>, 00:00 JST
-of the race date at eve, 09:00 JST at morning and the board's own stamp at open; the points up to d
-are those whose time is at or before d, and "d" names the last of them (t3 at T-3, t10 at T-10).
-A point after d, and every feature that needs it, is `not_yet_available`.
+- A carried board is out at its stamp + its pool's lag of the logger lag model
+  (`reports/logger-board-lag.json`, `board.snapshot.load_board_lag(path, pool=P)`); a logged board
+  (stamp: `source_update_utc` floored to the minute) at the first fetch of its captures. Neither
+  Team-Nave's nor #791's JRA-VAN lag file is read.
+- Captures of one stamp within a carrier (Team-Nave's polls, our logger's polls) that price a
+  combination differently quarantine the stamp, as #1257 does; JRA-VAN's registrations of one
+  stamp at several checkpoints are one board, a combination one of them leaves unpriced unpriced
+  (`pairs_board` masks a pair by the Win board of each checkpoint). Carriers holding one stamp are
+  one board when they price the same combinations (Win and Place: the race's card runners) at
+  equal prices at float32 precision (`board_<cp>` stores float32; every price is read through
+  float32); a stamp they price differently is quarantined. A quarantined stamp is never selected.
+- A race whose log rows carry fetch times is built from its logs alone (every pool), in history as
+  live; any other race from JRA-VAN and Team-Nave. A holdout day is never built, its log never
+  opened.
 
-- **The board used at a point** (Win and Place): the freshest (latest race stamp, the latest over
-  its runners) of the JRA-VAN and Team-Nave boards at the points whose time is at or before the
-  point's, among those out (`avail_utc`) at or before d; a stamp tie goes to JRA-VAN; Place comes
-  from Win's board. `tn_source_<cp>` is 1 for Team-Nave, 0 for JRA-VAN. No such board:
-  `not_yet_available`.
-- **Levels**: q = (1/O) / sum (1/O) over the race's priced, unscratched runners on that board (Win
-  `win_odds`, Place the low end `place_lo`), `<pool>_ln_share_<cp>` = ln q; a runner the board
-  does not price (scratched or unpriced) `not_published`.
-- **Moves**: `<pool>_move_<a>_<b>` (consecutive points) and `<pool>_phase_<a>_<b>` (PHASES) =
-  level(b) - level(a), 0 between points holding one board; `<pool>_late_share` = (level(d) -
-  level(t20)) / (level(d) - level(open)), `structurally_undefined` when the denominator is 0.
-- **Velocity** over W in WINDOWS minutes: the boards used at the points whose times lie in
-  [d - W, d], deduplicated by stamp; `<pool>_velocity_<W>m` = (level at the newest stamp - level at
-  the oldest) / the minutes between them; `<pool>_accel_<W>m` = 2 (v2 - v1) / (s3 - s1) on the
-  newest three stamps s1 < s2 < s3 (v1, v2 the two slopes per minute); too few stamps
-  `structurally_undefined`. `<pool>_updates_<W>m` counts the stamps; `<pool>_board_age_s` is d
-  minus the stamp of the board used at d, in seconds.
-- **Cross-pool** at t15 and d, pools `XP_POOLS`: an exact Harville fit (`_fit`: the maximum
-  likelihood strengths of the pool's normalised implied probabilities, Fisher scoring, no
-  shrinkage). Place (either end, the Win board's) ranks the first 3 for 8+ priced runners and the
-  first 2 for 5 to 7, none for 4 or fewer (`structurally_undefined`); Quinella and Bracket
-  Quinella come from the freshest `pairs_board` board up to the point out by d, a bracket being the
-  set of its horse numbers (the card's `bracket`) among the runners the Win board prices; Wide (the
-  low end), Exacta and Trio from the latest priced Team-Nave snapshot stamped by a Team-Nave grid
-  point up to the point and out by d (repeated polls of one stamp: the last one). A pool's field is
-  the runners its priced combinations name (Place: its priced runners); a field too small to rank
-  (fewer than k + 1, or under two priced combinations) is `structurally_undefined`, as is a fit
-  that runs to the boundary (a strength reaching 1) or does not converge. The bracket fit moves
-  one strength per bracket, its horses split as their Win shares split it.
-  `xp_<pool>_ln_implied_d` = ln of the fitted strength at d, `xp_<pool>_gap_<t15|d>` =
-  ln(implied / Win share) there, `xp_<pool>_gap_change` = gap_d - gap_t15. A Team-Nave pool
-  before 2020-09-26 (race date) is `source_not_yet_existing`, from then on without a snapshot
-  `not_yet_available`.
-- **Money** (JRA-VAN board totals, the board resolved among JRA-VAN boards only):
-  `money_<pool>_log1p_<cp>` = log1p(yen), a null or negative total `not_published`;
-  `money_<pool>_growth_<a>_<b>` the log1p difference over PHASES, negative increments kept;
-  `win_new_money_ratio_<a>_<b>` = ((q_b W_b - q_a W_a) / (W_b - W_a)) / q_a with q the Win share on
-  the same JRA-VAN board as W, `structurally_undefined` when W_b = W_a;
-  `money_<pool>_win_ln_ratio_d` = ln(pool / Win pool) at d, a non-positive total
-  `structurally_undefined`.
+**Selection.** At an instant t a pool's board is its latest-stamped board out by t, taken whole (a
+combination it lacks has no price). A grid point's time is post - k min at t<k>, 00:00 JST of the
+race date at eve and 09:00 JST at morning; open is the pool's first board (by stamp) out by d. d is
+post - 3 or 10 min; the points up to d are those at or before it ("d" names the last: t3, t10); a
+later point, and every feature needing one, is `not_yet_available`. Post-close never matters: a
+board stamped within `post_close_min` of the post is never out by d.
 
-History and live are one function (`_build`). The live builder (`{"card": <the day's spine rows
-plus "bracket">, "logs": <the day's rows of our logs, logger.compact.DAY_SCHEMA>}`) resamples the
-logs to the grid as the frame does (`frame.checkpoints.DayCheckpoints`, the post-close minutes of
-`board.snapshot.load_board_lag()`), a row out at the first fetch of its stamp (`fetched_utc`),
-its odds widened from float32 as `board_<cp>` stores them; it has no Team-Nave input.
-`coverage_report` writes the present and missing counts per year through `write_report`.
+**Features**, per runner (q = (1/O) / sum (1/O) over the race's card runners priced on the board):
+levels `<p>_ln_share_<cp>` (Win; Place on its low end), ranks `<p>_rank_<cp>` (1 + the runners with
+a strictly larger share), moves and phases (level differences), the late share; velocity,
+acceleration, update count and elapsed minutes over the windows [s, d], s = max(d - W, T-15), on the
+pool's distinct boards that are its as-of board at some instant of [s, d] (the board out by s, then
+every board coming out until d); the board age at d; cross-pool Harville strengths (`_fit`) of
+Place (both ends), Quinella, Bracket Quinella, Wide (low end), Exacta and Trio, their gap to the Win
+share at t15 (Place, Quinella, Bracket) and d, the gap change, and the gap velocity on the
+velocity's board rule, each window board paired with the Win board as-of at its instant (s for the
+board out by s, else its out time; a board whose instant has no Win board out is not used). Each
+fit starts from the Win board as-of at its pool board's out time, whose shares also split a
+bracket's strength among its horses. No feature reads a pool total.
+
+History and live run one function per race day (`_day`): the live builder takes `{"card": <the
+day's spine rows plus "bracket">, "logs": <the day's rows of our logs, logger.compact.DAY_SCHEMA>}`.
+`coverage_report` and `emulation_report` write private JSON through `write_report`.
 """
 
 from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
 from functools import cache
@@ -82,22 +67,28 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 from scipy import sparse
 
+import horsetrack.core.eval.holdout as holdout
+from horsetrack.core import paths
 from horsetrack.core.eval.reports import write_report
-from horsetrack.countries.japan.board.snapshot import load_board_lag
+from horsetrack.countries.japan.board.snapshot import LOGGER_LAG_FILE, load_board_lag
 from horsetrack.countries.japan.features.read import read_rows
 from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.store import (
+    COUNTRY,
+    DECISIONS,
+    check_decision,
+    read_spine,
+    store_dir,
+    year_files,
+)
 from horsetrack.countries.japan.features.store import MINUTES as DECISION_MINUTES
-from horsetrack.countries.japan.features.store import check_decision, store_dir, year_files
-from horsetrack.countries.japan.frame.blocks.captures import POOL_COLUMNS
-from horsetrack.countries.japan.frame.checkpoints import GRID, MINUTES, DayCheckpoints, is_scratch
+from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS, GRID, MINUTES, is_scratch
 from horsetrack.countries.japan.frame.spec import KEYS, add_input, frame_dir, read_year
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
-from horsetrack.countries.japan.teamnave import parity as tn_parity
 from horsetrack.countries.japan.teamnave import tables as tn_tables
 
 NAME = "market"
 TN_FIRST_DAY = date(2020, 9, 26)  # Team-Nave's first race day (spec 1.2, 2.1)
-TN_POINTS = tuple(cp for cp in GRID if cp in MINUTES and MINUTES[cp] <= 15)  # t15, t10, t5..t1
 PHASES = (
     ("open", "morning"),
     ("morning", "t60"),
@@ -106,16 +97,26 @@ PHASES = (
     ("t10", "t5"),
     ("t5", "d"),
 )
-WINDOWS = (5, 10, 20)  # minutes
-SIDES = {"win": "win_odds", "place": "place_lo"}  # a level's pool and its board column
+WINDOWS = (5, 10)  # minutes
+LATE_FROM_MIN = 15  # a window starts no earlier than T-15 (the late tier)
+POOLS = ("WIN", "PLACE", "QUINELLA", "BRACKET_QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO")
+SIDES = {"win": "WIN", "place": "PLACE"}  # a level's pool (Place: its low end)
 XP_POOLS = ("place_lo", "place_hi", "quinella", "bracket", "wide", "exacta", "trio")
-XP_POINTS = ("t15", "d")
-PAIR_POOLS = {"quinella": "QUINELLA", "bracket": "BRACKET_QUINELLA"}  # pairs_board's pool
-TN_KINDS = {"wide": "WIDE", "exacta": "UMATAN", "trio": "SANFUKU"}  # teamnave_odds kinds
-MONEY_POOLS = {"win": "win_pool_yen", "place": "place_pool_yen"}
-MONEY_POOLS |= {"quinella": "quinella_pool_yen", "bracket": "bracket_pool_yen"}
-NEW_MONEY = (("t60", "t20"), ("t20", "d"))
-RATIO_POOLS = ("place", "quinella", "bracket")
+XP_POOL = {
+    "place_lo": "PLACE",
+    "place_hi": "PLACE",
+    "quinella": "QUINELLA",
+    "bracket": "BRACKET_QUINELLA",
+    "wide": "QUINELLA_PLACE",
+    "exacta": "FORECAST",
+    "trio": "TRIO",
+}
+TN_ONLY = ("wide", "exacta", "trio")  # no carrier before Team-Nave (2020-09-26) but our logs
+TN_KINDS = {"TAN": "WIN", "FUKU": "PLACE", "WIDE": "QUINELLA_PLACE", "UMATAN": "FORECAST"}
+TN_KINDS |= {"SANFUKU": "TRIO"}
+BRACKET_MIN_RUNNERS = 9  # Bracket Quinella is sold for 9 or more runners
+EXOTIC_KEEP_MIN = 60  # Team-Nave exotic boards stamped before post - this: only the latest is kept
+CATEGORIES = ("same", "conflict", "older", "newer", "carrier_missing", "logged_missing")
 MAX_ITERATIONS = 100  # the Harville fit's Fisher scoring steps
 STEP_TOLERANCE = 1e-11  # a fit stops once no ln strength moves more than this
 GRADIENT_TOLERANCE = 1e-10  # or once the score's largest component is below this
@@ -130,7 +131,12 @@ _NS_MIN = 60 * 10**9
 _NS_S = 10**9
 _MORNING_NS = 9 * 3600 * _NS_S  # 09:00 JST after 00:00 JST
 _G = len(GRID)
+_NPOOL = len(POOLS)
+_WIN, _PLACE = POOLS.index("WIN"), POOLS.index("PLACE")
+_LEGS = {"WIN": 1, "PLACE": 1, "QUINELLA": 2, "BRACKET_QUINELLA": 2, "QUINELLA_PLACE": 2}
+_LEGS |= {"FORECAST": 2, "TRIO": 3}
 _TOKYO = "Asia/Tokyo"
+_H = 64  # a lookup key's horse slots per board (JRA fields run to 18)
 # a feature's missing value as a small code, then its Reason's value
 OK, NY, NP, UN, NEW = 0, 1, 2, 3, 4
 _REASON_OF = np.array(
@@ -143,9 +149,6 @@ _REASON_OF = np.array(
     ],
     dtype=object,
 )
-_BOARD = ("stamp_utc", "avail_utc", "win_odds", "place_lo", "place_hi", "scratched")
-_KIND_POOL = {"wide": 0, "exacta": 1, "trio": 2}
-_PAIR_POOL = {"quinella": 0, "bracket": 1}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -155,34 +158,22 @@ _PAIR_POOL = {"quinella": 0, "bracket": 1}
 _NY, _NP = Reason.NOT_YET_AVAILABLE, Reason.NOT_PUBLISHED
 _UN, _NEW = Reason.STRUCTURALLY_UNDEFINED, Reason.SOURCE_NOT_YET_EXISTING
 _SPINE = "frame:spine"
-_TN_LAG = "teamnave:reports/teamnave-board-lag.json"
+_JV = tuple(f"frame:board_{cp}" for cp in CHECKPOINTS)
+_LOGS = "jra:processed/jra/odds_timeseries/<YYYY-MM-DD> (a race whose rows carry fetch times)"
+_LAG = f"reports/{LOGGER_LAG_FILE}"
+_TN = {pool: f"teamnave:teamnave_odds/{kind}" for kind, pool in TN_KINDS.items()}
+_RUNNER_INPUTS = (_SPINE, *_JV, _TN["WIN"], _TN["PLACE"], _LOGS, _LAG)
 _AVAIL = (
-    "board.availability.board_available (spec 1.1): the freshest board of JRA-VAN board_<cp> "
-    "(out at its stamp + the JRA-VAN lag) and Team-Nave tn_late_<cp> (stamp + the Team-Nave lag) "
-    "at the grid points up to the point, out at or before d = post_utc - 3 or 10 min (live: our "
-    "logs, a row out at its fetched_utc); a point after d is not yet available"
+    "spec 2.1 (one official-board stream): at an instant the pool's latest-stamped board out by "
+    "then, a carried board out at its stamp + the pool's lag of the logger lag model, a logged "
+    "board at its first fetch; a grid point holds the boards out by its own time, every one at or "
+    "before d = post_utc - 3 or 10 min; a point after d is not yet available"
 )
-_AVAIL_JV = _AVAIL.replace(
-    "the freshest board of", "the freshest JRA-VAN board (its totals) among"
-).replace(" and Team-Nave tn_late_<cp> (stamp + the Team-Nave lag)", "")
 _ERA = (
-    "JRA-VAN boards from 2003, minute by minute at the late points from 2023 (before, they hold "
-    "the T-11 and T-6 boards); Team-Nave Win and Place from 2020-09-26"
+    "JRA-VAN Win, Place, Quinella and Bracket Quinella from 2003 (coarse late boards before 2023); "
+    "Team-Nave every pool but Trifecta from 2020-09-26; our logs for a logged race"
 )
-_ERA_TN = "Team-Nave from 2020-09-26: source_not_yet_existing before (by race date)"
-
-
-def _points_up_to(cp: str) -> tuple[str, ...]:
-    return GRID[: GRID.index(cp) + 1]
-
-
-def _win_inputs(cp: str | None = None) -> tuple[str, ...]:
-    points = GRID if cp is None else _points_up_to(cp)
-    late = [p for p in TN_POINTS if p in points]
-    return (_SPINE, *(f"frame:board_{p}" for p in points), *(f"frame:tn_late_{p}" for p in late))
-
-
-_JV_INPUTS = (_SPINE, *(f"frame:board_{p}" for p in GRID))
+_ERA_TN = "Team-Nave from 2020-09-26 (and our logs): source_not_yet_existing before (by race date)"
 
 
 def _feature(
@@ -190,8 +181,7 @@ def _feature(
     formula: str,
     reasons: Iterable[Reason],
     *,
-    inputs: tuple[str, ...] | None = None,
-    availability: str = _AVAIL,
+    inputs: tuple[str, ...] = _RUNNER_INPUTS,
     transform: str = "none",
     era_note: str = _ERA,
 ) -> Feature:
@@ -199,167 +189,155 @@ def _feature(
         name=name,
         concept=NAME,
         formula=formula,
-        inputs=_win_inputs() if inputs is None else inputs,
-        availability=availability,
+        inputs=inputs,
+        availability=_AVAIL,
         reasons=frozenset(reasons),
         transform=transform,
         era_note=era_note,
     )
 
 
+def _xp_names(pool: str) -> tuple[str, ...]:
+    """The cross-pool features of `pool`: Wide, Exacta and Trio have no gap_t15 or gap_change."""
+    late = tuple(f"gap_{what}_{w}m" for what in ("velocity", "elapsed") for w in WINDOWS)
+    if pool in TN_ONLY:
+        return ("ln_implied_d", "gap_d", *late)
+    return ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *late)
+
+
 def _declarations() -> tuple[Feature, ...]:
     out = []
-    share = "q = (1/O) / sum (1/O) over the race's priced, unscratched runners on the board used"
-    for pool, column in SIDES.items():
+    share = "q = (1/O) / sum (1/O) over the race's card runners priced on the board"
+    for side, pool in SIDES.items():
+        end = " (its low end)" if side == "place" else ""
         for cp in GRID:
             out.append(
                 _feature(
-                    f"{pool}_ln_share_{cp}",
-                    f"ln q of the runner's {column} at {cp}; {share}",
+                    f"{side}_ln_share_{cp}",
+                    f"ln q of the runner on the {pool} board{end} held at {cp}; {share}",
                     (_NY, _NP),
-                    inputs=_win_inputs(cp),
                     transform="ln share",
+                )
+            )
+        for cp in GRID:
+            out.append(
+                _feature(
+                    f"{side}_rank_{cp}",
+                    f"1 + the number of runners with a strictly larger {pool} share at {cp}",
+                    (_NY, _NP),
+                    transform="rank",
                 )
             )
         for a, b in zip(GRID[:-1], GRID[1:], strict=True):
             out.append(
                 _feature(
-                    f"{pool}_move_{a}_{b}",
-                    f"{pool}_ln_share_{b} - {pool}_ln_share_{a} (0 when one board holds both)",
+                    f"{side}_move_{a}_{b}",
+                    f"{side}_ln_share_{b} - {side}_ln_share_{a}",
                     (_NY, _NP),
-                    inputs=_win_inputs(b),
                     transform="ln share difference",
                 )
             )
         for a, b in PHASES:
             out.append(
                 _feature(
-                    f"{pool}_phase_{a}_{b}",
-                    f"the {pool} ln share at {b} minus at {a} (d: the last point up to d)",
+                    f"{side}_phase_{a}_{b}",
+                    f"the {side} ln share at {b} minus at {a} (d: the last point up to d)",
                     (_NY, _NP),
                     transform="ln share difference",
                 )
             )
         out.append(
             _feature(
-                f"{pool}_late_share",
-                f"({pool} ln share at d - at t20) / (at d - at open); a zero denominator "
+                f"{side}_late_share",
+                f"({side} ln share at d - at t20) / (at d - at open); a zero denominator "
                 "structurally undefined",
                 (_NY, _NP, _UN),
                 transform="ratio of ln share differences",
             )
         )
-        for what, text, reasons in (
+        window = (
+            "the window [s, d], s = max(d - {w} min, T-15): the pool's distinct boards that are "
+            "its as-of board at some instant of it"
+        )
+        for what, text, reasons, transform in (
             (
                 "velocity",
-                "(ln share at the newest distinct stamp - at the oldest) / minutes between them",
+                "(ln share on the newest board - on the oldest) / the minutes between their stamps",
                 (_NY, _NP, _UN),
+                "per minute",
             ),
             (
                 "accel",
-                "2 (v2 - v1) / (s3 - s1) on the newest three distinct stamps, per minute",
+                "2 (v2 - v1) / (s3 - s1) on the newest three boards (stamps s, slopes v a minute)",
                 (_NY, _NP, _UN),
+                "per minute squared",
             ),
-            ("updates", "the distinct board stamps used at the window's points", (_NY,)),
+            ("updates", "the number of boards used", (_NY,), "count"),
+            (
+                "elapsed",
+                "the minutes between the stamps of the newest and the oldest board",
+                (_NY, _UN),
+                "minutes",
+            ),
         ):
             for w in WINDOWS:
                 out.append(
                     _feature(
-                        f"{pool}_{what}_{w}m",
-                        f"{text}; the window: the boards used at the grid points whose times "
-                        f"lie in [d - {w} min, d]",
+                        f"{side}_{what}_{w}m",
+                        f"{text}; {window.format(w=w)}; fewer boards than it needs "
+                        "structurally undefined",
                         reasons,
-                        transform="per minute" if what != "updates" else "count",
+                        transform=transform,
                     )
                 )
         out.append(
             _feature(
-                f"{pool}_board_age_s",
-                "d minus the stamp of the board used at d, in seconds",
+                f"{side}_board_age_s",
+                f"d minus the stamp of the {pool} board held at d, in seconds",
                 (_NY,),
                 transform="seconds",
             )
         )
-    for cp in TN_POINTS:
-        out.append(
-            _feature(
-                f"tn_source_{cp}",
-                f"1 when the board used at {cp} is Team-Nave's, 0 when JRA-VAN's",
-                (_NY,),
-                inputs=_win_inputs(cp),
-                transform="flag",
-            )
-        )
     for pool in XP_POOLS:
-        if pool in TN_KINDS:
-            inputs = (*_win_inputs(), f"teamnave:teamnave_odds/{TN_KINDS[pool]}", _TN_LAG)
+        official = XP_POOL[pool]
+        if pool in TN_ONLY:
+            inputs = (*_RUNNER_INPUTS, _TN[official])
             reasons, era = (_NY, _NP, _UN, _NEW), _ERA_TN
-        elif pool in PAIR_POOLS:
-            inputs = (*_win_inputs(), "frame:pairs_board", "frame:card")
+        elif pool in ("quinella", "bracket"):
+            inputs = (*_RUNNER_INPUTS, "frame:pairs_board", "frame:card")
             reasons, era = (_NY, _NP, _UN), _ERA
         else:
-            inputs, reasons, era = _win_inputs(), (_NY, _NP, _UN), _ERA
-        fit = f"the exact Harville fit of the {pool} board's normalised implied probabilities"
-        for what, text in (
-            ("ln_implied_d", f"ln of the runner's win strength from {fit} at d"),
-            ("gap_t15", f"ln(implied / Win share) at t15, implied from {fit}"),
-            ("gap_d", f"ln(implied / Win share) at d, implied from {fit}"),
-            ("gap_change", f"xp_{pool}_gap_d - xp_{pool}_gap_t15"),
-        ):
+            inputs, reasons, era = _RUNNER_INPUTS, (_NY, _NP, _UN), _ERA
+        fit = f"the Harville maximum-likelihood fit of the {official} board's implied probabilities"
+        texts = {
+            "ln_implied_d": f"ln of the runner's strength from {fit}, the board held at d",
+            "gap_t15": f"ln(implied / Win share) on the boards held at t15, implied from {fit}",
+            "gap_d": f"ln(implied / Win share) on the boards held at d, implied from {fit}",
+            "gap_change": f"xp_{pool}_gap_d - xp_{pool}_gap_t15",
+        }
+        for w in WINDOWS:
+            rule = (
+                f"the pool's boards that are its as-of board at some instant of [s, d], s = "
+                f"max(d - {w} min, T-15), each paired with the Win board as-of at its instant (s "
+                "for the board out by s, else its out time)"
+            )
+            texts[f"gap_velocity_{w}m"] = (
+                f"(gap on the newest board - gap on the oldest) / the minutes between those two "
+                f"boards' stamps; {rule}; fewer than two boards structurally undefined"
+            )
+            texts[f"gap_elapsed_{w}m"] = f"the minutes between those two boards' stamps; {rule}"
+        for what in _xp_names(pool):
+            elapsed = what.startswith("gap_elapsed")
             out.append(
                 _feature(
                     f"xp_{pool}_{what}",
-                    text,
-                    reasons,
+                    texts[what],
+                    tuple(r for r in reasons if not (elapsed and r is _NP)),
                     inputs=inputs,
-                    transform="ln ratio",
+                    transform="minutes" if elapsed else "ln ratio",
                     era_note=era,
                 )
             )
-    money = dict(inputs=_JV_INPUTS, availability=_AVAIL_JV)
-    for pool, column in MONEY_POOLS.items():
-        for cp in GRID:
-            out.append(
-                _feature(
-                    f"money_{pool}_log1p_{cp}",
-                    f"log1p of the race's {column} at {cp}",
-                    (_NY, _NP),
-                    transform="log1p yen",
-                    **money,
-                )
-            )
-        for a, b in PHASES:
-            out.append(
-                _feature(
-                    f"money_{pool}_growth_{a}_{b}",
-                    f"money_{pool}_log1p at {b} minus at {a}, negative increments kept",
-                    (_NY, _NP),
-                    transform="log1p difference",
-                    **money,
-                )
-            )
-    for a, b in NEW_MONEY:
-        out.append(
-            _feature(
-                f"win_new_money_ratio_{a}_{b}",
-                f"((q_{b} W_{b} - q_{a} W_{a}) / (W_{b} - W_{a})) / q_{a}: q the Win share and W "
-                "the Win pool on one JRA-VAN board; W_b = W_a structurally undefined",
-                (_NY, _NP, _UN),
-                transform="ratio",
-                **money,
-            )
-        )
-    for pool in RATIO_POOLS:
-        out.append(
-            _feature(
-                f"money_{pool}_win_ln_ratio_d",
-                f"ln({MONEY_POOLS[pool]} / win_pool_yen) at d; a non-positive total "
-                "structurally undefined",
-                (_NY, _NP, _UN),
-                transform="ln ratio",
-                **money,
-            )
-        )
     return tuple(out)
 
 
@@ -367,22 +345,8 @@ FEATURES = _declarations()
 
 
 # ---------------------------------------------------------------------------------------------
-# Inputs
+# Races
 # ---------------------------------------------------------------------------------------------
-
-
-@dataclass
-class _Board:
-    """One block's board per row: race stamps and availabilities come from its runners."""
-
-    stamp: np.ndarray  # int64 ns per row, _NAT where none
-    avail: np.ndarray
-    win: np.ndarray  # float64 odds, NaN unpriced
-    place_lo: np.ndarray
-    place_hi: np.ndarray
-    scratched: np.ndarray  # bool
-    has: np.ndarray  # bool
-    pools: dict[str, np.ndarray]  # MONEY_POOLS -> yen per row (JRA-VAN only)
 
 
 @dataclass
@@ -397,7 +361,8 @@ class _Races:
     order: np.ndarray  # rows by (race, horse_no)
     starts: np.ndarray  # race r's rows: order[starts[r]:starts[r + 1]]
     slot: np.ndarray  # [race, horse_no] -> row, -1 none
-    teamnave: np.ndarray  # per row: the race date is on or after TN_FIRST_DAY
+    horse: np.ndarray  # per row, -1 unknown
+    teamnave: np.ndarray  # per race: the race date is on or after TN_FIRST_DAY
 
     @property
     def count(self) -> int:
@@ -406,15 +371,21 @@ class _Races:
     def rows_of(self, r: int) -> np.ndarray:
         return self.order[self.starts[r] : self.starts[r + 1]]
 
-    def times(self, cp: str, open_stamp: np.ndarray) -> np.ndarray:
-        """Per race, the time of grid point `cp` (`open_stamp`: the open board's race stamp)."""
-        if cp in MINUTES:
-            return np.where(self.post != _NAT, self.post - MINUTES[cp] * _NS_MIN, _FAR)
-        if cp == "eve":
-            return self.midnight
-        if cp == "morning":
-            return self.midnight + _MORNING_NS
-        return open_stamp
+    def runners(self) -> np.ndarray:
+        return np.diff(self.starts)
+
+    def times(self) -> np.ndarray:
+        """R x G the grid points' times (open: _FAR, its board found apart)."""
+        out = np.full((self.count, _G), _FAR, dtype=np.int64)
+        known = self.post != _NAT
+        for j, cp in enumerate(GRID):
+            if cp in MINUTES:
+                out[:, j] = np.where(known, self.post - MINUTES[cp] * _NS_MIN, _FAR)
+            elif cp == "eve":
+                out[:, j] = self.midnight
+            elif cp == "morning":
+                out[:, j] = self.midnight + _MORNING_NS
+        return out
 
 
 def _ns(values: object) -> np.ndarray:
@@ -428,21 +399,29 @@ def _num(values: object) -> np.ndarray:
     return pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype="float64")
 
 
-def _flag(values: object) -> np.ndarray:
-    return pd.Series(values).astype("boolean").fillna(False).to_numpy(dtype=bool)
+def _f32(values: np.ndarray) -> np.ndarray:
+    """Prices at float32 precision (as `board_<cp>` stores them), widened back."""
+    return np.asarray(values, dtype=np.float64).astype(np.float32).astype(np.float64)
+
+
+def _day_of(race_ids: object) -> np.ndarray:
+    """The race date text (YYYY-MM-DD) of each race_id, '' when it has none."""
+    text = pd.Series(race_ids, dtype=object).astype(str).str.split(":").str[1]
+    return text.fillna("").to_numpy(dtype=object)
 
 
 def _races(rows: pd.DataFrame, decision: str) -> _Races:
     codes, ids = pd.factorize(rows["race_id"].astype(str).to_numpy())
+    codes = codes.astype(np.int64)
     n_races = len(ids)
     post = np.full(n_races, _NAT, dtype=np.int64)
     np.maximum.at(post, codes, _ns(rows["post_utc"]))
     d = np.where(post != _NAT, post - DECISION_MINUTES[decision] * _NS_MIN, _NAT)
-    days = pd.to_datetime(pd.Series(ids).str.split(":").str[1], format="%Y-%m-%d")
+    days = pd.to_datetime(pd.Series(_day_of(ids)), format="%Y-%m-%d", errors="coerce")
     midnight = days.dt.tz_localize(_TOKYO).dt.tz_convert("UTC")
-    midnight = midnight.dt.tz_convert(None).to_numpy(dtype="datetime64[ns]").view("int64")
+    midnight = midnight.dt.tz_convert(None).to_numpy(dtype="datetime64[ns]").view("int64").copy()
     horse = _num(rows["horse_no"])
-    horse_no = np.where(np.isfinite(horse), horse, -1).astype(np.int64)
+    horse_no = np.where(np.isfinite(horse) & (horse >= 0), horse, -1).astype(np.int64)
     order = np.lexsort((horse_no, codes))
     starts = np.searchsorted(codes[order], np.arange(n_races + 1))
     slot = np.full((n_races, max(int(horse_no.max(initial=0)) + 1, 19)), -1, dtype=np.int64)
@@ -452,51 +431,8 @@ def _races(rows: pd.DataFrame, decision: str) -> _Races:
     first[1:] = (race_of[1:] != race_of[:-1]) | (horse_of[1:] != horse_of[:-1])
     take = order[known & first]
     slot[codes[take], horse_no[take]] = take
-    day = pd.Series(ids).str.split(":").str[1].to_numpy()
-    teamnave = (day >= TN_FIRST_DAY.isoformat())[codes]
-    return _Races(pd.Index(ids), codes, post, d, midnight, order, starts, slot, teamnave)
-
-
-def _empty_board(n: int, pools: bool) -> _Board:
-    return _Board(
-        stamp=np.full(n, _NAT, dtype=np.int64),
-        avail=np.full(n, _NAT, dtype=np.int64),
-        win=np.full(n, np.nan),
-        place_lo=np.full(n, np.nan),
-        place_hi=np.full(n, np.nan),
-        scratched=np.zeros(n, dtype=bool),
-        has=np.zeros(n, dtype=bool),
-        pools={p: np.full(n, np.nan) for p in MONEY_POOLS} if pools else {},
-    )
-
-
-# ---------------------------------------------------------------------------------------------
-# Selection on the grid
-# ---------------------------------------------------------------------------------------------
-
-
-def _race_max(code: np.ndarray, n_races: int, values: np.ndarray, keep: np.ndarray) -> np.ndarray:
-    """Per race, the largest of `values` (int64 ns) over its rows in `keep`, _NAT without one."""
-    out = np.full(n_races, _NAT, dtype=np.int64)
-    np.maximum.at(out, code[keep], values[keep])
-    return out
-
-
-def _race_value(code: np.ndarray, n_races: int, values: np.ndarray, keep: np.ndarray) -> np.ndarray:
-    """Per race, the largest non-missing float of `values` over its rows in `keep`, NaN without."""
-    out = np.full(n_races, np.nan)
-    np.fmax.at(out, code[keep], values[keep])
-    return out
-
-
-def _pick(
-    stamp: np.ndarray, avail: np.ndarray, at: np.ndarray, d: np.ndarray, upto: np.ndarray
-) -> np.ndarray:
-    """Per race, the column (boards in preference order) of the freshest board whose point's time
-    `at` is at or before `upto` and which is out by d; -1 without one."""
-    ok = (stamp != _NAT) & (avail != _NAT) & (avail <= d[:, None]) & (at <= upto[:, None])
-    best = np.where(ok, stamp, _NAT).argmax(axis=1)
-    return np.where(ok.any(axis=1), best, -1)
+    teamnave = _day_of(ids) >= TN_FIRST_DAY.isoformat()
+    return _Races(pd.Index(ids), codes, post, d, midnight, order, starts, slot, horse_no, teamnave)
 
 
 def _d_point(decision: str) -> str:
@@ -509,6 +445,14 @@ def _point(name: str, d_point: str) -> int:
     return GRID.index(d_point if name == "d" else name)
 
 
+def _take(values: np.ndarray, pos: np.ndarray, fill: object) -> np.ndarray:
+    """`values[pos]`, `fill` where pos is -1."""
+    pos = np.asarray(pos, dtype=np.int64)
+    if len(values) == 0:
+        return np.full(len(pos), fill)
+    return np.where(pos >= 0, values[np.maximum(pos, 0)], fill)
+
+
 def _first(*codes: np.ndarray) -> np.ndarray:
     """The first missing code among `codes`, else OK."""
     out = np.asarray(codes[0]).copy()
@@ -517,110 +461,728 @@ def _first(*codes: np.ndarray) -> np.ndarray:
     return out
 
 
-def _ln_shares(odds: np.ndarray, valid: np.ndarray, code: np.ndarray, n_races: int) -> np.ndarray:
-    """ln q per row on one board: q = (1/O) / sum (1/O) over the race's priced valid rows."""
-    priced = valid & np.isfinite(odds) & (odds > 0)
-    inv = np.where(priced, 1.0 / np.where(priced, odds, 1.0), 0.0)
-    total = np.bincount(code, weights=inv, minlength=n_races)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(priced, np.log(inv / np.where(priced, total[code], 1.0)), np.nan)
+# ---------------------------------------------------------------------------------------------
+# Boards: captures in, one board per (race, pool, stamp) out
+# ---------------------------------------------------------------------------------------------
 
 
 @dataclass
-class _Grid:
-    """The boards used at every grid point: Win/Place (both sources) and money (JRA-VAN)."""
+class _Captures:
+    """Combination rows of one carrier's captures: per row its race (the day's code), pool
+    (POOLS index), stamp and capture (ns), legs (n x 3, -1 unused), odds and odds_hi (float32
+    precision, NaN unpriced) and the time its board is out (ns)."""
 
-    boards: list[tuple[str, str, _Board]]  # (source, cp, board) in preference order
-    stamp: np.ndarray  # R x B race stamps
-    times: np.ndarray  # R x G point times
-    upto_d: np.ndarray  # R x G
-    used: np.ndarray  # R x G board column, -1 none (or after d)
-    used_money: np.ndarray  # R x G JRA-VAN board column, -1 none
-    lq_win: np.ndarray  # n x B ln Win share per board
-    lq_place: np.ndarray  # n x B ln Place (low end) share per board
+    race: np.ndarray
+    pool: np.ndarray
+    stamp: np.ndarray
+    capture: np.ndarray
+    legs: np.ndarray
+    odds: np.ndarray
+    hi: np.ndarray
+    out: np.ndarray
 
-    def used_stamp(self) -> np.ndarray:
-        """R x G the stamp of the board used at each point, _NAT none."""
-        taken = np.take_along_axis(self.stamp, np.maximum(self.used, 0), axis=1)
-        return np.where(self.used >= 0, taken, _NAT)
+    @staticmethod
+    def concat(parts: list[_Captures]) -> _Captures:
+        if not parts:
+            return _Captures(
+                *(np.array([], dtype=np.int64) for _ in range(4)),
+                np.zeros((0, 3), dtype=np.int64),
+                np.array([], dtype=float),
+                np.array([], dtype=float),
+                np.array([], dtype=np.int64),
+            )
+        names = ("race", "pool", "stamp", "capture", "legs", "odds", "hi", "out")
+        return _Captures(*(np.concatenate([getattr(p, n) for p in parts]) for n in names))
+
+    def where(self, keep: np.ndarray) -> _Captures:
+        names = ("race", "pool", "stamp", "capture", "legs", "odds", "hi", "out")
+        return _Captures(*(getattr(self, n)[keep] for n in names))
 
 
-def _grid(races: _Races, jv: dict[str, _Board], tn: dict[str, _Board]) -> _Grid:
-    # preference: JRA-VAN before Team-Nave, a later point before an earlier one
-    boards = [("jv", cp, jv[cp]) for cp in reversed(GRID)]
-    boards += [("tn", cp, tn[cp]) for cp in reversed(TN_POINTS) if cp in tn]
-    n_races, code = races.count, races.code
-    stamp = np.stack([_race_max(code, n_races, b.stamp, b.has) for _, _, b in boards], axis=1)
-    avail = np.stack([_race_max(code, n_races, b.avail, b.has) for _, _, b in boards], axis=1)
-    open_stamp = np.where(stamp[:, _G - 1] != _NAT, stamp[:, _G - 1], _NAT)
-    times = np.stack([races.times(cp, open_stamp) for cp in GRID], axis=1)
-    at = times[:, [GRID.index(cp) for _, cp, _ in boards]]
-    upto_d = (races.d[:, None] != _NAT) & (times <= races.d[:, None])
-    used = np.full((n_races, _G), -1, dtype=np.int64)
-    money = np.full((n_races, _G), -1, dtype=np.int64)
-    for j in range(_G):
-        upto = times[:, j]
-        used[:, j] = np.where(upto_d[:, j], _pick(stamp, avail, at, races.d, upto), -1)
-        jv_pick = _pick(stamp[:, :_G], avail[:, :_G], at[:, :_G], races.d, upto)
-        money[:, j] = np.where(upto_d[:, j], jv_pick, -1)
-    lq_win = np.stack(
-        [_ln_shares(b.win, b.has & ~b.scratched, code, n_races) for _, _, b in boards], axis=1
+@dataclass
+class _Boards:
+    """Boards (race, pool, stamp, out, quarantined) and their priced entries, sorted by (board,
+    legs): e_board, e_legs (n x 3), e_odds, e_hi (NaN without a high end)."""
+
+    race: np.ndarray
+    pool: np.ndarray
+    stamp: np.ndarray
+    out: np.ndarray
+    bad: np.ndarray
+    e_board: np.ndarray
+    e_legs: np.ndarray
+    e_odds: np.ndarray
+    e_hi: np.ndarray
+
+    @property
+    def size(self) -> int:
+        return len(self.race)
+
+    def entries(self) -> np.ndarray:
+        """Board b's entries: [starts[b], starts[b + 1])."""
+        return np.searchsorted(self.e_board, np.arange(self.size + 1))
+
+
+def _merge_captures(c: _Captures, *, unpriced_conflicts: bool) -> _Boards:
+    """One board per (race, pool, stamp) of `c`. With `unpriced_conflicts` (#1257, captures of
+    one page) a combination in two states (prices or priced against unpriced) quarantines the
+    board; without (one carrier's registrations of a board) only two prices do, and a combination
+    any registration leaves unpriced is unpriced. The board is out at its rows' earliest out."""
+    n = len(c.race)
+    if n == 0:
+        none = np.array([], dtype=np.int64)
+        legs = np.zeros((0, 3), dtype=np.int64)
+        prices = np.array([], dtype=float)
+        return _Boards(none, none, none, none, none.astype(bool), none, legs, prices, prices)
+    priced = np.isfinite(c.odds) & (c.odds > 0)
+    keys = (~priced, c.legs[:, 2], c.legs[:, 1], c.legs[:, 0], c.stamp, c.pool, c.race)
+    order = np.lexsort(keys)  # a combination's priced rows first
+    race, pool, stamp = c.race[order], c.pool[order], c.stamp[order]
+    legs, odds, hi, out, priced = (
+        c.legs[order],
+        c.odds[order],
+        c.hi[order],
+        c.out[order],
+        priced[order],
     )
-    lq_place = np.stack(
-        [_ln_shares(b.place_lo, b.has & ~b.scratched, code, n_races) for _, _, b in boards], axis=1
+    new_board = np.ones(n, dtype=bool)
+    new_board[1:] = (race[1:] != race[:-1]) | (pool[1:] != pool[:-1]) | (stamp[1:] != stamp[:-1])
+    new_combo = new_board.copy()
+    new_combo[1:] |= (legs[1:] != legs[:-1]).any(axis=1)
+    o = np.where(priced, odds, -1.0)
+    h = np.where(priced & np.isfinite(hi), hi, -1.0)
+    clash = np.zeros(n, dtype=bool)
+    clash[1:] = ~new_combo[1:] & ((o[1:] != o[:-1]) | (h[1:] != h[:-1]))
+    if not unpriced_conflicts:
+        clash[1:] &= priced[1:] & priced[:-1]
+    board = np.cumsum(new_board) - 1
+    bad = np.zeros(int(board[-1]) + 1, dtype=bool)
+    bad[board[clash]] = True
+    starts = np.flatnonzero(new_combo)
+    if unpriced_conflicts:
+        combo_priced = priced[starts]
+    else:
+        combo_priced = np.minimum.reduceat(priced.astype(np.int8), starts).astype(bool)
+    take = starts[combo_priced]
+    first = np.flatnonzero(new_board)
+    return _Boards(
+        race=race[first],
+        pool=pool[first],
+        stamp=stamp[first],
+        out=np.minimum.reduceat(out, first),
+        bad=bad,
+        e_board=board[take],
+        e_legs=legs[take],
+        e_odds=odds[take],
+        e_hi=hi[take],
     )
-    return _Grid(boards, stamp, times, upto_d, used, money, lq_win, lq_place)
 
 
-def _levels(grid: _Grid, races: _Races, lq: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """n x G levels and codes: ln share on the board used at each point."""
-    used = grid.used[races.code]
-    values = np.take_along_axis(lq, np.maximum(used, 0), axis=1)
-    values = np.where(used >= 0, values, np.nan)
-    codes = np.where(used < 0, NY, np.where(np.isnan(values), NP, OK))
-    return values, codes
+def _concat_boards(sets: list[_Boards]) -> tuple[_Boards, np.ndarray]:
+    """The boards of `sets` one after another (entries re-pointed) and each board's set."""
+    offsets = np.cumsum([0, *(s.size for s in sets)])
+    joined = _Boards(
+        *(np.concatenate([getattr(s, n) for s in sets]) for n in ("race", "pool", "stamp", "out")),
+        np.concatenate([s.bad for s in sets]),
+        np.concatenate([s.e_board + o for s, o in zip(sets, offsets[:-1], strict=True)]),
+        np.concatenate([s.e_legs for s in sets]),
+        np.concatenate([s.e_odds for s in sets]),
+        np.concatenate([s.e_hi for s in sets]),
+    )
+    carrier = np.repeat(np.arange(len(sets)), [s.size for s in sets])
+    return joined, carrier
+
+
+def _stream(sets: list[_Boards]) -> _Boards:
+    """The carriers' boards as one stream: a stamp several carriers hold is one board when they
+    price the same combinations at equal prices, else quarantined (as is a stamp a carrier's own
+    captures quarantine); quarantined and unpriced boards are dropped, the rest kept with their
+    entries."""
+    joined, carrier = _concat_boards(sets)
+    nb = joined.size
+    if nb == 0:
+        return joined
+    order = np.lexsort((carrier, joined.stamp, joined.pool, joined.race))
+    r, p, s = joined.race[order], joined.pool[order], joined.stamp[order]
+    new = np.ones(nb, dtype=bool)
+    new[1:] = (r[1:] != r[:-1]) | (p[1:] != p[:-1]) | (s[1:] != s[:-1])
+    group = np.empty(nb, dtype=np.int64)
+    group[order] = np.cumsum(new) - 1
+    n_groups = int(group.max()) + 1
+    size = np.bincount(group, minlength=n_groups)
+    bad = np.zeros(n_groups, dtype=bool)
+    np.logical_or.at(bad, group, joined.bad)
+    shared = size[group] > 1
+    if shared.any():
+        # compare the shared boards' entries: each (group, legs) once per carrier, equal prices
+        e = np.flatnonzero(shared[joined.e_board])
+        eg = group[joined.e_board[e]]
+        legs = joined.e_legs[e]
+        o = joined.e_odds[e]
+        h = np.where(np.isfinite(joined.e_hi[e]), joined.e_hi[e], -1.0)
+        k = np.lexsort((carrier[joined.e_board[e]], legs[:, 2], legs[:, 1], legs[:, 0], eg))
+        eg, legs, o, h = eg[k], legs[k], o[k], h[k]
+        start = np.ones(len(eg), dtype=bool)
+        start[1:] = (eg[1:] != eg[:-1]) | (legs[1:] != legs[:-1]).any(axis=1)
+        combo = np.cumsum(start) - 1
+        count = np.bincount(combo)
+        first = np.flatnonzero(start)
+        differs = np.zeros(len(eg), dtype=bool)
+        differs[1:] = ~start[1:] & ((o[1:] != o[:-1]) | (h[1:] != h[:-1]))
+        bad[eg[first[count != size[eg[first]]]]] = True  # a combination one carrier lacks
+        bad[eg[differs]] = True
+    keep_first = np.zeros(nb, dtype=bool)
+    keep_first[order[new]] = True  # each group's first carrier holds the board's entries
+    priced = np.bincount(joined.e_board, minlength=nb) > 0
+    keep = keep_first & ~bad[group] & priced
+    new_id = np.full(nb, -1, dtype=np.int64)
+    new_id[keep] = np.arange(int(keep.sum()))
+    e_keep = keep[joined.e_board]
+    out = _Boards(
+        joined.race[keep],
+        joined.pool[keep],
+        joined.stamp[keep],
+        joined.out[keep],
+        np.zeros(int(keep.sum()), dtype=bool),
+        new_id[joined.e_board[e_keep]],
+        joined.e_legs[e_keep],
+        joined.e_odds[e_keep],
+        joined.e_hi[e_keep],
+    )
+    resort = np.lexsort((out.e_legs[:, 2], out.e_legs[:, 1], out.e_legs[:, 0], out.e_board))
+    out.e_board, out.e_legs = out.e_board[resort], out.e_legs[resort]
+    out.e_odds, out.e_hi = out.e_odds[resort], out.e_hi[resort]
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Combinations
+# ---------------------------------------------------------------------------------------------
+
+
+def _legs_of(texts: list[str]) -> np.ndarray:
+    """Per text 'a', 'a,b' or 'a,b,c' (positive numbers, any separator) its numbers, -1 unused or
+    unreadable (n x 3)."""
+    found = (
+        pd.Series(texts, dtype=object)
+        .astype(str)
+        .str.extract(r"^\s*(\d+)(?:\D+(\d+))?(?:\D+(\d+))?\s*$")
+    )
+    numbers = found.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float).reshape(-1, 3)
+    return np.where(np.isfinite(numbers) & (numbers > 0), numbers, -1).astype(np.int64)
+
+
+def _normalised(pool: np.ndarray, legs: np.ndarray, races: _Races, race: np.ndarray) -> np.ndarray:
+    """Per row whether its legs are a readable combination of its pool (horses on the race's card;
+    Bracket Quinella brackets), and `legs` put in each pool's order in place (sorted but for
+    Exacta)."""
+    n_legs = np.array([_LEGS[p] for p in POOLS])[pool]
+    ok = (race >= 0) & np.all((legs >= 1) == (np.arange(3)[None, :] < n_legs[:, None]), axis=1)
+    bracket = pool == POOLS.index("BRACKET_QUINELLA")
+    pair = ok & (n_legs == 2) & (pool != POOLS.index("FORECAST"))
+    a, b = legs[pair, 0], legs[pair, 1]
+    legs[pair, 0], legs[pair, 1] = np.minimum(a, b), np.maximum(a, b)
+    three = ok & (n_legs == 3)
+    legs[three] = np.sort(legs[three], axis=1)
+    two_differ = legs[:, 0] != legs[:, 1]
+    distinct = np.where(n_legs == 2, two_differ, two_differ & (legs[:, 1] != legs[:, 2]))
+    ok &= (n_legs == 1) | distinct | bracket
+    width = races.slot.shape[1]
+    for i in range(3):
+        leg = legs[:, i]
+        row = races.slot[np.maximum(race, 0), np.clip(leg, 0, width - 1)]
+        ok &= bracket | (leg < 1) | ((leg < width) & (row >= 0))
+    return ok
+
+
+# ---------------------------------------------------------------------------------------------
+# Our logs
+# ---------------------------------------------------------------------------------------------
+
+_LOG_COLUMNS = [
+    "race_id",
+    "pool",
+    "combination",
+    "snapshot_utc",
+    "fetched_utc",
+    "source_update_utc",
+    "odds",
+    "odds_hi",
+    "status_raw",
+]
+
+
+def _log_captures(logs: pd.DataFrame, races: _Races) -> tuple[_Captures, np.ndarray]:
+    """The captures of the races whose log rows carry fetch times, and per race whether it is one
+    of them. A logged board is one (race, pool, page clock floored to the minute), out at the
+    earliest fetch of its captures (`fetched_utc`, else `snapshot_utc`); a row without a page clock
+    (the final board) or a pool total makes no board."""
+    logged = np.zeros(races.count, dtype=bool)
+    if logs is None or len(logs) == 0 or races.count == 0:
+        return _Captures.concat([]), logged
+    race_codes, race_ids = pd.factorize(logs["race_id"].astype(str), use_na_sentinel=True)
+    race = races.ids.get_indexer(race_ids)[race_codes]
+    race = np.where(race_codes >= 0, race, -1)
+    pool_codes, pool_names = pd.factorize(logs["pool"].astype(str))
+    pool = np.array([POOLS.index(p) if p in POOLS else -1 for p in pool_names])[pool_codes]
+    combo_codes, combo_names = pd.factorize(logs["combination"].astype(str))
+    total = np.array([c == POOL_TOTAL for c in combo_names], dtype=bool)[combo_codes]
+    fetched = _ns(logs["fetched_utc"])
+    keep = (race >= 0) & (pool >= 0) & ~total
+    hit = keep & (fetched != _NAT)
+    logged[np.unique(race[hit])] = True
+    clock = _ns(logs["source_update_utc"])
+    keep &= logged[np.maximum(race, 0)] & (clock != _NAT)
+    if not keep.any():
+        return _Captures.concat([]), logged
+    idx = np.flatnonzero(keep)
+    race, pool = race[idx], pool[idx]
+    stamp = clock[idx] // _NS_MIN * _NS_MIN
+    snapshot = _ns(logs["snapshot_utc"])[idx]
+    seen = np.where(fetched[idx] != _NAT, fetched[idx], snapshot)
+    legs = _legs_of(list(combo_names))[combo_codes[idx]].copy()
+    ok = _normalised(pool, legs, races, race)
+    scratched = is_scratch(logs["status_raw"].iloc[idx]).to_numpy()
+    odds = np.where(scratched, np.nan, _f32(_num(logs["odds"].iloc[idx])))
+    hi = np.where(scratched, np.nan, _f32(_num(logs["odds_hi"].iloc[idx])))
+    captures = _Captures(race, pool, stamp, snapshot, legs, odds, hi, seen)
+    return captures.where(ok), logged
+
+
+def _log_path(day: date) -> Path:
+    return paths.data_dir() / "processed" / "jra" / "odds_timeseries" / f"{day.isoformat()}.parquet"
+
+
+def _read_log(day: date) -> pd.DataFrame | None:
+    """The day's compacted log (its columns the concept reads), None without one; never opened
+    for a holdout day."""
+    if holdout.is_holdout_day(COUNTRY, day):
+        return None
+    path = _log_path(day)
+    if not path.is_file():
+        return None
+    add_input(path)
+    wanted = [("pool", "in", list(POOLS))]  # a pool the concept has no feature on is never read
+    return pq.read_table(path, columns=_LOG_COLUMNS, filters=wanted).to_pandas()
+
+
+# ---------------------------------------------------------------------------------------------
+# The carriers: JRA-VAN grid blocks and pairs, Team-Nave's store table
+# ---------------------------------------------------------------------------------------------
+
+
+def _lags() -> dict[int, int]:
+    """Each pool's lag (ns) of the logger lag model; #791's and Team-Nave's lag files are never
+    read."""
+    path = paths.reports_dir() / LOGGER_LAG_FILE
+    lags = {POOLS.index(p): load_board_lag(path, pool=p).lag_s * _NS_S for p in POOLS}
+    add_input(path)
+    return lags
+
+
+def _out(stamp: np.ndarray, pool: np.ndarray, lags: dict[int, int]) -> np.ndarray:
+    lag = np.array([lags[p] for p in range(_NPOOL)], dtype=np.int64)
+    return np.where(stamp != _NAT, stamp + lag[pool], _NAT)
+
+
+_BOARD_COLUMNS = (
+    "stamp_utc",
+    "win_odds",
+    "place_lo",
+    "place_hi",
+    "win_avail_utc",
+    "place_stamp_utc",
+)
+
+
+@dataclass
+class _JvYear:
+    """JRA-VAN's Win and Place boards per grid block (CHECKPOINTS order), aligned to the year's
+    spine rows: per block the Win stamp (_NAT without a Win board), the Place stamp and the
+    odds."""
+
+    win_stamp: list[np.ndarray]
+    place_stamp: list[np.ndarray]
+    win: list[np.ndarray]
+    place_lo: list[np.ndarray]
+    place_hi: list[np.ndarray]
+
+
+def _read_block(block: str, year: int, columns: list[str], index: pd.MultiIndex) -> pd.DataFrame:
+    """`columns` of a runners block's year file aligned to the spine keys `index`."""
+    path = frame_dir() / "runners" / block / f"{year}.parquet"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{path} is missing: `horsetrack japan frame build --year {year} --block {block}`"
+        )
+    add_input(path)
+    frame = pq.read_table(path, columns=[*KEYS, *columns]).to_pandas()
+    keys = pd.MultiIndex.from_frame(frame[list(KEYS)].astype(str))
+    frame = frame.drop(columns=list(KEYS)).set_axis(keys)
+    frame = frame.loc[~frame.index.duplicated(keep="first")]
+    return frame.reindex(index).reset_index(drop=True)
+
+
+def _read_jv(year: int, index: pd.MultiIndex) -> _JvYear:
+    jv = _JvYear([], [], [], [], [])
+    for cp in CHECKPOINTS:
+        block = f"board_{cp}"
+        columns = [f"{block}_{c}" for c in _BOARD_COLUMNS] + [f"has_{block}"]
+        frame = _read_block(block, year, columns, index)
+        has = _num(frame[f"has_{block}"]) == 1
+        win = has & (_ns(frame[f"{block}_win_avail_utc"]) != _NAT)
+        jv.win_stamp.append(np.where(win, _ns(frame[f"{block}_stamp_utc"]), _NAT))
+        jv.place_stamp.append(np.where(has, _ns(frame[f"{block}_place_stamp_utc"]), _NAT))
+        jv.win.append(_f32(_num(frame[f"{block}_win_odds"])))
+        jv.place_lo.append(_f32(_num(frame[f"{block}_place_lo"])))
+        jv.place_hi.append(_f32(_num(frame[f"{block}_place_hi"])))
+    return jv
+
+
+def _jv_captures(
+    jv: _JvYear, idx: np.ndarray, races: _Races, carried: np.ndarray, lags: dict[int, int]
+) -> _Captures:
+    """JRA-VAN's Win and Place registrations of the day's rows `idx` (the day's row order), for
+    the carried races; one capture per grid block."""
+    rows = np.arange(len(idx))
+    race = races.code
+    owner = races.slot[race, np.clip(races.horse, 0, races.slot.shape[1] - 1)] == rows
+    use = owner & (races.horse >= 1) & carried[race]
+    parts = []
+    for j in range(len(CHECKPOINTS)):
+        for pool, stamps, odds, hi in (
+            (_WIN, jv.win_stamp[j][idx], jv.win[j][idx], np.full(len(idx), np.nan)),
+            (_PLACE, jv.place_stamp[j][idx], jv.place_lo[j][idx], jv.place_hi[j][idx]),
+        ):
+            ok = use & (stamps != _NAT)
+            k = int(ok.sum())
+            if not k:
+                continue
+            legs = np.full((k, 3), -1, dtype=np.int64)
+            legs[:, 0] = races.horse[ok]
+            pools = np.full(k, pool, dtype=np.int64)
+            parts.append(
+                _Captures(
+                    race[ok],
+                    pools,
+                    stamps[ok],
+                    np.full(k, j, dtype=np.int64),
+                    legs,
+                    odds[ok],
+                    hi[ok],
+                    _out(stamps[ok], pools, lags),
+                )
+            )
+    return _Captures.concat(parts)
+
+
+@dataclass
+class _Pairs:
+    """A month of `pairs_board`: per row its race_id (categorical), pool, legs, stamp, checkpoint
+    and odds."""
+
+    race_id: pd.Categorical
+    pool: np.ndarray
+    legs: np.ndarray
+    stamp: np.ndarray
+    checkpoint: np.ndarray
+    odds: np.ndarray
+
+
+def _read_pairs(year: int, month: int) -> _Pairs | None:
+    path = frame_dir() / "pairs" / "pairs_board" / f"{year}.parquet"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"{path} is missing: `horsetrack japan frame build --year {year} --block pairs_board`"
+        )
+    add_input(path)
+    low = f"jra:{year:04d}-{month:02d}"
+    high = f"jra:{year:04d}-{month + 1:02d}" if month < 12 else f"jra:{year + 1:04d}"
+    where = (ds.field("race_id") >= low) & (ds.field("race_id") < high)
+    text = ["race_id", "pool", "pair", "checkpoint"]  # read as categories, never per-row text
+    columns = [*text, "stamp_utc", "odds"]
+    table = pq.read_table(path, columns=columns, filters=where, read_dictionary=text)
+    if table.num_rows == 0:
+        return None
+    frame = table.to_pandas()
+    pool_cat = frame["pool"].astype("category")
+    pools = np.array([POOLS.index(p) if p in POOLS else -1 for p in pool_cat.cat.categories])
+    pool = np.where(pool_cat.cat.codes.to_numpy() >= 0, pools[pool_cat.cat.codes.to_numpy()], -1)
+    pair_cat = frame["pair"].astype("category")
+    legs = _legs_of([*map(str, pair_cat.cat.categories), ""])[pair_cat.cat.codes.to_numpy()]
+    cp_cat = frame["checkpoint"].astype("category")
+    cps = np.array(
+        [CHECKPOINTS.index(c) if c in CHECKPOINTS else -1 for c in cp_cat.cat.categories]
+    )
+    checkpoint = np.where(cp_cat.cat.codes.to_numpy() >= 0, cps[cp_cat.cat.codes.to_numpy()], -1)
+    keep = np.isin(pool, [POOLS.index("QUINELLA"), POOLS.index("BRACKET_QUINELLA")])
+    keep &= checkpoint >= 0
+    stamp = _ns(frame["stamp_utc"])
+    keep &= stamp != _NAT
+    return _Pairs(
+        pd.Categorical(frame["race_id"].astype(str))[keep],
+        pool[keep],
+        legs[keep],
+        stamp[keep],
+        checkpoint[keep],
+        _f32(_num(frame["odds"]))[keep],
+    )
+
+
+def _pair_captures(
+    pairs: _Pairs | None, races: _Races, carried: np.ndarray, lags: dict[int, int]
+) -> _Captures:
+    if pairs is None:
+        return _Captures.concat([])
+    categories = pd.Index(pairs.race_id.categories.astype(str))
+    race = races.ids.get_indexer(categories)[pairs.race_id.codes]
+    race = np.where(pairs.race_id.codes >= 0, race, -1)
+    keep = race >= 0
+    keep[keep] &= carried[race[keep]]
+    if not keep.any():
+        return _Captures.concat([])
+    race, pool, legs = race[keep], pairs.pool[keep], pairs.legs[keep].copy()
+    ok = _normalised(pool, legs, races, race)
+    stamp = pairs.stamp[keep]
+    captures = _Captures(
+        race,
+        pool,
+        stamp,
+        pairs.checkpoint[keep],
+        legs,
+        pairs.odds[keep],
+        np.full(len(race), np.nan),
+        _out(stamp, pool, lags),
+    )
+    return captures.where(ok)
+
+
+def _tn_captures(
+    year: int, day: date, races: _Races, carried: np.ndarray, lags: dict[int, int]
+) -> _Captures:
+    """Team-Nave's captures of the day's carried races, every kind of TN_KINDS (one capture per
+    poll, `seq`); the exotic kinds keep their boards from post - EXOTIC_KEEP_MIN on and the latest
+    priced one before (the windows and d lie after T-15)."""
+    if day < TN_FIRST_DAY or not carried.any():
+        return _Captures.concat([])
+    where = (ds.field("race_date") == pa.scalar(day, pa.date32())) & ds.field(
+        "stamp_utc"
+    ).is_valid()
+    parts = []
+    for kind, official in TN_KINDS.items():
+        table = read_year(
+            f"{tn_tables.TABLE}/{kind}/{year:04d}",
+            columns=["race_id", "seq", "stamp_utc", "combination", "odds", "odds_hi", "scratched"],
+            year=year,
+            source=tn_tables.SOURCE,
+            touches_price=True,
+            where=where,
+        )
+        if table.num_rows == 0:
+            continue
+        race_id = pc.dictionary_encode(table.column("race_id")).combine_chunks()
+        known = races.ids.get_indexer(race_id.dictionary.to_pylist())
+        race = known[race_id.indices.to_numpy(zero_copy_only=False)]
+        keep = race >= 0
+        keep[keep] &= carried[race[keep]]
+        if not keep.any():
+            continue
+        combo = pc.dictionary_encode(table.column("combination")).combine_chunks()
+        legs = _legs_of(combo.dictionary.to_pylist())[combo.indices.to_numpy(zero_copy_only=False)]
+        ns = table.column("stamp_utc").cast(pa.timestamp("ns", tz="UTC")).cast(pa.int64())
+        stamp = ns.to_numpy(zero_copy_only=False).astype(np.int64)
+        idx = np.flatnonzero(keep)
+        race, legs, stamp = race[idx], legs[idx].copy(), stamp[idx]
+        pool = np.full(len(idx), POOLS.index(official), dtype=np.int64)
+        ok = _normalised(pool, legs, races, race)
+        scratched = table.column("scratched").to_numpy(zero_copy_only=False)[idx]
+        scratched = pd.Series(scratched).fillna(False).astype(bool).to_numpy()
+        odds = table.column("odds").to_numpy(zero_copy_only=False)[idx].astype(float)
+        hi = table.column("odds_hi").to_numpy(zero_copy_only=False)[idx].astype(float)
+        odds = np.where(scratched, np.nan, _f32(odds))
+        hi = np.where(scratched, np.nan, _f32(hi))
+        seq = table.column("seq").to_numpy(zero_copy_only=False)[idx].astype(np.int64)
+        captures = _Captures(race, pool, stamp, seq, legs, odds, hi, _out(stamp, pool, lags))
+        captures = captures.where(ok)
+        if official not in ("WIN", "PLACE"):
+            captures = captures.where(_recent(captures, races))
+        parts.append(captures)
+    return _Captures.concat(parts)
+
+
+def _recent(c: _Captures, races: _Races) -> np.ndarray:
+    """The rows stamped from post - EXOTIC_KEEP_MIN on, and the rows of each race's latest priced
+    stamp before that."""
+    cutoff = np.where(races.post != _NAT, races.post - EXOTIC_KEEP_MIN * _NS_MIN, _FAR)[c.race]
+    late = c.stamp >= cutoff
+    priced = np.isfinite(c.odds) & (c.odds > 0)
+    before = np.full(races.count, _NAT, dtype=np.int64)
+    early = ~late & priced
+    np.maximum.at(before, c.race[early], c.stamp[early])
+    return late | (c.stamp == before[c.race])
+
+
+# ---------------------------------------------------------------------------------------------
+# Selection: the as-of board of a pool at any instant
+# ---------------------------------------------------------------------------------------------
+
+
+class _Selection:
+    """The stream's records per (race, pool): in order of coming out, the boards that become the
+    as-of board (a later stamp than every board out before); as-of(t) is the last record out by t.
+    Records have strictly increasing stamps and out times."""
+
+    def __init__(self, s: _Boards, races: _Races) -> None:
+        self.s = s
+        self.races = races
+        g = s.race * _NPOOL + s.pool
+        order = np.lexsort((s.stamp, s.out, g))
+        g_o, out_o, st_o = g[order], s.out[order], s.stamp[order]
+        if len(order):
+            top = pd.Series(st_o).groupby(g_o).cummax().to_numpy()
+        else:
+            top = st_o
+        start = np.ones(len(order), dtype=bool)
+        start[1:] = g_o[1:] != g_o[:-1]
+        before = np.empty_like(top)
+        before[:1] = _NAT
+        before[1:] = top[:-1]
+        record = np.flatnonzero(start | (st_o > before))
+        rg, rout = g_o[record], out_o[record]
+        last = np.ones(len(record), dtype=bool)  # boards out at one instant: the latest stamp
+        last[:-1] = (rg[1:] != rg[:-1]) | (rout[1:] != rout[:-1])
+        record = record[last]
+        self.g = g_o[record]
+        self.out = out_o[record]
+        self.stamp = st_o[record]
+        self.board_ids = order[record]
+
+    def find(self, race: np.ndarray, pool: int, t: np.ndarray) -> np.ndarray:
+        """Per query the position of the last record of (race, pool) out by t, -1 none."""
+        race, t = np.asarray(race, dtype=np.int64), np.asarray(t, dtype=np.int64)
+        n = len(self.g)
+        if n == 0 or len(race) == 0:
+            return np.full(len(race), -1, dtype=np.int64)
+        q = race * _NPOOL + pool
+        rank = np.unique(np.concatenate([self.out, t]), return_inverse=True)[1]
+        m = int(rank.max()) + 1
+        rk = self.g * m + rank[:n]
+        qk = q * m + rank[n:]
+        pos = np.searchsorted(rk, qk, side="right") - 1
+        ok = (pos >= 0) & (race >= 0) & (t != _NAT)
+        ok[ok] &= self.g[pos[ok]] == q[ok]
+        return np.where(ok, pos, -1)
+
+    def first(self, race: np.ndarray, pool: int) -> np.ndarray:
+        """Per race the position of the first record of (race, pool), -1 none."""
+        q = np.asarray(race, dtype=np.int64) * _NPOOL + pool
+        pos = np.searchsorted(self.g, q, side="left")
+        ok = pos < len(self.g)
+        ok[ok] &= self.g[pos[ok]] == q[ok]
+        return np.where(ok, pos, -1)
+
+    def board(self, pos: np.ndarray) -> np.ndarray:
+        """The boards at record positions `pos` (-1: none)."""
+        return _take(self.board_ids, pos, -1)
+
+    def at(self, pool: int, t: np.ndarray) -> np.ndarray:
+        """Per race its pool's board as-of t (per race), -1 none."""
+        return self.board(self.find(np.arange(self.races.count), pool, t))
+
+    def opening(self, pool: int) -> np.ndarray:
+        """Per race its pool's first board by stamp among those out by d, -1 none."""
+        out = np.full(self.races.count, -1, dtype=np.int64)
+        s = self.s
+        d = self.races.d[s.race] if s.size else np.array([], dtype=np.int64)
+        idx = np.flatnonzero((s.pool == pool) & (d != _NAT) & (s.out <= d))
+        if len(idx):
+            idx = idx[np.lexsort((s.stamp[idx], s.race[idx]))]
+            head = np.ones(len(idx), dtype=bool)
+            head[1:] = s.race[idx][1:] != s.race[idx][:-1]
+            out[s.race[idx[head]]] = idx[head]
+        return out
 
 
 @dataclass
 class _Window:
-    """Per race, the distinct stamps used in a window: their count, the oldest and newest three
-    (grid columns and stamps, -1 / _NAT where fewer)."""
+    """Per race a pool's boards in a window [s, d]: their count and record positions (oldest,
+    newest three, -1 where fewer), the start s and whether the oldest is the board out by s."""
 
     count: np.ndarray
-    columns: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]  # oldest, s1, s2, s3
-    stamps: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    oldest: np.ndarray
+    s1: np.ndarray
+    s2: np.ndarray
+    s3: np.ndarray
+    s: np.ndarray
+    at_s: np.ndarray
 
 
-def _window(grid: _Grid, races: _Races, minutes: int) -> _Window:
-    used_stamp = grid.used_stamp()
-    d = races.d[:, None]
-    inside = grid.upto_d & (grid.times >= d - minutes * _NS_MIN) & (used_stamp != _NAT)
-    order = np.argsort(grid.times, axis=1, kind="stable")  # time order: stamps never fall
-    stamps = np.take_along_axis(np.where(inside, used_stamp, _NAT), order, axis=1)
-    within = np.take_along_axis(inside, order, axis=1)
-    before = np.maximum.accumulate(np.where(within, stamps, _NAT), axis=1)
-    before = np.concatenate([np.full((len(d), 1), _NAT), before[:, :-1]], axis=1)
-    new = within & (stamps > before)
-    count = new.sum(axis=1)
-    running = np.cumsum(new, axis=1)
-
-    def nth(target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        hit = new & (running == target[:, None])
-        found = hit.any(axis=1) & (target >= 1)
-        at = hit.argmax(axis=1)
-        column = np.where(found, order[np.arange(len(d)), at], -1)
-        stamp = np.where(found, stamps[np.arange(len(d)), at], _NAT)
-        return column, stamp
-
-    oldest, s1, s2, s3 = (nth(t) for t in (np.ones_like(count), count - 2, count - 1, count))
-    return _Window(count, (oldest[0], s1[0], s2[0], s3[0]), (oldest[1], s1[1], s2[1], s3[1]))
+def _window(sel: _Selection, pool: int, minutes: int) -> _Window:
+    races = sel.races
+    r = np.arange(races.count)
+    d = races.d
+    known = d != _NAT
+    late = np.where(known, races.post - LATE_FROM_MIN * _NS_MIN, _NAT)
+    s = np.where(known, np.maximum(d - minutes * _NS_MIN, late), _NAT)
+    pos_d = sel.find(r, pool, d)
+    pos_s = sel.find(r, pool, s)
+    oldest = np.where(pos_s >= 0, pos_s, sel.first(r, pool))
+    oldest = np.where(pos_d >= 0, oldest, -1)
+    count = np.where(pos_d >= 0, pos_d - oldest + 1, 0)
+    return _Window(
+        count,
+        oldest,
+        np.where(count >= 3, pos_d - 2, -1),
+        np.where(count >= 2, pos_d - 1, -1),
+        pos_d,
+        s,
+        (pos_s >= 0) & (pos_d >= 0),
+    )
 
 
-def _at(values: np.ndarray, codes: np.ndarray, column: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per row, the level and code at its race's grid `column` (-1: NaN, NY)."""
-    taken = np.take_along_axis(values, np.maximum(column, 0)[:, None], axis=1)[:, 0]
-    why = np.take_along_axis(codes, np.maximum(column, 0)[:, None], axis=1)[:, 0]
-    return np.where(column >= 0, taken, np.nan), np.where(column >= 0, why, NY)
+# ---------------------------------------------------------------------------------------------
+# Shares on Win and Place boards
+# ---------------------------------------------------------------------------------------------
+
+
+class _Shares:
+    """ln q and rank of each entry of the stream's Win and Place boards, looked up by (board,
+    horse number)."""
+
+    def __init__(self, s: _Boards) -> None:
+        runner = np.isin(s.pool[s.e_board], [_WIN, _PLACE]) if s.size else np.zeros(0, dtype=bool)
+        self.key = s.e_board * _H + np.clip(s.e_legs[:, 0], 0, _H - 1)
+        inv = np.where(runner, 1.0 / np.where(runner, s.e_odds, 1.0), 0.0)
+        total = np.bincount(s.e_board, weights=inv, minlength=s.size)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            self.ln = np.where(
+                runner, np.log(inv / np.where(runner, total[s.e_board], 1.0)), np.nan
+            )
+        rank = np.full(len(s.e_board), np.nan)
+        if runner.any():
+            q = pd.Series(self.ln[runner])
+            rank[runner] = q.groupby(s.e_board[runner]).rank(method="min", ascending=False)
+        self.rank = rank
+
+    def find(self, board: np.ndarray, horse: np.ndarray) -> np.ndarray:
+        """Per query the entry's position, -1 where the board does not price the horse."""
+        board, horse = np.asarray(board), np.asarray(horse)
+        if len(self.key) == 0:
+            return np.full(len(board), -1, dtype=np.int64)
+        k = board * _H + np.clip(horse, 0, _H - 1)
+        pos = np.searchsorted(self.key, k)
+        ok = (board >= 0) & (horse >= 1) & (horse < _H) & (pos < len(self.key))
+        ok[ok] &= self.key[pos[ok]] == k[ok]
+        return np.where(ok, pos, -1)
+
+    def value(
+        self, board: np.ndarray, horse: np.ndarray, what: str = "ln"
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Per row the value on `board` (-1: not yet available) and its code."""
+        pos = self.find(board, horse)
+        values = getattr(self, what)
+        got = np.where(pos >= 0, values[np.maximum(pos, 0)] if len(values) else np.nan, np.nan)
+        return got, np.where(board < 0, NY, np.where(pos < 0, NP, OK))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -850,166 +1412,161 @@ def _init(win_ln: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------------------------
-# Pair boards and Team-Nave snapshots, reduced to the boards used at t15 and d
+# Cross-pool jobs
 # ---------------------------------------------------------------------------------------------
 
-_PAIR_COLUMNS = ("race", "pool", "point", "board", "h1", "h2", "odds")
-_KIND_COLUMNS = ("race", "pool", "point", "board", "h1", "h2", "h3", "odds")
 
+class _CrossPool:
+    """The fits a day's cross-pool features need, one per (pool, board): each starts from the Win
+    shares of the Win board as-of at the pool board's out time, which also split a bracket's
+    strength among its horses (the pool identifies only the bracket's total), so a board's fit is
+    the same whichever feature reads it."""
 
-def _reduced(columns: tuple[str, ...]) -> pd.DataFrame:
-    return pd.DataFrame(
-        {c: np.array([], dtype=float if c == "odds" else np.int64) for c in columns}
-    )
+    def __init__(
+        self, s: _Boards, races: _Races, sel: _Selection, shares: _Shares, bracket: np.ndarray
+    ) -> None:
+        self.s, self.races, self.sel, self.shares, self.bracket = s, races, sel, shares, bracket
+        self.starts = s.entries()
+        self.jobs: dict[tuple, tuple[_Shape, _Job]] = {}
+        self.small: dict[tuple, np.ndarray] = {}  # a field too small to rank: its rows
+        self.results: dict[tuple, np.ndarray | None] = {}
 
+    def need(self, pool: str, boards: np.ndarray) -> None:
+        races = _take(self.s.race, boards, -1)
+        wins = self.sel.board(self.sel.find(races, _WIN, _take(self.s.out, boards, _NAT)))
+        for b, w in zip(boards.tolist(), wins.tolist(), strict=True):
+            if b < 0:
+                continue
+            key = (pool, b)
+            if key in self.jobs or key in self.small:
+                continue
+            made = self._job(pool, b, w)
+            if isinstance(made, np.ndarray):
+                self.small[key] = made
+            else:
+                self.jobs[key] = made
 
-def _point_upto(races: _Races, point: str, decision: str) -> np.ndarray:
-    k = MINUTES[_d_point(decision) if point == "d" else point]
-    return np.where(races.post != _NAT, races.post - k * _NS_MIN, _FAR)
+    def run(self) -> None:
+        self.results = _run(self.jobs)
 
+    def _win_ln(self, rows: np.ndarray, w: int) -> np.ndarray:
+        horse = self.races.horse[rows]
+        return self.shares.value(np.full(len(rows), w), horse)[0]
 
-def _pair_rows(table: pd.DataFrame, races: _Races, decision: str) -> pd.DataFrame:
-    """The pairs of the board used at t15 and at d per race and pool from long pair rows
-    (race_id, pool, pair, checkpoint, stamp_utc, avail_utc, odds; `pairs_board`'s columns): the
-    freshest board (race stamp, the latest over its pairs) at the grid points up to the point out
-    by d, a tie to the later point."""
-    pools = {v: _PAIR_POOL[k] for k, v in PAIR_POOLS.items()}
-    pool = _by_value(table["pool"], lambda v: [pools.get(x, -1) for x in v])
-    point = _by_value(
-        table["checkpoint"], lambda v: [GRID.index(x) if x in GRID else -1 for x in v]
-    )
-    race = _by_value(table["race_id"], lambda v: races.ids.get_indexer(v))
-    legs = _by_value(table["pair"], _two_numbers)
-    keep = (pool >= 0) & (point >= 0) & (race >= 0) & (legs >= 0).all(axis=1)
-    if not keep.any():
-        return _reduced(_PAIR_COLUMNS)
-    t = pd.DataFrame(
-        {
-            "race": race[keep],
-            "pool": pool[keep],
-            "board": point[keep],
-            "stamp": _ns(table["stamp_utc"])[keep],
-            "avail": _ns(table["avail_utc"])[keep],
-            "h1": legs[keep, 0],
-            "h2": legs[keep, 1],
-            "odds": _num(table["odds"])[keep],
-        }
-    )
-    boards = t.groupby(["race", "pool", "board"], sort=True).agg(
-        stamp=("stamp", "max"), avail=("avail", "max")
-    )
-    boards = boards.reset_index()
-    r, g = boards["race"].to_numpy(), boards["board"].to_numpy()
-    stamp, avail = boards["stamp"].to_numpy(), boards["avail"].to_numpy()
-    at = np.empty(len(boards), dtype=np.int64)
-    for j, cp in enumerate(GRID):
-        hit = g == j
-        at[hit] = races.times(cp, stamp)[r[hit]] if cp != "open" else stamp[hit]
-    chosen = []
-    for p, name in enumerate(XP_POINTS):
-        upto = _point_upto(races, name, decision)[r]
-        d = races.d[r]
-        ok = (d != _NAT) & (stamp != _NAT) & (avail != _NAT) & (avail <= d) & (at <= upto)
-        found = boards.loc[ok, ["race", "pool", "board"]].assign(stamp=stamp[ok])
-        found = found.sort_values(["race", "pool", "stamp", "board"], kind="stable")
-        chosen.append(found.groupby(["race", "pool"]).tail(1).assign(point=p))
-    picked = pd.concat(chosen)[["race", "pool", "board", "point"]]
-    rows = t.merge(picked, on=["race", "pool", "board"], how="inner")
-    return rows[list(_PAIR_COLUMNS)]
+    def _job(self, pool: str, b: int, w: int) -> tuple[_Shape, _Job] | np.ndarray:
+        r = int(self.s.race[b])
+        lo, hi = self.starts[b], self.starts[b + 1]
+        legs = self.s.e_legs[lo:hi]
+        odds = self.s.e_hi[lo:hi] if pool == "place_hi" else self.s.e_odds[lo:hi]
+        slot = self.races.slot[r]
+        if pool.startswith("place"):
+            horse = legs[:, 0]
+            inside = (horse >= 0) & (horse < len(slot))
+            rows = np.where(inside, slot[np.clip(horse, 0, len(slot) - 1)], -1)
+            ok = (rows >= 0) & np.isfinite(odds) & (odds > 0)
+            field = rows[ok]
+            k = 3 if len(field) >= 8 else 2 if len(field) >= 5 else 0
+            if not k:
+                return field
+            pi = 1.0 / odds[ok]
+            job = _Job(field, pi / pi.sum(), _init(self._win_ln(field, w)))
+            return _shape(f"top{k}", len(field)), job
+        if pool == "bracket":
+            return self._bracket_job(r, legs[:, :2], odds, w)
+        horses = legs[:, : _LEGS[XP_POOL[pool]]]
+        return self._combination_job(slot, horses, odds, pool, w)
 
+    def _combination_job(
+        self, slot: np.ndarray, legs: np.ndarray, odds: np.ndarray, kind: str, w: int
+    ) -> tuple[_Shape, _Job] | np.ndarray:
+        """A horse-combination pool's fit (its field the runners the priced combinations name), or
+        the field rows when too small to rank."""
+        inside = (legs >= 0) & (legs < len(slot))
+        row = np.where(inside, slot[np.clip(legs, 0, len(slot) - 1)], -1)
+        priced = np.isfinite(odds) & (odds > 0) & (row >= 0).all(axis=1)
+        field_horses = np.unique(legs[priced]) if priced.any() else np.array([], dtype=np.int64)
+        field = slot[field_horses] if len(field_horses) else np.array([], dtype=np.int64)
+        k = _PLACES[kind]
+        if len(field) < k + 1 or priced.sum() < 2:
+            return field
+        position = np.full(len(slot), -1, dtype=np.int64)
+        position[field_horses] = np.arange(len(field_horses))
+        pos = position[legs[priced]]
+        n = len(field)
+        if kind in ("quinella", "wide"):
+            combo = pos.min(axis=1) * n + pos.max(axis=1)
+        elif kind == "exacta":
+            combo = pos[:, 0] * n + pos[:, 1]
+        else:
+            sorted_ = np.sort(pos, axis=1)
+            combo = (sorted_[:, 0] * n + sorted_[:, 1]) * n + sorted_[:, 2]
+        shape = _shape(kind, n)
+        column = shape.lookup[combo]
+        pi = np.zeros(shape.size)
+        hit = column >= 0
+        np.add.at(pi, column[hit], 1.0 / odds[priced][hit])
+        if (pi > 0).sum() < 2:
+            return field
+        return shape, _Job(field, pi / pi.sum(), _init(self._win_ln(field, w)))
 
-def _by_value(values: pd.Series, convert) -> np.ndarray:
-    """`convert` applied once per distinct value of `values` (its categories) and spread back to
-    the rows; a missing value takes the result for an empty text."""
-    series = values if isinstance(values.dtype, pd.CategoricalDtype) else values.astype("category")
-    categories = [str(c) for c in series.cat.categories]
-    mapped = np.asarray(convert([*categories, ""]))
-    return mapped[series.cat.codes.to_numpy()]  # code -1 (missing) takes the last, ""
+    def _bracket_job(
+        self, r: int, brackets: np.ndarray, odds: np.ndarray, w: int
+    ) -> tuple[_Shape, _Job] | np.ndarray:
+        """The Bracket Quinella fit of race r: its field the runners with a bracket that the Win
+        board `w` prices (every runner with a bracket without one), among the brackets the priced
+        pairs name; or the field rows when too small to rank."""
+        mine = self.races.rows_of(r)
+        known = np.isfinite(self.bracket[mine])
+        if w >= 0:
+            known &= np.isfinite(self._win_ln(mine, w))  # priced on the Win board
+        priced = np.isfinite(odds) & (odds > 0)
+        brackets, odds = brackets[priced], odds[priced]
+        named = set(brackets[:, 0].tolist()) | set(brackets[:, 1].tolist())
+        labels = self.bracket[mine]
+        field = mine[known & np.isin(labels, list(named))]
+        if len(field) < 3:
+            return field
+        unique = np.unique(self.bracket[field].astype(np.int64))
+        relabel = {int(b): i for i, b in enumerate(unique)}
+        groups = tuple(relabel[int(b)] for b in self.bracket[field])
+        n = len(field)
+        shape = _shape("bracket", n, groups)
+        x = np.array([relabel.get(int(b), -1) for b in brackets[:, 0]], dtype=np.int64)
+        y = np.array([relabel.get(int(b), -1) for b in brackets[:, 1]], dtype=np.int64)
+        ok = (x >= 0) & (y >= 0)
+        lo, hi = np.minimum(x, y), np.maximum(x, y)
+        column = np.where(ok, shape.lookup[np.where(ok, lo * n + hi, 0)], -1)
+        pi = np.zeros(shape.size)
+        hit = column >= 0
+        np.add.at(pi, column[hit], 1.0 / odds[hit])
+        if (pi > 0).sum() < 2:
+            return field
+        return shape, _Job(field, pi / pi.sum(), _init(self._win_ln(field, w)), groups)
 
-
-def _two_numbers(texts: list[str]) -> np.ndarray:
-    """Per text 'a,b' (two positive numbers, any separator) its numbers, else (-1, -1)."""
-    found = pd.Series(texts, dtype=object).str.extract(r"^\s*(\d+)\D+(\d+)\s*$")
-    numbers = found.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    numbers = np.where(np.isfinite(numbers) & (numbers > 0), numbers, -1)
-    return numbers.astype(np.int64).reshape(-1, 2)
-
-
-def _snapshot_rows(
-    table: pa.Table, races: _Races, decision: str, lag_s: float, pool: int
-) -> pd.DataFrame:
-    """One day's rows of a Team-Nave kind (race_id, seq, stamp_utc, combination, odds,
-    scratched) reduced to the snapshot used at t15 and at d per race: per Team-Nave grid point up
-    to the point, the latest priced snapshot stamped at or before its time (one stamp, its last
-    poll), the freshest of them out (stamp + lag_s) by d."""
-    if table.num_rows == 0:
-        return _reduced(_KIND_COLUMNS)
-    race_id = pc.dictionary_encode(table.column("race_id")).combine_chunks()
-    race = races.ids.get_indexer(race_id.dictionary.to_pylist())[race_id.indices.to_numpy()]
-    combo = pc.dictionary_encode(table.column("combination")).combine_chunks()
-    parsed = pd.Series(combo.dictionary.to_pylist(), dtype=object).str.extract(
-        r"^\s*(\d+)\D+(\d+)(?:\D+(\d+))?\s*$"
-    )
-    numbers = parsed.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    stamp = _ns(table.column("stamp_utc").to_pandas())
-    seq = table.column("seq").to_numpy(zero_copy_only=False).astype(np.int64)
-    odds = _num(table.column("odds").to_pandas())
-    scratched = _flag(table.column("scratched").to_pandas())
-    frame = pd.DataFrame(
-        {
-            "race": race,
-            "stamp": stamp,
-            "seq": seq,
-            "combo": combo.indices.to_numpy(),
-            "odds": odds,
-            "priced": np.isfinite(odds) & (odds > 0) & ~scratched,
-        }
-    )
-    frame = frame.loc[(frame["race"] >= 0) & (frame["stamp"] != _NAT)]
-    last = frame.groupby(["race", "stamp"])["seq"].transform("max")
-    frame = frame.loc[frame["seq"] == last]
-    priced = frame.loc[frame["priced"]]
-    stamps = priced[["race", "stamp"]].drop_duplicates().sort_values(["race", "stamp"])
-    lag = int(round(lag_s * _NS_S))
-    picks = []
-    for r, group in stamps.groupby("race", sort=True):
-        s = group["stamp"].to_numpy()
-        post, d = races.post[r], races.d[r]
-        if post == _NAT:
-            continue
-        for p, name in enumerate(XP_POINTS):
-            upto = _point_upto(races, name, decision)[r]
-            best = _NAT
-            for cp in TN_POINTS:
-                at = post - MINUTES[cp] * _NS_MIN
-                if at > upto:
-                    continue
-                i = np.searchsorted(s, at, side="right") - 1
-                if i >= 0 and s[i] + lag <= d:
-                    best = max(best, int(s[i]))
-            if best != _NAT:
-                picks.append((r, best, p))
-    if not picks:
-        return _reduced(_KIND_COLUMNS)
-    chosen = pd.DataFrame(picks, columns=["race", "stamp", "point"])
-    rows = priced.merge(chosen, on=["race", "stamp"], how="inner")
-    h = numbers[rows["combo"].to_numpy()]
-    return pd.DataFrame(
-        {
-            "race": rows["race"].to_numpy(dtype=np.int64),
-            "pool": np.full(len(rows), pool, dtype=np.int64),
-            "point": rows["point"].to_numpy(dtype=np.int64),
-            "board": rows["stamp"].to_numpy(dtype=np.int64),
-            "h1": np.nan_to_num(h[:, 0], nan=-1).astype(np.int64),
-            "h2": np.nan_to_num(h[:, 1], nan=-1).astype(np.int64),
-            "h3": np.nan_to_num(h[:, 2], nan=-1).astype(np.int64),
-            "odds": rows["odds"].to_numpy(dtype=float),
-        }
-    )
+    def implied(self, pool: str, boards: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per row the ln strength on its race's pool board and its code: no board not yet
+        available, a runner outside the field not published, a field too small or no interior
+        fit structurally undefined."""
+        n = len(self.races.code)
+        values, codes = np.full(n, np.nan), np.full(n, NY, dtype=np.int64)
+        for r in np.flatnonzero(boards >= 0):
+            mine = self.races.rows_of(r)
+            codes[mine] = NP
+            key = (pool, int(boards[r]))
+            if key in self.small:
+                codes[self.small[key]] = UN
+                continue
+            ln_p = self.results.get(key)
+            field = self.jobs[key][1].rows
+            if ln_p is None:
+                codes[field] = UN
+            else:
+                values[field], codes[field] = ln_p, OK
+        return values, codes
 
 
 # ---------------------------------------------------------------------------------------------
-# The build
+# The build of one race day
 # ---------------------------------------------------------------------------------------------
 
 
@@ -1026,314 +1583,188 @@ class _Out:
 
 
 def _build(
-    rows: pd.DataFrame,
-    races: _Races,
-    bracket: np.ndarray,
-    jv: dict[str, _Board],
-    tn: dict[str, _Board],
-    pairs: pd.DataFrame,
-    kinds: pd.DataFrame,
-    decision: str,
+    rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boards, decision: str
 ) -> pd.DataFrame:
-    """The market features of `rows` (keys, race_date, horse_no, post_utc) at `decision`."""
-    code = races.code
+    """The market features of `rows` (keys, horse_no, post_utc) at `decision` from `stream`."""
+    code, horse = races.code, races.horse
     d_point = _d_point(decision)
     jd = GRID.index(d_point)
-    grid = _grid(races, jv, tn)
+    sel = _Selection(stream, races)
+    shares = _Shares(stream)
     out = _Out()
-    levels = {
-        "win": _levels(grid, races, grid.lq_win),
-        "place": _levels(grid, races, grid.lq_place),
-    }
-    windows = {w: _window(grid, races, w) for w in WINDOWS}
-    found = grid.used[:, jd] >= 0
-    stamp_d = np.where(found, grid.used_stamp()[:, jd], races.d)
-    age = np.where(found, (races.d - stamp_d) / _NS_S, np.nan)[code]
-    age_code = np.where(found, OK, NY)[code]
-    for pool, (y, c) in levels.items():
+    times = races.times()
+    upto = (races.d[:, None] != _NAT) & (times <= races.d[:, None])
+    win_board: dict[int, np.ndarray] = {}  # grid column -> per race the Win board held there
+    for side, name in SIDES.items():
+        pool = POOLS.index(name)
+        boards = np.full((races.count, _G), -1, dtype=np.int64)
         for j, cp in enumerate(GRID):
-            out.put(f"{pool}_ln_share_{cp}", y[:, j], c[:, j])
+            if cp == "open":
+                boards[:, j] = sel.opening(pool)
+            else:
+                boards[:, j] = np.where(upto[:, j], sel.at(pool, times[:, j]), -1)
+        if pool == _WIN:
+            win_board = {j: boards[:, j] for j in range(_G)}
+        level = [shares.value(boards[code, j], horse) for j in range(_G)]
+        rank = [shares.value(boards[code, j], horse, "rank") for j in range(_G)]
+        y = np.stack([v for v, _ in level], axis=1)
+        c = np.stack([k for _, k in level], axis=1)
+        for j, cp in enumerate(GRID):
+            out.put(f"{side}_ln_share_{cp}", y[:, j], c[:, j])
+        for j, cp in enumerate(GRID):
+            out.put(f"{side}_rank_{cp}", *rank[j])
         for j in range(1, _G):
-            name = f"{pool}_move_{GRID[j - 1]}_{GRID[j]}"
-            out.put(name, y[:, j] - y[:, j - 1], _first(c[:, j], c[:, j - 1]))
+            name_ = f"{side}_move_{GRID[j - 1]}_{GRID[j]}"
+            out.put(name_, y[:, j] - y[:, j - 1], _first(c[:, j], c[:, j - 1]))
         for a, b in PHASES:
             ja, jb = _point(a, d_point), _point(b, d_point)
-            out.put(f"{pool}_phase_{a}_{b}", y[:, jb] - y[:, ja], _first(c[:, jb], c[:, ja]))
+            out.put(f"{side}_phase_{a}_{b}", y[:, jb] - y[:, ja], _first(c[:, jb], c[:, ja]))
         j20, jo = GRID.index("t20"), GRID.index("open")
         den = y[:, jd] - y[:, jo]
         why = _first(c[:, jd], c[:, j20], c[:, jo])
         why = np.where((why == OK) & (den == 0), UN, why)
         with np.errstate(divide="ignore", invalid="ignore"):
-            out.put(f"{pool}_late_share", (y[:, jd] - y[:, j20]) / den, why)
-        for w, win in windows.items():
+            out.put(f"{side}_late_share", (y[:, jd] - y[:, j20]) / den, why)
+        for w in WINDOWS:
+            win = _window(sel, pool, w)
             count = win.count[code]
+            ends = [win.oldest, win.s1, win.s2, win.s3]
             (y0, c0), (y1, c1), (y2, c2), (y3, c3) = (
-                _at(y, c, column[code]) for column in win.columns
+                shares.value(sel.board(p)[code], horse) for p in ends
             )
-            s0, s1, s2, s3 = (s[code].astype(float) / _NS_MIN for s in win.stamps)
+            s0, s1, s2, s3 = (_take(sel.stamp, p, 0)[code] / _NS_MIN for p in ends)
             with np.errstate(divide="ignore", invalid="ignore"):
                 velocity = (y3 - y0) / (s3 - s0)
                 slope1, slope2 = (y2 - y1) / (s2 - s1), (y3 - y2) / (s3 - s2)
                 accel = 2.0 * (slope2 - slope1) / (s3 - s1)
-            none = np.where(count == 0, NY, OK)
-            v_why = _first(none, np.where(count >= 1, _first(c3, c0), OK))
-            v_why = np.where((v_why == OK) & (count < 2), UN, v_why)
-            a_why = _first(none, np.where(count >= 1, c3, OK))
-            a_why = np.where(count >= 3, _first(a_why, c2, c1), a_why)
-            a_why = np.where((a_why == OK) & (count < 3), UN, a_why)
-            out.put(f"{pool}_velocity_{w}m", velocity, v_why)
-            out.put(f"{pool}_accel_{w}m", accel, a_why)
-            out.put(f"{pool}_updates_{w}m", count.astype(float), none)
-        out.put(f"{pool}_board_age_s", age, age_code)
-    sources = np.array([s == "tn" for s, _, _ in grid.boards], dtype=float)
-    for cp in TN_POINTS:
-        used = grid.used[code, GRID.index(cp)]
-        out.put(f"tn_source_{cp}", sources[np.maximum(used, 0)], np.where(used >= 0, OK, NY))
-    _put_cross_pool(out, rows, races, bracket, grid, levels["win"], pairs, kinds, decision)
-    _put_money(out, races, grid, jv, decision)
+            race_why = np.where(count == 0, NY, np.where(count < 2, UN, OK))
+            out.put(f"{side}_velocity_{w}m", velocity, _first(race_why, c3, c0))
+            accel_why = np.where(count == 0, NY, np.where(count < 3, UN, OK))
+            out.put(f"{side}_accel_{w}m", accel, _first(accel_why, c3, c2, c1))
+            out.put(f"{side}_updates_{w}m", count.astype(float), np.where(count == 0, NY, OK))
+            out.put(f"{side}_elapsed_{w}m", s3 - s0, race_why)
+        at_d = boards[:, jd]
+        age = np.where(at_d >= 0, (races.d - _take(stream.stamp, at_d, 0)) / _NS_S, np.nan)
+        out.put(f"{side}_board_age_s", age[code], np.where(at_d >= 0, OK, NY)[code])
+    _put_cross_pool(out, races, bracket, stream, sel, shares, win_board, decision)
     frame = pd.DataFrame({k: rows[k].to_numpy() for k in KEYS})
     columns = [c for f in FEATURES for c in (f.name, f.name + REASON_SUFFIX)]
     return pd.concat([frame, pd.DataFrame({c: out.columns[c] for c in columns})], axis=1)
 
 
-def _put_money(out: _Out, races: _Races, grid: _Grid, jv: dict[str, _Board], decision: str) -> None:
-    code, n_races = races.code, races.count
-    d_point = _d_point(decision)
-    blocks = [jv[cp] for cp in reversed(GRID)]  # the money board columns' order
-    yen = {
-        pool: np.stack([_race_value(code, n_races, b.pools[pool], b.has) for b in blocks], axis=1)
-        for pool in MONEY_POOLS
-    }
-    used = grid.used_money
-
-    def at(pool: str, j: int) -> tuple[np.ndarray, np.ndarray]:
-        b = used[:, j]
-        value = np.where(b >= 0, yen[pool][np.arange(n_races), np.maximum(b, 0)], np.nan)
-        why = np.where(b < 0, NY, np.where(np.isnan(value), NP, OK))
-        return value[code], why[code]
-
-    logs = {}
-    for pool in MONEY_POOLS:
-        for j, cp in enumerate(GRID):
-            value, why = at(pool, j)
-            why = np.where((why == OK) & (value < 0), NP, why)
-            with np.errstate(invalid="ignore"):
-                logs[pool, j] = (np.log1p(np.where(why == OK, value, 0.0)), why)
-            out.put(f"money_{pool}_log1p_{cp}", *logs[pool, j])
-        for a, b in PHASES:
-            ja, jb = _point(a, d_point), _point(b, d_point)
-            (la, ca), (lb, cb) = logs[pool, ja], logs[pool, jb]
-            out.put(f"money_{pool}_growth_{a}_{b}", lb - la, _first(cb, ca))
-    lq_jv = grid.lq_win[:, :_G]  # the JRA-VAN boards come first, in the money columns' order
-    for a, b in NEW_MONEY:
-        ja, jb = _point(a, d_point), _point(b, d_point)
-        (wa, ca), (wb, cb) = at("win", ja), at("win", jb)
-        qa, qa_why = _share(lq_jv, used[code, ja])
-        qb, qb_why = _share(lq_jv, used[code, jb])
-        why = _first(cb, ca, qb_why, qa_why)
-        why = np.where((why == OK) & (wb == wa), UN, why)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = ((qb * wb - qa * wa) / (wb - wa)) / qa
-        out.put(f"win_new_money_ratio_{a}_{b}", ratio, why)
-    for pool in RATIO_POOLS:
-        (value, why), (win, win_why) = at(pool, GRID.index(d_point)), at("win", GRID.index(d_point))
-        why = _first(why, win_why)
-        why = np.where((why == OK) & ((value <= 0) | (win <= 0)), UN, why)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            out.put(f"money_{pool}_win_ln_ratio_d", np.log(value / win), why)
-
-
-def _share(lq: np.ndarray, used: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per row, the share q on its race's board column `used` and its code."""
-    value = np.exp(np.take_along_axis(lq, np.maximum(used, 0)[:, None], axis=1)[:, 0])
-    value = np.where(used >= 0, value, np.nan)
-    return value, np.where(used < 0, NY, np.where(np.isnan(value), NP, OK))
-
-
 def _put_cross_pool(
     out: _Out,
-    rows: pd.DataFrame,
     races: _Races,
     bracket: np.ndarray,
-    grid: _Grid,
-    win: tuple[np.ndarray, np.ndarray],
-    pairs: pd.DataFrame,
-    kinds: pd.DataFrame,
+    stream: _Boards,
+    sel: _Selection,
+    shares: _Shares,
+    win_board: dict[int, np.ndarray],
     decision: str,
 ) -> None:
-    n = len(rows)
+    code, horse = races.code, races.horse
     d_point = _d_point(decision)
-    columns = {name: _point(name, d_point) for name in XP_POINTS}
-    y_win, c_win = win
-    values = {(pool, p): np.full(n, np.nan) for pool in XP_POOLS for p in XP_POINTS}
-    codes = {(pool, p): np.full(n, NY, dtype=np.int64) for pool in XP_POOLS for p in XP_POINTS}
-    jobs: dict[tuple, tuple[_Shape, _Job]] = {}
-    targets: dict[tuple, list[tuple[str, str]]] = defaultdict(list)
-
-    def field_job(key: tuple, target: tuple[str, str], shape: _Shape, job: _Job) -> None:
-        if key not in jobs:
-            jobs[key] = (shape, job)
-        targets[key].append(target)
-
-    # Place, either end, on the Win board used at the point
-    for end in ("place_lo", "place_hi"):
-        for name, j in columns.items():
-            for r in np.flatnonzero(grid.used[:, j] >= 0):
-                b = int(grid.used[r, j])
-                board = grid.boards[b][2]
-                mine = races.rows_of(r)
-                odds = getattr(board, end)[mine]
-                ok = board.has[mine] & ~board.scratched[mine] & np.isfinite(odds) & (odds > 0)
-                codes[end, name][mine] = NP
-                field = mine[ok]
-                k = 3 if len(field) >= 8 else 2 if len(field) >= 5 else 0
-                if not k:
-                    codes[end, name][field] = UN
-                    continue
-                pi = 1.0 / odds[ok]
-                job = _Job(field, pi / pi.sum(), _init(grid.lq_win[field, b]))
-                field_job((end, r, b), (end, name), _shape(f"top{k}", len(field)), job)
-    # Quinella and Bracket Quinella (JRA-VAN pairs)
-    for (r, pool, p, board), group in pairs.groupby(["race", "pool", "point", "board"]):
-        name, kind = XP_POINTS[p], ("quinella", "bracket")[pool]
-        j, r = columns[name], int(r)
-        mine = races.rows_of(r)
-        codes[kind, name][mine] = NP
-        win_b = int(grid.used[r, j])
-        priced = np.isfinite(group["odds"].to_numpy()) & (group["odds"].to_numpy() > 0)
-        h1, h2 = group["h1"].to_numpy()[priced], group["h2"].to_numpy()[priced]
-        odds = group["odds"].to_numpy()[priced]
-        if kind == "quinella":
-            job = _combination_job(races, r, (h1, h2), odds, "quinella", y_win[:, j])
-            key = (kind, r, int(board), win_b)
-        else:
-            job = _bracket_job(races, r, mine, bracket, grid, win_b, (h1, h2), odds, y_win[:, j])
-            key = (kind, r, int(board), win_b)
-        if isinstance(job, np.ndarray):  # the field, too small to rank
-            codes[kind, name][job] = UN
-            continue
-        field_job(key, (kind, name), *job)
-    # Wide, Exacta and Trio (Team-Nave snapshots)
-    names = {v: k for k, v in _KIND_POOL.items()}
-    for (r, pool, p, board), group in kinds.groupby(["race", "pool", "point", "board"]):
-        name, kind = XP_POINTS[p], names[pool]
-        j, r = columns[name], int(r)
-        mine = races.rows_of(r)
-        codes[kind, name][mine] = NP
-        legs = ("h1", "h2") if kind != "trio" else ("h1", "h2", "h3")
-        horses = tuple(group[h].to_numpy() for h in legs)
-        job = _combination_job(races, r, horses, group["odds"].to_numpy(), kind, y_win[:, j])
-        if isinstance(job, np.ndarray):
-            codes[kind, name][job] = UN
-            continue
-        field_job((kind, r, int(board), int(grid.used[r, j])), (kind, name), *job)
-    for key, ln_p in _run(jobs).items():
-        rows_ = jobs[key][1].rows
-        for target in targets[key]:
-            if ln_p is None:  # no interior fit
-                codes[target][rows_] = UN
-            else:
-                values[target][rows_] = ln_p
-                codes[target][rows_] = OK
-    for pool in TN_KINDS:
-        for p in XP_POINTS:
-            codes[pool, p] = np.where(races.teamnave, codes[pool, p], NEW)
+    jd, j15 = GRID.index(d_point), GRID.index("t15")
+    times = races.times()
+    xp = _CrossPool(stream, races, sel, shares, bracket)
+    plan: dict[str, dict] = {}
     for pool in XP_POOLS:
-        implied = {p: (values[pool, p], codes[pool, p]) for p in XP_POINTS}
-        gaps = {}
-        for p, (v, c) in implied.items():
-            j = columns[p]
-            gaps[p] = (v - y_win[:, j], _first(c, c_win[:, j]))
-        out.put(f"xp_{pool}_ln_implied_d", *implied["d"])
-        out.put(f"xp_{pool}_gap_t15", *gaps["t15"])
-        out.put(f"xp_{pool}_gap_d", *gaps["d"])
-        (gd, cd), (g15, c15) = gaps["d"], gaps["t15"]
-        out.put(f"xp_{pool}_gap_change", gd - g15, _first(cd, c15))
+        p = POOLS.index(XP_POOL[pool])
+        at = {"d": sel.at(p, races.d)}
+        wins = {"d": win_board[jd]}
+        if "gap_t15" in _xp_names(pool):
+            at["t15"] = sel.at(p, times[:, j15])
+            wins["t15"] = win_board[j15]
+        windows = {}
+        for w in WINDOWS:
+            windows[w] = _gap_window(sel, p, w)
+            for end in ("old", "new"):
+                xp.need(pool, windows[w][end][0])
+        for point in at:
+            xp.need(pool, at[point])
+        plan[pool] = {"at": at, "wins": wins, "windows": windows}
+    xp.run()
+    runners = races.runners()
+    for pool in XP_POOLS:
+        at, wins, windows = plan[pool]["at"], plan[pool]["wins"], plan[pool]["windows"]
+        override = np.full(races.count, OK, dtype=np.int64)
+        if pool in TN_ONLY:
+            override = np.where(races.teamnave, OK, NEW)
+        if pool == "bracket":
+            override = np.where(runners < BRACKET_MIN_RUNNERS, UN, override)
+        override = override[code]
+
+        def gap(boards: np.ndarray, win: np.ndarray, pool: str = pool) -> tuple:
+            implied, why = xp.implied(pool, boards)
+            share, share_why = shares.value(win[code], horse)
+            return implied - share, _first(why, share_why)
+
+        implied, why = xp.implied(pool, at["d"])
+        out.put(f"xp_{pool}_ln_implied_d", implied, _first(override, why))
+        gaps = {point: gap(at[point], wins[point]) for point in at}
+        out.put(f"xp_{pool}_gap_d", gaps["d"][0], _first(override, gaps["d"][1]))
+        if "t15" in gaps:
+            out.put(f"xp_{pool}_gap_t15", gaps["t15"][0], _first(override, gaps["t15"][1]))
+            change = gaps["d"][0] - gaps["t15"][0]
+            out.put(f"xp_{pool}_gap_change", change, _first(override, gaps["d"][1], gaps["t15"][1]))
+        for w, win in windows.items():
+            (g_old, c_old), (g_new, c_new) = gap(*win["old"]), gap(*win["new"])
+            minutes = (win["stamp_new"] - win["stamp_old"]) / _NS_MIN
+            race_why = np.where(win["pool_count"] == 0, NY, np.where(win["usable"] == 0, NY, OK))
+            race_why = np.where((race_why == OK) & (win["usable"] < 2), UN, race_why)
+            race_why = _first(override, race_why[code])
+            with np.errstate(divide="ignore", invalid="ignore"):
+                velocity = (g_new - g_old) / minutes[code]
+            out.put(f"xp_{pool}_gap_velocity_{w}m", velocity, _first(race_why, c_new, c_old))
+            out.put(f"xp_{pool}_gap_elapsed_{w}m", minutes[code], race_why)
 
 
-def _combination_job(
-    races: _Races,
-    r: int,
-    horses: tuple[np.ndarray, ...],
-    odds: np.ndarray,
-    kind: str,
-    win_ln: np.ndarray,
-) -> tuple[_Shape, _Job] | np.ndarray:
-    """A horse-combination pool's fit of race r (its field the runners the priced combinations
-    name), or the field rows when too small to rank."""
-    slot = races.slot[r]
-    legs = np.stack(horses, axis=1)
-    inside = (legs >= 0) & (legs < len(slot))
-    row = np.where(inside, slot[np.clip(legs, 0, len(slot) - 1)], -1)
-    priced = np.isfinite(odds) & (odds > 0) & (row >= 0).all(axis=1)
-    priced &= np.array([len(set(x)) == len(x) for x in legs.tolist()], dtype=bool)
-    field_horses = np.unique(legs[priced]) if priced.any() else np.array([], dtype=np.int64)
-    field = slot[field_horses] if len(field_horses) else np.array([], dtype=np.int64)
-    k = _PLACES[kind]
-    if len(field) < k + 1 or priced.sum() < 2:
-        return field
-    position = np.full(len(slot), -1, dtype=np.int64)
-    position[field_horses] = np.arange(len(field_horses))
-    pos = position[legs[priced]]
-    n = len(field)
-    if kind in ("quinella", "wide"):
-        a, b = pos.min(axis=1), pos.max(axis=1)
-        combo = a * n + b
-    elif kind == "exacta":
-        combo = pos[:, 0] * n + pos[:, 1]
-    else:
-        s = np.sort(pos, axis=1)
-        combo = (s[:, 0] * n + s[:, 1]) * n + s[:, 2]
-    shape = _shape(kind, n)
-    column = shape.lookup[combo]
-    pi = np.zeros(shape.size)
-    hit = column >= 0
-    np.add.at(pi, column[hit], 1.0 / odds[priced][hit])
-    if (pi > 0).sum() < 2:
-        return field
-    return shape, _Job(field, pi / pi.sum(), _init(win_ln[field]))
+def _gap_window(sel: _Selection, pool: int, minutes: int) -> dict:
+    """Per race the gap velocity's boards of `pool` in [s, d]: the oldest and newest usable board
+    (one whose instant has a Win board out; the instant s for the board out by s, else its out
+    time) each with the Win board as-of at its instant, their stamps and the counts of the pool's
+    boards and of the usable ones."""
+    races = sel.races
+    r = np.arange(races.count)
+    win = _window(sel, pool, minutes)
+    win_out = _take(sel.out, sel.first(r, _WIN), _FAR)  # the race's first Win board out
+
+    def instant(pos: np.ndarray) -> np.ndarray:
+        own = _take(sel.out, pos, _NAT)
+        return np.where((pos >= 0) & (pos == win.oldest) & win.at_s, win.s, own)
+
+    oldest, newest = win.oldest, win.s3
+    # the instants rise along the window's boards: the usable ones are its boards from the first
+    # whose instant has a Win board out
+    later = sel.find(r, pool, np.where(win_out == _FAR, _FAR, win_out - 1)) + 1
+    usable_from = np.where(instant(oldest) >= win_out, oldest, np.maximum(oldest + 1, later))
+    usable = np.where((newest >= 0) & (usable_from <= newest), newest - usable_from + 1, 0)
+    old = np.where(usable > 0, usable_from, -1)
+    new = np.where(usable > 0, newest, -1)
+    return {
+        "old": (sel.board(old), sel.at(_WIN, instant(old))),
+        "new": (sel.board(new), sel.at(_WIN, instant(new))),
+        "stamp_old": _take(sel.stamp, old, 0),
+        "stamp_new": _take(sel.stamp, new, 0),
+        "pool_count": win.count,
+        "usable": usable,
+    }
 
 
-def _bracket_job(
-    races: _Races,
-    r: int,
-    mine: np.ndarray,
+def _day(
+    rows: pd.DataFrame,
     bracket: np.ndarray,
-    grid: _Grid,
-    win_b: int,
-    brackets: tuple[np.ndarray, np.ndarray],
-    odds: np.ndarray,
-    win_ln: np.ndarray,
-) -> tuple[_Shape, _Job] | np.ndarray:
-    """The Bracket Quinella fit of race r: its field the runners with a bracket that the Win
-    board used at the point prices (every runner with a bracket without that board), among the
-    brackets the priced pairs name; or the field rows when too small to rank."""
-    known = np.isfinite(bracket[mine])
-    if win_b >= 0:
-        board = grid.boards[win_b][2]
-        known &= board.has[mine] & ~board.scratched[mine] & np.isfinite(board.win[mine])
-        known &= board.win[mine] > 0
-    named = set(brackets[0].tolist()) | set(brackets[1].tolist())
-    labels = bracket[mine]
-    field = mine[known & np.isin(labels, list(named))]
-    if len(field) < 3:
-        return field
-    unique = np.unique(bracket[field].astype(np.int64))
-    relabel = {int(b): i for i, b in enumerate(unique)}
-    groups = tuple(relabel[int(b)] for b in bracket[field])
-    n = len(field)
-    shape = _shape("bracket", n, groups)
-    x = np.array([relabel.get(int(b), -1) for b in brackets[0]], dtype=np.int64)
-    y = np.array([relabel.get(int(b), -1) for b in brackets[1]], dtype=np.int64)
-    ok = (x >= 0) & (y >= 0)
-    lo, hi = np.minimum(x, y), np.maximum(x, y)
-    column = np.where(ok, shape.lookup[np.where(ok, lo * n + hi, 0)], -1)
-    pi = np.zeros(shape.size)
-    hit = column >= 0
-    np.add.at(pi, column[hit], 1.0 / odds[hit])
-    if (pi > 0).sum() < 2:
-        return field
-    return shape, _Job(field, pi / pi.sum(), _init(win_ln[field]), groups)
+    decision: str,
+    logs: pd.DataFrame | None,
+    carriers: Callable[[_Races, np.ndarray], list[_Boards]] | None,
+) -> pd.DataFrame:
+    """One race day's features: its logged races from `logs`, the others from `carriers`."""
+    races = _races(rows, decision)
+    captures, logged = _log_captures(logs, races)
+    sets = [_merge_captures(captures, unpriced_conflicts=True)]
+    if carriers is not None and (~logged).any():
+        sets += carriers(races, ~logged)
+    return _build(rows, races, bracket, _stream(sets), decision)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1341,111 +1772,52 @@ def _bracket_job(
 # ---------------------------------------------------------------------------------------------
 
 
-def _read_block(block: str, year: int, columns: list[str], index: pd.MultiIndex) -> pd.DataFrame:
-    """`columns` of a runners block's year file aligned to the spine keys `index`."""
-    path = frame_dir() / "runners" / block / f"{year}.parquet"
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"{path} is missing: `horsetrack japan frame build --year {year} --block {block}`"
+def _carriers(
+    year: int, day: date, idx: np.ndarray, jv: _JvYear, pairs: _Pairs | None, lags: dict
+) -> Callable[[_Races, np.ndarray], list[_Boards]]:
+    def boards(races: _Races, carried: np.ndarray) -> list[_Boards]:
+        jv_captures = _Captures.concat(
+            [
+                _jv_captures(jv, idx, races, carried, lags),
+                _pair_captures(pairs, races, carried, lags),
+            ]
         )
-    add_input(path)
-    frame = pq.read_table(path, columns=[*KEYS, *columns]).to_pandas()
-    keys = pd.MultiIndex.from_frame(frame[list(KEYS)].astype(str))
-    frame = frame.drop(columns=list(KEYS)).set_axis(keys)
-    frame = frame.loc[~frame.index.duplicated(keep="first")]
-    return frame.reindex(index).reset_index(drop=True)
+        return [
+            _merge_captures(jv_captures, unpriced_conflicts=False),
+            _merge_captures(_tn_captures(year, day, races, carried, lags), unpriced_conflicts=True),
+        ]
 
-
-def _block_board(frame: pd.DataFrame, block: str, pools: bool) -> _Board:
-    has = _num(frame[f"has_{block}"]) == 1
-    return _Board(
-        stamp=np.where(has, _ns(frame[f"{block}_stamp_utc"]), _NAT),
-        avail=np.where(has, _ns(frame[f"{block}_avail_utc"]), _NAT),
-        win=_num(frame[f"{block}_win_odds"]),
-        place_lo=_num(frame[f"{block}_place_lo"]),
-        place_hi=_num(frame[f"{block}_place_hi"]),
-        scratched=_flag(frame[f"{block}_scratched"]),
-        has=has,
-        pools={p: _num(frame[f"{block}_{c}"]) for p, c in MONEY_POOLS.items()} if pools else {},
-    )
-
-
-def _read_pairs(year: int, races: _Races, decision: str) -> pd.DataFrame:
-    """`pairs_board` of `year`, a month at a time, reduced to the boards used."""
-    path = frame_dir() / "pairs" / "pairs_board" / f"{year}.parquet"
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"{path} is missing: `horsetrack japan frame build --year {year} --block pairs_board`"
-        )
-    add_input(path)
-    columns = ["race_id", "pool", "pair", "checkpoint", "stamp_utc", "avail_utc", "odds"]
-    parts = []
-    for month in range(1, 13):
-        low = f"jra:{year:04d}-{month:02d}"
-        high = f"jra:{year:04d}-{month + 1:02d}" if month < 12 else f"jra:{year + 1:04d}"
-        where = (
-            (ds.field("race_id") >= low)
-            & (ds.field("race_id") < high)
-            & ds.field("checkpoint").isin(list(GRID))
-        )
-        text = ["race_id", "pool", "pair", "checkpoint"]  # read as categories, never per-row text
-        table = pq.read_table(path, columns=columns, filters=where, read_dictionary=text)
-        if table.num_rows:
-            parts.append(_pair_rows(table.to_pandas(), races, decision))
-    return pd.concat(parts, ignore_index=True) if parts else _reduced(_PAIR_COLUMNS)
-
-
-def _read_kinds(year: int, rows: pd.DataFrame, races: _Races, decision: str) -> pd.DataFrame:
-    """The Team-Nave kinds' snapshots used, a race day at a time from TN_FIRST_DAY."""
-    days = sorted(d for d in set(pd.to_datetime(rows["race_date"]).dt.date) if d >= TN_FIRST_DAY)
-    if not days:
-        return _reduced(_KIND_COLUMNS)
-    lag = tn_parity.load_lag()
-    add_input(tn_parity.lag_path())
-    parts = []
-    for pool, kind in TN_KINDS.items():
-        for day in days:
-            where = (ds.field("race_date") == pa.scalar(day, pa.date32())) & ds.field(
-                "stamp_utc"
-            ).is_valid()
-            table = read_year(
-                f"{tn_tables.TABLE}/{kind}/{year:04d}",
-                columns=["race_id", "seq", "stamp_utc", "combination", "odds", "scratched"],
-                year=year,
-                source=tn_tables.SOURCE,
-                touches_price=True,
-                where=where,
-            )
-            parts.append(_snapshot_rows(table, races, decision, lag.lag_s, _KIND_POOL[pool]))
-    return pd.concat(parts, ignore_index=True) if parts else _reduced(_KIND_COLUMNS)
+    return boards
 
 
 def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
-    """The history builder: the year's spine (holdout days dropped) in, its rows out."""
+    """The history builder: the year's spine (holdout days dropped) in, its rows out, one race day
+    at a time."""
     check_decision(decision)
     rows = spine.reset_index(drop=True)
     index = pd.MultiIndex.from_frame(rows[list(KEYS)].astype(str))
-    races = _races(rows, decision)
+    lags = _lags()
     bracket = _num(_read_block("card", year, ["bracket"], index)["bracket"])
-    jv = {}
-    for cp in GRID:
-        block = f"board_{cp}"
-        names = [*_BOARD, *MONEY_POOLS.values()]
-        columns = [f"{block}_{c}" for c in names] + [f"has_{block}"]
-        jv[cp] = _block_board(_read_block(block, year, columns, index), block, pools=True)
-    tn = {}
-    if year >= TN_FIRST_DAY.year:
-        for cp in TN_POINTS:
-            block = f"tn_late_{cp}"
-            columns = [f"{block}_{c}" for c in _BOARD] + [f"has_{block}"]
-            tn[cp] = _block_board(_read_block(block, year, columns, index), block, pools=False)
-    pairs = _read_pairs(year, races, decision)
-    kinds = (
-        _read_kinds(year, rows, races, decision)
-        if year >= TN_FIRST_DAY.year
-        else _reduced(_KIND_COLUMNS)
-    )
-    return _build(rows, races, bracket, jv, tn, pairs, kinds, decision)
+    jv = _read_jv(year, index)
+    days = _day_of(rows["race_id"])
+    parts, positions = [], []
+    for month in sorted({d[:7] for d in days if d}):
+        pairs = _read_pairs(year, int(month[5:7]))
+        for text in sorted({d for d in days if d.startswith(month)}):
+            idx = np.flatnonzero(days == text)
+            day = date.fromisoformat(text)
+            carriers = _carriers(year, day, idx, jv, pairs, lags)
+            frame = _day(rows.iloc[idx], bracket[idx], decision, _read_log(day), carriers)
+            parts.append(frame)
+            positions.append(idx)
+    rest = np.flatnonzero(days == "")
+    if len(rest):
+        parts.append(_day(rows.iloc[rest], bracket[rest], decision, None, None))
+        positions.append(rest)
+    if not parts:
+        return _day(rows, bracket, decision, None, None)
+    out = pd.concat(parts, ignore_index=True)
+    return out.iloc[np.argsort(np.concatenate(positions), kind="stable")].reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1453,88 +1825,9 @@ def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------------------------
 
 
-def _logged_board(got: pd.DataFrame, races: _Races, n: int) -> _Board:
-    """A grid point's board per card row from the logs' rows on it (`DayCheckpoints.rows`)."""
-    board = _empty_board(n, pools=True)
-    race = races.ids.get_indexer(got["race_id"].astype(str))
-    pool, combination = got["pool"].astype(str), got["combination"].astype(str)
-    total = (combination == POOL_TOTAL).to_numpy()
-    horse = _num(combination.where(~total))
-    inside = (race >= 0) & np.isfinite(horse) & (horse >= 0) & (horse < races.slot.shape[1])
-    row = np.full(len(got), -1, dtype=np.int64)
-    row[inside] = races.slot[race[inside], horse[inside].astype(np.int64)]
-    stamp, fetched = _ns(got["snapshot_utc"]), _ns(got["first_fetch"])
-    scratch = is_scratch(got["status_raw"]).to_numpy()
-    odds, high = _num(got["odds"]), _num(got["odds_hi"])
-    # board_<cp> stores its odds as float32
-    odds32 = odds.astype(np.float32).astype(np.float64)
-    high32 = high.astype(np.float32).astype(np.float64)
-    used = np.zeros(len(got), dtype=bool)
-    for name, is_win in (("PLACE", False), ("WIN", True)):  # Win's stamp wins
-        hit = (pool == name).to_numpy() & ~total & (row >= 0)
-        rr = row[hit]
-        used |= hit
-        board.has[rr] = True
-        board.stamp[rr] = stamp[hit]
-        board.scratched[rr] |= scratch[hit]
-        if is_win:
-            board.win[rr] = odds32[hit]
-        else:
-            board.place_lo[rr], board.place_hi[rr] = odds32[hit], high32[hit]
-    board.win = np.where(board.scratched, np.nan, board.win)
-    board.place_lo = np.where(board.scratched, np.nan, board.place_lo)
-    board.place_hi = np.where(board.scratched, np.nan, board.place_hi)
-    in_card = race >= 0
-    for name, column in POOL_COLUMNS.items():
-        hit = (pool == name).to_numpy() & total & in_card
-        used |= hit
-        value = np.full(races.count, np.nan)
-        value[race[hit]] = _num(got["investment"]).astype(float)[hit]
-        board.pools[{v: k for k, v in MONEY_POOLS.items()}[column]] = value[races.code]
-    avail = _race_max(np.where(in_card, race, 0), races.count, fetched, used & in_card)
-    board.avail = np.where(board.has, avail[races.code], _NAT)
-    return board
-
-
-def _logged_pairs(got: pd.DataFrame, cp: str) -> pd.DataFrame:
-    """A grid point's pair rows from the logs' rows on it, in `pairs_board`'s columns: a Quinella
-    pair naming a runner scratched on that board has no odds."""
-    pool, combination = got["pool"].astype(str), got["combination"].astype(str)
-    pairs = got.loc[pool.isin(PAIR_POOLS.values()).to_numpy() & (combination != POOL_TOTAL)]
-    legs = pairs["combination"].astype(str).str.extract(r"^\s*(\d+)\D+(\d+)\s*$")
-    a, b = (pd.to_numeric(legs[i], errors="coerce") for i in (0, 1))
-    quinella = (pairs["pool"].astype(str) == PAIR_POOLS["quinella"]).to_numpy()
-    same = quinella & (a == b).to_numpy()  # a Quinella pair naming one horse twice
-    good = (a.notna() & b.notna() & (a > 0) & (b > 0)).to_numpy() & ~same
-    pairs, a, b, quinella = pairs.loc[good], a[good], b[good], quinella[good]
-    runners = got.loc[pool.isin(["WIN", "PLACE"]).to_numpy() & (combination != POOL_TOTAL)]
-    gone = runners.loc[is_scratch(runners["status_raw"]).to_numpy()]
-    out_of = set(zip(gone["race_id"].astype(str), gone["combination"].astype(str), strict=True))
-    lo, hi = np.minimum(a, b).astype(int), np.maximum(a, b).astype(int)
-    named = np.array(
-        [
-            (rid, str(x)) in out_of or (rid, str(y)) in out_of
-            for rid, x, y in zip(pairs["race_id"].astype(str), lo, hi, strict=True)
-        ],
-        dtype=bool,
-    )
-    odds = np.where(quinella & named, np.nan, _num(pairs["odds"]))
-    return pd.DataFrame(
-        {
-            "race_id": pairs["race_id"].astype(str).to_numpy(),
-            "pool": pairs["pool"].astype(str).to_numpy(),
-            "pair": [f"{x},{y}" for x, y in zip(lo, hi, strict=True)],
-            "checkpoint": cp,
-            "stamp_utc": pairs["snapshot_utc"].to_numpy(),
-            "avail_utc": pairs["first_fetch"].to_numpy(),
-            "odds": odds,
-        }
-    )
-
-
 def live(inputs: dict, decision: str) -> pd.DataFrame:
     """The live builder: `{"card": <the day's spine rows plus "bracket">, "logs": <the day's rows
-    of our logs>}` in; the logs resampled to the grid feed the history's function."""
+    of our logs>}` in; a logged race (its rows carry fetch times) is built as history builds it."""
     card, logs = inputs.get("card"), inputs.get("logs")
     if not isinstance(card, pd.DataFrame) or not isinstance(logs, pd.DataFrame):
         raise ValueError(
@@ -1543,25 +1836,11 @@ def live(inputs: dict, decision: str) -> pd.DataFrame:
         )
     check_decision(decision)
     rows = card.reset_index(drop=True)
-    races = _races(rows, decision)
-    logs = logs.loc[logs["race_id"].astype(str).isin(set(races.ids))].reset_index(drop=True)
-    for column in ("snapshot_utc", "fetched_utc", "post_utc"):
-        logs[column] = pd.to_datetime(logs[column], utc=True)
-    key = [logs["race_id"], logs["pool"], logs["combination"], logs["snapshot_utc"]]
-    logs["first_fetch"] = logs.groupby(key, dropna=False)["fetched_utc"].transform("min")
-    day = DayCheckpoints(logs, lag=load_board_lag())
-    jv, pair_rows = {}, []
-    for cp in GRID:
-        got = day.rows(cp)
-        jv[cp] = _logged_board(got, races, len(rows))
-        pair_rows.append(_logged_pairs(got, cp))
-    pairs = _pair_rows(pd.concat(pair_rows, ignore_index=True), races, decision)
-    bracket = _num(rows["bracket"])
-    return _build(rows, races, bracket, jv, {}, pairs, _reduced(_KIND_COLUMNS), decision)
+    return _day(rows, _num(rows["bracket"]), decision, logs, None)
 
 
 # ---------------------------------------------------------------------------------------------
-# The coverage report
+# The reports
 # ---------------------------------------------------------------------------------------------
 
 
@@ -1588,6 +1867,79 @@ def coverage_report(decision: str, *, path: Path | str, years: Iterable[int] | N
         found[str(year)] = {"rows": len(frame), "features": features}
     text = json.dumps({"concept": NAME, "decision": decision, "years": found}, indent=2)
     return write_report(path, text + "\n", sources=("jravan", "teamnave"))
+
+
+def _same_board(s: _Boards, starts: np.ndarray, a: int, b: int) -> bool:
+    """Whether boards a and b of `s` price the same combinations at equal prices."""
+    ea, eb = slice(starts[a], starts[a + 1]), slice(starts[b], starts[b + 1])
+    if starts[a + 1] - starts[a] != starts[b + 1] - starts[b]:
+        return False
+    hi_a = np.where(np.isfinite(s.e_hi[ea]), s.e_hi[ea], -1.0)
+    hi_b = np.where(np.isfinite(s.e_hi[eb]), s.e_hi[eb], -1.0)
+    return bool(
+        np.array_equal(s.e_legs[ea], s.e_legs[eb])
+        and np.array_equal(s.e_odds[ea], s.e_odds[eb])
+        and np.array_equal(hi_a, hi_b)
+    )
+
+
+def emulation_report(days: Iterable[date], *, path: Path | str) -> Path:
+    """Parity 2: per pool and decision, each race of `days` by the carriers' board at d (as history
+    builds an unlogged race: JRA-VAN and Team-Nave, out at stamp + the pool's lag) against the
+    logs' board at d (out at its first fetch): "same" (one stamp, equal prices), "conflict" (one
+    stamp, prices or membership differ), "older" / "newer" (the carriers' stamp against the logs'),
+    "carrier_missing", "logged_missing" (a race and pool neither holds is not counted). JSON
+    through `write_report`; a holdout day is a ValueError naming it, before anything is read."""
+    wanted = [d if isinstance(d, date) else date.fromisoformat(str(d)) for d in days]
+    for day in wanted:
+        if holdout.is_holdout_day(COUNTRY, day):
+            raise ValueError(f"{day} is a holdout day: it is never emulated, its logs never opened")
+    counts = {p: {dec: dict.fromkeys(CATEGORIES, 0) for dec in DECISIONS} for p in POOLS}
+    lags = _lags() if wanted else {}
+    for year in sorted({d.year for d in wanted}):
+        spine = read_spine(year).to_pandas()
+        index = pd.MultiIndex.from_frame(spine[list(KEYS)].astype(str))
+        jv = _read_jv(year, index)
+        days_of = _day_of(spine["race_id"])
+        for day in [d for d in wanted if d.year == year]:
+            idx = np.flatnonzero(days_of == day.isoformat())
+            if not len(idx):  # a day the frame does not hold yet has no race to count
+                continue
+            rows = spine.iloc[idx].reset_index(drop=True)
+            races = _races(rows, DECISIONS[0])
+            captures, _ = _log_captures(_read_log(day), races)
+            logged = _stream([_merge_captures(captures, unpriced_conflicts=True)])
+            carriers = _carriers(year, day, idx, jv, _read_pairs(year, day.month), lags)
+            carried = _stream(carriers(races, np.ones(races.count, dtype=bool)))
+            for decision in DECISIONS:
+                d = races.post - DECISION_MINUTES[decision] * _NS_MIN
+                d = np.where(races.post != _NAT, d, _NAT)
+                races.d = d
+                _count(counts, decision, races, logged, carried)
+    body = {"concept": NAME, "days": [d.isoformat() for d in wanted], "pools": counts}
+    text = json.dumps(body, indent=2)
+    return write_report(path, text + "\n", sources=("jravan", "teamnave"))
+
+
+def _count(counts: dict, decision: str, races: _Races, logged: _Boards, carried: _Boards) -> None:
+    sel_log, sel_car = _Selection(logged, races), _Selection(carried, races)
+    joined, _ = _concat_boards([logged, carried])
+    starts = joined.entries()
+    for p, pool in enumerate(POOLS):
+        lb, cb = sel_log.at(p, races.d), sel_car.at(p, races.d)
+        for a, b in zip(lb.tolist(), cb.tolist(), strict=True):
+            if a < 0 and b < 0:
+                continue
+            if a < 0:
+                category = "logged_missing"
+            elif b < 0:
+                category = "carrier_missing"
+            elif logged.stamp[a] == carried.stamp[b]:
+                same = _same_board(joined, starts, a, logged.size + b)
+                category = "same" if same else "conflict"
+            else:
+                category = "older" if carried.stamp[b] < logged.stamp[a] else "newer"
+            counts[pool][decision][category] += 1
 
 
 CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live)
