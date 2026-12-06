@@ -639,8 +639,13 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
 
 - The board of a race at `t<k>` (k 3 and 2) is `board.snapshot.live_checkpoint(rows, race_id,
   post_utc=post, k=k, now=post)`, post the spine's post_utc: among the rows fetched by the post
-  whose page clock (in a compacted file, snapshot_utc) is at or before post - k min, the latest of
-  each price by fetch time (docs/specs/board-at-t.md).
+  whose page clock is at or before post - k min, the latest of each price by fetch time
+  (docs/specs/board-at-t.md). The page clock is the row's `source_update_utc` (the JRA page's
+  official as-of time, kept by compaction since #1256), else its snapshot_utc (the capture's time),
+  so one official board polled twice is one board, picked, stamped and aged by its official time.
+- Availability stays the fetch (#1256): each row the board reads is available at the first fetch of
+  the official page it shows (the earliest fetched_utc by the post of the rows with its race,
+  pool, combination and page clock), so a re-poll never moves it.
 - `log_t3`, `log_t2`, runners blocks, per runner (the spine's horse_no):
   - `log_<cp>_stamp_utc` (timestamp[us, UTC]), the page clock of the runner's WIN row on the board
     (its PLACE row's without one; an SCR row counts), and `log_<cp>_age_s` (float64), post - that
@@ -650,7 +655,8 @@ BRACKET_QUINELLA prices and every pool's `__pool__` row), never opened for a hol
   - `log_<cp>_<pool>_pool_yen` (float64) for WIN, PLACE, BRACKET_QUINELLA, QUINELLA,
     QUINELLA_PLACE, FORECAST, TRIO and TIERCE, the pool name lower-cased: the board's total of
     that pool (its own latest `__pool__` row), null where it has none (#802);
-  - `log_<cp>_avail_utc`, the latest fetched_utc among the race's rows the board read;
+  - `log_<cp>_avail_utc`, the latest, over the race's rows the board read, of each row's first
+    fetch of the official page it shows;
   - `has_log_<cp>` (int8): 1 when the runner has a WIN or PLACE row on the board, else 0 with
     every other column null (a race or day without a log, a log starting after the checkpoint, a
     runner the log never names). Counted `rows_without_log_<cp>`.

@@ -32,7 +32,7 @@ venue to `logs/japan/health.log`, ending ` source=<jra|nar>` (`logger/health.py`
 | `odds_hi` | number or null | optional; the upper end of a ranged price (PLACE, QUINELLA_PLACE) |
 | `status_raw` | text or null | the page's own text for the price (time text such as `14時00分現在`, `SCR`) |
 | `page_state` | text or null | optional; the page's selling state (absent in HKTrack logs) |
-| `source_update_utc` | ISO UTC text or null | the source's own "as of" time |
+| `source_update_utc` | ISO UTC text or null | the source's own "as of" time (the page clock); kept by `logger compact` (#1256) |
 | `investment` | number or null | pool-total rows only: the money in the pool |
 | `tickets` | integer | optional; JRA `WIN` and `PLACE` pool-total rows: the 発売票数 printed (#1107) |
 | `carryover` | number or null | optional; WIN5 rows only (race_id `jra:<YYYY-MM-DD>:WIN5`): the carryover in yen |
@@ -65,11 +65,32 @@ tier-1 rows (an 18-runner 3連単 capture alone is 4,896 rows). Readers stream i
 `iter_members` (one decompressed member at a time) rather than `read_rows`:
 - the live board (`board/feed.py`, docs/specs/board-feed.md) keeps tier-1 rows only, row by row;
 - `logger compact` keeps every row, tier 2 and WIN5 included, one Parquet row per logged row, and
-  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row;
+  holds the day column-wise (one Arrow table per member) rather than as one Python dict per row
+  (its columns: the `logger/compact.py` docstring and the section below);
 - `log-day`'s health line keeps one key per pool board (race_id, snapshot_utc, pool, whether a
   `__pool__` row), tier 1 and tier 2: the gap is timed on tier 1's, the pool totals counted on all.
 
 Optional keys are left out of a row, not written as null, when the source does not give them.
+
+### The compacted day keeps the page clock (ticket #1256)
+
+`processed/jra/odds_timeseries/<YYYY-MM-DD>.parquet` carries `source_update_utc`, the page's
+official as-of time, as logged (tz-aware UTC; null when the row has none, never filled from
+`snapshot_utc` or `fetched_utc`). The poller fetches a page every ~20 s while JRA updates it about
+once a minute, so one official board appears under several `snapshot_utc` values (captures) with
+one `source_update_utc`. Readers that time a board by the page (the log blocks, `frame/blocks/
+logs.py`) clock it by `source_update_utc`, else `snapshot_utc` (docs/specs/board-at-t.md), and
+take its availability from the first fetch of that official board. The JRA-VAN series
+(`jravan/timeseries.py`) shares the schema and writes the column null.
+
+Re-compacted 2026-12-06 from the logs on disk (rows; rows with a non-null `source_update_utc`):
+- 2026-11-21: 241,995; 128,728. 2026-11-22: 433,371; 324,850. Both days predate `fetched_utc`,
+  so the log blocks never read them.
+- 2026-11-28: 1,798,916; 1,562,462. 2026-11-30 (from the VM copy): 973,952; 843,999.
+- On every day the null rows are the final-state rows (`is_final_state`) and the pool-total
+  (`__pool__`) rows, plus the `SCR` rows on 2026-11-21 and 2026-11-22; no day lacks the field
+  entirely. 2026-12-05 exists only as a VM copy and is
+  not compacted yet; 2026-11-29 is a holdout day and is not compacted.
 
 ### Every pool every minute from T-20 (ticket #801)
 
