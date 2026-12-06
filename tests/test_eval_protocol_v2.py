@@ -364,7 +364,9 @@ def test_tn_late_reads_the_board_the_shared_rule_picks(tmp_path, monkeypatch):
     picked stamp (never another poll of the same stamp, never a page of dashes); the 10-minute
     path the distinct priced Win boards out by the decision. Races: RA (Win missing at post - 9,
     - 7 and - 4) and RF (post - 8 polled three times, a page of dashes at post - 5 naming horse 2
-    scratched, Place stamped where Win is not)."""
+    scratched, Place stamped where Win is not). #1258 registers rule 3's blocks, so rule 2
+    (`tn_late.block(k, rule=2)`) stands in the registry's place here, as in test_tn_late_blocks'
+    `data` fixture."""
     av = availability()
     import pyarrow.parquet as pq
 
@@ -378,6 +380,8 @@ def test_tn_late_reads_the_board_the_shared_rule_picks(tmp_path, monkeypatch):
     root = (tmp_path / "data").resolve()
     monkeypatch.setenv(paths.DATA_DIR_VAR, str(root))
     tn.hold(monkeypatch, frozenset())
+    module = tn.tn_module()
+    monkeypatch.setattr(module, "BLOCKS", tuple(module.block(k, rule=2) for k in tn.KS))
     tn.world(root, (*tn.RACES, tn.R2020))
     cases = {tn.RA: (9, 7, 4), tn.RF: (10, 8, 6, 5, 4)}
     names = sorted({f"tn_late_t{k}" for ks in cases.values() for k in ks})
