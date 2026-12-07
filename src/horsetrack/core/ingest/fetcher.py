@@ -219,6 +219,7 @@ class Fetcher:
         self._rng = rng if rng is not None else random.Random()
         self._hosts: dict[str, _HostState] = {}
         self.requests_sent = 0
+        self._response_s = 0.0  # the last hop's send to response, on the clock (not the wait)
 
         self._client = self._build_client(
             transport,
@@ -270,6 +271,21 @@ class Fetcher:
             rate = self._rates.get(host, self._rates["default"])
             state = self._hosts[host] = _HostState(rate=rate, next_gap=rate.gap)
         return state
+
+    def set_rate(self, host: str, requests_per_second: float, jitter: float | None = None) -> None:
+        """Change one host's rate for the rest of this Fetcher's life (#1282): its next request
+        waits the new gap from the last one started (the gap already waiting is replaced).
+        `jitter` None keeps the host's jitter. ValueError for a rate that is not positive and
+        finite."""
+        host = host.lower()
+        state = self._host(host)
+        entry = {
+            "requests_per_second": requests_per_second,
+            "jitter": state.rate.jitter if jitter is None else jitter,
+        }
+        state.rate = _rate(host, entry)
+        spread = state.rate.jitter
+        state.next_gap = state.rate.gap * (1.0 + self._rng.uniform(-spread, spread))
 
     def _check_open(self, host: str) -> None:
         state = self._hosts.get(host)
@@ -333,7 +349,9 @@ class Fetcher:
             if auth is not None:
                 auth.apply(request)
             self.requests_sent += 1
+            started = self._clock()
             response = self._client.send(request, follow_redirects=False)
+            self._response_s = self._clock() - started
             if response.next_request is None:
                 return response
             sent, request = request, response.next_request
@@ -425,7 +443,8 @@ class Fetcher:
             _keep_previous(path)
         _write_gzip_atomic(path, body)
         meta = {"http_status": response.status_code, "final_url": str(response.url),
-                "sha256": _sha256(body), "n_bytes": len(body), "from_cache": False}  # fmt: skip
+                "sha256": _sha256(body), "n_bytes": len(body), "from_cache": False,
+                "response_s": self._response_s}  # fmt: skip
         now = datetime.now(timezone.utc)
         return RawPage(
             self.source, task.page_type, task.key, task.url, body, fetched_utc=now, meta=meta
