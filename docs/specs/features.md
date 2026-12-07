@@ -311,10 +311,11 @@ rounded; every price is compared and used at float32 precision. No feature reads
   min (t<k>), 00:00 JST of the race date (eve), 09:00 JST (morning), or the pool's first board
   (open), each point holding the board out by its own time. Points after d, and every feature that
   needs one, are `not_yet_available` (at BET: t1). "d" in a feature is the board out by the instant
-  d itself: t3 at T-3, t10 at T-10; at BET usually the Team-Nave T-2 board (from 2020-09-26), before
+  d itself: t3 at T-3, t10 at T-10; at BET usually the Team-Nave T-3 board (from 2020-09-26; #1300's late lag puts T-2 out after d), before
   that JRA-VAN's last pre-close board (about T-6) with its age.
 - **Availability**: a carried board is out at its stamp + its pool's lag in the logger lag model
-  (no other lag file is read); a logged board (stamp: the page clock to the minute) at its first
+  for the time-to-post band of its stamp (#1300: pre_t20, t20_t6, t6_t2, t2_close; a pool without
+  bands, or an old-format file, one lag for every band; no other lag file is read); a logged board (stamp: the page clock to the minute) at its first
   fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
   otherwise the stamp is quarantined and the latest older board stands in. A race whose log rows
   carry fetch times is built from its logs alone, in history and live alike; other races from the
