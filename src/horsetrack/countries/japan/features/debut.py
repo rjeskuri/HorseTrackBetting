@@ -28,7 +28,13 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.dataset as ds
 
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.features.store import (
     decision_utc,
     development_days,
@@ -155,4 +161,11 @@ def live(inputs: dict, decision: str) -> pd.DataFrame:
     return build(card, decision, last_year)
 
 
-CONCEPT = Concept(name=NAME, features=(IS_DEBUT, FIRST_JRA_RUN), history=history, live=live)
+# fill: the owner's wave-3 rule (2026-12-07, #1287), fold mean by declaration
+CONCEPT = Concept(
+    name=NAME,
+    features=(IS_DEBUT, FIRST_JRA_RUN),
+    history=history,
+    live=live,
+    fill=Fill.FOLD_MEAN,
+)
