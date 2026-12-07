@@ -25,10 +25,12 @@ market, on pre-registered development quarters, every fill fitted inside the fol
   (`core.eval.bootstrap.paired_bootstrap`), and the choice: the first fill of the family's menu
   (simplest first) the best fill does not clearly beat.
 - `build_spec`, `score_study`: the pre-registered spec and the scored study, refused
-  (`SpecNotFrozen`) unless the registry holds exactly that spec frozen; one registry record per
-  family x variant x quarter, failures included.
+  (`SpecNotFrozen`) unless the registry holds exactly that spec frozen under its own family_id
+  (wave 1's identity by default; #1240 runs under its own); one registry record per family x
+  variant x quarter, failures included, carrying the spec's family, hypothesis and ticket.
 
-The real run on the feature store is `studies.missing_values_run`.
+The real run on the feature store is `studies.missing_values_run`; wave 2 (#1240) is
+`studies.missing_values_wave2`.
 """
 
 from __future__ import annotations
@@ -260,15 +262,13 @@ def _design(
     )
 
 
+Design = Callable[[pd.DataFrame, pd.DataFrame], tuple[np.ndarray, np.ndarray]]
+
+
 def _fit_predict(
-    variant: str,
-    train: pd.DataFrame,
-    test: pd.DataFrame,
-    columns: Sequence[str],
-    neutral: Mapping[str, float] | None,
-    ridge: float,
+    design: Design, train: pd.DataFrame, test: pd.DataFrame, ridge: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    xa, xb = _design(variant, train, test, columns, neutral)
+    xa, xb = design(train, test)
     fit = fit_conditional_logit(
         xa,
         _codes(train["race_id"]),
@@ -302,6 +302,32 @@ def fit_variant(
     """The variant's probabilities on `test`, its ridge picked by inner CV on `train` only."""
     if variant == "market":
         return VariantFit(p=test["q"].to_numpy(dtype=float))
+
+    def design(a: pd.DataFrame, b: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        return _design(variant, a, b, columns, neutral)
+
+    return fit_design(
+        design,
+        train,
+        test,
+        penalty_grid=penalty_grid,
+        inner_splits=inner_splits,
+        embargo_days=embargo_days,
+    )
+
+
+def fit_design(
+    design: Design,
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    *,
+    penalty_grid: Sequence[float],
+    inner_splits: int,
+    embargo_days: int,
+) -> VariantFit:
+    """The conditional logit at the market offset on `design(train, other)`'s columns (every
+    transform fitted on its first frame): probabilities on `test`, the ridge picked by pooled
+    inner chronological CV on `train` only, then refitted on all of `train`."""
     splits = inner_folds(train["race_date"], n_splits=inner_splits, embargo_days=embargo_days)
     cv_loss: dict[float, float] = {}
     for ridge in penalty_grid:
@@ -309,9 +335,7 @@ def fit_variant(
         for inner_train, valid in splits:
             vframe = train.iloc[valid]
             try:
-                p, _ = _fit_predict(
-                    variant, train.iloc[inner_train], vframe, columns, neutral, ridge
-                )
+                p, _ = _fit_predict(design, train.iloc[inner_train], vframe, ridge)
             except (ValueError, RuntimeError):
                 total, races = np.inf, 1
                 break
@@ -323,7 +347,7 @@ def fit_variant(
     best = min(cv_loss, key=lambda r: cv_loss[r])
     if not np.isfinite(cv_loss[best]):
         raise RuntimeError("no ridge on the grid gave a finite inner-CV loss")
-    p, coef = _fit_predict(variant, train, test, columns, neutral, best)
+    p, coef = _fit_predict(design, train, test, best)
     return VariantFit(p=p, ridge=best, cv_loss=cv_loss, coef=tuple(float(c) for c in coef))
 
 
@@ -441,9 +465,13 @@ def build_spec(
     inner_splits: int,
     embargo_days: int,
     bootstrap: Mapping[str, Any],
+    family_id: str = FAMILY_ID,
+    hypothesis_id: str = HYPOTHESIS_ID,
+    ticket: int = TICKET,
 ) -> dict:
     """The pre-registered spec, plain JSON; a fill outside the menu, a neutral fill without a
-    neutral value per column, or a decision other than T-10 / T-3 is a ValueError."""
+    neutral value per column, or a decision other than T-10 / T-3 is a ValueError. The study's
+    identity (family, hypothesis, ticket) defaults to wave 1's (#1215)."""
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {DECISIONS}, got {decision!r}")
     if set(menu) != set(families):
@@ -460,9 +488,9 @@ def build_spec(
     if not penalty_grid or any(not float(r) > 0 for r in penalty_grid):
         raise ValueError(f"the penalty grid must hold positive ridges, got {penalty_grid!r}")
     spec = {
-        "family_id": FAMILY_ID,
-        "ticket": TICKET,
-        "hypothesis_id": HYPOTHESIS_ID,
+        "family_id": str(family_id),
+        "ticket": int(ticket),
+        "hypothesis_id": str(hypothesis_id),
         "model": MODEL,
         "baselines": list(BASELINES),
         "families": {k: list(v) for k, v in families.items()},
@@ -505,6 +533,7 @@ def _record(
     variant: str,
     quarter: str,
     *,
+    spec: dict,
     git_sha: str,
     fold_scheme: str,
     sources: tuple[str, ...],
@@ -514,10 +543,10 @@ def _record(
     notes: dict[str, str] | None = None,
 ) -> RunRecord:
     return RunRecord(
-        hypothesis_id=HYPOTHESIS_ID,
-        family_id=FAMILY_ID,
+        hypothesis_id=spec["hypothesis_id"],
+        family_id=spec["family_id"],
         variant=f"{family}:{variant}",
-        ticket=TICKET,
+        ticket=spec["ticket"],
         git_sha=git_sha,
         data_builds=dict(data_builds or {}),
         sources=tuple(sources),
@@ -528,6 +557,13 @@ def _record(
         status=status,
         notes=notes,
     )
+
+
+def require_frozen(registry: Registry, spec: dict) -> None:
+    """`SpecNotFrozen` unless the registry holds exactly `spec` frozen under its family_id."""
+    family_id = spec.get("family_id")
+    if family_id is None or registry.frozen_spec(family_id) != spec:
+        raise SpecNotFrozen(f"freeze {family_id} with this spec before scoring")
 
 
 def score_study(
@@ -541,15 +577,19 @@ def score_study(
     log: Callable[[str], None] | None = None,
 ) -> StudyResult:
     """Fit and score every family's variants per quarter and append one record per family x
-    variant x quarter. Refused before anything is read unless `spec` is frozen.
+    variant x quarter. Refused before anything is read unless `spec` is frozen under its own
+    family_id; the records carry the spec's family, hypothesis and ticket.
 
     A family-quarter where any variant fails is recorded (the failing variants "failed" with the
     error, the others "failed" as not scored) and left out, so every variant keeps one race set."""
-    if registry.frozen_spec(FAMILY_ID) != spec:
-        raise SpecNotFrozen(f"freeze {FAMILY_ID} with this spec before scoring")
+    require_frozen(registry, spec)
     boot = _boot(spec)
     keep = dict(
-        git_sha=git_sha, fold_scheme=fold_scheme(spec), sources=sources, data_builds=data_builds
+        spec=spec,
+        git_sha=git_sha,
+        fold_scheme=fold_scheme(spec),
+        sources=sources,
+        data_builds=data_builds,
     )
     folds = outer_folds(
         frame["race_date"], quarters=spec["quarters"], embargo_days=spec["embargo_days"]

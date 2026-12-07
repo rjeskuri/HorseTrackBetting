@@ -74,7 +74,13 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 from horsetrack.countries.japan.features import form
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.features.store import (
     SPINE,
     decision_utc,
@@ -782,4 +788,6 @@ def live(inputs: dict, decision: str) -> pd.DataFrame:
     return build(card, decision, last_year)
 
 
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live)
+# fill: chosen by the missing-value study, wave 2
+# (#1240, docs/experiments/missing-values-wave2-japan.md)
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live, fill=Fill.FOLD_MEAN)

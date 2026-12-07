@@ -16,6 +16,8 @@ Contract pinned here (`horsetrack.countries.japan.studies.missing_values_run`, a
   freeze appends failed records (each family named in params, the error in notes["error"]) and
   re-raises.
 
+#1240: `study_spec()` stays byte-identical to the spec the #1215 run froze (its registry hash).
+
 Not pinned: the store read behind the default `load`, the report's text, the committed summary.
 """
 
@@ -139,3 +141,19 @@ def test_a_failed_read_after_the_freeze_is_recorded_and_raised(tmp_path):
     assert all(r.status == "failed" for r in records)
     assert all("synthetic store missing" in r.notes.get("error", "") for r in records)
     assert {r.params.get("family") for r in records} == {"alpha"}
+
+
+# The hash the #1215 run froze for `japan-missing-values-v1` in the real run registry (read from
+# the private registry on 2026-12-07). #1240 generalises the machinery; wave 1's spec must not
+# move by a byte, or its frozen family no longer matches what scored it.
+V1_FROZEN_HASH = "4cf67dfe5c9e2713b1eecc358f24bc675b6fe4346a3105b17715be4bf8d8414b"
+
+
+def test_wave_one_spec_is_byte_identical_to_the_frozen_run(tmp_path):
+    spec = run.study_spec()
+    assert (spec["family_id"], spec["hypothesis_id"], spec["ticket"]) == (
+        "japan-missing-values-v1",
+        "E1215",
+        1215,
+    )
+    assert _registry(tmp_path).freeze_family(ms.FAMILY_ID, spec) == V1_FROZEN_HASH

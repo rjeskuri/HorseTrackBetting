@@ -271,12 +271,19 @@ def calibration(result: ms.StudyResult) -> pd.DataFrame:
     return out[["family", *[c for c in out.columns if c != "family"]]]
 
 
-def render_report(result: ms.StudyResult, panel: pd.DataFrame, counts: dict, about: dict) -> str:
+def render_report(
+    result: ms.StudyResult,
+    panel: pd.DataFrame,
+    counts: dict,
+    about: dict,
+    *,
+    ticket: int = ms.TICKET,
+) -> str:
     table = result.table
     overall = table[table["period"] == "all"]
     by_quarter = table[(table["period"] != "all") & (table["subset"] == "all")]
     lines = [
-        f"# Missing-value study, fill per family (Japan, #{ms.TICKET})",
+        f"# Missing-value study, fill per family (Japan, #{ticket})",
         "",
         "Private report (D21: built on JRA-VAN, JRDB and Team-Nave). Gains are per-race winner "
         "log loss of the market (p = q at the decision) minus the variant's (positive: the "
@@ -333,12 +340,13 @@ class RunOutcome:
 
 
 def _failed_records(error: str, git_sha: str, builds: dict[str, str], spec: dict) -> list:
+    """One failed record per staged family, under the spec's family, hypothesis and ticket."""
     return [
         RunRecord(
-            hypothesis_id=ms.HYPOTHESIS_ID,
-            family_id=ms.FAMILY_ID,
+            hypothesis_id=spec["hypothesis_id"],
+            family_id=spec["family_id"],
             variant=f"{family}:none",
-            ticket=ms.TICKET,
+            ticket=spec["ticket"],
             git_sha=git_sha,
             data_builds=dict(builds),
             sources=SOURCES,

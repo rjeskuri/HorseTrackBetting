@@ -177,7 +177,8 @@ def default_registry() -> Registry:
     `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2), `market` (#1212, spec 2.1),
     `connections` (#1236, spec 2.3), `body_weight` (#1238, spec 2.4), `workouts` (#1237, spec 2.4),
     `pedigree` and `attributes` (#1239, spec 2.6). The wave-1 concepts (market, jrdb, form)
-    declare the fill the missing-value study chose (#1215)."""
+    declare the fill the missing-value study chose (#1215), the wave-2 concepts (connections,
+    workouts, body_weight, pedigree, attributes) the fill its wave 2 chose (#1240)."""
     # the concepts declare through this module
     from horsetrack.countries.japan.features import (
         attributes,

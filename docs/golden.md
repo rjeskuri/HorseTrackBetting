@@ -327,6 +327,11 @@ Japan models (`countries/japan/models/`)
   (`features.registry.Fill`) per wave-1 family (market, jrdb, form) on the feature store at T-10, compared by
   paired race log loss against the as-of market on pre-registered quarters, fills fitted inside the folds; the
   choice is each concept's `Concept.fill`; private `reports/missing-values/`.
+- `studies/missing_values_wave2.py` (#1240, `docs/experiments/missing-values-wave2-japan.md`): the same frozen
+  protocol on the wave-2 families (connections, workouts, body_weight, pedigree, attributes), quarters from
+  2013-Q1, one family at a time against the fixed base, then `score_joint`, the assembled policy of all eight
+  families (wave 1 with its declared fill) in one conditional logit per quarter; the choice is each wave-2
+  concept's `Concept.fill`; private `reports/missing-values/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
