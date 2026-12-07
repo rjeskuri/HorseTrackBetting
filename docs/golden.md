@@ -314,6 +314,10 @@ Japan research (`countries/japan/research/`)
 
 Japan models (`countries/japan/models/`)
 - `meta.py` (#87): the C4 meta-model; `stacking.py` (#418, #1026): the level-2 join with provenance checks.
+- `gbm_softmax.py` (#1305): LightGBM on a within-race softmax objective over the offset b·ln q (b the in-fold
+  `condlogit` calibration, ln q also a feature), dead heats at 1/k, floored hessians; `predict` gives p, the
+  race-centred margin f and u; save/load; `fit_rounds` picks the rounds on inner chronological folds and refits
+  at that count. Native NaN is a flagged variant, off by default. Tooling only, no study run.
 - `v0/loader.py` (#120): the fits `current.json` names; `v0/shadow_values.py` (#118): the race-day shadow values
   E[p x O_final] over the nowcast's draws, run by `shadow/day.py` (`japan shadow-day`).
 - Archived by #1227 ([archive-index.md](archive-index.md)): the meld (`meld.py`), the late nowcasts
