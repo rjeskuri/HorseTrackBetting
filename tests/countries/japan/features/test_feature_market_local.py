@@ -4,9 +4,10 @@ times (holdout days are never named, read or opened here; `parity` and `emulatio
 them).
 
 Local only (marker `local`): it reads `$HORSETRACK_DATA_DIR` (the 2026 frame, the market store
-built at T-3 and T-10, and each day's compacted log `processed/jra/odds_timeseries/<day>.parquet`)
-and is skipped where no data directory is set. With the data directory present, a missing
-compacted log or store is a failure: the definition of done asks for parity on both days.
+built at T-3, T-10 and BET (#1290: post - 66 s), and each day's compacted log
+`processed/jra/odds_timeseries/<day>.parquet`) and is skipped where no data directory is set.
+With the data directory present, a missing compacted log or store is a failure: the definition
+of done asks for parity on both days.
 
 The exact replay hands the live builder, per race, only the log rows fetched by that race's
 decision time d = post - k (the card's post; a row without a fetch time never reaches it), as live
@@ -39,9 +40,11 @@ from horsetrack.core.eval.holdout import is_holdout_day
 from horsetrack.countries.japan.features import market
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.read import read_rows
-from horsetrack.countries.japan.features.store import DECISIONS
 from horsetrack.countries.japan.frame.spec import frame_dir
 
+# The decision times: T-3, T-10 and the betting-time decision BET (#1290, post - 66 s), each with
+# its market store built locally.
+DECISIONS = ("T-3", "T-10", "BET")
 LOGGED_DAYS = (date(2026, 11, 28), date(2026, 12, 5))
 CATEGORIES = ("same", "conflict", "older", "newer", "carrier_missing", "logged_missing")
 
@@ -64,7 +67,11 @@ def spine_of(day: date) -> pd.DataFrame:
     return spine.filter(pc.equal(spine["race_date"], day)).to_pandas()
 
 
-DECISION_MIN = {"T-3": 3, "T-10": 10}
+OFFSET = {
+    "T-3": timedelta(minutes=3),
+    "T-10": timedelta(minutes=10),
+    "BET": timedelta(seconds=66),
+}
 
 
 def seen_by(logs: pd.DataFrame, card: pd.DataFrame, decision: str) -> pd.DataFrame:
@@ -73,7 +80,7 @@ def seen_by(logs: pd.DataFrame, card: pd.DataFrame, decision: str) -> pd.DataFra
     reaches live."""
     post = card.drop_duplicates("race_id").set_index("race_id")["post_utc"]
     race = logs["race_id"].astype(str)
-    d = pd.to_datetime(race.map(post), utc=True) - timedelta(minutes=DECISION_MIN[decision])
+    d = pd.to_datetime(race.map(post), utc=True) - OFFSET[decision]
     fetched = pd.to_datetime(logs["fetched_utc"], utc=True)
     keep = (fetched.notna() & d.notna() & (fetched <= d)).to_numpy()
     return logs.loc[keep].reset_index(drop=True)

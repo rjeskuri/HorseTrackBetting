@@ -2,7 +2,9 @@
 
 Contract pinned here (the coder follows it):
 
-- `features.store`: `DECISIONS == ("T-3", "T-10")`; `store_dir()` is
+- `features.store`: `DECISIONS` holds T-3, T-10 and, since #1290, the betting-time decision `BET`
+  (`decision_utc`: post_utc minus 3 min, 10 min, or `bet_offset_s` of
+  `countries/japan/config/decision.yaml`, 66 s); `store_dir()` is
   `<data dir>/features/japan/store`, resolved, refused inside the repository
   (`paths.DataDirInsideRepo`, as `frame_dir()`), before anything is read or written.
   `build_concept(concept, decision, year, *, registry=None)` (None: `default_registry()`) reads the
@@ -56,6 +58,7 @@ from typer.testing import CliRunner
 
 from horsetrack.cli import app
 from horsetrack.core import env, paths
+from horsetrack.core.config import load_country_yaml
 from horsetrack.countries.japan.frame.build import code_version
 
 # isort: split
@@ -63,7 +66,12 @@ from horsetrack.countries.japan.frame.build import code_version
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.read import read_features
 from horsetrack.countries.japan.features.registry import Reason, Registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept, store_dir
+from horsetrack.countries.japan.features.store import (
+    DECISIONS,
+    build_concept,
+    decision_utc,
+    store_dir,
+)
 
 # isort: split
 # (its own block: the sibling helper module)
@@ -71,6 +79,7 @@ import feature_store_synth as syn
 from feature_store_synth import PROBE, PROBE_FLAG, PROBE_X, SAT, SUN
 
 FEATURES = (PROBE_X, PROBE_FLAG)
+BET = "BET"  # the betting-time decision (#1290; its name a ruling of the ticket)
 
 
 @pytest.fixture
@@ -113,8 +122,29 @@ def ordered_keys(frame: pd.DataFrame) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_decision_times_are_t3_and_t10() -> None:
-    assert tuple(DECISIONS) == ("T-3", "T-10")
+def test_decision_times_are_t3_t10_and_the_betting_time_decision() -> None:
+    assert len(DECISIONS) == 3 and set(DECISIONS) == {"T-3", "T-10", BET}
+
+
+def test_the_betting_offset_is_66_seconds_in_config() -> None:
+    """#1290 (owner 2026-12-07): bets go in about post - 1.1 min; 即PAT closes at post - 1."""
+    assert load_country_yaml("japan", "decision")["bet_offset_s"] == 66
+
+
+def test_each_decision_time_is_post_utc_minus_its_offset() -> None:
+    posts = pd.to_datetime(
+        pd.Series(["2004-06-05 03:30:00+00:00", "2021-06-05 01:10:00+00:00", None]), utc=True
+    )
+    rows = pd.DataFrame({"race_id": ["a", "b", "c"], "post_utc": posts})
+    for decision, offset in (
+        ("T-3", pd.Timedelta(minutes=3)),
+        ("T-10", pd.Timedelta(minutes=10)),
+        (BET, pd.Timedelta(seconds=66)),
+    ):
+        got = decision_utc(rows, decision).reset_index(drop=True)
+        assert got[0] == posts[0] - offset, decision
+        assert got[1] == posts[1] - offset, decision
+        assert pd.isna(got[2]), decision  # no post time, no decision time
 
 
 def test_a_build_writes_values_and_reasons_per_concept_decision_and_year(data: Path) -> None:
@@ -172,7 +202,7 @@ def test_a_rebuild_writes_the_same_bytes(data: Path) -> None:
     assert (path.read_bytes(), manifest.read_bytes()) == first
 
 
-@pytest.mark.parametrize("decision", ["T-5", "T-30", "t-3", "T3", "", "T-3 "])
+@pytest.mark.parametrize("decision", ["T-5", "T-30", "t-3", "T3", "", "T-3 ", "bet", "T-1"])
 def test_a_decision_other_than_t3_or_t10_is_refused(data: Path, decision: str) -> None:
     with pytest.raises(ValueError):
         build_concept(PROBE, decision, 2004, registry=probe_registry())
@@ -303,15 +333,35 @@ def test_the_build_command_builds_a_concept_per_decision_and_year(data: Path) ->
     assert ordered_keys(syn.read_store(data, "debut", "T-3", 2003)) == syn.keys_of(2003)
 
 
+def test_the_build_command_builds_at_the_betting_time_decision(data: Path) -> None:
+    """#1290: `--decision BET` writes `<concept>/BET/<YYYY>.parquet`. `debut` reads only runs known
+    from the day after their race, so its BET rows are its T-3 rows (a decision-identical
+    concept's build, reused or rebuilt, holds the same values and reasons)."""
+    result = invoke("--concept", "debut", "--decision", BET, "--year", "2004")
+    assert result.exit_code == 0, (result.output, result.exception)
+    store = data / syn.STORE / "debut"
+    assert {p for p in syn.files_under(store) if p.endswith(".parquet")} == {f"{BET}/2004.parquet"}
+    manifest = json.loads(syn.manifest_path(data, "debut", BET).read_text(encoding="utf-8"))
+    assert manifest["decision"] == BET and set(manifest["years"]) == {"2004"}
+    bet = syn.read_store(data, "debut", BET, 2004)
+    assert ordered_keys(bet) == syn.keys_of(2004)
+
+    result = invoke("--concept", "debut", "--decision", "T-3", "--year", "2004")
+    assert result.exit_code == 0, (result.output, result.exception)
+    t3 = syn.read_store(data, "debut", "T-3", 2004)
+    pd.testing.assert_frame_equal(bet, t3)
+
+
 @pytest.mark.parametrize(
     "args",
     [
         ("--concept", "debut", "--decision", "T-5", "--year", "2004"),
+        ("--concept", "debut", "--decision", "bet", "--year", "2004"),
         ("--concept", "debut", "--decision", "T3", "--year", "2004"),
         ("--concept", "runs", "--decision", "T-3", "--year", "2004"),
         ("--concept", "no_such_concept", "--decision", "T-10", "--year", "2004"),
     ],
-    ids=["T-5", "T3", "a-frame-block", "unknown"],
+    ids=["T-5", "bet", "T3", "a-frame-block", "unknown"],
 )
 def test_the_build_command_refuses_a_bad_decision_or_concept(data: Path, args) -> None:
     result = invoke(*args)

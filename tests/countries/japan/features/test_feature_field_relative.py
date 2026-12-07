@@ -55,13 +55,15 @@ from horsetrack.core import paths
 # (its own block: the module this ticket creates)
 from horsetrack.countries.japan.features import field_relative
 from horsetrack.countries.japan.features.registry import Fill, Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
 import feature_store_synth as syn
 from form_synth import jst, write_card
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
 FR = "field_relative"
 YEAR = 2004
 DAY = date(2004, 6, 5)

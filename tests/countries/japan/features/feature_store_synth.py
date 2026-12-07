@@ -275,7 +275,7 @@ PROBE_X = "probe_x"  # reasons: not yet available, build failure
 PROBE_FLAG = "probe_flag"  # reasons: structurally undefined
 PROBE_X_REASONS = frozenset({Reason.NOT_YET_AVAILABLE, Reason.BUILD_FAILURE})
 PROBE_FLAG_REASONS = frozenset({Reason.STRUCTURALLY_UNDEFINED})
-SCALE = {"T-3": 3.0, "T-10": 10.0}
+SCALE = {"T-3": 3.0, "T-10": 10.0, "BET": 1.1}  # BET: the betting-time decision (#1290)
 
 
 def number(horse_id: str) -> int:

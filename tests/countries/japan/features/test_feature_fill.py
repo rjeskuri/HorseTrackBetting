@@ -143,3 +143,30 @@ def test_every_declared_fill_holds_at_t10_and_each_concept_answers_at_t3() -> No
     for concept in filled:
         assert concept.fill_at("T-10") is concept.fill, concept.name
         assert isinstance(concept.fill_at("T-3"), Fill), concept.name
+
+
+# #1290: the betting-time decision BET is declared once, next to T-10 and T-3: the registry's
+# decisions are the store's. A per-decision fill may name BET, and `fill_at("BET")` follows the
+# same rule (its own fill when declared, else `fill`); no study has chosen one at BET yet.
+
+
+def test_the_registry_and_the_store_declare_the_same_decision_times() -> None:
+    from horsetrack.countries.japan.features import registry, store
+
+    assert set(registry.DECISIONS) == set(store.DECISIONS) == {"T-10", "T-3", "BET"}
+
+
+@pytest.mark.parametrize(
+    ("fill", "by_decision", "at_bet"),
+    [
+        (Fill.MEDIAN, {"BET": Fill.FOLD_MEAN}, Fill.FOLD_MEAN),
+        (Fill.MEDIAN, {"T-3": Fill.FOLD_MEAN}, Fill.MEDIAN),
+        (Fill.NEUTRAL, None, Fill.NEUTRAL),
+    ],
+    ids=["bet-own", "t3-own-only", "none-declared"],
+)
+def test_fill_at_the_betting_decision(fill, by_decision, at_bet) -> None:
+    kwargs = {} if by_decision is None else {"fill_by_decision": by_decision}
+    concept = _concept(fill=fill, **kwargs)
+    assert concept.fill_at("BET") is at_bet
+    assert concept.fill_at("T-10") is (by_decision or {}).get("T-10", fill)

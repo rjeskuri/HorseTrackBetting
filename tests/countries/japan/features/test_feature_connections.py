@@ -99,7 +99,7 @@ from horsetrack.core.eval.registry import default_registry as country_registry
 from horsetrack.countries.japan.features import connections
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
@@ -118,6 +118,8 @@ from connections_synth import (
 from feature_store_synth import Starter
 from form_synth import Race, jst, runs_frame, write_card, write_runs
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
 CONNECTIONS = "connections"
 STATS = ("win", "top3", "ae", "starts")
 RATES = ("win", "top3", "ae")

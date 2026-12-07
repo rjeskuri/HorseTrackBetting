@@ -58,7 +58,7 @@ from horsetrack.countries.japan.features import speed_figure as sf
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.read import read_features
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
@@ -79,6 +79,8 @@ from form_synth import (
     write_runs,
 )
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
 FORM = "form"
 ITEMS = ("finish_pct", "margin_lengths", "margin_s", "field_size", "ln_odds", "figure", "is_jra")
 LAST_K = [f"last{k}_{item}" for k in range(1, 6) for item in ITEMS]

@@ -3,3 +3,6 @@
 # the primary decision time." Changing either value is an owner decision, not a code change.
 grid_min: [60, 30, 16, 5, 2, 1]
 primary_min: 2
+# The feature store's betting-time decision BET (#1290, owner 2026-12-07): d = post - this many
+# seconds. The placer submits around post - 1.1 min; 即PAT closes at post - 1 min.
+bet_offset_s: 66

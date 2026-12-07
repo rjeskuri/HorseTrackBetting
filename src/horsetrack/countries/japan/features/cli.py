@@ -1,6 +1,6 @@
 """The `horsetrack japan features` commands (#1211, docs/specs/features.md).
 
-- `build --concept <c> --decision T-3|T-10 [--year YYYY ...]`: build a concept of the default
+- `build --concept <c> --decision T-3|T-10|BET [--year YYYY ...]`: build a concept of the default
   registry (`features.store.build_concept`) for the named years (default: every year with a frame
   spine file) and print the rows written per year. A bad decision or an unknown concept exits 2
   before anything is read or written.

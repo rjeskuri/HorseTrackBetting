@@ -269,7 +269,8 @@ Core (`core/`)
 Japan config (`countries/<country>/config/`)
 - `holdout.yaml` (#71): holdout start and seed; `scoring.yaml` (#69); `folds.yaml` (#70; `warmups:`, #1142);
   `betting.yaml`: flat stake and placer limits; `jma.yaml`: weather lags (hourly 120, 10-minute 20 min) and the
-  fetch rates (`http`, the etrn backfill's `etrn_http` and `etrn_step_down`, #1282); `teamnave.yaml`: vendor gaps.
+  fetch rates (`http`, the etrn backfill's `etrn_http` and `etrn_step_down`, #1282); `teamnave.yaml`: vendor gaps;
+  `decision.yaml`: the decision grid (D2) and `bet_offset_s`, the feature store's BET decision (66 s, #1290).
 
 Japan sources (`countries/japan/{jra,nar,jrdb,jravan,logger}/`)
 - `jravan/notices.py` (#915): TK, YS, CS as `special_registrations`, `schedule`, `course_notes`; frame blocks in
@@ -362,7 +363,7 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
 Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
 - The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Fill`, the
   missing-value study's fill menu, #1215; `Feature`, `Concept` with its chosen `fill`, `Registry`,
-  `default_registry`); `store.py` (`build_concept`, T-3 and T-10, into
+  `default_registry`); `store.py` (`build_concept`, T-3, T-10 and BET (#1290: post - 66 s, `config/decision.yaml`), into
   `features/japan/store/<concept>/<decision>/<YYYY>.parquet` with a `manifest.json`); `read.py`
   (`read_features`, the models' read API, holdout days dropped); `parity.py` (live builder against the history
   build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
