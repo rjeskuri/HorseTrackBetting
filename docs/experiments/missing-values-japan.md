@@ -150,5 +150,5 @@ Proposed, not filed (the owner files tickets):
 - The joint policy (every wave-1 family filled as chosen, together against the market), step 3's second stage.
 - Native NaN on a tree model, once the model form is decided with the owner.
 - The same study at T-3, and for the concepts of the later waves (connections, body weight, workouts, pedigree,
-  attributes, jrdb_joa).
+  attributes, jrdb_joa). (Later waves: #1240. T-3: run by #1272, `docs/experiments/missing-values-t3-japan.md`.)
 - A model-based imputer for a family where the private report shows the cheap fills leave a material gap.

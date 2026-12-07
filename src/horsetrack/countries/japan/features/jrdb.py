@@ -660,7 +660,15 @@ def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
 
 
 FEATURES = _features()
-# fill: chosen by the missing-value study (#1215, docs/experiments/missing-values-japan.md)
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=None, fill=Fill.RACE_MEAN)
+# fill: chosen by the missing-value study (#1215, docs/experiments/missing-values-japan.md) at
+# T-10; at T-3 its rerun chose otherwise (#1272, docs/experiments/missing-values-t3-japan.md)
+CONCEPT = Concept(
+    name=NAME,
+    features=FEATURES,
+    history=history,
+    live=None,
+    fill=Fill.RACE_MEAN,
+    fill_by_decision={"T-3": Fill.FOLD_MEAN},
+)
 if not set(INDICES).isdisjoint(CODES):
     raise ValueError("jrdb: INDICES and CODES must be disjoint")
