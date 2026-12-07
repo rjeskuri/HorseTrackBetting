@@ -11,6 +11,8 @@ Contract pinned here:
 - The wave-1 concepts of `default_registry()` (market, jrdb, form) each carry the fill the
   missing-value study chose: a `Fill` member. Which member each family gets comes from the study
   and is not pinned here.
+- #1240: the wave-2 concepts (connections, workouts, body_weight, pedigree, attributes) each carry
+  the fill wave 2's run of the same protocol chose, a `Fill` member (which one is not pinned).
 """
 
 from __future__ import annotations
@@ -70,5 +72,16 @@ def test_a_fill_outside_the_menu_is_refused(bad) -> None:
 
 @pytest.mark.parametrize("name", WAVE_ONE)
 def test_wave_one_families_carry_the_chosen_fill(name) -> None:
+    fill = default_registry().concept(name).fill
+    assert isinstance(fill, Fill), (name, fill)
+
+
+WAVE_TWO = ("connections", "workouts", "body_weight", "pedigree", "attributes")
+
+
+@pytest.mark.parametrize("name", WAVE_TWO)
+def test_wave_two_families_carry_the_chosen_fill(name) -> None:
+    # #1240: each wave-2 concept declares the fill its run of the frozen protocol chose; which
+    # member comes from the real run and is not pinned here.
     fill = default_registry().concept(name).fill
     assert isinstance(fill, Fill), (name, fill)

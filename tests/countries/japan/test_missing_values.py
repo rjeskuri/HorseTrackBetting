@@ -53,6 +53,11 @@ fourth baseline, market plus the family's values and flags, is each menu fill);
   family x variant x quarter (params family, variant, quarter), with FoldMetric "gain_vs_market"
   (the quarter's mean ll_market - ll_<v>, n its races).
 
+#1240 (wave 2): `build_spec` also takes `family_id`, `hypothesis_id` and `ticket`, defaulting to
+`FAMILY_ID`, `HYPOTHESIS_ID` and `TICKET` (a spec built without them is unchanged); `score_study`
+is refused unless `registry.frozen_spec(spec["family_id"]) == spec`, and its records carry the
+spec's family_id, hypothesis_id and ticket.
+
 Expected values come from hand computation, planted synthetic worlds or the shared
 `paired_bootstrap` call; never from the module under test.
 """
@@ -623,3 +628,56 @@ def test_scoring_refuses_an_unfrozen_or_changed_spec(world, tmp_path):
     with pytest.raises(ms.SpecNotFrozen):
         ms.score_study(world, spec=_spec(penalty_grid=[1.0]), registry=registry, git_sha="0" * 40)
     assert registry.records() == []
+
+
+# ---------------------------------------------------------------------------------------------
+# #1240: the study's identity (family, hypothesis, ticket) comes from the spec
+# ---------------------------------------------------------------------------------------------
+
+IDS = ("family_id", "hypothesis_id", "ticket")
+
+
+def test_build_spec_takes_the_study_identity_defaulting_to_wave_one():
+    plain = _spec()
+    assert plain["family_id"] == ms.FAMILY_ID == "japan-missing-values-v1"
+    assert plain["hypothesis_id"] == ms.HYPOTHESIS_ID == "E1215"
+    assert plain["ticket"] == ms.TICKET == 1215
+    named = _spec(family_id=ms.FAMILY_ID, hypothesis_id=ms.HYPOTHESIS_ID, ticket=ms.TICKET)
+    assert named == plain
+    other = _spec(family_id="probe-missing-values-v9", hypothesis_id="E9999", ticket=9999)
+    assert json.loads(json.dumps(other)) == other
+    assert (other["family_id"], other["hypothesis_id"], other["ticket"]) == (
+        "probe-missing-values-v9",
+        "E9999",
+        9999,
+    )
+    assert {k: v for k, v in other.items() if k not in IDS} == {
+        k: v for k, v in plain.items() if k not in IDS
+    }
+
+
+def test_score_study_gates_and_records_under_the_spec_s_own_family(world, tmp_path):
+    spec = _spec(
+        families={"beta": ["b1"]},
+        menu={"beta": MENU["beta"]},
+        neutral={},
+        quarters=["2015Q4"],
+        family_id="probe-missing-values-v9",
+        hypothesis_id="E9999",
+        ticket=9999,
+    )
+    registry = _registry(tmp_path)
+    registry.freeze_family(ms.FAMILY_ID, spec)  # frozen, but under wave 1's family
+    with pytest.raises(ms.SpecNotFrozen):
+        ms.score_study(world, spec=spec, registry=registry, git_sha="0" * 40)
+    assert registry.records() == []
+    registry.freeze_family("probe-missing-values-v9", spec)
+    ms.score_study(world, spec=spec, registry=registry, git_sha="0" * 40)
+    runs = registry.records()
+    assert runs
+    assert registry.records(ms.FAMILY_ID) == []
+    assert {(r.family_id, r.hypothesis_id, r.ticket) for r in runs} == {
+        ("probe-missing-values-v9", "E9999", 9999)
+    }
+    keys = sorted((r.params["family"], r.params["variant"], r.params["quarter"]) for r in runs)
+    assert keys == sorted(("beta", v, "2015Q4") for v in _variants("beta"))
