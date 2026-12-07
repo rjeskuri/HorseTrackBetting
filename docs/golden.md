@@ -327,7 +327,9 @@ Japan models (`countries/japan/models/`)
   `docs/experiments/missing-values-japan.md`): the missing-value study of feature-spec 1.2, the fill menu
   (`features.registry.Fill`) per wave-1 family (market, jrdb, form) on the feature store at T-10, compared by
   paired race log loss against the as-of market on pre-registered quarters, fills fitted inside the folds; the
-  choice is each concept's `Concept.fill`; private `reports/missing-values/`.
+  choice is each concept's `Concept.fill`; private `reports/missing-values/`. `drop_ineligible` (#1292) is the
+  studies' race eligibility (feature-spec 1.2: (a) under two priced runners, (b) winner unpriced), and
+  `load_eligible` returns the frame with its dropped races, listed per quarter and reason in every report.
 - `studies/missing_values_wave2.py` (#1240, `docs/experiments/missing-values-wave2-japan.md`): the same frozen
   protocol on the wave-2 families (connections, workouts, body_weight, pedigree, attributes), quarters from
   2013-Q1, one family at a time against the fixed base, then `score_joint`, the assembled policy of all eight
