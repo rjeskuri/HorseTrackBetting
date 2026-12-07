@@ -21,6 +21,12 @@ eight families jointly (stage 2, `score_joint`). The store read and the report r
 - `run_study(...)`: refuse an in-repo `out_dir`, freeze, read once, stage 1, stage 2 (it changes
   no fill), the private report through `write_report`; a failure after the freeze is recorded and
   re-raised. The holdout is never opened.
+
+The rows are wave 1's (`missing_values_run.load_eligible`): the runners priced at the decision of
+the races kept by `missing_values_run.drop_ineligible`, the owner's rule of 2026-12-07 (#1292),
+which drops (a) races with fewer than two runners priced and (b) races whose winner had no price
+(outcome dependent, a known upward bias, kept knowingly). The report lists the dropped races by
+reason per quarter.
 """
 
 from __future__ import annotations
@@ -414,8 +420,9 @@ def render_report(
     about: dict,
     *,
     ticket: int = TICKET,
+    dropped: pd.DataFrame | None = None,
 ) -> str:
-    stage_one = run.render_report(result, panel, counts, about, ticket=ticket)
+    stage_one = run.render_report(result, panel, counts, about, ticket=ticket, dropped=dropped)
     table = joint.table
     policy = [
         {
@@ -474,11 +481,12 @@ def run_study(
 
     builds: dict[str, str] = {}
     counts: dict = {}
+    dropped = None
     try:
         if load is None:
             wide = load_spec(spec)
             builds = run.store_builds(wide)
-            frame = run.load_frame(wide, counts)
+            frame, dropped = run.load_eligible(wide, counts)
         else:
             frame = load(spec)
             counts = {"model_rows": len(frame), "model_races": int(frame["race_id"].nunique())}
@@ -502,7 +510,7 @@ def run_study(
     }
     report = write_report(
         out_dir / "missing-values" / f"{FAMILY_ID}-{spec_hash[:16]}.md",
-        render_report(result, joint, panel, counts, about),
+        render_report(result, joint, panel, counts, about, dropped=dropped),
         sources=run.SOURCES,
     )
     return run.RunOutcome(

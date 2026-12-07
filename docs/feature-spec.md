@@ -54,6 +54,13 @@ interactions with runner features (for example `missing_board x ln q`) or by rou
 7. The menu and the penalty grid are frozen before any scored read (`freeze_family`); every variant is a registry
    record; within uncertainty the simpler treatment wins.
 
+**Eligible races** (the owner's decision of 2026-12-07, #1292; `missing_values_run.drop_ineligible`, used by
+wave 1, wave 2 and the T-3 study). A runner is a row when it holds a Win share at the decision. A race is dropped
+when (a) fewer than two of its runners hold one, none at all included (`under_two_prices`, checked first), or
+(b) two or more do and no winner is among them (`winner_unpriced`). (b) depends on the result, so it biases returns
+upward (52 of 80,409 races in #1240); it is kept knowingly. Every missing-value study report lists the dropped
+races by reason, (a) and (b) separately, with the count per quarter.
+
 ### 1.3 Scale
 | Quantity | Treatment |
 |---|---|

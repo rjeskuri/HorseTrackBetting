@@ -8,12 +8,23 @@
   neutral 0), `missing_values.DEV_QUARTERS`, the decision T-10, `PENALTY_GRID`, `INNER_SPLITS`,
   D9's embargo (`config/folds.yaml`) and D7's bootstrap (`config/scoring.yaml`) with
   `BOOTSTRAP_SEED`, plus the data rules under "data".
-- `load_frame(spec)`: per year from 2003 to the last quarter's, the store files of market, jrdb and
-  form at the decision (`<store>/<concept>/<decision>/<YYYY>.parquet`, column-scoped, holdout days
-  dropped in the scan) and the frame's runs for the outcome (`finish_pos`, `venue`, through
+- `load_eligible(spec, counts)` -> (frame, dropped), and `load_frame(spec, counts)`, its frame
+  only: per year from 2003 to the last quarter's, the store files of market, jrdb and form at the
+  decision (`<store>/<concept>/<decision>/<YYYY>.parquet`, column-scoped, holdout days dropped in
+  the scan) and the frame's runs for the outcome (`finish_pos`, `venue`, through
   `holdout.development_filter`). The as-of market q is the market concept's Win share at the
   decision (`win_ln_share_t10` at T-10: models read only the store, spec 3), renormalised over the
-  race's runners holding one; a race needs two such runners and a winner among them.
+  race's runners holding one. Races are kept or dropped by `drop_ineligible`; `counts` gets the
+  totals ("races_under_two_shares" (a), "races_without_winner" (b)).
+- `drop_ineligible(frame, share)` -> (kept, dropped): the study's race eligibility, the owner's
+  decision of 2026-12-07 (#1292; feature-spec 1.2). A runner is a row when it holds a share at the
+  decision; a race is dropped (a) "under_two_prices" when fewer than two of its runners hold one
+  (none at all included), checked first, or (b) "winner_unpriced" when two or more do and no winner
+  is among them (a race with no winner at all included). (b) depends on the result and is known to
+  bias returns upward (52 of 80,409 races in #1240); it is kept knowingly. `dropped` has one row
+  per dropped race (race_id, quarter "YYYYQn", reason), for later studies (#1294, #1278) too.
+- `dropped_by_quarter(dropped)` / `render_dropped(dropped)`: the count per quarter and reason, and
+  the report section every missing-value study report carries (this run's, wave 2's, T-3's).
 - `run_study(...)`: refuses an `out_dir` inside the repository, freezes the spec with
   `registry.freeze_family` before `load(spec)` is called, scores (`missing_values.score_study`, one
   record per family x variant x quarter, marked with the licensed sources) and writes the private
@@ -174,8 +185,95 @@ def store_builds(spec: dict) -> dict[str, str]:
     return dict(sorted(builds.items()))
 
 
+UNDER_TWO_PRICES = "under_two_prices"  # (a): fewer than two runners priced at the decision
+WINNER_UNPRICED = "winner_unpriced"  # (b): two or more priced, no winner among them
+DROP_REASONS = (UNDER_TWO_PRICES, WINNER_UNPRICED)
+
+
+def drop_ineligible(frame: pd.DataFrame, share: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The owner's eligibility rule of 2026-12-07 (module docstring): `frame` has one row per
+    runner with race_id, race_date, won and `share` (non-finite: no price at the decision).
+    Returns the priced rows of the kept races (columns unchanged) and one row per dropped race
+    (race_id, quarter, reason), (a) checked before (b)."""
+    priced = np.isfinite(frame[share].to_numpy(dtype=float))
+    won = frame["won"].fillna(False).to_numpy(dtype=bool)
+    per_race = (
+        pd.DataFrame(
+            {
+                "race_id": frame["race_id"].to_numpy(),
+                "race_date": pd.to_datetime(frame["race_date"]).to_numpy(),
+                "priced": priced,
+                "priced_winner": priced & won,
+            }
+        )
+        .groupby("race_id", sort=False)
+        .agg(
+            race_date=("race_date", "first"),
+            priced=("priced", "sum"),
+            priced_winner=("priced_winner", "any"),
+        )
+    )
+    reason = np.where(
+        per_race["priced"].to_numpy() < 2,
+        UNDER_TWO_PRICES,
+        np.where(per_race["priced_winner"].to_numpy(dtype=bool), "", WINNER_UNPRICED),
+    )
+    out = reason != ""
+    dropped = pd.DataFrame(
+        {
+            "race_id": per_race.index[out].to_numpy(),
+            "quarter": per_race["race_date"][out].dt.to_period("Q").astype(str).to_numpy(),
+            "reason": reason[out],
+        },
+        columns=["race_id", "quarter", "reason"],
+    )
+    dropped = dropped.sort_values(["quarter", "reason", "race_id"], kind="stable")
+    kept = frame[priced & ~frame["race_id"].isin(dropped["race_id"]).to_numpy()]
+    return kept, dropped.reset_index(drop=True)
+
+
+def dropped_by_quarter(dropped: pd.DataFrame) -> pd.DataFrame:
+    """The dropped races per quarter, one column per reason (zeros included)."""
+    table = (
+        pd.crosstab(dropped["quarter"], dropped["reason"])
+        .reindex(columns=list(DROP_REASONS), fill_value=0)
+        .sort_index()
+    )
+    return table.rename_axis(index="quarter", columns=None).reset_index()
+
+
+def render_dropped(dropped: pd.DataFrame | None) -> list[str]:
+    """The report section listing the dropped races by reason per quarter, then race by race."""
+    lines = [
+        "## Dropped races by reason and quarter",
+        "",
+        "The owner's eligibility rule (2026-12-07, #1292; feature-spec 1.2): a race is dropped "
+        f"when (a) `{UNDER_TWO_PRICES}`: fewer than two runners hold a Win share at the "
+        f"decision, or (b) `{WINNER_UNPRICED}`: two or more do and no winner is among them. "
+        "(b) depends on the result and biases returns upward; it is kept knowingly.",
+        "",
+    ]
+    if dropped is None:
+        return [*lines, "Handed frame: its dropped races are the caller's and not listed here.", ""]
+    return [
+        *lines,
+        markdown_table(dropped_by_quarter(dropped)),
+        "",
+        "### The dropped races",
+        "",
+        markdown_table(dropped),
+        "",
+    ]
+
+
 def load_frame(spec: dict, counts: dict | None = None) -> pd.DataFrame:
     """The study frame from the store (module docstring); `counts` (if given) gets what was kept."""
+    return load_eligible(spec, counts)[0]
+
+
+def load_eligible(spec: dict, counts: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The study frame and its dropped races (`drop_ineligible`) from the store (module
+    docstring); `counts` (if given) gets what was kept."""
     decision = spec["decision"]
     q_col = _q_feature(decision)
     families = spec["families"]
@@ -203,20 +301,15 @@ def load_frame(spec: dict, counts: dict | None = None) -> pd.DataFrame:
     frame = pd.concat(parts, ignore_index=True)
     tally = {"store_rows": len(frame), "store_races": int(frame["race_id"].nunique())}
 
-    ln_share = frame[q_col].to_numpy(dtype=float)
-    frame = frame[np.isfinite(ln_share)].copy()
-    tally["rows_without_share"] = tally["store_rows"] - len(frame)
+    tally["rows_without_share"] = int((~np.isfinite(frame[q_col].to_numpy(dtype=float))).sum())
+    frame["won"] = (pd.to_numeric(frame["finish_pos"], errors="coerce") == 1).to_numpy()
+    frame, dropped = drop_ineligible(frame, q_col)
+    frame = frame.copy()
+    tally["races_under_two_shares"] = int((dropped["reason"] == UNDER_TWO_PRICES).sum())
+    tally["races_without_winner"] = int((dropped["reason"] == WINNER_UNPRICED).sum())
     share = np.exp(frame[q_col].to_numpy(dtype=float))
     codes = pd.factorize(frame["race_id"].to_numpy())[0]
     frame["q"] = share / np.bincount(codes, weights=share)[codes]
-    frame["won"] = (pd.to_numeric(frame["finish_pos"], errors="coerce") == 1).to_numpy()
-    size = frame.groupby("race_id")["race_id"].transform("size")
-    winners = frame.groupby("race_id")["won"].transform("sum")
-    tally["races_under_two_shares"] = int(frame.loc[size < 2, "race_id"].nunique())
-    tally["races_without_winner"] = int(
-        frame.loc[(size >= 2) & (winners == 0), "race_id"].nunique()
-    )
-    frame = frame[(size >= 2) & (winners > 0)]
     frame["race_date"] = pd.to_datetime(frame["race_date"])
     frame["meeting_id"] = (
         frame["race_date"].dt.strftime("%Y-%m-%d") + ":" + frame["venue"].astype(str)
@@ -235,7 +328,7 @@ def load_frame(spec: dict, counts: dict | None = None) -> pd.DataFrame:
     }
     if counts is not None:
         counts.update(tally)
-    return frame
+    return frame, dropped
 
 
 # ---------------------------------------------------------------------------------------------
@@ -278,7 +371,10 @@ def render_report(
     about: dict,
     *,
     ticket: int = ms.TICKET,
+    dropped: pd.DataFrame | None = None,
 ) -> str:
+    """The private report; `dropped` (from `load_eligible`; None for a handed frame) is listed
+    in its dropped-races section."""
     table = result.table
     overall = table[table["period"] == "all"]
     by_quarter = table[(table["period"] != "all") & (table["subset"] == "all")]
@@ -299,6 +395,7 @@ def render_report(
         "",
         markdown_table([counts]),
         "",
+        *render_dropped(dropped),
         "## Paired gains over the market, all scored quarters",
         "",
         markdown_table(overall),
@@ -377,10 +474,11 @@ def run_study(
 
     builds: dict[str, str] = {}
     counts: dict = {}
+    dropped = None
     try:
         if load is None:
             builds = store_builds(spec)
-            frame = load_frame(spec, counts)
+            frame, dropped = load_eligible(spec, counts)
         else:
             frame = load(spec)
             counts = {"model_rows": len(frame), "model_races": int(frame["race_id"].nunique())}
@@ -409,7 +507,7 @@ def run_study(
     }
     report = write_report(
         out_dir / "missing-values" / f"{ms.FAMILY_ID}-{spec_hash[:16]}.md",
-        render_report(result, panel, counts, about),
+        render_report(result, panel, counts, about, dropped=dropped),
         sources=SOURCES,
     )
     return RunOutcome(

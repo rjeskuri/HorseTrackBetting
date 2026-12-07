@@ -21,6 +21,12 @@ T-3 store differs from its T-10 store.
   fill), and write the private report through `write_report`. With no family in scope nothing is
   read beyond the comparison. A failure after the freeze is recorded and re-raised. The holdout
   is never opened.
+
+The rows are wave 1's at T-3 (`missing_values_run.load_eligible`): the runners priced at T-3 of
+the races kept by `missing_values_run.drop_ineligible`, the owner's rule of 2026-12-07 (#1292),
+which drops (a) races with fewer than two runners priced and (b) races whose winner had no price
+(outcome dependent, a known upward bias, kept knowingly). A scored report lists the dropped races
+by reason per quarter.
 """
 
 from __future__ import annotations
@@ -280,6 +286,7 @@ def run_study(
 
     builds: dict[str, str] = {}
     counts: dict = {}
+    dropped = None
     stage = None
     try:
         comparison = {}
@@ -292,7 +299,7 @@ def run_study(
         if any(scope.values()):
             if load is None:
                 builds = run.store_builds(wide)
-                frame = run.load_frame(wide, counts)
+                frame, dropped = run.load_eligible(wide, counts)
             else:
                 frame = load(wide)
                 counts = {"model_rows": len(frame), "model_races": int(frame["race_id"].nunique())}
@@ -340,7 +347,9 @@ def run_study(
         text += "\n".join(f"- {key}: {value}" for key, value in about.items()) + "\n"
     else:
         result, joint, panel = stage
-        text += "\n" + w2.render_report(result, joint, panel, counts, about, ticket=TICKET)
+        text += "\n" + w2.render_report(
+            result, joint, panel, counts, about, ticket=TICKET, dropped=dropped
+        )
     report = write_report(
         out_dir / "missing-values" / f"{WAVE_TWO_ID}-{hashes[WAVE_TWO_ID][:16]}.md",
         text,
