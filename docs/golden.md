@@ -336,6 +336,11 @@ Japan models (`countries/japan/models/`)
   2013-Q1, one family at a time against the fixed base, then `score_joint`, the assembled policy of all eight
   families (wave 1 with its declared fill) in one conditional logit per quarter; the choice is each wave-2
   concept's `Concept.fill`; private `reports/missing-values/`.
+- `studies/missing_values_wave3.py` (#1278, `docs/experiments/missing-values-wave3-japan.md`): feature-spec
+  1.2's wave-3 protocol (owner 2026-12-07) on the wave-3 families (course_draw, going, field_relative): each
+  family's marginal gain over the base (b x ln q plus the eight wave 1+2 families with their declared
+  `Concept.fill_at`), the fill menu under #1215's rule only as a check (also on jrdb_joa and debut, #1287), then
+  the joint against the base and the market; #1240's quarters and bootstrap; private `reports/missing-values/`.
 - `studies/missing_values_t3.py` (#1272, `docs/experiments/missing-values-t3-japan.md`): both waves' frozen
   protocol at T-3 for the families whose T-3 store differs from T-10 (`store_difference`, `compare_store`):
   stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
