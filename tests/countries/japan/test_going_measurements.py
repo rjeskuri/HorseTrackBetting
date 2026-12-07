@@ -622,8 +622,9 @@ def test_year_before_fallback_still_reads_a_late_december_clock():
 @pytest.mark.parametrize(
     "clock",
     [
-        "（12月5日（土曜）正午現在）",  # after the race date: the year before, 359 days early
-        "（11月9日（月曜）正午現在）",  # same year, 20 days early
+        # H時 forms the parser reads today, so the refusal is the bound, not an unread clock
+        "（12月5日（土曜）10時現在）",  # after the race date: the year before, 359 days early
+        "（11月9日（月曜）10時現在）",  # same year, 20 days early
         "（1月20日（火曜）10時現在）",  # the year before's fallback again, far from the race
     ],
 )
