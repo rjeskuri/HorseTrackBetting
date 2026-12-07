@@ -3,41 +3,72 @@
 # under raw/jma/amedas_hourly), aligned with #89's station map (jma/stations.yaml of commit
 # cdafb42). `station` is the id (quoted: leading zeros), `name` the station,
 # `alternates` the other stations of the file that could stand in. JMA station names are public.
+#
+# `points` (#1282): JMA's ids and place of each station the entry names (its `station`, then its
+# `alternates`). `page_type` is the etrn 10-minute page (`s1` for a 5-digit 47xxx official
+# station, `a1` for an AMeDAS one); `prec_no` the etrn 府県 number, the first two digits of
+# `amdno`; `amdno` the key of bosai's amedas/const/amedastable.json, matched by place, not by name
+# (two 府中, three 八幡); `lat`/`lon` that table's degrees and minutes as decimal degrees. The etrn
+# block_no is the station id itself. JMA station ids and coordinates are public.
 SAP:
   station: "47412"
   name: Sapporo (札幌)
+  points:
+    "47412": {page_type: s1, prec_no: "14", amdno: "14163", lat: 43.06, lon: 141.3283}
 HAK:
   station: "47430"
   name: Hakodate (函館)
+  points:
+    "47430": {page_type: s1, prec_no: "23", amdno: "23232", lat: 41.8167, lon: 140.7533}
 FKS:
   station: "47595"
   name: Fukushima (福島)
+  points:
+    "47595": {page_type: s1, prec_no: "36", amdno: "36127", lat: 37.7583, lon: 140.47}
 NII:
   # Niigata Racecourse is in Kita-ku; Matsuhama (Kita-ku) is the nearer of the two.
   station: "1469"
   name: Matsuhama (松浜), Niigata
   alternates: ["47604"]  # Niigata (新潟), city centre
+  points:
+    "1469": {page_type: a1, prec_no: "54", amdno: "54236", lat: 37.955, lon: 139.1117}
+    "47604": {page_type: s1, prec_no: "54", amdno: "54232", lat: 37.8933, lon: 139.0183}
 TOK:
   station: "1133"
   name: Fuchu (府中)
+  points:
+    # Tokyo's 府中, not Hiroshima's (67326)
+    "1133": {page_type: a1, prec_no: "44", amdno: "44116", lat: 35.6833, lon: 139.4833}
 NAK:
   station: "1236"
   name: Funabashi (船橋)
+  points:
+    "1236": {page_type: a1, prec_no: "45", amdno: "45106", lat: 35.7117, lon: 140.0433}
 CKY:
   station: "1638"
   name: Obu (大府), next to Toyoake
+  points:
+    "1638": {page_type: a1, prec_no: "51", amdno: "51216", lat: 34.995, lon: 136.9433}
 KYO:
   # Kyotanabe is 9.1 km from Kyoto Racecourse (Fushimi), the nearest active station that observes
   # temperature, precipitation and wind; Nagaokakyo (長岡京) is nearer but a rain gauge only.
   # Station 0780 is Yahata (八幡) in Kitakyushu, Fukuoka, not Yawata in Kyoto.
   station: "0598"
   name: Kyotanabe (京田辺)
+  points:
+    "0598": {page_type: a1, prec_no: "61", amdno: "61326", lat: 34.83, lon: 135.76}
 HSN:
   # Takarazuka; Toyonaka is about 10 km east, Kobe about 20 km south-west.
   station: "0602"
   name: Toyonaka (豊中)
   alternates: ["47770"]  # Kobe (神戸)
+  points:
+    "0602": {page_type: a1, prec_no: "62", amdno: "62051", lat: 34.7833, lon: 135.4383}
+    "47770": {page_type: s1, prec_no: "63", amdno: "63518", lat: 34.6967, lon: 135.2117}
 KOK:
   # Yahata (八幡), Kitakyushu (prec_no 82, amedas_code 82056), 12.2 km from Kokura Racecourse.
   station: "0780"
   name: Yahata (八幡), Kitakyushu
+  points:
+    # Kitakyushu's 八幡, not Shiga's (52331) or Hiroshima's (67136)
+    "0780": {page_type: a1, prec_no: "82", amdno: "82056", lat: 33.8517, lon: 130.7433}

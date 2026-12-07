@@ -29,7 +29,7 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.config import load_country_yaml
 from horsetrack.core.store.asof import Availability, load_availability, read_asof
-from horsetrack.countries.japan.jma import fetch, parse, stations
+from horsetrack.countries.japan.jma import etrn_fetch, fetch, parse, stations, weather_10min
 
 COUNTRY, CONFIG, LAG_KEY, TABLE = "japan", "jma", "publication_lag_min", "weather"
 SOURCE, STORE, PAGE_TYPE = "jma", "jra", "amedas_hourly"
@@ -149,3 +149,6 @@ def build_command() -> None:
 
 # `weather fetch` (#926): the cached pages this build reads, fetched through core.ingest
 weather_app.command("fetch")(fetch.fetch_command)
+# the 10-minute table from the etrn pages (#1282): its backfill and its build
+weather_app.command("fetch-10min")(etrn_fetch.fetch_command)
+weather_app.command("build-10min")(weather_10min.build_command)

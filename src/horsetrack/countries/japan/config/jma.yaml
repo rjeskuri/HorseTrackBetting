@@ -8,6 +8,13 @@
 # measures the exact rule; change this only through a ticket the owner approves.
 publication_lag_min: 120
 
+# Minutes from a 10-minute value's interval_end_utc to the time it counts as available, for the
+# 10-minute table built from the etrn history pages (jma/weather_10min.py, #1282): every row's
+# available_utc = interval_end_utc + this lag. OWNER DECISION (CLAUDE.md, Modeling governance),
+# never an implementation ruling: 20 min, the owner's rule of 2026-12-07 (#1282). The hourly
+# table keeps publication_lag_min above; change this only through a ticket the owner approves.
+ten_minute_lag_min: 20
+
 # The fetch's politeness (jma/fetch.py through core.ingest, #926; the values #89 ran with): one
 # request every 5 s to JMA's data host, a stop on 403 or 429, three failures in a row open the
 # circuit.
@@ -18,3 +25,26 @@ http:
   max_retries: 2
   timeout_s: 60
   circuit_breaker: {stop_on_status: [403, 429], max_consecutive_failures: 3}
+
+# The 10-minute backfill's own politeness (jma/etrn_fetch.py through core.ingest, #1282), read by
+# nothing else: the hourly fetch keeps `http` above. Owner 2026-12-07 (#1282): 2 requests/s,
+# stepping down to 1 on any error; JMA publishes no rate rule. 2 retries, a stop on 403 or 429,
+# three failures in a row open the circuit; the cache is read first.
+etrn_http:
+  hosts:
+    default: {requests_per_second: 2.0, jitter: 0.2}
+    www.data.jma.go.jp: {requests_per_second: 2.0, jitter: 0.2}
+  max_retries: 2
+  timeout_s: 60
+  circuit_breaker: {stop_on_status: [403, 429], max_consecutive_failures: 3}
+
+# The step down (owner 2026-12-07, #1282): the run drops to `requests_per_second` for good, and
+# logs why, the first time it sees an HTTP error, a retry, a timeout, a 5xx, a body that is not a
+# 10-minute page, or slow responses: the median of the last `recent_responses` response times
+# above `slow_factor` x the median of the run's first `early_responses` (never while those fill).
+# A rerun starts at the stepped rate while the progress file says it stepped down.
+etrn_step_down:
+  requests_per_second: 1.0
+  early_responses: 50
+  recent_responses: 20
+  slow_factor: 3.0
