@@ -397,6 +397,10 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
   concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
   prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
+- Field-relative (#1277, spec 2.8): `field_relative.py` (the concept `field_relative`, read from the built form,
+  jrdb and connections store files at the same decision time: within-race rank, gap to the best and z of the
+  main figures over the runners holding a value, scratched runners never counted; class x decayed figure,
+  handicap x carried weight, field size x figure rank; `Fill.FOLD_MEAN`).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
