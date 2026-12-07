@@ -59,7 +59,13 @@ import pyarrow.parquet as pq
 
 import horsetrack.core.eval.holdout as holdout
 from horsetrack.countries.japan.features import jrdb
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.frame.blocks.card import BLOCKS as CARD_BLOCKS
 from horsetrack.countries.japan.frame.blocks.runs import UNSET_HORSE_ID
 from horsetrack.countries.japan.frame.blocks.workouts import BLOCKS as JV_BLOCKS
@@ -830,4 +836,6 @@ def live(inputs: dict, decision: str) -> pd.DataFrame:
     return build(card, decision, last_year)
 
 
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live)
+# fill: chosen by the missing-value study, wave 2
+# (#1240, docs/experiments/missing-values-wave2-japan.md)
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live, fill=Fill.FOLD_MEAN)
