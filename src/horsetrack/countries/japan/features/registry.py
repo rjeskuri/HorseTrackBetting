@@ -176,14 +176,17 @@ def default_registry() -> Registry:
     """Every concept built: `debut` (the reference concept, spec 1.5), `jrdb` (#1213, spec 2.7),
     `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2), `market` (#1212, spec 2.1),
     `connections` (#1236, spec 2.3), `body_weight` (#1238, spec 2.4), `workouts` (#1237, spec 2.4),
-    `pedigree` and `attributes` (#1239, spec 2.6). The wave-1 concepts (market, jrdb, form)
-    declare the fill the missing-value study chose (#1215), the wave-2 concepts (connections,
-    workouts, body_weight, pedigree, attributes) the fill its wave 2 chose (#1240)."""
+    `pedigree` and `attributes` (#1239, spec 2.6), `course_draw` (#1275, spec 2.5 and 2.8). The
+    wave-1 concepts (market, jrdb, form) declare the fill the missing-value study chose (#1215),
+    the wave-2 concepts (connections, workouts, body_weight, pedigree, attributes) the fill its
+    wave 2 chose (#1240); the wave-3 concepts declare the fold mean from the start (owner
+    2026-12-07)."""
     # the concepts declare through this module
     from horsetrack.countries.japan.features import (
         attributes,
         body_weight,
         connections,
+        course_draw,
         debut,
         form,
         jrdb,
@@ -204,4 +207,5 @@ def default_registry() -> Registry:
     registry.register(workouts.CONCEPT)
     registry.register(pedigree.CONCEPT)
     registry.register(attributes.CONCEPT)
+    registry.register(course_draw.CONCEPT)
     return registry

@@ -543,6 +543,56 @@ Rulings of #1239 (the tests pin them): earnings are the winner's prize of JRA wi
 its size only (the trainer's rates and A/E belong to the connections concept, #1236); the owner gets
 a win rate, A/E, starts and size; sex is the card's printed code.
 
+## The course and draw concept: `course_draw` (spec 2.5, 2.8, #1275)
+
+`course_draw.py` builds the runner's draw relative to its field and the draw's record in the course
+cell, by third and by third and running style, every value a float64 and every column runner-level
+(owner 2026-12-07: a race-level fact cancels within a race, so none stands alone). The concept
+declares `Fill.FOLD_MEAN` from the start.
+
+- **The row's race**: venue from the spine; surface, distance_m, course_config, rail_setting,
+  field_size and draw (the gate) from the runner's own `card` row, counted only where has_card is 1
+  and card_avail_utc is at or before the decision time.
+- **Starts**: the non-scratched JRA rows of `runs`, each counted once its `avail_utc` is at or before
+  the decision time, holdout days' runs dropped in the scan, so no race counts in its own cells and
+  no result of the row's day counts. A start's third comes from its runs row's draw and field_size;
+  win, top 3 and q as in `pedigree`.
+- **Thirds**: gate g of a field of n is inside when 3g <= n, middle when 3g <= 2n, else outside (8:
+  1-2 / 3-5 / 6-8; 12: 1-4 / 5-8 / 9-12; 16: 1-5 / 6-10 / 11-16; 18: 1-6 / 7-12 / 13-18).
+- **The course cell**: fine key (venue, surface, distance_m, course_config, rail_setting), coarse
+  key the same without the rail. A past start's venue, surface, distance and layout come from its
+  runs row, its rail from its race's `card` row (null without one); a null rail or layout is a key
+  value of its own. **The level rule**: a fine cell with fewer than `THIN_RACES` distinct counted
+  races reads the coarse cell, however thin. C is the counted starts of the cell used.
+- **Style**: form's `style_class` (`form.STYLE_CUTS` over the mean first-call position of the
+  horse's last `form.STYLE_RUNS` counted runs with corner positions, any jurisdiction); a past
+  start's style is the same class from its horse's runs before that race day (none: the start is in
+  no style table).
+- **Values**: `draw_third` counts the starts of C in the runner's third, `draw_style` those of them
+  whose style is the runner's. A start weighs w = 0.5 ** (days before the race / `HALF_LIFE_DAYS`);
+  with W, Y, T3, Yp, Ep as in `pedigree`, K = `PRIOR_STARTS` and m_win, m_top3 the weighted rates
+  over every start of C: `<t>_win_rate` = (Y + K m_win) / (W + K), `<t>_top3_rate` = (T3 + K
+  m_top3) / (W + K), `<t>_ae` = (Yp + K m_win) / (Ep + K m_win), `<t>_starts` = the raw count. C
+  empty (a course never run before d): the rates `history_absent`, the starts 0.
+- **Constants**: `HALF_LIFE_DAYS` 730, `PRIOR_STARTS` 20, `THIN_RACES` 20, provisional as in
+  `pedigree` (spec 1.5 has the half-life and the prior strength chosen by chronological CV, a later
+  study).
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `draw_rel` | draw / field_size from the card | no card row, gate or field size `not_published`; card not yet known `not_yet_available` |
+| `draw_rel_x_field_size` | (draw_rel - 1/2) x field_size: gates from the middle of the field | as `draw_rel` |
+| `draw_third_win_rate`, `draw_third_top3_rate`, `draw_third_ae`, `draw_third_starts` | the cell's starts in the runner's third | as `draw_rel`; C empty: the rates `history_absent`, starts 0 |
+| `draw_style_*` | the cell's starts in the runner's third with the runner's style | as `draw_third_*`, then the style's: a true debut `structurally_undefined`, runs without corner positions `not_published`, an unset horse_id `history_absent` |
+
+Each `*` is the four stats. Each feature's full text, inputs, availability and era note are its
+`Feature` declaration in `course_draw.py`. rail_setting comes from the card block, which starts in
+2003: before 2003 every start's rail is null, so rail cells burn in over 2003.
+
+Rulings of #1275 (the tests pin them): one concept; the rail is the only level dropped by the
+level rule; a past start's style is computed from its horse's runs before that race day; a runner
+without a style has every `draw_style_*` missing, its exposure included.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history

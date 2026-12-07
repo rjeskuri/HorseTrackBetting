@@ -393,6 +393,11 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
   concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
   prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
+- Course and draw (#1275, spec 2.5 and 2.8): `course_draw.py` (the concept `course_draw`, `Fill.FOLD_MEAN`:
+  the relative draw and its cross with field size; decayed, shrunk win and top-3 rates and A/E against the
+  final price by course cell (venue, surface, distance, layout and rail, the coarse cell without the rail when
+  the fine one holds fewer than `THIN_RACES` races) x the runner's draw third, and x third x form's
+  `style_class`, with exposure, leave-one-out, only results before d).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
