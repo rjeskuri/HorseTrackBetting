@@ -170,3 +170,76 @@ def test_fill_at_the_betting_decision(fill, by_decision, at_bet) -> None:
     concept = _concept(fill=fill, **kwargs)
     assert concept.fill_at("BET") is at_bet
     assert concept.fill_at("T-10") is (by_decision or {}).get("T-10", fill)
+
+
+# #1287: every concept declares a fill (owner 2026-12-07). `debut` and `jrdb_joa` declare the fold
+# mean, and the registry check below refuses any registered concept without one, so a new concept
+# that declares none cannot land. `Concept(...)` itself still defaults to None (see
+# test_a_concept_without_a_study_has_no_fill): the guard is this registry-wide check.
+
+
+def _undeclared_fills(registry) -> list[tuple[str, str, object]]:
+    """(concept, decision, fill) for each registered concept whose fill is not a Fill."""
+    from horsetrack.countries.japan.features.registry import DECISIONS
+
+    gaps = []
+    for name in registry.concepts():
+        concept = registry.concept(name)
+        if not isinstance(concept.fill, Fill):
+            gaps.append((name, "fill", concept.fill))
+        for decision in ("T-10", "T-3", *DECISIONS):
+            at = concept.fill_at(decision)
+            if not isinstance(at, Fill):
+                gaps.append((name, decision, at))
+    return gaps
+
+
+def test_every_registered_concept_declares_a_fill() -> None:
+    assert _undeclared_fills(default_registry()) == []
+
+
+@pytest.mark.parametrize("name", ["debut", "jrdb_joa"])
+def test_debut_and_joa_declare_the_fold_mean(name) -> None:
+    concept = default_registry().concept(name)
+    assert concept.fill is Fill.FOLD_MEAN, (name, concept.fill)
+    assert concept.fill_at("T-10") is Fill.FOLD_MEAN, name
+    assert concept.fill_at("T-3") is Fill.FOLD_MEAN, name
+
+
+def _probe_registry(*concepts: Concept):
+    from horsetrack.countries.japan.features.registry import Registry
+
+    registry = Registry()
+    for concept in concepts:
+        registry.register(concept)
+    return registry
+
+
+def _named(name: str, **kwargs) -> Concept:
+    return Concept(
+        name=name,
+        features=(feature(f"{name}_x", name, frozenset({Reason.NOT_PUBLISHED})),),
+        history=_history,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("concepts", "missing"),
+    [
+        ((_named("probe_a", fill=Fill.MEDIAN), _named("probe_b")), {"probe_b"}),
+        ((_named("probe_a"), _named("probe_b", fill=Fill.NEUTRAL)), {"probe_a"}),
+        ((_named("probe_a"), _named("probe_b")), {"probe_a", "probe_b"}),
+        (
+            (_named("probe_a", fill_by_decision={"T-3": Fill.FOLD_MEAN}),),
+            {"probe_a"},
+        ),
+        ((_named("probe_a", fill=Fill.MEDIAN), _named("probe_b", fill=Fill.FOLD_MEAN)), set()),
+    ],
+    ids=["second-none", "first-none", "both-none", "t3-only", "all-declared"],
+)
+def test_the_registry_check_catches_a_concept_without_a_fill(concepts, missing) -> None:
+    # The guard above is only as good as this check: it names exactly the concepts that declare no
+    # fill (a per-decision fill at T-3 alone leaves T-10 and the base fill undeclared).
+    gaps = _undeclared_fills(_probe_registry(*concepts))
+    assert {name for name, _, _ in gaps} == missing

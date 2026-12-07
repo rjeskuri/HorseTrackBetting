@@ -14,6 +14,10 @@ from horsetrack.countries.japan.handicap.workouts_jravan import (
 )
 from horsetrack.countries.japan.jma.weather import weather_app
 from horsetrack.countries.japan.jra.going_fetch import fetch_going_command
+from horsetrack.countries.japan.jra.going_measurements import (
+    going_backfill_command,
+    going_live_command,
+)
 from horsetrack.countries.japan.jra.win_sales_fetch import fetch_win_sales_command
 from horsetrack.countries.japan.jravan.bloodlines import (
     bloodlines_command as jravan_bloodlines_command,
@@ -103,6 +107,8 @@ japan.command("board-serve")(board_serve_command)
 japan.command("shadow-day")(shadow_day_command)
 japan.command("win5-history")(win5_history_command)
 japan.command("fetch-going")(fetch_going_command)
+japan.command("going-backfill")(going_backfill_command)
+japan.command("going-live")(going_live_command)
 japan.command("fetch-win-sales")(fetch_win_sales_command)
 japan.command("exacta-impact")(exacta_impact_command)
 japan.command("exacta-rules")(exacta_rules_command)

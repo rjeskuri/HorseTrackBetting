@@ -1,0 +1,20 @@
+# synthetic: a JRA going archive PDF in the 2018-2024 week-block layout with the turf cushion value (from 2020-09), as pypdf's extract_text() gives it (checked on real PDFs 2026-12-07, #228). One block per race week: a heading naming the race days and the date range (Friday to the last race day), a weekday line and the cushion values, then '場所' and the weekdays, and four moisture lines (turf goal, turf 4-corner, dirt goal, dirt 4-corner, %). No clock, no course in use, no going label, no 発表 time; the cushion labels and the title come last. Every value is invented. Lines starting '# ' are dropped by the tests before parsing.
+第１日・第２日（2023年4月7日～9日）
+金曜日 土曜日 日曜日
+8.8 9.1 8.5
+場所 金曜日 土曜日 日曜日
+芝コース含水率 ゴール前 12.4 13.0 15.6
+（パーセント） ４コーナー 11.9 12.6 14.8
+ダートコース含水率 ゴール前 3.3 4.1 9.9
+（パーセント） ４コーナー 3.0 4.4 10.2
+第３日・第４日（2023年4月14日～17日）
+金曜日 土曜日 日曜日 月曜日
+8.6 8.9 9.4 9.7
+場所 金曜日 土曜日 日曜日 月曜日
+芝コース含水率 ゴール前 16.1 15.2 14.0 13.1
+（パーセント） ４コーナー 15.7 14.8 13.3 12.9
+ダートコース含水率 ゴール前 11.0 10.2 6.6 5.1
+（パーセント） ４コーナー 10.5 9.8 6.1 4.7
+芝コースクッション値
+2023年 第1回福島競馬　含水率・クッション値
+芝コースクッション値
