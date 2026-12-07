@@ -472,7 +472,9 @@ sale, every value a float64.
   weighted starts, wins and top 3s of the table, Yp and Ep the weighted wins and q of its priced
   starts, K = `PRIOR_STARTS`, and m_win, m_top3 the weighted rates of the table's population (every
   JRA start in the cell for `sire` and `dam_sire`, every debut or first-3 start for the precocity
-  tables, every start for `dam_produce` and `breeder`) known at the decision time:
+  tables, every start for `dam_produce` and `breeder`) known at the decision time; a cell with
+  fewer than `THIN_STARTS` starts (raw, the runner's own included) takes every JRA start instead,
+  the global JRA rates (the population floor, #1296):
   `<table>_win_rate` = (Y + K m_win) / (W + K), `<table>_top3_rate` = (T3 + K m_top3) / (W + K),
   `<table>_ae` = (Yp + K m_win) / (Ep + K m_win), `<table>_starts` = the raw count. A table without a
   start reads (m_win, m_top3, 1.0) with exposure 0; a start without a price counts in the rates and

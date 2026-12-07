@@ -41,6 +41,10 @@ Contract pinned here (the coder follows it):
     a start without a price counts in the rates and the exposure, never in A/E;
   - `<table>_starts` = the number of starts in S (the exposure, a raw count).
   So a table without a start reads the population (m_win, m_top3, 1.0) with exposure 0.
+- The population floor (#1296, the rule #1275 adopts in course_draw): a population holding fewer
+  than THIN_STARTS counted starts (raw, the runner's own included) is thin, and its shrinkage
+  target m_win, m_top3 is then the global JRA rate (every JRA start known at the decision time,
+  the "all" population) instead of its own; one of THIN_STARTS or more keeps its own rates.
 - The level rule (`sire` and `dam_sire`): a parent with fewer than THIN_STARTS starts in the cell
   takes its line's win, top-3 and A/E values in that cell (the line: every horse whose parent in
   the same role carries the parent's lineage id, the parent's own offspring included, the runner
@@ -954,3 +958,150 @@ def test_the_pedigree_live_builder_agrees_with_history(
     got = sorted(zip(live["race_id"].astype(str), live["horse_id"].astype(str), strict=True))
     assert got == sorted(zip(card["race_id"].astype(str), card["horse_id"].astype(str),
                              strict=True))  # fmt: skip
+
+
+# ---------------------------------------------------------------------------------------------
+# The population floor (#1296): a thin population's shrinkage target is the global JRA rate
+# ---------------------------------------------------------------------------------------------
+
+# Three dirt cells no base-world race uses, each with one race on SAT holding Z0 (a sire and dam
+# sire without a start: exposure 0) and Z1 (by the sire and dam sire of the cell's earlier
+# winner). CE holds one earlier start, a single-starter win (its own rates 1.0 and 1.0); CF holds
+# THIN_STARTS - 1 starts and CG THIN_STARTS, from two-starter races the winner takes at 2.5 (rates
+# about 1/2 and 1), so the cells' own rates are far from the global JRA rates (about 1/4, 3/4).
+CE = (DIRT, 2400, "SOFT")  # (dirt, band 3, off)
+CF = (DIRT, 2400, "GOOD")  # (dirt, band 3, good)
+CG = (DIRT, 2000, "GOOD")  # (dirt, band 2, good)
+FLOOR_CELLS = {"E": CE, "F": CF, "G": CG}
+
+
+def floor_sizes() -> dict[str, int]:
+    return {"E": 1, "F": pedigree.THIN_STARTS - 1, "G": pedigree.THIN_STARTS}
+
+
+def cell_of(course: tuple[str, int, str]) -> tuple[str, int, str]:
+    return (course[0], band(course[1]), GROUP[course[2]])
+
+
+def floor_world() -> tuple[World, dict[str, tuple[str, str, str]]]:
+    """The base world plus the three cells' races; per cell (SAT race id, Z0, Z1)."""
+    base = build_world()
+    horses, events = dict(base.horses), list(base.events)
+    rows: dict[str, tuple[str, str, str]] = {}
+    for slot, (key, course) in enumerate(FLOOR_CELLS.items(), start=1):
+        n = floor_sizes()[key]
+        winner, filler = f"20090{slot}0001", f"19980{slot}0001"
+        z0, z1 = f"20090{slot}0002", f"20090{slot}0003"
+        sire, dam_sire = f"SFL{key}", f"DSFL{key}"
+        horses[winner] = Horse(winner, sire=sire, dam_sire=dam_sire, dam=f"DW{key}",
+                               born=d(2001, 1, 1))  # fmt: skip
+        horses[z0] = Horse(z0, sire=f"SZ0{key}", dam_sire=f"DZ0{key}", dam=f"DZ{key}",
+                           born=d(2002, 1, 1))  # fmt: skip
+        horses[z1] = Horse(z1, sire=sire, dam_sire=dam_sire, dam=f"DY{key}", born=d(2002, 1, 1))
+        surface, distance, going = course
+        if key == "E":
+            races = [([winner], [1.0])]
+        else:
+            races = [([winner, filler], [2.5, 5.0])] * (n // 2) + [([winner], [1.0])] * (n % 2)
+        for i, (order, odds) in enumerate(races):
+            day = d(2004, 1, 3) + timedelta(days=7 * i)
+            race = Race(day, "jra", "KOK", slot, surface, distance, "C1", runners(order, odds),
+                        going=going)  # fmt: skip
+            events.append(Event(race, post="12:00"))
+        sat = Race(SAT, "jra", "KOK", slot, surface, distance, "C1",
+                   runners([z0, z1], [2.5, 5.0]), going=going)  # fmt: skip
+        events.append(Event(sat, post=f"16:{10 * slot:02d}"))
+        rows[key] = (sat.race_id, z0, z1)
+    return World(horses, tuple(events)), rows
+
+
+def _w(s: Start, today: date) -> float:
+    return 0.5 ** ((today - s.day).days / pedigree.HALF_LIFE_DAYS)
+
+
+def weighted_rates(starts: list[Start], today: date) -> tuple[float, float]:
+    """A population's (m_win, m_top3): its starts' weighted win and top-3 rates."""
+    weight = sum(_w(s, today) for s in starts)
+    wins = sum(_w(s, today) * s.win for s in starts)
+    return wins / weight, sum(_w(s, today) * s.top3 for s in starts) / weight
+
+
+def values_to(starts: list[Start], today: date, m_win: float, m_top3: float) -> dict[str, float]:
+    """`values` shrunk to the target (m_win, m_top3) instead of the base fixture's 1/4 and 3/4."""
+    k = pedigree.PRIOR_STARTS
+    weight = sum(_w(s, today) for s in starts)
+    wins = sum(_w(s, today) * s.win for s in starts)
+    top3 = sum(_w(s, today) * s.top3 for s in starts)
+    priced_wins = sum(_w(s, today) * s.win for s in starts if s.q is not None)
+    expected = sum(_w(s, today) * s.q for s in starts if s.q is not None)
+    return {
+        "win_rate": (wins + k * m_win) / (weight + k),
+        "top3_rate": (top3 + k * m_top3) / (weight + k),
+        "ae": (priced_wins + k * m_win) / (expected + k * m_win),
+        "starts": float(len(starts)),
+    }
+
+
+def jra_starts(world: World, today: date, course: tuple | None = None) -> list[Start]:
+    """Every JRA start before `today` (in the cell `course` when given): a population's starts."""
+    return [
+        start_of(ev, e.horse_id)
+        for ev in world.events
+        if ev.jra and ev.day < today and (course is None or cell(ev.race) == course)
+        for e in ev.starters()
+    ]
+
+
+@pytest.fixture(scope="module")
+def floor_built(tmp_path_factory: pytest.TempPathFactory):
+    """The floor world written once and `pedigree` built for 2004 at T-3."""
+    root = (tmp_path_factory.mktemp("pedigree_floor") / "data").resolve()
+    root.mkdir()
+    world, rows = floor_world()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv(paths.DATA_DIR_VAR, str(root))
+        write_world(root, world.horses, world.events)
+        build_concept(PEDIGREE, "T-3", 2004)
+        yield world, rows, store(root, "T-3")
+
+
+def test_the_floor_fixture_has_the_shape_the_expectations_rely_on() -> None:
+    world, _ = floor_world()
+    sizes = {k: len(jra_starts(world, SAT, cell_of(c))) for k, c in FLOOR_CELLS.items()}
+    assert sizes == floor_sizes(), sizes
+    g_win, g_top3 = weighted_rates(jra_starts(world, SAT), SAT)
+    for key, course in FLOOR_CELLS.items():
+        own_win, own_top3 = weighted_rates(jra_starts(world, SAT, cell_of(course)), SAT)
+        assert abs(own_win - g_win) > 0.1 and abs(own_top3 - g_top3) > 0.1, (key, own_win, g_win)
+    assert weighted_rates(jra_starts(world, SAT, cell_of(CE)), SAT) == (1.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    ("key", "thin"),
+    [("E", True), ("F", True), ("G", False)],
+    ids=["one-winning-start", "thin-starts-minus-one", "at-thin-starts"],
+)
+def test_a_thin_cell_population_shrinks_to_the_global_jra_rate(
+    floor_built: tuple, key: str, thin: bool
+) -> None:
+    world, rows, built_rows = floor_built
+    race_id, z0, z1 = rows[key]
+    course = cell(world.event(race_id).race)
+    population = jra_starts(world, SAT, course)
+    target = weighted_rates(jra_starts(world, SAT) if thin else population, SAT)
+    oracle = Oracle(world)
+    for horse_id in (z0, z1):
+        row, h = built_rows[(race_id, horse_id)], world.horses[horse_id]
+        for role in CELL_TABLES:
+            own = oracle.starts(oracle.members(role, getattr(h, role)), SAT, exclude=horse_id,
+                                course=course)  # fmt: skip
+            assert (len(own) == 0) == (horse_id == z0), (key, horse_id, role, len(own))
+            assert_row(row, prefixed(role, values_to(own, SAT, *target)), (key, horse_id, role))
+    # exposure 0 reads the target itself: a thin cell never its own 1.0 (or 1/2)
+    z0_row = built_rows[(race_id, z0)]
+    own_win, own_top3 = weighted_rates(population, SAT)
+    if thin:
+        assert z0_row["sire_win_rate"] < 0.4 and z0_row["sire_top3_rate"] < 0.9, (key, z0_row)
+    else:
+        assert z0_row["sire_win_rate"] == pytest.approx(own_win)
+        assert z0_row["sire_top3_rate"] == pytest.approx(own_top3)
