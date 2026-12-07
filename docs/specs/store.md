@@ -155,7 +155,12 @@ grain, the key and the meaning. The sort key is the order rows are stored in.
   `available_utc` (= `published_utc`), `ingested_utc` (the fetch). A meeting republishes its page,
   so a key has one row per publication; `jra.track_condition.as_of` (or the as-of views) takes the
   latest at t. A value not printed is null, never 0. Parsed by `countries/japan/jra/
-  track_condition.py`; the store build does not write it (the backfill is #228).
+  track_condition.py`; the store build does not write it. #228's `jra/going_measurements.py`
+  (`horsetrack japan going-backfill`, `going-live`) merges the archive PDFs (from 2018-07-27)
+  and the live tabs and fragments into it, one meeting at a time: each measurement counts from its
+  clock + 30 min (clock-less 2018-2024 columns: 10:00 Tokyo race day, 18:00 Tokyo Friday), a
+  pre-race-day measurement belongs to the next race day, archive rows have no going, and a key's
+  rows are cumulative (each row holds the latest of every value published by its time).
 - **win_sales** (ticket #278): written only for sources with `win_sales` pages (JRA's: JRADB
   単勝・複勝 pages fetched by `horsetrack japan fetch-win-sales`, `jra.win_sales_fetch`, forward
   only). `race_id, race_date, venue, race_no` from the page's own date line and race number,
