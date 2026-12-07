@@ -75,7 +75,13 @@ from horsetrack.core import paths
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.board.snapshot import LOGGER_LAG_FILE, load_board_lag
 from horsetrack.countries.japan.features.read import read_rows
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.features.store import (
     COUNTRY,
     DECISIONS,
@@ -1956,4 +1962,5 @@ def _count(counts: dict, decision: str, races: _Races, logged: _Boards, carried:
             counts[pool][decision][category] += 1
 
 
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live)
+# fill: chosen by the missing-value study (#1215, docs/experiments/missing-values-japan.md)
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live, fill=Fill.FOLD_MEAN)

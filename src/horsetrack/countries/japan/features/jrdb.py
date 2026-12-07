@@ -48,7 +48,13 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 import horsetrack.core.eval.holdout as holdout
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.features.store import decision_utc, year_files
 from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS
 from horsetrack.countries.japan.frame.spec import KEYS, add_input, frame_dir
@@ -654,6 +660,7 @@ def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
 
 
 FEATURES = _features()
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=None)
+# fill: chosen by the missing-value study (#1215, docs/experiments/missing-values-japan.md)
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=None, fill=Fill.RACE_MEAN)
 if not set(INDICES).isdisjoint(CODES):
     raise ValueError("jrdb: INDICES and CODES must be disjoint")

@@ -294,11 +294,11 @@ def render_report(result: ts.StudyResult, folds: list[dict], counts: dict, about
     return "\n".join(lines) + "\n"
 
 
-def write_committed_summary(registry: Registry) -> None:
-    """This family's registry summary file (`write_summary`, values withheld for a licensed run)
+def write_committed_summary(registry: Registry, family_id: str = ts.FAMILY_ID) -> None:
+    """The family's registry summary file (`write_summary`, values withheld for a licensed run)
     and the committed index with its line added; no other family's file is written."""
     directory = summary_dir(COUNTRY)
-    mine = _Families(registry, {ts.FAMILY_ID})
+    mine = _Families(registry, {family_id})
     if not mine.records():
         return
     with tempfile.TemporaryDirectory() as scratch:
