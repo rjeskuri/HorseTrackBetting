@@ -97,6 +97,11 @@ licensed (JRA-VAN, JRDB, Team-Nave):
   `form/T-10/2003-2026@45d8aa7b184b41fb`, `long/runs/2003-2026@a55b9d275df96369`. Private report
   `$HORSETRACK_DATA_DIR/reports/missing-values/japan-missing-values-v1-4cf67dfe5c9e2713.md`. Registry summary
   `docs/experiments/registry/japan/japan-missing-values-v1.md` (values withheld).
+- **Rerun, same family and frozen spec** (2026-12-07, git `26b33f3`): the review asked for calibration by band,
+  which needs the pooled out-of-sample predictions the first run did not keep, so the study was run again on the
+  same store builds with the spec unchanged (sha256 `4cf67dfe5c9e...`). It appended another 286 records (none
+  failed) under the same family; every run stays a record. The fills it chose are the first run's, and it
+  rewrote the private report above, now with the calibration table.
 
 The variants per family: the three baselines (market, calibration, flags) and the family's menu (market: fold
 mean, median, race mean, neutral, native NaN; jrdb and form: fold mean, median, race mean, native NaN), each on
