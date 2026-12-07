@@ -929,6 +929,85 @@ def test_a_non_positive_rate_is_refused_at_construction(site, http, where, rps):
         Fetcher(SOURCE, http=http, transport=site.transport)
 
 
+# ---------------------------------------------------------------- a rate changed mid-run (#1282)
+# `Fetcher.set_rate(host, requests_per_second, jitter=None)`: from the next request on, that
+# host's requests start the new gap apart (the gap already waiting is replaced too); jitter None
+# keeps the host's jitter; other hosts keep theirs; a rate that is not positive and finite is a
+# ValueError, as at construction.
+
+
+def _get(site: FakeSite, fetcher: Fetcher, host: str, key: str) -> None:
+    task = make_task("results", key, base=f"https://{host}")
+    site.add(task.url, "MARKER")
+    fetcher.fetch(task)
+
+
+def test_set_rate_spaces_that_hosts_next_requests_at_the_new_gap(site, make_fetcher, clock, http):
+    http["hosts"] = {
+        "default": {"requests_per_second": 1.0, "jitter": 0.0},
+        "a.test": {"requests_per_second": 2.0, "jitter": 0.0},  # 0.5 s
+        "b.test": {"requests_per_second": 4.0, "jitter": 0.0},  # 0.25 s
+    }
+    starts = _record_starts(site, clock)
+    fetcher = make_fetcher()
+    for i in range(3):
+        _get(site, fetcher, "a.test", f"a{i}")
+    for i in range(2):
+        _get(site, fetcher, "b.test", f"b{i}")
+    fetcher.set_rate("a.test", 1.0)
+    for i in range(3, 6):
+        _get(site, fetcher, "a.test", f"a{i}")
+    for i in range(2, 4):
+        _get(site, fetcher, "b.test", f"b{i}")
+
+    # a: 0, 0.5, 1.0, then the slower gap from the last start: 2.0, 3.0, 4.0
+    assert _gaps(_times_on(starts, "a.test")) == [0.5, 0.5, 1.0, 1.0, 1.0]
+    # b keeps its 0.25 s (its third request comes after a's, with nothing to wait for)
+    assert _gaps(_times_on(starts, "b.test")) == [0.25, 2.75, 0.25]
+    assert fetcher.requests_sent == 10
+
+
+def test_set_rate_keeps_the_hosts_jitter_unless_given_one(site, make_fetcher, clock, http):
+    http["hosts"] = {
+        "default": {"requests_per_second": 1.0, "jitter": 0.0},
+        "j.test": {"requests_per_second": 2.0, "jitter": 0.3},
+    }
+    starts = _record_starts(site, clock)
+    fetcher = make_fetcher(rng=random.Random(3))
+    _get(site, fetcher, "j.test", "j0")
+    fetcher.set_rate("j.test", 0.5)  # 2 s, still +/- 30 %
+    for i in range(1, 16):
+        _get(site, fetcher, "j.test", f"j{i}")
+    fetcher.set_rate("j.test", 0.5, jitter=0.0)
+    for i in range(16, 20):
+        _get(site, fetcher, "j.test", f"j{i}")
+
+    gaps = _gaps(_times_on(starts, "j.test"))
+    kept = gaps[:15]
+    assert min(kept) >= 1.4 and max(kept) <= 2.6, kept
+    assert len(set(kept)) > 5  # jittered, not a fixed beat
+    assert gaps[15:] == [2.0] * 4
+
+
+def test_set_rate_on_a_host_not_asked_yet(site, make_fetcher, clock, http):
+    http["hosts"] = {"default": {"requests_per_second": 1.0, "jitter": 0.0}}
+    starts = _record_starts(site, clock)
+    fetcher = make_fetcher()
+    fetcher.set_rate("new.test", 0.25, jitter=0.0)
+    for i in range(3):
+        _get(site, fetcher, "new.test", f"n{i}")
+    for i in range(3):
+        _get(site, fetcher, "other.test", f"o{i}")
+    assert _gaps(_times_on(starts, "new.test")) == [4.0, 4.0]
+    assert _gaps(_times_on(starts, "other.test")) == [1.0, 1.0]  # the default rate, unchanged
+
+
+@pytest.mark.parametrize("rps", [0, -1.0, float("nan"), float("inf")])
+def test_set_rate_refuses_a_rate_that_is_not_positive_and_finite(make_fetcher, rps):
+    with pytest.raises(ValueError):
+        make_fetcher().set_rate("a.test", rps)
+
+
 # ---------------------------------------------------------------- User-Agent
 
 

@@ -171,8 +171,11 @@ and decision (an empirical check, not exact equality).
 - **Draw**: decayed A/E by course cell (venue x surface x distance x layout and rail where known) and draw relative
   to field size, CV-shrunk, with exposure; draw x running style.
 - **Going and weather** (#1191's `wx_*`): the announced going (available at d) x the horse's and its sire's going
-  record; rain in the last 3 and 24 hours and since the going announcement, wind relative to the home straight,
-  temperature, each crossed with runner traits; day of year (cyclic) x age and sex.
+  record; rain in the last 3 and 24 hours, wind relative to the home straight, temperature, each crossed with runner
+  traits; day of year (cyclic) x age and sex. The weather comes from the hourly table (`weather.parquet`, a value
+  available 120 minutes after its hour) and the 10-minute table (`weather_10min.parquet`, #1282, from JMA's etrn
+  history pages): a 10-minute value counts 20 minutes after its interval ends, the owner's rule of 2026-12-07
+  (`ten_minute_lag_min` in `config/jma.yaml`, versioned with the table; `docs/specs/weather.md`).
 
 ### 2.6 Pedigree and attributes
 - Sire and dam-sire decayed, shrunk rates and A/E by surface, distance band and going, with exposure, the sire line

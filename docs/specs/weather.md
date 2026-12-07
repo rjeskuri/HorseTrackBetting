@@ -7,7 +7,8 @@ Ticket #925 (epic #892), the parsing part of #89's ingest. Code:
 `tests/fixtures/synthetic/jma/amedas_hourly_download.csv`; its `local` tests compare real cached
 pages and the full rebuild with the table the #89 backfill wrote. The fetch is #926 (`fetch.py`,
 the backfill to 2003-10 through `core.ingest`, tests `tests/countries/japan/test_jma_fetch.py`);
-#89 keeps its two-term weather study.
+#89 keeps its two-term weather study. The separate 10-minute table from JMA's etrn history pages
+is #1282 (epic #1185): see The 10-minute table below.
 
 ## The table
 
@@ -142,6 +143,142 @@ JMA says about publication (read 2026-11-25):
   「これらは速報値ですので、修正する場合があります。」
   (https://www.data.jma.go.jp/stats/data/mdrr/man/update_n.html).
 
+## The 10-minute table (#1282)
+
+Ticket #1282 (epic #1185). Code: `jma/etrn.py` (the page's URL and task, the parser, the
+backfill's station-days), `jma/etrn_fetch.py` (the backfill, `horsetrack japan weather
+fetch-10min`), `jma/weather_10min.py` (the build, `horsetrack japan weather build-10min`), the
+station ids in `stations.yaml`'s `points` and `config/jma.yaml`. Tests:
+`tests/countries/japan/test_jma_etrn.py`, `test_jma_weather_10min.py`,
+`test_jma_etrn_backfill.py` and four `Fetcher.set_rate` tests in `tests/core/test_fetcher.py`,
+over the synthetic pages of `tests/countries/japan/etrn_pages.py`
+(`tests/fixtures/synthetic/jma/etrn_10min_*.html`); the `local` tests read real pages and bosai's
+station table under `$HORSETRACK_DATA_DIR/fixtures/jma_etrn/`.
+
+### Stations
+
+Every station of `stations.all_stations()` has `points` in `stations.yaml`, read by
+`stations.station_meta(id)`: `page_type` (`s1` for a 5-digit 47xxx official station, `a1` for an
+AMeDAS one), `prec_no` (the etrn 府県 number), `block_no` (the station id as written, leading zero
+kept), bosai's `amdno` (the key of `bosai/amedas/const/amedastable.json`, matched by place, not by
+name: Tokyo's 府中 is 44116, not Hiroshima's 67326; Kokura's 八幡 is Kitakyushu's 82056, not
+Shiga's or Hiroshima's) and `lat`/`lon` (that table's degrees and minutes, in decimal degrees).
+`prec_no` is the first two digits of `amdno`.
+
+### Pages
+
+One page per station-day: `https://www.data.jma.go.jp/stats/etrn/view/10min_<s1|a1>.php` with
+`prec_no`, `block_no`, `year`, `month`, `day` (`etrn.etrn_url`, `etrn.day_task`, page type
+`etrn_10min`), cached as served (UTF-8 HTML, gzip'd) at
+`raw/jma/etrn_10min/<YYYY>/<station>_<YYYY-MM-DD>.html.gz`. The page's `tablefix1` table holds
+144 rows labelled 00:10 to 24:00. For a day before the station's first viewable 10-minute day JMA
+answers with a notice instead (「…のページを表示しましたが、現在10分値データの閲覧可能な日は、
+2008年6月25日以降です。」 for Sapporo); `etrn.unavailable_from` reads that day. The notice is a
+complete answer: cached, never requested again, and it adds no row to the table.
+
+### Parse rules (`etrn.parse_etrn_10min(html, *, station_id, day)`)
+
+- **Columns by header text, never by position.** 時分, 降水量, 気温, 相対湿度, and under
+  風向・風速 the 平均 speed and its 風向, the 最大瞬間 speed and its 風向 (a1: three header rows;
+  s1: two, with 気圧 現地/海面 first). 気圧 and 日照時間 are not read. A page without one of
+  these columns is refused.
+- **Refused (ValueError)**: no `tablefix1` table (the notice, a block page); a printed date (the
+  page's `<h3>`) that is not the day asked for; a label off the 10-minute grid or outside
+  00:10-24:00; a label given twice; a row of another width. A partial day (any subset of the
+  labels) parses; whether it has the 24:00 row decides the refetch.
+- **Time.** A label is the JST end of its 10-minute interval; 24:00 is the next day's 00:00 JST;
+  `interval_end_utc` is that instant in UTC (JST - 9 h, no daylight saving). Precipitation is the
+  amount in the interval, wind the 10-minute mean, gust the interval's maximum.
+- **Values and quality.** Each value has a `<value>_q` column holding JMA's mark: `ok` for a plain
+  number; `)` (準正常値) keeps the value; `]` (資料不足値) and `#` (疑問値) after a value, `×` and
+  `///` (欠測) and an empty cell (`blank`) are NaN, never 0; `--` (現象なし) is 0.0 for
+  precipitation only, NaN elsewhere; 静穏 (calm) is a NaN direction with quality `calm` beside its
+  kept speed. Directions are the 16 compass points in degrees clockwise from north, the same
+  marks applying. Any other text is NaN with the text itself (16 characters at most) as quality.
+
+### The table (`weather_10min.build_weather_10min_table(*, raw=None, out=None)`)
+
+`$HORSETRACK_DATA_DIR/processed/jra/weather_10min.parquet`, beside `weather.parquet` and never
+written over it: one row per station and 10-minute interval, sorted by
+`station_id, interval_end_utc`.
+
+| column | arrow type | meaning |
+| --- | --- | --- |
+| `station_id` | string | JMA's block_no, from the page's file name |
+| `interval_end_utc` | timestamp[us, UTC] | the end of the 10-minute interval (see Time) |
+| `precip_mm` | float64 | 降水量 (mm) in the interval |
+| `temp_c` | float64 | 気温 (℃) at the label |
+| `humidity_pct` | float64 | 相対湿度 (%) at the label |
+| `wind_ms`, `wind_dir_deg` | float64 | 10-minute mean wind speed (m/s) and direction (degrees) |
+| `gust_ms`, `gust_dir_deg` | float64 | the interval's 最大瞬間 speed (m/s) and direction (degrees) |
+| `<value>_q` | string | the value's quality mark (Parse rules) |
+| `source` | string | `etrn` |
+| `available_utc` | timestamp[us, UTC] | `interval_end_utc` + `ten_minute_lag_min` |
+| `availability` | string | `reconstructed` |
+| `table_version` | int32 | `weather_10min.TABLE_VERSION` (1) |
+
+The build reads every cached page under `<raw>/etrn_10min/` (`raw` defaults to
+`paths.raw_dir("jma")`; quarantined `.blocked` and kept `.prev` copies and anything else are not
+read) one at a time, writes row groups of 250 pages through a tmp file moved into place, and
+refuses (ValueError, naming the page) a cached page that is neither a 10-minute page nor the
+notice. A missing value is a parquet null, never NaN and never 0. The same pages give the same
+bytes. `table_version` changes with any change of a column or a rule.
+
+### Availability: the 20-minute rule
+
+`available_utc = interval_end_utc + ten_minute_lag_min` of `config/jma.yaml`: 20 minutes, the
+owner's decision of 2026-12-07 (#1282); the hourly table keeps its 120 (`publication_lag_min`),
+and neither build reads the other's key. `availability` is `reconstructed`: the rows come from
+the history pages, updated 「毎日1時頃」 and possibly corrected after the live 10-minute values
+the rule stands for. Every rebuild recomputes `available_utc` from the configured lag. The file is
+not yet a store table under `config/availability.yaml` (no as-of reader reads it).
+
+### The backfill (`etrn_fetch.backfill(pairs)`, `horsetrack japan weather fetch-10min`)
+
+`horsetrack japan weather fetch-10min [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--station ID ...]
+[--probe]`; `weather build-10min` then rebuilds the table.
+
+- **Station-days** (`etrn.backfill_pairs`). Each venue's station and its alternates on every race
+  date and the day before, each pair once (a Saturday-Sunday meeting is Friday, Saturday and
+  Sunday), sorted by (day, station), from the meeting calendar
+  `processed/jra/jrdb_meetings.parquet` (`race_date, venue` only, read column-scoped). The span
+  defaults to 2008-01-01 to yesterday; days that have not ended in JST are left out.
+- **Probe** (`--probe`). One page per station for 2003-10-01. A notice names JMA's first viewable
+  day D: the station's pairs from D (or `--from`, if later) to 2007-12-31 (or `--to`) are fetched.
+  A table: the station has data on or before 2003-10-01, and its pairs from 2003-10-01 (or
+  `--from`) to 2007-12-31 are fetched.
+- **Cache.** One page per pair through `core.ingest`'s Fetcher (source `jma`), cache-first. A
+  cached page with the 24:00 row, or the notice, is never requested again; a shorter copy is
+  requested again (kept aside and put back if the answer is not a page). A body that is neither a
+  10-minute page nor the notice is moved off the cache path (`.blocked`) and counted failed.
+- **Rate.** Owner 2026-12-07 (#1282): 2 requests/s, stepping down to 1 on any error; JMA
+  publishes no rate rule. The `etrn_http` block of `config/jma.yaml` (2.0 requests/s with jitter
+  0.2 to `www.data.jma.go.jp`, 2 retries, a 60 s timeout, a stop on 403 or 429, three failures in
+  a row open the circuit) is read only by this backfill; the hourly fetch keeps `http` (0.2/s).
+  The run steps down to `etrn_step_down.requests_per_second` (1.0) for the rest of the run
+  (`Fetcher.set_rate`), and logs the step and its reason, the first time it sees an HTTP error, a
+  retry (a timeout or a 5xx the Fetcher retried), a body that is not a 10-minute page, a 403 or
+  429, or slow responses: the median of the last `recent_responses` (20) response times above
+  `slow_factor` (3) times the median of the run's first `early_responses` (50), never while those
+  are still coming in (`etrn_fetch.RateStepDown`). It never goes back up. A rerun starts at 1.0
+  while the progress file says `stepped_down`; delete `reports/jma-etrn-backfill.json` by hand to
+  start at 2.0 again.
+- **Stops and exit codes.** A 403 or 429 (the circuit opens), three failed pages in a row or
+  Ctrl-C stop the run (exit 1: rerun the same command to resume; what was fetched stays cached).
+  An unknown station, a day that is not YYYY-MM-DD, a span with no ended day or a missing calendar
+  is refused before any request (exit 2).
+- **Progress and log.** `$HORSETRACK_DATA_DIR/reports/jma-etrn-backfill.json` (`total`, `done`,
+  `from_cache`, `failed`, `rate`, `stepped_down`, `step_reason`, `stopped`, `requested`,
+  `updated_utc`), written every 25 pairs and at the end, and `reports/jma-etrn-backfill.log`
+  (timestamped: the start, each failed page, the step and its reason, a line every 500 pairs, the
+  stop and its reason, the end). The run is light (one page in memory) and can run detached, e.g.
+  `nohup uv run horsetrack japan weather fetch-10min > /dev/null 2>&1 &`.
+- **Coverage.** The private report `reports/jma-etrn-10min-coverage.md` (overwritten each run,
+  with the attribution): the run's numbers, then from the whole cache for the run's stations
+  JMA's first viewable 10-minute day (the notice's day, `on or before 2003-10-01` when the probe
+  page has a table, `not probed` otherwise), the first cached day with an observed value, and per
+  year the days with a table, with data, notice days and unreadable pages.
+
 ## Attribution and licence
 
 JMA's terms of use (https://www.jma.go.jp/jma/kishou/info/coment.html, read 2026-11-25):
@@ -175,3 +312,8 @@ What the repository does:
   > Source: Japan Meteorological Agency website (過去の気象データ・ダウンロード), hourly values,
   > processed by this project (JST to UTC, missing values by JMA's quality flags, wind direction
   > in degrees); not published by JMA.
+
+  and, for the 10-minute table (#1282):
+
+  > 出典：気象庁ホームページ（https://www.data.jma.go.jp/stats/etrn/index.php）。
+  > 過去の気象データ検索の10分ごとの値を加工して作成。

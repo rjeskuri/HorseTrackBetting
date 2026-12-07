@@ -308,17 +308,19 @@ class _Runs:
     """The development days' non-scratched runs of the runs files up to a year, sorted by
     (horse_id, race_date, race_id): `frame` holds per run `horse` and `race` (codes into `horses`
     and `races`), `day` (days since 1970), `avail` (UTC ns), `jurisdiction`, `win`, `top3`, `q`
-    (NaN without a price), `pos` (the career position) and the extra columns read."""
+    (NaN without a price), `pos` (the career position), the extra columns read and, when asked
+    for, `first_call` (form's first position of running_positions, NaN without one)."""
 
     frame: pd.DataFrame
     horses: pd.Index
     races: pd.Index
 
 
-def _read_runs(last_year: int, extra: Sequence[str] = ()) -> _Runs:
+def _read_runs(last_year: int, extra: Sequence[str] = (), *, first_call: bool = False) -> _Runs:
     folder = frame_dir() / block_file(RUNS_BLOCKS[0], 0).parent
     files = year_files(folder, last_year)
-    wanted = list(dict.fromkeys([*_RUN_BASE, *extra]))
+    calls = ["running_positions"] if first_call else []
+    wanted = list(dict.fromkeys([*_RUN_BASE, *extra, *calls]))
     if files:
         for path in files:
             add_input(path)
@@ -332,6 +334,8 @@ def _read_runs(last_year: int, extra: Sequence[str] = ()) -> _Runs:
         table = SCHEMA.empty_table().select(wanted)
     order = pc.sort_indices(table, [(k, "ascending") for k in ("horse_id", "race_date", "race_id")])
     table = table.take(order)
+    first = form._first_call(table.column("running_positions")) if first_call else None
+    table = table.drop_columns(calls)
     codes = {}
     for key in ("horse_id", "race_id"):
         encoded = pc.dictionary_encode(table.column(key).combine_chunks())
@@ -365,6 +369,8 @@ def _read_runs(last_year: int, extra: Sequence[str] = ()) -> _Runs:
     )
     for column in extra:
         out[column] = frame[column].to_numpy()
+    if first is not None:
+        out["first_call"] = first
     return _Runs(out, horses, races)
 
 
@@ -523,11 +529,14 @@ def _cells(surface: object, distance: object, going: object, surfaces: list) -> 
 
 
 def _rates(
-    sums: np.ndarray, count: np.ndarray, scale: np.ndarray, population: np.ndarray
+    sums: np.ndarray,
+    count: np.ndarray,
+    scale: np.ndarray,
+    population: np.ndarray,
+    k: float = PRIOR_STARTS,
 ) -> dict[str, np.ndarray]:
     """The four stats of a table from its sums (w, w*win, w*top3, w*win priced, w*q priced),
-    relative to EPOCH_DAY, and its population's sums."""
-    k = PRIOR_STARTS
+    relative to EPOCH_DAY, and its population's sums; K = `k`."""
     with np.errstate(divide="ignore", invalid="ignore"):
         m_win = population[:, 1] / population[:, 0]
         m_top3 = population[:, 2] / population[:, 0]
