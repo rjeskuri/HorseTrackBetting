@@ -543,6 +543,40 @@ Rulings of #1239 (the tests pin them): earnings are the winner's prize of JRA wi
 its size only (the trainer's rates and A/E belong to the connections concept, #1236); the owner gets
 a win rate, A/E, starts and size; sex is the card's printed code.
 
+## The field-relative concept: `field_relative` (spec 2.8, #1277)
+
+`field_relative.py` places each runner's main figures against its field and crosses the race facts
+with a runner trait (the owner on 2026-12-07: every column varies within a race; race-level facts
+cancel in the within-race conditional logit). It declares `Fill.FOLD_MEAN` from the start.
+
+- **Inputs**: read from the store's built concepts at the same decision time (the files
+  `<store>/<concept>/<decision>/<YYYY>.parquet`, only the input columns, each recorded as a build
+  input), never re-derived from the frame. `INPUTS`: `figure` = form `last1_figure`,
+  `figure_decayed` = form `form_figure_decayed`, `finish_pct` = form `form_finish_pct_decayed`
+  (lower is better), `idm` = jrdb `jrdb_kyi_idm`, `total_index` = jrdb `jrdb_kyi_total_index`,
+  `jockey_ae` and `trainer_ae` = connections. Build those concepts at the decision first. The race
+  facts come from the frame `card` block (`race_class`, `weight_type`, `actual_wt_kg`,
+  `is_scratched`).
+- **Holders**: a race's runners not scratched in the card whose input value is present at the
+  decision. A scratched runner never enters another runner's rank, gap, z or count.
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `field_rank_<s>` | the holder's rank among the holders, 1 the best (highest; lowest for finish_pct), ties averaged, divided by the number of holders | the input missing: its own reason (`build_failure` without an input row); scratched `structurally_undefined` |
+| `field_gap_<s>` | absolute distance to the best holder's value (0 for the best) | as `field_rank_<s>` |
+| `field_z_<s>` | (value - holders' mean) / holders' population sd (ddof 0), in the input's own sign | as `field_rank_<s>`; one holder, or every holder equal, `structurally_undefined` |
+| `class_x_figure_decayed` | `form.CLASS_LEVELS[race_class]` x `form_figure_decayed` | the figure missing: its reason; null or unlisted class `not_published`; card not yet known `not_yet_available`; scratched `structurally_undefined` |
+| `handicap_x_carried_weight` | `actual_wt_kg` when `weight_type` is "handicap", else 0.0 | null weight_type (or a handicap without a weight) `not_published`; card not yet known `not_yet_available`; scratched `structurally_undefined` |
+| `field_size_x_figure_rank` | the race's runners not scratched x `field_rank_figure_decayed` | that rank's reason |
+
+`<s>` is each short name of `INPUTS`. In a linear within-race conditional logit the race mean
+cancels, so `field_z_<s>` is nearly redundant with its input; rank and gap carry the non-linear
+part, and the wave-3 study measures each on top of the assembled policy. No live builder yet: the
+live row needs the input concepts' live rows first.
+
+Rulings of #1277: z is `structurally_undefined` when every holder has the same value (sd 0), as with
+one holder; a scratched runner's crossings are `structurally_undefined`, like its field features.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history
