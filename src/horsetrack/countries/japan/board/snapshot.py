@@ -45,7 +45,12 @@ import yaml
 
 from horsetrack.core import config, paths
 from horsetrack.countries.japan import odds_log
-from horsetrack.countries.japan.board.availability import board_available, minute_of, stamp_of
+from horsetrack.countries.japan.board.availability import (
+    LAG_BANDS,
+    board_available,
+    minute_of,
+    stamp_of,
+)
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
 
 FINAL_TEXT = "最終オッズ"
@@ -102,10 +107,14 @@ class RaceBoard:
 @dataclass(frozen=True)
 class BoardLag:
     """When a JRA-VAN row reaches a board: `lag_s` seconds after its stamp, and never when it is
-    stamped fewer than `post_close_min` minutes before the post (owner decision 3a, 2026-11-29)."""
+    stamped fewer than `post_close_min` minutes before the post (owner decision 3a, 2026-11-29).
+    `bands` (#1300): the lag by time-to-post band (`availability.LAG_BANDS` -> whole seconds) of a
+    versioned logger lag file, None for one lag (`lag_s`) for every board. Equality and hashing
+    are the single lag's (`lag_s`, `post_close_min`): the readers of one lag compare those only."""
 
     lag_s: int
     post_close_min: int
+    bands: dict[str, int] | None = field(default=None, compare=False)
 
 
 class BoardLagUnknown(FileNotFoundError):
@@ -130,7 +139,8 @@ def board_lag_path() -> Path:
 def load_board_lag(path: Path | None = None, *, pool: str | None = None) -> BoardLag:
     """The lag from `path`, else `board_lag_path()` (the logger's lag file when it exists, else
     #791's); only its `lag_s` and `post_close_min` are read, with `pool` those of the file's
-    `pools[pool]` entry when it has one (#1257), else the top-level ones. A missing file is
+    `pools[pool]` entry when it has one (#1257), else the top-level ones, and that entry's
+    `bands` (#1300: each band's `lag_s`; None when the entry has none). A missing file is
     `BoardLagUnknown`, a value that is not a whole number of at least 0 a ValueError."""
     path = board_lag_path() if path is None else path
     try:
@@ -143,12 +153,22 @@ def load_board_lag(path: Path | None = None, *, pool: str | None = None) -> Boar
         pools = raw.get("pools")
         entry = pools.get(pool) if isinstance(pools, dict) else None
         raw = entry if isinstance(entry, dict) else raw
-    values = {}
-    for name in ("lag_s", "post_close_min"):
-        value = raw.get(name) if isinstance(raw, dict) else None
+
+    def whole(value: Any, name: str) -> int:
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError(f"{path}: {name} is not a whole number of at least 0: {value!r}")
-        values[name] = value
+        return value
+
+    get = raw.get if isinstance(raw, dict) else (lambda _: None)
+    values = {name: whole(get(name), name) for name in ("lag_s", "post_close_min")}
+    bands = get("bands")
+    if bands is not None:
+        if not isinstance(bands, dict):
+            raise ValueError(f"{path}: bands is not a mapping: {bands!r}")
+        values["bands"] = {
+            band: whole((bands.get(band) or {}).get("lag_s"), f"bands.{band}.lag_s")
+            for band in LAG_BANDS
+        }
     return BoardLag(**values)
 
 

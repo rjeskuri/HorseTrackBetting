@@ -295,8 +295,12 @@ Japan research (`countries/japan/research/`)
   refresh and last run, carrying block; flags: tables no block reads, blocks not built, pulls not parsed), the
   private `reports/data-audit.md` and the public summary `docs/data-audit.md`.
 - Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `logger_lag.py` (#1257,
-  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v1`: the logger's lag keyed by
-  (race, pool, official stamp), never by price, conflicting captures quarantined, per pool;
+  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v2` since #1300 (v1 in the
+  record): the logger's lag keyed by (race, pool, official stamp), never by price, conflicting
+  captures quarantined, per pool and, #1300, per time-to-post band (`board.availability.LAG_BANDS`:
+  pre_t20, t20_t6, t6_t2, t2_close, the logger's cadence tiers; a thin band takes the next band out),
+  measured on development days only; lag file version 2, its `bands` read by `load_board_lag` into
+  `BoardLag.bands`, used by `board_available(lag_s=<bands>, post_utc=)` and the market concept;
   `reports/logger-board-lag.json`, which `board.snapshot.load_board_lag` prefers over #791's file; the
   JRA-VAN and Team-Nave identity check against the logged boards with conflicts by cause, missed boards
   and logger outages in the private `reports/logger-carrier-identity.json`).

@@ -2,13 +2,18 @@
 
 Three times: the stamp cutoff (the latest stamp a board may carry, post - k), the decision time
 (the instant the decision is made; history post - k + lag, live now) and, behind both, the
-pool's close. `board_available(rows, race_id, pool, decision_utc, *, lag_s, cutoff_utc=None)`:
+pool's close. `board_available(rows, race_id, pool, decision_utc, *, lag_s, cutoff_utc=None,
+post_utc=None)`:
 
 - A board is the rows of one stamp of the race's `pool`: a row's page clock
   (`source_update_utc`), else its `snapshot_utc`, floored to the minute (`stamp_of`). Repeated
   polls of one stamp are one board; per combination its latest row out by the decision.
 - A row is out at its `fetched_utc` (our own logs), else at its stamp + `lag_s` (JRA-VAN or
   Team-Nave history: the lag is the source's, injected by the caller); a board at its first row's.
+  `lag_s` is one number for every row or (#1300) a mapping band -> seconds over `LAG_BANDS`, the
+  logger's cadence tiers by the minutes from a row's stamp to `post_utc` (`lag_band`; `post_utc`
+  is required with a mapping): a row without a fetch time is then out at its stamp + its stamp's
+  band's lag.
 - The eligible boards are those stamped at or before `cutoff_utc` (default `decision_utc`) AND out
   by `decision_utc` (inclusive: a board out exactly at the decision counts). Both predicates are
   applied before any choice, so a late response carrying an older stamp never rolls the choice
@@ -49,6 +54,22 @@ from horsetrack.countries.japan import odds_log
 _instant = odds_log._instant
 _TOTAL = odds_log.POOL_TOTAL
 _SCRATCH_TEXTS = ("SCR", "****", "----")  # board.snapshot.SCRATCH_TEXTS (that module imports this)
+
+
+# #1300: the logger's cadence tiers (config/logger.yaml), outermost first: every race at least every
+# 5 min before T-20, every hot race every minute from T-20, the final burst for boards stamped at
+# post - 2 min or later, and #1257's T-6 between them. A boundary belongs to the inner band.
+LAG_BANDS = ("pre_t20", "t20_t6", "t6_t2", "t2_close")
+_BAND_EDGES_MIN = (20.0, 6.0, 2.0)  # each band but the last holds minutes to post above its edge
+
+
+def lag_band(minutes_to_post: float) -> str:
+    """The lag band of a board stamped `minutes_to_post` minutes before its post: m > 20
+    "pre_t20", 6 < m <= 20 "t20_t6", 2 < m <= 6 "t6_t2", m <= 2 "t2_close" (after the post too)."""
+    for edge, band in zip(_BAND_EDGES_MIN, LAG_BANDS, strict=False):
+        if minutes_to_post > edge:
+            return band
+    return LAG_BANDS[-1]
 
 
 @dataclass(frozen=True)
@@ -123,12 +144,17 @@ def board_available(
     pool: str,
     decision_utc: datetime,
     *,
-    lag_s: float,
+    lag_s: float | Mapping[str, float],
     cutoff_utc: datetime | None = None,
+    post_utc: datetime | None = None,
 ) -> Board:
     """The latest priced board of `race_id`'s `pool` stamped at or before `cutoff_utc` (default
-    `decision_utc`) that is out by `decision_utc` (module docstring)."""
+    `decision_utc`) that is out by `decision_utc` (module docstring). With `lag_s` a mapping band
+    -> seconds, a row is lagged by its stamp's band against `post_utc` (ValueError without it)."""
     cutoff = decision_utc if cutoff_utc is None else cutoff_utc
+    banded = isinstance(lag_s, Mapping)
+    if banded and post_utc is None:
+        raise ValueError("a lag by band needs the race's post_utc")
     boards: dict[datetime, dict[str, tuple[datetime, Mapping[str, Any]]]] = {}
     totals: dict[datetime, list[tuple[datetime, Mapping[str, Any]]]] = {}
     times: dict[datetime, datetime] = {}  # a board is out at its first row's
@@ -138,7 +164,8 @@ def board_available(
         stamp = stamp_of(row)
         if stamp is None:
             continue
-        at = row_available(row, stamp, lag_s)
+        lag = lag_s[lag_band((post_utc - stamp).total_seconds() / 60.0)] if banded else lag_s
+        at = row_available(row, stamp, lag)
         if at > decision_utc:  # not out by the decision: never read
             continue
         key = str(row.get("combination"))

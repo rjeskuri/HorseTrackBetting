@@ -10,7 +10,9 @@ TAN, FUKU, WIDE, UMATAN and SANFUKU, from 2020-09-26) and our logs
 pool, official stamp); a board is the priced combinations of one key. No feature names a carrier.
 
 - A carried board is out at its stamp + its pool's lag of the logger lag model
-  (`reports/logger-board-lag.json`, `board.snapshot.load_board_lag(path, pool=P)`); a logged board
+  (`reports/logger-board-lag.json`, `board.snapshot.load_board_lag(path, pool=P)`), #1300: the
+  lag of its stamp's time-to-post band (`board.availability.lag_band`) where the pool's entry has
+  `bands`, else the pool's one lag; a logged board
   (stamp: `source_update_utc` floored to the minute) at the first fetch of its captures. Neither
   Team-Nave's nor #791's JRA-VAN lag file is read.
 - Captures of one stamp within a carrier (Team-Nave's polls, our logger's polls) that price a
@@ -78,6 +80,7 @@ from scipy import sparse
 import horsetrack.core.eval.holdout as holdout
 from horsetrack.core import paths
 from horsetrack.core.eval.reports import write_report
+from horsetrack.countries.japan.board.availability import LAG_BANDS
 from horsetrack.countries.japan.board.snapshot import LOGGER_LAG_FILE, load_board_lag
 from horsetrack.countries.japan.features.read import read_rows
 from horsetrack.countries.japan.features.registry import (
@@ -793,18 +796,33 @@ def _read_log(day: date) -> pd.DataFrame | None:
 # ---------------------------------------------------------------------------------------------
 
 
-def _lags() -> dict[int, int]:
-    """Each pool's lag (ns) of the logger lag model; #791's and Team-Nave's lag files are never
-    read."""
+_Lags = dict[int, tuple[int, ...]]  # pool index -> its lag (ns) per band of LAG_BANDS
+_BAND_EDGES_NS = np.array([20, 6, 2], dtype=np.int64) * _NS_MIN  # availability.lag_band's edges
+
+
+def _lags() -> _Lags:
+    """Each pool's lag (ns) per time-to-post band (`board.availability.LAG_BANDS`, #1300) of the
+    logger lag model: the pool's `bands` in a versioned file, else its one lag for every band;
+    #791's and Team-Nave's lag files are never read."""
     path = paths.reports_dir() / LOGGER_LAG_FILE
-    lags = {POOLS.index(p): load_board_lag(path, pool=p).lag_s * _NS_S for p in POOLS}
+    lags = {}
+    for p in POOLS:
+        lag = load_board_lag(path, pool=p)
+        bands = dict.fromkeys(LAG_BANDS, lag.lag_s) if lag.bands is None else lag.bands
+        each = [bands[b] for b in LAG_BANDS]
+        lags[POOLS.index(p)] = tuple(s * _NS_S for s in each)
     add_input(path)
     return lags
 
 
-def _out(stamp: np.ndarray, pool: np.ndarray, lags: dict[int, int]) -> np.ndarray:
+def _out(stamp: np.ndarray, pool: np.ndarray, post: np.ndarray, lags: _Lags) -> np.ndarray:
+    """When each carried board is out: its stamp + its pool's lag for the band of its stamp's
+    minutes to `post` (`availability.lag_band`; a race without a post takes the outermost band)."""
     lag = np.array([lags[p] for p in range(_NPOOL)], dtype=np.int64)
-    return np.where(stamp != _NAT, stamp + lag[pool], _NAT)
+    known = (post != _NAT) & (stamp != _NAT)
+    ahead = np.where(known, post - np.where(known, stamp, 0), np.iinfo(np.int64).max)
+    band = (ahead[:, None] <= _BAND_EDGES_NS[None, :]).sum(axis=1)  # 0 pre_t20 .. 3 t2_close
+    return np.where(stamp != _NAT, stamp + lag[pool, band], _NAT)
 
 
 _BOARD_COLUMNS = (
@@ -862,7 +880,7 @@ def _read_jv(year: int, index: pd.MultiIndex) -> _JvYear:
 
 
 def _jv_captures(
-    jv: _JvYear, idx: np.ndarray, races: _Races, carried: np.ndarray, lags: dict[int, int]
+    jv: _JvYear, idx: np.ndarray, races: _Races, carried: np.ndarray, lags: _Lags
 ) -> _Captures:
     """JRA-VAN's Win and Place registrations of the day's rows `idx` (the day's row order), for
     the carried races; one capture per grid block."""
@@ -892,7 +910,7 @@ def _jv_captures(
                     legs,
                     odds[ok],
                     hi[ok],
-                    _out(stamps[ok], pools, lags),
+                    _out(stamps[ok], pools, races.post[race[ok]], lags),
                 )
             )
     return _Captures.concat(parts)
@@ -952,7 +970,7 @@ def _read_pairs(year: int, month: int) -> _Pairs | None:
 
 
 def _pair_captures(
-    pairs: _Pairs | None, races: _Races, carried: np.ndarray, lags: dict[int, int]
+    pairs: _Pairs | None, races: _Races, carried: np.ndarray, lags: _Lags
 ) -> _Captures:
     if pairs is None:
         return _Captures.concat([])
@@ -974,13 +992,13 @@ def _pair_captures(
         legs,
         pairs.odds[keep],
         np.full(len(race), np.nan),
-        _out(stamp, pool, lags),
+        _out(stamp, pool, races.post[race], lags),
     )
     return captures.where(ok)
 
 
 def _tn_captures(
-    year: int, day: date, races: _Races, carried: np.ndarray, lags: dict[int, int]
+    year: int, day: date, races: _Races, carried: np.ndarray, lags: _Lags
 ) -> _Captures:
     """Team-Nave's captures of the day's carried races, every kind of TN_KINDS (one capture per
     poll, `seq`); the exotic kinds keep their boards from post - EXOTIC_KEEP_MIN on and the latest
@@ -1025,7 +1043,9 @@ def _tn_captures(
         odds = np.where(scratched, np.nan, _f32(odds))
         hi = np.where(scratched, np.nan, _f32(hi))
         seq = table.column("seq").to_numpy(zero_copy_only=False)[idx].astype(np.int64)
-        captures = _Captures(race, pool, stamp, seq, legs, odds, hi, _out(stamp, pool, lags))
+        captures = _Captures(
+            race, pool, stamp, seq, legs, odds, hi, _out(stamp, pool, races.post[race], lags)
+        )
         captures = captures.where(ok)
         if official not in ("WIN", "PLACE"):
             captures = captures.where(_recent(captures, races))
@@ -1842,7 +1862,7 @@ def _day(
 
 
 def _carriers(
-    year: int, day: date, idx: np.ndarray, jv: _JvYear, pairs: _Pairs | None, lags: dict
+    year: int, day: date, idx: np.ndarray, jv: _JvYear, pairs: _Pairs | None, lags: _Lags
 ) -> Callable[[_Races, np.ndarray], list[_Boards]]:
     def boards(races: _Races, carried: np.ndarray) -> list[_Boards]:
         jv_captures = _Captures.concat(
