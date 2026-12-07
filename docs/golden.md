@@ -333,6 +333,10 @@ Japan models (`countries/japan/models/`)
   2013-Q1, one family at a time against the fixed base, then `score_joint`, the assembled policy of all eight
   families (wave 1 with its declared fill) in one conditional logit per quarter; the choice is each wave-2
   concept's `Concept.fill`; private `reports/missing-values/`.
+- `studies/missing_values_t3.py` (#1272, `docs/experiments/missing-values-t3-japan.md`): both waves' frozen
+  protocol at T-3 for the families whose T-3 store differs from T-10 (`store_difference`, `compare_store`):
+  stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
+  concept's `fill_by_decision` (`Concept.fill_at(decision)`); private `reports/missing-values/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research

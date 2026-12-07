@@ -28,6 +28,7 @@ market, on pre-registered development quarters, every fill fitted inside the fol
   (`SpecNotFrozen`) unless the registry holds exactly that spec frozen under its own family_id
   (wave 1's identity by default; #1240 runs under its own); one registry record per family x
   variant x quarter, failures included, carrying the spec's family, hypothesis and ticket.
+  `score_study(..., families=...)` scores only those of the spec's families (#1272 at T-3).
 
 The real run on the feature store is `studies.missing_values_run`; wave 2 (#1240) is
 `studies.missing_values_wave2`.
@@ -575,14 +576,19 @@ def score_study(
     sources: tuple[str, ...] = (),
     data_builds: Mapping[str, str] | None = None,
     log: Callable[[str], None] | None = None,
+    families: Sequence[str] | None = None,
 ) -> StudyResult:
     """Fit and score every family's variants per quarter and append one record per family x
     variant x quarter. Refused before anything is read unless `spec` is frozen under its own
-    family_id; the records carry the spec's family, hypothesis and ticket.
+    family_id; the records carry the spec's family, hypothesis and ticket. `families` (None: all)
+    scores only those of the spec's families, a name outside them a ValueError.
 
     A family-quarter where any variant fails is recorded (the failing variants "failed" with the
     error, the others "failed" as not scored) and left out, so every variant keeps one race set."""
     require_frozen(registry, spec)
+    scored = list(spec["families"]) if families is None else list(families)
+    if not scored or set(scored) - set(spec["families"]):
+        raise ValueError(f"families {scored} must be some of the spec's {list(spec['families'])}")
     boot = _boot(spec)
     keep = dict(
         spec=spec,
@@ -596,6 +602,8 @@ def score_study(
     )
     losses, tables, chosen, fits, failures, predictions = {}, [], {}, [], {}, {}
     for family, columns in spec["families"].items():
+        if family not in scored:
+            continue
         variants = [*BASELINES, *spec["menu"][family]]
         neutral = spec["neutral"].get(family)
         parts = []

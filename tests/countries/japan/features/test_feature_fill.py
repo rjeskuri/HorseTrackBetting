@@ -85,3 +85,61 @@ def test_wave_two_families_carry_the_chosen_fill(name) -> None:
     # member comes from the real run and is not pinned here.
     fill = default_registry().concept(name).fill
     assert isinstance(fill, Fill), (name, fill)
+
+
+# #1272: a fill per decision time. `Concept(..., fill_by_decision={decision: Fill})` (optional;
+# decisions "T-10" and "T-3" only, values Fill members, else ValueError) and
+# `concept.fill_at(decision)`: the per-decision fill when declared, else `fill`; a decision outside
+# ("T-10", "T-3") is a ValueError there too.
+
+
+@pytest.mark.parametrize(
+    ("fill", "by_decision", "expected"),
+    [
+        (Fill.MEDIAN, {"T-3": Fill.FOLD_MEAN}, {"T-10": Fill.MEDIAN, "T-3": Fill.FOLD_MEAN}),
+        (Fill.NEUTRAL, {"T-3": Fill.NATIVE_NAN}, {"T-10": Fill.NEUTRAL, "T-3": Fill.NATIVE_NAN}),
+        (Fill.RACE_MEAN, {"T-10": Fill.MEDIAN}, {"T-10": Fill.MEDIAN, "T-3": Fill.RACE_MEAN}),
+        (Fill.MEDIAN, None, {"T-10": Fill.MEDIAN, "T-3": Fill.MEDIAN}),
+        (Fill.FOLD_MEAN, {}, {"T-10": Fill.FOLD_MEAN, "T-3": Fill.FOLD_MEAN}),
+        (None, None, {"T-10": None, "T-3": None}),
+    ],
+    ids=["t3-own", "t3-own-other", "t10-own", "none-declared", "empty", "no-study"],
+)
+def test_fill_at_returns_the_per_decision_fill_else_the_fill(fill, by_decision, expected) -> None:
+    kwargs = {} if by_decision is None else {"fill_by_decision": by_decision}
+    concept = _concept(fill=fill, **kwargs)
+    assert concept.fill is fill
+    for decision, value in expected.items():
+        assert concept.fill_at(decision) is value, decision
+
+
+@pytest.mark.parametrize(
+    "by_decision",
+    [
+        {"T-5": Fill.MEDIAN},
+        {"T3": Fill.MEDIAN},
+        {"T-3": "median"},
+        {"T-3": None},
+        {"T-3": Reason.NOT_PUBLISHED},
+    ],
+    ids=["other-decision", "misspelt-decision", "text", "none", "reason"],
+)
+def test_a_bad_per_decision_fill_is_refused(by_decision) -> None:
+    with pytest.raises(ValueError):
+        _concept(fill=Fill.MEDIAN, fill_by_decision=by_decision)
+
+
+@pytest.mark.parametrize("decision", ["T-5", "T3", "t-3", ""])
+def test_fill_at_refuses_a_decision_outside_the_study(decision) -> None:
+    concept = _concept(fill=Fill.MEDIAN, fill_by_decision={"T-3": Fill.FOLD_MEAN})
+    with pytest.raises(ValueError):
+        concept.fill_at(decision)
+
+
+def test_every_declared_fill_holds_at_t10_and_each_concept_answers_at_t3() -> None:
+    registry = default_registry()
+    filled = [registry.concept(n) for n in registry.concepts() if registry.concept(n).fill]
+    assert {c.name for c in filled} >= {*WAVE_ONE, *WAVE_TWO}
+    for concept in filled:
+        assert concept.fill_at("T-10") is concept.fill, concept.name
+        assert isinstance(concept.fill_at("T-3"), Fill), concept.name
