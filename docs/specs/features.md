@@ -53,14 +53,19 @@ preliminary study, never in the store.
 
 ## Decision times
 
-`store.DECISIONS` is `("T-3", "T-10")` (spec 3): T-3 for the placer, T-10 to measure what the late
-minutes add. A row's decision time is its spine `post_utc` minus 3 or 10 minutes
-(`store.decision_utc`, NaT without a post time). Any other decision is a ValueError.
+`store.DECISIONS` is `("T-3", "T-10", "BET")` (spec 3): T-3 for the placer, T-10 to measure what
+the late minutes add, and BET (#1290, owner 2026-12-07), the betting-time decision: the placer
+submits around post - 1.1 min and 即PAT closes at post - 1. A row's decision time is its spine
+`post_utc` minus 3 minutes, 10 minutes or, at BET, `bet_offset_s` of
+`countries/japan/config/decision.yaml` (66 s) (`store.decision_offset`, `store.decision_utc`, NaT
+without a post time). Any other decision is a ValueError. `registry.DECISIONS` holds the same set
+(a `fill_by_decision` may name BET; `fill_at("BET")` falls back to `fill`). Every concept builds its
+own store at BET; a decision-identical family (no race-day field) holds there what it holds at T-3.
 
 ## The build
 
 `store.build_concept(concept, decision, year, *, registry=None)` (None: `default_registry()`), or
-`horsetrack japan features build --concept <c> --decision T-3|T-10 [--year YYYY ...]` (no `--year`:
+`horsetrack japan features build --concept <c> --decision T-3|T-10|BET [--year YYYY ...]` (no `--year`:
 every year with a frame spine file; a bad decision or an unknown concept exits 2 before anything is
 read or written):
 
@@ -302,9 +307,12 @@ SANFUKU, a race day at a time) and our compacted logs `processed/jra/odds_timese
 the card's `bracket` and the logger lag model `reports/logger-board-lag.json`. Odds are never
 rounded; every price is compared and used at float32 precision. No feature reads a pool total.
 
-- **Times**: d = post - 3 or 10 min; a grid point's time is post - k min (t<k>), 00:00 JST of the
-  race date (eve), 09:00 JST (morning), or the pool's first board (open). Points after d, and every
-  feature that needs one, are `not_yet_available`; "d" in a name is t3 at T-3 and t10 at T-10.
+- **Times**: d = post - 3 or 10 min, or post - 66 s at BET (#1290); a grid point's time is post - k
+  min (t<k>), 00:00 JST of the race date (eve), 09:00 JST (morning), or the pool's first board
+  (open), each point holding the board out by its own time. Points after d, and every feature that
+  needs one, are `not_yet_available` (at BET: t1). "d" in a feature is the board out by the instant
+  d itself: t3 at T-3, t10 at T-10; at BET usually the Team-Nave T-2 board (from 2020-09-26), before
+  that JRA-VAN's last pre-close board (about T-6) with its age.
 - **Availability**: a carried board is out at its stamp + its pool's lag in the logger lag model
   (no other lag file is read); a logged board (stamp: the page clock to the minute) at its first
   fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
@@ -340,6 +348,7 @@ rounded; every price is compared and used at float32 precision. No feature reads
 | `{win,place}_velocity_<W>m`, `_elapsed_<W>m` | (level on the newest board - level on the oldest) / the minutes between their stamps; those minutes |
 | `{win,place}_accel_<W>m`, `_updates_<W>m` | 2 (v2 - v1) / (s3 - s1) on the newest three boards; the number of boards used |
 | `{win,place}_board_age_s` | d minus the stamp of the board at d (s) |
+| `{win,place}_update_gap_s` | #1290: d minus the stamp of the pool's last distinct update out by d (s): the newest board out by d whose prices differ from the pool's board before it by stamp (the first board is an update); a re-stamped board with unchanged prices keeps the age small and the gap growing |
 | `xp_<pool>_ln_implied_d`, `_gap_d`, `_gap_t15`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at d and t15, every pool alike (Team-Nave's table holds Wide, Exacta and Trio boards from the day before; none out by t15 `not_yet_available`); gap_d - gap_t15 |
 | `xp_<pool>_gap_velocity_<W>m`, `_gap_elapsed_<W>m` | the gap on the newest and oldest pool boards of the velocity's rule, each against the Win board as-of at its instant (s for the board out by s, else its out time), over the minutes between the two pool boards' stamps; those minutes |
 

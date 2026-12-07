@@ -121,7 +121,7 @@ from horsetrack.countries.japan.frame.checkpoints import GRID, MINUTES
 from horsetrack.countries.japan.features import market
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
@@ -130,6 +130,8 @@ import market_synth as ms
 from market_synth import Race, combo_page, runner_page
 
 REPO = Path(__file__).resolve().parents[4]
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
 NAME = "market"
 NY = Reason.NOT_YET_AVAILABLE.value
 NEW = Reason.SOURCE_NOT_YET_EXISTING.value
@@ -197,6 +199,11 @@ def age(pool: str) -> str:
     return f"{pool}_board_age_s"
 
 
+def update_gap(pool: str) -> str:
+    """#1290: d minus the stamp of the pool's last distinct update out by d."""
+    return f"{pool}_update_gap_s"
+
+
 def xp(pool: str, what: str) -> str:
     return f"xp_{pool}_{what}"
 
@@ -217,6 +224,7 @@ PINNED = (
     *(late(p) for p in SIDES),
     *(f(p, w) for f in (velocity, accel, updates, elapsed) for p in SIDES for w in WINDOWS),
     *(age(p) for p in SIDES),
+    *(update_gap(p) for p in SIDES),
     *(xp(pool, what) for pool in XP_POOLS for what in XP_WHAT),
 )
 

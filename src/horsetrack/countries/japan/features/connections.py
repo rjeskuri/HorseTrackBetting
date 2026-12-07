@@ -70,6 +70,7 @@ from horsetrack.countries.japan.features.registry import (
     Reason,
 )
 from horsetrack.countries.japan.features.store import (
+    BET,
     COUNTRY,
     DECISIONS,
     MANIFEST,
@@ -883,6 +884,8 @@ def coverage_report(report_path: Path | str) -> Path:
     lines = [f"# Connections coverage ({FAMILY})", ""]
     for decision in DECISIONS:
         manifest = store_dir() / NAME / decision / MANIFEST
+        if decision == BET and not manifest.is_file():  # #1290: BET built on its own
+            continue
         years = json.loads(manifest.read_text(encoding="utf-8"))["years"]
         lines += [f"## {decision}", "", "| year | rows | feature | present | reasons |"]
         lines.append("|---|---|---|---|---|")

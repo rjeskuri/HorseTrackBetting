@@ -98,7 +98,7 @@ from horsetrack.countries.japan.frame.blocks.runs import SCHEMA as RUNS_SCHEMA
 from horsetrack.countries.japan.features import course_draw
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.registry import Fill, Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, MINUTES, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
@@ -106,6 +106,9 @@ import feature_store_synth as syn
 from form_synth import frame_path, jst, known_from, table, write_card
 from pedigree_synth import day_rows
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
+MINUTES = {"T-3": 3, "T-10": 10}
 COURSE_DRAW = "course_draw"
 TABLES = ("draw_third", "draw_style")
 STATS = ("win_rate", "top3_rate", "ae", "starts")

@@ -91,7 +91,7 @@ from horsetrack.countries.japan.features import pedigree
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.read import read_features
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, MINUTES, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
@@ -99,6 +99,9 @@ import feature_store_synth as syn
 from form_synth import Race, jst
 from pedigree_synth import UNSET, Event, Horse, Sale, day_rows, runners, write_world
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
+MINUTES = {"T-3": 3, "T-10": 10}
 PEDIGREE = "pedigree"
 TABLES = (
     "sire", "dam_sire", "sire_debut", "sire_first3", "dam_produce", "dam_debut", "dam_first3",

@@ -56,13 +56,17 @@ from horsetrack.countries.japan.frame.blocks.runs import SCHEMA as RUNS_SCHEMA
 from horsetrack.countries.japan.features import body_weight
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
 import feature_store_synth as syn
 from form_synth import UTC, jst, known_from, table, write_runners_block
 
+# The decision times the module fixture builds; the betting-time decision BET (#1290: post_utc
+# minus 66 s) is built apart (`built_bet`), so a store without it fails only its own tests.
+DECISIONS = ("T-3", "T-10")
+BET = "BET"
 BW = "body_weight"
 KG, CHANGE, DEV, Z, FIRST = (
     "body_wt_kg",
@@ -312,9 +316,15 @@ def all_missing(reason: str) -> dict:
     return {name: Miss(reason) for name in FEATURES}
 
 
+HF_RUNS = tuple(p for p in PAST if p.horse_id == HF)  # 420 kg (2003-06-21), 428 kg (2004-05-22)
+
+
 def expected(decision: str) -> dict[tuple[str, str], dict]:
-    late = decision == "T-3"
+    """At T-10 (13:00 for RB), T-3 (13:07) and BET (post - 66 s: 13:08:54 for RB)."""
+    late = decision in ("T-3", BET)
     debut = {CHANGE: Miss(UNDEF), DEV: Miss(UNDEF), Z: Miss(UNDEF), FIRST: 1.0}
+    # HF's weight is stamped 13:08, post - 2 min: after T-3, before BET
+    hf = weighed(430.0, HF_RUNS, SAT) if decision == BET else all_missing(NOT_YET)
     return {
         (RA, HA): weighed(486.0, HA_RUNS, SAT),
         (RA, HB): {KG: 450.0, **debut},
@@ -323,7 +333,7 @@ def expected(decision: str) -> dict[tuple[str, str], dict]:
         (RA, HU): {KG: 460.0, **{n: Miss(ABSENT) for n in (*HISTORY, FIRST)}},
         (RA, HD): {KG: 470.0, CHANGE: Miss(), DEV: Miss(), Z: Miss(), FIRST: 0.0},
         (RB, HE): weighed(520.0, HE_RUNS, SAT) if late else all_missing(NOT_YET),
-        (RB, HF): all_missing(NOT_YET),
+        (RB, HF): hf,
         (RB, HG): {KG: 440.0, **debut} if late else all_missing(NOT_YET),
         (RB, HZ): {n: Miss(NOT_PUB) for n in (KG, *HISTORY)},
         (RN, HN): all_missing(NOT_YET),
@@ -369,6 +379,22 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Iterable[Path]:
         for decision in DECISIONS:
             build_concept(BW, decision, 2004)
         yield root
+
+
+@pytest.fixture(scope="module")
+def built_bet(built: Path) -> tuple[Path, str | None]:
+    """`built` with `body_weight` built for 2004 at BET too; the build's error, if any."""
+    try:
+        build_concept(BW, BET, 2004)
+    except (KeyError, ValueError) as exc:
+        return built, f"{type(exc).__name__}: {exc}"
+    return built, None
+
+
+def bet_store(built_bet: tuple[Path, str | None]) -> dict[tuple[str, str], dict]:
+    root, error = built_bet
+    assert error is None, f"body_weight is not built at {BET}: {error}"
+    return store(root, BET)
 
 
 @pytest.fixture
@@ -466,6 +492,72 @@ def test_the_announced_weight_counts_only_from_its_stamp(
             for name in declared():  # no feature of the concept carries any of it
                 assert syn.isnull(row[name]), (decision, horse, name, row[name])
                 assert row[name + "__reason"] == NOT_YET, (decision, horse, name)
+
+
+# ---------------------------------------------------------------------------------------------
+# #1290: the betting-time decision BET, post_utc minus 66 s
+# ---------------------------------------------------------------------------------------------
+
+
+def test_body_weight_values_follow_the_spec_at_the_betting_decision(
+    built_bet: tuple[Path, str | None],
+) -> None:
+    rows = bet_store(built_bet)
+    assert set(rows) == {r.key for r in RUNNERS}
+    for k, want in expected(BET).items():
+        assert_row(rows[k], want, (BET, k))
+
+
+@pytest.mark.parametrize(
+    ("horse", "at_bet"),
+    [
+        (HA, True),  # stamped post - 60
+        (HG, True),  # stamped post - 3
+        (HF, True),  # stamped post - 2 (13:08): after T-3, before BET (13:08:54)
+        (HN, False),  # no post time, no stamp
+    ],
+)
+def test_the_announced_weight_counts_at_the_betting_decision_from_its_stamp(
+    built_bet: tuple[Path, str | None], horse: str, at_bet: bool
+) -> None:
+    runner = next(r for r in RUNNERS if r.horse_id == horse)
+    row = bet_store(built_bet)[runner.key]
+    if at_bet:
+        assert row[KG] == pytest.approx(float(runner.kg)), horse  # type: ignore[arg-type]
+        assert syn.isnull(row[KG + "__reason"]), horse
+    else:
+        for name in declared():
+            assert syn.isnull(row[name]), (horse, name, row[name])
+            assert row[name + "__reason"] == NOT_YET, (horse, name)
+
+
+def test_body_weight_at_bet_is_its_own_build_not_the_t3_one(
+    built_bet: tuple[Path, str | None],
+) -> None:
+    """A weight announced between T-3 and BET (HF, post - 2 min) is in the BET build and not in
+    the T-3 one; every other row is the same at both (so a BET store copied from T-3 fails)."""
+    bet, t3 = bet_store(built_bet), store(built_bet[0], "T-3")
+    assert set(bet) == set(t3)
+    differing = {
+        k
+        for k in bet
+        for name in declared()
+        for column in (name, name + "__reason")
+        if not same(bet[k][column], t3[k][column])
+    }
+    assert differing == {(RB, HF)}
+
+
+@pytest.mark.parametrize("day", (SAT, SUN))
+def test_the_body_weight_live_builder_agrees_with_history_at_bet(
+    built_bet: tuple[Path, str | None], day: date, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bet_store(built_bet)
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(built_bet[0]))
+    report = parity(BW, day, {"card": card_of(built_bet[0], day)}, decision=BET)
+    assert report.status == "parity", report
+    live = syn.by_key(body_weight.CONCEPT.live({"card": card_of(built_bet[0], SAT)}, BET))
+    assert_row(live[(RB, HF)], expected(BET)[(RB, HF)], ("live", BET, HF))
 
 
 def test_a_weight_stamped_after_the_decision_never_reaches_a_feature(data: Path) -> None:
@@ -588,3 +680,4 @@ def test_the_stamps_the_fixture_relies_on() -> None:
         r = BY_KEY[(RB, horse)]
         stamp = jst(r.day, r.stamp)  # type: ignore[arg-type]
         assert r.post_utc - stamp == timedelta(minutes=minutes), horse  # type: ignore[operator]
+    assert len(HF_RUNS) == 2 and all(p.kg is not None and not p.scratched for p in HF_RUNS)

@@ -1,6 +1,7 @@
 """The concept `market` (#1212; docs/feature-spec.md 1.1 to 1.3, 2.1 as amended 2026-12-06, and 3):
-the market features on the odds checkpoint grid (`frame.checkpoints.GRID`) at the decision times T-3
-and T-10, built on one official-board stream as our logger sees it.
+the market features on the odds checkpoint grid (`frame.checkpoints.GRID`) at the decision times
+T-3, T-10 and BET (#1290: post - `bet_offset_s`, 66 s), built on one official-board stream as our
+logger sees it.
 
 **One stream.** JRA-VAN (the grid blocks `board_<cp>` for every cp of `checkpoints.CHECKPOINTS` and
 `pairs/pairs_board`, #1258's rule 2), Team-Nave (the store table `teamnave_odds/<KIND>/<YYYY>` for
@@ -28,19 +29,23 @@ pool, official stamp); a board is the priced combinations of one key. No feature
 **Selection.** At an instant t a pool's board is its latest-stamped board out by t, taken whole (a
 combination it lacks has no price). A grid point's time is post - k min at t<k>, 00:00 JST of the
 race date at eve and 09:00 JST at morning; open is the pool's first board (by stamp) out by d. d is
-post - 3 or 10 min; the points up to d are those at or before it ("d" names the last: t3, t10); a
-later point, and every feature needing one, is `not_yet_available`. Post-close never matters: a
-board stamped within `post_close_min` of the post is never out by d.
+post - 3 min, 10 min or, at BET, `bet_offset_s` of `config/decision.yaml` (#1290); the points up
+to d are those at or before it, each holding the board out by its own time (at BET t1 comes after
+d); a later point, and every feature needing one, is `not_yet_available`. "d" in a feature (the
+phase t5-d, the late share, the windows, the board age, the update gap, the cross-pool d features)
+is the board out by the instant d itself: at T-3 and T-10 that is the grid point t3 or t10.
+Post-close never matters: a board stamped within `post_close_min` of the post is never out by d.
 
 **Features**, per runner (q = (1/O) / sum (1/O) over the race's card runners priced on the board):
 levels `<p>_ln_share_<cp>` (Win; Place on its low end), ranks `<p>_rank_<cp>` (1 + the runners with
 a strictly larger share), moves and phases (level differences), the late share; velocity,
 acceleration, update count and elapsed minutes over the windows [s, d], s = max(d - W, T-15), on the
 pool's distinct boards that are its as-of board at some instant of [s, d] (the board out by s, then
-every board coming out until d); the board age at d; cross-pool Harville strengths (`_fit`) of
-Place (both ends), Quinella, Bracket Quinella, Wide (low end), Exacta and Trio, their gap to the Win
-share at t15 and d (every pool alike: the pool's board out by the point beside the Win board out by
-it), the gap change, and the gap velocity on the
+every board coming out until d); the board age at d and the update gap (#1290: d minus the stamp of
+the newest board out by d whose prices differ from the board out by d before it by stamp);
+cross-pool Harville strengths (`_fit`) of Place (both ends), Quinella, Bracket Quinella, Wide (low
+end), Exacta and Trio, their gap to the Win share at t15 and d (every pool alike: the pool's board
+out by the point beside the Win board out by it), the gap change, and the gap velocity on the
 velocity's board rule, each window board paired with the Win board as-of at its instant (s for the
 board out by s, else its out time; a board whose instant has no Win board out is not used). Each
 fit starts from the Win board as-of at its pool board's out time, whose shares also split a
@@ -86,11 +91,11 @@ from horsetrack.countries.japan.features.store import (
     COUNTRY,
     DECISIONS,
     check_decision,
+    decision_offset,
     read_spine,
     store_dir,
     year_files,
 )
-from horsetrack.countries.japan.features.store import MINUTES as DECISION_MINUTES
 from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS, GRID, MINUTES, is_scratch
 from horsetrack.countries.japan.frame.spec import KEYS, add_input, frame_dir, read_year
 from horsetrack.countries.japan.odds_log import POOL_TOTAL
@@ -306,6 +311,16 @@ def _declarations() -> tuple[Feature, ...]:
                 transform="seconds",
             )
         )
+        out.append(
+            _feature(
+                f"{side}_update_gap_s",
+                f"d minus the stamp of the {pool} pool's last distinct update out by d (the newest "
+                "board out by d whose prices differ from those of the pool's board before it by "
+                "stamp; the first board is an update), in seconds",
+                (_NY,),
+                transform="seconds",
+            )
+        )
     for pool in XP_POOLS:
         official = XP_POOL[pool]
         if pool in TN_ONLY:
@@ -424,7 +439,7 @@ def _races(rows: pd.DataFrame, decision: str) -> _Races:
     n_races = len(ids)
     post = np.full(n_races, _NAT, dtype=np.int64)
     np.maximum.at(post, codes, _ns(rows["post_utc"]))
-    d = np.where(post != _NAT, post - DECISION_MINUTES[decision] * _NS_MIN, _NAT)
+    d = np.where(post != _NAT, post - _offset_ns(decision), _NAT)
     days = pd.to_datetime(pd.Series(_day_of(ids)), format="%Y-%m-%d", errors="coerce")
     midnight = days.dt.tz_localize(_TOKYO).dt.tz_convert("UTC")
     midnight = midnight.dt.tz_convert(None).to_numpy(dtype="datetime64[ns]").view("int64").copy()
@@ -443,14 +458,9 @@ def _races(rows: pd.DataFrame, decision: str) -> _Races:
     return _Races(pd.Index(ids), codes, post, d, midnight, order, starts, slot, horse_no, teamnave)
 
 
-def _d_point(decision: str) -> str:
-    """The last grid point up to the decision time: t3 at T-3, t10 at T-10."""
-    late = [cp for cp in GRID if cp in MINUTES and MINUTES[cp] >= DECISION_MINUTES[decision]]
-    return min(late, key=lambda cp: MINUTES[cp])
-
-
-def _point(name: str, d_point: str) -> int:
-    return GRID.index(d_point if name == "d" else name)
+def _offset_ns(decision: str) -> int:
+    """How long before post d is, in ns (3 or 10 min; at BET `bet_offset_s`, #1290)."""
+    return int(decision_offset(decision).value)
 
 
 def _take(values: np.ndarray, pos: np.ndarray, fill: object) -> np.ndarray:
@@ -1161,6 +1171,47 @@ def _window(sel: _Selection, pool: int, minutes: int) -> _Window:
     )
 
 
+def _last_update(s: _Boards, races: _Races, pool: int) -> np.ndarray:
+    """Per race the stamp of the pool's last distinct update out by d (#1290): of the pool's boards
+    out by d, by stamp, the newest whose priced combinations or prices differ from the board before
+    it (the first board is an update); _NAT without a board out by d."""
+    out = np.full(races.count, _NAT, dtype=np.int64)
+    d = races.d[s.race] if s.size else np.array([], dtype=np.int64)
+    idx = np.flatnonzero((s.pool == pool) & (d != _NAT) & (s.out <= d))
+    if not len(idx):
+        return out
+    idx = idx[np.lexsort((s.stamp[idx], s.race[idx]))]
+    race = s.race[idx]
+    changed = np.ones(len(idx), dtype=bool)
+    pair = np.flatnonzero(race[1:] == race[:-1])  # board idx[pair] before idx[pair + 1]
+    if len(pair):
+        a, b = idx[pair], idx[pair + 1]
+        starts = s.entries()
+        n_a, n_b = starts[a + 1] - starts[a], starts[b + 1] - starts[b]
+        differs = n_a != n_b
+        same_n = np.flatnonzero(~differs)
+        n = n_a[same_n]
+        offset = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+        ea = np.repeat(starts[a[same_n]], n) + offset
+        eb = np.repeat(starts[b[same_n]], n) + offset
+
+        def unequal(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+            return ~((x == y) | (np.isnan(x) & np.isnan(y)))
+
+        entry = (
+            (s.e_legs[ea] != s.e_legs[eb]).any(axis=1)
+            | unequal(s.e_odds[ea], s.e_odds[eb])
+            | unequal(s.e_hi[ea], s.e_hi[eb])
+        )
+        moved = np.zeros(len(same_n), dtype=bool)
+        np.logical_or.at(moved, np.repeat(np.arange(len(same_n)), n), entry)
+        differs[same_n] = moved
+        changed[pair + 1] = differs
+    keep = idx[changed]  # by (race, stamp): each race's last is its newest update
+    out[s.race[keep]] = s.stamp[keep]
+    return out
+
+
 # ---------------------------------------------------------------------------------------------
 # Shares on Win and Place boards
 # ---------------------------------------------------------------------------------------------
@@ -1603,13 +1654,9 @@ class _Out:
         self.columns[name + REASON_SUFFIX] = _REASON_OF[codes]
 
 
-def _build(
-    rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boards, decision: str
-) -> pd.DataFrame:
-    """The market features of `rows` (keys, horse_no, post_utc) at `decision` from `stream`."""
+def _build(rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boards) -> pd.DataFrame:
+    """The market features of `rows` (keys, horse_no, post_utc) at the races' d from `stream`."""
     code, horse = races.code, races.horse
-    d_point = _d_point(decision)
-    jd = GRID.index(d_point)
     sel = _Selection(stream, races)
     shares = _Shares(stream)
     out = _Out()
@@ -1630,6 +1677,9 @@ def _build(
         rank = [shares.value(boards[code, j], horse, "rank") for j in range(_G)]
         y = np.stack([v for v, _ in level], axis=1)
         c = np.stack([k for _, k in level], axis=1)
+        # the board out by the instant d itself (#1290: at BET d falls between grid points)
+        at_d = sel.at(pool, races.d)
+        y_d, c_d = shares.value(at_d[code], horse)
         for j, cp in enumerate(GRID):
             out.put(f"{side}_ln_share_{cp}", y[:, j], c[:, j])
         for j, cp in enumerate(GRID):
@@ -1638,14 +1688,15 @@ def _build(
             name_ = f"{side}_move_{GRID[j - 1]}_{GRID[j]}"
             out.put(name_, y[:, j] - y[:, j - 1], _first(c[:, j], c[:, j - 1]))
         for a, b in PHASES:
-            ja, jb = _point(a, d_point), _point(b, d_point)
-            out.put(f"{side}_phase_{a}_{b}", y[:, jb] - y[:, ja], _first(c[:, jb], c[:, ja]))
+            ya, ca = y[:, GRID.index(a)], c[:, GRID.index(a)]
+            yb, cb = (y_d, c_d) if b == "d" else (y[:, GRID.index(b)], c[:, GRID.index(b)])
+            out.put(f"{side}_phase_{a}_{b}", yb - ya, _first(cb, ca))
         j20, jo = GRID.index("t20"), GRID.index("open")
-        den = y[:, jd] - y[:, jo]
-        why = _first(c[:, jd], c[:, j20], c[:, jo])
+        den = y_d - y[:, jo]
+        why = _first(c_d, c[:, j20], c[:, jo])
         why = np.where((why == OK) & (den == 0), UN, why)
         with np.errstate(divide="ignore", invalid="ignore"):
-            out.put(f"{side}_late_share", (y[:, jd] - y[:, j20]) / den, why)
+            out.put(f"{side}_late_share", (y_d - y[:, j20]) / den, why)
         for w in WINDOWS:
             win = _window(sel, pool, w)
             count = win.count[code]
@@ -1664,10 +1715,12 @@ def _build(
             out.put(f"{side}_accel_{w}m", accel, _first(accel_why, c3, c2, c1))
             out.put(f"{side}_updates_{w}m", count.astype(float), np.where(count == 0, NY, OK))
             out.put(f"{side}_elapsed_{w}m", s3 - s0, race_why)
-        at_d = boards[:, jd]
         age = np.where(at_d >= 0, (races.d - _take(stream.stamp, at_d, 0)) / _NS_S, np.nan)
         out.put(f"{side}_board_age_s", age[code], np.where(at_d >= 0, OK, NY)[code])
-    _put_cross_pool(out, races, bracket, stream, sel, shares, win_board, decision)
+        update = _last_update(stream, races, pool)
+        gap = np.where(update != _NAT, (races.d - update) / _NS_S, np.nan)
+        out.put(f"{side}_update_gap_s", gap[code], np.where(update != _NAT, OK, NY)[code])
+    _put_cross_pool(out, races, bracket, stream, sel, shares, win_board)
     frame = pd.DataFrame({k: rows[k].to_numpy() for k in KEYS})
     columns = [c for f in FEATURES for c in (f.name, f.name + REASON_SUFFIX)]
     return pd.concat([frame, pd.DataFrame({c: out.columns[c] for c in columns})], axis=1)
@@ -1681,18 +1734,17 @@ def _put_cross_pool(
     sel: _Selection,
     shares: _Shares,
     win_board: dict[int, np.ndarray],
-    decision: str,
 ) -> None:
     code, horse = races.code, races.horse
-    d_point = _d_point(decision)
-    jd, j15 = GRID.index(d_point), GRID.index("t15")
+    j15 = GRID.index("t15")
     times = races.times()
     xp = _CrossPool(stream, races, sel, shares, bracket)
     plan: dict[str, dict] = {}
+    win_d = sel.at(_WIN, races.d)  # the Win board out by the instant d (#1290)
     for pool in XP_POOLS:
         p = POOLS.index(XP_POOL[pool])
         at = {"d": sel.at(p, races.d), "t15": sel.at(p, times[:, j15])}
-        wins = {"d": win_board[jd], "t15": win_board[j15]}
+        wins = {"d": win_d, "t15": win_board[j15]}
         windows = {}
         for w in WINDOWS:
             windows[w] = _gap_window(sel, p, w)
@@ -1781,7 +1833,7 @@ def _day(
     sets = [_merge_captures(captures, unpriced_conflicts=True)]
     if carriers is not None and (~logged).any():
         sets += carriers(races, ~logged)
-    return _build(rows, races, bracket, _stream(sets), decision)
+    return _build(rows, races, bracket, _stream(sets))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1930,7 +1982,7 @@ def emulation_report(days: Iterable[date], *, path: Path | str) -> Path:
             carriers = _carriers(year, day, idx, jv, _read_pairs(year, day.month), lags)
             carried = _stream(carriers(races, np.ones(races.count, dtype=bool)))
             for decision in DECISIONS:
-                d = races.post - DECISION_MINUTES[decision] * _NS_MIN
+                d = races.post - _offset_ns(decision)
                 d = np.where(races.post != _NAT, d, _NAT)
                 races.d = d
                 captures, _ = _log_captures(log, races)  # the rows fetched by this d

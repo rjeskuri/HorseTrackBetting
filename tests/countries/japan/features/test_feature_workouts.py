@@ -78,13 +78,17 @@ from horsetrack.countries.japan.frame.spec import block_file, frame_dir
 from horsetrack.countries.japan.features import workouts
 from horsetrack.countries.japan.features.parity import parity
 from horsetrack.countries.japan.features.registry import Reason, default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper modules)
 import feature_store_synth as syn
 from form_synth import CARD_SCHEMA, jst, known_from, table, write_runners_block
 
+# The decision times this module pins (#1290 adds BET to the store's; this module pins that BET
+# equals T-3 for workouts, the rest is test_feature_bet_decision.py's).
+DECISIONS = ("T-3", "T-10")
+BET = "BET"
 WK = "workouts"
 N14, N28, N56 = "wk_n_14d", "wk_n_28d", "wk_n_56d"
 DAYS = "wk_days_since_last"
@@ -870,6 +874,22 @@ def test_t3_equals_t10_with_no_race_day_field(built: Path) -> None:
             for name in declared():
                 for column in (name, name + "__reason"):
                     assert same(t3[k][column], t10[k][column]), (year, k, column)
+
+
+def test_the_betting_decision_equals_t3_with_no_race_day_field(
+    built: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1290: a decision-identical family holds at BET (post_utc - 66 s) what it holds at T-3."""
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(built))
+    syn.stand_in(monkeypatch, set())
+    for year in (2018, 2020):
+        build_concept(WK, BET, year)
+        t3, bet = store(built, "T-3", year), store(built, BET, year)
+        assert set(bet) == set(t3)
+        for k in t3:
+            for name in declared():
+                for column in (name, name + "__reason"):
+                    assert same(bet[k][column], t3[k][column]), (year, k, column)
 
 
 def test_a_held_workout_day_never_counts(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:

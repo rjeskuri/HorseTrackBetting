@@ -214,7 +214,13 @@ and decision (an empirical check, not exact equality).
 - Built per decision time into versioned Parquet (year x decision time) with a manifest; models read only the store.
 - The same code builds the live row from the live boards (our logs resampled to the grid); a parity test compares
   the live builder with the history builder on logged days.
-- Decision times: **T-3** (the placer) and **T-10** (to measure what the late minutes add).
+- Decision times: **T-3** (the placer) and **T-10** (to measure what the late minutes add), and **BET** (owner
+  decision 2026-12-07, #1290), the betting-time decision d = post - 66 s (`bet_offset_s` in
+  `config/decision.yaml`: the placer submits around post - 1.1 min, 即PAT closes at post - 1), reading the latest
+  board available at d under `board_available` and the availability-first selection (#1258): in history usually
+  the Team-Nave T-2 board (from 2020-09-26), before that the JRA-VAN T-6/T-5 board carried with its age. The
+  store keeps each pool's board age at d and the time since its last distinct update (`<p>_update_gap_s`). T-10
+  and T-3 stay.
 
 ## 4. Build waves
 1. **Wave 1**: the store scaffold; market grid features; JRDB curated (with the year-pack check); form and the

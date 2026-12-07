@@ -42,13 +42,15 @@ from horsetrack.core import paths
 # isort: split
 # (its own block: the package this ticket creates)
 from horsetrack.countries.japan.features.parity import parity
-from horsetrack.countries.japan.features.store import DECISIONS, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 
 # isort: split
 # (its own block: the sibling helper module)
 import feature_store_synth as syn
 from feature_store_synth import SAT, SUN, A, B, C, D, E, F, G, H
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
 DEBUT = "debut"
 U = None  # first_jra_run of a true debut: not pinned
 # (race_id, horse_id) -> (is_debut, first_jra_run), worked out by hand from STARTERS and OTHER_RUNS

@@ -16,7 +16,10 @@ The manifest `<concept>/<decision>/manifest.json` keeps, per year built: the cod
 input's build id (a frame file's: the sha256 its build record `_build/<block>-<YYYY>.json` gives;
 another file's own sha256); no wall time. Files go through a tmp file and `os.replace`, so the same
 inputs write the same bytes. The store dir is refused inside the repository before anything is
-read or written. Decision times are T-3 and T-10: post_utc minus 3 or 10 minutes (`decision_utc`).
+read or written. Decision times are T-3, T-10 and BET (#1290, the betting-time decision: the placer
+submits around post - 1.1 min, 即PAT closes at post - 1): post_utc minus 3 min, 10 min or
+`bet_offset_s` of `config/decision.yaml` (66 s), read at call time (`decision_offset`,
+`decision_utc`).
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ import pyarrow.parquet as pq
 
 import horsetrack.core.eval.holdout as holdout
 from horsetrack.core import paths
+from horsetrack.core.config import load_country_yaml
 from horsetrack.countries.japan.features.registry import (
     DAY,
     REASON_SUFFIX,
@@ -47,8 +51,9 @@ from horsetrack.countries.japan.frame.build import BUILD_DIR, _replace, code_ver
 from horsetrack.countries.japan.frame.spec import KEYS, add_input, block_file, collecting, frame_dir
 
 COUNTRY = "japan"
-DECISIONS = ("T-3", "T-10")
-MINUTES = {"T-3": 3, "T-10": 10}
+BET = "BET"  # the betting-time decision (#1290): post_utc - bet_offset_s of config/decision.yaml
+DECISIONS = ("T-3", "T-10", BET)
+MINUTES = {"T-3": 3, "T-10": 10}  # the grid decisions' minutes before post
 STORE_SUBDIR = Path("features") / COUNTRY / "store"  # under the data dir
 MANIFEST = "manifest.json"
 YEAR_FILE = re.compile(r"[0-9]{4}\.parquet")
@@ -66,10 +71,17 @@ def check_decision(decision: str) -> str:
     return decision
 
 
+def decision_offset(decision: str) -> pd.Timedelta:
+    """How long before post the decision is: 3 or 10 minutes; at BET `bet_offset_s` of
+    `config/decision.yaml`."""
+    if check_decision(decision) == BET:
+        return pd.Timedelta(seconds=int(load_country_yaml(COUNTRY, "decision")["bet_offset_s"]))
+    return pd.Timedelta(minutes=MINUTES[decision])
+
+
 def decision_utc(rows: pd.DataFrame, decision: str) -> pd.Series:
-    """Each row's decision time: its `post_utc` minus the decision's minutes (NaT without one)."""
-    minutes = MINUTES[check_decision(decision)]
-    return pd.to_datetime(rows["post_utc"], utc=True) - pd.Timedelta(minutes=minutes)
+    """Each row's decision time: its `post_utc` minus the decision's offset (NaT without one)."""
+    return pd.to_datetime(rows["post_utc"], utc=True) - decision_offset(decision)
 
 
 def development_days(start: date, end: date) -> ds.Expression:

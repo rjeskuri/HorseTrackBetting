@@ -53,7 +53,7 @@ from horsetrack.countries.japan.frame.checkpoints import CHECKPOINTS
 # (its own block: the module this ticket creates)
 from horsetrack.countries.japan.features import jrdb_joa
 from horsetrack.countries.japan.features.registry import default_registry
-from horsetrack.countries.japan.features.store import DECISIONS, MINUTES, build_concept
+from horsetrack.countries.japan.features.store import build_concept
 from horsetrack.countries.japan.jrdb import yearpack
 
 # isort: split
@@ -61,6 +61,9 @@ from horsetrack.countries.japan.jrdb import yearpack
 import feature_store_synth as syn
 from feature_store_synth import TOKYO, Starter
 
+# The decision times this module pins (#1290 adds BET to the store's: test_feature_bet_decision.py).
+DECISIONS = ("T-3", "T-10")
+MINUTES = {"T-3": 3, "T-10": 10}
 NAME = "jrdb_joa"
 BLOCK = "jrdb_joa"
 AVAIL = "jrdb_joa_avail_utc"

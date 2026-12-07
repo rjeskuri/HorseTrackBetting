@@ -10,8 +10,8 @@
   history builder: the year's spine rows, holdout days dropped, in, one row per spine row out),
   `live(inputs, decision)` (the live builder, or None when the concept has none), `fill` (the
   `Fill` the missing-value study chose for the concept; None until a study has chosen one) and
-  `fill_by_decision` (a `Fill` per decision time, "T-10" or "T-3", where a study at that decision
-  chose otherwise, #1272); `fill_at(decision)` is that decision's fill, else `fill`.
+  `fill_by_decision` (a `Fill` per decision time, "T-10", "T-3" or "BET" (#1290), where a study at
+  that decision chose otherwise, #1272); `fill_at(decision)` is that decision's fill, else `fill`.
 - `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
   name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
   (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept,
@@ -35,7 +35,7 @@ from horsetrack.countries.japan.frame.spec import KEYS
 REASON_SUFFIX = "__reason"
 DAY = "race_date"  # the store file's one column besides the keys and the features
 RESERVED = (*KEYS, DAY)
-DECISIONS = ("T-10", "T-3")  # the decision times a fill is chosen at (features.store's)
+DECISIONS = ("T-10", "T-3", "BET")  # the decision times a fill is chosen at (features.store's)
 _NAME = re.compile(r"[a-z][a-z0-9_]*")  # a concept is a folder of the store, a feature a column
 
 
@@ -153,7 +153,7 @@ class Concept:
         object.__setattr__(self, "fill_by_decision", MappingProxyType(by_decision))
 
     def fill_at(self, decision: str) -> Fill | None:
-        """The fill at `decision` ("T-10" or "T-3", else ValueError): its own, else `fill`."""
+        """The fill at `decision` (one of DECISIONS, else ValueError): its own, else `fill`."""
         if decision not in DECISIONS:
             raise ValueError(f"concept {self.name!r}: no decision {decision!r}, only {DECISIONS}")
         return self.fill_by_decision.get(decision, self.fill)
