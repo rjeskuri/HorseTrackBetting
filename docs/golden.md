@@ -39,7 +39,7 @@ through `core.ingest`; storage timestamps are UTC. Holdout days are downloaded a
 | JRDB member files (licensed) | `raw/jrdb/`; spec pages `raw/jrdb-docs/` | `processed/jra/jrdb_pre_race`, `jrdb_post_race`, `jrdb_workouts`, `jrdb_races`, `jrdb_meetings`, `jrdb_{quinella,wide,exacta}_odds`, `jrdb_horse_pedigree` | `japan jrdb fetch`, `jrdb backfill`, `jrdb build` (`docs/specs/jrdb-fetch.md`) | by hand; the nightly LaunchAgent (#718) exists, not installed | member files from 1999 (#923) | TYB has no release rule (#832); JOA only from 2003-10-04, by carrier (#984) | KYI, CYB, JOA, KKA at 00:00 JST race day (assumes year packs equal the original pre-race files, not verified); TYB label only |
 | Team-Nave GAMBLE-OS (withheld) | `raw/teamnave/odds/<date>/<rcs>-<rno>-<KIND>.json.zst` | `processed/teamnave/teamnave_odds/<KIND>/<YYYY>.parquet` | `japan teamnave fetch`, `build`, `coverage`, `parity`, `grid-parity` (`docs/specs/teamnave.md`) | by hand (`fetch --days new`); `teamnave install-agent` (17:15 and 09:00 JST) exists, not installed | JRA races from 2020-09-26 | vendor gaps (`config/teamnave.yaml`); not every minute kept; SANTAN not pulled (#1131) | Team-Nave's lag calibrated on the overlap with our logs (`reports/teamnave-board-lag.json`, #1147), read through `board_available` |
 | netkeiba and JRA history (ported from HKTrack) | `raw/jra/` page cache | `processed/jra/` store tables (below) | `horsetrack store build` (`core/store/build.py`); pages via `horsetrack scrape` | rebuilt from the cache on demand | 2010-01-05 to 2026-11-23 (`docs/data-coverage.md`) | no final odds beyond Win; results-derived card columns (accepted leak, owner 2026-11-25) | `config/availability.yaml` through the as-of views |
-| JMA AMeDAS weather | `raw/jma/` station-month pages | `processed/jra/weather.parquet` (table `weather`) | `japan weather fetch`, `weather build` (`docs/specs/weather.md`) | manual | station months from 2003-10 (#926) | none known; frame blocks `wx_*` built to the last race day (#1191) | lag in `config/jma.yaml` (owner decision) |
+| JMA AMeDAS weather | `raw/jma/` station-month pages; etrn 10-minute station-day pages `raw/jma/etrn_10min/` (#1282) | `processed/jra/weather.parquet` (table `weather`); `processed/jra/weather_10min.parquet` (#1282) | `japan weather fetch`, `weather build`; `weather fetch-10min`, `weather build-10min` (`docs/specs/weather.md`) | manual; the 10-minute backfill runs detached and resumes (`reports/jma-etrn-backfill.json`) | station months from 2003-10 (#926); 10-minute race days and their eves from 2008, earlier back to each station's first viewable day (private `reports/jma-etrn-10min-coverage.md`) | none known; frame blocks `wx_*` built to the last race day (#1191) | lags in `config/jma.yaml` (owner decisions: hourly 120 min, 10-minute 20 min) |
 | NAR (nar.netkeiba) | `raw/nar/` | NAR odds and race lists for the logger | `countries/japan/nar/` | on demand, slow by rule | partial (`docs/research/nar-data-access.md`) | | form only |
 | HKJC (paused) | `raw/hkjc/` | `processed/hkjc/` | `countries/hongkong/hkjc/` | none | | | |
 | Our own records | | shadow log `shadow/japan/<date>.jsonl`; bet log `bets/japan/<date>.jsonl` (hash-chained) and `.settled.json`; registry `registry/japan.jsonl` | `shadow-day`, `bets record|settle`, `registry.append` | live on race days | from 2026-11-21 | | |
@@ -51,7 +51,7 @@ Store tables (grain and key; full columns in `docs/specs/store.md`, `docs/specs/
 | `meetings`, `races`, `runners`, `dividends` | `processed/jra/` (no `meetings`), `processed/jravan/` | meeting, race, declared runner, paying combination | `race_date, venue`; `race_id`; `race_id, horse_no, horse_id`; `race_id` | `store build`; `jravan races`, `runners`, `dividends` |
 | `horses`, `horse_pedigree`, `horse_runs` | both (jra: `horse_pedigree` only) | horse; horse; run on the form table | `horse_id`; `horse_id, race_date, race_index` | `store build`; `jravan masters`, `horse_runs.py` |
 | `sectionals`, `incidents`, `running_comments` | retired for jra (#1198) | runner section, incident text, comment | `race_id, horse_no[, section_no]` | none for jra (`store build` writes them for hkjc) |
-| `track_condition`, `win_sales`, `weather` | `processed/jra/` | one publication; one station hour | `race_date, venue, surface, published_utc`; `race_id, published_utc`; `station_id, obs_utc` | `fetch-going`, `fetch-win-sales`, `weather build` |
+| `track_condition`, `win_sales`, `weather`; file `weather_10min` (no as-of rule yet, #1282) | `processed/jra/` | one publication; one station hour; one station 10-minute interval | `race_date, venue, surface, published_utc`; `race_id, published_utc`; `station_id, obs_utc`; `station_id, interval_end_utc` | `fetch-going`, `fetch-win-sales`, `weather build`, `weather build-10min` |
 | `jrdb_*` (above) | `processed/jra/` | JRDB row matched to a runner, race or meeting | `race_id, horse_no`; `race_id`; `race_date, venue` | `jrdb build` |
 | `win5` | `processed/jra/win5.parquet` | WIN5 day | `race_date` | `win5-history` |
 | `form_races`, `form_runners` | `processed/jravan/` | NAR and overseas runs (form only, D20) | as `races`, `runners` | `jravan races`, `runners` |
@@ -268,7 +268,8 @@ Core (`core/`)
 
 Japan config (`countries/<country>/config/`)
 - `holdout.yaml` (#71): holdout start and seed; `scoring.yaml` (#69); `folds.yaml` (#70; `warmups:`, #1142);
-  `betting.yaml`: flat stake and placer limits; `jma.yaml`: weather lag; `teamnave.yaml`: vendor gaps.
+  `betting.yaml`: flat stake and placer limits; `jma.yaml`: weather lags (hourly 120, 10-minute 20 min) and the
+  fetch rates (`http`, the etrn backfill's `etrn_http` and `etrn_step_down`, #1282); `teamnave.yaml`: vendor gaps.
 
 Japan sources (`countries/japan/{jra,nar,jrdb,jravan,logger}/`)
 - `jravan/notices.py` (#915): TK, YS, CS as `special_registrations`, `schedule`, `course_notes`; frame blocks in
@@ -332,6 +333,10 @@ Japan models (`countries/japan/models/`)
   2013-Q1, one family at a time against the fixed base, then `score_joint`, the assembled policy of all eight
   families (wave 1 with its declared fill) in one conditional logit per quarter; the choice is each wave-2
   concept's `Concept.fill`; private `reports/missing-values/`.
+- `studies/missing_values_t3.py` (#1272, `docs/experiments/missing-values-t3-japan.md`): both waves' frozen
+  protocol at T-3 for the families whose T-3 store differs from T-10 (`store_difference`, `compare_store`):
+  stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
+  concept's `fill_by_decision` (`Concept.fill_at(decision)`); private `reports/missing-values/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
@@ -398,10 +403,19 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   final price by course cell (venue, surface, distance, layout and rail, the coarse cell without the rail when
   the fine one holds fewer than `THIN_RACES` races) x the runner's draw third, and x third x form's
   `style_class`, with exposure, leave-one-out, only results before d).
+- Field-relative (#1277, spec 2.8): `field_relative.py` (the concept `field_relative`, read from the built form,
+  jrdb and connections store files at the same decision time: within-race rank, gap to the best and z of the
+  main figures over the runners holding a value, scratched runners never counted; class x decayed figure,
+  handicap x carried weight, field size x figure rank; `Fill.FOLD_MEAN`).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
   private `reports/jma-weather-fetch.md`).
+- 10-minute table (#1282): `stations.yaml` `points` (etrn and bosai ids, `station_meta`); `etrn.py` (etrn page URL,
+  task, parser, backfill station-days); `etrn_fetch.py` (the backfill at 2 requests/s stepping down to 1,
+  `etrn_http` and `etrn_step_down` in `config/jma.yaml`, private `reports/jma-etrn-backfill.{json,log}` and
+  `reports/jma-etrn-10min-coverage.md`); `weather_10min.py` (`processed/jra/weather_10min.parquet`, the 20-minute
+  `ten_minute_lag_min`).
 
 Team-Nave (`countries/japan/teamnave/`, `docs/specs/teamnave.md`)
 - `fetch.py` (#1129, #1137); `cache.py` (`raw/teamnave/odds/<YYYY-MM-DD>/<rcs>-<rno>-<KIND>.json.zst`);

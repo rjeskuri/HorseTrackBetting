@@ -8,21 +8,25 @@
 - `Fill`: the missing-value study's fill menu (spec 1.2 step 3, #1215).
 - `Concept`: one concept module's entry, its features with `history(year, decision, spine)` (the
   history builder: the year's spine rows, holdout days dropped, in, one row per spine row out),
-  `live(inputs, decision)` (the live builder, or None when the concept has none) and `fill` (the
-  `Fill` the missing-value study chose for the concept; None until a study has chosen one).
+  `live(inputs, decision)` (the live builder, or None when the concept has none), `fill` (the
+  `Fill` the missing-value study chose for the concept; None until a study has chosen one) and
+  `fill_by_decision` (a `Fill` per decision time, "T-10" or "T-3", where a study at that decision
+  chose otherwise, #1272); `fill_at(decision)` is that decision's fill, else `fill`.
 - `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
   name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
   (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept,
   `jrdb`, `jrdb_joa`, `form`, `market`, `connections`, `body_weight`, `workouts`, `pedigree` and
-  `attributes`).
+  `attributes`; `field_relative` after its inputs).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 
 import pandas as pd
 
@@ -31,6 +35,7 @@ from horsetrack.countries.japan.frame.spec import KEYS
 REASON_SUFFIX = "__reason"
 DAY = "race_date"  # the store file's one column besides the keys and the features
 RESERVED = (*KEYS, DAY)
+DECISIONS = ("T-10", "T-3")  # the decision times a fill is chosen at (features.store's)
 _NAME = re.compile(r"[a-z][a-z0-9_]*")  # a concept is a folder of the store, a feature a column
 
 
@@ -117,6 +122,7 @@ class Concept:
     history: History
     live: Live | None = None
     fill: Fill | None = None
+    fill_by_decision: Mapping[str, Fill] | None = dataclasses.field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
@@ -136,7 +142,21 @@ class Concept:
             raise ValueError(f"concept {self.name!r}: history is a builder, live one or None")
         if self.fill is not None and not isinstance(self.fill, Fill):
             raise ValueError(f"concept {self.name!r}: fill is a Fill or None, got {self.fill!r}")
+        by_decision = dict(self.fill_by_decision or {})
+        for decision, fill in by_decision.items():
+            if decision not in DECISIONS or not isinstance(fill, Fill):
+                raise ValueError(
+                    f"concept {self.name!r}: fill_by_decision maps {DECISIONS} to a Fill, "
+                    f"got {decision!r}: {fill!r}"
+                )
         object.__setattr__(self, "features", features)
+        object.__setattr__(self, "fill_by_decision", MappingProxyType(by_decision))
+
+    def fill_at(self, decision: str) -> Fill | None:
+        """The fill at `decision` ("T-10" or "T-3", else ValueError): its own, else `fill`."""
+        if decision not in DECISIONS:
+            raise ValueError(f"concept {self.name!r}: no decision {decision!r}, only {DECISIONS}")
+        return self.fill_by_decision.get(decision, self.fill)
 
 
 class Registry:
@@ -180,7 +200,8 @@ def default_registry() -> Registry:
     wave-1 concepts (market, jrdb, form) declare the fill the missing-value study chose (#1215),
     the wave-2 concepts (connections, workouts, body_weight, pedigree, attributes) the fill its
     wave 2 chose (#1240); the wave-3 concepts declare the fold mean from the start (owner
-    2026-12-07)."""
+    2026-12-07). `course_draw` reads form's style, so it comes after form; `field_relative`
+    (#1277, spec 2.8) reads form, jrdb and connections, so it comes after them."""
     # the concepts declare through this module
     from horsetrack.countries.japan.features import (
         attributes,
@@ -208,4 +229,7 @@ def default_registry() -> Registry:
     registry.register(pedigree.CONCEPT)
     registry.register(attributes.CONCEPT)
     registry.register(course_draw.CONCEPT)
+    from horsetrack.countries.japan.features import field_relative  # reads form, jrdb, connections
+
+    registry.register(field_relative.CONCEPT)
     return registry
