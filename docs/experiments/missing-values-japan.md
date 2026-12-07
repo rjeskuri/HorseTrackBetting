@@ -75,7 +75,10 @@ choice is the first fill of the menu, simplest first, that the best fill does no
   every variant; the paired gain over the market overall, by quarter and on races with and without a missing value
   of the family, with D7's meeting-clustered one-sided bounds. A variant without a finite probability for a
   runner is refused, so no variant gains by dropping races. The coverage panel per family by year and by market
-  band (missing share, whole-race against partial-field absence) is in the private report.
+  band (missing share, whole-race against partial-field absence) is in the private report, and so is the
+  calibration by band: per family and variant (the market's p = q included), the runners, mean p and observed win
+  rate in each band of the variant's own pooled out-of-sample p (the market bands' edges). Reporting only; the
+  rule does not read it.
 - **Records.** One registry record per family x variant x quarter (status, the quarter's gain over the market
   with its bounds; ridge, inner-CV losses and coefficients in its notes), every one marked with the licensed
   sources; a family-quarter where any variant fails is recorded failed for every variant and left out; a crash

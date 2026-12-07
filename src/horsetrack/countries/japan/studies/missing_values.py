@@ -352,6 +352,30 @@ def race_losses(pred: pd.DataFrame, variants: Sequence[str]) -> pd.DataFrame:
     return out[out["ll_market"].notna()]
 
 
+def calibration_by_band(
+    pred: pd.DataFrame, variants: Sequence[str], bands: Sequence[float]
+) -> pd.DataFrame:
+    """Per variant (the market's p = q first) and band of its own p: runners, mean p and the
+    observed win rate (dead heats co-win). Reporting only; nothing is chosen from it."""
+    won = pred["won"].to_numpy(dtype=float)
+    rows = []
+    for v, column in [("market", "q"), *((v, f"p_{v}") for v in variants)]:
+        p = pred[column].to_numpy(dtype=float)
+        band = pd.cut(p, list(bands), include_lowest=True)
+        grouped = pd.DataFrame({"band": band, "p": p, "won": won}).groupby("band", observed=True)
+        for label, g in grouped:
+            rows.append(
+                {
+                    "variant": v,
+                    "p_band": str(label),
+                    "n": len(g),
+                    "mean_p": float(g["p"].mean()),
+                    "win_rate": float(g["won"].mean()),
+                }
+            )
+    return pd.DataFrame(rows, columns=["variant", "p_band", "n", "mean_p", "win_rate"])
+
+
 def paired_table(
     losses: pd.DataFrame, variants: Sequence[str], *, n_boot: int, level: float, seed: int
 ) -> pd.DataFrame:
@@ -462,6 +486,7 @@ class StudyResult:
     chosen: dict[str, str]
     fits: list[dict] = field(default_factory=list)
     failures: dict[str, str] = field(default_factory=dict)
+    predictions: dict[str, pd.DataFrame] = field(default_factory=dict)
 
 
 def fold_scheme(spec: dict) -> str:
@@ -529,7 +554,7 @@ def score_study(
     folds = outer_folds(
         frame["race_date"], quarters=spec["quarters"], embargo_days=spec["embargo_days"]
     )
-    losses, tables, chosen, fits, failures = {}, [], {}, [], {}
+    losses, tables, chosen, fits, failures, predictions = {}, [], {}, [], {}, {}
     for family, columns in spec["families"].items():
         variants = [*BASELINES, *spec["menu"][family]]
         neutral = spec["neutral"].get(family)
@@ -607,10 +632,18 @@ def score_study(
                 log(f"{label}: {'failed ' + failures[label] if errors else 'scored'}")
         if not parts:
             raise RuntimeError(f"family {family!r}: no quarter was scored: {failures}")
-        fam = race_losses(pd.concat(parts), variants[1:])
+        predictions[family] = pd.concat(parts)
+        fam = race_losses(predictions[family], variants[1:])
         losses[family] = fam
         tables.append(paired_table(fam, variants[1:], **boot).assign(family=family))
         chosen[family] = choose_fill(fam, spec["menu"][family], **boot)
     table = pd.concat(tables, ignore_index=True)
     table = table[["family", *[c for c in table.columns if c != "family"]]]
-    return StudyResult(losses=losses, table=table, chosen=chosen, fits=fits, failures=failures)
+    return StudyResult(
+        losses=losses,
+        table=table,
+        chosen=chosen,
+        fits=fits,
+        failures=failures,
+        predictions=predictions,
+    )

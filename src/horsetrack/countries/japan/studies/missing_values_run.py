@@ -258,6 +258,19 @@ def coverage(frame: pd.DataFrame, spec: dict) -> pd.DataFrame:
     return out[["family", "by", *[c for c in out.columns if c not in ("family", "by")]]]
 
 
+def calibration(result: ms.StudyResult) -> pd.DataFrame:
+    """Mean p against the observed win rate per family x variant x band of the variant's own p
+    (Q_BANDS), over each family's pooled out-of-sample predictions."""
+    tables = []
+    for family, pred in result.predictions.items():
+        variants = [c.removeprefix("p_") for c in pred.columns if c.startswith("p_")]
+        tables.append(ms.calibration_by_band(pred, variants, Q_BANDS).assign(family=family))
+    if not tables:
+        return pd.DataFrame(columns=["family", "variant", "p_band", "n", "mean_p", "win_rate"])
+    out = pd.concat(tables, ignore_index=True)
+    return out[["family", *[c for c in out.columns if c != "family"]]]
+
+
 def render_report(result: ms.StudyResult, panel: pd.DataFrame, counts: dict, about: dict) -> str:
     table = result.table
     overall = table[table["period"] == "all"]
@@ -286,6 +299,10 @@ def render_report(result: ms.StudyResult, panel: pd.DataFrame, counts: dict, abo
         "## Paired gains by quarter (all races)",
         "",
         markdown_table(by_quarter),
+        "",
+        "## Calibration by band (pooled out-of-sample; band of the variant's own p)",
+        "",
+        markdown_table(calibration(result)),
         "",
         "## Coverage panel",
         "",
