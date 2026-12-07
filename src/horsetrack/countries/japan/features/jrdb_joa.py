@@ -27,7 +27,7 @@ from datetime import date
 import pandas as pd
 
 from horsetrack.countries.japan.features import jrdb
-from horsetrack.countries.japan.features.registry import Concept, Feature
+from horsetrack.countries.japan.features.registry import Concept, Feature, Fill
 
 NAME = "jrdb_joa"
 FAMILY = "joa"
@@ -85,4 +85,5 @@ def history(year: int, decision: str, spine: pd.DataFrame) -> pd.DataFrame:
 
 
 FEATURES = _features()
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=None)
+# fill: the owner's wave-3 rule (2026-12-07, #1287), fold mean by declaration
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=None, fill=Fill.FOLD_MEAN)
