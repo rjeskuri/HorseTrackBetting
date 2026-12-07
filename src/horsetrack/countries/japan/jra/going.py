@@ -10,7 +10,9 @@ the race date) gives `published_utc`. JRA republishes the page during a meeting,
 several rows per surface over time: each parsed page is kept as its own rows and `as_of` picks
 what was published by a decision time. A value is usable from its publication:
 `available_utc` = `published_utc`. Text is NFKC-normalised first (full-width digits, ％, －);
-a value not printed or printed as － is NaN, never 0. Dirt has no cushion value.
+a value not printed or printed as a dash is NaN, never 0, and any other non-numeric value is a
+ValueError (#228). A clock more than 14 days before the race date is a ValueError too (it bounds
+the year-before fallback). Dirt has no cushion value.
 
 The columns are those of ticket #90's `track_condition` table less `ingested_utc`; `rail_setting`
 is its `rail` (ticket #222): the turf course in use (仮柵 position) printed in `.rail .value`
@@ -70,10 +72,14 @@ _MEETING = re.compile(r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日[^0-9]*?[0-9]
 _MEETING_FIRST = re.compile(
     r"[0-9]+回(\D+?)(?:競馬)?第?[0-9]+日\D*([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日"
 )
-# '11月27日（金曜）15時00分 発表' (synthetic) or '（11月21日（土曜）10時現在）' (real: no minutes)
+# '11月27日（金曜）15時00分 発表' (synthetic), '（11月21日（土曜）10時現在）' or
+# '（11月27日（金曜）正午現在）' (real: no minutes; 正午 is 12:00)
 _PUBLISHED = re.compile(
-    r"([0-9]{1,2})月([0-9]{1,2})日.*?([0-9]{1,2})時(?:([0-9]{1,2})分)?\s*(?:発表|現在)"
+    r"([0-9]{1,2})月([0-9]{1,2})日.*?(?:(正午)|([0-9]{1,2})時(?:([0-9]{1,2})分)?)\s*(?:発表|現在)"
 )
+# a publication longer than this before its race date is a misread clock, not a going page
+_MAX_LEAD_DAYS = 14
+_DASHES = frozenset({"", "-", "―", "－", "−"})
 _RAIL = re.compile(r"([A-D])\s*(?:コース.*)?")
 _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
@@ -86,9 +92,15 @@ def _text(node: Tag | None) -> str:
 
 
 def _value(text: str) -> float:
-    """'12.3%' -> 12.3; '-', '' or anything not a number -> NaN."""
-    m = _NUMBER.fullmatch(text.rstrip("%").strip())
-    return float(m.group(0)) if m else float("nan")
+    """'12.3%' -> 12.3; a dash or '' -> NaN; anything else is a ValueError (a printed value the
+    parser does not know must not pass as missing)."""
+    cell = text.strip().rstrip("%").strip()
+    if cell in _DASHES:
+        return float("nan")
+    m = _NUMBER.fullmatch(cell)
+    if m is None:
+        raise ValueError(f"going value {text!r} is neither a number nor a dash")
+    return float(m.group(0))
 
 
 def _require_aware(when: datetime, name: str) -> pd.Timestamp:
@@ -119,17 +131,25 @@ def meeting(body: bytes) -> tuple[date, str]:
 
 
 def _published(doc: BeautifulSoup, race_date: date) -> datetime:
-    """The 発表 clock in UTC, dated in the race date's year, or the year before when that would
-    fall after the race date (a page published in late December for a January meeting)."""
+    """The 発表 (or 現在) clock in UTC, dated in the race date's year, or the year before when that
+    would fall after the race date (a page published in late December for a January meeting).
+    ValueError for a clock more than _MAX_LEAD_DAYS days before the race date."""
     m = _PUBLISHED.search(_text(doc.select_one(_PUBLISH)))
     if not m:
         raise ValueError("going page has no publication time (発表)")
-    month, day, hour, minute = (int(g or 0) for g in m.groups())
+    month, day = int(m.group(1)), int(m.group(2))
+    hour = 12 if m.group(3) else int(m.group(4))
+    minute = int(m.group(5) or 0)
     year = (
         race_date.year if (month, day) <= (race_date.month, race_date.day) else race_date.year - 1
     )
     zone = ZoneInfo(load_source("japan", "jra").timezone)
     local = datetime(year, month, day, hour, minute, tzinfo=zone)
+    if (race_date - local.date()).days > _MAX_LEAD_DAYS:
+        raise ValueError(
+            f"going page published {local.date()}, more than {_MAX_LEAD_DAYS} days before its"
+            f" race date {race_date}: a misread clock"
+        )
     return local.astimezone(timezone.utc)
 
 
@@ -214,6 +234,9 @@ def _typed(frame: pd.DataFrame) -> pd.DataFrame:
         frame[column] = frame[column].astype("float64")
     for column in _UTC_COLUMNS:
         frame[column] = pd.to_datetime(frame[column], utc=True)
+    for column in ("going", "rail_setting"):  # None for missing, not the str dtype's NaN
+        values = frame[column].astype(object)
+        frame[column] = values.where(values.notna(), None)
     return frame
 
 

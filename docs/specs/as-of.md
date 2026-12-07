@@ -340,7 +340,11 @@ checks the file against those answers.
   published_utc as in #136") and his answer on #87 (usable once JRA has officially published it,
   with its publication timestamp). A yearly record's rows count from the record's own 発表 time,
   so a race-day view never sees them; `asof_join` on (venue, race_date, surface) takes the latest
-  publication at t.
+  publication at t. JRA prints no 発表 time for the cushion value or the moisture; the owner's
+  answer on #228 (2026-11-26): a measurement with a clock (live fragments, 2025-onward archive
+  rows) counts from clock + 30 min, a clock-less 2018-2024 archive column from 10:00 Tokyo on a
+  race day and 18:00 Tokyo on the Friday; archive rows carry no going (take it from races.going).
+  The live tab's going label counts from its 現在 clock (正午 = 12:00).
 - `horses` stays `current_value` without `in_view` (the owner's answer on #80): #376 puts only
   the jockey and trainer masters in the views, so a view of `horses` still raises
   `CurrentValueTable`.

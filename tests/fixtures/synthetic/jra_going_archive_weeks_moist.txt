@@ -1,0 +1,16 @@
+# synthetic: a JRA going archive PDF in the 2018-2020 moisture-only week-block layout (no cushion value), as pypdf's extract_text() gives it (checked on real PDFs 2026-12-07, #228). Both date-range forms the real PDFs print: '2018年7月27日（金）から29日（日）' and '2018年8月31日から9月2日の含水率'. Every value is invented; '－' is a value not measured. Lines starting '# ' are dropped by the tests before parsing.
+第１日・第２日の含水率
+2019年8月2日（金）から4日（日）
+場所 金曜日 土曜日 日曜日
+芝コース含水率 ゴール前 10.2 11.4 －
+（パーセント） ４コーナー 9.7 10.9 12.1
+ダートコース含水率 ゴール前 2.5 3.6 4.0
+（パーセント） ４コーナー 2.2 3.1 3.8
+第３日・第４日の含水率
+2019年8月30日から9月1日の含水率
+場所 金曜日 土曜日 日曜日
+芝コース含水率 ゴール前 15.5 16.0 14.4
+（パーセント） ４コーナー 14.9 15.8 13.6
+ダートコース含水率 ゴール前 9.1 12.7 8.8
+（パーセント） ４コーナー 8.7 12.2 8.0
+2019年 第2回小倉競馬　含水率

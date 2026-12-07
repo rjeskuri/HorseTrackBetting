@@ -1,0 +1,84 @@
+<!-- synthetic: JRA going page (馬場情報) venue tab in the live site's layout (checked 2026-12-07, #228): the date line in #condition .contents_header h2, the going label's clock in #course_condition .block_header .time (正午 = 12:00), one .data_list_unit per surface, the course in use in .course .content p. The cushion value and the moisture are filled in by the page's script from _data_cushion.html and _data_moist.html, so their blocks are empty here as on the real page. Stored UTF-8; tests encode it cp932 as the site sends it. Every value is invented. -->
+<!doctype html>
+<html lang="ja">
+<head><meta charset="Shift_JIS"><title>馬場情報</title></head>
+<body>
+<div class="kaisai_tab">
+<div class="nav tab">
+<div class="current"><a href="index.html">東京競馬場</a></div>
+<div><a href="index2.html">京都競馬場</a></div>
+</div>
+</div>
+<div id="baba" data-current-course="C">
+<div class="unit" id="condition">
+<div class="contents_header opt">
+<div class="inner">
+<div class="main"><h2>第5回東京競馬第8日<span class="date">（2026年11月29日（日曜））</span></h2></div>
+</div>
+</div>
+<div class="line condition" id="course_condition" data-loading="on">
+<div class="block_header opt">
+<div class="content">
+<div class="main"><h3>馬場状態<span class="time">（11月27日（金曜）正午現在）</span></h3></div>
+</div>
+</div>
+<div class="grid">
+<div class="cell weather"><div class="weather cloudy"><div class="inner"><div class="cell txt">天候：<strong>曇</strong></div></div></div></div>
+<div class="cell turf">
+<ul class="data_line_list">
+<li>
+<div class="data_list_unit">
+<div class="head"><h4>芝</h4></div>
+<div class="content">
+<p>稍重</p>
+</div>
+</div>
+</li>
+</ul>
+</div>
+<div class="cell dirt">
+<ul class="data_line_list">
+<li>
+<div class="data_list_unit">
+<div class="head"><h4>ダート</h4></div>
+<div class="content">
+<p>良</p>
+</div>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div><!-- /[.line] -->
+<div class="line cushion" id="cushion_data">
+<div class="block_header opt"><div class="content"><div class="main"><h3>芝のクッション値</h3></div></div></div>
+<div class="grid graph">
+<div class="cell data">
+<ul class="data_line_list cushion_data">
+<li>
+<div class="data_list_unit">
+<div class="head"><h4>クッション値</h4></div>
+<div class="content" id="cushion_num"><p><strong></strong></p></div>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="line moist" id="moist_data" data-loading="on">
+<div class="block_header opt"><div class="content"><div class="main"><h3>含水率</h3></div></div></div>
+</div>
+</div><!-- /[.unit] -->
+<div class="course">
+<ul class="data_line_list wide">
+<li>
+<div class="data_list_unit">
+<div class="head"><h3>使用コース</h3></div>
+<div class="content"><p><strong>C</strong>コース（Aコースから6メートル外に内柵を設置）</p></div>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</body>
+</html>

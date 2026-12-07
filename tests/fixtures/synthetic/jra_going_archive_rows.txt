@@ -1,0 +1,15 @@
+# synthetic: a JRA going archive PDF (過去の含水率・クッション値, one PDF per meeting) in the 2025-onward row layout, as pypdf's extract_text() gives it (pages joined by a newline; checked on real PDFs 2026-12-07, #228). The title line names the year, the meeting and the venue; one line per measurement day: 第N日 (race days only; the pre-race day has none), month/day, weekday, the turf course in use, the cushion clock and value, the moisture clock and the turf goal / 4-corner and dirt goal / 4-corner moisture (%); the column headers come last. No going label, no 発表 time. Every value is invented; '－' is a value not measured. Lines starting '# ' are dropped by the tests before parsing.
+2026年 2回京都競馬
+ゴール前 4コーナー ゴール前 4コーナー
+ 4月17日 金曜日 B 10:00 9.6 09:30 14.2 13.8 8.1 8.6
+第 1日  4月18日 土曜日 B 07:30 9.9 05:00 13.1 12.7 7.4 7.9
+第 2日  4月19日 日曜日 C 07:30 10.4 05:30 12.0 11.6 － －
+ 4月24日 金曜日 C 10:00 10.2 10:00 11.5 11.9 6.0 6.3
+第 3日  4月25日 土曜日 C 08:20 9.8 04:00 15.3 14.9 12.2 12.8
+第 4日  4月26日 日曜日 C 07:30 9.1 05:00 17.0 16.4 14.4 15.1
+第 5日  4月27日 月曜日 C 07:30 9.3 05:00 16.2 15.8 13.0 13.3
+２０２６年 第２回 京都競馬 クッション値・含水率一覧
+開催日次 測定月日 曜日
+ 芝コースクッション値 含水率
+使用コース 測定時刻 測定値 測定時刻
+ 芝コース（%）  ダートコース（%）
