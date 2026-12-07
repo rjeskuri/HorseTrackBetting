@@ -543,6 +543,46 @@ Rulings of #1239 (the tests pin them): earnings are the winner's prize of JRA wi
 its size only (the trainer's rates and A/E belong to the connections concept, #1236); the owner gets
 a win rate, A/E, starts and size; sex is the card's printed code.
 
+## The going concept: `going` (spec 2.5, #1276)
+
+`going.py` crosses the announced going and the day of year with runner traits, every value a
+float64, and declares `Fill.FOLD_MEAN` (the owner's wave-3 rule, 2026-12-07). No race-level column:
+a race-level term cancels in the within-race model, so the going and the day of year enter only as
+products with a runner trait. The weather features are #1283's.
+
+- **Race terms**: `going_off` = 1 when `card_going.going` is in the off group of
+  `pedigree.GOING_GROUPS` (GOOD TO YIELDING, SOFT, HEAVY), 0 for GOOD, counted only where
+  `card_going_avail_utc` is at or before d (`not_published` without a published or known going,
+  `not_yet_available` while its stamp is after d); the day of year theta = 2 pi (day of year - 1) /
+  (days in the year) as sin and cos, never missing.
+- **The horse's going record** (stored, as it is already selected by the announced going): the
+  horse's own non-scratched JRA starts known at d (never a race of its own day; holdout days dropped)
+  in the current race's (surface, going group) cell, the surface from `card`; weighted w = 0.5 **
+  (days before / `HALF_LIFE_DAYS`) and shrunk with K = `PRIOR_STARTS` toward the weighted win rate of
+  every JRA start in the cell known at d, as in `pedigree`. `horse_going_ae` = (Yp + K m_win) / (Ep +
+  K m_win), 1.0 without a priced start; `horse_going_starts` the count (an unpriced start counts here).
+- **Neighbour traits**: `sire_ae` (`pedigree`'s cell: surface x distance band x going group) and
+  `age_months`, `sex_female`, `sex_gelding` (`attributes`), each its value and reason for the row at
+  d, never rebuilt nor stored again. The history builder reads them from the neighbours' store files
+  of the year and decision (build `pedigree` and `attributes` first: a missing file or row is an
+  error naming the build; each file is a manifest input), the live builder runs the neighbours' live
+  builders on the same card.
+- **Constants**: `HALF_LIFE_DAYS` 365, `PRIOR_STARTS` 20, provisional as in `pedigree` (spec 1.5's
+  CV study chooses them).
+
+| Feature | Definition | Missing |
+|---|---|---|
+| `horse_going_ae`, `horse_going_starts` | the horse's shrunk A/E and starts in the (surface, going group) cell | the going's reason; no card surface `not_published`, card not yet known `not_yet_available`; an unset horse_id `history_absent` |
+| `going_off_x_horse_going_ae`, `going_off_x_sire_ae` | `going_off` x the horse's record / pedigree's `sire_ae` | `going_off`'s reason, else the trait's |
+| `doy_{sin,cos}_x_{age_months,sex_female,sex_gelding}` | sin / cos theta x attributes' trait | the trait's |
+
+A product is NaN when a factor is, with the race term's reason when the race term is missing, else
+the trait's. Each feature's full text, inputs, availability and era note are its `Feature`
+declaration in `going.py`.
+
+Rulings of #1276: the concept, module and store folder are `going`; the neighbour traits enter
+through the store as `features:<concept>/<feature>` inputs.
+
 ## Adding a concept
 
 1. Write `countries/japan/features/<concept>.py`: each `Feature` declared in full, a history

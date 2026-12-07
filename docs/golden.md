@@ -393,6 +393,9 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   breeder's record, all leave-one-out; the sale price relative to its sale's median); `attributes.py` (the
   concept `attributes`: age in months, the card's sex, career starts, wins, class reached and log JRA win
   prize, the owner's shrunk win rate, A/E, starts and size, the stable's size, origin).
+- Going (#1276, spec 2.5): `going.py` (the concept `going`, fold mean: the announced going at d x the horse's
+  decayed, shrunk A/E in its (surface, going group) cell with exposure, and x pedigree's `sire_ae` read from its
+  store; the cyclic day of year x attributes' age and sex; no race-level column; weather is #1283's).
 
 Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
 - `stations.yaml` (#906); `parse.py` and `weather.py` (#925, #831; lag in `config/jma.yaml`); `fetch.py` (#926,
