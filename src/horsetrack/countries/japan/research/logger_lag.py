@@ -60,6 +60,7 @@ from horsetrack.core.eval.registry import (
 )
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan import odds_log
+from horsetrack.countries.japan.board.availability import LAG_BANDS, lag_band
 from horsetrack.countries.japan.board.snapshot import (
     LOGGER_LAG_FILE,
     SCRATCH_TEXTS,
@@ -75,9 +76,13 @@ from horsetrack.countries.japan.research.board_lag import (
 )
 from horsetrack.countries.japan.teamnave import parity
 
-COUNTRY, TICKET, HYPOTHESIS_ID = "japan", 1257, "P1257"
-FAMILY_ID = "japan-logger-lag-v1"
-VARIANT = "first-fetch-by-stamp-q75-ceil15"
+COUNTRY, TICKET, HYPOTHESIS_ID = "japan", 1300, "P1300"
+# #1300: the statistic gained the bands, so the family is v2 (v1, #1257's, stays in the record)
+FAMILY_ID = "japan-logger-lag-v2"
+VARIANT = "first-fetch-by-stamp-q75-ceil15-by-band"
+LAG_FILE_VERSION = 2
+MIN_BAND_BOARDS = 10  # a pool's band with fewer ok boards is thin: it takes the next band out's lag
+POOL_FALLBACK = "pool"  # the outermost band, thin: the pool's #1257 lag (boards at T-6 or earlier)
 SOURCES = ("jra", "jravan", "teamnave")
 CARRIERS = ("jravan", "teamnave")
 FOLD_SCHEME = "in-sample:development-days"
@@ -86,7 +91,12 @@ FIRST_DAY = date(2026, 11, 28)  # the first logged day with fetch times
 WIN = "WIN"
 LAG_FILE = LOGGER_LAG_FILE
 IDENTITY_FILE = "logger-carrier-identity.json"
-LAG_KEYS = ("lag_s", "post_close_min", "statistic", "pools", "days", "family_id", "run_id")
+LAG_KEYS = ("version", "lag_s", "post_close_min", "statistic", "band_statistic", "bands", "pools",
+            "days", "n_races", "development_only", "caveat", "family_id", "run_id")  # fmt: skip
+SMALL_SAMPLE = (
+    "development days only (holdout days never opened, owner decision 2026-12-07 on #1300): a "
+    "small sample, to be refreshed as new race days are logged"
+)
 ORDERED = ("FORECAST", "TIERCE")
 CAUSES = ("membership", "odds", "odds_hi", "scratch", "unpriced")
 STATUSES = ("agree", "conflict", "carrier_only", "logged_only")
@@ -154,6 +164,28 @@ def family_spec() -> dict[str, Any]:
             "rounding": f"rounded up to a multiple of {ROUND_TO_S} s",
             "per_pool": "the same rules on each pool's ok boards, where the pool has one counted",
         },
+        "bands": {
+            "ticket": 1300,
+            "bands": list(LAG_BANDS),
+            "band_of_board": (
+                "board.availability.lag_band of the minutes from its stamp to its post: > 20 "
+                "pre_t20, (6, 20] t20_t6, (2, 6] t6_t2, <= 2 t2_close (after the post included); "
+                "a board without a post time is in no band"
+            ),
+            "boards": (
+                "each pool with a counted board: its ok boards of the band, those first fetched "
+                "after the post included (counted apart as n_after_post); quarantined boards in "
+                "no band"
+            ),
+            "quantiles": "p50, p75, p95 (numpy percentile, method linear) and the max of delays",
+            "lag": f"the band's p75 rounded up to a multiple of {ROUND_TO_S} s",
+            "thin": (
+                f"a band with fewer than {MIN_BAND_BOARDS} ok boards takes the lag of the nearest "
+                "band further out that is not thin (fallback names it); with none, the pool's "
+                f"single lag above (fallback '{POOL_FALLBACK}')"
+            ),
+            "sample": SMALL_SAMPLE,
+        },
         "post_close_rule": (
             f"post_close_min is the smallest whole minute m >= {POST_CLOSE_FLOOR_MIN} such that "
             "no ok board stamped m or more minutes before its post was first fetched after it"
@@ -186,8 +218,8 @@ def family_spec() -> dict[str, Any]:
             "from the delay"
         ),
         "outputs": (
-            "the private report, reports/logger-board-lag.json (lag_s, post_close_min, "
-            "statistic, pools, days, family_id, run_id) and reports/logger-carrier-identity.json "
+            f"the private report, reports/logger-board-lag.json (version {LAG_FILE_VERSION}: "
+            f"{', '.join(LAG_KEYS[1:])}) and reports/logger-carrier-identity.json "
             "under $HORSETRACK_DATA_DIR through write_report; one registry record per run, failed "
             "runs included; nothing in the repository (D21)"
         ),
@@ -298,21 +330,64 @@ def statistic_text() -> str:
     )
 
 
+def _band_stats(delay: pd.Series, mtp: pd.Series) -> dict[str, Any]:
+    """One band's ok boards: n, the quantiles, n_after_post and its own lag (None without one)."""
+    values = delay.to_numpy(dtype=float)
+    out: dict[str, Any] = {"n": int(values.size)}
+    q = {k: float(np.percentile(values, k, method="linear")) if values.size else None
+         for k in (50, 75, 95)}  # fmt: skip
+    out.update(p50_s=q[50], p75_s=q[75], p95_s=q[95])
+    out["max_s"] = float(values.max()) if values.size else None
+    out["n_after_post"] = int((delay > mtp * 60.0).sum())
+    out["lag_s"] = None if q[75] is None else int(math.ceil(q[75] / ROUND_TO_S) * ROUND_TO_S)
+    out["fallback"] = None
+    return out
+
+
+def _bands(delay: pd.Series, mtp: pd.Series, band: pd.Series, pool_lag: int) -> dict[str, Any]:
+    """Per band of LAG_BANDS its statistic; a thin band (< MIN_BAND_BOARDS boards) takes the lag
+    of the nearest band further out that is not thin, else the pool's single lag."""
+    out = {b: _band_stats(delay[band == b], mtp[band == b]) for b in LAG_BANDS}
+    for i, b in enumerate(LAG_BANDS):
+        if out[b]["n"] >= MIN_BAND_BOARDS:
+            continue
+        outer = [o for o in reversed(LAG_BANDS[:i]) if out[o]["n"] >= MIN_BAND_BOARDS]
+        source = outer[0] if outer else POOL_FALLBACK
+        out[b]["lag_s"] = out[source]["lag_s"] if outer else int(pool_lag)
+        out[b]["fallback"] = source
+    return out
+
+
+def band_statistic_text() -> str:
+    return (
+        "per pool and time-to-post band (board.availability.lag_band: pre_t20, t20_t6, t6_t2, "
+        f"t2_close) the {QUANTILE * 100:g}th percentile (numpy, linear) of the ok boards' "
+        f"first-fetch delays, rounded up to a multiple of {ROUND_TO_S} s; a band with fewer than "
+        f"{MIN_BAND_BOARDS} boards takes the nearest band further out that is not thin, else the "
+        "pool's single lag"
+    )
+
+
 def lag_summary(boards: pd.DataFrame, posts: Mapping[str, datetime]) -> dict[str, Any]:
     """`lag_s` and `post_close_min` of the ok WIN boards, `pools` (the same per pool with a
-    counted board), `days`, the board counts and `n_quarantined`. ValueError when no ok WIN board
-    is stamped at T-6 or earlier."""
+    counted board, and #1300's `bands`: per time-to-post band the quantiles, counts and lag),
+    the top-level `bands` (WIN's), `days`, `n_races` (races with an ok board in a band), the
+    board counts and `n_quarantined`. ValueError when no ok WIN board is stamped at T-6 or
+    earlier."""
     stamp = _utc(boards["stamp_utc"])
     post = _utc(pd.Series([posts.get(str(r)) for r in boards["race_id"]], index=boards.index,
                           dtype=object))  # fmt: skip
     mtp = (post - stamp).dt.total_seconds() / 60.0
     delay = boards["delay_s"].astype(float)
     ok = boards["status"] == "ok"
+    band = mtp.map(lambda m: None if pd.isna(m) else lag_band(float(m)))
     pools: dict[str, dict[str, Any]] = {}
     for pool in sorted(boards["pool"].dropna().unique().tolist()):
         mask = ok & (boards["pool"] == pool)
         stat = _statistic(delay[mask], mtp[mask])
         if stat is not None:
+            inband = mask & mtp.notna()
+            stat["bands"] = _bands(delay[inband], mtp[inband], band[inband], stat["lag_s"])
             pools[str(pool)] = stat
     if WIN not in pools:
         raise ValueError(f"no ok WIN board is stamped at T-{COUNTED_FROM_MIN} or earlier")
@@ -330,8 +405,11 @@ def lag_summary(boards: pd.DataFrame, posts: Mapping[str, datetime]) -> dict[str
         "statistic": statistic_text(),
         "quantile_value_s": pools[WIN]["quantile_value_s"],
         "n_counted": pools[WIN]["n_counted"],
+        "band_statistic": band_statistic_text(),
+        "bands": pools[WIN]["bands"],
         "pools": pools,
         "days": sorted({_race_day(r) for r in boards["race_id"].tolist()}),
+        "n_races": int(boards.loc[ok & mtp.notna(), "race_id"].nunique()),
         "boards_by_pool": by_pool,
         "n_boards": int(len(boards)),
         "n_quarantined": int((boards["status"] == "quarantined").sum()),
@@ -340,11 +418,12 @@ def lag_summary(boards: pd.DataFrame, posts: Mapping[str, datetime]) -> dict[str
 
 
 def write_lag_file(summary: Mapping[str, Any], path: Path | str | None = None) -> Path:
-    """The lag file (JSON: lag_s, post_close_min, statistic, pools, days, family_id, run_id) at
-    `path`, default `$HORSETRACK_DATA_DIR/reports/logger-board-lag.json`; `LicensedOutputInRepo`,
-    and no file, for a path inside the repository."""
+    """The lag file (JSON, `version` LAG_FILE_VERSION: the LAG_KEYS of `summary`, the bands top
+    level and per pool) at `path`, default `$HORSETRACK_DATA_DIR/reports/logger-board-lag.json`;
+    `LicensedOutputInRepo`, and no file, for a path inside the repository."""
     target = paths.reports_dir() / LAG_FILE if path is None else Path(path)
     payload = {key: summary[key] for key in LAG_KEYS if key in summary}
+    payload["version"] = LAG_FILE_VERSION
     payload["days"] = list(payload.get("days", []))
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     return write_report(target, text, sources=SOURCES)
@@ -739,6 +818,9 @@ def _metrics(summary: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Fol
     ]
     for pool, stat in summary["pools"].items():
         out.append(FoldMetric(pool, "lag_s", float(stat["lag_s"]), None, None, stat["n_counted"]))
+        for band, cell in stat.get("bands", {}).items():
+            out.append(FoldMetric(pool, f"lag_s_{band}", float(cell["lag_s"]), None, None,
+                                  cell["n"]))  # fmt: skip
     for source in CARRIERS:
         cells = [a for a in payload["agreement"] if a["source"] == source]
         paired = sum(a["boards"] for a in cells if a["status"] in ("agree", "conflict"))
@@ -797,6 +879,15 @@ def _report(
                      stat.get("post_close_min", ""), stat.get("n_counted", "")])  # fmt: skip
     head = ["pool", "boards", "ok", "quarantined", "lag_s", "post_close_min", "counted"]
     lines += _table(head, rows)
+    lines += ["", "## Lag per pool and time-to-post band (#1300)", "",
+              f"{summary.get('band_statistic', '')}. {SMALL_SAMPLE}.", ""]  # fmt: skip
+    keys = ["n", "n_after_post", "p50_s", "p75_s", "p95_s", "max_s", "lag_s", "fallback"]
+    band_rows = [
+        [pool, band, *("" if cell[k] is None else cell[k] for k in keys)]
+        for pool, stat in summary["pools"].items()
+        for band, cell in stat.get("bands", {}).items()
+    ]
+    lines += _table(["pool", "band", *keys], band_rows)
     if payload is not None:
         lines += ["", "## Carrier identity (by race, pool and stamp)", ""]
         lines += _table(["source", "pool", "status", "boards"],
@@ -889,7 +980,8 @@ def run(requested: list[date] | None = None) -> dict[str, Any]:
         payload = _identity_payload(checked, outs, summary)
         record = _record(days, builds, _metrics(summary, payload), "scored", notes)
         run_id = _sha256(_canonical(_record_data(record)))
-        summary = {**summary, "family_id": FAMILY_ID, "run_id": run_id}
+        summary = {**summary, "development_only": True, "caveat": SMALL_SAMPLE,
+                   "family_id": FAMILY_ID, "run_id": run_id}  # fmt: skip
         payload = {**payload, "run_id": run_id}
         report = _write_run_report(summary, payload, run_id, skipped, stamp)
         written = write_lag_file(summary)
