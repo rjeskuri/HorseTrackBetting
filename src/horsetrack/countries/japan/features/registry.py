@@ -5,9 +5,11 @@
 - `Feature`: one declaration (name, concept, formula in words, the frame blocks or store tables it
   reads, its availability rule, the Reasons that can apply, its transform and era note). A feature
   without an availability rule or a reason set, or with a blank field, is a ValueError when built.
+- `Fill`: the missing-value study's fill menu (spec 1.2 step 3, #1215).
 - `Concept`: one concept module's entry, its features with `history(year, decision, spine)` (the
-  history builder: the year's spine rows, holdout days dropped, in, one row per spine row out) and
-  `live(inputs, decision)` (the live builder, or None when the concept has none).
+  history builder: the year's spine rows, holdout days dropped, in, one row per spine row out),
+  `live(inputs, decision)` (the live builder, or None when the concept has none) and `fill` (the
+  `Fill` the missing-value study chose for the concept; None until a study has chosen one).
 - `Registry`: `register` refuses a concept whose features are not its own, an empty concept or a
   name already registered (ValueError, nothing of it registered); `concept` and `feature` look up
   (KeyError). `default_registry()` holds every concept built (`debut`, the reference concept,
@@ -42,6 +44,16 @@ class Reason(Enum):
     NOT_YET_AVAILABLE = "not_yet_available"  # nothing eligible at the decision time
     OBSERVED_ABSENCE = "observed_absence"  # a fully observed window without the event
     BUILD_FAILURE = "build_failure"  # a missing file, malformed field or unmatched key
+
+
+class Fill(Enum):
+    """The missing-value study's fill menu (docs/feature-spec.md 1.2 step 3, #1215)."""
+
+    FOLD_MEAN = "fold_mean"  # the training-fold mean plus a missing flag
+    MEDIAN = "median"  # the training median plus a missing flag
+    RACE_MEAN = "race_mean"  # the race's present mean plus a flag; training median if all miss
+    NEUTRAL = "neutral"  # the feature's natural neutral plus a flag
+    NATIVE_NAN = "native_nan"  # NaN left for the model, no flag
 
 
 History = Callable[[int, str, pd.DataFrame], pd.DataFrame]
@@ -104,6 +116,7 @@ class Concept:
     features: tuple[Feature, ...]
     history: History
     live: Live | None = None
+    fill: Fill | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
@@ -121,6 +134,8 @@ class Concept:
             raise ValueError(f"concept {self.name!r} declares a feature name twice: {names}")
         if not callable(self.history) or not (self.live is None or callable(self.live)):
             raise ValueError(f"concept {self.name!r}: history is a builder, live one or None")
+        if self.fill is not None and not isinstance(self.fill, Fill):
+            raise ValueError(f"concept {self.name!r}: fill is a Fill or None, got {self.fill!r}")
         object.__setattr__(self, "features", features)
 
 
@@ -161,7 +176,8 @@ def default_registry() -> Registry:
     """Every concept built: `debut` (the reference concept, spec 1.5), `jrdb` (#1213, spec 2.7),
     `jrdb_joa` (#1225, spec 2.7), `form` (#1214, spec 2.2), `market` (#1212, spec 2.1),
     `connections` (#1236, spec 2.3), `body_weight` (#1238, spec 2.4), `workouts` (#1237, spec 2.4),
-    `pedigree` and `attributes` (#1239, spec 2.6)."""
+    `pedigree` and `attributes` (#1239, spec 2.6). The wave-1 concepts (market, jrdb, form)
+    declare the fill the missing-value study chose (#1215)."""
     # the concepts declare through this module
     from horsetrack.countries.japan.features import (
         attributes,

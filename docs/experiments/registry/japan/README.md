@@ -118,6 +118,7 @@ per family, each holding that family's runs.
 - [japan-mining-same-day-v1-confirmation](japan-mining-same-day-v1-confirmation.md)
 - [japan-mining-same-day-v1-discovery](japan-mining-same-day-v1-discovery.md)
 - [japan-mining-same-day-v1-placebo-discovery](japan-mining-same-day-v1-placebo-discovery.md)
+- [japan-missing-values-v1](japan-missing-values-v1.md)
 - [japan-move-interaction-p2](japan-move-interaction-p2.md)
 - [japan-move-interaction-v1](japan-move-interaction-v1.md)
 - [japan-move-interaction-v2](japan-move-interaction-v2.md)

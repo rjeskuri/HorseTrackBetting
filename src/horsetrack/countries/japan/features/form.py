@@ -49,7 +49,13 @@ import pyarrow.parquet as pq
 
 import horsetrack.core.eval.holdout as holdout
 from horsetrack.countries.japan.features import speed_figure
-from horsetrack.countries.japan.features.registry import REASON_SUFFIX, Concept, Feature, Reason
+from horsetrack.countries.japan.features.registry import (
+    REASON_SUFFIX,
+    Concept,
+    Feature,
+    Fill,
+    Reason,
+)
 from horsetrack.countries.japan.features.store import (
     COUNTRY,
     decision_utc,
@@ -899,4 +905,5 @@ def live(inputs: dict, decision: str) -> pd.DataFrame:
     return build(card, decision, last_year)
 
 
-CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live)
+# fill: chosen by the missing-value study (#1215, docs/experiments/missing-values-japan.md)
+CONCEPT = Concept(name=NAME, features=FEATURES, history=history, live=live, fill=Fill.FOLD_MEAN)

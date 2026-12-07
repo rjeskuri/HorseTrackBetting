@@ -322,6 +322,11 @@ Japan models (`countries/japan/models/`)
   `docs/experiments/training-span-japan.md`): a basic within-race conditional logit (ln q offset at 1, six form
   features) trained from 2003 with `era x ln q` against from 2014-06-07, scored on the same D9 test quarters;
   private `reports/training-span/`.
+- `studies/missing_values.py` and `studies/missing_values_run.py` (#1215,
+  `docs/experiments/missing-values-japan.md`): the missing-value study of feature-spec 1.2, the fill menu
+  (`features.registry.Fill`) per wave-1 family (market, jrdb, form) on the feature store at T-10, compared by
+  paired race log loss against the as-of market on pre-registered quarters, fills fitted inside the folds; the
+  choice is each concept's `Concept.fill`; private `reports/missing-values/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
@@ -343,8 +348,9 @@ Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
   #1206: coverage per centre and course, and the reason a runner has none).
 
 Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in `docs/feature-spec.md`)
-- The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Feature`,
-  `Concept`, `Registry`, `default_registry`); `store.py` (`build_concept`, T-3 and T-10, into
+- The feature store above the frame (#1211): `registry.py` (`Reason`, the spec's 1.2 taxonomy; `Fill`, the
+  missing-value study's fill menu, #1215; `Feature`, `Concept` with its chosen `fill`, `Registry`,
+  `default_registry`); `store.py` (`build_concept`, T-3 and T-10, into
   `features/japan/store/<concept>/<decision>/<YYYY>.parquet` with a `manifest.json`); `read.py`
   (`read_features`, the models' read API, holdout days dropped); `parity.py` (live builder against the history
   build of a logged day); `cli.py` (`japan features build`); `debut.py` (the reference concept: `is_debut`,
