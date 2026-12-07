@@ -47,8 +47,9 @@ Contract pinned here (the coder follows it):
   level(b) - level(a); `<p>_late_share` = (level(d) - level(t20)) / (level(d) - level(open)),
   `structurally_undefined` for a zero denominator.
 - **Velocity** over W in WINDOWS: the window [s, d], s = max(d - W, T-15) (the late tier stays
-  inside T-15). The boards used are the pool's distinct boards (by stamp: two stamps at equal
-  prices are two boards) that are its as-of board at some instant of [s, d]: the board out by s,
+  inside T-15). The boards used are the pool's distinct updates (#1291: a board repeating the
+  prices of the pool's board before it by stamp is a carried board, not an update, and is not
+  used) among the boards that are its as-of board at some instant of [s, d]: the board out by s,
   then every board coming out until d (each window point takes the board available by its own
   time); a pool whose first board comes out inside the window counts from that board.
   `<p>_velocity_<W>m` = (level on the newest - level on the oldest) / the minutes between their
@@ -57,6 +58,12 @@ Contract pinned here (the coder follows it):
   v1, v2 the two slopes), `<p>_updates_<W>m` the number of boards used; fewer than two boards
   (three for accel): `structurally_undefined`. `<p>_board_age_s` = d - the stamp of the pool's
   board at d.
+- **The late tier's era (#1291).** Before Team-Nave's first day (2020-09-26, race date; no late
+  carrier) the late moves `<p>_move_<a>_<b>` for a in t5 .. t2, `<p>_phase_t5_d`, velocity,
+  acceleration, updates and elapsed are `source_not_yet_existing` (also where no board exists at
+  all): JRA-VAN's last pre-close board carried through t5 .. t1 is not observed inactivity.
+  Levels, ranks, the earlier moves, the late share, `<p>_board_age_s` and `<p>_update_gap_s` stay
+  defined. test_feature_market_late.py pins the rest of #1291.
 - **Cross-pool**, pools XP_POOLS (place_lo, place_hi: the Place board's two ends): the Harville
   maximum likelihood strengths of each pool's normalised implied probabilities (Place: 3 places
   for 8+ priced runners, 2 for 5 to 7, `structurally_undefined` for 4 or fewer; Bracket
@@ -157,6 +164,7 @@ TN_ONLY = ("wide", "exacta", "trio")  # carried by Team-Nave from 2020-09-26 (an
 LATE_XP = ("gap_velocity_5m", "gap_velocity_10m", "gap_elapsed_5m", "gap_elapsed_10m")
 XP_WHAT = ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *LATE_XP)  # every pool alike
 COARSE = GRID[3:13]  # t60 .. t15, every 5 minutes
+LATE_FROM = ("t5", "t4", "t3", "t2")  # #1291: a move from one of these is in the late tier
 
 
 def level(pool: str, cp: str) -> str:
@@ -861,8 +869,9 @@ def test_grid_points_after_the_decision_time_are_not_yet_available(built: Path) 
             missing(row3, level("win", cp), NY)
         missing(row10, move("win", "t10", "t5"), NY)
         missing(row10, phase("win", "t10", "t5"), NY)
-        missing(row10, phase("win", "t5", "d"), NY)
-        missing(row3, move("win", "t3", "t2"), NY)
+        # #1291: 2019 has no late carrier, so the late moves are source_not_yet_existing
+        missing(row10, phase("win", "t5", "d"), NEW)
+        missing(row3, move("win", "t3", "t2"), NEW)
 
 
 @pytest.mark.parametrize("decision", DECISIONS)
@@ -875,9 +884,6 @@ def test_a_race_without_any_board_is_not_yet_available(built: Path, decision: st
         move("win", "t25", "t20"),
         phase("win", "t60", "t20"),
         late("win"),
-        velocity("win", 10),
-        elapsed("win", 5),
-        updates("place", 5),
         age("win"),
         xp("quinella", "gap_d"),
         xp("quinella", "ln_implied_d"),
@@ -887,6 +893,8 @@ def test_a_race_without_any_board_is_not_yet_available(built: Path, decision: st
     for key in NONE.keys():
         for name in names:
             missing(got[key], name, NY)
+        for name in (velocity("win", 10), elapsed("win", 5), updates("place", 5)):
+            missing(got[key], name, NEW)  # #1291: the late tier before Team-Nave
         for pool in TN_ONLY:
             for what in ("gap_t15", "gap_d", "gap_change"):
                 missing(got[key], xp(pool, what), NEW)  # 2019: Team-Nave did not exist yet
@@ -926,13 +934,17 @@ def test_consecutive_and_phase_moves_are_differences_of_as_of_levels(built: Path
         for pool, g, y in (("win", BASE_WIN_G, base_y), ("place", BASE_PLACE_G, base_yp)):
             for a, b in CONSECUTIVE:
                 if GRID.index(b) <= upto:
-                    present(row3, move(pool, a, b), y(g[b])[h] - y(g[a])[h])
-            for a, b in PHASES:
-                end = "t3" if b == "d" else b
-                present(row3, phase(pool, a, b), y(g[end])[h] - y(g[a])[h])
+                    if a in LATE_FROM:  # #1291: no late carrier in 2019
+                        missing(row3, move(pool, a, b), NEW)
+                    else:
+                        present(row3, move(pool, a, b), y(g[b])[h] - y(g[a])[h])
+            for a, b in PHASES[:-1]:
+                present(row3, phase(pool, a, b), y(g[b])[h] - y(g[a])[h])
+            missing(row3, phase(pool, "t5", "d"), NEW)
             for a, b in PHASES[:4]:
                 present(row10, phase(pool, a, b), y(g[b])[h] - y(g[a])[h])
-        present(row3, move("win", "t5", "t4"), 0.0)  # one T-6 board held at both points
+        # one T-6 board held at t5 and t4 is a carried board, not observed inactivity (#1291)
+        missing(row3, move("win", "t5", "t4"), NEW)
         present(row3, move("place", "t15", "t10"), 0.0)  # Place still on its T-17 page at t10
         assert abs(row3[move("win", "t15", "t10")]) > 1e-3
 
@@ -950,46 +962,39 @@ def test_the_late_share_is_the_part_of_the_total_move_after_t20(built: Path) -> 
 
 
 # ---------------------------------------------------------------------------------------------
-# Velocity and acceleration: each window point at its own time, in every era
+# Velocity and acceleration: each window point at its own time, from Team-Nave's first day
 # ---------------------------------------------------------------------------------------------
 
 
-def test_coarse_boards_carry_the_coarser_velocity_with_their_elapsed_minutes(built: Path) -> None:
-    """BASE (2019, JRA-VAN T-17, T-11, T-6 late): the windows reach the board out at their start,
-    so the 5-minute velocity at T-3 is the T-11 to T-6 change, never NaN."""
-    t3, t10 = store(built, "T-3", 2019), store(built, "T-10", 2019)
-    for h in (1, 2, 3):
-        y = {m: base_y(g)[h] for m, g in ((17, 12), (11, 13), (6, 14))}
-        p = {m: base_yp(g)[h] for m, g in ((17, 12), (11, 13), (6, 14))}
-        row = t3[BASE.key(h)]
-        # 5 minutes [T-8, T-3]: the T-11 page (out by T-8), then the T-6 page (out T-5:40)
-        present(row, velocity("win", 5), (y[6] - y[11]) / 5.0)
-        present(row, elapsed("win", 5), 5.0)
-        present(row, updates("win", 5), 2.0)
-        missing(row, accel("win", 5), UNDEF)
-        # 10 minutes [T-13, T-3]: T-17, T-11, T-6
-        present(row, velocity("win", 10), (y[6] - y[17]) / 11.0)
-        present(row, elapsed("win", 10), 11.0)
-        present(row, updates("win", 10), 3.0)
-        yy = {17: {h: y[17]}, 11: {h: y[11]}, 6: {h: y[6]}}
-        present(row, accel("win", 10), second(yy, 17, 11, 6, h))
-        # Place, out 80 s after its stamps: T-11 (T-9:40) and T-6 (T-4:40) still inside
-        present(row, velocity("place", 5), (p[6] - p[11]) / 5.0)
-        present(row, updates("place", 5), 2.0)
-        present(row, velocity("place", 10), (p[6] - p[17]) / 11.0)
-        pp = {17: {h: p[17]}, 11: {h: p[11]}, 6: {h: p[6]}}
-        present(row, accel("place", 10), second(pp, 17, 11, 6, h))
-        row = t10[BASE.key(h)]
-        # T-10: [T-15, T-10] for both windows (inside T-15): T-17, then T-11 (out T-10:40)
-        for w in WINDOWS:
-            present(row, velocity("win", w), (y[11] - y[17]) / 6.0)
-            present(row, elapsed("win", w), 6.0)
-            present(row, updates("win", w), 2.0)
-            missing(row, accel("win", w), UNDEF)
-            # Place's T-11 page is out only at T-9:40: one board in the window, boards repeat
-            missing(row, velocity("place", w), UNDEF)
-            missing(row, accel("place", w), UNDEF)
-            present(row, updates("place", w), 1.0)
+def test_the_late_windows_before_team_nave_are_source_not_yet_existing(built: Path) -> None:
+    """#1291: before 2020-09-26 (race date) no carrier has late boards, so the windows are
+    `source_not_yet_existing` at both decisions though JRA-VAN's coarse T-17, T-11, T-6 pages
+    exist (BASE, 2019; PRE, 2020-09-20), never a velocity of the coarse pages; the board age stays
+    defined. FIRST (2020-09-26, JRA-VAN's T-22, T-17 and T-11 pages alone) is on the carrier's
+    first day: its windows are built from those boards. At T-3, 5 minutes [T-8, T-3] hold the T-11
+    page alone; 10 minutes [T-13, T-3] the T-17 page (out by T-13), then T-11 (out T-10:40)."""
+    t3 = store(built, "T-3", 2020)
+    y = ln_shares(short_win(1)), ln_shares(short_win(2))  # T-17, T-11
+    for h in (1, 2):
+        row = t3[FIRST.key(h)]
+        missing(row, velocity("win", 5), UNDEF)
+        present(row, updates("win", 5), 1.0)
+        present(row, velocity("win", 10), (y[1][h] - y[0][h]) / 6.0)
+        present(row, elapsed("win", 10), 6.0)
+        present(row, updates("win", 10), 2.0)
+    for decision in DECISIONS:
+        got = store(built, decision, 2019)
+        for h in (1, 2, 3):
+            row = got[BASE.key(h)]
+            present(row, age("win"), {"T-3": 180.0, "T-10": 60.0}[decision])
+            for f in (velocity, accel, updates, elapsed):
+                for pool in SIDES:
+                    for w in WINDOWS:
+                        missing(row, f(pool, w), NEW)
+    for h in (1, 2):
+        for f in (velocity, updates, elapsed):
+            for w in WINDOWS:
+                missing(t3[PRE.key(h)], f("win", w), NEW)
 
 
 def test_minute_boards_give_velocity_and_acceleration_at_both_decisions(built: Path) -> None:

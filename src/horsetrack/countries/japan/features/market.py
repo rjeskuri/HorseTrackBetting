@@ -40,18 +40,31 @@ Post-close never matters: a board stamped within `post_close_min` of the post is
 
 **Features**, per runner (q = (1/O) / sum (1/O) over the race's card runners priced on the board):
 levels `<p>_ln_share_<cp>` (Win; Place on its low end), ranks `<p>_rank_<cp>` (1 + the runners with
-a strictly larger share), moves and phases (level differences), the late share; velocity,
+a strictly larger share), moves and phases (level differences), the late share, `win_move_t5_t3`
+and `win_rank_change_t5_d` (the Win rank on the board out by the instant d minus at t5); velocity,
 acceleration, update count and elapsed minutes over the windows [s, d], s = max(d - W, T-15), on the
-pool's distinct boards that are its as-of board at some instant of [s, d] (the board out by s, then
-every board coming out until d); the board age at d and the update gap (#1290: d minus the stamp of
-the newest board out by d whose prices differ from the board out by d before it by stamp);
-cross-pool Harville strengths (`_fit`) of Place (both ends), Quinella, Bracket Quinella, Wide (low
-end), Exacta and Trio, their gap to the Win share at t15 and d (every pool alike: the pool's board
-out by the point beside the Win board out by it), the gap change, and the gap velocity on the
-velocity's board rule, each window board paired with the Win board as-of at its instant (s for the
-board out by s, else its out time; a board whose instant has no Win board out is not used). Each
-fit starts from the Win board as-of at its pool board's out time, whose shares also split a
-bracket's strength among its horses. No feature reads a pool total.
+pool's distinct updates among the boards that are its as-of board at some instant of [s, d] (the
+board out by s, then every board coming out until d, each at its own stamp); the board age at d and
+the update gap. **Distinct updates** (#1290, #1291): of the pool's boards out by d, by stamp, a
+board whose priced combinations or prices differ from the board before it is an update (the first
+board is one); a board repeating them is carried, not observed inactivity, and the windows skip it
+(a carried board out by s stands for the update it repeats). The update gap is d minus the newest
+update's stamp. Cross-pool Harville strengths (`_fit`) of Place (both ends), Quinella, Bracket
+Quinella, Wide (low end), Exacta and Trio, their gap to the Win share at t15, t5 and d (every pool
+alike: the pool's board out by the point beside the Win board out by it), the gap changes since t15
+and since t5, and the gap velocity on the window's boards (every board, carried ones included),
+each paired with the Win board as-of at its instant (s for the board out by s, else its out time;
+a board whose instant has no Win board out is not used). Each fit starts from the Win board as-of
+at its pool board's out time, whose shares also split a bracket's strength among its horses. No
+feature reads a pool total.
+
+**The late tier's era** (#1291, spec 1.1): before Team-Nave's first day (2020-09-26, by race
+date) no carrier has minute boards; JRA-VAN's last pre-close board (about T-6) carried through
+t5 .. t1 is not observed inactivity. The late tier (the moves from t5, t4, t3 and t2,
+`<p>_phase_t5_d`, `win_move_t5_t3`, `win_rank_change_t5_d`, the windows' velocity, acceleration,
+updates and elapsed, `xp_<pool>_gap_change_t5`) is then `source_not_yet_existing` at every
+decision, ahead of every other reason, never synthesised. The board age and update gap, levels,
+ranks, the earlier moves, the late share and the other cross-pool features stay defined.
 
 History and live run one function per race day (`_day`): the live builder takes `{"card": <the
 day's spine rows plus "bracket">, "logs": <the day's rows of our logs, logger.compact.DAY_SCHEMA>}`.
@@ -116,6 +129,7 @@ PHASES = (
 )
 WINDOWS = (5, 10)  # minutes
 LATE_FROM_MIN = 15  # a window starts no earlier than T-15 (the late tier)
+LATE_MOVES_FROM = ("t5", "t4", "t3", "t2")  # #1291: a move from one of these is in the late tier
 POOLS = ("WIN", "PLACE", "QUINELLA", "BRACKET_QUINELLA", "QUINELLA_PLACE", "FORECAST", "TRIO")
 SIDES = {"win": "WIN", "place": "PLACE"}  # a level's pool (Place: its low end)
 XP_POOLS = ("place_lo", "place_hi", "quinella", "bracket", "wide", "exacta", "trio")
@@ -191,6 +205,11 @@ _ERA = (
     "Team-Nave every pool but Trifecta from 2020-09-26; our logs for a logged race"
 )
 _ERA_TN = "Team-Nave from 2020-09-26 (and our logs): source_not_yet_existing before (by race date)"
+_ERA_LATE = (
+    "the late tier (#1291): Team-Nave's minute boards from 2020-09-26 and our logs; "
+    "source_not_yet_existing before (by race date), JRA-VAN's last pre-close board carried through "
+    "t5 .. t1 being no observed inactivity"
+)
 
 
 def _feature(
@@ -218,7 +237,7 @@ def _xp_names() -> tuple[str, ...]:
     """The cross-pool features of every pool, Wide, Exacta and Trio alike (Team-Nave's table holds
     their boards from the day before)."""
     late = tuple(f"gap_{what}_{w}m" for what in ("velocity", "elapsed") for w in WINDOWS)
-    return ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *late)
+    return ("ln_implied_d", "gap_t15", "gap_d", "gap_change", "gap_change_t5", *late)
 
 
 def _declarations() -> tuple[Feature, ...]:
@@ -245,21 +264,45 @@ def _declarations() -> tuple[Feature, ...]:
                 )
             )
         for a, b in zip(GRID[:-1], GRID[1:], strict=True):
+            late = a in LATE_MOVES_FROM
             out.append(
                 _feature(
                     f"{side}_move_{a}_{b}",
                     f"{side}_ln_share_{b} - {side}_ln_share_{a}",
-                    (_NY, _NP),
+                    (_NY, _NP, _NEW) if late else (_NY, _NP),
                     transform="ln share difference",
+                    era_note=_ERA_LATE if late else _ERA,
                 )
             )
         for a, b in PHASES:
+            late = a == "t5"
             out.append(
                 _feature(
                     f"{side}_phase_{a}_{b}",
-                    f"the {side} ln share at {b} minus at {a} (d: the last point up to d)",
-                    (_NY, _NP),
+                    f"the {side} ln share at {b} minus at {a} (d: the board out by the instant d)",
+                    (_NY, _NP, _NEW) if late else (_NY, _NP),
                     transform="ln share difference",
+                    era_note=_ERA_LATE if late else _ERA,
+                )
+            )
+        if side == "win":
+            out.append(
+                _feature(
+                    "win_move_t5_t3",
+                    "win_ln_share_t3 - win_ln_share_t5",
+                    (_NY, _NP, _NEW),
+                    transform="ln share difference",
+                    era_note=_ERA_LATE,
+                )
+            )
+            out.append(
+                _feature(
+                    "win_rank_change_t5_d",
+                    "the runner's Win rank on the board out by the instant d minus win_rank_t5 "
+                    "(positive: drifting)",
+                    (_NY, _NP, _NEW),
+                    transform="rank difference",
+                    era_note=_ERA_LATE,
                 )
             )
         out.append(
@@ -272,27 +315,29 @@ def _declarations() -> tuple[Feature, ...]:
             )
         )
         window = (
-            "the window [s, d], s = max(d - {w} min, T-15): the pool's distinct boards that are "
-            "its as-of board at some instant of it"
+            "the window [s, d], s = max(d - {w} min, T-15): the pool's distinct updates among the "
+            "boards that are its as-of board at some instant of it (a board repeating the prices "
+            "of the pool's board before it by stamp is carried, not an update; a carried board "
+            "out by s stands for the update it repeats)"
         )
         for what, text, reasons, transform in (
             (
                 "velocity",
                 "(ln share on the newest board - on the oldest) / the minutes between their stamps",
-                (_NY, _NP, _UN),
+                (_NY, _NP, _UN, _NEW),
                 "per minute",
             ),
             (
                 "accel",
                 "2 (v2 - v1) / (s3 - s1) on the newest three boards (stamps s, slopes v a minute)",
-                (_NY, _NP, _UN),
+                (_NY, _NP, _UN, _NEW),
                 "per minute squared",
             ),
-            ("updates", "the number of boards used", (_NY,), "count"),
+            ("updates", "the number of boards used", (_NY, _NEW), "count"),
             (
                 "elapsed",
                 "the minutes between the stamps of the newest and the oldest board",
-                (_NY, _UN),
+                (_NY, _UN, _NEW),
                 "minutes",
             ),
         ):
@@ -304,6 +349,7 @@ def _declarations() -> tuple[Feature, ...]:
                         "structurally undefined",
                         reasons,
                         transform=transform,
+                        era_note=_ERA_LATE,
                     )
                 )
         out.append(
@@ -340,6 +386,8 @@ def _declarations() -> tuple[Feature, ...]:
             "gap_t15": f"ln(implied / Win share) on the boards held at t15, implied from {fit}",
             "gap_d": f"ln(implied / Win share) on the boards held at d, implied from {fit}",
             "gap_change": f"xp_{pool}_gap_d - xp_{pool}_gap_t15",
+            "gap_change_t5": f"xp_{pool}_gap_d - the gap on the boards held at t5, implied from "
+            f"{fit}",
         }
         for w in WINDOWS:
             rule = (
@@ -354,14 +402,16 @@ def _declarations() -> tuple[Feature, ...]:
             texts[f"gap_elapsed_{w}m"] = f"the minutes between those two boards' stamps; {rule}"
         for what in _xp_names():
             elapsed = what.startswith("gap_elapsed")
+            late = what == "gap_change_t5"
+            kept = tuple(r for r in reasons if not (elapsed and r is _NP))
             out.append(
                 _feature(
                     f"xp_{pool}_{what}",
                     texts[what],
-                    tuple(r for r in reasons if not (elapsed and r is _NP)),
+                    (*kept, _NEW) if late else kept,
                     inputs=inputs,
                     transform="minutes" if elapsed else "ln ratio",
-                    era_note=era,
+                    era_note=_ERA_LATE if late else era,
                 )
             )
     return tuple(out)
@@ -1191,15 +1241,45 @@ def _window(sel: _Selection, pool: int, minutes: int) -> _Window:
     )
 
 
-def _last_update(s: _Boards, races: _Races, pool: int) -> np.ndarray:
-    """Per race the stamp of the pool's last distinct update out by d (#1290): of the pool's boards
-    out by d, by stamp, the newest whose priced combinations or prices differ from the board before
-    it (the first board is an update); _NAT without a board out by d."""
-    out = np.full(races.count, _NAT, dtype=np.int64)
+def _update_window(sel: _Selection, pool: int, minutes: int, update: np.ndarray) -> _Window:
+    """`_window` on the pool's distinct updates (#1291): a record that is not an update (`update`
+    per board, `_updates`) is a carried board and is not used; the board out by s, when carried,
+    stands for the update it repeats (the last update record before it), each at its own stamp."""
+    win = _window(sel, pool, minutes)
+    n = len(sel.g)
+    if n == 0:
+        return win
+    changed = update[sel.board_ids]
+    start = np.ones(n, dtype=bool)
+    start[1:] = sel.g[1:] != sel.g[:-1]
+    head = np.maximum.accumulate(np.where(start, np.arange(n), 0))  # its group's first record
+    last = np.where(changed, np.arange(n), -1)
+    last = np.maximum.accumulate(last)  # the last update record at or before each
+    last = np.where(last >= head, last, -1)
+    before = np.full(n, -1, dtype=np.int64)  # the last update record strictly before each
+    before[1:] = np.where(start[1:], -1, last[:-1])
+    seen = np.cumsum(changed)  # update records up to each, inclusive (across groups)
+    pos_d, oldest = win.s3, win.oldest
+    has = pos_d >= 0
+    o = np.maximum(oldest, 0)
+    first = np.where(last[o] >= 0, last[o], o)  # a carried board out by s: the update it repeats
+    first = np.where(has, first, -1)
+    count = np.where(has, seen[np.maximum(pos_d, 0)] - seen[o] + 1, 0)
+    newest = np.where(has, np.maximum(last[np.maximum(pos_d, 0)], first), -1)
+    s2 = np.where(count >= 2, np.maximum(before[np.maximum(newest, 0)], first), -1)
+    s1 = np.where(count >= 3, np.maximum(before[np.maximum(s2, 0)], first), -1)
+    return _Window(count, first, s1, s2, newest, win.s, win.at_s)
+
+
+def _updates(s: _Boards, races: _Races, pool: int) -> np.ndarray:
+    """Per board whether it is one of the pool's distinct updates out by d (#1290): of the pool's
+    boards out by d, by stamp, one whose priced combinations or prices differ from the board before
+    it (the first board is an update); False for every other board."""
+    flag = np.zeros(s.size, dtype=bool)
     d = races.d[s.race] if s.size else np.array([], dtype=np.int64)
     idx = np.flatnonzero((s.pool == pool) & (d != _NAT) & (s.out <= d))
     if not len(idx):
-        return out
+        return flag
     idx = idx[np.lexsort((s.stamp[idx], s.race[idx]))]
     race = s.race[idx]
     changed = np.ones(len(idx), dtype=bool)
@@ -1227,8 +1307,16 @@ def _last_update(s: _Boards, races: _Races, pool: int) -> np.ndarray:
         np.logical_or.at(moved, np.repeat(np.arange(len(same_n)), n), entry)
         differs[same_n] = moved
         changed[pair + 1] = differs
-    keep = idx[changed]  # by (race, stamp): each race's last is its newest update
-    out[s.race[keep]] = s.stamp[keep]
+    flag[idx[changed]] = True
+    return flag
+
+
+def _last_update(s: _Boards, races: _Races, update: np.ndarray) -> np.ndarray:
+    """Per race the stamp of its newest distinct update out by d (`update`, `_updates`); _NAT
+    without a board out by d."""
+    out = np.full(races.count, _NAT, dtype=np.int64)
+    keep = np.flatnonzero(update)
+    np.maximum.at(out, s.race[keep], s.stamp[keep])
     return out
 
 
@@ -1683,6 +1771,7 @@ def _build(rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boar
     times = races.times()
     upto = (races.d[:, None] != _NAT) & (times <= races.d[:, None])
     win_board: dict[int, np.ndarray] = {}  # grid column -> per race the Win board held there
+    era = np.where(races.teamnave, OK, NEW)[code]  # the late tier's carriers (#1291)
     for side, name in SIDES.items():
         pool = POOLS.index(name)
         boards = np.full((races.count, _G), -1, dtype=np.int64)
@@ -1706,19 +1795,28 @@ def _build(rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boar
             out.put(f"{side}_rank_{cp}", *rank[j])
         for j in range(1, _G):
             name_ = f"{side}_move_{GRID[j - 1]}_{GRID[j]}"
-            out.put(name_, y[:, j] - y[:, j - 1], _first(c[:, j], c[:, j - 1]))
+            gate = era if GRID[j - 1] in LATE_MOVES_FROM else OK
+            out.put(name_, y[:, j] - y[:, j - 1], _first(gate, c[:, j], c[:, j - 1]))
         for a, b in PHASES:
             ya, ca = y[:, GRID.index(a)], c[:, GRID.index(a)]
             yb, cb = (y_d, c_d) if b == "d" else (y[:, GRID.index(b)], c[:, GRID.index(b)])
-            out.put(f"{side}_phase_{a}_{b}", yb - ya, _first(cb, ca))
+            gate = era if a == "t5" else OK
+            out.put(f"{side}_phase_{a}_{b}", yb - ya, _first(gate, cb, ca))
+        if pool == _WIN:
+            j5, j3 = GRID.index("t5"), GRID.index("t3")
+            out.put("win_move_t5_t3", y[:, j3] - y[:, j5], _first(era, c[:, j3], c[:, j5]))
+            r_d, rc_d = shares.value(at_d[code], horse, "rank")
+            r_5, rc_5 = rank[j5]
+            out.put("win_rank_change_t5_d", r_d - r_5, _first(era, rc_d, rc_5))
         j20, jo = GRID.index("t20"), GRID.index("open")
         den = y_d - y[:, jo]
         why = _first(c_d, c[:, j20], c[:, jo])
         why = np.where((why == OK) & (den == 0), UN, why)
         with np.errstate(divide="ignore", invalid="ignore"):
             out.put(f"{side}_late_share", (y_d - y[:, j20]) / den, why)
+        update = _updates(stream, races, pool)
         for w in WINDOWS:
-            win = _window(sel, pool, w)
+            win = _update_window(sel, pool, w, update)
             count = win.count[code]
             ends = [win.oldest, win.s1, win.s2, win.s3]
             (y0, c0), (y1, c1), (y2, c2), (y3, c3) = (
@@ -1729,17 +1827,18 @@ def _build(rows: pd.DataFrame, races: _Races, bracket: np.ndarray, stream: _Boar
                 velocity = (y3 - y0) / (s3 - s0)
                 slope1, slope2 = (y2 - y1) / (s2 - s1), (y3 - y2) / (s3 - s2)
                 accel = 2.0 * (slope2 - slope1) / (s3 - s1)
-            race_why = np.where(count == 0, NY, np.where(count < 2, UN, OK))
+            race_why = _first(era, np.where(count == 0, NY, np.where(count < 2, UN, OK)))
             out.put(f"{side}_velocity_{w}m", velocity, _first(race_why, c3, c0))
-            accel_why = np.where(count == 0, NY, np.where(count < 3, UN, OK))
+            accel_why = _first(era, np.where(count == 0, NY, np.where(count < 3, UN, OK)))
             out.put(f"{side}_accel_{w}m", accel, _first(accel_why, c3, c2, c1))
-            out.put(f"{side}_updates_{w}m", count.astype(float), np.where(count == 0, NY, OK))
+            count_why = _first(era, np.where(count == 0, NY, OK))
+            out.put(f"{side}_updates_{w}m", count.astype(float), count_why)
             out.put(f"{side}_elapsed_{w}m", s3 - s0, race_why)
         age = np.where(at_d >= 0, (races.d - _take(stream.stamp, at_d, 0)) / _NS_S, np.nan)
         out.put(f"{side}_board_age_s", age[code], np.where(at_d >= 0, OK, NY)[code])
-        update = _last_update(stream, races, pool)
-        gap = np.where(update != _NAT, (races.d - update) / _NS_S, np.nan)
-        out.put(f"{side}_update_gap_s", gap[code], np.where(update != _NAT, OK, NY)[code])
+        newest = _last_update(stream, races, update)
+        gap = np.where(newest != _NAT, (races.d - newest) / _NS_S, np.nan)
+        out.put(f"{side}_update_gap_s", gap[code], np.where(newest != _NAT, OK, NY)[code])
     _put_cross_pool(out, races, bracket, stream, sel, shares, win_board)
     frame = pd.DataFrame({k: rows[k].to_numpy() for k in KEYS})
     columns = [c for f in FEATURES for c in (f.name, f.name + REASON_SUFFIX)]
@@ -1756,15 +1855,20 @@ def _put_cross_pool(
     win_board: dict[int, np.ndarray],
 ) -> None:
     code, horse = races.code, races.horse
-    j15 = GRID.index("t15")
+    j15, j5 = GRID.index("t15"), GRID.index("t5")
     times = races.times()
+    t5_upto = (races.d != _NAT) & (times[:, j5] <= races.d)  # t5 a point up to d
     xp = _CrossPool(stream, races, sel, shares, bracket)
     plan: dict[str, dict] = {}
     win_d = sel.at(_WIN, races.d)  # the Win board out by the instant d (#1290)
     for pool in XP_POOLS:
         p = POOLS.index(XP_POOL[pool])
-        at = {"d": sel.at(p, races.d), "t15": sel.at(p, times[:, j15])}
-        wins = {"d": win_d, "t15": win_board[j15]}
+        at = {
+            "d": sel.at(p, races.d),
+            "t15": sel.at(p, times[:, j15]),
+            "t5": np.where(t5_upto, sel.at(p, times[:, j5]), -1),
+        }
+        wins = {"d": win_d, "t15": win_board[j15], "t5": win_board[j5]}
         windows = {}
         for w in WINDOWS:
             windows[w] = _gap_window(sel, p, w)
@@ -1796,6 +1900,12 @@ def _put_cross_pool(
         out.put(f"xp_{pool}_gap_t15", gaps["t15"][0], _first(override, gaps["t15"][1]))
         change = gaps["d"][0] - gaps["t15"][0]
         out.put(f"xp_{pool}_gap_change", change, _first(override, gaps["d"][1], gaps["t15"][1]))
+        late = np.where(races.teamnave, OK, NEW)[code]  # the late tier's carriers (#1291)
+        out.put(
+            f"xp_{pool}_gap_change_t5",
+            gaps["d"][0] - gaps["t5"][0],
+            _first(late, override, gaps["d"][1], gaps["t5"][1]),
+        )
         for w, win in windows.items():
             (g_old, c_old), (g_new, c_new) = gap(*win["old"]), gap(*win["new"])
             minutes = (win["stamp_new"] - win["stamp_old"]) / _NS_MIN

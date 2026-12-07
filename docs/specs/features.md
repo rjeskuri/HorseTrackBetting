@@ -330,7 +330,11 @@ rounded; every price is compared and used at float32 precision. No feature reads
 - **Reasons**: no board `not_yet_available`; a runner the board does not price (scratched or
   unpriced) `not_published`; a zero denominator, too few boards, a field too small to rank,
   Bracket Quinella in a race of 8 or fewer runners `structurally_undefined`; Wide, Exacta and Trio
-  before 2020-09-26 (by race date) `source_not_yet_existing`.
+  before 2020-09-26 (by race date) `source_not_yet_existing`. #1291: the late tier (the moves from
+  t5, t4, t3 and t2, `<p>_phase_t5_d`, `win_move_t5_t3`, `win_rank_change_t5_d`, the windows'
+  velocity, acceleration, updates and elapsed, `xp_<pool>_gap_change_t5`) is
+  `source_not_yet_existing` before 2020-09-26 (by race date) at every decision, ahead of every
+  other reason; the board age and update gap stay defined.
 - **The Harville fit** (`_fit`): the maximum-likelihood strengths of a pool's normalised implied
   probabilities (Fisher scoring, no shrinkage), exact when the pool is priced by Harville. Place
   ranks the first 3 for 8+ priced runners, the first 2 for 5 to 7, none for 4 or fewer. A bracket
@@ -346,12 +350,14 @@ rounded; every price is compared and used at float32 precision. No feature reads
 | `{win,place}_move_<a>_<b>` | level(b) - level(a), consecutive points; 0 when one board holds both |
 | `{win,place}_phase_<a>_<b>` | the same over open-morning, morning-t60, t60-t20, t20-t10, t10-t5, t5-d |
 | `{win,place}_late_share` | (level(d) - level(t20)) / (level(d) - level(open)) |
-| `{win,place}_velocity_<W>m`, `_elapsed_<W>m` | (level on the newest board - level on the oldest) / the minutes between their stamps; those minutes |
-| `{win,place}_accel_<W>m`, `_updates_<W>m` | 2 (v2 - v1) / (s3 - s1) on the newest three boards; the number of boards used |
+| `win_move_t5_t3`, `win_rank_change_t5_d` | #1291: level(t3) - level(t5); the Win rank on the board out by the instant d minus `win_rank_t5` (positive: drifting) |
+| `{win,place}_velocity_<W>m`, `_elapsed_<W>m` | (level on the newest update - level on the oldest) / the minutes between their stamps; those minutes. #1291: the window uses the pool's distinct updates only (a board repeating the prices of the board before it by stamp is carried, not observed inactivity; a carried board out by s stands for the update it repeats) |
+| `{win,place}_accel_<W>m`, `_updates_<W>m` | 2 (v2 - v1) / (s3 - s1) on the newest three updates; the number of updates used |
 | `{win,place}_board_age_s` | d minus the stamp of the board at d (s) |
 | `{win,place}_update_gap_s` | #1290: d minus the stamp of the pool's last distinct update out by d (s): the newest board out by d whose prices differ from the pool's board before it by stamp (the first board is an update); a re-stamped board with unchanged prices keeps the age small and the gap growing |
 | `xp_<pool>_ln_implied_d`, `_gap_d`, `_gap_t15`, `_gap_change` | pools place_lo, place_hi, quinella, bracket, wide, exacta, trio: ln of the fitted strength at d; ln(implied / Win share) at d and t15, every pool alike (Team-Nave's table holds Wide, Exacta and Trio boards from the day before; none out by t15 `not_yet_available`); gap_d - gap_t15 |
-| `xp_<pool>_gap_velocity_<W>m`, `_gap_elapsed_<W>m` | the gap on the newest and oldest pool boards of the velocity's rule, each against the Win board as-of at its instant (s for the board out by s, else its out time), over the minutes between the two pool boards' stamps; those minutes |
+| `xp_<pool>_gap_change_t5` | #1291: gap_d - the gap at t5 (the pool's board and the Win board each out by t5); a point after d `not_yet_available` |
+| `xp_<pool>_gap_velocity_<W>m`, `_gap_elapsed_<W>m` | the gap on the newest and oldest pool boards of the window (every board, carried ones included), each against the Win board as-of at its instant (s for the board out by s, else its out time), over the minutes between the two pool boards' stamps; those minutes |
 
 The live builder (`live({"card": <spine rows plus "bracket">, "logs": <our logs>}, decision)`) runs
 the history's per-day function on the day's logs, so a logged race replays exactly.
