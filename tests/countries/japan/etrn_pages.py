@@ -38,7 +38,8 @@ ROWS = 144  # 00:10 ... 24:00
 A1_ORDER = ("precip", "temp", "humidity", "wind", "sun")
 S1_ORDER = ("pressure", "precip", "temp", "humidity", "wind", "sun")
 
-HEAD = """<!doctype html>
+HEAD = """<!-- synthetic: JMA etrn 10-minute observation page, invented station 架空 -->
+<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
