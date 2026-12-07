@@ -36,7 +36,10 @@ decision time, the runner's own included (the cell's for `sire` and `dam_sire`, 
 first-3 start for the precocity tables, every start for `dam_produce` and `breeder`); with K =
 PRIOR_STARTS: `<table>_win_rate` = (Y + K m_win) / (W + K), `<table>_top3_rate` = (T3 + K
 m_top3) / (W + K), `<table>_ae` = (Yp + K m_win) / (Ep + K m_win) and `<table>_starts` = the
-count of S, so a table without a start reads (m_win, m_top3, 1.0) with exposure 0. The level rule
+count of S, so a table without a start reads (m_win, m_top3, 1.0) with exposure 0. The population
+floor (#1296): a cell with fewer than THIN_STARTS starts (raw, the runner's own included) is thin,
+and `sire` and `dam_sire` then take m_win and m_top3 from every JRA start (the global JRA rates)
+instead of the cell's; the other populations are JRA-wide and need no floor. The level rule
 (`sire`, `dam_sire`): a parent with fewer than THIN_STARTS starts in the cell takes its line's
 values there (every horse whose parent in the same role carries the parent's lineage id, the
 runner excluded), its own count kept as `<table>_starts`; a parent without a lineage id keeps its
@@ -174,8 +177,10 @@ _SCOPE = {
     ),
 }
 _POPULATION = {
-    "sire": "every JRA start in the cell",
-    "dam_sire": "every JRA start in the cell",
+    "sire": "every JRA start in the cell (every JRA start when the cell has fewer than "
+    "THIN_STARTS)",
+    "dam_sire": "every JRA start in the cell (every JRA start when the cell has fewer than "
+    "THIN_STARTS)",
     "sire_debut": "every debut JRA start",
     "sire_first3": "every first-3 JRA start",
     "dam_produce": "every JRA start",
@@ -619,9 +624,12 @@ def build(rows: pd.DataFrame, decision: str, last_year: int) -> pd.DataFrame:
         return _Prefix(group_s, avail, values).at(group_r, at)
 
     zero_s, zero_r = np.zeros(len(starts), np.int64), np.zeros(n, np.int64)
+    cell_count, cell_sums = table(cell_s, cell_r)
+    all_sums = table(zero_s, zero_r)[1]
     population = {
-        "cell": table(cell_s, cell_r)[1],
-        "all": table(zero_s, zero_r)[1],
+        # the population floor (#1296): a thin cell shrinks to the global JRA rates
+        "cell": np.where((cell_count < THIN_STARTS)[:, None], all_sums, cell_sums),
+        "all": all_sums,
         "debut": table(zero_s, zero_r, debut)[1],
         "first3": table(zero_s, zero_r, first3)[1],
     }
