@@ -2,19 +2,23 @@
 the runner's draw relative to its field and the draw's record in the course cell, by third and by
 the third crossed with the runner's running style.
 
-The row's race: venue from the spine; surface, distance_m, course_config, rail_setting,
-field_size and draw (the gate) from the runner's own `card` row, counted only where has_card is 1
-and card_avail_utc is at or before the decision time, post_utc minus 3 or 10 minutes (00:00 JST of
-the race day without a post time). `draw_rel` = draw / field_size and `draw_rel_x_field_size` =
-(draw_rel - 1/2) x field_size. The third of gate g in a field of n: inside when 3g <= n, middle
-when 3g <= 2n, else outside.
+The row's race: venue from the spine; surface, distance_m, course_config, rail_setting and draw
+(the gate) from the runner's own `card` row, counted only where has_card is 1 and card_avail_utc is
+at or before the decision time, post_utc minus 3 or 10 minutes (00:00 JST of the race day without a
+post time). G, the gates on the card (owner 2026-12-07): the largest gate over the race's rows,
+scratched runners included, a row's gate its card row's draw, else its spine horse_no (JRA gates
+are numbered by saddle number); not field_size, the starters after scratches. `draw_rel` = draw / G
+(in (0, 1]) and `draw_rel_x_field_size` = (draw_rel - 1/2) x G. The third of gate g on a card of G
+gates: inside when 3g <= G, middle when 3g <= 2G, else outside.
 
 A start is a non-scratched JRA row (jurisdiction "jra") of the frame's long block `runs`, counted
 once its avail_utc (00:00 JST of the day after its race_date) is at or before the decision time;
 holdout days' runs are dropped in the scan. So no race counts in its own cells and no result of
-the row's day ever counts (leave-one-out). Its third comes from its runs row's draw and
-field_size; a win is finish_pos 1, a top 3 finish_pos <= 3, and q = (1 / win_odds) / (the sum of
-1 / win_odds over its race's priced rows), as in `pedigree`.
+the row's day ever counts (leave-one-out). Its third comes from its runs row's draw and its
+race's G (the largest draw, else horse_no, over the race's runs rows, scratched runners included,
+read apart from `pedigree._read_runs`, which drops them); a win is finish_pos 1, a top 3
+finish_pos <= 3, and q = (1 / win_odds) / (the sum of 1 / win_odds over its race's priced rows),
+as in `pedigree`.
 
 The course cell: the fine key (venue, surface, distance_m, course_config, rail_setting), the
 coarse key the same without the rail; a past start's venue, surface, distance_m and course_config
@@ -32,12 +36,15 @@ Tables over C (spec 1.5, the shape of `pedigree`): `draw_third` the starts of C 
 third, `draw_style` those of them whose style is the runner's. A start weighs w = 0.5 ** (days from
 its race date to the row's / HALF_LIFE_DAYS); with W, Y, T3 the weighted starts, wins and top 3s of
 the table, Yp and Ep the weighted wins and q of its priced starts, K = PRIOR_STARTS and m_win,
-m_top3 the weighted rates of every start of C: `<t>_win_rate` = (Y + K m_win) / (W + K),
-`<t>_top3_rate` = (T3 + K m_top3) / (W + K), `<t>_ae` = (Yp + K m_win) / (Ep + K m_win) and
-`<t>_starts` = the table's count. C empty: the rates NaN `history_absent`, the starts 0.0.
+m_top3 the weighted rates of the target population: every start of C when C holds THIN_RACES or
+more distinct races, else (a thin coarse cell, owner 2026-12-07) every counted JRA start before the
+decision time, any course (the global JRA rate: holdout days dropped, the same decay).
+`<t>_win_rate` = (Y + K m_win) / (W + K), `<t>_top3_rate` = (T3 + K m_top3) / (W + K), `<t>_ae` =
+(Yp + K m_win) / (Ep + K m_win) and `<t>_starts` = the table's count. C empty (a course never run
+before): the rates NaN `history_absent`, the starts 0.0.
 
 Every value is a float64; a missing one is NaN with its reason, the card's first (no card row, or
-no gate or field size on it, `not_published`; a card row stamped after the decision time
+no gate on it, `not_published`; a card row stamped after the decision time
 `not_yet_available`), then the style's for `draw_style_*` (a true debut `structurally_undefined`,
 runs without corner positions `not_published`, an unset horse_id `history_absent`), then
 `history_absent`.
@@ -49,8 +56,12 @@ the spine years up to the rows' last year, column-scoped.
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
 
 from horsetrack.countries.japan.features import form, pedigree
 from horsetrack.countries.japan.features.registry import (
@@ -60,7 +71,10 @@ from horsetrack.countries.japan.features.registry import (
     Fill,
     Reason,
 )
-from horsetrack.countries.japan.frame.spec import KEYS
+from horsetrack.countries.japan.features.store import development_days, year_files
+from horsetrack.countries.japan.frame.blocks.runs import BLOCKS as RUNS_BLOCKS
+from horsetrack.countries.japan.frame.blocks.runs import RUNS_FIRST_YEAR, SCHEMA
+from horsetrack.countries.japan.frame.spec import KEYS, block_file, frame_dir
 
 NAME = "course_draw"
 HALF_LIFE_DAYS = 730.0  # a start weighs 0.5 ** (days before the row's race date / this)
@@ -71,13 +85,12 @@ STATS = pedigree.STATS
 SCALARS = ("draw_rel", "draw_rel_x_field_size")
 THIRDS = 3
 STYLES = len(form.STYLE_CUTS) + 1
-ROW_COLUMNS = (*KEYS, "race_date", "post_utc", "venue")
+ROW_COLUMNS = (*KEYS, "race_date", "post_utc", "venue", "horse_no")
 U, A = Reason.STRUCTURALLY_UNDEFINED, Reason.HISTORY_ABSENT
 NP, NY = Reason.NOT_PUBLISHED, Reason.NOT_YET_AVAILABLE
 _RUN_EXTRA = ("venue", "surface", "distance_m", "course_config", "field_size", "draw")
 _CARD = (
-    "surface", "distance_m", "course_config", "rail_setting", "field_size", "draw",
-    "card_avail_utc", "has_card",
+    "surface", "distance_m", "course_config", "rail_setting", "draw", "card_avail_utc", "has_card",
 )  # fmt: skip
 
 # ---------------------------------------------------------------------------------------------
@@ -99,17 +112,22 @@ _ERA = (
     "over 2003 and the level rule reads the coarse cell there"
 )
 _CARD_MISSING = (
-    "not_published without a card row (or without its gate or field size), not_yet_available "
+    "not_published without a card row (or without its gate), not_yet_available "
     "while the card row's stamp is after the decision time"
 )
 _STYLE_MISSING = (
     "then the runner's style: structurally_undefined for a true debut, not_published for runs "
     "without corner positions, history_absent for an unset horse_id"
 )
+_GATES = (
+    "G, the gates on the card (owner 2026-12-07): the largest gate over the race's rows, scratched "
+    "runners included, a row's gate its card row's draw, else its spine horse_no; not field_size"
+)
 _SCOPE = {
     "draw_third": (
-        "the starts of C in the runner's third (inside 3g <= n, middle 3g <= 2n, else outside; "
-        "each start's third from its own runs row's draw and field_size)"
+        "the starts of C in the runner's third (inside 3g <= G, middle 3g <= 2G, else outside; "
+        "each start's third from its own runs row's draw and its race's G, the gates on its card: "
+        "the largest draw, else horse_no, over the race's runs rows, scratched runners included)"
     ),
     "draw_style": (
         "the starts of the runner's third whose style (form's style_class from that horse's runs "
@@ -144,25 +162,26 @@ def _declarations() -> tuple[Feature, ...]:
     out = [
         _feature(
             "draw_rel",
-            f"draw / field_size from the runner's card row (the gate over the field size); "
-            f"{_CARD_MISSING}",
+            f"draw / G: the runner's card-row gate over {_GATES}; {_CARD_MISSING}",
             frozenset({NP, NY}),
             card_in,
-            "none: a share in (0, 1]",
+            "none: a share in (0, 1], never above 1",
         ),
         _feature(
             "draw_rel_x_field_size",
-            f"(draw_rel - 1/2) x field_size: the relative draw crossed with the field size (gates "
-            f"from the middle of the field); {_CARD_MISSING}",
+            f"(draw_rel - 1/2) x G: the relative draw crossed with {_GATES} (gates from the middle "
+            f"of the card); {_CARD_MISSING}",
             frozenset({NP, NY}),
             card_in,
-            "none: gates from the middle, about -9 to 9",
+            "none: gates from the middle of the card, 1 - G/2 to G/2 (about -8 to 9)",
         ),
     ]
     decay = (
         f"w = 0.5 ** (days before the race / {HALF_LIFE_DAYS:g}) (HALF_LIFE_DAYS), K = "
         f"{PRIOR_STARTS:g} (PRIOR_STARTS), m_win and m_top3 the weighted rates over every start "
-        "of C"
+        f"of C when C holds {THIN_RACES} (THIN_RACES) or more distinct races, else over every "
+        "counted JRA start before the decision time, any course (the global JRA rate, holdout "
+        "days dropped, the same decay; owner 2026-12-07)"
     )
     for table in TABLES:
         scope = f"S = {_SCOPE[table]}; {_CELL}"
@@ -208,7 +227,7 @@ FEATURES = _declarations()
 
 
 def _third(gate: object, size: object) -> np.ndarray:
-    """0 inside (3g <= n), 1 middle (3g <= 2n), 2 outside; -1 without a gate or field size."""
+    """0 inside (3g <= G), 1 middle (3g <= 2G), 2 outside; -1 without a gate or G."""
     g, n = np.asarray(gate, dtype=float), np.asarray(size, dtype=float)
     ok = (g >= 1) & (n >= 1)
     third = np.where(3 * g <= n, 0, np.where(3 * g <= 2 * n, 1, 2))
@@ -250,6 +269,23 @@ def _rails(last_year: int) -> pd.Series:
     return found.set_index("race_id")["rail_setting"]
 
 
+def _past_gates(last_year: int, races: pd.Index) -> np.ndarray:
+    """Per race of `races`, G: the largest draw (else horse_no) over its runs rows on the
+    development days, scratched runners included (`pedigree._read_runs` drops them); NaN without
+    one. The files are the ones `pedigree._read_runs` records as inputs."""
+    files = year_files(frame_dir() / block_file(RUNS_BLOCKS[0], 0).parent, last_year)
+    if not files or not len(races):
+        return np.full(len(races), np.nan)
+    keep = development_days(date(RUNS_FIRST_YEAR, 1, 1), date(last_year, 12, 31))
+    dataset = ds.dataset([str(p) for p in files], schema=SCHEMA, format="parquet")
+    found = dataset.to_table(columns=["race_id", "draw", "horse_no"], filter=keep)
+    gate = pc.max_element_wise(found["draw"], found["horse_no"])
+    found = found.select(["race_id"]).append_column("gate", gate)
+    gates = found.group_by("race_id").aggregate([("gate", "max")]).to_pandas()
+    series = form._num(gates["gate_max"])
+    return pd.Series(series, index=gates["race_id"].astype(str)).reindex(races).to_numpy(float)
+
+
 def _cells(parts: list[tuple[object, object]], n_starts: int) -> tuple[np.ndarray, np.ndarray]:
     """One compact code per distinct tuple of `parts` (pairs of start and row values), a missing
     value a key value of its own; the starts' codes and the rows'."""
@@ -282,15 +318,18 @@ def build(rows: pd.DataFrame, decision: str, last_year: int) -> pd.DataFrame:
     # the row's race, from its card row once known
     has_card = form._num(card["has_card"]) == 1
     card_late = has_card & (form._utc_ns(card["card_avail_utc"]) > at)
-    draw, size = form._num(card["draw"]), form._num(card["field_size"])
-    third_r = _third(draw, size)
+    draw = form._num(card["draw"])
+    # G, the gates on the card: the race's largest gate, scratched runners included
+    gate = pd.Series(np.fmax(draw, form._num(rows["horse_no"])))
+    gates = gate.groupby(rows["race_id"].astype(str).to_numpy()).transform("max").to_numpy(float)
+    third_r = _third(draw, gates)
     card_why = pedigree._first_reason(n, (~has_card, NP), (card_late, NY), (third_r < 0, NP))
     known_card = pd.isna(card_why)
     values: dict[str, np.ndarray] = {}
     reasons: dict[str, np.ndarray] = {}
     with np.errstate(invalid="ignore", divide="ignore"):
-        rel = np.where(known_card, draw / size, np.nan)
-    values["draw_rel"], values["draw_rel_x_field_size"] = rel, (rel - 0.5) * size
+        rel = np.where(known_card, draw / gates, np.nan)
+    values["draw_rel"], values["draw_rel_x_field_size"] = rel, (rel - 0.5) * gates
     reasons["draw_rel"] = reasons["draw_rel_x_field_size"] = card_why
 
     # every run (any jurisdiction) for the styles, the JRA starts for the tables
@@ -330,7 +369,7 @@ def build(rows: pd.DataFrame, decision: str, last_year: int) -> pd.DataFrame:
     priced = np.isfinite(q)
     win, top3 = starts["win"].to_numpy(), starts["top3"].to_numpy()
     sums = np.column_stack([w, w * win, w * top3, w * win * priced, w * np.where(priced, q, 0)])
-    third_s = _third(form._num(starts["draw"]), form._num(starts["field_size"]))
+    third_s = _third(form._num(starts["draw"]), _past_gates(last_year, runs.races)[race_s])
     style_code_s = np.where(np.isnan(style_s), -1, style_s).astype(np.int64)
     style_code_r = np.where(pd.isna(style_why), np.nan_to_num(style_r), -1).astype(np.int64)
     third_code_r = np.where(known_card, third_r, -1)
@@ -349,18 +388,31 @@ def build(rows: pd.DataFrame, decision: str, last_year: int) -> pd.DataFrame:
         return table(cell_s, cell_r)[1], table(in_third_s, in_third_r), styled
 
     _, first = np.unique(race_s, return_index=True)
-    races = pedigree._Prefix(fine_s[first], avail[first], np.empty((len(first), 0)))
-    thin = races.at(fine_r, at)[0] < THIN_RACES
+
+    def races_in(cell_s: np.ndarray, cell_r: np.ndarray) -> np.ndarray:
+        """Per row, the distinct counted races of its cell."""
+        empty = np.empty((len(first), 0))
+        return pedigree._Prefix(cell_s[first], avail[first], empty).at(cell_r, at)[0]
+
+    fine_races, coarse_races = races_in(fine_s, fine_r), races_in(coarse_s, coarse_r)
+    thin = fine_races < THIN_RACES
     fine, coarse = level(fine_s, fine_r), level(coarse_s, coarse_r)
     population = np.where(thin[:, None], coarse[0], fine[0])
+    # the shrinkage target: C's own rates, the global JRA rates when C is a thin coarse cell
+    everyone = pedigree._Prefix(np.zeros(len(starts), np.int64), avail, sums)
+    global_sums = everyone.at(np.zeros(n, np.int64), at)[1]
+    thin_target = np.where(thin, coarse_races, fine_races) < THIN_RACES
+    target = np.where(thin_target[:, None], global_sums, population)
+    c_empty = population[:, 0] == 0  # a course never run before: no rate
     scale = pedigree._scale(today, HALF_LIFE_DAYS)
     style_first = np.where(pd.notna(card_why), card_why, style_why)
     for j, (name, why) in enumerate((("draw_third", card_why), ("draw_style", style_first)), 1):
         count = np.where(thin, coarse[j][0], fine[j][0])
         found = np.where(thin[:, None], coarse[j][1], fine[j][1])
-        stats = pedigree._rates(found, count, scale, population, k=PRIOR_STARTS)
+        stats = pedigree._rates(found, count, scale, target, k=PRIOR_STARTS)
         for stat in STATS:
-            values[f"{name}_{stat}"] = np.where(pd.isna(why), stats[stat], np.nan)
+            known = pd.isna(why) & (stat == "starts" or ~c_empty)
+            values[f"{name}_{stat}"] = np.where(known, stats[stat], np.nan)
             reasons[f"{name}_{stat}"] = why
     return pd.DataFrame(
         {

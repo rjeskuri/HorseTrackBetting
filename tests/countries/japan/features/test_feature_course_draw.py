@@ -20,15 +20,19 @@ Definitions (every expected value below is worked out from them by hand):
   and `card_avail_utc` is at or before the decision time d (post_utc minus 3 or 10 minutes). No
   such card row: every feature NaN, `not_published`; a card row stamped after d: every feature NaN,
   `not_yet_available`.
-- `draw_rel` = draw / field_size (the gate over the field size, in (0, 1]);
-  `draw_rel_x_field_size` = (draw_rel - 1/2) x field_size (the relative draw crossed with the
-  field size: gates from the middle of the field). The third of a gate g in a field of n: inside
-  when 3g <= n, middle when 3g <= 2n, else outside (n = 8: 1-2 / 3-5 / 6-8; 12: 1-4 / 5-8 / 9-12;
-  16: 1-5 / 6-10 / 11-16; 18: 1-6 / 7-12 / 13-18).
+- Gates on the card G (owner 2026-12-07, issue #1275): the number of gates of the race's card,
+  scratched runners included (the race's card rows, a scratched runner's row with is_scratched
+  true; for a past start, its race's runs rows, scratched rows included), NOT field_size (the
+  starters after scratches). In the fixture the gates run 1..G, so G = max(draw) = the count of
+  the race's rows. `draw_rel` = draw / G (the runner's stall from the rail, an empty stall still
+  inside it: in (0, 1], never above 1); `draw_rel_x_field_size` = (draw_rel - 1/2) x G (gates
+  from the middle of the card). The third of a gate g on a card of G gates: inside when 3g <= G,
+  middle when 3g <= 2G, else outside (G = 8: 1-2 / 3-5 / 6-8; 12: 1-4 / 5-8 / 9-12;
+  16: 1-5 / 6-10 / 11-16; 18: 1-6 / 7-12 / 13-18), for the row's runner and every past start.
 - A start is a non-scratched JRA row (jurisdiction "jra") of the long block `runs`, counted once
   its avail_utc (00:00 JST of the day after its race_date) is at or before d, holdout days dropped
   in the scan: so no race counts in its own cells (leave-one-out) and no race of the row's day or
-  later ever counts. Its gate and field size are its runs row's `draw` and `field_size`; won =
+  later ever counts. Its gate is its runs row's `draw`, its G its race's gates on the card; won =
   finish_pos 1, top3 = finish_pos <= 3; q = (1 / win_odds) / (the sum of 1 / win_odds over its
   race's priced rows).
 - The course cell: fine key (venue, surface, distance_m, course_config, rail_setting), coarse key
@@ -44,11 +48,14 @@ Definitions (every expected value below is worked out from them by hand):
   (`history_absent`). A past start's style is the same class from that horse's runs before that
   start's race day (none: the start counts in no style table).
 - Tables over C, each runner-level (spec 1.5, the pedigree shape): `draw_third_*` over the starts
-  of C in the runner's third (each start's third from its own gate and field size);
+  of C in the runner's third (each start's third from its own gate and its race's G);
   `draw_style_*` over those of them whose style equals the runner's (the runner without a style:
   every `draw_style_*` NaN with its style reason, starts included). With W = sum w, Y = sum w won,
   T3 = sum w top3 over the table's starts, Yp = sum w won and Ep = sum w q over its priced starts,
-  and m_win, m_top3 the w-weighted rates over every start of C (all thirds and styles):
+  and m_win, m_top3 the w-weighted rates over the target population: every start of C (all
+  thirds and styles) when C holds at least THIN_RACES distinct races, else (a thin coarse cell,
+  owner 2026-12-07) every counted JRA start before d, any course, with the same decay, the same
+  leave-one-out and holdout drop (the global JRA rate):
       `<t>_win_rate`  = (Y + K m_win) / (W + K)
       `<t>_top3_rate` = (T3 + K m_top3) / (W + K)
       `<t>_ae`        = (Yp + K m_win) / (Ep + K m_win)   (A/E vs the final price, pulled to 1)
@@ -62,7 +69,11 @@ Data: synthetic frame files under tmp (HORSETRACK_DATA_DIR there), from `build_w
 same layout, rail B, 8 runners) with one fewer, one race of that layout with no rail and one at
 1400 m; cell E (KYO turf 3000 inner, rail C) with three 2003 races of 8, 16 and 18 runners (its
 thirds hold 13, 14 and 15 starts); cell D (NAK dirt 1200, 6 runners) with five races of two styled
-horses (front runner FA, closer CA) and debut fillers; a never-run course (HAK turf 2600).
+horses (front runner FA, closer CA) and debut fillers; a never-run course (HAK turf 2600); cell S
+(NII turf 1800) with one past race of 12 gates whose gate 3 was scratched and a SUN race the same;
+cell T (CHU turf 2000, a new course) whose only counted start is a lone winner. Cells D, E, S and T
+are thin coarse cells (fewer than THIN_RACES races): their target is the global JRA rate. A
+scratched runner's own store row is not pinned (no owner decision), except draw_rel <= 1.
 `Oracle` applies the contract to the fixture; the anchor tests write the sums out by hand.
 """
 
@@ -135,6 +146,7 @@ class Runner:
     odds: float | None
     corner1: int | None = None
     card: str | None = None
+    scratched: bool = False  # on the card (its gate kept), not a starter: no finish, no price
 
 
 @dataclass(frozen=True)
@@ -155,8 +167,18 @@ class Race:
         return f"{self.jurisdiction}:{self.day.isoformat()}:{self.venue}:{self.no:02d}"
 
     @property
+    def starters(self) -> tuple[Runner, ...]:
+        return tuple(x for x in self.runners if not x.scratched)
+
+    @property
     def size(self) -> int:
-        return len(self.runners)
+        """field_size as the frame holds it: the starters after scratches."""
+        return len(self.starters)
+
+    @property
+    def gates(self) -> int:
+        """G, the gates on the card, scratched runners included."""
+        return max(x.draw for x in self.runners)
 
     @property
     def jra(self) -> bool:
@@ -179,6 +201,10 @@ CELL_B = ("TOK", "turf", 1600, "outer", "B")
 CELL_E = ("KYO", "turf", 3000, "inner", "C")
 CELL_D = ("NAK", "dirt", 1200, None, None)
 CELL_N = ("HAK", "turf", 2600, "outer", "A")  # never run before SUN
+CELL_S = ("NII", "turf", 1800, "outer", "A")  # a late scratch inside the runner
+CELL_T = ("CHU", "turf", 2000, "outer", "B")  # a new course: one counted start, a win
+S_PAST, T_PAST = date(2004, 5, 23), date(2004, 5, 30)
+S_GATES, S_SCRATCH = 12, 3  # 12 gates on the card, gate 3 scratched: 11 starters
 
 
 class _Ids:
@@ -201,6 +227,16 @@ def field(new: _Ids, n: int, finish, odds, cards: dict[int, str] | None = None) 
     """n fresh fillers at gates 1..n, finish(g) and odds(g) per gate."""
     cards = cards or {}
     return [Runner(new(), g, finish(g), odds(g), card=cards.get(g)) for g in range(1, n + 1)]
+
+
+def scratch_field(new: _Ids, order: Sequence[int]) -> list[Runner]:
+    """S_GATES fresh fillers at gates 1..S_GATES, gate S_SCRATCH scratched; the starters finish in
+    the gate `order` given, at odds 4 + gate."""
+    return [
+        Runner(new(), g, 0, None, scratched=True) if g == S_SCRATCH
+        else Runner(new(), g, order.index(g) + 1, 4.0 + g)
+        for g in range(1, S_GATES + 1)
+    ]  # fmt: skip
 
 
 def d_race(new: _Ids, day: date, styled: dict[int, tuple[str, int]]) -> Race:
@@ -264,6 +300,11 @@ def build_world() -> list[Race]:
     races.append(d_race(new, d3, {1: (CA, 6), 2: (FA, 1)}))
     races.append(d_race(new, d4, {5: (CA, 1), 6: (FA, 6)}))
     races.append(d_race(new, d5, {2: (FA, 1), 3: (CA, 6)}))
+    # cell S: 12 gates, gate 3 scratched; gate 4 wins, gates 1 and 2 place (all inside of 12 gates;
+    # by the 11 starters gate 4 would be middle and gate 8 outside)
+    races.append(at(CELL_S, S_PAST, 7, scratch_field(new, [4, 1, 2, *range(5, S_GATES + 1)])))
+    # cell T: a new course whose only counted start is a lone priced winner (a form-only race)
+    races.append(at(CELL_T, T_PAST, 6, [Runner(new(), 1, 1, 3.0)]))
     # SUN
     races.append(
         at(CELL_A, SUN, 2, field(new, 12, lambda g: g % 12 + 1, lambda g: 4.0 + g), "10:00")
@@ -282,6 +323,8 @@ def build_world() -> list[Race]:
         )
     races.append(at(CELL_N, SUN, 1, field(new, 16, lambda g: g, lambda g: 2.0 + g, {16: "none"}),
                     "11:00"))  # fmt: skip
+    races.append(at(CELL_S, SUN, 7, scratch_field(new, [1, 2, *range(4, S_GATES + 1)]), "13:00"))
+    races.append(at(CELL_T, SUN, 6, field(new, 9, lambda g: g, lambda g: 2.0 + g), "12:20"))
     # NEXT: cell B again, SUN's B race now counted
     races.append(at(CELL_B, NEXT, 10, field(new, 8, lambda g: g, lambda g: 3.0 + g), "14:20"))
     return races
@@ -294,6 +337,7 @@ def rid(cell: tuple, day: date, no: int) -> str:
 RA_EARLY, RA, RB = rid(CELL_A, SUN, 2), rid(CELL_A, SUN, 11), rid(CELL_B, SUN, 10)
 RD, RN, RB_NEXT = rid(CELL_D, SUN, 9), rid(CELL_N, SUN, 1), rid(CELL_B, NEXT, 10)
 E_RACE = {n: rid(CELL_E, SUN, no) for no, n in ((8, 8), (9, 12), (10, 16), (11, 18))}
+RS, RS_PAST, RT = rid(CELL_S, SUN, 7), rid(CELL_S, S_PAST, 7), rid(CELL_T, SUN, 6)
 
 
 def race_of(world: Sequence[Race], race_id: str) -> Race:
@@ -322,9 +366,9 @@ def runs_row(r: Race, x: Runner) -> dict:
         "distance_m": r.distance, "surface": r.surface, "course_config": r.config,
         "going": "GOOD", "race_class": "C1" if r.jra else None, "field_size": r.size,
         "post_time_local": r.post, "status": "run", "horse_no": x.draw, "draw": x.draw,
-        "is_scratched": False, "finish_pos": x.finish,
+        "is_scratched": x.scratched, "finish_pos": None if x.scratched else x.finish,
         "running_positions": None if x.corner1 is None else [x.corner1, x.corner1],
-        "finish_time_s": 95.0 + 0.2 * (x.finish - 1), "win_odds": x.odds,
+        "finish_time_s": None if x.scratched else 95.0 + 0.2 * (x.finish - 1), "win_odds": x.odds,
         "avail_utc": known_from(r.day),
     }  # fmt: skip
 
@@ -336,7 +380,7 @@ def card_row(r: Race, x: Runner) -> dict:
     return {
         **key, "race_class": "C1", "distance_m": r.distance, "surface": r.surface,
         "course_config": r.config, "rail_setting": r.rail, "post_time_local": r.post,
-        "field_size": r.size, "draw": x.draw, "is_scratched": False,
+        "field_size": r.size, "draw": x.draw, "is_scratched": x.scratched,
         "card_avail_utc": jst(r.day, x.card) if x.card else jst(r.day), "has_card": 1,
     }  # fmt: skip
 
@@ -402,8 +446,22 @@ def weight(start_day: date, today: date) -> float:
     return 0.5 ** ((today - start_day).days / half_life())
 
 
-def stats(table_starts: Sequence[Start], cell: Sequence[Start], today: date) -> dict:
-    """The four values of a table over `table_starts`, its population `cell` (spec 1.5)."""
+def target_rates(population: Sequence[Start], today: date) -> tuple[float, float]:
+    """m_win and m_top3: the w-weighted win and top-3 rates over `population`."""
+    mass = sum(weight(s.race.day, today) for s in population)
+    m_win = sum(weight(s.race.day, today) for s in population if s.runner.finish == 1) / mass
+    m_top3 = sum(weight(s.race.day, today) for s in population if s.runner.finish <= 3) / mass
+    return m_win, m_top3
+
+
+def stats(
+    table_starts: Sequence[Start],
+    cell: Sequence[Start],
+    today: date,
+    target: Sequence[Start] | None = None,
+) -> dict:
+    """The four values of a table over `table_starts` in the cell `cell` (spec 1.5), shrunk toward
+    the rates of `target` (the cell itself unless given: the global starts for a thin cell)."""
     if not cell:
         return {**{s: Miss(ABSENT) for s in RATES}, "starts": 0.0}
     k = prior()
@@ -411,9 +469,7 @@ def stats(table_starts: Sequence[Start], cell: Sequence[Start], today: date) -> 
     def w(s: Start) -> float:
         return weight(s.race.day, today)
 
-    mass = sum(w(s) for s in cell)
-    m_win = sum(w(s) for s in cell if s.runner.finish == 1) / mass
-    m_top3 = sum(w(s) for s in cell if s.runner.finish <= 3) / mass
+    m_win, m_top3 = target_rates(cell if target is None else target, today)
     big_w = sum(w(s) for s in table_starts)
     y = sum(w(s) for s in table_starts if s.runner.finish == 1)
     t3 = sum(w(s) for s in table_starts if s.runner.finish <= 3)
@@ -438,7 +494,7 @@ class Oracle:
         self.races = [r for r in world if r.day not in held]
         self.runs: dict[str, list[tuple[date, str, int | None, int]]] = {}
         for r in self.races:
-            for x in r.runners:
+            for x in r.starters:
                 self.runs.setdefault(x.horse, []).append((r.day, r.race_id, x.corner1, r.size))
 
     def style(self, horse: str, day: date) -> tuple[int | None, str | None]:
@@ -463,18 +519,29 @@ class Oracle:
             used, level = fine, "fine"
         else:
             used, level = [r for r in known if coarse_key(r) == coarse_key(race)], "coarse"
-        return [Start(r, x) for r in used for x in r.runners], level
+        return [Start(r, x) for r in used for x in r.starters], level
+
+    def global_starts(self, day: date) -> list[Start]:
+        """Every counted JRA start before `day`, any course (holdout days dropped)."""
+        return [Start(r, x) for r in self.counted(day) for x in r.starters]
+
+    def target(self, race: Race, cell: Sequence[Start]) -> list[Start]:
+        """The shrinkage target's population: C when it holds THIN_RACES races, else global."""
+        if len({s.race.race_id for s in cell}) >= thin():
+            return list(cell)
+        return self.global_starts(race.day)
 
     def tables(self, race: Race, runner: Runner, cell: Sequence[Start]) -> dict:
-        mine = third(runner.draw, race.size)
-        in_third = [s for s in cell if third(s.runner.draw, s.race.size) == mine]
-        out = prefixed("draw_third", stats(in_third, cell, race.day))
+        target = self.target(race, cell)
+        mine = third(runner.draw, race.gates)
+        in_third = [s for s in cell if third(s.runner.draw, s.race.gates) == mine]
+        out = prefixed("draw_third", stats(in_third, cell, race.day, target))
         style, why = self.style(runner.horse, race.day)
         if style is None:
             out.update({f"draw_style_{s}": Miss(why) for s in STATS})
         else:
             same = [s for s in in_third if self.style(s.runner.horse, s.race.day)[0] == style]
-            out.update(prefixed("draw_style", stats(same, cell, race.day)))
+            out.update(prefixed("draw_style", stats(same, cell, race.day, target)))
         return out
 
     def row(self, race: Race, runner: Runner, decision: str) -> dict:
@@ -483,7 +550,7 @@ class Oracle:
         decided = jst(race.day, race.post) - timedelta(minutes=MINUTES[decision])
         if runner.card is not None and jst(race.day, runner.card) > decided:
             return {n: Miss(NOT_YET) for n in ALL_FEATURES}
-        g, n = runner.draw, race.size
+        g, n = runner.draw, race.gates
         out = {"draw_rel": g / n, "draw_rel_x_field_size": (g / n - 0.5) * n}
         out.update(self.tables(race, runner, self.cell(race)[0]))
         return out
@@ -594,6 +661,18 @@ def test_the_fixture_has_the_shape_the_expectations_rely_on() -> None:
     assert oracle.style(CA, SUN) == (3, None) and oracle.style(CB, SUN) == (3, None)
     assert oracle.style(NARH, SUN) == (None, NOT_PUB)
     assert oracle.style(horse_at(world, RD, 3), SUN) == (None, UNDEF)
+    # the scratch races: 12 gates on the card, 11 starters (field_size), gate 3 scratched
+    for race_id in (RS, RS_PAST):
+        race = race_of(world, race_id)
+        assert (race.gates, race.size, len(race.runners)) == (S_GATES, S_GATES - 1, S_GATES)
+        assert [x.draw for x in race.runners if x.scratched] == [S_SCRATCH]
+    # thin coarse cells (target: the global rate) and a populous one (target: its own starts)
+    for race_id, races in ((RD, 5), (E_RACE[12], 3), (RS, 1), (RT, 1), (RB, 2 * thin())):
+        race = race_of(world, race_id)
+        cell, level = oracle.cell(race)
+        assert (level, len({s.race.race_id for s in cell})) == ("coarse", races), race_id
+    lone = oracle.cell(race_of(world, RT))[0]
+    assert [(s.runner.finish, s.runner.draw) for s in lone] == [(1, 1)]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -608,11 +687,16 @@ def test_every_row_follows_the_contract_at_both_decision_times(built: Built, dec
     expected_keys = {(r.race_id, x.horse) for r in world if r.jra and r.day.year == 2004
                      for x in r.runners}  # fmt: skip
     assert set(rows) == expected_keys
+    # owner 2026-12-07: the gate over the gates on the card is never above 1, scratched runners'
+    # own rows included
+    rel = {key: row["draw_rel"] for key, row in rows.items() if not syn.isnull(row["draw_rel"])}
+    above = {key: v for key, v in rel.items() if not 0.0 < v <= 1.0}
+    assert len(rel) > 0 and not above, above
     oracle = Oracle(world)
     for r in world:
         if not r.jra or r.day.year != 2004:
             continue
-        for x in r.runners:
+        for x in r.starters:  # a scratched runner's own row: not decided, not pinned
             assert_row(
                 rows[(r.race_id, x.horse)],
                 oracle.row(r, x, decision),
@@ -669,6 +753,36 @@ def test_relative_draw_and_thirds_follow_the_field_size(
     assert row["draw_third_starts"] == starts
 
 
+# (gate, draw_rel = g / 12, draw_rel_x_field_size = (g / 12 - 1/2) x 12, starts in its third of
+# RS_PAST: inside 1, 2, 4 (3 scratched) / middle 5-8 / outside 9-12). By the 11 starters instead:
+# 1/11, 4/11 middle, 8/11 outside, 12/11 > 1, and RS_PAST's thirds 2 / 4 / 5.
+SCRATCH_DRAWS = [(1, 1 / 12, -5.0, 3), (4, 1 / 3, -2.0, 3), (8, 2 / 3, 2.0, 4), (12, 1.0, 6.0, 4)]
+
+
+@pytest.mark.parametrize(("gate", "rel", "crossed", "starts"), SCRATCH_DRAWS)
+def test_a_late_scratch_inside_the_runner_keeps_the_gates_on_the_card(
+    built: Built, gate: int, rel: float, crossed: float, starts: int
+) -> None:
+    # owner 2026-12-07: relative draw = gate / the gates on the card, scratched runners included,
+    # for the row (draw_rel, its third, draw_rel_x_field_size) and for the past start's third
+    world = built.world
+    for decision in DECISIONS:
+        row = row_at(store(built.data, decision), world, RS, gate)
+        assert row["draw_rel"] == pytest.approx(rel, rel=1e-12), decision
+        assert row["draw_rel_x_field_size"] == pytest.approx(crossed, abs=1e-12), decision
+        assert row["draw_third_starts"] == starts, decision
+    # the cell's stats follow the thirds: RS_PAST's gate 4 won and gates 1, 2 placed, all inside
+    w, k = weight(S_PAST, SUN), prior()
+    _, m_top3 = global_rates()  # cell S holds one race: the global target
+    want_top3 = {1: (3 * w + k * m_top3) / (3 * w + k), 4: (3 * w + k * m_top3) / (3 * w + k),
+                 8: k * m_top3 / (4 * w + k), 12: k * m_top3 / (4 * w + k)}  # fmt: skip
+    row = row_at(store(built.data, "T-3"), world, RS, gate)
+    assert row["draw_third_top3_rate"] == pytest.approx(want_top3[gate], rel=1e-9)
+    race = race_of(world, RS)
+    runner = next(x for x in race.runners if x.draw == gate)
+    assert_row(row, Oracle(world).row(race, runner, "T-3"), ("RS", gate))
+
+
 # ---------------------------------------------------------------------------------------------
 # Decay and shrinkage, hand-worked on cell D
 # ---------------------------------------------------------------------------------------------
@@ -689,25 +803,35 @@ def _values(big_w: float, y: float, t3: float, ep: float, starts: int, m_win: fl
     }
 
 
-# cell D: every race of 6, one winner, three top 3s, all priced, so m_win = 1/6 and m_top3 = 1/2
-D_WIN, D_TOP3 = 1 / 6, 1 / 2
+# cell D holds five races, fewer than THIN_RACES: its target is the global JRA rate at SUN over
+# every counted JRA start of the world (owner 2026-12-07), not cell D's own rates (every race of 6,
+# one winner, three top 3s: 1/6 and 1/2)
+D_OWN_WIN, D_OWN_TOP3 = 1 / 6, 1 / 2
+
+
+def global_rates(day: date = SUN, held: Iterable[date] = ()) -> tuple[float, float]:
+    """The global JRA m_win, m_top3 at `day`: every counted JRA starter of the world before it."""
+    return target_rates(Oracle(build_world(), held).global_starts(day), day)
 
 
 def test_draw_third_ae_is_decayed_and_shrunk_hand_worked(built: Built) -> None:
     rows = store(built.data, "T-3")
+    d_win, d_top3 = global_rates()
+    assert abs(d_win - D_OWN_WIN) > 0.01 and abs(d_top3 - D_OWN_TOP3) > 0.01
     w1, w2, w3, w4, w5 = (_w(i) for i in range(1, 6))
     total = w1 + w2 + w3 + w4 + w5
     # inside (gates 1-2): FA's wins at q 0.4 in races 1, 3 and 5, CA (q 0.2) unplaced in 1 and 3,
     # fillers (q 0.1) 2nd and 3rd in races 2 and 4, a filler 2nd in race 5
-    inside = _values(2 * total, w1 + w3 + w5, w1 + w3 + 2 * (w2 + w4 + w5),
-                     0.6 * (w1 + w3) + 0.2 * (w2 + w4) + 0.5 * w5, 10, D_WIN, D_TOP3)  # fmt: skip
+    inside_sums = (2 * total, w1 + w3 + w5, w1 + w3 + 2 * (w2 + w4 + w5),
+                   0.6 * (w1 + w3) + 0.2 * (w2 + w4) + 0.5 * w5, 10)  # fmt: skip
+    inside = _values(*inside_sums, d_win, d_top3)
     # middle (3-4): fillers 2nd/3rd in races 1 and 3, 4th/5th in 2 and 4; CA 6th and a filler 3rd
     # in race 5
     middle = _values(2 * total, 0.0, 2 * (w1 + w3) + w5,
-                     0.2 * (w1 + w2 + w3 + w4) + 0.3 * w5, 10, D_WIN, D_TOP3)  # fmt: skip
+                     0.2 * (w1 + w2 + w3 + w4) + 0.3 * w5, 10, d_win, d_top3)  # fmt: skip
     # outside (5-6): CA's wins at q 0.2 in races 2 and 4 (FA 6th at 0.4), fillers 4th/5th else
     outside = _values(2 * total, w2 + w4, w2 + w4,
-                      0.2 * (w1 + w3 + w5) + 0.6 * (w2 + w4), 10, D_WIN, D_TOP3)  # fmt: skip
+                      0.2 * (w1 + w3 + w5) + 0.6 * (w2 + w4), 10, d_win, d_top3)  # fmt: skip
     for gate, want in (
         (1, inside),
         (2, inside),
@@ -718,12 +842,16 @@ def test_draw_third_ae_is_decayed_and_shrunk_hand_worked(built: Built) -> None:
     ):
         assert_row(row_at(rows, built.world, RD, gate), prefixed("draw_third", want), ("RD", gate))
     # the decay: undecayed sums (every w = 1) give another value, and so does no shrinkage
-    flat = _values(10, 3, 8, 0.6 * 2 + 0.2 * 2 + 0.5, 10, D_WIN, D_TOP3)
+    flat = _values(10, 3, 8, 0.6 * 2 + 0.2 * 2 + 0.5, 10, d_win, d_top3)
     fa = row_at(rows, built.world, RD, 1)
     assert fa["draw_third_ae"] != pytest.approx(flat["ae"], rel=1e-9)
     raw_ae = (w1 + w3 + w5) / (0.6 * (w1 + w3) + 0.2 * (w2 + w4) + 0.5 * w5)
     assert 1.0 < fa["draw_third_ae"] < raw_ae  # pulled from the raw A/E toward 1
-    assert D_WIN < fa["draw_third_win_rate"] < (w1 + w3 + w5) / (2 * total)
+    assert d_win < fa["draw_third_win_rate"] < (w1 + w3 + w5) / (2 * total)
+    # the thin cell's own rates are not its target (they read 1/6 and 1/2)
+    own = _values(*inside_sums, D_OWN_WIN, D_OWN_TOP3)
+    assert fa["draw_third_win_rate"] != pytest.approx(own["win_rate"], rel=1e-6)
+    assert fa["draw_third_top3_rate"] != pytest.approx(own["top3_rate"], rel=1e-6)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -737,11 +865,12 @@ def test_draw_style_splits_the_third_by_the_runners_style(built: Built) -> None:
     fa_in = w1 + w3 + w5  # FA (front runner) inside: three wins at q 0.4
     ca_in = w1 + w3  # CA (closer) inside: two losses at q 0.2
     out = w2 + w4  # outside: FA's two losses at q 0.4, CA's two wins at q 0.2
+    d_win, d_top3 = global_rates()  # cell D is thin: the global target
     expected = {
-        1: _values(fa_in, fa_in, fa_in, 0.4 * fa_in, 3, D_WIN, D_TOP3),  # FA: front, inside
-        2: _values(ca_in, 0.0, 0.0, 0.2 * ca_in, 2, D_WIN, D_TOP3),  # CA: closer, inside
-        5: _values(out, 0.0, 0.0, 0.4 * out, 2, D_WIN, D_TOP3),  # FB: front, outside
-        6: _values(out, out, out, 0.2 * out, 2, D_WIN, D_TOP3),  # CB: closer, outside
+        1: _values(fa_in, fa_in, fa_in, 0.4 * fa_in, 3, d_win, d_top3),  # FA: front, inside
+        2: _values(ca_in, 0.0, 0.0, 0.2 * ca_in, 2, d_win, d_top3),  # CA: closer, inside
+        5: _values(out, 0.0, 0.0, 0.4 * out, 2, d_win, d_top3),  # FB: front, outside
+        6: _values(out, out, out, 0.2 * out, 2, d_win, d_top3),  # CB: closer, outside
     }
     for gate, want in expected.items():
         assert_row(row_at(rows, built.world, RD, gate), prefixed("draw_style", want), ("RD", gate))
@@ -789,8 +918,8 @@ def test_a_cell_one_race_short_of_thin_falls_back_to_the_coarse_cell(built: Buil
     coarse = [Start(r, x) for r in known if coarse_key(r) == coarse_key(race_of(world, RB))
               for x in r.runners]  # fmt: skip
     own = [Start(r, x) for r in known if fine_key(r) == CELL_B for x in r.runners]
-    inside_coarse = [s for s in coarse if third(s.runner.draw, s.race.size) == 0]
-    inside_own = [s for s in own if third(s.runner.draw, s.race.size) == 0]
+    inside_coarse = [s for s in coarse if third(s.runner.draw, s.race.gates) == 0]
+    inside_own = [s for s in own if third(s.runner.draw, s.race.gates) == 0]
     rb = row_at(rows, world, RB, 1)
     assert_row(rb, prefixed("draw_third", stats(inside_coarse, coarse, SUN)), "RB coarse")
     assert rb["draw_third_ae"] != pytest.approx(stats(inside_own, own, SUN)["ae"], rel=1e-9)
@@ -800,8 +929,41 @@ def test_a_cell_one_race_short_of_thin_falls_back_to_the_coarse_cell(built: Buil
     assert row_at(rows, world, RB_NEXT, 4)["draw_third_starts"] == 3 * k
     known = oracle.counted(NEXT)
     own = [Start(r, x) for r in known if fine_key(r) == CELL_B for x in r.runners]
-    inside_own = [s for s in own if third(s.runner.draw, s.race.size) == 0]
+    inside_own = [s for s in own if third(s.runner.draw, s.race.gates) == 0]
     assert_row(nxt, prefixed("draw_third", stats(inside_own, own, NEXT)), "RB_NEXT own")
+
+
+def test_a_thin_coarse_cell_shrinks_toward_the_global_rate(built: Built) -> None:
+    # owner 2026-12-07 (Chukyo 2012-03-03 R10 read m_win = 1.0): cell T's coarse cell holds one
+    # counted start, a lone winner, so its own m_win and m_top3 would be 1.0; the target is the
+    # global JRA rate over every counted JRA start before d, decayed the same way
+    rows, world, k = store(built.data, "T-3"), built.world, prior()
+    g_win, g_top3 = global_rates()
+    assert 0.0 < g_win < g_top3 < 0.5
+    w = weight(T_PAST, SUN)
+    # gate 1 (inside): an empty table, so each rate is the target itself, not 1.0
+    inside = row_at(rows, world, RT, 1)
+    want = {"draw_third_win_rate": g_win, "draw_third_top3_rate": g_top3, "draw_third_ae": 1.0,
+            "draw_third_starts": 0.0}  # fmt: skip
+    assert_row(inside, want, "RT inside")
+    # gate 9 (outside, with the lone 1-gate past start): the win pulled toward the global rate
+    outside = row_at(rows, world, RT, 9)
+    want = {
+        "draw_third_win_rate": (w + k * g_win) / (w + k),
+        "draw_third_top3_rate": (w + k * g_top3) / (w + k),
+        "draw_third_starts": 1.0,
+    }
+    assert_row(outside, want, "RT outside")
+    assert outside["draw_third_win_rate"] < 0.5
+    # a coarse cell of THIN_RACES or more races keeps its own population's rates (RB: 2 x THIN)
+    oracle = Oracle(world)
+    coarse, _ = oracle.cell(race_of(world, RB))
+    inside_coarse = [s for s in coarse if third(s.runner.draw, s.race.gates) == 0]
+    rb = row_at(rows, world, RB, 1)
+    own = stats(inside_coarse, coarse, SUN)
+    globally = stats(inside_coarse, coarse, SUN, oracle.global_starts(SUN))
+    assert rb["draw_third_win_rate"] == pytest.approx(own["win_rate"], rel=1e-9)
+    assert rb["draw_third_win_rate"] != pytest.approx(globally["win_rate"], rel=1e-6)
 
 
 def test_a_course_never_run_before_has_no_rate_and_zero_exposure(built: Built) -> None:
@@ -836,11 +998,12 @@ def test_the_card_gates_every_feature(built: Built) -> None:
 
 
 def altered(r: Race) -> Race:
-    """`r` with its finish order reversed and its prices rotated by one gate."""
-    odds = [x.odds for x in r.runners]
-    runners = tuple(replace(x, finish=r.size - x.finish + 1, odds=odds[(j + 1) % r.size])
-                    for j, x in enumerate(r.runners))  # fmt: skip
-    return replace(r, runners=runners)
+    """`r` with its starters' finish order reversed and their prices rotated by one gate (a
+    scratched runner stays as it was)."""
+    odds = [x.odds for x in r.starters]
+    turned = iter(replace(x, finish=r.size - x.finish + 1, odds=odds[(j + 1) % r.size])
+                  for j, x in enumerate(r.starters))  # fmt: skip
+    return replace(r, runners=tuple(x if x.scratched else next(turned) for x in r.runners))
 
 
 def test_a_race_never_counts_in_its_own_cells_nor_any_result_of_its_day(data: Path) -> None:
@@ -883,22 +1046,25 @@ def test_holdout_days_runs_are_dropped(data: Path, monkeypatch: pytest.MonkeyPat
     syn.stand_in(monkeypatch, {HELD})
     build_concept(COURSE_DRAW, "T-3", 2004)
     rows, world = store(data), build_world()
-    # D's second race is held: FB and CB keep only race 4 outside
+    # D's second race is held: FB and CB keep only race 4 outside; the global target (cell D is
+    # thin) drops the held day's starts too
     w4 = _w(4)
+    d_win, d_top3 = global_rates(SUN, {HELD})
+    assert d_win != pytest.approx(global_rates(SUN)[0], rel=1e-9)
     assert_row(
         row_at(rows, world, RD, 5),
-        prefixed("draw_style", _values(w4, 0.0, 0.0, 0.4 * w4, 1, D_WIN, D_TOP3)),
+        prefixed("draw_style", _values(w4, 0.0, 0.0, 0.4 * w4, 1, d_win, d_top3)),
         "FB held",
     )
     assert_row(
         row_at(rows, world, RD, 6),
-        prefixed("draw_style", _values(w4, w4, w4, 0.2 * w4, 1, D_WIN, D_TOP3)),
+        prefixed("draw_style", _values(w4, w4, w4, 0.2 * w4, 1, d_win, d_top3)),
         "CB held",
     )
     oracle = Oracle(world, held={HELD})
     for r in world:
         if r.day in (SUN, NEXT):
-            for x in r.runners:
+            for x in r.starters:
                 assert_row(
                     rows[(r.race_id, x.horse)], oracle.row(r, x, "T-3"), ("held", r.race_id, x.draw)
                 )

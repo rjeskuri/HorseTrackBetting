@@ -550,15 +550,22 @@ cell, by third and by third and running style, every value a float64 and every c
 (owner 2026-12-07: a race-level fact cancels within a race, so none stands alone). The concept
 declares `Fill.FOLD_MEAN` from the start.
 
-- **The row's race**: venue from the spine; surface, distance_m, course_config, rail_setting,
-  field_size and draw (the gate) from the runner's own `card` row, counted only where has_card is 1
-  and card_avail_utc is at or before the decision time.
+- **The row's race**: venue from the spine; surface, distance_m, course_config, rail_setting and
+  draw (the gate) from the runner's own `card` row, counted only where has_card is 1 and
+  card_avail_utc is at or before the decision time.
+- **Gates on the card G** (owner 2026-12-07): the race's largest gate, scratched runners included,
+  never field_size (the starters after scratches). For the row's race, over its spine rows, a row's
+  gate its card row's draw, else its spine horse_no (JRA gates are numbered by saddle number); for a
+  past start, the largest draw (else horse_no) over its race's runs rows, scratched rows included.
+  The frame holds no entered count (登録頭数 is not parsed), so a gate left empty above the last
+  card gate is not seen.
 - **Starts**: the non-scratched JRA rows of `runs`, each counted once its `avail_utc` is at or before
   the decision time, holdout days' runs dropped in the scan, so no race counts in its own cells and
-  no result of the row's day counts. A start's third comes from its runs row's draw and field_size;
-  win, top 3 and q as in `pedigree`.
-- **Thirds**: gate g of a field of n is inside when 3g <= n, middle when 3g <= 2n, else outside (8:
-  1-2 / 3-5 / 6-8; 12: 1-4 / 5-8 / 9-12; 16: 1-5 / 6-10 / 11-16; 18: 1-6 / 7-12 / 13-18).
+  no result of the row's day counts. A start's third comes from its runs row's draw and its race's G;
+  win, top 3 and q as in `pedigree`. A scratched runner gives no start, style or result.
+- **Thirds**: gate g on a card of G gates is inside when 3g <= G, middle when 3g <= 2G, else outside
+  (8: 1-2 / 3-5 / 6-8; 12: 1-4 / 5-8 / 9-12; 16: 1-5 / 6-10 / 11-16; 18: 1-6 / 7-12 / 13-18), for
+  the row's runner and every past start.
 - **The course cell**: fine key (venue, surface, distance_m, course_config, rail_setting), coarse
   key the same without the rail. A past start's venue, surface, distance and layout come from its
   runs row, its rail from its race's `card` row (null without one); a null rail or layout is a key
@@ -571,7 +578,10 @@ declares `Fill.FOLD_MEAN` from the start.
 - **Values**: `draw_third` counts the starts of C in the runner's third, `draw_style` those of them
   whose style is the runner's. A start weighs w = 0.5 ** (days before the race / `HALF_LIFE_DAYS`);
   with W, Y, T3, Yp, Ep as in `pedigree`, K = `PRIOR_STARTS` and m_win, m_top3 the weighted rates
-  over every start of C: `<t>_win_rate` = (Y + K m_win) / (W + K), `<t>_top3_rate` = (T3 + K
+  of the target population: every start of C when C holds `THIN_RACES` or more distinct races,
+  else (a thin coarse cell, owner 2026-12-07) every counted JRA start before d, any course (the
+  global JRA rate, holdout days dropped, the same decay and leave-one-out); `pedigree._rates`
+  keeps its own rule (#1296). `<t>_win_rate` = (Y + K m_win) / (W + K), `<t>_top3_rate` = (T3 + K
   m_top3) / (W + K), `<t>_ae` = (Yp + K m_win) / (Ep + K m_win), `<t>_starts` = the raw count. C
   empty (a course never run before d): the rates `history_absent`, the starts 0.
 - **Constants**: `HALF_LIFE_DAYS` 730, `PRIOR_STARTS` 20, `THIN_RACES` 20, provisional as in
@@ -580,8 +590,8 @@ declares `Fill.FOLD_MEAN` from the start.
 
 | Feature | Definition | Missing |
 |---|---|---|
-| `draw_rel` | draw / field_size from the card | no card row, gate or field size `not_published`; card not yet known `not_yet_available` |
-| `draw_rel_x_field_size` | (draw_rel - 1/2) x field_size: gates from the middle of the field | as `draw_rel` |
+| `draw_rel` | draw / G from the card, in (0, 1] | no card row or gate `not_published`; card not yet known `not_yet_available` |
+| `draw_rel_x_field_size` | (draw_rel - 1/2) x G: gates from the middle of the card, 1 - G/2 to G/2 | as `draw_rel` |
 | `draw_third_win_rate`, `draw_third_top3_rate`, `draw_third_ae`, `draw_third_starts` | the cell's starts in the runner's third | as `draw_rel`; C empty: the rates `history_absent`, starts 0 |
 | `draw_style_*` | the cell's starts in the runner's third with the runner's style | as `draw_third_*`, then the style's: a true debut `structurally_undefined`, runs without corner positions `not_published`, an unset horse_id `history_absent` |
 
