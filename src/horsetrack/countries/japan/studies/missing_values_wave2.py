@@ -235,16 +235,30 @@ class JointResult:
     predictions: pd.DataFrame | None = None
 
 
-def joint_policy(spec: dict, chosen: Mapping[str, str]) -> dict[str, dict]:
+def joint_policy(
+    spec: dict,
+    chosen: Mapping[str, str],
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, dict]:
     """Every family's columns, fill and neutral: the fixed ones as frozen, the staged ones with
-    `chosen` (each staged family, and only those, on its menu; else ValueError)."""
+    `chosen` (each staged family, and only those, on its menu; else ValueError). `overrides`
+    (#1272) replaces fixed families' {"fill", "neutral"} (a fixed family only; a neutral fill
+    needs a value per column; else ValueError)."""
     staged = spec["families"]
     if set(chosen) != set(staged):
         raise ValueError(f"chosen {sorted(chosen)} must name exactly the staged {sorted(staged)}")
-    policy = {
-        family: {"columns": p["columns"], "fill": p["fill"], "neutral": p.get("neutral")}
-        for family, p in spec["fixed"].items()
-    }
+    overrides = dict(overrides or {})
+    if set(overrides) - set(spec["fixed"]):
+        raise ValueError(f"overrides {sorted(overrides)} must name fixed families only")
+    policy = {}
+    for family, p in spec["fixed"].items():
+        fill, neutral = p["fill"], p.get("neutral")
+        if family in overrides:
+            fill = ms._fill(overrides[family]["fill"]).value
+            neutral = overrides[family].get("neutral")
+            if fill == Fill.NEUTRAL.value and set(p["columns"]) - set(neutral or {}):
+                raise ValueError(f"fixed family {family!r}: no neutral value per column")
+        policy[family] = {"columns": p["columns"], "fill": fill, "neutral": neutral}
     for family, fill in chosen.items():
         value = ms._fill(fill).value
         if value not in spec["menu"][family]:
@@ -291,11 +305,13 @@ def score_joint(
     sources: tuple[str, ...] = (),
     data_builds: Mapping[str, str] | None = None,
     log: Callable[[str], None] | None = None,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> JointResult:
     """Stage 2: the assembled policy in one model per quarter (module docstring). Refused before
-    any record unless `spec` is frozen and `chosen` is a staged fill per staged family."""
+    any record unless `spec` is frozen and `chosen` is a staged fill per staged family;
+    `overrides` as `joint_policy`'s."""
     ms.require_frozen(registry, spec)
-    policy = joint_policy(spec, chosen)
+    policy = joint_policy(spec, chosen, overrides)
     boot = ms._boot(spec)
     keep = {"git_sha": git_sha, "sources": sources, "data_builds": data_builds}
     columns = [c for p in policy.values() for c in p["columns"]]
@@ -391,9 +407,15 @@ def score_joint(
 
 
 def render_report(
-    result: ms.StudyResult, joint: JointResult, panel: pd.DataFrame, counts: dict, about: dict
+    result: ms.StudyResult,
+    joint: JointResult,
+    panel: pd.DataFrame,
+    counts: dict,
+    about: dict,
+    *,
+    ticket: int = TICKET,
 ) -> str:
-    stage_one = run.render_report(result, panel, counts, about, ticket=TICKET)
+    stage_one = run.render_report(result, panel, counts, about, ticket=ticket)
     table = joint.table
     policy = [
         {
