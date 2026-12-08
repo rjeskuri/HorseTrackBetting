@@ -363,7 +363,7 @@ Japan models (`countries/japan/models/`)
   each fold's forecast exported to `features/japan/models/final_odds/<decision>/<quarter>.parquet` (`export_folds`,
   `load_fold`) for #1294; private `reports/final-odds/`.
 - `studies/win_return.py` and `studies/win_return_run.py` (#1294, `horsetrack japan win-return`,
-  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v2` (scored by run 2
+  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v3` (#1328, scored on the store rebuilt under #1288 and #1325; v2, scored by run 2
   on 2026-12-08; v1's run failed, kept). One within-race conditional logit per decision
   (BET, T-3) on the wave 1+2 families with their declared fills, u = a ln q_d + c era ln q_d + b'x (a free, the
   #1291 late tier at its own inner-CV ridge), from 2003 and from 2020-09-26; flat ¥100 Win when p x O >= 1 at the
@@ -373,6 +373,7 @@ Japan models (`countries/japan/models/`)
   eligibility with the (b) races' would-be stake. `WinModel` persists each fold model (fills, standardisation,
   coefficients, cutoff, source versions) and its per-runner p, f, b and u under
   `features/japan/models/condlogit/<decision>/`; private `reports/win-return/`.
+  `scripts/compare_win_return.py` (#1328): two runs side by side and paired over the races either bet (private).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research

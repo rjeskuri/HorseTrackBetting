@@ -161,6 +161,7 @@ per family, each holding that family's runs.
 - [japan-watch-confirm-v1](japan-watch-confirm-v1.md)
 - [japan-win-return-v1](japan-win-return-v1.md)
 - [japan-win-return-v2](japan-win-return-v2.md)
+- [japan-win-return-v3](japan-win-return-v3.md)
 - [japan/131-exacta-breakage](japan--131-exacta-breakage.md)
 - [japan/131-exacta-category-b1-v1](japan--131-exacta-category-b1-v1.md)
 - [japan/131-exacta-category-b1-v2](japan--131-exacta-category-b1-v2.md)
