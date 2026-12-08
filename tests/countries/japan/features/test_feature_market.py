@@ -583,6 +583,20 @@ LB2.log = [
     runner_page("WIN", LB2.t(11), bumped(lg_win(11, LB2_SHIFT), 2), fetched=LB2.t(9.5)),
     runner_page("PLACE", LB2.t(11), *lg_place(11, LB2_SHIFT), fetched=LB2.t(2)),
 ]
+# LB3 (#1288): logged normally (shift 5, no carrier) but the logger missed the T-9 and T-5 Win
+# pages, first fetched the Win page stamped T-10 at T-8:15 (out after T-10, before T-3), and
+# fetched the Win page stamped T-6 twice: at T-5:15, and again at T-4:30 with horse 3 at another
+# price. The later capture comes first in the log, so file order is not fetch order.
+LB3 = Race("jra:2026-12-05:NAK:03", "11:10", 8, 20)
+LB3_SHIFT = 5
+LB3.log = [
+    runner_page("WIN", LB3.t(6), bumped(lg_win(6, LB3_SHIFT), 3), fetched=LB3.t(4.5)),
+    *(
+        p
+        for p in log_pages(LB3, LB3_SHIFT, fetched={LB3.t(10): LB3.t(8.25)})
+        if not (p.pool == "WIN" and p.stamp in (LB3.t(9), LB3.t(5)))
+    ),
+]
 # LC: a log without fetch times (other prices than the carriers'), JRA-VAN at T-22, T-17, T-11.
 LC = Race("jra:2026-11-21:KYO:01", "10:05", 8, 14)
 LC.log = [p for p in log_pages(LC, 2, with_fetch=False) if m_of(LC, p.stamp) in (22, 17, 11)]
@@ -612,7 +626,7 @@ HELDR.jv = short_pages(HELDR)
 
 RACES = (
     *(BASE, NONE, PLACE6, PRE, FIRST, TN, CONFLICT, XP, EVE),
-    *(LA1, LA2, LA3, LB1, LB2, LC, LD1, LD2, HELDR),
+    *(LA1, LA2, LA3, LB1, LB2, LB3, LC, LD1, LD2, HELDR),
 )
 YEARS = (2019, 2020, 2021, 2026)
 
@@ -1340,11 +1354,12 @@ def test_a_capture_fetched_after_d_does_not_quarantine_a_page_out_by_d(
         present(row, elapsed("win", 5), 5.0)
         present(row, updates("win", 5), 6.0)
         present(row, accel("win", 5), second(y, 6, 5, 4, h), tol=MIXED)
-        # 10 minutes [T-13, T-3]: T-14 .. T-4 without the T-11 page, quarantined at T-3 (both its
-        # differing captures are fetched by then): ten boards
+        # 10 minutes [T-13, T-3]: T-14 .. T-4, eleven boards. The T-11 page counts although its
+        # two captures (T-10:15, T-9:30) differ: #1288's owner answer (2026-12-08) dropped the
+        # logged path's quarantine (a stamp takes its latest capture), so it is no longer left out.
         present(row, velocity("win", 10), (y[4][h] - y[14][h]) / 10.0, tol=MIXED)
         present(row, elapsed("win", 10), 10.0)
-        present(row, updates("win", 10), 10.0)
+        present(row, updates("win", 10), 11.0)
         row = t10[LB2.key(h)]
         present(row, level("win", "t10"), y[11][h], tol=MIXED)
         present(row, age("win"), 60.0)
@@ -1373,17 +1388,73 @@ def test_a_combination_seen_only_after_d_does_not_join_the_board_at_d(
 
 
 @pytest.mark.parametrize("side", SIDES_AT_D)
-def test_two_differing_captures_both_fetched_by_d_still_quarantine_the_page(
+def test_a_checkpoint_keeps_the_capture_fetched_by_its_own_time_at_every_decision(
     built: Path, side: str
 ) -> None:
-    """LB2's Win page stamped T-11: at T-3 both its captures (T-10:15, and T-9:30 with horse 2 at
-    another price) are fetched by d, so it is quarantined and t10 holds the T-12 page (out by
-    T-10), never the first capture's T-11 prices."""
-    y12, y11 = lg_y(12, LB2_SHIFT), lg_y(11, LB2_SHIFT)
+    """LB2's Win page stamped T-11: captures at T-10:15, and at T-9:30 with horse 2 at another
+    price. This replaces `test_two_differing_captures_both_fetched_by_d_still_quarantine_the_page`,
+    which pinned the old rule (both captures fetched by d quarantine the page, t10 falls back to
+    T-12). The owner's answer on #1288 (2026-12-08) changed the definition for logged rows: no
+    quarantine; a checkpoint at t takes, per stamp, the latest capture fetched by min(t, d). So
+    t10 holds the T-10:15 capture's T-11 prices at both decisions, never T-12's or the T-9:30
+    capture's, and win_ln_share_t10 and win_phase_t20_t10 are the same at T-10 and T-3."""
+    y22, y12, y11 = lg_y(22, LB2_SHIFT), lg_y(12, LB2_SHIFT), lg_y(11, LB2_SHIFT)
+    later = ln_shares(bumped(lg_win(11, LB2_SHIFT), 2))
+    assert any(abs(y12[h] - y11[h]) > 1e-3 for h in range(1, 9))
+    assert any(abs(later[h] - y11[h]) > 1e-3 for h in range(1, 9))
+    t3, t10 = lb2_rows(built, side, "T-3"), lb2_rows(built, side, "T-10")
+    for h in range(1, 9):
+        for got in (t10, t3):
+            present(got[LB2.key(h)], level("win", "t10"), y11[h], tol=MIXED)
+            present(got[LB2.key(h)], phase("win", "t20", "t10"), y11[h] - y22[h], tol=MIXED)
+        for name in (level("win", "t10"), phase("win", "t20", "t10")):
+            assert t3[LB2.key(h)][name] == t10[LB2.key(h)][name], name
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_a_board_stamped_t10_first_fetched_at_t8_stays_out_of_t10_at_both_decisions(
+    built: Path, side: str
+) -> None:
+    """#1288's named case, LB3: the Win page stamped T-10 is first fetched at T-8:15 (and the
+    T-9 page is missing). It is not out by T-10, so t10 holds the T-11 page at the T-10 and the
+    T-3 decision alike; at T-3 it is the board out by T-8 that opens the 5-minute window."""
+    y = {m: lg_y(m, LB3_SHIFT) for m in range(1, 23)}
+    t3, t10 = lb2_rows(built, side, "T-3"), lb2_rows(built, side, "T-10")
+    for h in range(1, 9):
+        for got in (t10, t3):
+            present(got[LB3.key(h)], level("win", "t10"), y[11][h], tol=MIXED)
+            present(got[LB3.key(h)], phase("win", "t20", "t10"), y[11][h] - y[22][h], tol=MIXED)
+        row = t10[LB3.key(h)]
+        # [T-15, T-10]: T-16 (out by T-15) .. T-11; the T-10 page is not out yet
+        present(row, velocity("win", 5), (y[11][h] - y[16][h]) / 5.0, tol=MIXED)
+        present(row, elapsed("win", 5), 5.0)
+        row = t3[LB3.key(h)]
+        present(row, level("win", "t3"), y[4][h], tol=MIXED)
+        # [T-8, T-3]: the T-10 page (out T-8:15) .. T-4
+        present(row, velocity("win", 5), (y[4][h] - y[10][h]) / 6.0, tol=MIXED)
+        present(row, elapsed("win", 5), 6.0)
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_differing_captures_of_one_stamp_give_each_checkpoint_the_latest_fetched_by_its_time(
+    built: Path, side: str
+) -> None:
+    """LB3's Win page stamped T-6 (T-5 missing): captured at T-5:15, and at T-4:30 with horse 3 at
+    another price, both fetched by T-3. Owner's rule (#1288, 2026-12-08): no quarantine on logged
+    rows; per stamp the latest capture fetched by min(t, d). So at T-3, t5 holds the T-5:15
+    prices and t4 (T-6 still the latest page out) the T-4:30 prices, whatever the file order;
+    neither falls back to T-7, and the 5-minute window counts the page once: T-10, T-8, T-7,
+    T-6, T-4."""
+    y = {m: lg_y(m, LB3_SHIFT) for m in range(1, 23)}
+    later = ln_shares(bumped(lg_win(6, LB3_SHIFT), 3))
+    assert any(abs(later[h] - y[6][h]) > 1e-3 for h in range(1, 9))
+    assert any(abs(y[7][h] - y[6][h]) > 1e-3 for h in range(1, 9))
     t3 = lb2_rows(built, side, "T-3")
     for h in range(1, 9):
-        present(t3[LB2.key(h)], level("win", "t10"), y12[h], tol=MIXED)
-    assert any(abs(y12[h] - y11[h]) > 1e-3 for h in range(1, 9))
+        row = t3[LB3.key(h)]
+        present(row, level("win", "t5"), y[6][h], tol=MIXED)
+        present(row, level("win", "t4"), later[h], tol=MIXED)
+        present(row, updates("win", 5), 5.0)
 
 
 # ---------------------------------------------------------------------------------------------
