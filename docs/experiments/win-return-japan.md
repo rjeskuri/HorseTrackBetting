@@ -54,8 +54,12 @@ lower bound above 0. Every other variant is reported beside it and ranked on the
   prices the board displayed, rebuilt from the shares (`win_return_run.displayed_odds`): the store's share is
   q = (1/O) / sum(1/O) over the board, so within a race every displayed price is one common scale over q, and JRA
   displays every Win price rounded down to the 0.1 grid. Per race the favourite's price is searched up the grid
-  from 1.0, and the first scale that puts every priced runner within a relative 2e-7 of the grid (each price is
-  read through float32), no price above 9999.9, gives the board; the rebuild does not use the payout rate. A
+  from 0.1 for the first scale that puts every priced runner within a relative 2e-7 of the grid (each price is
+  read through float32), no price above 9999.9: the base board. Every whole multiple of it fits too, so when the
+  board's prices in tenths share a common factor the base board is the board divided by it; the board is the
+  multiple (favourite at least 1.0, no price above 9999.9) whose payout rate x sum(1/O) over the race's priced
+  runners is nearest 1 on a log scale, as breakage puts a full board's at or a little above 1. A board with no
+  common factor comes back whole at any realistic payout rate, so the rate only picks among common-factor fits. A
   race no scale fits falls back to the payout rate (0.80, `config/jra.yaml`) over the share, rounded down to the
   grid: an upper bound on the displayed price, flagged, and counted per decision and quarter in the private
   report. q_d is 1/O_d renormalised over the race's priced runners. A runner priced at d and scratched later
@@ -127,7 +131,11 @@ O x 0.80 x sum(1/O), and breakage makes 0.80 x sum(1/O) >= 1 on a full board: v1
 one in most races, so the frozen rule p x O_d >= 1 backed runners whose real board price gave p x O < 1, and the
 matched bettor's odds bands moved with it. v2 rebuilds the displayed price from the shares (Method, Data) and
 changes nothing else. A change to the frozen data rule is a new family version: `japan-win-return-v2`, the same 16
-variants, frozen by the run before any store file is opened; v1 keeps its spec and its 16 failed records. Run 2,
+variants, frozen by the run before any store file is opened; v1 keeps its spec and its 16 failed records. Before
+v2 was frozen, the rebuild took the first scale that fit from a 1.0 favourite, which returns a board whose prices
+in tenths share a common factor g divided by g (or 2/3 of it when g = 3 and the favourite is 1.5), unflagged; on
+the owner's answer (2026-12-08) it now picks, among the fits, the multiple whose payout rate x sum(1/O) is
+nearest 1 (Method), in v2's frozen data rule. Run 2,
 the first under v2, waits for the owner's restart; this section then gains it.
 
 ## Alternatives rejected and why
@@ -141,13 +149,16 @@ the first under v2, waits for the owner's restart; this section then gains it.
 - **Training on the starters only.** At d nobody knows who will be scratched; the choice set is the runners priced
   at d, and a late scratch is refunded.
 - **The odds at d read from the raw boards.** The store keeps shares (no pool totals), and the displayed prices
-  are one common scale over the shares, rebuilt exactly on the 0.1 grid; reading the frame's boards would
-  duplicate the store's availability rules outside it.
+  are one common scale over the shares, rebuilt on the 0.1 grid up to a common factor of their tenths, which the
+  payout rate x sum(1/O) settles; reading the frame's boards would duplicate the store's availability rules
+  outside it.
 - **The payout rate over the share (v1's rule).** It overstates the displayed price by the board's breakage
   (Variants tried); it survives only as the declared fallback, rounded down to the grid, for a race no scale fits.
 - **A scale bounded by the payout rate (the largest scale at most 0.80 that fits).** A share renormalised over a
-  subset of the board has its scale above the payout rate, and the displayed price does not depend on the payout
-  rate; the first scale from a 1.0 favourite needs no such bound.
+  subset of the board has its scale above the payout rate, and a board with no common factor does not depend on
+  the payout rate; the base board and its multiples need no such bound. For the same reason the common-factor
+  choice is the multiple nearest 1, not the largest with payout rate x sum(1/O) >= 1: over the card runners or a
+  subset of the board that sum falls below 1.
 - **A tree model (#1305).** The owner's amendment keeps this ticket on the ridge conditional logit first; the GBM
   challenger compares in margin space against the exported f.
 - **The earlier quarters as a diagnostic.** Their late tier is undefined and the challenger cannot be fitted; left

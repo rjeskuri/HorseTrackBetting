@@ -17,11 +17,15 @@
   rebuilt from the store's shares. A share is q = (1/O) / sum(1/O) over the board
   (`features/market.py`), and JRA rounds every displayed price O down to the 0.1 grid (breakage),
   so payout_rate / q = O x payout_rate x sum(1/O) overstates O (family v1's rule). Per race the
-  favourite's price is searched up the grid from 1.0 and the first common scale that puts every
-  priced runner within GRID_TOLERANCE (relative) of the grid, no price above 9999.9, gives the
-  displayed prices; any scale works, so the result does not depend on payout_rate. A race no scale
-  fits falls back, flagged: payout_rate / q rounded down to the grid, an upper bound on the
-  displayed price.
+  favourite's price is searched up the grid from 0.1 for the first common scale that puts every
+  priced runner within GRID_TOLERANCE (relative) of the grid, no price above 9999.9: the base
+  board. Every whole multiple of it fits too, so when the board's prices in tenths share a common
+  factor g the first fit is the board / g, not the board. The displayed prices are the multiple,
+  the favourite at least 1.0 and no price above 9999.9, whose payout_rate x sum(1/O) over the
+  race's priced runners is nearest 1 on a log scale (breakage puts a full board's at or a little
+  above 1); the shares' normalisation does not enter, and a board with no common factor comes
+  back whole at any realistic payout_rate. A race no scale fits falls back, flagged: payout_rate / q
+  rounded down to the grid, an upper bound on the displayed price.
 - `load_frames(spec, counts)`: per decision, per year from 2003 to the last quarter's, the store
   files of every family's concept at the decision (column-scoped, holdout days dropped in the scan),
   the frame's runs (`venue`, `finish_pos`, `is_scratched`, through `holdout.development_filter`)
@@ -120,9 +124,13 @@ DATA_RULES = {
     "win_ln_share_t3; at BET win_ln_share_t5 + win_phase_t5_d, and before 2020-09-26 (the phase "
     "source_not_yet_existing, JRA-VAN's last pre-close board carried) win_ln_share_t2",
     "odds_d": "the Win price the board at d displayed, rebuilt per race from the shares at d: "
-    "the first common scale, searching the favourite's price up the 0.1 grid from 1.0, that "
-    "puts every priced runner within a relative 2e-7 of the 0.1 grid with no price above "
-    "9999.9; a race no scale fits falls back to payout_rate / share rounded down to the 0.1 grid "
+    "the base board is the first common scale, searching the favourite's price up the 0.1 grid "
+    "from 0.1, that puts every priced runner within a relative 2e-7 of the 0.1 grid with no "
+    "price above 9999.9; every whole multiple of it fits too (a common factor of the board's "
+    "prices in tenths), and the board is the multiple, the favourite at least 1.0 and no price "
+    "above 9999.9, whose payout_rate x sum(1/odds) over the race's priced runners is nearest 1 "
+    "on a log scale (ties to the lower multiple); a race no scale fits falls back to "
+    "payout_rate / share rounded down to the 0.1 grid "
     "(an upper bound on the displayed price), its races counted per quarter; q_d is 1/odds_d "
     "renormalised over the race's priced runners",
     "rows": "every card runner of the store; priced at d when the share at d is present; a "
@@ -245,21 +253,37 @@ def ln_share_at_d(frame: pd.DataFrame, decision: str) -> np.ndarray:
     return np.where(early, frame[BET_PRE_LATE].to_numpy(dtype=float), late)
 
 
-def _grid_prices(share: np.ndarray) -> np.ndarray | None:
-    """One race's displayed prices from its priced runners' shares: the first favourite's price
-    on the grid from 1.0 whose scale puts every runner within GRID_TOLERANCE of the grid, no
-    price above MAX_TENTHS; None when no scale does (or a single share fixes none)."""
+def _grid_prices(share: np.ndarray, payout_rate: float) -> np.ndarray | None:
+    """One race's displayed prices from its priced runners' shares: the base unit, the first
+    favourite's price in tenths from 1 whose scale puts every runner within GRID_TOLERANCE of the
+    grid, no price above MAX_TENTHS, then `_nearest_multiple` of it; None when no scale fits (or
+    a single share fixes none)."""
     if len(share) < 2:
         return None
     ratio = share.max() / share  # each runner's price over the favourite's
     top = int(MAX_TENTHS * (1.0 + GRID_TOLERANCE) / ratio.max())
-    for start in range(MIN_TENTHS, top + 1, SEARCH_BLOCK):
+    for start in range(1, top + 1, SEARCH_BLOCK):
         favourite = np.arange(start, min(start + SEARCH_BLOCK, top + 1), dtype=float)
         tenths = favourite[:, None] * ratio[None, :]
         fits = (np.abs(tenths - np.rint(tenths)) <= GRID_TOLERANCE * tenths).all(axis=1)
         if fits.any():
-            return np.rint(tenths[fits.argmax()]) / TENTHS
+            return _nearest_multiple(np.rint(tenths[fits.argmax()]), payout_rate)
     return None
+
+
+def _nearest_multiple(unit: np.ndarray, payout_rate: float) -> np.ndarray | None:
+    """The prices k x unit / TENTHS of a race's base board `unit` (in tenths; every multiple fits
+    the grid, so k is the common factor of the board's tenths) whose payout_rate x sum(1/O) is
+    nearest 1 on a log scale, ties to the lower k, among the k with the favourite at least
+    MIN_TENTHS and no price above MAX_TENTHS; None when no k is."""
+    low, high = -(-MIN_TENTHS // int(unit.min())), MAX_TENTHS // int(unit.max())
+    if low > high:
+        return None
+    near = payout_rate * TENTHS * float(np.sum(1.0 / unit))  # payout_rate x sum(1/O) is near / k
+    k = max(1, int(near))
+    if near * near > k * (k + 1):  # nearer k + 1 than k on a log scale
+        k += 1
+    return min(max(k, low), high) * unit / TENTHS
 
 
 def displayed_odds(
@@ -277,7 +301,7 @@ def displayed_odds(
     codes, _ = pd.factorize(np.asarray(race_id, dtype=object)[rows])
     order = np.argsort(codes, kind="stable")
     for race in np.split(rows[order], np.flatnonzero(np.diff(codes[order])) + 1):
-        prices = _grid_prices(share[race])
+        prices = _grid_prices(share[race], payout_rate)
         if prices is None:
             odds[race] = np.floor(payout_rate / share[race] * TENTHS) / TENTHS
             fallback[race] = True

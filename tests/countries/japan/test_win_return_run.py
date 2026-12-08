@@ -37,13 +37,18 @@ records):
   the rows: per row the Win odds the board displayed, rebuilt from its race's shares by the common
   scale that puts every priced runner of the race on the 0.1 grid. Any scale must work: shares
   normalised over the whole board, over the card runners only (sum below 1), or over a subset of
-  the board (the scale above `payout_rate`). The odds are the displayed prices on the grid (equal
-  to 1e-9, so never above them). Rows of a race need not be contiguous; a NaN share is unpriced
-  (NaN odds). A race whose shares no common scale puts on the grid falls back, declared and
-  counted: each of its priced runners is flagged True in `fallback` and priced at
-  `payout_rate / q` rounded down to the 0.1 grid (the highest price a board could have displayed,
-  never above v1's price). Solved races and unpriced races are False. The displayed price does not
-  depend on `payout_rate`.
+  the board (the scale above `payout_rate`). When every price of a race in tenths shares a common
+  factor g, every multiple of the favourite's price / g puts the race on the grid; the board is
+  the fit whose `payout_rate` x sum(1/O) over the race's priced runners is near 1 (breakage puts a
+  full board's at or a little above 1), not the smallest fit from 1.0 (half the board when g = 2
+  and the favourite is 2.0 or more, 2/3 of it when g = 3 and the favourite is 1.5), and the race
+  is not a fallback. The odds are the displayed prices on the grid (equal to 1e-9, so never above
+  them). Rows of a race need not be contiguous; a NaN share is unpriced (NaN odds). A race whose
+  shares no common scale puts on the grid falls back, declared and counted: each of its priced
+  runners is flagged True in `fallback` and priced at `payout_rate / q` rounded down to the 0.1
+  grid (the highest price a board could have displayed, never above v1's price). Solved races and
+  unpriced races are False. The displayed price does not depend on `payout_rate` across realistic
+  rates (PAYOUT and 0.75 here).
 - `load_frames(spec)`: `odds_d` is that displayed price at d from the store's market file: at T-3
   from win_ln_share_t3; at BET from win_ln_share_t5 + win_phase_t5_d, and where the phase is
   `source_not_yet_existing` (before 2020-09-26) from win_ln_share_t2.
@@ -342,6 +347,63 @@ def test_displayed_odds_rebuild_the_board_price_whatever_scale_normalised_the_sh
     assert np.all(np.abs(got / GRID - np.round(got / GRID)) < 1e-6), got  # on the 0.1 grid
     assert np.all(got <= ceiling + 1e-9), (got, ceiling)  # never above payout / q
     assert np.all(got > ceiling - GRID - 1e-9), (got, ceiling)  # the highest grid price below
+
+
+# Boards whose prices in tenths all share a common factor g, so every multiple of the favourite's
+# price / g puts the board on the grid. Breakage holds on each, and its payout x sum(1/O) is near 1
+# at either payout rate while the next fits are a factor (g - 1) / g or (g + 1) / g away. The
+# smallest fit from 1.0 halves C-EVEN and C-EVEN-LONG, gives 2/3 of C-THIRDS (1.0, which does not
+# divide 1.5) and 2/5 of C-HALVES; on C-EVEN-SHORT (1.6 = 2 x 0.8) it is the board itself.
+COMMON_FACTOR_BOARDS = {  # race -> (g, the displayed board)
+    "C-EVEN": (2, [2.0, 3.6, 5.8, 7.4, 11.2, 16.8, 25.4, 48.6, 92.2]),
+    "C-EVEN-LONG": (2, [2.6, 3.8, 4.6, 7.2, 10.4, 14.6, 19.4, 27.6, 41.2, 66.4, 103.8, 251.6]),
+    "C-THIRDS": (3, [1.5, 4.2, 6.6, 9.9, 15.3, 24.6, 39.9, 87.3]),
+    "C-HALVES": (5, [2.5, 3.0, 4.0, 7.0, 11.5, 19.5, 38.5]),
+    "C-EVEN-SHORT": (2, [1.6, 4.2, 6.2, 8.6, 13.4, 21.8, 38.6, 77.4]),
+}
+
+
+def _common_factor_rows() -> pd.DataFrame:
+    """One row per runner of COMMON_FACTOR_BOARDS' races, shares over the whole board, in a
+    shuffled order: `share` the runner's Win share, `displayed` its displayed price."""
+    rows: list[dict] = []
+    first_fit_wrong = set()
+    for race, (factor, board) in COMMON_FACTOR_BOARDS.items():
+        tenths = np.rint(np.asarray(board) * 10).astype(np.int64)
+        assert np.gcd.reduce(tenths) == factor, race
+        unit = int(tenths[0]) // factor  # each multiple of it is a favourite that fits the grid
+        if unit * -(-10 // unit) != tenths[0]:  # the smallest such favourite from 1.0
+            first_fit_wrong.add(race)
+        assert _breakage_holds(board), race  # a board JRA could display
+        inverse = float(np.sum(1.0 / np.asarray(board)))
+        assert all(0.94 < p * inverse < 1.06 for p in (PAYOUT, 0.75)), race
+        share = _shares(board)
+        rows.extend(
+            {"race_id": race, "share": s, "displayed": o} for s, o in zip(share, board, strict=True)
+        )
+    assert first_fit_wrong == set(COMMON_FACTOR_BOARDS) - {"C-EVEN-SHORT"}
+    frame = pd.DataFrame(rows)
+    order = np.random.default_rng(1294).permutation(len(frame))
+    return frame.iloc[order].reset_index(drop=True)
+
+
+@pytest.mark.parametrize("payout", [PAYOUT, 0.75])
+def test_displayed_odds_rebuild_boards_whose_prices_share_a_common_factor(payout):
+    rows = _common_factor_rows()
+    share = rows["share"].to_numpy(dtype=float)
+    race = rows["race_id"].to_numpy()
+    odds, fallback = run.displayed_odds(share, race, payout_rate=payout)
+    odds, fallback = np.asarray(odds, dtype=float), np.asarray(fallback)
+    assert not fallback.any()  # every race fits the grid, so none falls back
+
+    displayed = rows["displayed"].to_numpy(dtype=float)
+    scale = {
+        r: sorted({round(float(x), 4) for x in odds[race == r] / displayed[race == r]})
+        for r in COMMON_FACTOR_BOARDS
+    }
+    np.testing.assert_allclose(
+        odds, displayed, rtol=0, atol=1e-9, err_msg=f"odds / displayed by race: {scale}"
+    )  # the displayed board, not a fit the common factor divides
 
 
 # The store path: four races either side of 2020-09-26 and their boards (displayed prices) at d,
