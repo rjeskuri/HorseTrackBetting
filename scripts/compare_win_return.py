@@ -31,6 +31,14 @@ def _pairs(table: pd.DataFrame, a: str, b: str) -> set:
     return set(zip(table[a], table[b], strict=True))
 
 
+def _md(table: pd.DataFrame) -> str:
+    """A Markdown table (no tabulate dependency)."""
+    head = "| " + " | ".join(map(str, table.columns)) + " |"
+    rule = "|" + "---|" * len(table.columns)
+    body = ["| " + " | ".join(map(str, row)) + " |" for row in table.itertuples(index=False)]
+    return "\n".join([head, rule, *body])
+
+
 def _all(table: pd.DataFrame) -> pd.DataFrame:
     return table[table.period == "all"]
 
@@ -64,11 +72,11 @@ def _headline(old: str, new: str) -> list[str]:
     )
     s2, s3 = _pairs(d2, "decision", "race_id"), _pairs(d3, "decision", "race_id")
     return [
-        "## Returns per ¥100, all quarters", "", m.round(3).to_markdown(index=False), "",
-        "## Paired winner log-loss gain, all quarters", "", ll.round(5).to_markdown(index=False),
+        "## Returns per ¥100, all quarters", "", _md(m.round(3)), "",
+        "## Paired winner log-loss gain, all quarters", "", _md(ll.round(5)),
         "",
-        "## Nulls, all quarters (mean over seeds)", "", nn.round(3).to_markdown(index=False), "",
-        "## Dropped races", "", dc.to_markdown(index=False), "",
+        "## Nulls, all quarters (mean over seeds)", "", _md(nn.round(3)), "",
+        "## Dropped races", "", _md(dc), "",
         f"dropped in old only: {len(s2 - s3)}; in new only: {len(s3 - s2)}", "",
     ]  # fmt: skip
 
@@ -115,13 +123,11 @@ def _bets(old: str, new: str) -> list[str]:
     return [
         "## Bet sets and the paired return difference (new - old per ¥100, meeting bootstrap 95%)",
         "",
-        pd.DataFrame(rows, columns=[*columns, "delta_per_100", "lo", "hi"]).to_markdown(
-            index=False
-        ),
+        _md(pd.DataFrame(rows, columns=[*columns, "delta_per_100", "lo", "hi"])),
         "",
         "## Share of races (bet in both, common runners) whose board price at d moved, by year",
         "",
-        pd.DataFrame(moved_rows, columns=[*KEY, *map(str, YEARS)]).to_markdown(index=False),
+        _md(pd.DataFrame(moved_rows, columns=[*KEY, *map(str, YEARS)])),
         "",
     ]
 
