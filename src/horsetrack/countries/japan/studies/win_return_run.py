@@ -140,6 +140,9 @@ DATA_RULES = {
     "final_odds": "frame y_price y_final_win_odds (the ceiling's price only)",
     "win_dividend": "frame y_price y_win_dividend (per ¥100, the money a winning bet is paid)",
     "meeting": "race_date x venue",
+    "market_build": "the market concept as rebuilt under #1288 (a logged checkpoint takes each "
+    "stamp's latest capture by its time) and #1325 (an unlogged stamp takes Team-Nave's "
+    "highest-seq poll first); v2 read the build before them",
     "wave_3": "going, course_draw and field_relative are built but their study (#1278) is open: "
     "this frozen spec uses waves 1 and 2 only; wave 3 joins as a later run of the frozen "
     "protocol, like #1293's forecast",

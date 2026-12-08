@@ -86,7 +86,9 @@ from horsetrack.countries.japan.studies.training_span import (
 TICKET = 1294
 # v1 (spec sha256 d6db15b2..., 16 failed records) priced the board at d as payout_rate / share,
 # which overstates the displayed price under breakage; v2 rebuilds the displayed price (#1294).
-FAMILY_ID = "japan-win-return-v2"
+# v3 (#1328) is v2's protocol on the store rebuilt under #1288's logged-path rule and #1325's
+# history rule (Team-Nave first): the data changed, so it is a new family version.
+FAMILY_ID = "japan-win-return-v3"
 HYPOTHESIS_ID = "E1294"
 STAKE = 100.0
 WIN_PAYOUT_RATE = 0.80  # config/jra.yaml: Win takeout 0.20 since 2014-06-07 (every scored race)
