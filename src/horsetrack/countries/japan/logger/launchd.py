@@ -36,11 +36,11 @@ def launchctl(args: list[str]) -> int:
     return subprocess.run(["/bin/launchctl", *args], check=False).returncode
 
 
-def plist_path() -> Path:
+def plist_path(label: str = LABEL) -> Path:
     """The plist under $HOME/Library/LaunchAgents; with HOME unset or empty, the user's home from
     the password database (the same lookup pathlib makes)."""
     home = os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
-    return Path(home) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    return Path(home) / "Library" / "LaunchAgents" / f"{label}.plist"
 
 
 def job() -> dict[str, Any]:
@@ -71,18 +71,26 @@ def _domain() -> str:
 
 
 def _install() -> int:
-    data = plistlib.dumps(job())
+    return install_agent(job())
+
+
+def install_agent(agent: dict[str, Any]) -> int:
+    """Write `agent`'s plist to ~/Library/LaunchAgents and bootstrap it (a loaded job of the same
+    label booted out first); 0, or EXIT_ERROR when launchctl refuses it. Shared with the live
+    weather poll's agent (#1280)."""
+    label = agent["Label"]
+    data = plistlib.dumps(agent)
     paths.logs_dir("japan").mkdir(parents=True, exist_ok=True)  # launchd creates no log folder
-    path = plist_path()
+    path = plist_path(label)
     # A loaded job first, so a re-install loads the new plist; not loaded is fine.
-    launchctl(["bootout", f"{_domain()}/{LABEL}"])
+    launchctl(["bootout", f"{_domain()}/{label}"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     code = launchctl(["bootstrap", _domain(), str(path)])
     if code != 0:
         typer.echo(f"ERROR launchctl bootstrap {_domain()} {path} exited {code}", err=True)
         return EXIT_ERROR
-    typer.echo(f"installed {LABEL}: {path}")
+    typer.echo(f"installed {label}: {path}")
     return 0
 
 

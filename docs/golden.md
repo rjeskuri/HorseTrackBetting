@@ -446,6 +446,10 @@ Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
   `etrn_http` and `etrn_step_down` in `config/jma.yaml`, private `reports/jma-etrn-backfill.{json,log}` and
   `reports/jma-etrn-10min-coverage.md`); `weather_10min.py` (`processed/jra/weather_10min.parquet`, the 20-minute
   `ten_minute_lag_min`).
+- Live 10-minute poll (#1280): `bosai.py` (bosai URLs, 3-hour blocks, the block parser into #1282's row); `live.py`
+  (`japan weather live`: the poll through `core.ingest` into `processed/jra/weather_live/`, raw blocks under
+  `raw/jma/bosai/`, `read_live`, `as_of`, the lag log and summary, `compare_with_etrn`, `poll_plan` and the
+  LaunchAgent `--print-launchd`/`--install-launchd`).
 
 Team-Nave (`countries/japan/teamnave/`, `docs/specs/teamnave.md`)
 - `fetch.py` (#1129, #1137); `cache.py` (`raw/teamnave/odds/<YYYY-MM-DD>/<rcs>-<rno>-<KIND>.json.zst`);
