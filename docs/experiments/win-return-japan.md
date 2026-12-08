@@ -133,10 +133,26 @@ matched bettor's odds bands moved with it. v2 rebuilds the displayed price from 
 changes nothing else. A change to the frozen data rule is a new family version: `japan-win-return-v2`, the same 16
 variants, frozen by the run before any store file is opened; v1 keeps its spec and its 16 failed records. Before
 v2 was frozen, the rebuild took the first scale that fit from a 1.0 favourite, which returns a board whose prices
-in tenths share a common factor g divided by g (or 2/3 of it when g = 3 and the favourite is 1.5), unflagged; on
-the owner's answer (2026-12-08) it now picks, among the fits, the multiple whose payout rate x sum(1/O) is
-nearest 1 (Method), in v2's frozen data rule. Run 2,
-the first under v2, waits for the owner's restart; this section then gains it.
+in tenths share a common factor g divided by g (or 2/3 of it when g = 3 and the favourite is 1.5, and 2/5 of it
+when g = 5 and the favourite is 2.5), unflagged; on the owner's answer (2026-12-08) it now picks, among the fits,
+the multiple whose payout rate x sum(1/O) is nearest 1 (Method), in v2's frozen data rule.
+
+**Run 2 under v2 (git `6c3d564`, 2026-12-08): scored.** The common-factor fix above was made before v2 was
+frozen, so run 2, v2's first, ran the rule as frozen. On the owner's answer on #1294 (2026-12-08),
+`uv run horsetrack japan win-return` ran detached and alone on the host, its log
+`$HORSETRACK_DATA_DIR/reports/win-return/run-20261208T120841Z.log`. It froze `japan-win-return-v2`, spec sha256
+`b472ac2cd643...`, at 12:08:41Z before any store file was opened, and wrote its report at 14:15:33Z. All 46 outer
+folds were scored (BET and T-3, 2021-Q1 to 2026-Q3), and the family's 16 registry records are all `scored`, none
+failed. Store builds read (all 2003-2026): `runs/2003-2026@a55b9d275df96369`,
+`y_price/2003-2026@c33695c46a0a025f`, `attributes/BET+T-3@6d98bb020cec56e3`, `body_weight/BET+T-3@4141cd23e8b97773`,
+`connections/BET+T-3@6d9ad180b91f6da9`, `form/BET@154f5bbd88a8b02e`, `form/T-3@45d8aa7b184b41fb`,
+`jrdb/BET@fe9931ee6013bb11`, `jrdb/T-3@007e150c1eda9146`, `market/BET@3993f081eaca31d9`,
+`market/T-3@2af3bc34a12cd065`, `pedigree/BET@dad22a090d22a6d4`, `pedigree/T-3@f446462b11330a7f`,
+`workouts/BET+T-3@0d00f6e8a0e45780`. Development days only: no holdout day was read and the holdout was never
+opened. The private report is `$HORSETRACK_DATA_DIR/reports/win-return/japan-win-return-v2-b472ac2cd643bcd8.md`,
+with its returns, log-loss, nulls, dropped-race and bets tables as parquet files beside it; the fold models are
+under `$HORSETRACK_DATA_DIR/features/japan/models/condlogit/<decision>/japan-win-return-v2-b472ac2cd643bcd8/`.
+Every figure is there and in the registry records, none here (D21).
 
 ## Alternatives rejected and why
 
@@ -159,26 +175,29 @@ the first under v2, waits for the owner's restart; this section then gains it.
   the payout rate; the base board and its multiples need no such bound. For the same reason the common-factor
   choice is the multiple nearest 1, not the largest with payout rate x sum(1/O) >= 1: over the card runners or a
   subset of the board that sum falls below 1.
-- **A tree model (#1305).** The owner's amendment keeps this ticket on the ridge conditional logit first; the GBM
+- **A tree model (#1306).** The owner's amendment keeps this ticket on the ridge conditional logit first; the GBM
   challenger compares in margin space against the exported f.
 - **The earlier quarters as a diagnostic.** Their late tier is undefined and the challenger cannot be fitted; left
   to a follow-up so this family's variant count stays the frozen 16.
 
 ## What this rules out
 
-Nothing yet: run 1 (v1) failed before any record was scored, and v2 has not run (Variants tried). Once a run is
-scored, the following
-holds. Withheld (D21): the returns per ¥100, their intervals, the null returns, the log-loss gains and the dropped-race
-counts are in the private report and the registry records named above; this public report gives none. Read
-against the frozen rule, the betting row's interval says whether a flat Win bettor at the betting-time board with
-this model and feature set beats the takeout on the development quarters from 2021-Q1, and the ceiling bounds what
-a perfect price forecast could add; neither speaks for other models, features, pools or the holdout.
+Run 2 (v2) is scored; run 1 (v1) failed before any record was scored and rules out nothing (Variants tried).
+Withheld (D21): the returns per ¥100, their intervals, the null returns, the log-loss gains, the bet counts and the
+dropped-race counts are in the private report `japan-win-return-v2-b472ac2cd643bcd8.md` and the family's 16
+registry records; this public report gives none, nor which way any comparison fell. Read against the frozen rule,
+the betting row's interval decides whether a flat Win bettor at the betting-time board with this model and feature
+set beats the takeout on the development quarters 2021-Q1 to 2026-Q3 (its lower bound above 100), the paired
+log-loss gain whether the model beats both market nulls at the winner (its lower bound above 0), and the ceiling
+bounds what a perfect price forecast could add. None of it speaks for other models, features, pools or decisions,
+the quarters before 2021-Q1 or the holdout, and it is a single run (ledger).
 
 ## Leaderboard rows
 
 Sixteen rows per family version, one per variant, pool WIN, each with 16 variants searched (the frozen count,
 failures included). v1's sixteen rows (`japan-win-return-v1/<the same option>`) stay on the leaderboard,
-unmeasured (failed), and are kept; v2's rows, listed below, are added by its first run.
+unmeasured (failed), and are kept; v2's rows, listed below, were added by run 2 (scored, 2026-12-08), and the
+private leaderboard was regenerated after it.
 Every row is built on licensed sources, so it is listed here by option id only, with no rank or figure (D21); the
 ranks and shrunk values are in the private `reports/leaderboard-japan.md` after `uv run horsetrack japan
 leaderboard`, and the family's raw and shrunk returns in the private report. The ceiling's rows carry the
@@ -206,12 +225,15 @@ A variant that bets nowhere, or whose run failed, is listed unranked with no mea
 
 ## Follow-ups filed
 
-Proposed, not filed (the owner files tickets):
+Filed as `status:proposed` under epic #1185 (the owner promotes):
 
-- #1293's final-odds forecast as a third price, a later run of this frozen protocol (new variants, same family).
-- Wave 3's concepts (#1278) added as a later run once their fills are declared.
-- The earlier quarters (2016-Q1 to 2020-Q4) as a separate diagnostic family (main model, market nulls, no late
-  tier).
-- A store column for the Win share at d at BET (the store holds it only through the t5 level and the t5-to-d
-  phase from 2020-09-26), so a reader needs no data rule.
-- The GBM challenger (#1305) compared to the exported margins f on the same folds.
+- #1320: #1293's final-odds forecast as a third price, a later run of this frozen protocol (new variants, same
+  family).
+- #1321: wave 3's concepts (#1278) added as a later run once their fills are declared.
+- #1322: the earlier quarters (2016-Q1 to 2020-Q4) as a separate diagnostic family (main model, market nulls, no
+  late tier).
+- #1323: a store column for the Win share at d at BET (the store holds it only through the t5 level and the
+  t5-to-d phase from 2020-09-26), so a reader needs no data rule.
+- #1327: a ceiling whose p is conditioned on the final market too (this family's ceiling prices at the final odds
+  with p at d).
+- #1306: the GBM challenger compared to the exported margins f on the same folds.

@@ -349,7 +349,8 @@ Japan models (`countries/japan/models/`)
   stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
   concept's `fill_by_decision` (`Concept.fill_at(decision)`); private `reports/missing-values/`.
 - `studies/win_return.py` and `studies/win_return_run.py` (#1294, `horsetrack japan win-return`,
-  `docs/experiments/win-return-japan.md`): the first return study. One within-race conditional logit per decision
+  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v2` (scored by run 2
+  on 2026-12-08; v1's run failed, kept). One within-race conditional logit per decision
   (BET, T-3) on the wave 1+2 families with their declared fills, u = a ln q_d + c era ln q_d + b'x (a free, the
   #1291 late tier at its own inner-CV ridge), from 2003 and from 2020-09-26; flat ¥100 Win when p x O >= 1 at the
   board at d (and at the final odds, the never-playable ceiling), settled at the actual dividend (refunds, dead
