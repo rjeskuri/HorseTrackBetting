@@ -158,6 +158,7 @@ per family, each holding that family's runs.
 - [japan-watch-confirm-placebo-p2-flat](japan-watch-confirm-placebo-p2-flat.md)
 - [japan-watch-confirm-placebo-v1](japan-watch-confirm-placebo-v1.md)
 - [japan-watch-confirm-v1](japan-watch-confirm-v1.md)
+- [japan-win-return-v1](japan-win-return-v1.md)
 - [japan/131-exacta-breakage](japan--131-exacta-breakage.md)
 - [japan/131-exacta-category-b1-v1](japan--131-exacta-category-b1-v1.md)
 - [japan/131-exacta-category-b1-v2](japan--131-exacta-category-b1-v2.md)

@@ -348,6 +348,16 @@ Japan models (`countries/japan/models/`)
   protocol at T-3 for the families whose T-3 store differs from T-10 (`store_difference`, `compare_store`):
   stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
   concept's `fill_by_decision` (`Concept.fill_at(decision)`); private `reports/missing-values/`.
+- `studies/win_return.py` and `studies/win_return_run.py` (#1294, `horsetrack japan win-return`,
+  `docs/experiments/win-return-japan.md`): the first return study. One within-race conditional logit per decision
+  (BET, T-3) on the wave 1+2 families with their declared fills, u = a ln q_d + c era ln q_d + b'x (a free, the
+  #1291 late tier at its own inner-CV ridge), from 2003 and from 2020-09-26; flat ¥100 Win when p x O >= 1 at the
+  board at d (and at the final odds, the never-playable ceiling), settled at the actual dividend (refunds, dead
+  heats), against the raw and calibrated market, a market-only bettor matched on quarter x odds band and volume,
+  and cash; paired winner log loss beside the returns; every complete development quarter from 2021-Q1; #1292's
+  eligibility with the (b) races' would-be stake. `WinModel` persists each fold model (fills, standardisation,
+  coefficients, cutoff, source versions) and its per-runner p, f, b and u under
+  `features/japan/models/condlogit/<decision>/`; private `reports/win-return/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
