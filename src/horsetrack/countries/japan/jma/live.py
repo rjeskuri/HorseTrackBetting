@@ -38,7 +38,7 @@ import plistlib
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -67,7 +67,14 @@ START_INTERVAL_S = 600
 VALUES_FILE, POLLS_FILE, STATE_FILE, LOCK_FILE = (
     "values.jsonl", "polls.jsonl", "state.json", "poll.lock"
 )  # fmt: skip
-LAG_COLUMNS = ("station_id", "field", "interval_end_utc", "first_seen_utc", "lag_min", "error")
+LAG_COLUMNS = (
+    "station_id", "field", "interval_end_utc", "first_seen_utc", "lag_min", "error", "catch_up"
+)  # fmt: skip
+# A poll brackets an arrival only when the station's previous good poll is at most two 10-minute
+# polls before it; otherwise (a first poll, the overnight pause, a failure gap) only the intervals
+# ending at or after its previous 10-minute slot count as arrivals, older ones are catch-up.
+WATCHED_GAP = timedelta(minutes=20)
+SLOT = timedelta(minutes=10)
 SUMMARY_COLUMNS = ("station_id", "field", "n", "median_min", "p95_min", "max_min", "failures")
 COMPARE_COLUMNS = ("station_id", "interval_end_utc", "field", "live", "etrn")
 
@@ -313,39 +320,67 @@ def as_of(rows: pd.DataFrame, d: datetime) -> pd.DataFrame:
 # ------------------------------------------------------------------------- the lag log
 
 
+def _good_polls(store: Path) -> dict[str, list[pd.Timestamp]]:
+    """Per station the times of its successful polls (those that read its blocks), sorted."""
+    out: dict[str, list[pd.Timestamp]] = {}
+    for p in _read_jsonl(Path(store) / POLLS_FILE):
+        at = pd.Timestamp(p["now_utc"]).tz_convert("UTC")
+        for station in p.get("polled") or ():
+            out.setdefault(station, []).append(at)
+    return {s: sorted(v) for s, v in out.items()}
+
+
+def _catch_up(end: pd.Timestamp, seen: pd.Timestamp, good: list[pd.Timestamp]) -> bool:
+    """Whether the poll at `seen`, the first to see the interval ending at `end`, pulled it from the
+    past instead of watching it arrive (see WATCHED_GAP)."""
+    before = [t for t in good if t < seen]
+    if before and seen - before[-1] <= WATCHED_GAP:
+        return False
+    return end < seen.floor(SLOT) - SLOT
+
+
 def lag_log(store: Path) -> pd.DataFrame:
     """Per station, field and interval the first poll that saw the field with a value and its lag
-    (first_seen minus the interval end, minutes; error null), then one row per station failure
-    (that poll's time as first_seen_utc, the reason as error)."""
+    (first_seen minus the interval end, minutes; error null), `catch_up` true when the row's first
+    sighting did not watch it arrive (see WATCHED_GAP); then one row per station failure (that
+    poll's time as first_seen_utc, the reason as error)."""
     chosen = _chosen(store)
+    good = _good_polls(store)
     records: list[dict[str, Any]] = []
     if not chosen.empty:
         arrived = chosen[chosen["arrived"]]
         for e in arrived.itertuples(index=False):
             end = pd.Timestamp(e.interval_end_utc).tz_convert("UTC")
             first = pd.Timestamp(e.seen_utc).tz_convert("UTC")
+            row_seen = pd.Timestamp(e.row_seen_utc).tz_convert("UTC")
             lag = (first - end).total_seconds() / 60
+            catch_up = _catch_up(end, row_seen, good.get(e.station_id, []))
             records.append({"station_id": e.station_id, "field": e.field,
                             "interval_end_utc": end, "first_seen_utc": first,
-                            "lag_min": lag, "error": None})  # fmt: skip
+                            "lag_min": lag, "error": None, "catch_up": catch_up})  # fmt: skip
     for p in _read_jsonl(Path(store) / POLLS_FILE):
         for station, reason in p.get("failures") or ():
             records.append({"station_id": station, "field": None, "interval_end_utc": pd.NaT,
                             "first_seen_utc": pd.Timestamp(p["now_utc"]).tz_convert("UTC"),
-                            "lag_min": math.nan, "error": reason})  # fmt: skip
+                            "lag_min": math.nan, "error": reason,
+                            "catch_up": False})  # fmt: skip
     frame = pd.DataFrame(records, columns=list(LAG_COLUMNS))
     frame["lag_min"] = frame["lag_min"].astype("float64")
+    frame["catch_up"] = frame["catch_up"].astype(bool)
     for column in ("interval_end_utc", "first_seen_utc"):
         frame[column] = pd.to_datetime(frame[column], utc=True)
     return frame
 
 
 def lag_summary(log: pd.DataFrame) -> pd.DataFrame:
-    """Per station and field: n, the median, p95 (linear interpolation) and max lag in minutes, and
-    the station's failure rows; a station that only failed gets one row with no field and n 0."""
+    """Per station and field over the lag rows not flagged catch-up: n, the median, p95 (linear
+    interpolation) and max lag in minutes, and the station's failure rows; a station that only
+    failed gets one row with no field and n 0."""
     failed = log[log["error"].notna()]
     failures = failed.groupby("station_id").size().to_dict()
     lags = log[log["error"].isna()]
+    if "catch_up" in lags:
+        lags = lags[~lags["catch_up"].fillna(False).astype(bool)]
     records = []
     for (station, fld), group in lags.groupby(["station_id", "field"], sort=True):
         values = group["lag_min"].astype("float64").dropna().to_numpy()

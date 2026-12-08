@@ -339,7 +339,13 @@ row as the 10-minute table, with the time each value was first seen.
 - `lag_log(store)`: per station, field and interval the first poll that saw the field with a value
   (a number, or calm) and `lag_min` = first seen minus interval end; one row per failure (its poll
   time, the reason as `error`). `lag_summary(log)`: per station and field `n`, `median_min`,
-  `p95_min` (linear), `max_min` and the station's `failures`. The lag distribution goes into a
+  `p95_min` (linear), `max_min` and the station's `failures`, over the rows not flagged catch-up.
+- Catch-up (`catch_up` in the lag log, decided per row at the poll P that first saw it, interval
+  end E): when the station's previous good poll is at most `WATCHED_GAP` (20 min, two polls)
+  before P, the arrival is bracketed by the two polls and the row counts with its full lag, a late
+  row included. Otherwise (a station's first poll, the first after the overnight pause or a
+  failure gap) it counts only if E >= floor10(P) - 10 min; older rows are catch-up, still stored
+  and read by `read_live`, but not an arrival lag. The lag distribution goes into a
   ledger row after the first logged race day.
 - `compare_with_etrn(live_rows, etrn_rows)`: per interval both sides have, one row per value that
   differs (NaN on both sides is equal), over the fields bosai carries: the parity alarm and the

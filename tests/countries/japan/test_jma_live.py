@@ -379,6 +379,151 @@ def test_the_lag_log_times_each_field_from_its_first_value(world: World) -> None
     assert row["first_seen_utc"] == pd.Timestamp(first)
 
 
+# Catch-up rows (review of #1280). A poll only watches an interval arrive when the interval ended
+# no earlier than the poll's previous 10-minute slot (floor10(poll) - 10 min) and, when the station
+# had an earlier successful poll, not before that poll. Rows a poll pulls from older intervals (a
+# station's first poll, the first poll after a failure gap or the overnight pause) are catch-up:
+# stored and read by read_live as usual, but no arrival lag. lag_log may drop them or keep them
+# flagged `catch_up=True`; either way lag_summary leaves them out.
+
+
+def counted_lags(log: pd.DataFrame, fld: str = "temp_c") -> dict[pd.Timestamp, float]:
+    """The lag rows that count as arrivals for one field: error null and not flagged catch-up."""
+    rows = log[log["error"].isna() & (log["field"] == fld)]
+    if "catch_up" in rows:
+        rows = rows[~rows["catch_up"].fillna(False).astype(bool)]
+    return {r["interval_end_utc"]: r["lag_min"] for _, r in rows.iterrows()}
+
+
+def summary_of(store: Path, fld: str = "temp_c") -> pd.Series:
+    summary = live().lag_summary(live().lag_log(store))
+    return summary[(summary["station_id"] == "1133") & (summary["field"] == fld)].iloc[0]
+
+
+def test_a_stations_first_poll_counts_only_the_intervals_it_saw_arrive(world: World) -> None:
+    # first poll ever at 08:57 JST: the 06 block brings 06:00..08:50 JST
+    times = [f"{h:02d}:{m:02d}" for h in (6, 7, 8) for m in range(0, 60, 10)]
+    world.site.latest = "2024-12-14T08:50:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_06")] = block("2024-12-14", times)
+    live().poll(["1133"], now_utc=utc("2024-12-13T23:57:00Z"), store=world.store)
+
+    assert len(live().read_live(world.store)) == 18  # every row is still stored
+    log = live().lag_log(world.store)
+    # 08:40 and 08:50 JST could be seen arriving; 06:00..08:30 JST (lags 27..177) are catch-up
+    expected = {ts("2024-12-13T23:40Z"): 17.0, ts("2024-12-13T23:50Z"): 7.0}
+    for fld in FIELDS:
+        assert counted_lags(log, fld) == expected, fld
+    temp = summary_of(world.store)
+    assert temp["n"] == 2 and temp["median_min"] == 12.0 and temp["max_min"] == 17.0
+
+
+def test_the_first_poll_after_the_overnight_pause_counts_only_fresh_intervals(world: World) -> None:
+    sat = [f"{h:02d}:{m:02d}" for h in (15, 16) for m in range(0, 60, 10)][:10]  # 15:00..16:30
+    world.site.latest = "2024-12-14T16:30:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_15")] = block("2024-12-14", sat)
+    live().poll(["1133"], now_utc=utc("2024-12-14T07:37:00Z"), store=world.store)  # Sat 16:37
+
+    # Sunday 06:07 JST: state holds Saturday's 16:30, so Sat 15/18/21 and Sun 00/03/06 are read
+    world.site.latest = "2024-12-15T06:00:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_15")] = block(
+        "2024-12-14", [*sat, "16:40", "16:50", "17:50"]
+    )
+    world.site.blocks[(TOK_AMDNO, "20241214_18")] = block("2024-12-14", ["18:00", "20:50"])
+    world.site.blocks[(TOK_AMDNO, "20241214_21")] = block("2024-12-14", ["23:50"])
+    world.site.blocks[(TOK_AMDNO, "20241215_00")] = block("2024-12-15", ["00:00", "02:50"])
+    world.site.blocks[(TOK_AMDNO, "20241215_03")] = block("2024-12-15", ["03:00", "05:50"])
+    world.site.blocks[(TOK_AMDNO, "20241215_06")] = block("2024-12-15", ["06:00"])
+    report = live().poll(["1133"], now_utc=utc("2024-12-14T21:07:00Z"), store=world.store)
+    assert report.polled == ["1133"]
+
+    rows = live().read_live(world.store)
+    assert len(rows) == 10 + 3 + 2 + 1 + 2 + 2 + 1  # the overnight rows are stored all the same
+    assert ts("2024-12-14T07:40Z") in set(rows["interval_end_utc"])  # Sat 16:40, seen on Sunday
+    # Saturday's poll saw 16:20 and 16:30 arrive; Sunday's saw 05:50 and 06:00, nothing older
+    assert counted_lags(live().lag_log(world.store)) == {
+        ts("2024-12-14T07:20Z"): 17.0,
+        ts("2024-12-14T07:30Z"): 7.0,
+        ts("2024-12-14T20:50Z"): 17.0,
+        ts("2024-12-14T21:00Z"): 7.0,
+    }
+    temp = summary_of(world.store)
+    assert temp["n"] == 4 and temp["max_min"] == 17.0
+
+
+def test_a_poll_after_a_failure_gap_counts_only_fresh_intervals(world: World) -> None:
+    day = "2024-12-14"
+    world.site.latest = "2024-12-14T14:50:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_12")] = {
+        jst_key(day, "14:30"): obs(temp=10.0),
+        jst_key(day, "14:50"): obs(temp=10.1),  # 14:40 is missing from this poll's block
+    }
+    live().poll(["1133"], now_utc=utc("2024-12-14T05:57:00Z"), store=world.store)
+
+    world.site.blocks[(TOK_AMDNO, "20241214_12")] = 404
+    for latest, now in (("15:00", "06:07"), ("15:10", "06:17"), ("15:20", "06:27")):
+        world.site.latest = f"2024-12-14T{latest}:00+09:00"
+        report = live().poll(["1133"], now_utc=utc(f"2024-12-14T{now}:00Z"), store=world.store)
+        assert [s for s, _ in report.failures] == ["1133"]
+
+    world.site.latest = "2024-12-14T15:30:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_12")] = {
+        jst_key(day, "14:30"): obs(temp=10.0),
+        jst_key(day, "14:40"): obs(temp=10.05),
+        jst_key(day, "14:50"): obs(temp=10.1),
+    }
+    world.site.blocks[(TOK_AMDNO, "20241214_15")] = block(day, ["15:00", "15:10", "15:20", "15:30"])
+    report = live().poll(["1133"], now_utc=utc("2024-12-14T06:37:00Z"), store=world.store)
+    assert report.polled == ["1133"]
+
+    assert len(live().read_live(world.store)) == 7
+    log = live().lag_log(world.store)
+    # 14:30 JST (first poll, too old), 14:40 (ended before the last good poll), 15:00 and 15:10
+    # (lags 37 and 27 across the gap) are catch-up; 14:50, 15:20 and 15:30 were seen arriving
+    assert counted_lags(log) == {
+        ts("2024-12-14T05:50Z"): 7.0,
+        ts("2024-12-14T06:20Z"): 17.0,
+        ts("2024-12-14T06:30Z"): 7.0,
+    }
+    assert len(log[log["error"].notna()]) == 3  # the failures are still logged
+    temp = summary_of(world.store)
+    assert temp["n"] == 3 and temp["max_min"] == 17.0 and temp["failures"] == 3
+
+
+# ------------------------------------------------------------------------- corrections
+
+
+def test_a_correction_keeps_the_first_value_and_a_later_field_is_unseen_before_it_came(
+    world: World,
+) -> None:
+    day = "2024-12-14"
+    world.site.blocks[(TOK_AMDNO, "20241214_15")] = {
+        jst_key(day, "15:40"): obs(temp=9.0, precip=None),  # rain not in yet
+        jst_key(day, "15:50"): obs(temp=9.5),
+    }
+    first, second = utc("2024-12-14T06:57:00Z"), utc("2024-12-14T07:07:00Z")
+    live().poll(["1133"], now_utc=first, store=world.store)
+    world.site.latest = "2024-12-14T16:00:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_15")] = {
+        jst_key(day, "15:40"): obs(temp=9.9, precip=0.5),  # temp corrected, rain arrives
+        jst_key(day, "15:50"): obs(temp=9.5),
+        jst_key(day, "16:00"): obs(temp=9.4),
+    }
+    live().poll(["1133"], now_utc=second, store=world.store)
+
+    rows = live().read_live(world.store)
+    row = rows_by_end(rows)[ts("2024-12-14T06:40Z")]
+    assert row["temp_c"] == 9.0  # the first value is kept over the later correction
+    assert row["precip_mm"] == 0.5
+    assert row["first_seen_utc"] == pd.Timestamp(first)
+
+    before = rows_by_end(live().as_of(rows, utc("2024-12-14T07:00:00Z")))
+    got = before[ts("2024-12-14T06:40Z")]
+    assert got["temp_c"] == 9.0
+    assert math.isnan(got["precip_mm"]) and got["precip_mm_q"] == "unseen"
+    after = rows_by_end(live().as_of(rows, second))[ts("2024-12-14T06:40Z")]
+    assert after["precip_mm"] == 0.5 and after["precip_mm_q"] != "unseen"
+
+
 def lag_frame(rows: list[tuple[str, Any, float, Any]]) -> pd.DataFrame:
     end = ts("2024-12-14T06:00Z")
     return pd.DataFrame(
