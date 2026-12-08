@@ -80,6 +80,12 @@ LATEST_PATH = "/bosai/amedas/data/latest_time.txt"
 BLOCK_PATH = re.compile(r"/bosai/amedas/data/point/(\d{5})/(\d{8}_\d{2})\.json")
 TOK_AMDNO, KYO_AMDNO = "44116", "61326"  # stations 1133 (Fuchu) and 0598 (Kyotanabe)
 FIELDS = ("precip_mm", "temp_c", "humidity_pct", "wind_ms", "wind_dir_deg")
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _plain(text: str) -> str:
+    """CLI output without ANSI escapes: typer colours help under CI (GITHUB_ACTIONS)."""
+    return _ANSI.sub("", text)
 
 
 def live():
@@ -758,5 +764,5 @@ def test_the_launch_agent_runs_the_live_poll_every_ten_minutes(
     assert printed.exit_code == 0, printed.output
     assert plistlib.loads(printed.output.encode("utf-8")) == job
     helped = runner.invoke(app, ["japan", "weather", "live", "--help"])
-    assert helped.exit_code == 0 and "--install-launchd" in helped.output
+    assert helped.exit_code == 0 and "--install-launchd" in _plain(helped.output)
     assert not (tmp_path / "Library").exists()
