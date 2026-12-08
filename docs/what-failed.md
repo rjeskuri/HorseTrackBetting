@@ -76,7 +76,10 @@ Late board and timing (licensed data, figures withheld):
 - #1135 (`japan-nowcast-tn-v2`; v1 superseded: it trained and bet on repeated boards): a learned final-price
   forecast used as the betting price. Every learned variant bets worse than the random walk (the decision board
   itself); as a forecast it is a separate question, reported apart. Figures:
-  `reports/nowcast-tn/japan-nowcast-tn-v2-1dc88ab595a2-20261205T022712Z.md`. Reopen: no; use the board.
+  `reports/nowcast-tn/japan-nowcast-tn-v2-1dc88ab595a2-20261205T022712Z.md`. Reopen: no; use the board. The
+  forecast question is measured by #1293 (`japan-final-odds-forecast-bet-v1`: the whole store's residual on the
+  random walk at BET, `docs/experiments/final-odds-forecast-japan.md`, figures in `reports/final-odds/`); the
+  betting-price question is #1294's, on that study's exported forecast.
 - #792 (owner decision 3a, 2026-11-29): JRA-VAN history captures stamped at T-1 and T-0 are post-close. Any
   result that read them as a pre-off board is look-ahead; history checkpoints are T-11 and T-6 at stamp plus lag.
 - #832 (`japan-tyb-lag-v1`): the release-lag study gave JRDB TYB no release rule, so TYB stays a label,
