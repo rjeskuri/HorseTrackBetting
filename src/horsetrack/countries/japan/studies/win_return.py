@@ -2,11 +2,11 @@
 real dividend, against the market nulls and the perfect-price ceiling (#1294, epic #1185).
 
 A study frame (one per decision) has one row per card runner at the decision d: race_id, horse_id,
-race_date, meeting_id (the venue on the day, D7's cluster), odds_d (the Win odds on the board
-available at d; NaN when the runner has no price there), final_odds (NaN for a runner scratched
-after d), won (dead heats co-win), win_dividend (per ¥100 on a winner, NaN on a loser), starter
-(False: scratched after d, its bet refunded) and the families' feature columns. q_d is 1/odds_d
-normalised over the race's priced runners.
+race_date, meeting_id (the venue on the day, D7's cluster), odds_d (the Win odds the board
+available at d displayed, on the 0.1 grid; NaN when the runner has no price there), final_odds
+(NaN for a runner scratched after d), won (dead heats co-win), win_dividend (per ¥100 on a winner,
+NaN on a loser), starter (False: scratched after d, its bet refunded) and the families' feature
+columns. q_d is 1/odds_d normalised over the race's priced runners.
 
 - The policy (frozen, no margin grid): `stakes(p, odds)` is STAKE where p x odds >= 1, else 0 (a
   NaN or infinite p or price is no bet); `place_bets(frame, p, price=)` reads the price's column
@@ -84,7 +84,9 @@ from horsetrack.countries.japan.studies.training_span import (
 )
 
 TICKET = 1294
-FAMILY_ID = "japan-win-return-v1"
+# v1 (spec sha256 d6db15b2..., 16 failed records) priced the board at d as payout_rate / share,
+# which overstates the displayed price under breakage; v2 rebuilds the displayed price (#1294).
+FAMILY_ID = "japan-win-return-v2"
 HYPOTHESIS_ID = "E1294"
 STAKE = 100.0
 WIN_PAYOUT_RATE = 0.80  # config/jra.yaml: Win takeout 0.20 since 2014-06-07 (every scored race)

@@ -1,6 +1,7 @@
 # Experiment report: the first Win return study at the betting-time decision (Japan, #1294)
 
-Ticket #1294 (epic #1185). Family `japan-win-return-v1` (hypothesis `E1294`), modules `studies/win_return.py`
+Ticket #1294 (epic #1185). Family `japan-win-return-v2` (hypothesis `E1294`; `japan-win-return-v1` kept with its
+failed run, see Variants tried), modules `studies/win_return.py`
 (the machinery) and `studies/win_return_run.py` (the run on the feature store), command
 `horsetrack japan win-return`. **Nothing is adopted** (D16, D17, D19): every variant is a registry record and a
 leaderboard row, no holdout is opened and no stake follows.
@@ -41,7 +42,7 @@ lower bound above 0. Every other variant is reported beside it and ranked on the
 - **Pre-registration.** `win_return_run.study_spec()` (models, decisions, prices, the rule, the families and their
   declared fills, the late tier, the grids, inner splits, embargo, the scored quarters, D7's bootstrap with seed
   1294, the matched bettor's odds edges and seeds, the data rules, the quarters earlier studies read and what
-  this run leaves out) is frozen on `japan-win-return-v1` with `freeze_family` before any store file is opened;
+  this run leaves out) is frozen on `japan-win-return-v2` with `freeze_family` before any store file is opened;
   `score_study` refuses (`SpecNotFrozen`) unless the registry holds exactly that spec.
 - **Data.** Per decision, the feature store at BET and at T-3, 2003 to 2026, column-scoped, holdout days dropped
   in the scan; the frame's `long/runs` (`venue`, `finish_pos`, `is_scratched`, through
@@ -49,9 +50,16 @@ lower bound above 0. Every other variant is reported beside it and ranked on the
   development races only). **The board at d** is the Win share of the board out by the instant d: at T-3 the
   store's t3 level; at BET the t5 level plus the t5-to-d phase, and before 2020-09-26 (the late tier
   `source_not_yet_existing`, JRA-VAN's last pre-close board carried) the t2 level, checked against the late share
-  wherever that identifies the share at d (the count is in the private report). The board's odds are the Win
-  payout rate (0.80, `config/jra.yaml`) over the share, up to breakage; q_d is the share renormalised over the
-  race's priced runners. A runner priced at d and scratched later stays in the choice set and is refunded.
+  wherever that identifies the share at d (the count is in the private report). **The board's odds O_d** are the
+  prices the board displayed, rebuilt from the shares (`win_return_run.displayed_odds`): the store's share is
+  q = (1/O) / sum(1/O) over the board, so within a race every displayed price is one common scale over q, and JRA
+  displays every Win price rounded down to the 0.1 grid. Per race the favourite's price is searched up the grid
+  from 1.0, and the first scale that puts every priced runner within a relative 2e-7 of the grid (each price is
+  read through float32), no price above 9999.9, gives the board; the rebuild does not use the payout rate. A
+  race no scale fits falls back to the payout rate (0.80, `config/jra.yaml`) over the share, rounded down to the
+  grid: an upper bound on the displayed price, flagged, and counted per decision and quarter in the private
+  report. q_d is 1/O_d renormalised over the race's priced runners. A runner priced at d and scratched later
+  stays in the choice set and is refunded.
 - **Eligibility (#1292).** A race is dropped when (a) fewer than two runners are priced at d (checked first) or
   (b) no winner is among them; a dropped race is never trained on, predicted, bet or settled, and each (b) race of
   a scored quarter carries the stake the betting row would have placed. Both are listed by reason and quarter in
@@ -91,7 +99,8 @@ lower bound above 0. Every other variant is reported beside it and ranked on the
   this family.
 - **Artifacts.** Per decision, model and fold, `WinModel` (fills, standardisation, coefficients, decision, training
   cutoff, source versions) and its per-runner p, f, b and u under
-  `$HORSETRACK_DATA_DIR/features/japan/models/condlogit/<decision>/japan-win-return-v1-<spec>/`.
+  `$HORSETRACK_DATA_DIR/features/japan/models/condlogit/<decision>/japan-win-return-v2-<spec>/` (run 1's under
+  `japan-win-return-v1-<spec>/`).
 - **Records.** One registry record per variant, models x decisions x prices x rules (4 x 2 x 2 x 1 = 16),
   failures included, each with its development return per ¥100 (and bounds, bets, meetings), its per-quarter
   returns and, for the fitted models, its log-loss gains; every one marked with the licensed sources. A crash after
@@ -99,17 +108,27 @@ lower bound above 0. Every other variant is reported beside it and ranked on the
 
 ## Variants tried
 
-The frozen 16 variants (4 models x 2 decisions x 2 prices x 1 rule), spec sha256 `d6db15b2fb89...` frozen on
-2026-12-07 before any store file was opened.
+The frozen 16 variants (4 models x 2 decisions x 2 prices x 1 rule), first frozen as `japan-win-return-v1`, spec
+sha256 `d6db15b2fb89...`, on 2026-12-07 before any store file was opened.
 
-**Run 1 (git `d13235f`, started 2026-12-07T21:55Z): failed.** The store read completed for both decisions (its
+**Run 1 under v1 (git `d13235f`, started 2026-12-07T21:55Z): failed.** v1 priced the board at d as the payout
+rate over the share, 0.80 / q. The store read completed for both decisions (its
 counts are in the private log, and the BET data rule before 2020-09-26 was checked against the late share with no
 mismatch). The run scored 36 of the 46 outer folds, BET 2021-Q1 to 2026-Q3 and T-3 2021-Q1 to 2024-Q1, and was then
 killed by the host on 2026-12-08 at 10:31Z (SIGKILL under system memory pressure, with three studies sharing the
 machine). The study appends its records once every fold is scored, so the kill recorded no result. Sixteen failed
 records, one per variant with a scored run's identity, were appended afterwards with the reason. The 36 folds'
-models and per-runner p, f, b and u are on disk under the data dir. No figure exists yet. A rerun of the same frozen
-spec adds the scored records, and this section then gains run 2.
+models and per-runner p, f, b and u are on disk under the data dir. No figure exists yet. v1 is not rerun: review
+found its board price biased (below).
+
+**v2: the displayed price (review of #1314, 2026-12-08).** The store's share is q = (1/O) / sum(1/O) over the
+displayed board, and JRA rounds every displayed Win price down to the 0.1 grid (breakage), so v1's 0.80 / q =
+O x 0.80 x sum(1/O), and breakage makes 0.80 x sum(1/O) >= 1 on a full board: v1's price overstated the displayed
+one in most races, so the frozen rule p x O_d >= 1 backed runners whose real board price gave p x O < 1, and the
+matched bettor's odds bands moved with it. v2 rebuilds the displayed price from the shares (Method, Data) and
+changes nothing else. A change to the frozen data rule is a new family version: `japan-win-return-v2`, the same 16
+variants, frozen by the run before any store file is opened; v1 keeps its spec and its 16 failed records. Run 2,
+the first under v2, waits for the owner's restart; this section then gains it.
 
 ## Alternatives rejected and why
 
@@ -121,9 +140,14 @@ spec adds the scored records, and this section then gains run 2.
   the calibrated market null is that slope alone.
 - **Training on the starters only.** At d nobody knows who will be scratched; the choice set is the runners priced
   at d, and a late scratch is refunded.
-- **The odds at d read from the raw boards.** The store keeps shares (no pool totals), and the board's odds are
-  the payout rate over the share up to breakage; reading the frame's boards would duplicate the store's
-  availability rules outside it.
+- **The odds at d read from the raw boards.** The store keeps shares (no pool totals), and the displayed prices
+  are one common scale over the shares, rebuilt exactly on the 0.1 grid; reading the frame's boards would
+  duplicate the store's availability rules outside it.
+- **The payout rate over the share (v1's rule).** It overstates the displayed price by the board's breakage
+  (Variants tried); it survives only as the declared fallback, rounded down to the grid, for a race no scale fits.
+- **A scale bounded by the payout rate (the largest scale at most 0.80 that fits).** A share renormalised over a
+  subset of the board has its scale above the payout rate, and the displayed price does not depend on the payout
+  rate; the first scale from a 1.0 favourite needs no such bound.
 - **A tree model (#1305).** The owner's amendment keeps this ticket on the ridge conditional logit first; the GBM
   challenger compares in margin space against the exported f.
 - **The earlier quarters as a diagnostic.** Their late tier is undefined and the challenger cannot be fitted; left
@@ -131,7 +155,8 @@ spec adds the scored records, and this section then gains run 2.
 
 ## What this rules out
 
-Nothing yet: run 1 failed before any record was scored (Variants tried). Once a run is scored, the following
+Nothing yet: run 1 (v1) failed before any record was scored, and v2 has not run (Variants tried). Once a run is
+scored, the following
 holds. Withheld (D21): the returns per ¥100, their intervals, the null returns, the log-loss gains and the dropped-race
 counts are in the private report and the registry records named above; this public report gives none. Read
 against the frozen rule, the betting row's interval says whether a flat Win bettor at the betting-time board with
@@ -140,31 +165,31 @@ a perfect price forecast could add; neither speaks for other models, features, p
 
 ## Leaderboard rows
 
-Sixteen rows, one per variant, pool WIN, each with 16 variants searched (the frozen count, failures included).
-After run 1 every row is unmeasured (failed); a scored rerun supersedes them (rows resolve per option id to the
-latest record).
+Sixteen rows per family version, one per variant, pool WIN, each with 16 variants searched (the frozen count,
+failures included). v1's sixteen rows (`japan-win-return-v1/<the same option>`) stay on the leaderboard,
+unmeasured (failed), and are kept; v2's rows, listed below, are added by its first run.
 Every row is built on licensed sources, so it is listed here by option id only, with no rank or figure (D21); the
 ranks and shrunk values are in the private `reports/leaderboard-japan.md` after `uv run horsetrack japan
 leaderboard`, and the family's raw and shrunk returns in the private report. The ceiling's rows carry the
 selection `look_ahead` (never playable); every other row `decision_time`. The public `docs/leaderboard/japan.md`
 is not regenerated by this PR (a rebuild would also carry every other family's newer runs).
 
-- `japan-win-return-v1/condlogit_from_2003:BET:board_at_d:p_x_odds_ge_1` (the pre-declared betting row)
-- `japan-win-return-v1/condlogit_from_2003:BET:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2003:T-3:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2003:T-3:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2020_09_26:BET:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2020_09_26:BET:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2020_09_26:T-3:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/condlogit_from_2020_09_26:T-3:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/market:BET:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/market:BET:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/market:T-3:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/market:T-3:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/calibrated_market:BET:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/calibrated_market:BET:final_odds_ceiling:p_x_odds_ge_1`
-- `japan-win-return-v1/calibrated_market:T-3:board_at_d:p_x_odds_ge_1`
-- `japan-win-return-v1/calibrated_market:T-3:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2003:BET:board_at_d:p_x_odds_ge_1` (the pre-declared betting row)
+- `japan-win-return-v2/condlogit_from_2003:BET:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2003:T-3:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2003:T-3:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2020_09_26:BET:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2020_09_26:BET:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2020_09_26:T-3:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/condlogit_from_2020_09_26:T-3:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/market:BET:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/market:BET:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/market:T-3:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/market:T-3:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/calibrated_market:BET:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/calibrated_market:BET:final_odds_ceiling:p_x_odds_ge_1`
+- `japan-win-return-v2/calibrated_market:T-3:board_at_d:p_x_odds_ge_1`
+- `japan-win-return-v2/calibrated_market:T-3:final_odds_ceiling:p_x_odds_ge_1`
 
 A variant that bets nowhere, or whose run failed, is listed unranked with no measured return (D16).
 

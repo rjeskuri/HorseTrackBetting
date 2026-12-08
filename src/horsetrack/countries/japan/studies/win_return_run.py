@@ -13,11 +13,21 @@
   `BOOTSTRAP_SEED`; `ODDS_EDGES` and `NULL_SEEDS` for the matched bettor; the Win payout rate of
   `config/jra.yaml`; plus the data rules, the sources, the quarters earlier studies already read
   and what this run leaves out (wave 3, #1293's forecast, the earlier-quarter diagnostic).
+- `displayed_odds(share, race_id, payout_rate=)`: the Win price each runner's board displayed,
+  rebuilt from the store's shares. A share is q = (1/O) / sum(1/O) over the board
+  (`features/market.py`), and JRA rounds every displayed price O down to the 0.1 grid (breakage),
+  so payout_rate / q = O x payout_rate x sum(1/O) overstates O (family v1's rule). Per race the
+  favourite's price is searched up the grid from 1.0 and the first common scale that puts every
+  priced runner within GRID_TOLERANCE (relative) of the grid, no price above 9999.9, gives the
+  displayed prices; any scale works, so the result does not depend on payout_rate. A race no scale
+  fits falls back, flagged: payout_rate / q rounded down to the grid, an upper bound on the
+  displayed price.
 - `load_frames(spec, counts)`: per decision, per year from 2003 to the last quarter's, the store
   files of every family's concept at the decision (column-scoped, holdout days dropped in the scan),
   the frame's runs (`venue`, `finish_pos`, `is_scratched`, through `holdout.development_filter`)
   and its `y_price` labels (`y_final_win_odds`, `y_win_dividend`, read only for the development
-  races kept), as `win_return`'s study frames (`ln_share_at_d` gives the board at d).
+  races kept), as `win_return`'s study frames (`ln_share_at_d` gives the board at d,
+  `displayed_odds` its prices); `counts` gets the fallback races per quarter.
 - `run_study(...)`: refuses an `out_dir` inside the repository, freezes the spec before `load(spec)`
   is called, scores (`win_return.score_study`: one record per variant, the fold models under
   `win_return.model_dir`) and writes the private report through `write_report` under `out_dir`. A
@@ -86,6 +96,15 @@ BOOTSTRAP_SEED = 1294
 ODDS_EDGES = (2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0, 55.0, 100.0)
 NULL_SEEDS = (1, 2, 3, 4, 5)
 BET_PRE_LATE = "win_ln_share_t2"
+TENTHS = 10.0  # JRA displays Win prices on the 0.1 grid, rounded down (breakage)
+MIN_TENTHS = 10  # the lowest Win price a board displays, 1.0
+MAX_TENTHS = 99_999  # the search's cap: no displayed price above 9999.9
+# Relative distance from the grid a rebuilt price may have: each price is read through float32
+# (half an ulp, 6e-8, each), and a ratio of two of them doubles that; a looser tolerance with an
+# uncapped search finds false scales for boards that are off the grid.
+GRID_TOLERANCE = 2e-7
+SEARCH_BLOCK = 128  # candidate favourite prices tried at once
+BY_QUARTER = "fallback_races_by_quarter"  # the load tally's fallback races per quarter
 RUN_COLUMNS = ("venue", "finish_pos", "is_scratched")
 PRICE_COLUMNS = ("y_final_win_odds", "y_win_dividend")
 ALREADY_READ = {
@@ -100,8 +119,12 @@ DATA_RULES = {
     "board_at_d": "the market concept's Win ln share of the board out by the instant d: at T-3 "
     "win_ln_share_t3; at BET win_ln_share_t5 + win_phase_t5_d, and before 2020-09-26 (the phase "
     "source_not_yet_existing, JRA-VAN's last pre-close board carried) win_ln_share_t2",
-    "odds_d": "payout_rate / share at d (the board's odds up to its breakage); q_d is the "
-    "share renormalised over the race's priced runners",
+    "odds_d": "the Win price the board at d displayed, rebuilt per race from the shares at d: "
+    "the first common scale, searching the favourite's price up the 0.1 grid from 1.0, that "
+    "puts every priced runner within a relative 2e-7 of the 0.1 grid with no price above "
+    "9999.9; a race no scale fits falls back to payout_rate / share rounded down to the 0.1 grid "
+    "(an upper bound on the displayed price), its races counted per quarter; q_d is 1/odds_d "
+    "renormalised over the race's priced runners",
     "rows": "every card runner of the store; priced at d when the share at d is present; a "
     "runner priced at d and scratched later is in the choice set and refunded",
     "won": "frame long/runs finish_pos == 1 (dead heats co-win)",
@@ -222,6 +245,52 @@ def ln_share_at_d(frame: pd.DataFrame, decision: str) -> np.ndarray:
     return np.where(early, frame[BET_PRE_LATE].to_numpy(dtype=float), late)
 
 
+def _grid_prices(share: np.ndarray) -> np.ndarray | None:
+    """One race's displayed prices from its priced runners' shares: the first favourite's price
+    on the grid from 1.0 whose scale puts every runner within GRID_TOLERANCE of the grid, no
+    price above MAX_TENTHS; None when no scale does (or a single share fixes none)."""
+    if len(share) < 2:
+        return None
+    ratio = share.max() / share  # each runner's price over the favourite's
+    top = int(MAX_TENTHS * (1.0 + GRID_TOLERANCE) / ratio.max())
+    for start in range(MIN_TENTHS, top + 1, SEARCH_BLOCK):
+        favourite = np.arange(start, min(start + SEARCH_BLOCK, top + 1), dtype=float)
+        tenths = favourite[:, None] * ratio[None, :]
+        fits = (np.abs(tenths - np.rint(tenths)) <= GRID_TOLERANCE * tenths).all(axis=1)
+        if fits.any():
+            return np.rint(tenths[fits.argmax()]) / TENTHS
+    return None
+
+
+def displayed_odds(
+    share: np.ndarray, race_id: np.ndarray, *, payout_rate: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per row the Win price its race's board displayed, rebuilt from the shares q (module
+    docstring), and whether the race fell back to payout_rate / q rounded down to the 0.1 grid.
+    A NaN share is unpriced (NaN odds, not a fallback); a race's rows need not be contiguous."""
+    share = np.asarray(share, dtype=float)
+    odds = np.full(len(share), np.nan)
+    fallback = np.zeros(len(share), dtype=bool)
+    rows = np.flatnonzero(np.isfinite(share) & (share > 0))
+    if not len(rows):
+        return odds, fallback
+    codes, _ = pd.factorize(np.asarray(race_id, dtype=object)[rows])
+    order = np.argsort(codes, kind="stable")
+    for race in np.split(rows[order], np.flatnonzero(np.diff(codes[order])) + 1):
+        prices = _grid_prices(share[race])
+        if prices is None:
+            odds[race] = np.floor(payout_rate / share[race] * TENTHS) / TENTHS
+            fallback[race] = True
+        else:
+            odds[race] = prices
+    return odds, fallback
+
+
+def _quarter(race_date: pd.Series) -> pd.Series:
+    days = pd.to_datetime(race_date)
+    return days.dt.year.astype(str) + "Q" + days.dt.quarter.astype(str)
+
+
 def store_builds(spec: Mapping) -> dict[str, str]:
     """Each concept's build identity at each decision and the frame tables': hashes over the
     manifests and build records of the years read."""
@@ -287,6 +356,15 @@ def _load_year(spec: Mapping, decision: str, year: int, tally: dict) -> pd.DataF
         tally["bet_t2_rule_mismatch"] = tally.get("bet_t2_rule_mismatch", 0) + int(
             (np.abs(implied - ln_d)[check] > 1e-4).sum()
         )
+    odds_d, fallback = displayed_odds(
+        np.exp(ln_d), frame["race_id"].to_numpy(), payout_rate=spec["payout_rate"]
+    )
+    fell_back = frame.loc[fallback, ["race_id"]].assign(quarter=_quarter(frame["race_date"]))
+    tally["fallback_races"] = tally.get("fallback_races", 0) + int(fell_back["race_id"].nunique())
+    tally["fallback_rows"] = tally.get("fallback_rows", 0) + int(fallback.sum())
+    by_quarter = tally.setdefault(BY_QUARTER, {})
+    for quarter, races in fell_back.groupby("quarter")["race_id"].nunique().items():
+        by_quarter[quarter] = by_quarter.get(quarter, 0) + int(races)
     out = pd.DataFrame(
         {
             "race_id": frame["race_id"].astype(str).to_numpy(),
@@ -297,7 +375,7 @@ def _load_year(spec: Mapping, decision: str, year: int, tally: dict) -> pd.DataF
                 + ":"
                 + frame["venue"].astype(str)
             ).to_numpy(),
-            "odds_d": spec["payout_rate"] / np.exp(ln_d),
+            "odds_d": odds_d,
             "final_odds": pd.to_numeric(frame["y_final_win_odds"]).to_numpy(dtype=float),
             "won": (pd.to_numeric(frame["finish_pos"], errors="coerce") == 1).to_numpy(),
             "win_dividend": pd.to_numeric(frame["y_win_dividend"]).to_numpy(dtype=float),
@@ -466,7 +544,27 @@ def render_report(
         "",
         "## Data",
         "",
-        markdown_table([{"decision": d, **v} for d, v in counts.items()]),
+        markdown_table(
+            [
+                {"decision": d, **{k: x for k, x in v.items() if k != BY_QUARTER}}
+                for d, v in counts.items()
+            ]
+        ),
+        "",
+        "### Races priced by the fallback, per decision and quarter",
+        "",
+        "No common scale put these races' shares on the 0.1 grid, so every priced runner's odds_d "
+        "is payout_rate / q rounded down to the grid: an upper bound on the price the board "
+        "displayed (breakage rounds each displayed price down), so the rule may back a runner "
+        "whose displayed price gave p x O < 1.",
+        "",
+        markdown_table(
+            [
+                {"decision": d, "quarter": quarter, "races": races}
+                for d, v in counts.items()
+                for quarter, races in sorted(v.get(BY_QUARTER, {}).items())
+            ]
+        ),
         "",
         *wave1.render_dropped(result.dropped.drop(columns=["would_be_stake"])),
         "### The stake the betting row would have placed on the (b) races (never settled)",
