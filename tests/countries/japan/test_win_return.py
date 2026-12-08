@@ -107,9 +107,8 @@ def test_the_rule_stakes_a_flat_100_where_p_times_odds_reaches_one():
     np.testing.assert_array_equal(got, want)
 
 
-@pytest.mark.parametrize("case", RULE_CASES)
-def test_the_rule_alone_on_each_case(case):
-    p, odds, want = case
+@pytest.mark.parametrize(("p", "odds", "want"), RULE_CASES)
+def test_the_rule_alone_on_each_case(p, odds, want):
     got = np.asarray(wr.stakes(np.array([p]), np.array([odds])), dtype=float)
     np.testing.assert_array_equal(got, [want])
 
