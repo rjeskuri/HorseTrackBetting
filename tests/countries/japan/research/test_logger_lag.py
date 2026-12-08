@@ -292,7 +292,8 @@ def test_the_lag_file_is_versioned_private_and_read_by_the_selection_rule(tmp_pa
 
     assert Path(path).resolve() == (data / "reports" / "logger-board-lag.json").resolve()
     written = json.loads(Path(path).read_text(encoding="utf-8"))
-    assert written["family_id"] == logger_lag.FAMILY_ID == "japan-logger-lag-v1"
+    # #1300 may freeze the banded statistic as a family of its own (v1 stays in the record)
+    assert written["family_id"] == logger_lag.FAMILY_ID
     assert written["run_id"] == "r1"
     assert (written["lag_s"], written["post_close_min"]) == (45, 4)
     assert written["pools"]["PLACE"]["lag_s"] == 60

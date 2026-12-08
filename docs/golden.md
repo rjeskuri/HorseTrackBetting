@@ -200,7 +200,7 @@ Model register:
 |---|---|---|---|
 | Crowd baseline | normalised q with D4's calibration spline | `models/japan/v0/win_calibration-*.json`, `japan-calibrated-market-final-win` | in `current.json` |
 | Betting price at t | the random walk (the decision board itself); learned forecasts bet worse (#1135) | `board/availability.py` | |
-| Final-price forecast (as a forecast) | `nowcast-t6-v2` (#1091), the pooled late model (#1135) | `a593b4c:models/v0/nowcast_t6_v2.py`, `a593b4c:models/v0/nowcast_tn.py` | archived (#1227) |
+| Final-price forecast (as a forecast) | the residual on the random walk on the whole store, ridge and GBM, share and conditional-on-winning targets (#1293, per-fold export for #1294); before it `nowcast-t6-v2` (#1091) and the pooled late model (#1135) | `models/final_odds.py`, `studies/final_odds_run.py`, `features/japan/models/final_odds/<decision>/`; archived `a593b4c:models/v0/nowcast_t6_v2.py`, `a593b4c:models/v0/nowcast_tn.py` | `python -m horsetrack.countries.japan.studies.final_odds_run` |
 | `ln_q_proj` of every mining and stack frame | v0 drift nowcast per fold (#794) | `models/japan/v0/folds/full-era/` | `models/v0/nowcast_folds.py` |
 | Leading member | `jrdb_v2` | `features/japan/members/jrdb_v2-t{11,6}.parquet` | archived (#1227): `a593b4c:research/jrdb_mining.py`, scored by `a593b4c:research/stack_v3.py` |
 | Research stack | `stack_c4_v3` | `a593b4c:research/stack_v3.py`, `japan-ensemble-c4-v3` | archived (#1227) |
@@ -295,8 +295,12 @@ Japan research (`countries/japan/research/`)
   refresh and last run, carrying block; flags: tables no block reads, blocks not built, pulls not parsed), the
   private `reports/data-audit.md` and the public summary `docs/data-audit.md`.
 - Board timing: `board_lag.py` (#791, `reports/jravan-board-lag.json`); `logger_lag.py` (#1257,
-  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v1`: the logger's lag keyed by
-  (race, pool, official stamp), never by price, conflicting captures quarantined, per pool;
+  `horsetrack japan logger-lag freeze|run`, family `japan-logger-lag-v2` since #1300 (v1 in the
+  record): the logger's lag keyed by (race, pool, official stamp), never by price, conflicting
+  captures quarantined, per pool and, #1300, per time-to-post band (`board.availability.LAG_BANDS`:
+  pre_t20, t20_t6, t6_t2, t2_close, the logger's cadence tiers; a thin band takes the next band out),
+  measured on development days only; lag file version 2, its `bands` read by `load_board_lag` into
+  `BoardLag.bands`, used by `board_available(lag_s=<bands>, post_utc=)` and the market concept;
   `reports/logger-board-lag.json`, which `board.snapshot.load_board_lag` prefers over #791's file; the
   JRA-VAN and Team-Nave identity check against the logged boards with conflicts by cause, missed boards
   and logger outages in the private `reports/logger-carrier-identity.json`).
@@ -318,6 +322,12 @@ Japan models (`countries/japan/models/`)
   `condlogit` calibration, ln q also a feature), dead heats at 1/k, floored hessians; `predict` gives p, the
   race-centred margin f and u; save/load; `fit_rounds` picks the rounds on inner chronological folds and refits
   at that count. Native NaN is a flagged variant, off by default. Tooling only, no study run.
+- `final_odds.py` (#1293): the final-odds forecast as a residual on the random walk, y = ln q_final - ln q_d:
+  `ln_final_share`, `ln_share_at_d` (the board out by d at T-10, T-3 and BET), `after_d` (a `t<k>` grid point
+  after d), the Gaussian `log_score` and `fit_residual` ("ridge": the declared fills plus missing flags, value
+  columns scaled on their present training rows, the late tier at `late_factor` times the penalty, one-hot codes;
+  "gbm": LightGBM L2 regression with native NaN and categoricals; the grid value by inner chronological CV; the
+  conditional-on-winning target fitted on winners only, predicting every runner; sigma the refit's training RMS).
 - `v0/loader.py` (#120): the fits `current.json` names; `v0/shadow_values.py` (#118): the race-day shadow values
   E[p x O_final] over the nowcast's draws, run by `shadow/day.py` (`japan shadow-day`).
 - Archived by #1227 ([archive-index.md](archive-index.md)): the meld (`meld.py`), the late nowcasts
@@ -349,6 +359,25 @@ Japan models (`countries/japan/models/`)
   protocol at T-3 for the families whose T-3 store differs from T-10 (`store_difference`, `compare_store`):
   stage 1 for those only, then the joint with the rest at their T-10 fill; a different T-3 choice is the
   concept's `fill_by_decision` (`Concept.fill_at(decision)`); private `reports/missing-values/`.
+- `studies/final_odds.py` and `studies/final_odds_run.py` (#1293, `docs/experiments/final-odds-forecast-japan.md`,
+  `python -m horsetrack.countries.japan.studies.final_odds_run --decision BET`): the final-odds forecast on the
+  whole store at a decision (every registered feature not after d, the late tier recent-only and shrunk), ridge and
+  GBM residuals on the share and the conditional-on-winning targets, scored per quarter 2021-Q1 to 2026-Q3
+  (`study_quarters`, #1294's folds) against the random walk: per-runner squared error of the ln final share, the
+  winner's Gaussian log score, D7's meeting bootstrap; one family per decision (BET `japan-final-odds-forecast-bet-v1`);
+  each fold's forecast exported to `features/japan/models/final_odds/<decision>/<quarter>.parquet` (`export_folds`,
+  `load_fold`) for #1294; private `reports/final-odds/`.
+- `studies/win_return.py` and `studies/win_return_run.py` (#1294, `horsetrack japan win-return`,
+  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v2` (scored by run 2
+  on 2026-12-08; v1's run failed, kept). One within-race conditional logit per decision
+  (BET, T-3) on the wave 1+2 families with their declared fills, u = a ln q_d + c era ln q_d + b'x (a free, the
+  #1291 late tier at its own inner-CV ridge), from 2003 and from 2020-09-26; flat ¥100 Win when p x O >= 1 at the
+  board at d (and at the final odds, the never-playable ceiling), settled at the actual dividend (refunds, dead
+  heats), against the raw and calibrated market, a market-only bettor matched on quarter x odds band and volume,
+  and cash; paired winner log loss beside the returns; every complete development quarter from 2021-Q1; #1292's
+  eligibility with the (b) races' would-be stake. `WinModel` persists each fold model (fills, standardisation,
+  coefficients, cutoff, source versions) and its per-runner p, f, b and u under
+  `features/japan/models/condlogit/<decision>/`; private `reports/win-return/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
@@ -388,9 +417,11 @@ Japan features (`countries/japan/features/`, `docs/specs/features.md`, rules in 
   report, `docs/experiments/speed-figure-japan.md`).
 - Market (#1212, spec 2.1): `market.py` (the concept `market` on the odds checkpoint grid from one official-board
   stream of JRA-VAN, Team-Nave and our logs, a logged race from its logs alone: Win and Place ln shares and ranks,
-  moves, phases, late share, velocity, acceleration, updates and elapsed minutes on distinct boards, cross-pool
-  Harville gaps and gap velocity for Place, Quinella, Bracket, Wide, Exacta and Trio; a live builder from our logs;
-  `coverage_report` and `emulation_report`, private).
+  moves, phases, late share, velocity, acceleration, updates and elapsed minutes on distinct updates, cross-pool
+  Harville gaps and gap velocity for Place, Quinella, Bracket, Wide, Exacta and Trio; #1291's late tier (the moves
+  from t5 on, `win_move_t5_t3`, `win_rank_change_t5_d`, the windows and `xp_<pool>_gap_change_t5`),
+  `source_not_yet_existing` before 2020-09-26; a live builder from our logs; `coverage_report` and
+  `emulation_report`, private).
 - Connections (#1236, spec 2.3): `connections.py` (the concept `connections`: jockey and trainer decayed win and
   top-3 rates and A/E against the final price, shrunk with exposure, by surface x SMILE band, venue, situation and
   the jockey's price band; the jockey-trainer pair; the trainer by run and campaign index; `SPEC` frozen as
@@ -431,6 +462,10 @@ Weather (`countries/japan/jma/`, `docs/specs/weather.md`)
   `etrn_http` and `etrn_step_down` in `config/jma.yaml`, private `reports/jma-etrn-backfill.{json,log}` and
   `reports/jma-etrn-10min-coverage.md`); `weather_10min.py` (`processed/jra/weather_10min.parquet`, the 20-minute
   `ten_minute_lag_min`).
+- Live 10-minute poll (#1280): `bosai.py` (bosai URLs, 3-hour blocks, the block parser into #1282's row); `live.py`
+  (`japan weather live`: the poll through `core.ingest` into `processed/jra/weather_live/`, raw blocks under
+  `raw/jma/bosai/`, `read_live`, `as_of`, the lag log and summary, `compare_with_etrn`, `poll_plan` and the
+  LaunchAgent `--print-launchd`/`--install-launchd`).
 
 Team-Nave (`countries/japan/teamnave/`, `docs/specs/teamnave.md`)
 - `fetch.py` (#1129, #1137); `cache.py` (`raw/teamnave/odds/<YYYY-MM-DD>/<rcs>-<rno>-<KIND>.json.zst`);

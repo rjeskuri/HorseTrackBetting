@@ -113,13 +113,16 @@ emulate it:
   on: every pool but Trifecta, minute boards T-15 to T-1) and our own logs are carriers of the same official JRA
   boards, keyed by (race, pool, combination, official stamp). Carrier provenance stays outside the features: no
   source flag. An overlap check (complete boards by race, pool and stamp) proves the carriers agree before they are
-  merged; conflicts are investigated, never settled by carrier preference.
+  merged; conflicts are investigated, never settled by carrier preference. (Amended by the owner's decision
+  2026-12-08, #1325: after investigation, a stamp the carriers price differently takes Team-Nave's board.)
 - **Availability = official stamp + the logger's first-seen delay**, a versioned lag model calibrated on our logs
   by official stamp (not by price matching), per pool where the evidence supports it. Logged days use the actual
   fetch times.
 - **Selection at a fixed decision time**: at each grid point the latest *coherent pool board* available by that
   time (one stamp per pool, its combinations together; never stitched from older stamps); each pool keeps its own
-  stamp and age.
+  stamp and age. On logged days a checkpoint at time t holds, per stamp, the latest capture fetched by
+  min(t, d), so it is the same at every decision and newer prices show only in later checkpoints (#1288,
+  owner's decision 2026-12-08; in history, differing Team-Nave polls of a stamp give its last poll, #1325).
 
 Checkpoints: `open`, `eve`, `morning` (latest board at or before 09:00 JST), every 5 minutes T-60 to T-5, then T-4
 to T-1. **Every checkpoint holds the last known board (as-of) and its age; no feature is NaN because a carrier

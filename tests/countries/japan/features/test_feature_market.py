@@ -25,9 +25,9 @@ Contract pinned here (the coder follows it):
   is at or before d, "d" naming the last of them (t3, t10). A later point, and every feature that
   needs one, is `not_yet_available`; a point before any board is `not_yet_available`.
 - **Carrier merge.** One stamp carried by two carriers is one board when they agree (the same
-  combinations priced, prices equal at float32 precision: board_<cp> stores float32). A stamp the
-  carriers price differently is quarantined: it is never selected and the latest older board
-  stands in (as a page without a price is passed over). No carrier is ever preferred.
+  combinations priced, prices equal at float32 precision: board_<cp> stores float32). On a stamp
+  the carriers price differently Team-Nave's board stands, taken whole (#1325, owner 2026-12-08;
+  its other cases: test_feature_market_history.py).
 - **Logged races.** A race whose log rows carry fetch times is built from its logs alone (every
   pool), in history exactly as live; a race without log rows, or whose log rows have no fetch
   time, from the JRA-VAN and Team-Nave carriers. A holdout day is never built, its log never
@@ -47,8 +47,9 @@ Contract pinned here (the coder follows it):
   level(b) - level(a); `<p>_late_share` = (level(d) - level(t20)) / (level(d) - level(open)),
   `structurally_undefined` for a zero denominator.
 - **Velocity** over W in WINDOWS: the window [s, d], s = max(d - W, T-15) (the late tier stays
-  inside T-15). The boards used are the pool's distinct boards (by stamp: two stamps at equal
-  prices are two boards) that are its as-of board at some instant of [s, d]: the board out by s,
+  inside T-15). The boards used are the pool's distinct updates (#1291: a board repeating the
+  prices of the pool's board before it by stamp is a carried board, not an update, and is not
+  used) among the boards that are its as-of board at some instant of [s, d]: the board out by s,
   then every board coming out until d (each window point takes the board available by its own
   time); a pool whose first board comes out inside the window counts from that board.
   `<p>_velocity_<W>m` = (level on the newest - level on the oldest) / the minutes between their
@@ -57,6 +58,12 @@ Contract pinned here (the coder follows it):
   v1, v2 the two slopes), `<p>_updates_<W>m` the number of boards used; fewer than two boards
   (three for accel): `structurally_undefined`. `<p>_board_age_s` = d - the stamp of the pool's
   board at d.
+- **The late tier's era (#1291).** Before Team-Nave's first day (2020-09-26, race date; no late
+  carrier) the late moves `<p>_move_<a>_<b>` for a in t5 .. t2, `<p>_phase_t5_d`, velocity,
+  acceleration, updates and elapsed are `source_not_yet_existing` (also where no board exists at
+  all): JRA-VAN's last pre-close board carried through t5 .. t1 is not observed inactivity.
+  Levels, ranks, the earlier moves, the late share, `<p>_board_age_s` and `<p>_update_gap_s` stay
+  defined. test_feature_market_late.py pins the rest of #1291.
 - **Cross-pool**, pools XP_POOLS (place_lo, place_hi: the Place board's two ends): the Harville
   maximum likelihood strengths of each pool's normalised implied probabilities (Place: 3 places
   for 8+ priced runners, 2 for 5 to 7, `structurally_undefined` for 4 or fewer; Bracket
@@ -157,6 +164,7 @@ TN_ONLY = ("wide", "exacta", "trio")  # carried by Team-Nave from 2020-09-26 (an
 LATE_XP = ("gap_velocity_5m", "gap_velocity_10m", "gap_elapsed_5m", "gap_elapsed_10m")
 XP_WHAT = ("ln_implied_d", "gap_t15", "gap_d", "gap_change", *LATE_XP)  # every pool alike
 COARSE = GRID[3:13]  # t60 .. t15, every 5 minutes
+LATE_FROM = ("t5", "t4", "t3", "t2")  # #1291: a move from one of these is in the late tier
 
 
 def level(pool: str, cp: str) -> str:
@@ -575,6 +583,20 @@ LB2.log = [
     runner_page("WIN", LB2.t(11), bumped(lg_win(11, LB2_SHIFT), 2), fetched=LB2.t(9.5)),
     runner_page("PLACE", LB2.t(11), *lg_place(11, LB2_SHIFT), fetched=LB2.t(2)),
 ]
+# LB3 (#1288): logged normally (shift 5, no carrier) but the logger missed the T-9 and T-5 Win
+# pages, first fetched the Win page stamped T-10 at T-8:15 (out after T-10, before T-3), and
+# fetched the Win page stamped T-6 twice: at T-5:15, and again at T-4:30 with horse 3 at another
+# price. The later capture comes first in the log, so file order is not fetch order.
+LB3 = Race("jra:2026-12-05:NAK:03", "11:10", 8, 20)
+LB3_SHIFT = 5
+LB3.log = [
+    runner_page("WIN", LB3.t(6), bumped(lg_win(6, LB3_SHIFT), 3), fetched=LB3.t(4.5)),
+    *(
+        p
+        for p in log_pages(LB3, LB3_SHIFT, fetched={LB3.t(10): LB3.t(8.25)})
+        if not (p.pool == "WIN" and p.stamp in (LB3.t(9), LB3.t(5)))
+    ),
+]
 # LC: a log without fetch times (other prices than the carriers'), JRA-VAN at T-22, T-17, T-11.
 LC = Race("jra:2026-11-21:KYO:01", "10:05", 8, 14)
 LC.log = [p for p in log_pages(LC, 2, with_fetch=False) if m_of(LC, p.stamp) in (22, 17, 11)]
@@ -604,7 +626,7 @@ HELDR.jv = short_pages(HELDR)
 
 RACES = (
     *(BASE, NONE, PLACE6, PRE, FIRST, TN, CONFLICT, XP, EVE),
-    *(LA1, LA2, LA3, LB1, LB2, LC, LD1, LD2, HELDR),
+    *(LA1, LA2, LA3, LB1, LB2, LB3, LC, LD1, LD2, HELDR),
 )
 YEARS = (2019, 2020, 2021, 2026)
 
@@ -861,8 +883,9 @@ def test_grid_points_after_the_decision_time_are_not_yet_available(built: Path) 
             missing(row3, level("win", cp), NY)
         missing(row10, move("win", "t10", "t5"), NY)
         missing(row10, phase("win", "t10", "t5"), NY)
-        missing(row10, phase("win", "t5", "d"), NY)
-        missing(row3, move("win", "t3", "t2"), NY)
+        # #1291: 2019 has no late carrier, so the late moves are source_not_yet_existing
+        missing(row10, phase("win", "t5", "d"), NEW)
+        missing(row3, move("win", "t3", "t2"), NEW)
 
 
 @pytest.mark.parametrize("decision", DECISIONS)
@@ -875,9 +898,6 @@ def test_a_race_without_any_board_is_not_yet_available(built: Path, decision: st
         move("win", "t25", "t20"),
         phase("win", "t60", "t20"),
         late("win"),
-        velocity("win", 10),
-        elapsed("win", 5),
-        updates("place", 5),
         age("win"),
         xp("quinella", "gap_d"),
         xp("quinella", "ln_implied_d"),
@@ -887,6 +907,8 @@ def test_a_race_without_any_board_is_not_yet_available(built: Path, decision: st
     for key in NONE.keys():
         for name in names:
             missing(got[key], name, NY)
+        for name in (velocity("win", 10), elapsed("win", 5), updates("place", 5)):
+            missing(got[key], name, NEW)  # #1291: the late tier before Team-Nave
         for pool in TN_ONLY:
             for what in ("gap_t15", "gap_d", "gap_change"):
                 missing(got[key], xp(pool, what), NEW)  # 2019: Team-Nave did not exist yet
@@ -926,13 +948,17 @@ def test_consecutive_and_phase_moves_are_differences_of_as_of_levels(built: Path
         for pool, g, y in (("win", BASE_WIN_G, base_y), ("place", BASE_PLACE_G, base_yp)):
             for a, b in CONSECUTIVE:
                 if GRID.index(b) <= upto:
-                    present(row3, move(pool, a, b), y(g[b])[h] - y(g[a])[h])
-            for a, b in PHASES:
-                end = "t3" if b == "d" else b
-                present(row3, phase(pool, a, b), y(g[end])[h] - y(g[a])[h])
+                    if a in LATE_FROM:  # #1291: no late carrier in 2019
+                        missing(row3, move(pool, a, b), NEW)
+                    else:
+                        present(row3, move(pool, a, b), y(g[b])[h] - y(g[a])[h])
+            for a, b in PHASES[:-1]:
+                present(row3, phase(pool, a, b), y(g[b])[h] - y(g[a])[h])
+            missing(row3, phase(pool, "t5", "d"), NEW)
             for a, b in PHASES[:4]:
                 present(row10, phase(pool, a, b), y(g[b])[h] - y(g[a])[h])
-        present(row3, move("win", "t5", "t4"), 0.0)  # one T-6 board held at both points
+        # one T-6 board held at t5 and t4 is a carried board, not observed inactivity (#1291)
+        missing(row3, move("win", "t5", "t4"), NEW)
         present(row3, move("place", "t15", "t10"), 0.0)  # Place still on its T-17 page at t10
         assert abs(row3[move("win", "t15", "t10")]) > 1e-3
 
@@ -950,46 +976,39 @@ def test_the_late_share_is_the_part_of_the_total_move_after_t20(built: Path) -> 
 
 
 # ---------------------------------------------------------------------------------------------
-# Velocity and acceleration: each window point at its own time, in every era
+# Velocity and acceleration: each window point at its own time, from Team-Nave's first day
 # ---------------------------------------------------------------------------------------------
 
 
-def test_coarse_boards_carry_the_coarser_velocity_with_their_elapsed_minutes(built: Path) -> None:
-    """BASE (2019, JRA-VAN T-17, T-11, T-6 late): the windows reach the board out at their start,
-    so the 5-minute velocity at T-3 is the T-11 to T-6 change, never NaN."""
-    t3, t10 = store(built, "T-3", 2019), store(built, "T-10", 2019)
-    for h in (1, 2, 3):
-        y = {m: base_y(g)[h] for m, g in ((17, 12), (11, 13), (6, 14))}
-        p = {m: base_yp(g)[h] for m, g in ((17, 12), (11, 13), (6, 14))}
-        row = t3[BASE.key(h)]
-        # 5 minutes [T-8, T-3]: the T-11 page (out by T-8), then the T-6 page (out T-5:40)
-        present(row, velocity("win", 5), (y[6] - y[11]) / 5.0)
-        present(row, elapsed("win", 5), 5.0)
-        present(row, updates("win", 5), 2.0)
-        missing(row, accel("win", 5), UNDEF)
-        # 10 minutes [T-13, T-3]: T-17, T-11, T-6
-        present(row, velocity("win", 10), (y[6] - y[17]) / 11.0)
-        present(row, elapsed("win", 10), 11.0)
-        present(row, updates("win", 10), 3.0)
-        yy = {17: {h: y[17]}, 11: {h: y[11]}, 6: {h: y[6]}}
-        present(row, accel("win", 10), second(yy, 17, 11, 6, h))
-        # Place, out 80 s after its stamps: T-11 (T-9:40) and T-6 (T-4:40) still inside
-        present(row, velocity("place", 5), (p[6] - p[11]) / 5.0)
-        present(row, updates("place", 5), 2.0)
-        present(row, velocity("place", 10), (p[6] - p[17]) / 11.0)
-        pp = {17: {h: p[17]}, 11: {h: p[11]}, 6: {h: p[6]}}
-        present(row, accel("place", 10), second(pp, 17, 11, 6, h))
-        row = t10[BASE.key(h)]
-        # T-10: [T-15, T-10] for both windows (inside T-15): T-17, then T-11 (out T-10:40)
-        for w in WINDOWS:
-            present(row, velocity("win", w), (y[11] - y[17]) / 6.0)
-            present(row, elapsed("win", w), 6.0)
-            present(row, updates("win", w), 2.0)
-            missing(row, accel("win", w), UNDEF)
-            # Place's T-11 page is out only at T-9:40: one board in the window, boards repeat
-            missing(row, velocity("place", w), UNDEF)
-            missing(row, accel("place", w), UNDEF)
-            present(row, updates("place", w), 1.0)
+def test_the_late_windows_before_team_nave_are_source_not_yet_existing(built: Path) -> None:
+    """#1291: before 2020-09-26 (race date) no carrier has late boards, so the windows are
+    `source_not_yet_existing` at both decisions though JRA-VAN's coarse T-17, T-11, T-6 pages
+    exist (BASE, 2019; PRE, 2020-09-20), never a velocity of the coarse pages; the board age stays
+    defined. FIRST (2020-09-26, JRA-VAN's T-22, T-17 and T-11 pages alone) is on the carrier's
+    first day: its windows are built from those boards. At T-3, 5 minutes [T-8, T-3] hold the T-11
+    page alone; 10 minutes [T-13, T-3] the T-17 page (out by T-13), then T-11 (out T-10:40)."""
+    t3 = store(built, "T-3", 2020)
+    y = ln_shares(short_win(1)), ln_shares(short_win(2))  # T-17, T-11
+    for h in (1, 2):
+        row = t3[FIRST.key(h)]
+        missing(row, velocity("win", 5), UNDEF)
+        present(row, updates("win", 5), 1.0)
+        present(row, velocity("win", 10), (y[1][h] - y[0][h]) / 6.0)
+        present(row, elapsed("win", 10), 6.0)
+        present(row, updates("win", 10), 2.0)
+    for decision in DECISIONS:
+        got = store(built, decision, 2019)
+        for h in (1, 2, 3):
+            row = got[BASE.key(h)]
+            present(row, age("win"), {"T-3": 180.0, "T-10": 60.0}[decision])
+            for f in (velocity, accel, updates, elapsed):
+                for pool in SIDES:
+                    for w in WINDOWS:
+                        missing(row, f(pool, w), NEW)
+    for h in (1, 2):
+        for f in (velocity, updates, elapsed):
+            for w in WINDOWS:
+                missing(t3[PRE.key(h)], f("win", w), NEW)
 
 
 def test_minute_boards_give_velocity_and_acceleration_at_both_decisions(built: Path) -> None:
@@ -1056,28 +1075,26 @@ def source_free(row: dict) -> bool:
     return not any(k.startswith("tn_source") or k.startswith("money_") for k in row)
 
 
-def test_a_stamp_the_carriers_disagree_on_is_quarantined_not_settled_by_a_carrier(
-    built: Path,
-) -> None:
-    """CONFLICT: at T-6 JRA-VAN prices horse 1 at 3.1 and Team-Nave at 2.6. That Win board is
-    never used: t5 holds the T-7 board (Team-Nave), neither carrier's T-6 prices; Place at T-6
-    agrees and stands."""
+def test_a_stamp_the_carriers_disagree_on_takes_team_naves_board(built: Path) -> None:
+    """CONFLICT: at T-6 JRA-VAN prices horse 1 at 3.1 and Team-Nave at 2.6. #1325 (owner
+    2026-12-08): Team-Nave's board stands, so t5 holds its T-6 prices, not JRA-VAN's and not the
+    older T-7 board; Place at T-6 agrees and is unchanged."""
     t3 = store(built, "T-3", 2021)
     y = {m: tn_y(m) for m in range(1, 23)}
-    jv6, nave6 = ln_shares(CONFLICT_WIN_6), tn_y(6)
+    jv6 = ln_shares(CONFLICT_WIN_6)
     for h in (1, 2, 3):
         row = t3[CONFLICT.key(h)]
         present(row, level("win", "t10"), y[11][h], tol=MIXED)  # T-11: the carriers agree
-        present(row, level("win", "t5"), y[7][h], tol=MIXED)
+        present(row, level("win", "t5"), y[6][h], tol=MIXED)
         assert abs(row[level("win", "t5")] - jv6[h]) > 1e-3
-        assert abs(row[level("win", "t5")] - nave6[h]) > 1e-3
+        assert abs(row[level("win", "t5")] - y[7][h]) > 1e-3
         present(row, level("win", "t4"), y[5][h], tol=MIXED)
         present(row, level("place", "t4"), tn_yp(6)[h], tol=MIXED)
         present(row, level("place", "t5"), tn_yp(7)[h], tol=MIXED)
-        # the 5-minute window loses the quarantined board: T-9, T-8, T-7, T-5, T-4
-        present(row, updates("win", 5), 5.0)
+        # the 5-minute window holds every minute: T-9 .. T-4
+        present(row, updates("win", 5), 6.0)
         present(row, velocity("win", 5), (y[4][h] - y[9][h]) / 5.0, tol=MIXED)
-        present(row, accel("win", 5), second(y, 7, 5, 4, h), tol=MIXED)
+        present(row, accel("win", 5), second(y, 6, 5, 4, h), tol=MIXED)
         present(row, updates("place", 5), 6.0)
 
 
@@ -1335,11 +1352,12 @@ def test_a_capture_fetched_after_d_does_not_quarantine_a_page_out_by_d(
         present(row, elapsed("win", 5), 5.0)
         present(row, updates("win", 5), 6.0)
         present(row, accel("win", 5), second(y, 6, 5, 4, h), tol=MIXED)
-        # 10 minutes [T-13, T-3]: T-14 .. T-4 without the T-11 page, quarantined at T-3 (both its
-        # differing captures are fetched by then): ten boards
+        # 10 minutes [T-13, T-3]: T-14 .. T-4, eleven boards. The T-11 page counts although its
+        # two captures (T-10:15, T-9:30) differ: #1288's owner answer (2026-12-08) dropped the
+        # logged path's quarantine (a stamp takes its latest capture), so it is no longer left out.
         present(row, velocity("win", 10), (y[4][h] - y[14][h]) / 10.0, tol=MIXED)
         present(row, elapsed("win", 10), 10.0)
-        present(row, updates("win", 10), 10.0)
+        present(row, updates("win", 10), 11.0)
         row = t10[LB2.key(h)]
         present(row, level("win", "t10"), y[11][h], tol=MIXED)
         present(row, age("win"), 60.0)
@@ -1368,17 +1386,73 @@ def test_a_combination_seen_only_after_d_does_not_join_the_board_at_d(
 
 
 @pytest.mark.parametrize("side", SIDES_AT_D)
-def test_two_differing_captures_both_fetched_by_d_still_quarantine_the_page(
+def test_a_checkpoint_keeps_the_capture_fetched_by_its_own_time_at_every_decision(
     built: Path, side: str
 ) -> None:
-    """LB2's Win page stamped T-11: at T-3 both its captures (T-10:15, and T-9:30 with horse 2 at
-    another price) are fetched by d, so it is quarantined and t10 holds the T-12 page (out by
-    T-10), never the first capture's T-11 prices."""
-    y12, y11 = lg_y(12, LB2_SHIFT), lg_y(11, LB2_SHIFT)
+    """LB2's Win page stamped T-11: captures at T-10:15, and at T-9:30 with horse 2 at another
+    price. This replaces `test_two_differing_captures_both_fetched_by_d_still_quarantine_the_page`,
+    which pinned the old rule (both captures fetched by d quarantine the page, t10 falls back to
+    T-12). The owner's answer on #1288 (2026-12-08) changed the definition for logged rows: no
+    quarantine; a checkpoint at t takes, per stamp, the latest capture fetched by min(t, d). So
+    t10 holds the T-10:15 capture's T-11 prices at both decisions, never T-12's or the T-9:30
+    capture's, and win_ln_share_t10 and win_phase_t20_t10 are the same at T-10 and T-3."""
+    y22, y12, y11 = lg_y(22, LB2_SHIFT), lg_y(12, LB2_SHIFT), lg_y(11, LB2_SHIFT)
+    later = ln_shares(bumped(lg_win(11, LB2_SHIFT), 2))
+    assert any(abs(y12[h] - y11[h]) > 1e-3 for h in range(1, 9))
+    assert any(abs(later[h] - y11[h]) > 1e-3 for h in range(1, 9))
+    t3, t10 = lb2_rows(built, side, "T-3"), lb2_rows(built, side, "T-10")
+    for h in range(1, 9):
+        for got in (t10, t3):
+            present(got[LB2.key(h)], level("win", "t10"), y11[h], tol=MIXED)
+            present(got[LB2.key(h)], phase("win", "t20", "t10"), y11[h] - y22[h], tol=MIXED)
+        for name in (level("win", "t10"), phase("win", "t20", "t10")):
+            assert t3[LB2.key(h)][name] == t10[LB2.key(h)][name], name
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_a_board_stamped_t10_first_fetched_at_t8_stays_out_of_t10_at_both_decisions(
+    built: Path, side: str
+) -> None:
+    """#1288's named case, LB3: the Win page stamped T-10 is first fetched at T-8:15 (and the
+    T-9 page is missing). It is not out by T-10, so t10 holds the T-11 page at the T-10 and the
+    T-3 decision alike; at T-3 it is the board out by T-8 that opens the 5-minute window."""
+    y = {m: lg_y(m, LB3_SHIFT) for m in range(1, 23)}
+    t3, t10 = lb2_rows(built, side, "T-3"), lb2_rows(built, side, "T-10")
+    for h in range(1, 9):
+        for got in (t10, t3):
+            present(got[LB3.key(h)], level("win", "t10"), y[11][h], tol=MIXED)
+            present(got[LB3.key(h)], phase("win", "t20", "t10"), y[11][h] - y[22][h], tol=MIXED)
+        row = t10[LB3.key(h)]
+        # [T-15, T-10]: T-16 (out by T-15) .. T-11; the T-10 page is not out yet
+        present(row, velocity("win", 5), (y[11][h] - y[16][h]) / 5.0, tol=MIXED)
+        present(row, elapsed("win", 5), 5.0)
+        row = t3[LB3.key(h)]
+        present(row, level("win", "t3"), y[4][h], tol=MIXED)
+        # [T-8, T-3]: the T-10 page (out T-8:15) .. T-4
+        present(row, velocity("win", 5), (y[4][h] - y[10][h]) / 6.0, tol=MIXED)
+        present(row, elapsed("win", 5), 6.0)
+
+
+@pytest.mark.parametrize("side", SIDES_AT_D)
+def test_differing_captures_of_one_stamp_give_each_checkpoint_the_latest_fetched_by_its_time(
+    built: Path, side: str
+) -> None:
+    """LB3's Win page stamped T-6 (T-5 missing): captured at T-5:15, and at T-4:30 with horse 3 at
+    another price, both fetched by T-3. Owner's rule (#1288, 2026-12-08): no quarantine on logged
+    rows; per stamp the latest capture fetched by min(t, d). So at T-3, t5 holds the T-5:15
+    prices and t4 (T-6 still the latest page out) the T-4:30 prices, whatever the file order;
+    neither falls back to T-7, and the 5-minute window counts the page once: T-10, T-8, T-7,
+    T-6, T-4."""
+    y = {m: lg_y(m, LB3_SHIFT) for m in range(1, 23)}
+    later = ln_shares(bumped(lg_win(6, LB3_SHIFT), 3))
+    assert any(abs(later[h] - y[6][h]) > 1e-3 for h in range(1, 9))
+    assert any(abs(y[7][h] - y[6][h]) > 1e-3 for h in range(1, 9))
     t3 = lb2_rows(built, side, "T-3")
     for h in range(1, 9):
-        present(t3[LB2.key(h)], level("win", "t10"), y12[h], tol=MIXED)
-    assert any(abs(y12[h] - y11[h]) > 1e-3 for h in range(1, 9))
+        row = t3[LB3.key(h)]
+        present(row, level("win", "t5"), y[6][h], tol=MIXED)
+        present(row, level("win", "t4"), later[h], tol=MIXED)
+        present(row, updates("win", 5), 5.0)
 
 
 # ---------------------------------------------------------------------------------------------

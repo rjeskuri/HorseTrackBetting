@@ -279,6 +279,93 @@ not yet a store table under `config/availability.yaml` (no as-of reader reads it
   page has a table, `not probed` otherwise), the first cached day with an observed value, and per
   year the days with a table, with data, notice days and unreadable pages.
 
+## The live poll (#1280)
+
+On race days the venue stations' 10-minute observations are polled from JMA's bosai AMeDAS JSON
+(the feed jma.go.jp's own pages read; undocumented, so it may change without notice) into the same
+row as the 10-minute table, with the time each value was first seen.
+
+### Feed and parse (`bosai.py`)
+
+- `latest_time.txt` (`bosai.LATEST_URL`): the newest observation instant, the cheap change check.
+- `point/<amdno>/<YYYYMMDD>_<HH>.json` (`bosai.block_url`): one station's 3-hour block, HH = 00, 03,
+  ... 21 JST holding HH:00 to HH+2:50 (`bosai.block_of`), keyed by observation time
+  `YYYYMMDDHHMMSS` (JST), each element `[value, quality]`. The amdno comes from `stations.yaml`'s
+  `points` (`station_meta`); rows carry the block_no as `station_id`.
+- `bosai.parse_block(body, *, station_id)`: `etrn.COLUMNS`, one row per observation key, sorted.
+  An observation time is the JST end of its interval: 00:00 is etrn's 24:00 row of the day
+  before. `precipitation10m`, `temp`, `humidity`, `wind`, `windDirection` map to `precip_mm`,
+  `temp_c`, `humidity_pct`, `wind_ms`, `wind_dir_deg`. Quality 0 keeps the value (`ok`). Any other
+  code drops it (NaN) and the flag keeps the code, `bosai:<code>`: JMA documents no mapping for
+  this feed, and the raw payload is kept, so a later mapping can be applied from it. A null value
+  is NaN with `null`; a field the observation lacks (the gusts, always) NaN with `absent`. The
+  16-point direction k is k x 22.5 degrees from north, wind-from (16 = 0.0); 0 is calm (NaN,
+  `calm`, the speed kept). A missing observation adds no row; a body that is not a JSON object of
+  observations is refused.
+
+### The poll (`live.poll(stations, *, now_utc, store)`, `horsetrack japan weather live`)
+
+- Through `core.ingest`'s Fetcher (source `jma`) with `config/jma.yaml`'s `http` block (0.2
+  requests/s with jitter, 2 retries, a stop on 403 or 429, three failures in a row open the
+  circuit): `latest_time.txt` first; then, for each station whose last good poll saw an older
+  latest time, every block from that one to the latest's (the latest's alone on a station's first
+  poll, at most a day of blocks), so no observation is lost when the latest time crosses into the
+  next block. An unchanged latest time asks for no block. Blocks are always requested afresh and
+  each payload is kept as received under `raw/jma/bosai/<YYYY>/<station>_<block>_<poll>.html.gz`;
+  a body that is not a block is moved aside (`.blocked`).
+- A station whose block fails (HTTP error, not a block) is a failure: listed in the report and the
+  store, polled again next time; the other stations are still polled. An open circuit fails the
+  stations not yet polled.
+- The store, `processed/jra/weather_live/` (outside the tree): `values.jsonl` (one line per station,
+  interval and field when its value or quality is first seen or changes, `seen_utc` = the poll's
+  time), `polls.jsonl` (every poll, failures included), `state.json` (each station's latest time of
+  its last good poll).
+
+### Rows, arrival and availability (`live.read_live`, `live.as_of`)
+
+- `read_live(store)`: one row per station and interval, `etrn.COLUMNS` plus `source = bosai`,
+  `first_seen_utc` (the first poll that saw the observation, never moved by a later poll),
+  `available_utc = interval_end_utc + ten_minute_lag_min` (the history's 20-minute rule) and per
+  value `<field>_seen_utc`.
+- Values first seen: each field keeps the first value seen (a field that came null and later got a
+  value keeps that value, seen when it came). A later change is kept in `values.jsonl` and never
+  replaces it, so the live rows are history as seen at the time (#1283's replay parity).
+- `as_of(rows, d)`: a row counts once it arrived and is available, `first_seen_utc <= d` and
+  `available_utc <= d` (both inclusive); a value whose `<field>_seen_utc` is after d is blanked
+  (`unseen`).
+
+### The lag log and the parity check
+
+- `lag_log(store)`: per station, field and interval the first poll that saw the field with a value
+  (a number, or calm) and `lag_min` = first seen minus interval end; one row per failure (its poll
+  time, the reason as `error`). `lag_summary(log)`: per station and field `n`, `median_min`,
+  `p95_min` (linear), `max_min` and the station's `failures`, over the rows not flagged catch-up.
+- Catch-up (`catch_up` in the lag log, decided per row at the poll P that first saw it, interval
+  end E): when the station's previous good poll (one that read its blocks or found latest_time.txt
+  unchanged; a failed poll is not good) is at most `WATCHED_GAP` (20 min, two polls)
+  before P, the arrival is bracketed by the two polls and the row counts with its full lag, a late
+  row included. Otherwise (a station's first poll, the first after the overnight pause or a
+  failure gap) it counts only if E >= floor10(P) - 10 min; older rows are catch-up, still stored
+  and read by `read_live`, but not an arrival lag. The lag distribution goes into a
+  ledger row after the first logged race day.
+- `compare_with_etrn(live_rows, etrn_rows)`: per interval both sides have, one row per value that
+  differs (NaN on both sides is equal), over the fields bosai carries: the parity alarm and the
+  count of later corrections.
+
+### The schedule (`live.poll_plan`, `live.launch_agent`)
+
+- `poll_plan(now_utc, meetings)`: the venue stations (`venue_stations`) of the meetings on now's
+  JST date whose window, 06:00 JST to the last post, holds now. The calendar decides: a Monday
+  holiday meeting is polled, a Saturday without one is not.
+- `--unattended` reads today's meetings and last posts from the race-day logger's post-time
+  sidecars (`odds_snapshots/jra/<date>/<VENUE>.races.json`, written from the evening before); with
+  none, or outside every window, it exits 0 and sends nothing. A lock in the store keeps two polls
+  apart. Exit 2 when a station failed, 1 on an error.
+- The LaunchAgent `horsetrack.japan.weather-live` (`--print-launchd` prints it,
+  `--install-launchd` writes it to `~/Library/LaunchAgents` and loads it, on the Mac): `weather
+  live --unattended` every 600 s, not kept alive, logs `weather-live.{out,err}.log` under
+  `logs_dir('japan')`.
+
 ## Attribution and licence
 
 JMA's terms of use (https://www.jma.go.jp/jma/kishou/info/coment.html, read 2026-11-25):
