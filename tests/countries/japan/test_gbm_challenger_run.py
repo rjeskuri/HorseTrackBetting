@@ -187,3 +187,74 @@ def test_a_failed_read_records_every_member_failed_and_a_rerun_adds_no_variant(t
     assert registry.family_size(gc.FAMILY_ID) == spec["variants"]  # failures counted once
     scored = [r for r in registry.records(gc.FAMILY_ID) if r.status == "scored"]
     assert _pairs(scored) == _all_pairs(spec)
+
+
+def _tree(root) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def test_the_command_runs_the_study_and_prints_its_outcome_but_commits_no_registry_summary(
+    tmp_path, monkeypatch
+):
+    """The family's money record exists only when the chosen member wins, so its committed
+    summary (rows, their absence, the money variant's label) would sign the selection's outcome,
+    which D21 bars from the public repo: `japan gbm-challenger` writes nothing under
+    `summary_dir("japan")` (no family file, the index untouched) and still runs and prints."""
+    from typer.testing import CliRunner
+
+    from horsetrack.cli import app
+
+    root = tmp_path / "repo"
+    summary = root / "docs" / "experiments" / "registry" / "japan"
+    summary.mkdir(parents=True)
+    (summary / "README.md").write_text(
+        "# Experiment registry index\n\n- [japan-other-v1](japan-other-v1.md)\n", "utf-8"
+    )
+    (summary / "japan-other-v1.md").write_text("# japan-other-v1\n", "utf-8")
+    monkeypatch.setattr("horsetrack.core.env.repo_root", lambda: root)
+    before = _tree(root)
+
+    _, spec = _small()
+    report = tmp_path / "reports" / "gbm-challenger" / "synthetic.md"
+    calls = []
+
+    def fake_run_study(*, out_dir, registry, workers=1, **_):
+        """The run's registry effect: the spec frozen and one licensed record per member x
+        decision in the command's registry; no store read, no fit."""
+        calls.append((out_dir, workers))
+        spec_hash = registry.freeze_family(gc.FAMILY_ID, spec)
+        registry.append_many(
+            gc.member_record(
+                spec,
+                member,
+                decision,
+                git_sha="0" * 40,
+                sources=gcr.SOURCES,
+                data_builds={},
+                status="failed",
+                notes={"error": "synthetic"},
+            )
+            for decision in spec["decisions"]
+            for member in gc.member_names(spec)
+        )
+        assert registry.records(gc.FAMILY_ID)  # a summary writer would have rows to write
+        return gcr.RunOutcome(spec_hash=spec_hash, report_path=report, failed=3)
+
+    monkeypatch.setattr(gcr, "run_study", fake_run_study)
+    out = tmp_path / "reports"
+    result = CliRunner().invoke(
+        app, ["japan", "gbm-challenger", "--out", str(out), "--workers", "3"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [(out, 3)]  # the study still runs, with the command's options
+    printed = json.loads(result.stdout)
+    assert printed == {
+        "family_id": gc.FAMILY_ID,
+        "spec_hash": gs.frozen_hash(gc.FAMILY_ID, spec),
+        "report_path": str(report),
+        "failures": 3,
+    }
+    assert not (summary / f"{gc.FAMILY_ID}.md").exists()
+    assert _tree(root) == before  # no family file, the index untouched, nothing else written

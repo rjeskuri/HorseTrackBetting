@@ -12,7 +12,11 @@
   through `write_report` under `out_dir`. A failure after the freeze appends one failed record
   per member x decision (the identity a scored run gives it) and re-raises. The anchor's freeze is
   never touched and the holdout is never opened.
-- `gbm_challenger_command`: `horsetrack japan gbm-challenger`, the run and the registry summary.
+- `gbm_challenger_command`: `horsetrack japan gbm-challenger`, the run; it prints the outcome
+  (family, spec hash, report path, failures) and writes no committed registry summary. The
+  family's money record exists only when the chosen member wins, and its label names the member,
+  so the summary would publish the selection's outcome, which D21 bars; the durable withholding
+  across the other whole-registry summary writers is #1336.
 
 `studies.gbm_challenger` (and LightGBM with it) is imported where it is used, so the CLI that
 registers the command stays importable where LightGBM's OpenMP runtime is absent.
@@ -39,7 +43,6 @@ from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies import win_return_run as wrr
 from horsetrack.countries.japan.studies.speed_run import markdown_table
-from horsetrack.countries.japan.studies.training_span_run import write_committed_summary
 
 if TYPE_CHECKING:
     from horsetrack.countries.japan.studies import gbm_challenger as gc
@@ -335,8 +338,13 @@ def gbm_challenger_command(
     ] = 2,
 ) -> None:
     """Run the frozen LightGBM challenger (#1306) against #1294's ridge anchor on the feature
-    store's development days; the private report goes under the reports dir, the chosen member's
-    fold models under the data dir, and the registry summary is rewritten. Prints no figure."""
+    store's development days; the private report goes under the reports dir and the chosen
+    member's fold models under the data dir. Prints only the outcome JSON, no figure.
+
+    It writes no committed registry summary for the family: the money record exists only when the
+    chosen member wins and its label names the member, so the summary would publish the
+    selection's outcome, which D21 bars (the durable withholding across the other whole-registry
+    summary writers is #1336). The records stay in the registry under the data directory."""
     gc = _study()
     registry = default_registry(COUNTRY)
     outcome = run_study(
@@ -345,7 +353,6 @@ def gbm_challenger_command(
         log=lambda message: print(message, file=sys.stderr, flush=True),
         workers=workers,
     )
-    write_committed_summary(registry, gc.FAMILY_ID)
     typer.echo(
         json.dumps(
             {

@@ -164,19 +164,21 @@ runs).
 - The money row, when it runs: `japan-gbm-challenger-v1/<chosen member>:BET:board_at_d:p_x_odds_ge_1` (pool WIN,
   `decision_time`); whether it exists is part of the withheld outcome.
 
-The family's committed registry summary (`docs/experiments/registry/japan/`) is not added by this PR: it would
-list the money row's record or its absence, which is the selection's outcome, so whether it may be published is
-put to the owner as a D21 question. The records themselves are in the registry under the data directory.
+The family's committed registry summary (`docs/experiments/registry/japan/`) is not written by
+`horsetrack japan gbm-challenger` and is not committed: it would list the money row's record or its absence, which
+is the selection's outcome (D21). The records themselves are in the registry under the data directory. #1336
+(proposed) carries the owner's D21 reading and a durable withholding of such outcome-conditional records across
+the other committed-summary writers and the public leaderboard.
 
 ## Follow-ups filed
 
-Proposed as `status:proposed` under epic #1185 (the owner promotes):
+All `status:proposed` under epic #1185 (the owner promotes):
 
-- The chosen member blended with the ridge anchor in margin space on the same folds, from the two exports (f and u
-  of each), as a later frozen family.
-- This challenger rerun with #1321's wave 3 and against #1320's forecast price, when #1294's protocol is rerun
-  with them.
-- `gbm_softmax.fit_rounds` taking a design builder so the fills are refitted inside each inner split, as the
-  ridge's are (a new family version if rerun).
-- Fold workers as processes: threads scaled 1.55 times at two workers and 2.3 times at four (the objective's
-  numpy work holds the interpreter), so a process pool would shorten the next run.
+- #1307 (filed before this run): the ridge+GBM one-weight margin blend from the two exports (f and u of each),
+  debut interactions and a rank-ordered likelihood, as variants of the one model.
+- #1336: outcome-conditional registry records (this family's money row) kept out of the committed registry
+  summary and the public leaderboard, with the owner's D21 reading.
+- #1337: the challenger's v2, with `gbm_softmax.fit_rounds` taking a design builder so the fills are refitted
+  inside each inner split, as the ridge's are, and fold workers as processes (threads scaled 1.55 times at two
+  workers and 2.3 times at four, as the objective's numpy work holds the interpreter).
+- #1338: this challenger rerun with wave 3's concepts against #1321's rerun of the anchor.
