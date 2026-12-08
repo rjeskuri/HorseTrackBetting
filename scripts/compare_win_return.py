@@ -88,7 +88,11 @@ def _paired(g2: pd.DataFrame, g3: pd.DataFrame, rng: np.random.Generator) -> tup
     def net(g: pd.DataFrame) -> pd.DataFrame:
         return g.groupby("race_id").agg(st=("stake", "sum"), rc=("received", "sum"))
 
-    j = net(g2).join(net(g3), how="outer", lsuffix="2", rsuffix="3").fillna(0.0)
+    j = (
+        net(g2)
+        .merge(net(g3), how="outer", left_index=True, right_index=True, suffixes=("2", "3"))
+        .fillna(0.0)
+    )
     meeting = pd.concat([g2, g3]).drop_duplicates("race_id").set_index("race_id").meeting_id
     j["meeting"] = meeting.reindex(j.index).to_numpy()
     per = j.groupby("meeting")[["st2", "rc2", "st3", "rc3"]].sum().to_numpy()
