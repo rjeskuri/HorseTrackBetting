@@ -489,6 +489,64 @@ def test_a_poll_after_a_failure_gap_counts_only_fresh_intervals(world: World) ->
     assert temp["n"] == 3 and temp["max_min"] == 17.0 and temp["failures"] == 3
 
 
+def test_a_late_interval_under_regular_polls_counts_with_its_full_lag(world: World) -> None:
+    # 10-minute polls, all good; 15:20 JST is missing at 15:27 and 15:37 and first shown at 15:47,
+    # 27 minutes after it ended: the station was watched throughout, so the late row counts
+    day = "2024-12-14"
+    for latest, now, times in (
+        ("15:10", "06:17", ["15:00", "15:10"]),
+        ("15:20", "06:27", ["15:00", "15:10"]),
+        ("15:30", "06:37", ["15:00", "15:10", "15:30"]),
+        ("15:40", "06:47", ["15:00", "15:10", "15:20", "15:30", "15:40"]),
+    ):
+        world.site.latest = f"{day}T{latest}:00+09:00"
+        world.site.blocks[(TOK_AMDNO, "20241214_15")] = block(day, times)
+        report = live().poll(["1133"], now_utc=utc(f"{day}T{now}:00Z"), store=world.store)
+        assert report.polled == ["1133"]
+
+    expected = {
+        ts("2024-12-14T06:00Z"): 17.0,
+        ts("2024-12-14T06:10Z"): 7.0,
+        ts("2024-12-14T06:20Z"): 27.0,  # older than the 15:47 poll's previous slot, still watched
+        ts("2024-12-14T06:30Z"): 7.0,
+        ts("2024-12-14T06:40Z"): 7.0,
+    }
+    assert counted_lags(live().lag_log(world.store)) == expected
+    temp = summary_of(world.store)
+    assert temp["n"] == 5 and temp["max_min"] == 27.0
+
+
+def test_polls_that_find_latest_time_unchanged_still_watch_the_station(world: World) -> None:
+    # JMA stalls: good poll at 10:07 JST (latest 09:50), latest_time.txt unchanged at 10:17 and
+    # 10:27, then it moves to 10:30 at 10:37. The station was watched every 10 minutes, so 10:00
+    # and 10:10 arrived late (lags 37 and 27) and count; only failures leave gaps
+    day = "2024-12-14"
+    world.site.latest = f"{day}T09:50:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_09")] = block(day, ["09:50"])
+    report = live().poll(["1133"], now_utc=utc(f"{day}T01:07:00Z"), store=world.store)
+    assert report.polled == ["1133"]
+    for now in ("01:17", "01:27"):
+        report = live().poll(["1133"], now_utc=utc(f"{day}T{now}:00Z"), store=world.store)
+        assert report.unchanged == ["1133"] and list(report.failures) == []
+
+    world.site.latest = f"{day}T10:30:00+09:00"
+    world.site.blocks[(TOK_AMDNO, "20241214_09")] = block(
+        day, ["09:50", "10:00", "10:10", "10:20", "10:30"]
+    )
+    report = live().poll(["1133"], now_utc=utc(f"{day}T01:37:00Z"), store=world.store)
+    assert report.polled == ["1133"]
+
+    assert counted_lags(live().lag_log(world.store)) == {
+        ts("2024-12-14T00:50Z"): 17.0,
+        ts("2024-12-14T01:00Z"): 37.0,
+        ts("2024-12-14T01:10Z"): 27.0,
+        ts("2024-12-14T01:20Z"): 17.0,
+        ts("2024-12-14T01:30Z"): 7.0,
+    }
+    temp = summary_of(world.store)
+    assert temp["n"] == 5 and temp["max_min"] == 37.0 and temp["failures"] == 0
+
+
 # ------------------------------------------------------------------------- corrections
 
 

@@ -321,11 +321,13 @@ def as_of(rows: pd.DataFrame, d: datetime) -> pd.DataFrame:
 
 
 def _good_polls(store: Path) -> dict[str, list[pd.Timestamp]]:
-    """Per station the times of its successful polls (those that read its blocks), sorted."""
+    """Per station the times of its successful polls, sorted: those that read its blocks
+    (`polled`) and those that found latest_time.txt not moved (`unchanged`), which watched it
+    too. A failed poll leaves a gap."""
     out: dict[str, list[pd.Timestamp]] = {}
     for p in _read_jsonl(Path(store) / POLLS_FILE):
         at = pd.Timestamp(p["now_utc"]).tz_convert("UTC")
-        for station in p.get("polled") or ():
+        for station in (*(p.get("polled") or ()), *(p.get("unchanged") or ())):
             out.setdefault(station, []).append(at)
     return {s: sorted(v) for s, v in out.items()}
 
