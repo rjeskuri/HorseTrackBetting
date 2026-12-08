@@ -189,6 +189,12 @@ flowchart TD
   tnagent --> tnfetch --> tnodds
   olog --> parity
   tnodds --> parity
+  wxagent["weather live agent (Mac)<br>every 10 min, 06:00 JST to last post (#1280)"]
+  wxlive["weather live<br>bosai blocks of the day's venue stations"]
+  wxstore[("live weather store,<br>first-seen times, lag log")]
+  olog -->|"post-time sidecars"| wxagent
+  wxagent --> wxlive --> fet
+  wxlive --> wxstore
 ```
 
 | Box | Code |
@@ -204,6 +210,7 @@ flowchart TD
 | health lines | `countries/japan/logger/health.py` |
 | pull-vm | `countries/japan/logger/pull_vm.py` |
 | teamnave agent, fetch --days new | `countries/japan/teamnave/forward.py` (`teamnave install-agent`; each new race day pulled after the day, today once its last post is 30 minutes past, a day pulled before 09:00 JST the next day pulled again; one Team-Nave fetch at a time by `fetch.py`'s lock), then `teamnave build`; spec `docs/specs/teamnave.md`, Forward capture |
+| weather live agent, weather live, live weather store | `countries/japan/jma/live.py` (`horsetrack japan weather live --unattended`, its LaunchAgent from `--install-launchd`; today's meetings and last posts from the logger's `<VENUE>.races.json` sidecars) and `countries/japan/jma/bosai.py` (the bosai block parser); store `processed/jra/weather_live/`, raw blocks `raw/jma/bosai/`; spec `docs/specs/weather.md`, The live poll |
 | teamnave parity | `countries/japan/teamnave/parity.py` (the logged boards against Team-Nave's by JRA stamp, the share of races whose latest board at post - k agrees, `stamp_gap_min`, `as_teamnave`; private report, one registry record per run) |
 
 ### 2b. From the board at t to the phone and the bet log
