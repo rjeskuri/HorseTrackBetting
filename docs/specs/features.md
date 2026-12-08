@@ -319,13 +319,24 @@ rounded; every price is compared and used at float32 precision. No feature reads
   fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
   otherwise the stamp is quarantined and the latest older board stands in. A race whose log rows
   carry fetch times is built from its logs alone, in history and live alike; other races from the
-  carriers. At d a logged race's captures are merged and quarantined on its rows fetched by d only
-  (`fetched_utc`, else `snapshot_utc`), whatever rows the builder is handed, so a capture fetched
-  after d changes nothing at d.
+  carriers. A logged race's captures of one stamp are never quarantined against each other
+  (#1288, owner's decision 2026-12-08): a board used at an instant u (a grid point, the instant d,
+  a window's board at s or at its out time, a cross-pool pairing instant) holds the stamp's latest
+  capture fetched by min(u, d) (`fetched_utc`, else `snapshot_utc`; by fetch time, never file
+  order), whatever rows the builder is handed, so a capture fetched after d changes nothing at d
+  and a checkpoint is the same at every decision. Only one capture pricing a combination two ways
+  quarantines its stamp. Example: the t10 Win board, stamped T-11, is first fetched at T-10:15 and
+  re-fetched at T-9:30 at other prices; t10 holds the T-10:15 capture at the T-10 and T-3
+  decisions alike, and the re-fetch shows only at the points after T-9:30 where that stamp is
+  still the latest out. A board stamped T-10 but first fetched at T-8:15 is never t10. History
+  (Team-Nave's polls, JRA-VAN's registrations, carriers that disagree, logs without fetch times)
+  keeps the quarantine.
 - **The board at a point**: each pool's latest-stamped board out by the point's own time, taken
   whole; a runner it lacks is `not_published`.
 - **Velocity on distinct boards**: windows W of 5 and 10 min, s = max(d - W, T-15); the boards used
-  are the pool's distinct boards that are its as-of board at some instant of [s, d]. Fewer than 2
+  are the pool's distinct boards that are its as-of board at some instant of [s, d] (a logged
+  stamp counts once, at its latest capture by s for the oldest, by d for the newest, at its first
+  fetch between; #1288). Fewer than 2
   (3 for accel) is `structurally_undefined`, none out by d `not_yet_available`.
 - **Reasons**: no board `not_yet_available`; a runner the board does not price (scratched or
   unpriced) `not_published`; a zero denominator, too few boards, a field too small to rank,

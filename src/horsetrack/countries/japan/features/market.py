@@ -15,8 +15,8 @@ pool, official stamp); a board is the priced combinations of one key. No feature
   `bands`, else the pool's one lag; a logged board
   (stamp: `source_update_utc` floored to the minute) at the first fetch of its captures. Neither
   Team-Nave's nor #791's JRA-VAN lag file is read.
-- Captures of one stamp within a carrier (Team-Nave's polls, our logger's polls) that price a
-  combination differently quarantine the stamp, as #1257 does; JRA-VAN's registrations of one
+- Team-Nave's polls of one stamp that price a combination differently quarantine the stamp, as
+  #1257 does (they carry no capture time); JRA-VAN's registrations of one
   stamp at several checkpoints are one board, a combination one of them leaves unpriced unpriced
   (`pairs_board` masks a pair by the Win board of each checkpoint). Carriers holding one stamp are
   one board when they price the same combinations (Win and Place: the race's card runners) at
@@ -24,9 +24,15 @@ pool, official stamp); a board is the priced combinations of one key. No feature
   float32); a stamp they price differently is quarantined. A quarantined stamp is never selected.
 - A race whose log rows carry fetch times is built from its logs alone (every pool), in history as
   live; any other race from JRA-VAN and Team-Nave. A holdout day is never built, its log never
-  opened. At d a logged race's captures are merged and quarantined on its rows fetched by d only
-  (`fetched_utc`, else `snapshot_utc`), whatever rows the builder is handed: a capture fetched
-  after d changes nothing at d.
+  opened. A logged race's captures are not quarantined against each other (#1288, owner
+  2026-12-08): a board used at an instant u (a grid point, the instant d, a window's board at s
+  or at its out time, a cross-pool pairing instant) holds, per combination, the stamp's latest
+  capture fetched by min(u, d) (`fetched_utc`, else `snapshot_utc`; by fetch time, never file
+  order), whatever rows the builder is handed, so a capture fetched after d changes nothing at d.
+  Only one capture pricing a combination two ways quarantines its stamp. Example: the Win page
+  stamped T-11 is first fetched at T-10:15 and re-fetched at T-9:30 at other prices; t10 holds
+  the T-10:15 capture at the T-10 and T-3 decisions alike, and the re-fetch shows only at later
+  instants where that stamp is still the latest out (t9 if no newer page is out by T-9).
 
 **Selection.** At an instant t a pool's board is its latest-stamped board out by t, taken whole (a
 combination it lacks has no price). A grid point's time is post - k min at t<k>, 00:00 JST of the
@@ -649,6 +655,96 @@ def _merge_captures(c: _Captures, *, unpriced_conflicts: bool) -> _Boards:
     )
 
 
+def _log_boards(c: _Captures) -> _Boards:
+    """A logged race's boards from its captures (#1288, owner 2026-12-08): no quarantine across
+    captures. One board per (race, pool, stamp) and capture that changes it (a capture is the rows
+    of one fetch time, `c.out`), out at that fetch: each combination at its latest capture fetched
+    by then (a combination a capture lacks keeps its earlier state, one it leaves unpriced is
+    unpriced), so the board as-of t is the stamp's latest capture fetched by t. A capture repeating
+    the board adds none, and a board without a priced combination is dropped. Only a stamp whose
+    one capture prices a combination two ways (newer and older cannot be told apart) is
+    quarantined, as #1257 does."""
+    empty = _merge_captures(_Captures.concat([]), unpriced_conflicts=True)
+    if len(c.race) == 0:
+        return empty
+    f = c.out
+    priced = np.isfinite(c.odds) & (c.odds > 0)
+    o = np.where(priced, c.odds, -1.0)
+    h = np.where(priced & np.isfinite(c.hi), c.hi, -1.0)
+    order = np.lexsort((h, o, f, c.legs[:, 2], c.legs[:, 1], c.legs[:, 0], c.stamp, c.pool, c.race))
+    race, pool, stamp, legs = c.race[order], c.pool[order], c.stamp[order], c.legs[order]
+    f, o, h, hi, priced = f[order], o[order], h[order], c.hi[order], priced[order]
+    n = len(race)
+    new_stamp = np.ones(n, dtype=bool)
+    new_stamp[1:] = (race[1:] != race[:-1]) | (pool[1:] != pool[:-1]) | (stamp[1:] != stamp[:-1])
+    new_combo = new_stamp.copy()
+    new_combo[1:] |= (legs[1:] != legs[:-1]).any(axis=1)
+    same_capture = np.zeros(n, dtype=bool)
+    same_capture[1:] = ~new_combo[1:] & (f[1:] == f[:-1])
+    differs = np.ones(n, dtype=bool)
+    differs[1:] = (o[1:] != o[:-1]) | (h[1:] != h[:-1])
+    sid = np.cumsum(new_stamp) - 1
+    bad = np.zeros(int(sid[-1]) + 1, dtype=bool)
+    bad[sid[same_capture & differs]] = True  # one capture, two states of a combination
+    keep = ~same_capture & ~bad[sid]
+    if not keep.any():
+        return empty
+    race, pool, stamp, legs = race[keep], pool[keep], stamp[keep], legs[keep]
+    f, o, hi, priced, sid = f[keep], o[keep], hi[keep], priced[keep], sid[keep]
+    new_combo, differs = new_combo[keep], differs[keep]
+    changed = new_combo | differs  # a row giving its combination a new state
+    # captures (stamp, fetch), in order; the ones changing a combination are the boards
+    by_capture = np.lexsort((f, sid))
+    fresh = np.ones(len(sid), dtype=bool)
+    fresh[1:] = (sid[by_capture][1:] != sid[by_capture][:-1]) | (
+        f[by_capture][1:] != f[by_capture][:-1]
+    )
+    capture = np.empty(len(sid), dtype=np.int64)
+    capture[by_capture] = np.cumsum(fresh) - 1
+    is_board = np.zeros(int(capture.max()) + 1, dtype=bool)
+    is_board[capture[changed]] = True
+    board_of = np.cumsum(is_board) - 1  # a changing capture's board
+    nb = int(is_board.sum())
+    head = by_capture[fresh][is_board]  # a row of each board's capture
+    last = np.zeros(int(sid.max()) + 1, dtype=np.int64)
+    np.maximum.at(last, sid[head], np.arange(nb))  # each stamp's last board
+    # each changing row holds from its board to the board before its combination's next change
+    rows = np.flatnonzero(changed)
+    first = board_of[capture[rows]]
+    nxt = np.empty(len(rows), dtype=np.int64)
+    nxt[:-1] = first[1:] - 1
+    nxt[-1] = last[sid[rows[-1]]]
+    ends_combo = np.ones(len(rows), dtype=bool)
+    ends_combo[:-1] = new_combo[rows[1:]]
+    nxt = np.where(ends_combo, last[sid[rows]], nxt)
+    span = nxt - first + 1
+    rows_e = np.repeat(rows, span)
+    board_e = (
+        np.repeat(first, span)
+        + np.arange(int(span.sum()))
+        - np.repeat(np.cumsum(span) - span, span)
+    )
+    priced_e = priced[rows_e]
+    rows_e, board_e = rows_e[priced_e], board_e[priced_e]
+    has = np.bincount(board_e, minlength=nb) > 0
+    new_id = np.cumsum(has) - 1
+    board_e = new_id[board_e]
+    ent = np.lexsort((legs[rows_e, 2], legs[rows_e, 1], legs[rows_e, 0], board_e))
+    rows_e, board_e = rows_e[ent], board_e[ent]
+    head = head[has]
+    return _Boards(
+        race=race[head],
+        pool=pool[head],
+        stamp=stamp[head],
+        out=f[head],
+        bad=np.zeros(len(head), dtype=bool),
+        e_board=board_e,
+        e_legs=legs[rows_e],
+        e_odds=o[rows_e],
+        e_hi=hi[rows_e],
+    )
+
+
 def _concat_boards(sets: list[_Boards]) -> tuple[_Boards, np.ndarray]:
     """The boards of `sets` one after another (entries re-pointed) and each board's set."""
     offsets = np.cumsum([0, *(s.size for s in sets)])
@@ -788,7 +884,7 @@ def _log_captures(logs: pd.DataFrame, races: _Races) -> tuple[_Captures, np.ndar
     race whether it is one of them (on all its rows: a race whose rows all come after d is logged,
     with no board at d). A logged board is one (race, pool, page clock floored to the minute), out
     at the earliest fetch of its captures (`fetched_utc`, else `snapshot_utc`); only the rows
-    fetched by d are captures, so a later fetch neither quarantines a board nor adds to it. A row
+    fetched by d are captures, so a later fetch changes nothing at d (`_log_boards`). A row
     without a page clock (the final board) or a pool total makes no board."""
     logged = np.zeros(races.count, dtype=bool)
     if logs is None or len(logs) == 0 or races.count == 0:
@@ -1130,8 +1226,9 @@ def _recent(c: _Captures, races: _Races) -> np.ndarray:
 
 class _Selection:
     """The stream's records per (race, pool): in order of coming out, the boards that become the
-    as-of board (a later stamp than every board out before); as-of(t) is the last record out by t.
-    Records have strictly increasing stamps and out times."""
+    as-of board (a stamp no earlier than every board out before: a later stamp, or a logged
+    stamp's later capture, #1288); as-of(t) is the last record out by t. Records have
+    non-decreasing stamps and strictly increasing out times."""
 
     def __init__(self, s: _Boards, races: _Races) -> None:
         self.s = s
@@ -1148,7 +1245,7 @@ class _Selection:
         before = np.empty_like(top)
         before[:1] = _NAT
         before[1:] = top[:-1]
-        record = np.flatnonzero(start | (st_o > before))
+        record = np.flatnonzero(start | (st_o >= before))
         rg, rout = g_o[record], out_o[record]
         last = np.ones(len(record), dtype=bool)  # boards out at one instant: the latest stamp
         last[:-1] = (rg[1:] != rg[:-1]) | (rout[1:] != rout[:-1])
@@ -1191,13 +1288,14 @@ class _Selection:
         return self.board(self.find(np.arange(self.races.count), pool, t))
 
     def opening(self, pool: int) -> np.ndarray:
-        """Per race its pool's first board by stamp among those out by d, -1 none."""
+        """Per race its pool's first board by stamp among those out by d (a logged stamp: its
+        latest capture fetched by d), -1 none."""
         out = np.full(self.races.count, -1, dtype=np.int64)
         s = self.s
         d = self.races.d[s.race] if s.size else np.array([], dtype=np.int64)
         idx = np.flatnonzero((s.pool == pool) & (d != _NAT) & (s.out <= d))
         if len(idx):
-            idx = idx[np.lexsort((s.stamp[idx], s.race[idx]))]
+            idx = idx[np.lexsort((-s.out[idx], s.stamp[idx], s.race[idx]))]
             head = np.ones(len(idx), dtype=bool)
             head[1:] = s.race[idx][1:] != s.race[idx][:-1]
             out[s.race[idx[head]]] = idx[head]
@@ -1244,7 +1342,9 @@ def _window(sel: _Selection, pool: int, minutes: int) -> _Window:
 def _update_window(sel: _Selection, pool: int, minutes: int, update: np.ndarray) -> _Window:
     """`_window` on the pool's distinct updates (#1291): a record that is not an update (`update`
     per board, `_updates`) is a carried board and is not used; the board out by s, when carried,
-    stands for the update it repeats (the last update record before it), each at its own stamp."""
+    stands for the update it repeats (the last update record before it), each at its own stamp.
+    A logged stamp's boards (#1288) are taken as used: the oldest as-of s (else at its out time),
+    the newest as-of d, the ones between at their out time."""
     win = _window(sel, pool, minutes)
     n = len(sel.g)
     if n == 0:
@@ -1252,6 +1352,9 @@ def _update_window(sel: _Selection, pool: int, minutes: int, update: np.ndarray)
     changed = update[sel.board_ids]
     start = np.ones(n, dtype=bool)
     start[1:] = sel.g[1:] != sel.g[:-1]
+    run = start.copy()  # the records of one stamp (a logged stamp's later captures)
+    run[1:] |= sel.stamp[1:] != sel.stamp[:-1]
+    run_end = np.append(np.flatnonzero(run)[1:] - 1, n - 1)[np.cumsum(run) - 1]
     head = np.maximum.accumulate(np.where(start, np.arange(n), 0))  # its group's first record
     last = np.where(changed, np.arange(n), -1)
     last = np.maximum.accumulate(last)  # the last update record at or before each
@@ -1268,24 +1371,42 @@ def _update_window(sel: _Selection, pool: int, minutes: int, update: np.ndarray)
     newest = np.where(has, np.maximum(last[np.maximum(pos_d, 0)], first), -1)
     s2 = np.where(count >= 2, np.maximum(before[np.maximum(newest, 0)], first), -1)
     s1 = np.where(count >= 3, np.maximum(before[np.maximum(s2, 0)], first), -1)
-    return _Window(count, first, s1, s2, newest, win.s, win.at_s)
+    # an update's stamp as used: its latest record by o (the oldest) or by d (the newest)
+    oldest = np.where(has, np.minimum(run_end[np.maximum(first, 0)], o), -1)
+    s1 = np.where((s1 >= 0) & (s1 == first), oldest, s1)
+    s2 = np.where((s2 >= 0) & (s2 == first), oldest, s2)
+    newest = np.where(has, np.minimum(run_end[np.maximum(newest, 0)], np.maximum(pos_d, 0)), -1)
+    return _Window(count, oldest, s1, s2, newest, win.s, win.at_s)
 
 
 def _updates(s: _Boards, races: _Races, pool: int) -> np.ndarray:
     """Per board whether it is one of the pool's distinct updates out by d (#1290): of the pool's
     boards out by d, by stamp, one whose priced combinations or prices differ from the board before
-    it (the first board is an update); False for every other board."""
+    it (the first board is an update); False for every other board. A logged stamp's boards
+    (#1288: one per capture that changes it) are compared as used: its first capture, at its out
+    time, against the stamp before as-of then (its latest capture fetched by that time, else its
+    first); its later captures are never updates, so a stamp counts once."""
     flag = np.zeros(s.size, dtype=bool)
     d = races.d[s.race] if s.size else np.array([], dtype=np.int64)
     idx = np.flatnonzero((s.pool == pool) & (d != _NAT) & (s.out <= d))
     if not len(idx):
         return flag
-    idx = idx[np.lexsort((s.stamp[idx], s.race[idx]))]
-    race = s.race[idx]
-    changed = np.ones(len(idx), dtype=bool)
-    pair = np.flatnonzero(race[1:] == race[:-1])  # board idx[pair] before idx[pair + 1]
+    idx = idx[np.lexsort((s.out[idx], s.stamp[idx], s.race[idx]))]
+    race, stamp, out = s.race[idx], s.stamp[idx], s.out[idx]
+    new_stamp = np.ones(len(idx), dtype=bool)
+    new_stamp[1:] = (race[1:] != race[:-1]) | (stamp[1:] != stamp[:-1])
+    heads = np.flatnonzero(new_stamp)  # each stamp's first board
+    group = np.cumsum(new_stamp) - 1
+    rank = np.unique(out, return_inverse=True)[1].reshape(-1)
+    key = group * (int(rank.max()) + 2) + rank
+    changed = np.ones(len(heads), dtype=bool)
+    pair = np.flatnonzero(race[heads[1:]] == race[heads[:-1]]) + 1  # heads with a stamp before
     if len(pair):
-        a, b = idx[pair], idx[pair + 1]
+        b_pos = heads[pair]
+        # the stamp before: its last board out by b's out time, else its first
+        a_pos = np.searchsorted(key, key[b_pos] - (int(rank.max()) + 2), side="right") - 1
+        a_pos = np.maximum(a_pos, heads[pair - 1])
+        a, b = idx[a_pos], idx[b_pos]
         starts = s.entries()
         n_a, n_b = starts[a + 1] - starts[a], starts[b + 1] - starts[b]
         differs = n_a != n_b
@@ -1306,8 +1427,8 @@ def _updates(s: _Boards, races: _Races, pool: int) -> np.ndarray:
         moved = np.zeros(len(same_n), dtype=bool)
         np.logical_or.at(moved, np.repeat(np.arange(len(same_n)), n), entry)
         differs[same_n] = moved
-        changed[pair + 1] = differs
-    flag[idx[changed]] = True
+        changed[pair] = differs
+    flag[idx[heads[changed]]] = True
     return flag
 
 
@@ -1937,7 +2058,12 @@ def _gap_window(sel: _Selection, pool: int, minutes: int) -> dict:
     # whose instant has a Win board out
     later = sel.find(r, pool, np.where(win_out == _FAR, _FAR, win_out - 1)) + 1
     usable_from = np.where(instant(oldest) >= win_out, oldest, np.maximum(oldest + 1, later))
-    usable = np.where((newest >= 0) & (usable_from <= newest), newest - usable_from + 1, 0)
+    # count stamps, not records: a logged stamp's later captures (#1288) are one board
+    fresh = np.ones(len(sel.g), dtype=bool)
+    fresh[1:] = (sel.g[1:] != sel.g[:-1]) | (sel.stamp[1:] != sel.stamp[:-1])
+    runs = np.cumsum(fresh)
+    stamps = _take(runs, newest, 0) - _take(runs, usable_from, 0) + 1
+    usable = np.where((newest >= 0) & (usable_from <= newest), stamps, 0)
     old = np.where(usable > 0, usable_from, -1)
     new = np.where(usable > 0, newest, -1)
     return {
@@ -1960,10 +2086,10 @@ def _day(
     """One race day's features: its logged races from `logs`, the others from `carriers`."""
     races = _races(rows, decision)
     captures, logged = _log_captures(logs, races)
-    sets = [_merge_captures(captures, unpriced_conflicts=True)]
+    sets = [_log_boards(captures)]
     if carriers is not None and (~logged).any():
-        sets += carriers(races, ~logged)
-    return _build(rows, races, bracket, _stream(sets))
+        sets.append(_stream(carriers(races, ~logged)))
+    return _build(rows, races, bracket, _concat_boards(sets)[0])
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2116,7 +2242,7 @@ def emulation_report(days: Iterable[date], *, path: Path | str) -> Path:
                 d = np.where(races.post != _NAT, d, _NAT)
                 races.d = d
                 captures, _ = _log_captures(log, races)  # the rows fetched by this d
-                logged = _stream([_merge_captures(captures, unpriced_conflicts=True)])
+                logged = _log_boards(captures)
                 _count(counts, decision, races, logged, carried)
     body = {"concept": NAME, "days": [d.isoformat() for d in wanted], "pools": counts}
     text = json.dumps(body, indent=2)
