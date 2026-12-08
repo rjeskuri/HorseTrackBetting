@@ -46,7 +46,11 @@ if TYPE_CHECKING:
 
 COUNTRY = "japan"
 SOURCES = wrr.SOURCES
-LEARNING_RATE = 0.05
+LEARNING_RATE = (
+    0.1  # with ROUNDS_GRID up to 400: about 0.08 s a round single-threaded at ~0.85M rows
+)
+# Shared by every config: leaves of at least 200 runners with a hessian floor, column and row
+# subsampling, an L2 penalty, one thread per fit (the fold workers run in parallel), a fixed seed.
 _COMMON = {
     "learning_rate": LEARNING_RATE,
     "min_data_in_leaf": 200,
@@ -65,6 +69,10 @@ CONFIGS = {
 }
 ROUNDS_GRID = (0, 25, 50, 100, 200, 400)
 NATIVE_NAN = "depth3"
+ALREADY_SCORED = (
+    "#1294 and #1328 (family japan-win-return v1 to v3) scored the ridge anchor and the market "
+    "nulls on every quarter this family scores"
+)
 
 
 def _study():
@@ -79,7 +87,12 @@ def study_spec() -> dict:
     spec = gc.build_spec(
         wrr.study_spec(), configs=CONFIGS, rounds_grid=ROUNDS_GRID, native_nan=NATIVE_NAN
     )
-    return spec | {"sources": list(SOURCES), "data": dict(wrr.DATA_RULES)}
+    return spec | {
+        "sources": list(SOURCES),
+        "data": dict(wrr.DATA_RULES),
+        "already_read": dict(wrr.ALREADY_READ) | {"every_scored_quarter": ALREADY_SCORED},
+        "not_in_this_run": dict(wrr.NOT_IN_THIS_RUN),
+    }
 
 
 # ---------------------------------------------------------------------------------------------

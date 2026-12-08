@@ -420,11 +420,13 @@ def _design(states: Sequence[Mapping], frame: pd.DataFrame) -> tuple[pd.DataFram
     clash = set(names) & set(DESIGN_COLUMNS)
     if clash:
         raise ValueError(f"feature columns {sorted(clash)} clash with the design's own")
-    out["race_id"] = frame["race_id"].to_numpy()
-    out["race_date"] = frame["race_date"].to_numpy()
-    out["won"] = frame["won"].to_numpy(dtype=bool)
-    out["q"] = wr.market_q(frame)
-    return out, names
+    own = {
+        "race_id": frame["race_id"].to_numpy(),
+        "race_date": frame["race_date"].to_numpy(),
+        "won": frame["won"].to_numpy(dtype=bool),
+        "q": wr.market_q(frame),
+    }
+    return pd.concat([out, pd.DataFrame(own, index=out.index)], axis=1), names
 
 
 def _detached(model: gbm.GBMSoftmax) -> gbm.GBMSoftmax:
