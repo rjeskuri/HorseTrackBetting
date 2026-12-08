@@ -316,8 +316,14 @@ rounded; every price is compared and used at float32 precision. No feature reads
 - **Availability**: a carried board is out at its stamp + its pool's lag in the logger lag model
   for the time-to-post band of its stamp (#1300: pre_t20, t20_t6, t6_t2, t2_close; a pool without
   bands, or an old-format file, one lag for every band; no other lag file is read); a logged board (stamp: the page clock to the minute) at its first
-  fetch. Carriers at one stamp are one board when they price the same combinations at equal prices;
-  otherwise the stamp is quarantined and the latest older board stands in. A race whose log rows
+  fetch. A stamp without fetch times is settled Team-Nave first (#1325, owner's decision
+  2026-12-08): where both carriers hold it, Team-Nave's board stands, taken whole (no price filled
+  in from JRA-VAN); Team-Nave's board is its highest-`seq` poll that prices anything; JRA-VAN's
+  stands only where Team-Nave holds no board of the stamp. A stamp is quarantined, and the latest
+  older board stands in, only where that Team-Nave poll prices a combination two ways, or where
+  Team-Nave holds no board and JRA-VAN's registrations price a combination differently. Example:
+  the Win stamp T-4 is registered by JRA-VAN at 2.5, 3.5, 5.0 and polled by Team-Nave at 2.2, 3.6,
+  5.0 and then 2.8, 2.9, 4.4; the board is 2.8, 2.9, 4.4. A race whose log rows
   carry fetch times is built from its logs alone, in history and live alike; other races from the
   carriers. A logged race's captures of one stamp are never quarantined against each other
   (#1288, owner's decision 2026-12-08): a board used at an instant u (a grid point, the instant d,
@@ -328,9 +334,7 @@ rounded; every price is compared and used at float32 precision. No feature reads
   quarantines its stamp. Example: the t10 Win board, stamped T-11, is first fetched at T-10:15 and
   re-fetched at T-9:30 at other prices; t10 holds the T-10:15 capture at the T-10 and T-3
   decisions alike, and the re-fetch shows only at the points after T-9:30 where that stamp is
-  still the latest out. A board stamped T-10 but first fetched at T-8:15 is never t10. History
-  (Team-Nave's polls, JRA-VAN's registrations, carriers that disagree, logs without fetch times)
-  keeps the quarantine.
+  still the latest out. A board stamped T-10 but first fetched at T-8:15 is never t10.
 - **The board at a point**: each pool's latest-stamped board out by the point's own time, taken
   whole; a runner it lacks is `not_published`.
 - **Velocity on distinct boards**: windows W of 5 and 10 min, s = max(d - W, T-15); the boards used

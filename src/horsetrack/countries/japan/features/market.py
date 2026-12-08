@@ -15,13 +15,17 @@ pool, official stamp); a board is the priced combinations of one key. No feature
   `bands`, else the pool's one lag; a logged board
   (stamp: `source_update_utc` floored to the minute) at the first fetch of its captures. Neither
   Team-Nave's nor #791's JRA-VAN lag file is read.
-- Team-Nave's polls of one stamp that price a combination differently quarantine the stamp, as
-  #1257 does (they carry no capture time); JRA-VAN's registrations of one
-  stamp at several checkpoints are one board, a combination one of them leaves unpriced unpriced
-  (`pairs_board` masks a pair by the Win board of each checkpoint). Carriers holding one stamp are
-  one board when they price the same combinations (Win and Place: the race's card runners) at
-  equal prices at float32 precision (`board_<cp>` stores float32; every price is read through
-  float32); a stamp they price differently is quarantined. A quarantined stamp is never selected.
+- A stamp without fetch times is settled Team-Nave first (#1325, owner 2026-12-08). Team-Nave's
+  board of a stamp is its highest-`seq` poll that prices anything, whatever the file's row order
+  (polls carry no capture time); only that poll pricing a combination two ways quarantines the
+  stamp, as #1257 does. JRA-VAN's registrations of one stamp at several checkpoints are one board,
+  a combination one of them leaves unpriced unpriced (`pairs_board` masks a pair by the Win board
+  of each checkpoint), two prices for one combination none. Where both carriers hold a stamp,
+  Team-Nave's board is the board, taken whole (no price filled in from JRA-VAN); JRA-VAN's stands
+  only where Team-Nave holds no board of the stamp. Every price is read through float32
+  (`board_<cp>` stores float32). A quarantined stamp is never selected. Example: the Win stamp
+  T-4 is registered by JRA-VAN at 2.5, 3.5, 5.0 and polled by Team-Nave at 2.2, 3.6, 5.0 (`seq` 0)
+  and then 2.8, 2.9, 4.4 (`seq` 1); the board is 2.8, 2.9, 4.4.
 - A race whose log rows carry fetch times is built from its logs alone (every pool), in history as
   live; any other race from JRA-VAN and Team-Nave. A holdout day is never built, its log never
   opened. A logged race's captures are not quarantined against each other (#1288, owner
@@ -761,51 +765,27 @@ def _concat_boards(sets: list[_Boards]) -> tuple[_Boards, np.ndarray]:
 
 
 def _stream(sets: list[_Boards]) -> _Boards:
-    """The carriers' boards as one stream: a stamp several carriers hold is one board when they
-    price the same combinations at equal prices, else quarantined (as is a stamp a carrier's own
-    captures quarantine); quarantined and unpriced boards are dropped, the rest kept with their
-    entries."""
+    """The carriers' boards as one stream, `sets` in rising precedence (JRA-VAN, Team-Nave): a
+    stamp's board is that of the last set holding one (priced, or quarantined by its own
+    captures), taken whole (#1325, owner 2026-12-08). Quarantined and unpriced boards are dropped,
+    the rest kept with their entries."""
     joined, carrier = _concat_boards(sets)
     nb = joined.size
     if nb == 0:
         return joined
-    order = np.lexsort((carrier, joined.stamp, joined.pool, joined.race))
+    priced = np.bincount(joined.e_board, minlength=nb) > 0
+    held = priced | joined.bad
+    order = np.lexsort((-carrier, ~held, joined.stamp, joined.pool, joined.race))
     r, p, s = joined.race[order], joined.pool[order], joined.stamp[order]
     new = np.ones(nb, dtype=bool)
     new[1:] = (r[1:] != r[:-1]) | (p[1:] != p[:-1]) | (s[1:] != s[:-1])
-    group = np.empty(nb, dtype=np.int64)
-    group[order] = np.cumsum(new) - 1
-    n_groups = int(group.max()) + 1
-    size = np.bincount(group, minlength=n_groups)
-    bad = np.zeros(n_groups, dtype=bool)
-    np.logical_or.at(bad, group, joined.bad)
-    shared = size[group] > 1
-    if shared.any():
-        # compare the shared boards' entries: each (group, legs) once per carrier, equal prices
-        e = np.flatnonzero(shared[joined.e_board])
-        eg = group[joined.e_board[e]]
-        legs = joined.e_legs[e]
-        o = joined.e_odds[e]
-        h = np.where(np.isfinite(joined.e_hi[e]), joined.e_hi[e], -1.0)
-        k = np.lexsort((carrier[joined.e_board[e]], legs[:, 2], legs[:, 1], legs[:, 0], eg))
-        eg, legs, o, h = eg[k], legs[k], o[k], h[k]
-        start = np.ones(len(eg), dtype=bool)
-        start[1:] = (eg[1:] != eg[:-1]) | (legs[1:] != legs[:-1]).any(axis=1)
-        combo = np.cumsum(start) - 1
-        count = np.bincount(combo)
-        first = np.flatnonzero(start)
-        differs = np.zeros(len(eg), dtype=bool)
-        differs[1:] = ~start[1:] & ((o[1:] != o[:-1]) | (h[1:] != h[:-1]))
-        bad[eg[first[count != size[eg[first]]]]] = True  # a combination one carrier lacks
-        bad[eg[differs]] = True
-    keep_first = np.zeros(nb, dtype=bool)
-    keep_first[order[new]] = True  # each group's first carrier holds the board's entries
-    priced = np.bincount(joined.e_board, minlength=nb) > 0
-    keep = keep_first & ~bad[group] & priced
+    keep = np.zeros(nb, dtype=bool)
+    keep[order[new]] = True  # each stamp's preferred board
+    keep &= priced & ~joined.bad
     new_id = np.full(nb, -1, dtype=np.int64)
     new_id[keep] = np.arange(int(keep.sum()))
     e_keep = keep[joined.e_board]
-    out = _Boards(
+    return _Boards(
         joined.race[keep],
         joined.pool[keep],
         joined.stamp[keep],
@@ -816,10 +796,6 @@ def _stream(sets: list[_Boards]) -> _Boards:
         joined.e_odds[e_keep],
         joined.e_hi[e_keep],
     )
-    resort = np.lexsort((out.e_legs[:, 2], out.e_legs[:, 1], out.e_legs[:, 0], out.e_board))
-    out.e_board, out.e_legs = out.e_board[resort], out.e_legs[resort]
-    out.e_odds, out.e_hi = out.e_odds[resort], out.e_hi[resort]
-    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1146,10 +1122,10 @@ def _pair_captures(
 def _tn_captures(
     year: int, day: date, races: _Races, carried: np.ndarray, lags: _Lags
 ) -> _Captures:
-    """Team-Nave's captures of the day's carried races, every kind of TN_KINDS (one capture per
-    poll, `seq`); the exotic kinds keep their boards from post - EXOTIC_KEEP_MIN on and the latest
-    one before that the stream keeps (t15, the windows and d lie from T-15 on, when every older
-    board is out, so the selection there is the unpruned one)."""
+    """Team-Nave's captures of the day's carried races, every kind of TN_KINDS, each stamp's last
+    poll alone (`_last_polls`); the exotic kinds keep their boards from post - EXOTIC_KEEP_MIN on
+    and the latest one before that the stream keeps (t15, the windows and d lie from T-15 on, when
+    every older board is out, so the selection there is the unpruned one)."""
     if day < TN_FIRST_DAY or not carried.any():
         return _Captures.concat([])
     where = (ds.field("race_date") == pa.scalar(day, pa.date32())) & ds.field(
@@ -1192,11 +1168,28 @@ def _tn_captures(
         captures = _Captures(
             race, pool, stamp, seq, legs, odds, hi, _out(stamp, pool, races.post[race], lags)
         )
-        captures = captures.where(ok)
+        captures = _last_polls(captures.where(ok))
         if official not in ("WIN", "PLACE"):
             captures = captures.where(_recent(captures, races))
         parts.append(captures)
     return _Captures.concat(parts)
+
+
+def _last_polls(c: _Captures) -> _Captures:
+    """The rows of each (race, pool, stamp)'s highest-`seq` poll (`c.capture`) that prices
+    anything (#1325); a stamp no poll prices keeps none, so Team-Nave holds no board of it."""
+    if len(c.race) == 0:
+        return c
+    order = np.lexsort((c.stamp, c.pool, c.race))
+    r, p, s = c.race[order], c.pool[order], c.stamp[order]
+    new = np.ones(len(order), dtype=bool)
+    new[1:] = (r[1:] != r[:-1]) | (p[1:] != p[:-1]) | (s[1:] != s[:-1])
+    group = np.empty(len(order), dtype=np.int64)
+    group[order] = np.cumsum(new) - 1
+    priced = np.isfinite(c.odds) & (c.odds > 0)
+    last = np.full(int(new.sum()), -1, dtype=np.int64)
+    np.maximum.at(last, group[priced], c.capture[priced])
+    return c.where(c.capture == last[group])
 
 
 def _recent(c: _Captures, races: _Races) -> np.ndarray:

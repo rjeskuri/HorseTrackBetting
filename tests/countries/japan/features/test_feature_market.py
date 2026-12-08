@@ -25,9 +25,9 @@ Contract pinned here (the coder follows it):
   is at or before d, "d" naming the last of them (t3, t10). A later point, and every feature that
   needs one, is `not_yet_available`; a point before any board is `not_yet_available`.
 - **Carrier merge.** One stamp carried by two carriers is one board when they agree (the same
-  combinations priced, prices equal at float32 precision: board_<cp> stores float32). A stamp the
-  carriers price differently is quarantined: it is never selected and the latest older board
-  stands in (as a page without a price is passed over). No carrier is ever preferred.
+  combinations priced, prices equal at float32 precision: board_<cp> stores float32). On a stamp
+  the carriers price differently Team-Nave's board stands, taken whole (#1325, owner 2026-12-08;
+  its other cases: test_feature_market_history.py).
 - **Logged races.** A race whose log rows carry fetch times is built from its logs alone (every
   pool), in history exactly as live; a race without log rows, or whose log rows have no fetch
   time, from the JRA-VAN and Team-Nave carriers. A holdout day is never built, its log never
@@ -1075,28 +1075,26 @@ def source_free(row: dict) -> bool:
     return not any(k.startswith("tn_source") or k.startswith("money_") for k in row)
 
 
-def test_a_stamp_the_carriers_disagree_on_is_quarantined_not_settled_by_a_carrier(
-    built: Path,
-) -> None:
-    """CONFLICT: at T-6 JRA-VAN prices horse 1 at 3.1 and Team-Nave at 2.6. That Win board is
-    never used: t5 holds the T-7 board (Team-Nave), neither carrier's T-6 prices; Place at T-6
-    agrees and stands."""
+def test_a_stamp_the_carriers_disagree_on_takes_team_naves_board(built: Path) -> None:
+    """CONFLICT: at T-6 JRA-VAN prices horse 1 at 3.1 and Team-Nave at 2.6. #1325 (owner
+    2026-12-08): Team-Nave's board stands, so t5 holds its T-6 prices, not JRA-VAN's and not the
+    older T-7 board; Place at T-6 agrees and is unchanged."""
     t3 = store(built, "T-3", 2021)
     y = {m: tn_y(m) for m in range(1, 23)}
-    jv6, nave6 = ln_shares(CONFLICT_WIN_6), tn_y(6)
+    jv6 = ln_shares(CONFLICT_WIN_6)
     for h in (1, 2, 3):
         row = t3[CONFLICT.key(h)]
         present(row, level("win", "t10"), y[11][h], tol=MIXED)  # T-11: the carriers agree
-        present(row, level("win", "t5"), y[7][h], tol=MIXED)
+        present(row, level("win", "t5"), y[6][h], tol=MIXED)
         assert abs(row[level("win", "t5")] - jv6[h]) > 1e-3
-        assert abs(row[level("win", "t5")] - nave6[h]) > 1e-3
+        assert abs(row[level("win", "t5")] - y[7][h]) > 1e-3
         present(row, level("win", "t4"), y[5][h], tol=MIXED)
         present(row, level("place", "t4"), tn_yp(6)[h], tol=MIXED)
         present(row, level("place", "t5"), tn_yp(7)[h], tol=MIXED)
-        # the 5-minute window loses the quarantined board: T-9, T-8, T-7, T-5, T-4
-        present(row, updates("win", 5), 5.0)
+        # the 5-minute window holds every minute: T-9 .. T-4
+        present(row, updates("win", 5), 6.0)
         present(row, velocity("win", 5), (y[4][h] - y[9][h]) / 5.0, tol=MIXED)
-        present(row, accel("win", 5), second(y, 7, 5, 4, h), tol=MIXED)
+        present(row, accel("win", 5), second(y, 6, 5, 4, h), tol=MIXED)
         present(row, updates("place", 5), 6.0)
 
 
