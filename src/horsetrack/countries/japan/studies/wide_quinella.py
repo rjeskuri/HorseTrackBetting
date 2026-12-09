@@ -5,20 +5,22 @@ with each pool's own board at BET (primary) and T-3, judged against each pool's 
 dividends (D5):
 
 1. Pool-blended pair probability:
-   `ln P_pair(i, j) = c_r + alpha * ln q_pool(i, j) + (1 - alpha) * ln P_order(i, j)`
-   (+ optional declared pace-compatibility interaction as a counted variant), normalized per race
-   so Quinella sums to 1 and Wide sums to the paid-pair count (3 for 3 paid places).
+   - Quinella (`target_sum == 1`): `ln P_pair(i, j) = c_r + alpha * ln q_pool(i, j) + (1 - alpha)
+     * ln P_order(i, j) (+ beta * pace_compat)`, softmax-normalized to sum to 1.
+   - Wide (`target_sum > 1`): `logit P_pair(i, j) = c_r + alpha * logit q_pool(i, j) + (1 - alpha)
+     * logit P_order(i, j) (+ beta * pace_compat)`, intercept-shifted so every pair probability
+     stays in `(0, 1)` and sums to the paid-pair count (3 for 3 paid places).
 2. Odds-only expected dividend & uncertainty per pair:
    - Quinella: displayed combination odds `O_quinella(i, j)` x prior-fold empirical `kappa_b`.
-   - Wide: implied pair shares `s_hat_{ij}` recovered from `[lo_{ij}, hi_{ij}]` via JRA's
+   - Wide: implied pair shares `s_hat_{ij}` recovered from displayed lower-bound `lo_{ij}` via JRA's
      `stake_back_share` inversion (`models.nowcast.wide_money`), expected dividend summed over
      third placer `k` weighted by #1307's `P(k places | i, j place)` using
      `core.pricing.stake_back_share_dividend`, multiplied by prior-fold empirical `kappa_b`.
 3. Excludes jump races and floor-bound pools (`core.pricing.floor_bound`).
 4. Scores paired pair log loss against each pool's own final prices (D5 primary) and `P_order`
    (secondary), evaluates flat ¥100 at `EV >= 1 + m` (`m in {0.00, 0.04, 0.08, 0.12, 0.18}`),
-   reports meeting-clustered CI, per-bet SD, skip rate, bets for +5% power, within-pool shrinkage,
-   and exports OOF `(p_pair, ev, sd_ticket)` per quarter at BET and T-3 for #1346.
+   reports meeting-clustered CI, per-bet SD, skip rate, approximate bets for +5% edge, and
+   exports OOF `(p_pair, ev, sd_ticket)` per quarter at BET and T-3 for #1346.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1344
-FAMILY_ID = "japan-wide-quinella-v2"
+FAMILY_ID = "japan-wide-quinella-v3"
 HYPOTHESIS_ID = "E1344"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -267,10 +269,11 @@ def blend_pair_probabilities(
     pace_compat: Any | None = None,
     beta: float = 0.0,
 ) -> np.ndarray:
-    """Pool-blended pair probability:
-    `m_{ij} = alpha * ln q_pool + (1 - alpha) * ln P_order (+ beta * pace_compat)`
-    normalized per race to sum to `target_sum` (softmax when target_sum==1, exact sum-to-M_r
-    logistic intercept shift when target_sum > 1 so every P stays in (0, 1))."""
+    """Pool-blended pair probability normalized per race to sum to `target_sum`:
+    - `target_sum == 1` (Quinella): log-linear blend `alpha * ln q_pool + (1 - alpha) * ln P_order
+      (+ beta * pace_compat)` followed by softmax.
+    - `target_sum > 1` (Wide): log-odds blend `alpha * logit q_pool + (1 - alpha) * logit P_order
+      (+ beta * pace_compat)` via per-race logistic intercept shift so every P stays in (0, 1)."""
     qp = np.clip(np.asarray(q_pool, dtype=float), _PROB_EPS, 1.0 - _PROB_EPS)
     po = np.clip(np.asarray(p_order, dtype=float), _PROB_EPS, 1.0 - _PROB_EPS)
     ts = np.asarray(target_sum, dtype=float)
@@ -372,10 +375,11 @@ def fit_pool_blend_alpha(
 def recover_wide_pair_shares(
     lo: Any, hi: Any, combinations: Sequence[str], *, rate: float = POOL_RATES[WIDE]
 ) -> np.ndarray:
-    """Recover implied Wide pair pool shares `s_hat_{ij}` summing to 1 from displayed `[lo, hi]`
-    bounds using JRA's `stake_back_share` inversion (`models.nowcast.wide_money`), odds-only."""
+    """Recover implied Wide pair pool shares `s_hat_{ij}` summing to 1 from displayed lower-bound
+    `lo` using JRA's `stake_back_share` inversion (`models.nowcast.wide_money`), odds-only.
+    (`hi` is accepted for interface parity with ranged boards.)"""
+    del hi
     lo_a = np.asarray(lo, dtype=float)
-    hi_a = np.asarray(hi, dtype=float)
     ok = np.isfinite(lo_a) & (lo_a > float(rate))
     if not ok.any():
         return np.full(len(lo_a), np.nan)
@@ -384,12 +388,7 @@ def recover_wide_pair_shares(
         if np.all(np.isfinite(raw)) and np.all(raw > 0):
             total = float(raw.sum())
             if total > 0:
-                shares = raw / total
-                # If both lo and hi are finite and untruncated/well-behaved, wide_money is already
-                # exact; for noisy/truncated boards, verify shares stay positive and normalized.
-                if np.isfinite(hi_a).all():
-                    return shares
-                return shares
+                return raw / total
     # Fallback when a pair is unpriced or wide_money fails: proportional 1/lo shares
     out = np.full(len(lo_a), np.nan)
     inv = 1.0 / lo_a[ok]
@@ -402,6 +401,7 @@ def wide_expected_dividend_race(
     combinations: Sequence[str],
     *,
     u: Any,
+    horse_nos: Sequence[int] | None = None,
     gammas: Sequence[float] = (1.0, 1.0),
     rate: float = POOL_RATES[WIDE],
     unit: float = 100.0,
@@ -413,15 +413,14 @@ def wide_expected_dividend_race(
     `core.pricing.stake_back_share_dividend` over every possible third placer `k` weighted by
     #1307's `P(k places | i, j place)`.
 
-    `combinations` holds 'a,b' with 1-based horse positions matching `u`'s indices (0..n-1) or
-    ordered distinct runner indices mapped cleanly to `u`.
+    When `horse_nos` is given (one integer per entry of `u`), `u` is sliced strictly to the
+    active runners priced in `combinations`, preventing runner-index misalignment or phantom
+    zero-share third placers when a runner is scratched or absent from the Wide board.
     """
     shares = np.asarray(pair_shares, dtype=float)
-    u_a = np.asarray(u, dtype=float)
-    n = len(u_a)
-    s3 = unordered_top3_tensor(u_a, gammas=gammas)
+    u_raw = np.asarray(u, dtype=float)
 
-    # Parse 'a,b' into sorted pairs and map sorted runner labels -> 0..n-1
+    # Parse 'a,b' into sorted pairs and collect active runners present on the Wide board
     parsed: list[tuple[int, int]] = []
     runners_set: set[int] = set()
     for text in combinations:
@@ -431,11 +430,30 @@ def wide_expected_dividend_race(
         runners_set.add(a)
         runners_set.add(b)
     runner_list = sorted(runners_set)
-    if len(runner_list) != n:
-        # Map 1-based horse numbers if len(u) == max runner or match positions directly
-        idx_map = {h: pos for pos, h in enumerate(runner_list) if pos < n}
+
+    if horse_nos is not None:
+        hno_arr = [int(h) for h in horse_nos]
+        if len(hno_arr) != len(u_raw):
+            raise ValueError(f"horse_nos length {len(hno_arr)} != u length {len(u_raw)}")
+        u_by_hno = {h: float(val) for h, val in zip(hno_arr, u_raw, strict=True)}
+        active_runners = [h for h in runner_list if h in u_by_hno and np.isfinite(u_by_hno[h])]
+        u_a = np.array([u_by_hno[h] for h in active_runners], dtype=float)
+        idx_map = {h: pos for pos, h in enumerate(active_runners)}
     else:
+        if len(runner_list) != len(u_raw):
+            raise ValueError(
+                f"runner_list size {len(runner_list)} != u length {len(u_raw)}; "
+                "pass horse_nos explicitly when scratched/missing runners exist"
+            )
+        u_a = u_raw
         idx_map = {h: pos for pos, h in enumerate(runner_list)}
+
+    n = len(u_a)
+    exp_div = np.full(len(parsed), np.nan)
+    sd_div = np.full(len(parsed), np.nan)
+    if n < 3:
+        return exp_div, sd_div
+    s3 = unordered_top3_tensor(u_a, gammas=gammas)
 
     share_lookup: dict[tuple[int, int], float] = {}
     for k_idx, (a, b) in enumerate(parsed):
@@ -443,8 +461,6 @@ def wide_expected_dividend_race(
             ia, ib = sorted((idx_map[a], idx_map[b]))
             share_lookup[(ia, ib)] = float(shares[k_idx])
 
-    exp_div = np.full(len(parsed), np.nan)
-    sd_div = np.full(len(parsed), np.nan)
     for p_idx, (a, b) in enumerate(parsed):
         if a not in idx_map or b not in idx_map:
             continue
@@ -612,12 +628,38 @@ def _filter_eligible_pairs(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _post_race_d5_pair_probs(df: pd.DataFrame, *, pool: str, paid_pairs: np.ndarray) -> np.ndarray:
-    """Post-race D5 baseline from each pool's final prices/dividends via payout rule."""
+    """Post-race D5 baseline from each pool's closing (`final_odds_lo`) board uniformly across
+    every pair in a race (grid midpoint `+ 0.05`, no selective dividend swap on Wide winners, and
+    missing closing odds stay NaN rather than falling back to decision-time odds)."""
     lo = df["final_odds_lo"].to_numpy(dtype=float)
-    div = df["dividend"].to_numpy(dtype=float)
-    hit = df["hit"].to_numpy(dtype=bool)
-    eff = np.where(hit & np.isfinite(div) & (div >= 100.0), (div + 5.0) / 100.0, lo + 0.05)
+    eff = np.where(np.isfinite(lo) & (lo > 0.0), lo + 0.05, np.nan)
     return anchor_q_pool(eff, df["race_id"].to_numpy(), pool=pool, paid_pairs=paid_pairs)
+
+
+def record_params(
+    spec: Mapping[str, Any], *, decision: str, pool: str, variant: str, margin: float
+) -> dict[str, Any]:
+    """Canonical RunRecord `params` (including `leaderboard`) shared by scored and failed records
+    so `Registry.family_size` stays stable across retries."""
+    rate = float(spec.get("pool_rates", POOL_RATES)[pool])
+    return {
+        "decision": str(decision),
+        "pool": str(pool),
+        "variant": str(variant),
+        "margin": float(margin),
+        "leaderboard": {
+            "kind": "model",
+            "pool": str(pool),
+            "rule": (
+                f"flat ¥{float(spec['stake']):.0f} {pool} when "
+                f"EV >= {1.0 + float(margin):.2f} using {variant}"
+            ),
+            "selection": "decision_time",
+            "payout_rate": rate,
+            "ci_level": float(spec["bootstrap"]["level"]),
+            "n_unit": "bets",
+        },
+    }
 
 
 def _pair_receipts(df: pd.DataFrame, stake: np.ndarray) -> np.ndarray:
@@ -661,8 +703,10 @@ def _money_row(
     out["return_per_100"] = 100.0 * out["received"] / out["staked"]
     out["sd_per_bet"] = sd_bet
     if np.isfinite(sd_bet) and sd_bet > 0:
-        # Approximate bets needed for one-sided 95% z=1.96 power at +5% edge
-        out["bets_for_5pct_power"] = float((1.96 * sd_bet / 0.05) ** 2)
+        # Sample size for 80% power on a one-sided 95% test of a +5% edge:
+        # ((z_0.95 + z_0.80) * sd / 0.05)^2
+        z_power = 1.6448536269514722 + 0.8416212335729143
+        out["bets_for_5pct_power"] = float((z_power * sd_bet / 0.05) ** 2)
     codes = pd.factorize(df["meeting_id"].to_numpy()[bet])[0]
     reps = wr.ratio_bootstrap(
         np.bincount(codes, weights=got[bet]),
@@ -774,6 +818,7 @@ def score_study(
                         shares,
                         combos,
                         u=r_df["u"].to_numpy(dtype=float),
+                        horse_nos=r_df["horse_no"].to_numpy(dtype=int),
                         gammas=gammas_race,
                         rate=rate,
                     )
@@ -789,7 +834,11 @@ def score_study(
 
             # Fit alpha (and optional beta on pace_compat) strictly on earlier quarters
             for variant in VARIANTS:
-                with_pace = variant == "blend_pace" and ("pace_compat" in df.columns)
+                with_pace = variant == "blend_pace"
+                if with_pace and "pace_compat" not in df.columns:
+                    raise KeyError(
+                        "variant 'blend_pace' requires a decision-time 'pace_compat' column"
+                    )
                 p_col = f"p_{variant}"
                 p_out = np.full(len(df), np.nan)
                 for q in quarters:
@@ -937,24 +986,9 @@ def score_study(
                             sources=tuple(sources),
                             fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                             components={"model": "wide_quinella", "pool": pool, "variant": variant},
-                            params={
-                                "decision": d,
-                                "pool": pool,
-                                "variant": variant,
-                                "margin": margin,
-                                "leaderboard": {
-                                    "kind": "model",
-                                    "pool": pool,
-                                    "rule": (
-                                        f"flat ¥{float(spec['stake']):.0f} {pool} when "
-                                        f"EV >= {1.0 + margin:.2f} using {variant}"
-                                    ),
-                                    "selection": "decision_time",
-                                    "payout_rate": float(rate),
-                                    "ci_level": float(spec["bootstrap"]["level"]),
-                                    "n_unit": "bets",
-                                },
-                            },
+                            params=record_params(
+                                spec, decision=d, pool=pool, variant=variant, margin=margin
+                            ),
                             metrics=tuple(f_metrics),
                             status="scored",
                         )
@@ -987,5 +1021,5 @@ def score_study(
         returns=pd.DataFrame(ret_rows),
         fits=pd.DataFrame(fit_rows),
         artifacts=pd.DataFrame(artifact_rows),
-        variant_count=int(spec["variant_count"]),
+        variant_count=registry.family_size(str(spec["family_id"])),
     )

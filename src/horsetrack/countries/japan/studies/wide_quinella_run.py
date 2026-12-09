@@ -12,6 +12,7 @@ Reads:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections.abc import Callable, Mapping
@@ -30,8 +31,9 @@ from horsetrack.core import paths
 from horsetrack.core.eval.holdout import _git_sha, development_filter
 from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
-from horsetrack.countries.japan.board.snapshot import LOGGER_LAG_FILE, load_board_lag
-from horsetrack.countries.japan.features.store import decision_offset
+from horsetrack.countries.japan.board.availability import lag_band
+from horsetrack.countries.japan.board.snapshot import BoardLag, load_board_lag
+from horsetrack.countries.japan.features.store import decision_offset, store_dir
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
 from horsetrack.countries.japan.studies import wide_quinella as wq
 from horsetrack.countries.japan.studies import win_return_run as wrr
@@ -79,13 +81,41 @@ def resolve_chosen_ordering(
     return str(best["member"])
 
 
-def _frame_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _files_digest(file_paths: list[Path]) -> str:
+    h = hashlib.sha256()
+    for p in sorted(file_paths):
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{p.name}:{st.st_size}:{int(st.st_mtime)}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _frame_builds(
+    spec: Mapping[str, Any],
+    *,
+    ordering_family_id: str | None = None,
+    ordering_hash: str | None = None,
+) -> dict[str, str]:
     sub_spec = {
         "decisions": list(spec["decisions"]),
         "quarters": list(spec["quarters"]),
-        "families": {},
+        "families": {"form": ["style_early_pct"]},
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    years = sorted({int(q[:4]) for q in spec["quarters"]})
+    pb_files = [frame_dir() / "pairs" / "pairs_board" / f"{y:04d}.parquet" for y in years]
+    if any(p.is_file() for p in pb_files):
+        builds["frame_pairs_board"] = _files_digest(pb_files)
+    for kind in ("UMAFUKU", "WIDE"):
+        tn_files = [
+            paths.processed_dir("teamnave") / "teamnave_odds" / kind / f"{y:04d}.parquet"
+            for y in years
+        ]
+        if any(p.is_file() for p in tn_files):
+            builds[f"teamnave_odds/{kind}"] = _files_digest(tn_files)
+    if ordering_family_id and ordering_hash:
+        builds[f"upstream:{ordering_family_id}"] = ordering_hash[:16]
+    return builds
 
 
 def study_spec(
@@ -119,6 +149,8 @@ def _resolve_ordering_base(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
@@ -210,68 +242,121 @@ def _parse_div_map(y_price_race: pd.DataFrame, pool_lower: str) -> dict[tuple[st
     return out
 
 
-def _latest_tn_pair_board(
-    kind: str,
-    year: int,
-    race_post: Mapping[str, pd.Timestamp],
-    *,
-    decision: str,
-    lag_s: float,
-) -> pd.DataFrame:
-    """Read latest priced Team-Nave pair board (`WIDE` or `UMAFUKU`) available by decision time
-    for each race in `race_post`."""
-    path = paths.processed_dir("teamnave") / "teamnave_odds" / kind / f"{year:04d}.parquet"
-    if not path.is_file():
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-    rids = list(race_post.keys())
-    if not rids:
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-    offset_s = decision_offset(decision).total_seconds()
-    table = pq.read_table(
-        path,
-        columns=["race_id", "seq", "stamp_utc", "combination", "odds", "odds_hi", "scratched"],
-        filters=[("race_id", "in", rids)],
-    )
-    if table.num_rows == 0:
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-    df = table.to_pandas()
-    df = df[df["stamp_utc"].notna() & (~df["scratched"].fillna(False))].copy()
-    if df.empty:
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-
-    post_s = df["race_id"].map(race_post)
-    df = df[post_s.notna()].copy()
-    cutoff = pd.to_datetime(post_s[post_s.notna()], utc=True) - pd.to_timedelta(
-        offset_s + lag_s, unit="s"
-    )
-    stamp = pd.to_datetime(df["stamp_utc"], utc=True)
-    df = df[stamp <= cutoff].copy()
-    if df.empty:
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-
-    # Keep highest stamp_utc then highest seq per race that has at least one finite price
-    df["priced"] = np.isfinite(pd.to_numeric(df["odds"], errors="coerce"))
-    priced_keys = df.loc[df["priced"], ["race_id", "stamp_utc", "seq"]].drop_duplicates()
-    if priced_keys.empty:
-        return pd.DataFrame(columns=["race_id", "pair", "odds_lo_d", "odds_hi_d"])
-    latest = (
-        priced_keys.sort_values(["race_id", "stamp_utc", "seq"])
-        .groupby("race_id", as_index=False)
-        .tail(1)
-    )
-    df = df.merge(latest, on=["race_id", "stamp_utc", "seq"], how="inner")
-    # Normalize pair string 'a,b' with a < b
-    pairs = []
-    for c in df["combination"].astype(str):
+def _normalize_pairs(series: pd.Series) -> list[str]:
+    pairs: list[str] = []
+    for c in series.astype(str):
         parts = c.replace("-", ",").split(",")
         if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
             a, b = sorted((int(parts[0]), int(parts[1])))
             pairs.append(f"{a},{b}")
         else:
             pairs.append("")
-    df["pair"] = pairs
+    return pairs
+
+
+def _latest_tn_pair_board(
+    kind: str,
+    year: int,
+    race_post: Mapping[str, pd.Timestamp],
+    *,
+    decision: str,
+    lag: BoardLag,
+) -> pd.DataFrame:
+    """Read latest priced Team-Nave pair board (`WIDE` or `UMAFUKU`) available by decision time
+    for each race in `race_post` (applying `#1300` banded lags when present), plus closing
+    `LAST-ODDS` as `final_odds_lo` (NaN when absent, never falling back to decision-time odds)."""
+    cols_out = ["race_id", "pair", "odds_lo_d", "odds_hi_d", "final_odds_lo"]
+    path = paths.processed_dir("teamnave") / "teamnave_odds" / kind / f"{year:04d}.parquet"
+    if not path.is_file():
+        return pd.DataFrame(columns=cols_out)
+    rids = list(race_post.keys())
+    if not rids:
+        return pd.DataFrame(columns=cols_out)
+    offset_s = decision_offset(decision).total_seconds()
+    table = pq.read_table(
+        path,
+        columns=[
+            "race_id",
+            "seq",
+            "stamp_label",
+            "stamp_utc",
+            "combination",
+            "odds",
+            "odds_hi",
+            "scratched",
+        ],
+        filters=[("race_id", "in", rids)],
+    )
+    if table.num_rows == 0:
+        return pd.DataFrame(columns=cols_out)
+    raw = table.to_pandas()
+    unscr = raw[~raw["scratched"].fillna(False)].copy()
+    if unscr.empty:
+        return pd.DataFrame(columns=cols_out)
+
+    # Extract closing LAST-ODDS board per race (strictly post-close final odds for D5 baseline)
+    last_df = unscr[unscr["stamp_label"].astype(str) == "LAST-ODDS"].copy()
+    if not last_df.empty:
+        last_df["odds_num"] = pd.to_numeric(last_df["odds"], errors="coerce")
+        last_priced = last_df[np.isfinite(last_df["odds_num"]) & (last_df["odds_num"] > 0)].copy()
+        if not last_priced.empty:
+            max_seq = (
+                last_priced[["race_id", "seq"]]
+                .drop_duplicates()
+                .sort_values(["race_id", "seq"])
+                .groupby("race_id", as_index=False)
+                .tail(1)
+            )
+            last_priced = last_priced.merge(max_seq, on=["race_id", "seq"], how="inner")
+            last_priced["pair"] = _normalize_pairs(last_priced["combination"])
+            last_priced = last_priced[last_priced["pair"] != ""].drop_duplicates(
+                subset=["race_id", "pair"], keep="last"
+            )
+            final_map = last_priced[["race_id", "pair", "odds_num"]].rename(
+                columns={"odds_num": "final_odds_lo"}
+            )
+            final_map["race_id"] = final_map["race_id"].astype(str)
+        else:
+            final_map = pd.DataFrame(columns=["race_id", "pair", "final_odds_lo"])
+    else:
+        final_map = pd.DataFrame(columns=["race_id", "pair", "final_odds_lo"])
+
+    # Decision-time board: exclude LAST-ODDS rows; require stamp_utc + banded lag <= decision_utc
+    df = unscr[
+        unscr["stamp_utc"].notna() & (unscr["stamp_label"].astype(str) != "LAST-ODDS")
+    ].copy()
+    if df.empty:
+        return pd.DataFrame(columns=cols_out)
+
+    post_s = df["race_id"].map(race_post)
+    df = df[post_s.notna()].copy()
+    post_ts = pd.to_datetime(post_s[post_s.notna()], utc=True)
+    decision_ts = post_ts - pd.to_timedelta(offset_s, unit="s")
+    stamp = pd.to_datetime(df["stamp_utc"], utc=True)
+    if lag.bands:
+        mins_to_post = (post_ts - stamp).dt.total_seconds().to_numpy(dtype=float) / 60.0
+        row_lag_s = np.array([float(lag.bands[lag_band(m)]) for m in mins_to_post], dtype=float)
+    else:
+        row_lag_s = np.full(len(df), float(lag.lag_s), dtype=float)
+    avail = stamp + pd.to_timedelta(row_lag_s, unit="s")
+    df = df[(stamp <= decision_ts) & (avail <= decision_ts)].copy()
+    if df.empty:
+        return pd.DataFrame(columns=cols_out)
+
+    # Keep highest stamp_utc then highest seq per race that has at least one finite price
+    df["priced"] = np.isfinite(pd.to_numeric(df["odds"], errors="coerce"))
+    priced_keys = df.loc[df["priced"], ["race_id", "stamp_utc", "seq"]].drop_duplicates()
+    if priced_keys.empty:
+        return pd.DataFrame(columns=cols_out)
+    latest = (
+        priced_keys.sort_values(["race_id", "stamp_utc", "seq"])
+        .groupby("race_id", as_index=False)
+        .tail(1)
+    )
+    df = df.merge(latest, on=["race_id", "stamp_utc", "seq"], how="inner")
+    df["pair"] = _normalize_pairs(df["combination"])
     df = df[df["pair"] != ""].drop_duplicates(subset=["race_id", "pair"], keep="last")
-    return pd.DataFrame(
+    out = pd.DataFrame(
         {
             "race_id": df["race_id"].astype(str).to_numpy(),
             "pair": df["pair"].astype(str).to_numpy(),
@@ -279,6 +364,11 @@ def _latest_tn_pair_board(
             "odds_hi_d": pd.to_numeric(df["odds_hi"], errors="coerce").to_numpy(float),
         }
     )
+    if not final_map.empty:
+        out = out.merge(final_map, on=["race_id", "pair"], how="left")
+    else:
+        out["final_odds_lo"] = np.nan
+    return out[cols_out]
 
 
 def _load_decision_data(
@@ -300,12 +390,11 @@ def _load_decision_data(
         registry=registry,
     )
     years = sorted({int(q[:4]) for q in quarters})
-    lag_path = paths.reports_dir() / LOGGER_LAG_FILE
-    qn_lag = load_board_lag(lag_path, pool="QUINELLA").lag_s if lag_path.is_file() else 0.0
-    wd_lag = load_board_lag(lag_path, pool="QUINELLA_PLACE").lag_s if lag_path.is_file() else 0.0
+    qn_lag = load_board_lag(pool="QUINELLA")
+    wd_lag = load_board_lag(pool="QUINELLA_PLACE")
 
-    # Load runs + card (post_utc, jump flag) + y_price dividends across scored years
-    run_parts, yp_parts, post_map, jump_set = [], [], {}, set()
+    # Load runs + card (post_utc, jump flag) + y_price dividends + form style_early_pct across years
+    run_parts, yp_parts, style_parts, post_map, jump_set = [], [], [], {}, set()
     for year in years:
         start, end = date(year, 1, 1), date(year, 12, 31)
         runs = wrr._read(
@@ -313,6 +402,14 @@ def _load_decision_data(
             [*KEYS, "race_date", "venue", "horse_no", "finish_pos", "is_scratched"],
             development_filter(COUNTRY, start, end),
         )
+        form_path = store_dir() / "form" / decision / f"{year:04d}.parquet"
+        if form_path.is_file():
+            fm_df = pq.read_table(
+                form_path, columns=["race_id", "horse_id", "style_early_pct"]
+            ).to_pandas()
+            fm_df["race_id"] = fm_df["race_id"].astype(str)
+            fm_df["horse_id"] = fm_df["horse_id"].astype(str)
+            style_parts.append(fm_df)
         run_parts.append(runs)
         races = runs["race_id"].astype(str).unique().tolist()
         spine = wrr._read(
@@ -389,11 +486,13 @@ def _load_decision_data(
     race_meta["is_jump"] = race_meta["race_id"].isin(jump_set)
 
     base = pl_pairs.merge(race_meta, on="race_id", how="inner")
+    idx_i_raw = pd.MultiIndex.from_arrays([base["race_id"], base["horse_id_i"]])
+    idx_j_raw = pd.MultiIndex.from_arrays([base["race_id"], base["horse_id_j"]])
+    base["horse_no_i"] = hno_map.reindex(idx_i_raw).to_numpy(dtype=float)
+    base["horse_no_j"] = hno_map.reindex(idx_j_raw).to_numpy(dtype=float)
+    base = base[base["horse_no_i"].notna() & base["horse_no_j"].notna()].copy()
     idx_i = pd.MultiIndex.from_arrays([base["race_id"], base["horse_id_i"]])
     idx_j = pd.MultiIndex.from_arrays([base["race_id"], base["horse_id_j"]])
-    base["horse_no_i"] = hno_map.reindex(idx_i).to_numpy(dtype=float)
-    base["horse_no_j"] = hno_map.reindex(idx_j).to_numpy(dtype=float)
-    base = base[base["horse_no_i"].notna() & base["horse_no_j"].notna()].copy()
     base["horse_no_i"] = base["horse_no_i"].astype(int)
     base["horse_no_j"] = base["horse_no_j"].astype(int)
     a_no = np.minimum(base["horse_no_i"], base["horse_no_j"])
@@ -404,19 +503,31 @@ def _load_decision_data(
     )
     fi = pd.to_numeric(fin_map.reindex(idx_i), errors="coerce").to_numpy(float)
     fj = pd.to_numeric(fin_map.reindex(idx_j), errors="coerce").to_numpy(float)
+    # Leakage-free decision-time pace compatibility from form store's style_early_pct
+    if style_parts:
+        style_df = pd.concat(style_parts, ignore_index=True).drop_duplicates(
+            subset=["race_id", "horse_id"], keep="last"
+        )
+        style_map = style_df.set_index(["race_id", "horse_id"])["style_early_pct"]
+        si = pd.to_numeric(style_map.reindex(idx_i), errors="coerce").to_numpy(float)
+        sj = pd.to_numeric(style_map.reindex(idx_j), errors="coerce").to_numpy(float)
+        base["pace_compat"] = np.where(np.isfinite(si) & np.isfinite(sj), -((si - sj) ** 2), 0.0)
+    else:
+        base["pace_compat"] = 0.0
     # Exact JRA dead-heat settlement rules:
     # - Quinella: one runner 1st and the other 1st or 2nd (two tied for 2nd do NOT win).
     # - Wide: both in top 3, excluding two runners tied for 3rd place.
     base["hit_qn"] = ((fi == 1) & (fj >= 1) & (fj <= 2)) | ((fj == 1) & (fi >= 1) & (fi <= 2))
     base["hit_wd"] = (fi >= 1) & (fi <= 3) & (fj >= 1) & (fj <= 3) & ~((fi == 3) & (fj == 3))
 
-    # Load Team-Nave UMAFUKU & WIDE boards + JRA-VAN pairs_board fallback for Quinella
+    # Load Team-Nave UMAFUKU & WIDE boards + whole-board JRA-VAN pairs_board fallback for Quinella
     qn_boards, wd_boards = [], []
     for year in years:
         y_races = set(base.loc[pd.to_datetime(base["race_date"]).dt.year == year, "race_id"])
         y_posts = {r: post_map[r] for r in y_races if r in post_map}
-        qn_b = _latest_tn_pair_board("UMAFUKU", year, y_posts, decision=decision, lag_s=qn_lag)
-        # Fallback to JRA-VAN pairs_board for races without Team-Nave UMAFUKU
+        qn_b = _latest_tn_pair_board("UMAFUKU", year, y_posts, decision=decision, lag=qn_lag)
+        # Whole-board carrier rule: use JRA-VAN pairs_board ONLY for races absent from Team-Nave,
+        # and join y_final_odds separately as label-only closing odds fallback (never odds_lo_d).
         pb_path = frame_dir() / "pairs" / "pairs_board" / f"{year}.parquet"
         if pb_path.is_file():
             cp = "t3" if decision == "T-3" else "t2"
@@ -436,23 +547,22 @@ def _load_decision_data(
                 }
             )
             if not qn_b.empty:
-                merged_qn = pb_d.merge(
-                    qn_b, on=["race_id", "pair"], how="outer", suffixes=("_jv", "")
+                tn_races = set(qn_b["race_id"].unique())
+                pb_missing = pb_d[~pb_d["race_id"].isin(tn_races)].copy()
+                # Fill missing closing final_odds_lo on Team-Nave races from JRA-VAN label only
+                jv_final = pb_d[["race_id", "pair", "final_odds_lo"]].rename(
+                    columns={"final_odds_lo": "final_odds_jv"}
                 )
-                merged_qn["odds_lo_d"] = merged_qn["odds_lo_d"].fillna(merged_qn["odds_lo_d_jv"])
-                merged_qn["odds_hi_d"] = merged_qn["odds_hi_d"].fillna(merged_qn["odds_hi_d_jv"])
-                merged_qn["final_odds_lo"] = merged_qn["final_odds_lo"].fillna(
-                    merged_qn["odds_lo_d"]
-                )
-                qn_b = merged_qn[["race_id", "pair", "odds_lo_d", "odds_hi_d", "final_odds_lo"]]
+                qn_b = qn_b.merge(jv_final, on=["race_id", "pair"], how="left")
+                qn_b["final_odds_lo"] = qn_b["final_odds_lo"].fillna(qn_b["final_odds_jv"])
+                qn_b = qn_b[["race_id", "pair", "odds_lo_d", "odds_hi_d", "final_odds_lo"]]
+                if not pb_missing.empty:
+                    qn_b = pd.concat([qn_b, pb_missing], ignore_index=True)
             else:
                 qn_b = pb_d
-        else:
-            qn_b["final_odds_lo"] = qn_b["odds_lo_d"]
         qn_boards.append(qn_b)
 
-        wd_b = _latest_tn_pair_board("WIDE", year, y_posts, decision=decision, lag_s=wd_lag)
-        wd_b["final_odds_lo"] = wd_b["odds_lo_d"]
+        wd_b = _latest_tn_pair_board("WIDE", year, y_posts, decision=decision, lag=wd_lag)
         wd_boards.append(wd_b)
 
     qn_df = base.merge(pd.concat(qn_boards, ignore_index=True), on=["race_id", "pair"], how="inner")
@@ -534,7 +644,9 @@ def _failed_records(
             sources=SOURCES,
             fold_scheme=fold_scheme,
             components={"model": "wide_quinella", "pool": pool, "variant": variant},
-            params={"decision": d, "pool": pool, "variant": variant, "margin": float(margin)},
+            params=wq.record_params(
+                spec, decision=d, pool=pool, variant=variant, margin=float(margin)
+            ),
             metrics=(),
             status="failed",
             notes={"error": error},
@@ -567,6 +679,7 @@ def run_study(
     spec_hash = registry.freeze_family(wq.FAMILY_ID, spec)
     say = log or (lambda _m: None)
     builds: dict[str, str] = {}
+    resolved_ordering = ordering_name or "chosen"
     try:
         if load is None:
             resolved_ordering = (
@@ -574,7 +687,11 @@ def run_study(
                 if ordering_name is not None
                 else resolve_chosen_ordering(ordering_family_id, registry=registry)
             )
-            builds = _frame_builds(spec)
+            builds = _frame_builds(
+                spec,
+                ordering_family_id=ordering_family_id,
+                ordering_hash=registry.frozen_spec_hash(ordering_family_id),
+            )
             model_root = (
                 paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
                 if ordering_model_dir is None
@@ -616,7 +733,7 @@ def run_study(
     about = {
         "family": f"`{wq.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": wq.HYPOTHESIS_ID,
-        "ordering": f"`{spec['ordering_ref']}`",
+        "ordering": f"`{ordering_family_id}` (`{resolved_ordering}`)",
         "git": git_sha,
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

@@ -9,10 +9,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from horsetrack.core.eval.registry import Registry
+from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord
 from horsetrack.core.pricing import stake_back_share_dividend
 from horsetrack.countries.japan.models import nowcast as nc
 from horsetrack.countries.japan.studies import wide_quinella as wq
+from horsetrack.countries.japan.studies import wide_quinella_run as wqr
 
 
 def _synth_pair_frame(
@@ -327,7 +328,7 @@ def test_wide_quinella_runner_d21_pinning_and_failed_records(tmp_path: Path):
 
     from horsetrack.countries.japan.studies import wide_quinella_run as wqr
 
-    assert wq.FAMILY_ID == "japan-wide-quinella-v2"
+    assert wq.FAMILY_ID == "japan-wide-quinella-v3"
     spec = wqr.study_spec()
     assert spec["ordering_ref"] == {"family_id": "japan-gbm-blend-pl-v1", "ordering": "chosen"}
 
@@ -409,3 +410,111 @@ def test_wide_quinella_runner_d21_pinning_and_failed_records(tmp_path: Path):
     failed = [r for r in reg_fail.records() if r.family_id == wq.FAMILY_ID]
     assert len(failed) == 40
     assert all(r.status == "failed" for r in failed)
+    assert all("leaderboard" in r.params for r in failed)
+
+    # M5: unfrozen family with registry must raise FileNotFoundError instead of falling back
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        wqr._resolve_ordering_base("BET", model_root, "japan-gbm-blend-pl-v1", registry=reg_empty)
+
+
+def test_wide_expected_dividend_scratched_runner_alignment() -> None:
+    """H1 regression: when horse_no 2 is scratched and absent from Wide combinations, u must map
+    to active horse_nos [1, 3, 4, 5] exactly with no phantom zero-share third placer."""
+    combos = ["1,3", "1,4", "1,5", "3,4", "3,5", "4,5"]
+    shares = np.array([0.28, 0.22, 0.14, 0.16, 0.12, 0.08], dtype=float)
+    u_full = np.array([1.2, 3.5, 0.4, -0.3, -1.1], dtype=float)  # horse 2 has huge u=3.5
+    hnos_full = [1, 2, 3, 4, 5]
+    u_active = np.array([1.2, 0.4, -0.3, -1.1], dtype=float)
+    hnos_active = [1, 3, 4, 5]
+
+    ed_full, sd_full = wq.wide_expected_dividend_race(
+        shares, combos, u=u_full, horse_nos=hnos_full, gammas=(0.9, 0.8)
+    )
+    ed_act, sd_act = wq.wide_expected_dividend_race(
+        shares, combos, u=u_active, horse_nos=hnos_active, gammas=(0.9, 0.8)
+    )
+    np.testing.assert_allclose(ed_full, ed_act, atol=1e-12)
+    np.testing.assert_allclose(sd_full, sd_act, atol=1e-12)
+
+
+def test_post_race_d5_uniform_final_board_and_settlement_rules() -> None:
+    """H2 & L2 regression: D5 baseline uses closing odds uniformly without selective dividend
+    substitution, dead heats & non-starter refunds settle cleanly, and jump/floor pools drop."""
+    df_d5 = pd.DataFrame(
+        {
+            "race_id": ["r1", "r1", "r1", "r1", "r2", "r2"],
+            "final_odds_lo": [2.0, 4.0, 5.0, 8.0, np.nan, np.nan],
+            "dividend": [600.0, 400.0, 500.0, np.nan, np.nan, np.nan],
+            "hit": [True, True, True, False, False, False],
+        }
+    )
+    df_d5_no_div = df_d5.assign(dividend=np.nan)
+    paid = np.array([3.0, 3.0, 3.0, 3.0, 3.0, 3.0])
+    q1 = wq._post_race_d5_pair_probs(df_d5, pool=wq.WIDE, paid_pairs=paid)
+    q2 = wq._post_race_d5_pair_probs(df_d5_no_div, pool=wq.WIDE, paid_pairs=paid)
+    np.testing.assert_allclose(q1[:4], q2[:4], atol=1e-12)
+    assert np.all(np.isnan(q1[4:]))
+
+    # Non-starter refund & paid hit settlement
+    settle_df = pd.DataFrame(
+        {
+            "starter_pair": [True, True, False],
+            "hit": [True, False, False],
+            "dividend": [540.0, np.nan, np.nan],
+        }
+    )
+    got = wq._pair_receipts(settle_df, np.array([100.0, 100.0, 100.0]))
+    np.testing.assert_allclose(got, [540.0, 0.0, 100.0])
+
+    # Jump-race and floor-bound pool exclusion
+    filt_df = pd.DataFrame(
+        {
+            "race_id": ["ok", "ok", "jump", "jump", "floor", "floor"],
+            "is_jump": [False, False, True, True, False, False],
+            "odds_lo_d": [2.5, 4.0, 2.5, 4.0, 1.1, 8.0],
+        }
+    )
+    kept = wq._filter_eligible_pairs(filt_df)
+    assert kept["race_id"].tolist() == ["ok", "ok"]
+
+
+def test_failed_plus_scored_preserves_family_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2 regression: failed records + scored retry keep family_size == 40 (no double-count)."""
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path))
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    spec = wq.build_spec(
+        decisions=("BET",),
+        pools=(wq.QUINELLA,),
+        quarters=("2021Q2", "2021Q3"),
+        margins=(0.0, 0.10),
+        odds_edges=(3.0, 8.0),
+        bootstrap={"n_boot": 50, "level": 0.95, "seed": 1},
+        ordering_ref={"family_id": "japan-gbm-blend-pl-v1", "ordering": "chosen"},
+    )
+    reg.freeze_family(wq.FAMILY_ID, spec)
+    reg.append_many(wqr._failed_records("boom", "abc123", {}, spec))
+    assert reg.family_size(wq.FAMILY_ID) == 4  # 1 dec * 1 pool * 2 variants * 2 margins
+    # Append matching scored records with identical record_params
+    scored = [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=wq.FAMILY_ID,
+            variant=f"{wq.QUINELLA}:{v}:m{m:.2f}:BET",
+            ticket=wq.TICKET,
+            git_sha="abc123",
+            data_builds={},
+            sources=wqr.SOURCES,
+            fold_scheme="expanding_quarterly:2021Q3-2021Q3",
+            components={"model": "wide_quinella", "pool": wq.QUINELLA, "variant": v},
+            params=wq.record_params(spec, decision="BET", pool=wq.QUINELLA, variant=v, margin=m),
+            metrics=(FoldMetric("development", "return_per_100", 101.0, 95.0, 107.0, 50),),
+            status="scored",
+        )
+        for v in wq.VARIANTS
+        for m in (0.0, 0.10)
+    ]
+    reg.append_many(scored)
+    assert reg.family_size(wq.FAMILY_ID) == 4
