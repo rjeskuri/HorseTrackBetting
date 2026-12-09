@@ -156,9 +156,19 @@ def test_floor_bound_jump_exclusion_and_refund_deadheat_settlement():
     # R1 jump excluded, R2 floor-bound (1.1) excluded, R3 kept
     assert np.array_equal(elig, [False, False, False, False, True, True])
 
-    # Settlement on R3: E placed -> 210, F scratched -> 100 refund
+    # Settlement on R3: E placed -> 210, F scratched -> 100 refund; dead-heat 3rd place pays both
     got = plm.place_receipts(df.iloc[4:], np.array([100.0, 100.0]))
     assert np.array_equal(got, [210.0, 100.0])
+
+    dh_df = pd.DataFrame(
+        {
+            "starter": [True, True, True, True, True],
+            "placed": [True, True, True, True, False],  # 4 paid placers via 3rd-place dead heat
+            "place_dividend": [130.0, 210.0, 180.0, 290.0, np.nan],
+        }
+    )
+    got_dh = plm.place_receipts(dh_df, np.full(5, 100.0))
+    assert np.array_equal(got_dh, [130.0, 210.0, 180.0, 290.0, 0.0])
 
 
 def test_calibration_strictly_earlier_folds_and_study_e2e(tmp_path: Path, monkeypatch):
@@ -226,14 +236,14 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
     assert plm.FAMILY_ID == "japan-place-money-v2"
     spec = pmr.study_spec()
     assert spec["upstream_ref"] == {
-        "place_family": "japan-place-model-v2",
+        "place_family": "japan-place-model-v3",
         "place_member": "chosen",
         "ordering_family": "japan-gbm-blend-pl-v1",
         "ordering": "chosen",
     }
 
     reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
-    p_hash = reg.freeze_family("japan-place-model-v2", {"family_id": "japan-place-model-v2"})
+    p_hash = reg.freeze_family("japan-place-model-v3", {"family_id": "japan-place-model-v3"})
     o_hash = reg.freeze_family("japan-gbm-blend-pl-v1", {"family_id": "japan-gbm-blend-pl-v1"})
 
     p_comp = tmp_path / "reports" / "place-model"
@@ -244,7 +254,7 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
                 "decision": "BET",
                 "period": "all",
                 "reference": "q_place",
-                "member": "place_ridge",
+                "member": "member_a",
                 "gain": 0.005,
                 "lo": 0.002,
             },
@@ -252,17 +262,17 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
                 "decision": "BET",
                 "period": "all",
                 "reference": "q_place",
-                "member": "blend_place_gbm_pl",
+                "member": "member_b",
                 "gain": 0.015,
                 "lo": 0.010,
             },
         ]
-    ).to_parquet(p_comp / f"japan-place-model-v2-{p_hash[:16]}-comparison.parquet", index=False)
+    ).to_parquet(p_comp / f"japan-place-model-v3-{p_hash[:16]}-comparison.parquet", index=False)
     assert (
         pmr.resolve_chosen_place_member(
-            "japan-place-model-v2", registry=reg, reports_root=tmp_path / "reports"
+            "japan-place-model-v3", registry=reg, reports_root=tmp_path / "reports"
         )
-        == "blend_place_gbm_pl"
+        == "member_b"
     )
 
     o_comp = tmp_path / "reports" / "gbm-blend-pl"
@@ -295,16 +305,19 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
     )
 
     p_root = tmp_path / "models" / "place_model"
-    pinned = p_root / "BET" / f"japan-place-model-v2-{p_hash[:16]}"
-    newer = p_root / "BET" / "japan-place-model-v2-ffffffffffffffff"
+    pinned = p_root / "BET" / f"japan-place-model-v3-{p_hash[:16]}"
+    newer = p_root / "BET" / "japan-place-model-v3-ffffffffffffffff"
     for d in (pinned, newer):
         d.mkdir(parents=True)
     os.utime(pinned, (1_700_000_000, 1_700_000_000))
     os.utime(newer, (1_800_000_000, 1_800_000_000))
     assert (
-        pmr._resolve_export_dir(p_root, "BET", family_id="japan-place-model-v2", registry=reg)
+        pmr._resolve_export_dir(p_root, "BET", family_id="japan-place-model-v3", registry=reg)
         == pinned
     )
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        pmr._resolve_export_dir(p_root, "BET", family_id="japan-place-model-v3", registry=reg_empty)
     with pytest.raises(FileNotFoundError):
         pmr._resolve_export_dir(p_root, "BET", family_id="japan-missing-family-v1")
 
@@ -318,3 +331,33 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
     failed = [r for r in reg_fail.records() if r.family_id == plm.FAMILY_ID]
     assert len(failed) == 20
     assert all(r.status == "failed" for r in failed)
+    assert all("leaderboard" in r.params for r in failed)
+
+
+def test_place_money_scratched_runner_does_not_drop_race(tmp_path: Path, monkeypatch):
+    """H1 regression: one scratched/unpriced runner in a race must not wipe out active starters."""
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path))
+    f_bet = _synth_place_money_frame(seed=71)
+    # Scratch one runner (NaN place_lo_d) in the first race of 2021Q2
+    q2_race = f_bet.loc[pd.to_datetime(f_bet["race_date"]).dt.month == 5, "race_id"].iloc[0]
+    first_idx = f_bet.index[f_bet["race_id"] == q2_race][0]
+    f_bet.loc[first_idx, "place_lo_d"] = np.nan
+    f_bet.loc[first_idx, "starter"] = False
+    spec = plm.build_spec(
+        decisions=("BET",),
+        quarters=("2021Q1", "2021Q2", "2021Q3"),
+        margins=(0.00, 0.05),
+        odds_edges=(1.5, 3.0),
+        heavy_fav_share=0.35,
+        bootstrap={"n_boot": 50, "level": 0.95, "seed": 1343},
+        upstream_ref={
+            "place_family": "japan-place-model-v3",
+            "ordering_family": "japan-gbm-blend-pl-v1",
+        },
+    )
+    reg = Registry(tmp_path / "reg_scr.jsonl", holdout_log=tmp_path / "h_scr.jsonl")
+    reg.freeze_family(plm.FAMILY_ID, spec)
+    res = plm.score_study({"BET": f_bet}, spec=spec, registry=reg, git_sha="deadbeef")
+    r_rows = res.predictions[res.predictions["race_id"] == q2_race]
+    assert len(r_rows) > 0
+    assert int(r_rows["expected_div_struct"].notna().sum()) >= 7

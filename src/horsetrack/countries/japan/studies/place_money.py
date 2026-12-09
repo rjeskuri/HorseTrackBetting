@@ -112,8 +112,10 @@ def top_k_from_u(u: Any, *, k: int, gammas: Sequence[float] = (1.0, 1.0)) -> np.
 
 
 def recover_place_shares(lo: Any, hi: Any, *, places: int, rate: float = PLACE_RATE) -> np.ndarray:
-    """Recover implied per-runner Place pool shares `s_hat` summing to 1 from displayed `[lo, hi]`
-    bounds via JRA's `stake_back_share` inversion (`models.nowcast.stake_back_money`), odds-only."""
+    """Recover implied per-runner Place pool shares `s_hat` summing to 1 from displayed lower-bound
+    `lo` via JRA's `stake_back_share` inversion (`models.nowcast.stake_back_money`), odds-only.
+    (`hi` is accepted for interface parity with ranged boards.)"""
+    del hi
     lo_a = np.asarray(lo, dtype=float)
     ok = np.isfinite(lo_a) & (lo_a > float(rate))
     if not ok.any() or places not in (2, 3):
@@ -123,9 +125,10 @@ def recover_place_shares(lo: Any, hi: Any, *, places: int, rate: float = PLACE_R
         if np.all(np.isfinite(m)) and np.all(m > 0):
             s = m / float(m.sum())
             return s
-    # Fallback on partial boards: proportional 1 / lo shares
+    # Fallback on partial/degenerate boards: stake-back adjusted inverse excess odds
     out = np.full(len(lo_a), np.nan)
-    inv = 1.0 / lo_a[ok]
+    excess = np.maximum(lo_a[ok] / float(rate) - 1.0, 1e-3)
+    inv = 1.0 / excess
     out[ok] = inv / float(inv.sum())
     return out
 
@@ -191,7 +194,14 @@ def expected_place_dividend_race(
     n = len(s)
     exp_d = np.full(n, np.nan)
     sd_d = np.full(n, np.nan)
-    if k_places not in (2, 3) or n <= k_places or not np.all(np.isfinite(s)):
+    if (
+        len(u_a) != n
+        or k_places not in (2, 3)
+        or n <= k_places
+        or not np.all(np.isfinite(s))
+        or not np.all(s > 0.0)
+        or not np.all(np.isfinite(u_a))
+    ):
         return exp_d, sd_d
 
     p1, p2, p3 = _ordering_stages(u_a, gammas)
@@ -422,7 +432,8 @@ def _summarise_place(
     out["return_per_100"] = 100.0 * out["received"] / out["staked"]
     out["sd_per_bet"] = sd_bet
     if np.isfinite(sd_bet) and sd_bet > 0:
-        out["bets_for_5pct_power"] = float((1.96 * sd_bet / 0.05) ** 2)
+        z_power = 1.6448536269514722 + 0.8416212335729143
+        out["bets_for_5pct_power"] = float((z_power * sd_bet / 0.05) ** 2)
     codes = pd.factorize(df["meeting_id"].to_numpy()[bet])[0]
     reps = wr.ratio_bootstrap(
         np.bincount(codes, weights=got[bet]),
@@ -434,6 +445,30 @@ def _summarise_place(
     out["lo"] = float(np.quantile(reps, 1.0 - level))
     out["hi"] = float(np.quantile(reps, level))
     return out
+
+
+def record_params(
+    spec: Mapping[str, Any], *, decision: str, variant: str, margin: float
+) -> dict[str, Any]:
+    """Canonical RunRecord `params` (including `leaderboard`) shared by scored and failed records
+    so `Registry.family_size` stays stable across retries."""
+    return {
+        "decision": str(decision),
+        "variant": str(variant),
+        "margin": float(margin),
+        "leaderboard": {
+            "kind": "model",
+            "pool": "PLACE",
+            "rule": (
+                f"flat ¥{float(spec['stake']):.0f} Place under {variant} "
+                f"when EV >= {1.0 + float(margin):.2f}"
+            ),
+            "selection": "decision_time",
+            "payout_rate": float(PLACE_RATE),
+            "ci_level": float(spec["bootstrap"]["level"]),
+            "n_unit": "bets",
+        },
+    }
 
 
 def score_study(
@@ -481,9 +516,15 @@ def score_study(
             k = int(grp["k_places"].iloc[0])
             if k not in (2, 3):
                 continue
+            lo_r = grp["place_lo_d"].to_numpy(dtype=float)
+            hi_r = grp["place_hi_d"].to_numpy(dtype=float)
+            u_r = grp["u"].to_numpy(dtype=float)
+            ok = np.isfinite(lo_r) & (lo_r > float(PLACE_RATE)) & np.isfinite(u_r)
+            if int(ok.sum()) <= k:
+                continue
             shares = recover_place_shares(
-                grp["place_lo_d"].to_numpy(dtype=float),
-                grp["place_hi_d"].to_numpy(dtype=float),
+                lo_r[ok],
+                hi_r[ok],
                 places=k,
                 rate=PLACE_RATE,
             )
@@ -494,13 +535,13 @@ def score_study(
             )
             ed, sdd = expected_place_dividend_race(
                 shares,
-                u=grp["u"].to_numpy(dtype=float),
+                u=u_r[ok],
                 k_places=k,
                 gammas=gammas_race,
                 rate=PLACE_RATE,
             )
-            exp_d[idx] = ed
-            sd_d[idx] = sdd
+            exp_d[idx[ok]] = ed
+            sd_d[idx[ok]] = sdd
         df["expected_div_struct"] = exp_d
         df["div_cond_sd"] = sd_d
 
@@ -576,23 +617,7 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                         components={"model": "place_money", "variant": variant},
-                        params={
-                            "decision": d,
-                            "variant": variant,
-                            "margin": margin,
-                            "leaderboard": {
-                                "kind": "model",
-                                "pool": "PLACE",
-                                "rule": (
-                                    f"flat ¥{float(spec['stake']):.0f} Place under {variant} "
-                                    f"when EV >= {1.0 + margin:.2f}"
-                                ),
-                                "selection": "decision_time",
-                                "payout_rate": float(PLACE_RATE),
-                                "ci_level": float(spec["bootstrap"]["level"]),
-                                "n_unit": "bets",
-                            },
-                        },
+                        params=record_params(spec, decision=d, variant=variant, margin=margin),
                         metrics=tuple(f_metrics),
                         status="scored",
                     )
@@ -617,5 +642,5 @@ def score_study(
         predictions=pd.concat(pred_parts, ignore_index=True),
         returns=pd.DataFrame(ret_rows),
         artifacts=pd.DataFrame(artifact_rows),
-        variant_count=int(spec["variant_count"]),
+        variant_count=registry.family_size(str(spec["family_id"])),
     )

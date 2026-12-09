@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections.abc import Callable, Mapping
@@ -94,18 +95,51 @@ def resolve_chosen_ordering(
     return str(best["member"])
 
 
-def _frame_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _files_digest(file_paths: list[Path]) -> str:
+    h = hashlib.sha256()
+    for p in sorted(file_paths):
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{p.name}:{st.st_size}:{int(st.st_mtime)}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _frame_builds(
+    spec: Mapping[str, Any],
+    *,
+    place_family: str | None = None,
+    place_hash: str | None = None,
+    ordering_family: str | None = None,
+    ordering_hash: str | None = None,
+) -> dict[str, str]:
     sub_spec = {
         "decisions": list(spec["decisions"]),
         "quarters": list(spec["quarters"]),
         "families": {},
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    years = sorted({int(q[:4]) for q in spec["quarters"]})
+    card_files = [frame_dir() / "runners" / "card" / f"{y:04d}.parquet" for y in years]
+    if any(p.is_file() for p in card_files):
+        builds["frame_card"] = _files_digest(card_files)
+    board_files = [
+        frame_dir() / "runners" / f"{pfx}_{cp}" / f"{y:04d}.parquet"
+        for pfx in ("tn_late", "board")
+        for cp in ("t2", "t3")
+        for y in years
+    ]
+    if any(p.is_file() for p in board_files):
+        builds["frame_boards"] = _files_digest(board_files)
+    if place_family and place_hash:
+        builds[f"upstream:{place_family}"] = place_hash[:16]
+    if ordering_family and ordering_hash:
+        builds[f"upstream:{ordering_family}"] = ordering_hash[:16]
+    return builds
 
 
 def study_spec(
     *,
-    place_family: str = "japan-place-model-v2",
+    place_family: str = "japan-place-model-v3",
     place_member: str | None = None,
     ordering_family: str = "japan-gbm-blend-pl-v1",
     pl_ordering: str | None = None,
@@ -141,18 +175,16 @@ def _resolve_export_dir(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
             raise FileNotFoundError(f"missing pinned export dir: {base}")
         return base
-    subs = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-        key=lambda p: p.name,
+    raise FileNotFoundError(
+        f"cannot resolve {family_id!r} under {dec_dir} without upstream_hash or frozen registry"
     )
-    if not subs:
-        raise FileNotFoundError(f"no export dir matching {family_id}-* under {dec_dir}")
-    return subs[-1]
 
 
 def _load_decision_frame(
@@ -186,17 +218,19 @@ def _load_decision_frame(
             raise FileNotFoundError(f"missing quarter {q} Place export: {pf}")
         if not of.is_file():
             raise FileNotFoundError(f"missing quarter {q} ordering export: {of}")
+        if not sf.is_file():
+            raise FileNotFoundError(f"missing quarter {q} ordering stages export: {sf}")
         p_parts.append(pd.read_parquet(pf))
         odf = pd.read_parquet(of, columns=["race_id", "horse_id", "u"])
-        g2, g3 = 1.0, 1.0
-        if sf.is_file():
-            meta = json.loads(sf.read_text(encoding="utf-8"))
-            gammas = meta.get("gammas") or meta.get("gamma") or {}
-            if isinstance(gammas, Mapping):
-                g2 = float(gammas.get("2", gammas.get("stage2", 1.0)))
-                g3 = float(gammas.get("3", gammas.get("stage3", 1.0)))
-            elif isinstance(gammas, (list, tuple)) and len(gammas) >= 2:
-                g2, g3 = float(gammas[0]), float(gammas[1])
+        meta = json.loads(sf.read_text(encoding="utf-8"))
+        gammas = meta.get("gammas") or meta.get("gamma")
+        if isinstance(gammas, Mapping):
+            g2 = float(gammas["2"] if "2" in gammas else gammas["stage2"])
+            g3 = float(gammas["3"] if "3" in gammas else gammas["stage3"])
+        elif isinstance(gammas, (list, tuple)) and len(gammas) >= 2:
+            g2, g3 = float(gammas[0]), float(gammas[1])
+        else:
+            raise ValueError(f"invalid stages.json gammas in {sf}: {meta!r}")
         odf["gamma_2"] = g2
         odf["gamma_3"] = g3
         o_parts.append(odf)
@@ -229,7 +263,8 @@ def _load_decision_frame(
         )
         yp_parts.append(yp)
 
-        # Prefer tn_late_t<k> (Team-Nave), fall back to board_t<k> (JRA-VAN)
+        # Whole-board carrier rule: prefer tn_late_t<k> (Team-Nave, built with #1300 lags) per
+        # race, falling back to board_t<k> (JRA-VAN) ONLY for races absent from tn_late_t<k>.
         tn_path = frame_dir() / "runners" / f"tn_late_{cp}" / f"{year}.parquet"
         jv_path = frame_dir() / "runners" / f"board_{cp}" / f"{year}.parquet"
         b_df = None
@@ -254,6 +289,15 @@ def _load_decision_frame(
                     }
                 )
             )
+            b_df["race_id"] = b_df["race_id"].astype(str)
+            b_df["horse_id"] = b_df["horse_id"].astype(str)
+            priced_tn = b_df.groupby("race_id")["pl_lo_b"].apply(
+                lambda s: np.isfinite(pd.to_numeric(s, errors="coerce")).any()
+            )
+            tn_races = set(priced_tn[priced_tn].index.astype(str))
+            b_df = b_df[b_df["race_id"].isin(tn_races)].copy()
+        else:
+            tn_races = set()
         if jv_path.is_file():
             jv = (
                 pq.read_table(
@@ -269,87 +313,77 @@ def _load_decision_frame(
                 .to_pandas()
                 .rename(
                     columns={
-                        f"board_{cp}_win_odds": "win_odds_jv",
-                        f"board_{cp}_place_lo": "pl_lo_jv",
-                        f"board_{cp}_place_hi": "pl_hi_jv",
+                        f"board_{cp}_win_odds": "win_odds_b",
+                        f"board_{cp}_place_lo": "pl_lo_b",
+                        f"board_{cp}_place_hi": "pl_hi_b",
                     }
                 )
             )
-            if b_df is not None:
-                b_df = b_df.merge(jv, on=list(KEYS), how="outer")
-                b_df["win_odds_b"] = b_df["win_odds_b"].fillna(b_df["win_odds_jv"])
-                b_df["pl_lo_b"] = b_df["pl_lo_b"].fillna(b_df["pl_lo_jv"])
-                b_df["pl_hi_b"] = b_df["pl_hi_b"].fillna(b_df["pl_hi_jv"])
-                b_df = b_df[[*KEYS, "win_odds_b", "pl_lo_b", "pl_hi_b"]]
-            else:
-                b_df = jv.rename(
-                    columns={
-                        "win_odds_jv": "win_odds_b",
-                        "pl_lo_jv": "pl_lo_b",
-                        "pl_hi_jv": "pl_hi_b",
-                    }
-                )
-        if b_df is not None:
+            jv["race_id"] = jv["race_id"].astype(str)
+            jv["horse_id"] = jv["horse_id"].astype(str)
+            if tn_races:
+                jv = jv[~jv["race_id"].isin(tn_races)].copy()
+            b_df = jv if b_df is None else pd.concat([b_df, jv], ignore_index=True)
+        if b_df is not None and not b_df.empty:
             b_parts.append(b_df)
 
         card_path = frame_dir() / "runners" / "card" / f"{year}.parquet"
-        if card_path.is_file():
-            names = pq.read_schema(card_path).names
-            surf_col = next((c for c in ("surface", "track_type") if c in names), None)
-            if surf_col:
-                card = (
-                    pq.read_table(
-                        card_path, columns=["race_id", surf_col], filters=[("race_id", "in", races)]
-                    )
-                    .to_pandas()
-                    .drop_duplicates("race_id")
-                )
-                card = card.rename(columns={surf_col: "surface_raw"})
-                card_parts.append(card)
+        if not card_path.is_file():
+            raise FileNotFoundError(f"missing card frame block for jump exclusion: {card_path}")
+        names = pq.read_schema(card_path).names
+        surf_col = next((c for c in ("surface", "track_type") if c in names), None)
+        if not surf_col:
+            raise KeyError(f"card block {card_path} missing surface/track_type column")
+        card = (
+            pq.read_table(
+                card_path, columns=["race_id", surf_col], filters=[("race_id", "in", races)]
+            )
+            .to_pandas()
+            .drop_duplicates("race_id")
+        )
+        card = card.rename(columns={surf_col: "surface_raw"})
+        card_parts.append(card)
 
     runs_all = pd.concat(run_parts, ignore_index=True)
     yp_all = pd.concat(yp_parts, ignore_index=True)
     for t in (runs_all, yp_all):
         t["race_id"] = t["race_id"].astype(str)
         t["horse_id"] = t["horse_id"].astype(str)
-    df = df.merge(runs_all, on=list(KEYS), how="left", validate="one_to_one")
+    # Enforce development_filter strictly via inner join on runs_all
+    df = df.merge(runs_all, on=list(KEYS), how="inner", validate="one_to_one")
     df = df.merge(yp_all, on=list(KEYS), how="left", validate="one_to_one")
-    if b_parts:
-        b_all = pd.concat(b_parts, ignore_index=True)
-        b_all["race_id"] = b_all["race_id"].astype(str)
-        b_all["horse_id"] = b_all["horse_id"].astype(str)
-        df = df.merge(b_all, on=list(KEYS), how="left", validate="one_to_one")
-        df["place_lo_d"] = pd.to_numeric(df["pl_lo_b"], errors="coerce").fillna(df["place_lo_d"])
-        df["place_hi_d"] = pd.to_numeric(df["pl_hi_b"], errors="coerce")
-        win_o = pd.to_numeric(df["win_odds_b"], errors="coerce")
-        inv_w = np.where(win_o > 0, 1.0 / win_o, 0.0)
-        df["win_share_d"] = inv_w / df.groupby("race_id")["win_odds_b"].transform(
-            lambda s: np.nansum(1.0 / s[s > 0])
-        )
-    else:
-        df["place_hi_d"] = np.nan
-        df["win_share_d"] = df["q_place"] / df["k_places"]
+    if not b_parts:
+        raise FileNotFoundError(f"missing decision-time Place board blocks for {decision}")
+    b_all = pd.concat(b_parts, ignore_index=True).drop_duplicates(subset=list(KEYS), keep="last")
+    b_all["race_id"] = b_all["race_id"].astype(str)
+    b_all["horse_id"] = b_all["horse_id"].astype(str)
+    df = df.merge(b_all, on=list(KEYS), how="left", validate="one_to_one")
+    df["place_lo_d"] = pd.to_numeric(df["pl_lo_b"], errors="coerce")
+    df["place_hi_d"] = pd.to_numeric(df["pl_hi_b"], errors="coerce")
+    win_o = pd.to_numeric(df["win_odds_b"], errors="coerce")
+    inv_w = np.where(np.isfinite(win_o) & (win_o > 0), 1.0 / win_o, 0.0)
+    denom = pd.Series(inv_w, index=df.index).groupby(df["race_id"]).transform("sum").to_numpy(float)
+    df["win_share_d"] = np.where(denom > 0.0, inv_w / denom, np.nan)
 
-    if card_parts:
-        c_all = pd.concat(card_parts, ignore_index=True).drop_duplicates("race_id")
-        c_all["race_id"] = c_all["race_id"].astype(str)
-        df = df.merge(c_all, on="race_id", how="left")
-        df["is_jump"] = (
-            df["surface_raw"]
-            .astype(str)
-            .str.lower()
-            .isin(["jump", "obstacle", "steeplechase", "障害"])
-        )
-    else:
-        df["is_jump"] = False
+    c_all = pd.concat(card_parts, ignore_index=True).drop_duplicates("race_id")
+    c_all["race_id"] = c_all["race_id"].astype(str)
+    df = df.merge(c_all, on="race_id", how="left")
+    df["is_jump"] = (
+        df["surface_raw"]
+        .astype(str)
+        .str.lower()
+        .str.contains("jump|obstacle|steeplechase|障害", regex=True, na=False)
+    )
 
     df["meeting_id"] = (
         pd.to_datetime(df["race_date"]).dt.strftime("%Y-%m-%d") + ":" + df["venue"].astype(str)
     )
-    finish = pd.to_numeric(df["finish_pos"], errors="coerce").to_numpy(float)
-    df["placed"] = np.isfinite(finish) & (finish >= 1) & (finish <= df["k_places"].to_numpy(int))
     df["place_dividend"] = pd.to_numeric(df["y_place_dividend"], errors="coerce")
     df["starter"] = ~df["is_scratched"].fillna(False).to_numpy(dtype=bool)
+    # Paid-placer indicator directly from JRA settled Place dividends (handles dead heats and
+    # pre-sales scratch K=3->2 reductions cleanly without crashing settlement).
+    div_arr = df["place_dividend"].to_numpy(dtype=float)
+    df["placed"] = df["starter"].to_numpy(dtype=bool) & np.isfinite(div_arr) & (div_arr >= 100.0)
     return df
 
 
@@ -399,7 +433,7 @@ def _failed_records(
             sources=SOURCES,
             fold_scheme=fold_scheme,
             components={"model": "place_money", "variant": variant},
-            params={"decision": d, "variant": variant, "margin": float(margin)},
+            params=plm.record_params(spec, decision=d, variant=variant, margin=float(margin)),
             metrics=(),
             status="failed",
             notes={"error": error},
@@ -415,7 +449,7 @@ def run_study(
     out_dir: Path | None,
     registry: Registry,
     place_model_dir: Path | None = None,
-    place_family: str = "japan-place-model-v2",
+    place_family: str = "japan-place-model-v3",
     place_member: str | None = None,
     ordering_model_dir: Path | None = None,
     ordering_family: str = "japan-gbm-blend-pl-v1",
@@ -437,24 +471,27 @@ def run_study(
     )
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(plm.FAMILY_ID, spec)
+    up = spec.get("upstream_ref", {})
+    p_fam = str(up.get("place_family", place_family))
+    o_fam = str(up.get("ordering_family", ordering_family))
+    p_hash = registry.frozen_spec_hash(p_fam)
+    o_hash = registry.frozen_spec_hash(o_fam)
     builds: dict[str, str] = {}
+    resolved_place = place_member or str(up.get("place_member", "chosen"))
+    resolved_ordering = pl_ordering or str(up.get("ordering", "chosen"))
     try:
         if load is None:
-            resolved_place = (
-                place_member
-                if place_member is not None
-                else resolve_chosen_place_member(
-                    str(spec["upstream_ref"]["place_family"]), registry=registry
-                )
+            builds = _frame_builds(
+                spec,
+                place_family=p_fam,
+                place_hash=p_hash,
+                ordering_family=o_fam,
+                ordering_hash=o_hash,
             )
-            resolved_ordering = (
-                pl_ordering
-                if pl_ordering is not None
-                else resolve_chosen_ordering(
-                    str(spec["upstream_ref"]["ordering_family"]), registry=registry
-                )
-            )
-            builds = _frame_builds(spec)
+            if resolved_place == "chosen":
+                resolved_place = resolve_chosen_place_member(p_fam, registry=registry)
+            if resolved_ordering == "chosen":
+                resolved_ordering = resolve_chosen_ordering(o_fam, registry=registry)
             p_root = (
                 paths.data_dir() / "features" / "japan" / "models" / "place_model"
                 if place_model_dir is None
@@ -494,7 +531,7 @@ def run_study(
     about = {
         "family": f"`{plm.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": plm.HYPOTHESIS_ID,
-        "upstream": f"`{spec['upstream_ref']}`",
+        "upstream": f"`{p_fam}` (`{resolved_place}`), `{o_fam}` (`{resolved_ordering}`)",
         "git": git_sha,
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -517,7 +554,7 @@ def place_money_command(
     ] = None,
     place_family: Annotated[
         str, typer.Option("--place-family", help="#1342 Place model family id.")
-    ] = "japan-place-model-v2",
+    ] = "japan-place-model-v3",
     place_member: Annotated[
         str | None,
         typer.Option(
