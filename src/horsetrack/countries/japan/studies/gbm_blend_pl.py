@@ -43,6 +43,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import multiprocessing as mp
+import os
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -789,6 +792,44 @@ def _blend(scored: _Scored, member: Mapping, quarters: Sequence[str], decision: 
     scored.states[member["name"]] = states
 
 
+_FORK_CTX: dict[str, Any] = {}
+
+
+def _fork_run_job(task: tuple[str, str]) -> tuple[str, str, dict | str, float]:
+    quarter, job = task
+    ctx = _FORK_CTX
+    kept = ctx["kept"]
+    day = ctx["day"]
+    label = ctx["label"]
+    first = ctx["first"]
+    spec = ctx["spec"]
+    decision = ctx["decision"]
+    builds = ctx["builds"]
+    sources = ctx["sources"]
+    start = time.perf_counter()
+    _, cutoff = wr._quarter_bounds(quarter, spec["embargo_days"])
+    try:
+        train = kept[(day <= np.datetime64(cutoff, "D")) & (day >= first)]
+        if train.empty:
+            raise ValueError(f"no training row from {first} to {cutoff}")
+        got: dict | str = fit_job(
+            job,
+            train,
+            kept[label == quarter],
+            spec=spec,
+            decision=decision,
+            train_end=cutoff,
+            builds=builds,
+            sources=sources,
+        )
+    except gc.FIT_ERRORS as exc:
+        got = f"{type(exc).__name__}: {exc}"
+    seconds = time.perf_counter() - start
+    state = "failed" if isinstance(got, str) else "fitted"
+    print(f"{decision} {quarter} {job}: {state} ({seconds:.0f}s)", file=sys.stderr, flush=True)
+    return quarter, job, got, seconds
+
+
 def _score_decision(
     kept: pd.DataFrame,
     decision: str,
@@ -836,7 +877,28 @@ def _score_decision(
         return quarter, job, got, seconds
 
     jobs = [(q, j) for q in quarters for j in JOBS]
-    results = {(q, j): (got, s) for q, j, got, s in gc._run_jobs(jobs, run, workers)}
+    if int(workers) > 1 and os.environ.get("HORSETRACK_MP_FORK") == "1" and sys.platform == "linux":
+        _FORK_CTX.update(
+            {
+                "kept": kept,
+                "day": day,
+                "label": label,
+                "first": first,
+                "spec": spec,
+                "decision": decision,
+                "builds": builds,
+                "sources": sources,
+            }
+        )
+        try:
+            mp_ctx = mp.get_context("fork")
+            with mp_ctx.Pool(processes=int(workers)) as pool:
+                ran = list(pool.imap_unordered(_fork_run_job, jobs))
+        finally:
+            _FORK_CTX.clear()
+        results = {(q, j): (got, s) for q, j, got, s in ran}
+    else:
+        results = {(q, j): (got, s) for q, j, got, s in gc._run_jobs(jobs, run, workers)}
     rows = pd.concat(
         [kept.loc[label == q, [*wr.FRAME_COLUMNS, "finish"]].assign(quarter=q) for q in quarters],
         ignore_index=True,
