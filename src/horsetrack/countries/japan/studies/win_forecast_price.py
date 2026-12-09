@@ -668,7 +668,7 @@ def score_study(
         _FORK_CTX["spec"] = spec
         try:
             ctx = mp.get_context("fork")
-            with ctx.Pool(processes=int(workers)) as pool:
+            with ctx.Pool(processes=int(workers), maxtasksperchild=1) as pool:
                 for _d, _m, _q, pred, info in pool.imap_unordered(_fork_worker, jobs):
                     pred_parts.append(pred)
                     fit_rows.append(info)
