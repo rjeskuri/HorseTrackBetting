@@ -63,13 +63,34 @@ def resolve_chosen_win_gate(
     return str(best["gate"])
 
 
-def _frame_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _prev_quarter(q: str) -> str:
+    y, qn = int(q[:4]), int(q[5])
+    return f"{y - 1}Q4" if qn == 1 else f"{y}Q{qn - 1}"
+
+
+def _frame_builds(
+    spec: Mapping[str, Any],
+    *,
+    registry: Registry | None = None,
+    resolved_gate: str | None = None,
+) -> dict[str, str]:
     sub_spec = {
         "decisions": list(spec["decisions"]),
         "quarters": list(spec["quarters"]),
         "families": {},
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    up = spec.get("upstream_ref") or {}
+    if registry is not None:
+        for key in ("win_family", "place_family", "pair_family"):
+            fam = up.get(key)
+            if fam:
+                h = registry.frozen_spec_hash(str(fam))
+                if h:
+                    builds[f"upstream:{fam}"] = h[:16]
+    if resolved_gate:
+        builds["resolved_win_gate"] = str(resolved_gate)
+    return builds
 
 
 def study_spec(
@@ -77,7 +98,7 @@ def study_spec(
     win_family: str = "japan-race-selectivity-v3",
     win_gate: str | None = None,
     place_family: str = "japan-place-money-v2",
-    pair_family: str = "japan-wide-quinella-v2",
+    pair_family: str = "japan-wide-quinella-v3",
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     quarters = wrr.scored_quarters()
@@ -113,25 +134,26 @@ def _resolve_export_dir(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
             raise FileNotFoundError(f"missing pinned export dir: {base}")
         return base
-    subs = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-        key=lambda p: p.name,
+    raise FileNotFoundError(
+        f"cannot resolve {family_id!r} under {dec_dir} without upstream_hash or frozen registry"
     )
-    if not subs:
-        raise FileNotFoundError(f"no export dir matching {family_id}-* under {dec_dir}")
-    return subs[-1]
 
 
-def _parse_div_map(yp: pd.DataFrame, pool_lower: str) -> dict[tuple[str, str], float]:
+def _parse_div_map(
+    yp: pd.DataFrame, pool_lower: str
+) -> tuple[dict[tuple[str, str], float], set[tuple[str, str]]]:
     c_col = f"y_div_{pool_lower}_combinations"
     y_col = f"y_div_{pool_lower}_yen"
     r_col = f"y_div_{pool_lower}_refund"
     out: dict[tuple[str, str], float] = {}
+    refunds: set[tuple[str, str]] = set()
     for rid, combos, yens, refs in zip(yp["race_id"], yp[c_col], yp[y_col], yp[r_col], strict=True):
         if combos is None or yens is None:
             continue
@@ -143,20 +165,27 @@ def _parse_div_map(yp: pd.DataFrame, pool_lower: str) -> dict[tuple[str, str], f
             [False] * len(combos_list) if refs is None or isinstance(refs, float) else list(refs)
         )
         for c, y, is_ref in zip(combos_list, yens_list, refs_list, strict=True):
-            if bool(is_ref) or y is None or (isinstance(y, float) and np.isnan(y)) or not c:
+            if not c:
                 continue
             parts = str(c).replace("-", ",").split(",")
-            if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
-                a, b = sorted((int(parts[0]), int(parts[1])))
-                out[(str(rid), f"{a},{b}")] = float(y)
-    return out
+            if not (len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit()):
+                continue
+            a, b = sorted((int(parts[0]), int(parts[1])))
+            key = (str(rid), f"{a},{b}")
+            if bool(is_ref):
+                refunds.add(key)
+                continue
+            if y is None or (isinstance(y, float) and np.isnan(y)):
+                continue
+            out[key] = float(y)
+    return out, refunds
 
 
 def _load_decision_candidates(
     spec: Mapping[str, Any],
     decision: str,
     *,
-    win_gate: str = "structural_only",
+    win_gate: str,
     registry: Registry | None = None,
 ) -> pd.DataFrame:
     base_models = paths.data_dir() / "features" / "japan" / "models"
@@ -205,16 +234,26 @@ def _load_decision_candidates(
     meta["starter"] = ~meta["is_scratched"].fillna(False).to_numpy(dtype=bool)
     meta["finish_num"] = pd.to_numeric(meta["finish_pos"], errors="coerce")
     race_yp = yp_all.drop_duplicates("race_id")
-    qn_divs = _parse_div_map(race_yp, "quinella")
-    wd_divs = _parse_div_map(race_yp, "quinella_place")
+    qn_divs, qn_refs = _parse_div_map(race_yp, "quinella")
+    wd_divs, wd_refs = _parse_div_map(race_yp, "quinella_place")
     venue_map = runs_all.groupby("race_id")["venue"].first().to_dict()
+    dev_races = set(runs_all["race_id"].unique())
 
     parts: list[pd.DataFrame] = []
 
     up = spec.get("upstream_ref") or {}
     win_family = str(up.get("win_family", "japan-race-selectivity-v3"))
     place_family = str(up.get("place_family", "japan-place-money-v2"))
-    pair_family = str(up.get("pair_family", "japan-wide-quinella-v2"))
+    pair_family = str(up.get("pair_family", "japan-wide-quinella-v3"))
+
+    gate_map = {
+        "structural_only": "eligible_structural",
+        "point_positive": "eligible_point_positive",
+        "bound_positive": "eligible_bound_positive",
+    }
+    if win_gate not in gate_map:
+        raise ValueError(f"unknown win_gate {win_gate!r}; expected one of {sorted(gate_map)}")
+    gate_col = gate_map[win_gate]
 
     # 1. Win candidates from #1331
     win_sel_dir = base_models / "race_selectivity"
@@ -227,23 +266,22 @@ def _load_decision_candidates(
         w_dfs.append(pd.read_parquet(wf))
     if w_dfs:
         w = pd.concat(w_dfs, ignore_index=True)
-        gate_col = {
-            "structural_only": "eligible_structural",
-            "point_positive": "eligible_point_positive",
-            "bound_positive": "eligible_bound_positive",
-        }.get(win_gate, "eligible_structural")
         w = w[w[gate_col].astype(bool)].copy()
+        w["race_id"] = w["race_id"].astype(str)
+        w["horse_id"] = w["horse_id"].astype(str)
         w = w.merge(
             meta[[*KEYS, "starter", "finish_num", "y_win_dividend"]],
             on=list(KEYS),
-            how="left",
+            how="inner",
         )
+        w_q = w["quarter"].astype(str)
         parts.append(
             pd.DataFrame(
                 {
                     "race_id": w["race_id"].astype(str),
                     "race_date": pd.to_datetime(w["race_date"]),
-                    "quarter": w["quarter"].astype(str),
+                    "quarter": w_q,
+                    "train_end_quarter": [_prev_quarter(q) for q in w_q],
                     "meeting_id": pd.to_datetime(w["race_date"]).dt.strftime("%Y-%m-%d")
                     + ":"
                     + w["race_id"].astype(str).map(venue_map).astype(str),
@@ -254,7 +292,8 @@ def _load_decision_candidates(
                     "sd_ticket": w["sd_ticket"].to_numpy(dtype=float),
                     "hit": (w["finish_num"] == 1).to_numpy(dtype=bool),
                     "dividend": pd.to_numeric(w["y_win_dividend"], errors="coerce"),
-                    "starter": w["starter"].fillna(True).to_numpy(dtype=bool),
+                    "starter": w["starter"].to_numpy(dtype=bool),
+                    "refunded": False,
                 }
             )
         )
@@ -270,17 +309,23 @@ def _load_decision_candidates(
         p_dfs.append(pd.read_parquet(pf))
     if p_dfs:
         p = pd.concat(p_dfs, ignore_index=True)
+        p["race_id"] = p["race_id"].astype(str)
+        p["horse_id"] = p["horse_id"].astype(str)
         p = p.merge(
             meta[[*KEYS, "starter", "finish_num", "y_place_dividend"]],
             on=list(KEYS),
-            how="left",
+            how="inner",
         )
+        p_div = pd.to_numeric(p["y_place_dividend"], errors="coerce").to_numpy(dtype=float)
+        p_st = p["starter"].to_numpy(dtype=bool)
+        p_q = p["quarter"].astype(str)
         parts.append(
             pd.DataFrame(
                 {
                     "race_id": p["race_id"].astype(str),
                     "race_date": pd.to_datetime(p["race_date"]),
-                    "quarter": p["quarter"].astype(str),
+                    "quarter": p_q,
+                    "train_end_quarter": [_prev_quarter(q) for q in p_q],
                     "meeting_id": pd.to_datetime(p["race_date"]).dt.strftime("%Y-%m-%d")
                     + ":"
                     + p["race_id"].astype(str).map(venue_map).astype(str),
@@ -289,12 +334,10 @@ def _load_decision_candidates(
                     "horse_id_j": "",
                     "ev": p["ev"].to_numpy(dtype=float),
                     "sd_ticket": p["sd_ticket"].to_numpy(dtype=float),
-                    "hit": (
-                        (p["finish_num"] >= 1)
-                        & (p["finish_num"] <= p["k_places"].to_numpy(dtype=int))
-                    ).to_numpy(dtype=bool),
-                    "dividend": pd.to_numeric(p["y_place_dividend"], errors="coerce"),
-                    "starter": p["starter"].fillna(True).to_numpy(dtype=bool),
+                    "hit": p_st & np.isfinite(p_div) & (p_div >= 100.0),
+                    "dividend": p_div,
+                    "starter": p_st,
+                    "refunded": False,
                 }
             )
         )
@@ -304,9 +347,9 @@ def _load_decision_candidates(
     q_base = _resolve_export_dir(wq_dir, decision, family_id=pair_family, registry=registry)
     scr_map = meta.set_index(["race_id", "horse_id"])["starter"]
     fin_map = meta.set_index(["race_id", "horse_id"])["finish_num"]
-    for pool_file, pool_label, div_lookup, top_k in (
-        ("quinella-pairs.parquet", "QUINELLA", qn_divs, 2),
-        ("quinella_place-pairs.parquet", "WIDE", wd_divs, 3),
+    for pool_file, pool_label, div_lookup, ref_lookup, top_k in (
+        ("quinella-pairs.parquet", "QUINELLA", qn_divs, qn_refs, 2),
+        ("quinella_place-pairs.parquet", "WIDE", wd_divs, wd_refs, 3),
     ):
         dfs = []
         for q in quarters:
@@ -317,6 +360,16 @@ def _load_decision_candidates(
         if not dfs:
             continue
         dfp = pd.concat(dfs, ignore_index=True)
+        dfp["race_id"] = dfp["race_id"].astype(str)
+        dfp = dfp[dfp["race_id"].isin(dev_races)].copy()
+        idx_i = pd.MultiIndex.from_arrays(
+            [dfp["race_id"].astype(str), dfp["horse_id_i"].astype(str)]
+        )
+        idx_j = pd.MultiIndex.from_arrays(
+            [dfp["race_id"].astype(str), dfp["horse_id_j"].astype(str)]
+        )
+        in_meta = idx_i.isin(scr_map.index) & idx_j.isin(scr_map.index)
+        dfp = dfp.loc[in_meta].copy()
         idx_i = pd.MultiIndex.from_arrays(
             [dfp["race_id"].astype(str), dfp["horse_id_i"].astype(str)]
         )
@@ -325,24 +378,27 @@ def _load_decision_candidates(
         )
         fi = fin_map.reindex(idx_i).to_numpy(dtype=float)
         fj = fin_map.reindex(idx_j).to_numpy(dtype=float)
-        si = scr_map.reindex(idx_i).fillna(True).to_numpy(dtype=bool)
-        sj = scr_map.reindex(idx_j).fillna(True).to_numpy(dtype=bool)
+        si = scr_map.reindex(idx_i).to_numpy(dtype=bool)
+        sj = scr_map.reindex(idx_j).to_numpy(dtype=bool)
         a_no = np.minimum(dfp["horse_no_i"].to_numpy(int), dfp["horse_no_j"].to_numpy(int))
         b_no = np.maximum(dfp["horse_no_i"].to_numpy(int), dfp["horse_no_j"].to_numpy(int))
-        divs = [
-            div_lookup.get((str(r), f"{a},{b}"), np.nan)
-            for r, a, b in zip(dfp["race_id"], a_no, b_no, strict=True)
+        pair_keys = [
+            (str(r), f"{a},{b}") for r, a, b in zip(dfp["race_id"], a_no, b_no, strict=True)
         ]
+        divs = [div_lookup.get(k, np.nan) for k in pair_keys]
+        refs = [k in ref_lookup for k in pair_keys]
         if top_k == 2:
             hit_pair = ((fi == 1) & (fj >= 1) & (fj <= 2)) | ((fj == 1) & (fi >= 1) & (fi <= 2))
         else:
             hit_pair = (fi >= 1) & (fi <= 3) & (fj >= 1) & (fj <= 3) & ~((fi == 3) & (fj == 3))
+        q_col = dfp["quarter"].astype(str)
         parts.append(
             pd.DataFrame(
                 {
                     "race_id": dfp["race_id"].astype(str),
                     "race_date": pd.to_datetime(dfp["race_date"]),
-                    "quarter": dfp["quarter"].astype(str),
+                    "quarter": q_col,
+                    "train_end_quarter": [_prev_quarter(q) for q in q_col],
                     "meeting_id": pd.to_datetime(dfp["race_date"]).dt.strftime("%Y-%m-%d")
                     + ":"
                     + dfp["race_id"].astype(str).map(venue_map).astype(str),
@@ -354,6 +410,7 @@ def _load_decision_candidates(
                     "hit": hit_pair,
                     "dividend": divs,
                     "starter": si & sj,
+                    "refunded": refs,
                 }
             )
         )
@@ -407,7 +464,7 @@ def _failed_records(
             sources=SOURCES,
             fold_scheme=fold_scheme,
             components={"model": "multipool_router", "allocator": alloc},
-            params={"decision": d, "allocator": alloc, "margin": float(margin)},
+            params=mr.record_params(spec, decision=d, allocator=alloc, margin=float(margin)),
             metrics=(),
             status="failed",
             notes={"error": error},
@@ -425,7 +482,7 @@ def run_study(
     win_family: str = "japan-race-selectivity-v3",
     win_gate: str | None = None,
     place_family: str = "japan-place-money-v2",
-    pair_family: str = "japan-wide-quinella-v2",
+    pair_family: str = "japan-wide-quinella-v3",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -441,16 +498,15 @@ def run_study(
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(mr.FAMILY_ID, spec)
     builds: dict[str, str] = {}
+    up = spec.get("upstream_ref") or {}
+    resolved_gate = win_gate or str(up.get("win_gate", "chosen"))
     try:
         if load is None:
-            resolved_gate = (
-                win_gate
-                if win_gate is not None
-                else resolve_chosen_win_gate(
-                    str(spec["upstream_ref"]["win_family"]), registry=registry
+            if resolved_gate == "chosen":
+                resolved_gate = resolve_chosen_win_gate(
+                    str(up.get("win_family", win_family)), registry=registry
                 )
-            )
-            builds = _frame_builds(spec)
+            builds = _frame_builds(spec, registry=registry, resolved_gate=resolved_gate)
             candidates = {
                 d: _load_decision_candidates(spec, d, win_gate=resolved_gate, registry=registry)
                 for d in spec["decisions"]
@@ -505,7 +561,7 @@ def multipool_router_command(
     ] = "japan-place-money-v2",
     pair_family: Annotated[
         str, typer.Option("--pair-family", help="#1344 Wide & Quinella family id.")
-    ] = "japan-wide-quinella-v2",
+    ] = "japan-wide-quinella-v3",
 ) -> None:
     """Run #1346: Unified C6 multi-pool EV router across Win, Place, Wide and Quinella."""
     outcome = run_study(

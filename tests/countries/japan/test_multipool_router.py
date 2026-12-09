@@ -194,7 +194,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
         "win_family": "japan-race-selectivity-v3",
         "win_gate": "chosen",
         "place_family": "japan-place-money-v2",
-        "pair_family": "japan-wide-quinella-v2",
+        "pair_family": "japan-wide-quinella-v3",
     }
 
     reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
@@ -208,7 +208,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
             {
                 "decision": "BET",
                 "period": "all",
-                "gate": "structural_only",
+                "gate": "gate_a",
                 "n_bets": 100,
                 "lo": 95.0,
                 "return_per_100": 104.0,
@@ -216,7 +216,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
             {
                 "decision": "BET",
                 "period": "all",
-                "gate": "bound_positive",
+                "gate": "gate_b",
                 "n_bets": 100,
                 "lo": 91.0,
                 "return_per_100": 98.0,
@@ -227,7 +227,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
         mrr.resolve_chosen_win_gate(
             "japan-race-selectivity-v3", registry=reg, reports_root=tmp_path / "reports"
         )
-        == "structural_only"
+        == "gate_a"
     )
 
     root = tmp_path / "models" / "race_selectivity"
@@ -241,6 +241,11 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
         mrr._resolve_export_dir(root, "BET", family_id="japan-race-selectivity-v3", registry=reg)
         == pinned
     )
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        mrr._resolve_export_dir(
+            root, "BET", family_id="japan-race-selectivity-v3", registry=reg_empty
+        )
     with pytest.raises(FileNotFoundError):
         mrr._resolve_export_dir(root, "BET", family_id="japan-missing-family-v1")
 
@@ -254,3 +259,35 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
     failed = [r for r in reg_fail.records() if r.family_id == mr.FAMILY_ID]
     assert len(failed) == 40
     assert all(r.status == "failed" for r in failed)
+    assert all("leaderboard" in r.params for r in failed)
+
+
+def test_router_nan_horse_id_j_and_refund_settlement() -> None:
+    """M1 & M2 regressions: NaN horse_id_j must not collapse exposure caps across single-horse
+    pools, and refunded/non-starter tickets settle at stake."""
+    race = pd.DataFrame(
+        {
+            "race_id": ["R1", "R1"],
+            "pool": ["WIN", "WIN"],
+            "horse_id_i": ["H1", "H2"],
+            "horse_id_j": [np.nan, np.nan],
+            "ev": [1.15, 1.12],
+            "sd_ticket": [2.0, 2.0],
+            "starter": [True, True],
+            "hit": [True, False],
+            "dividend": [420.0, np.nan],
+        }
+    )
+    picked = mr.route_race(race, variant=mr.CAPPED_MULTI, margin=0.05, max_tickets_per_race=2)
+    assert len(picked) == 2
+
+    ref_df = pd.DataFrame(
+        {
+            "starter": [True, False, True],
+            "refunded": [False, False, True],
+            "hit": [True, False, False],
+            "dividend": [500.0, np.nan, np.nan],
+        }
+    )
+    got = mr.settle_tickets(ref_df, stake=100.0)
+    np.testing.assert_allclose(got, [500.0, 100.0, 100.0])

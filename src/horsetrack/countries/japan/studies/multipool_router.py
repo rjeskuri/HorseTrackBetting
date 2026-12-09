@@ -73,12 +73,12 @@ def live_spec_path(spec_hash: str) -> Path:
 
 def verify_causal_inputs(candidates: pd.DataFrame) -> None:
     """Verify every candidate row's upstream calibration/fit quarter is strictly before its scored
-    quarter (`train_end_quarter < quarter`)."""
+    quarter (`train_end_quarter < quarter`, non-empty)."""
     if "train_end_quarter" not in candidates.columns or "quarter" not in candidates.columns:
         return
-    tq = candidates["train_end_quarter"].astype(str)
-    q = candidates["quarter"].astype(str)
-    bad = tq >= q
+    tq = candidates["train_end_quarter"].fillna("").astype(str).str.strip()
+    q = candidates["quarter"].fillna("").astype(str).str.strip()
+    bad = (tq == "") | (q == "") | (tq >= q)
     if bad.any():
         first = candidates.loc[bad, ["race_id", "pool", "quarter", "train_end_quarter"]].iloc[0]
         raise ValueError(
@@ -87,9 +87,15 @@ def verify_causal_inputs(candidates: pd.DataFrame) -> None:
 
 
 def _horses_in_row(row: pd.Series) -> tuple[str, ...]:
-    h1 = str(row.get("horse_id_i", "") or "").strip()
-    h2 = str(row.get("horse_id_j", "") or "").strip()
-    return tuple(h for h in (h1, h2) if h)
+    out: list[str] = []
+    for key in ("horse_id_i", "horse_id_j"):
+        val = row.get(key)
+        if val is None or pd.isna(val):
+            continue
+        text = str(val).strip()
+        if text:
+            out.append(text)
+    return tuple(out)
 
 
 def route_race(
@@ -102,9 +108,13 @@ def route_race(
 ) -> pd.DataFrame:
     """Select flat-stake tickets for one race under `variant` and EV threshold `1 + margin`.
     Zero negative-EV covers are ever selected."""
+    if float(margin) < 0.0:
+        raise ValueError(f"margin must be >= 0 (no negative-EV covers), got {margin}")
+    if variant not in ALLOCATORS:
+        raise ValueError(f"unknown router variant: {variant!r}")
     if race_df.empty:
         return race_df.iloc[:0].copy()
-    sub = race_df.copy()
+    sub = race_df.reset_index(drop=True).copy()
     if "is_jump" in sub.columns:
         sub = sub[~sub["is_jump"].fillna(False).to_numpy(dtype=bool)]
     if "floor_bound" in sub.columns:
@@ -115,56 +125,72 @@ def route_race(
     ev = sub["ev"].to_numpy(dtype=float)
     sd = sub["sd_ticket"].to_numpy(dtype=float)
     ok = np.isfinite(ev) & (ev >= 1.0 + float(margin)) & np.isfinite(sd) & (sd > 0.0)
-    sub = sub.loc[ok].copy()
+    sub = sub.loc[ok].reset_index(drop=True).copy()
     if sub.empty:
         return sub
 
     sub["_sharpe"] = (sub["ev"] - 1.0) / sub["sd_ticket"]
 
     if variant in (WIN_ONLY, BEST_EV_SINGLE):
-        sub = sub.sort_values(["ev", "_sharpe"], ascending=[False, False], kind="mergesort")
+        sub = sub.sort_values(
+            ["ev", "_sharpe", "pool", "horse_id_i"],
+            ascending=[False, False, True, True],
+            kind="mergesort",
+        )
         return sub.iloc[:1].drop(columns=["_sharpe"])
 
     if variant == BEST_SHARPE_SINGLE:
-        sub = sub.sort_values(["_sharpe", "ev"], ascending=[False, False], kind="mergesort")
+        sub = sub.sort_values(
+            ["_sharpe", "ev", "pool", "horse_id_i"],
+            ascending=[False, False, True, True],
+            kind="mergesort",
+        )
         return sub.iloc[:1].drop(columns=["_sharpe"])
 
-    if variant in (CAPPED_MULTI, CAPPED_MULTI_EV):
-        key_cols = ["_sharpe", "ev"] if variant == CAPPED_MULTI else ["ev", "_sharpe"]
-        sub = sub.sort_values(key_cols, ascending=[False, False], kind="mergesort")
-        picked_idx: list[Any] = []
-        pool_horse_used: set[tuple[str, str]] = set()
-        horse_counts: dict[str, int] = {}
-        for idx, row in sub.iterrows():
-            if len(picked_idx) >= int(max_tickets_per_race):
-                break
-            pool = str(row["pool"])
-            horses = _horses_in_row(row)
-            if any((pool, h) in pool_horse_used for h in horses):
-                continue
-            if any(horse_counts.get(h, 0) >= int(max_per_horse) for h in horses):
-                continue
-            picked_idx.append(idx)
-            for h in horses:
-                pool_horse_used.add((pool, h))
-                horse_counts[h] = horse_counts.get(h, 0) + 1
-        return sub.loc[picked_idx].drop(columns=["_sharpe"])
-
-    raise ValueError(f"unknown router variant: {variant!r}")
+    key_cols = (
+        ["_sharpe", "ev", "pool", "horse_id_i"]
+        if variant == CAPPED_MULTI
+        else ["ev", "_sharpe", "pool", "horse_id_i"]
+    )
+    sub = sub.sort_values(key_cols, ascending=[False, False, True, True], kind="mergesort")
+    picked_pos: list[int] = []
+    pool_horse_used: set[tuple[str, str]] = set()
+    horse_counts: dict[str, int] = {}
+    for pos, (_, row) in enumerate(sub.iterrows()):
+        if len(picked_pos) >= int(max_tickets_per_race):
+            break
+        pool = str(row["pool"])
+        horses = _horses_in_row(row)
+        if any((pool, h) in pool_horse_used for h in horses):
+            continue
+        if any(horse_counts.get(h, 0) >= int(max_per_horse) for h in horses):
+            continue
+        picked_pos.append(pos)
+        for h in horses:
+            pool_horse_used.add((pool, h))
+            horse_counts[h] = horse_counts.get(h, 0) + 1
+    return sub.iloc[picked_pos].drop(columns=["_sharpe"])
 
 
 def settle_tickets(tickets: pd.DataFrame, *, stake: float = STAKE) -> np.ndarray:
-    """Settle routed multi-pool tickets at real JRA dividends (refunds on non-starters)."""
+    """Settle routed multi-pool tickets at real JRA dividends (refunds on non-starters or JRA
+    combination/pool refunds)."""
     if tickets.empty:
         return np.zeros(0, dtype=float)
     starter = tickets["starter"].to_numpy(dtype=bool)
+    refunded = (
+        tickets["refunded"].fillna(False).to_numpy(dtype=bool)
+        if "refunded" in tickets.columns
+        else np.zeros(len(tickets), dtype=bool)
+    )
+    active = starter & (~refunded)
     hit = tickets["hit"].to_numpy(dtype=bool)
     div = tickets["dividend"].to_numpy(dtype=float)
-    unpaid = starter & hit & ~np.isfinite(div)
+    unpaid = active & hit & ~np.isfinite(div)
     if unpaid.any():
         raise ValueError(f"{int(unpaid.sum())} backed winning ticket(s) without a dividend")
-    paid = np.where(starter & hit, float(stake) / 100.0 * np.nan_to_num(div), 0.0)
-    return np.where(starter, paid, float(stake))
+    paid = np.where(active & hit, float(stake) / 100.0 * np.nan_to_num(div), 0.0)
+    return np.where(active, paid, float(stake))
 
 
 def _max_drawdown(pnl_series: pd.Series) -> float:
@@ -253,9 +279,11 @@ def _summarise_routed(
     sd_bet = float(np.std(unit_ret, ddof=1)) if n_bets > 1 else np.nan
     out["sd_per_bet"] = sd_bet
     if np.isfinite(sd_bet) and sd_bet > 0:
-        out["bets_for_5pct_power"] = float((1.96 * sd_bet / 0.05) ** 2)
+        z_power = 1.6448536269514722 + 0.8416212335729143
+        out["bets_for_5pct_power"] = float((z_power * sd_bet / 0.05) ** 2)
 
-    codes = pd.factorize(picked["meeting_id"].to_numpy())[0]
+    m_ids = picked["meeting_id"].fillna("unknown").astype(str).to_numpy()
+    codes = pd.factorize(m_ids)[0]
     reps = wr.ratio_bootstrap(
         np.bincount(codes, weights=got),
         np.bincount(codes, weights=st),
@@ -278,6 +306,29 @@ def _summarise_routed(
     for p in POOLS:
         out[f"pool_share_{p.lower()}"] = float(counts.get(p, 0) / n_bets)
     return out
+
+
+def record_params(
+    spec: Mapping[str, Any], *, decision: str, allocator: str, margin: float
+) -> dict[str, Any]:
+    """Canonical RunRecord `params` (including `leaderboard`) shared by scored and failed records
+    so `Registry.family_size` stays stable across retries."""
+    return {
+        "decision": str(decision),
+        "allocator": str(allocator),
+        "margin": float(margin),
+        "leaderboard": {
+            "kind": "model",
+            "pool": "MULTIPOOL",
+            "rule": (
+                f"flat ¥{float(spec['stake']):.0f} {allocator} when EV >= {1.0 + float(margin):.2f}"
+            ),
+            "selection": "decision_time",
+            "payout_rate": 0.78,
+            "ci_level": float(spec["bootstrap"]["level"]),
+            "n_unit": "bets",
+        },
+    }
 
 
 def score_study(
@@ -375,36 +426,24 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{quarters[0]}-{quarters[-1]}",
                         components={"model": "multipool_router", "allocator": alloc},
-                        params={
-                            "decision": d,
-                            "allocator": alloc,
-                            "margin": margin,
-                            "leaderboard": {
-                                "kind": "model",
-                                "pool": "MULTIPOOL",
-                                "rule": (
-                                    f"flat ¥{float(spec['stake']):.0f} {alloc} when "
-                                    f"EV >= {1.0 + margin:.2f}"
-                                ),
-                                "selection": "decision_time",
-                                "payout_rate": 0.78,
-                                "ci_level": float(spec["bootstrap"]["level"]),
-                                "n_unit": "bets",
-                            },
-                        },
+                        params=record_params(spec, decision=d, allocator=alloc, margin=margin),
                         metrics=tuple(f_metrics),
                         status="scored",
                     )
                 )
 
-    registry.append_many(records)
     ret_df = pd.DataFrame(ret_rows)
 
     # Pick highest primary-decision lower-bound allocator x margin for live-ready spec export
     prim = ret_df[ret_df["decision"] == spec["primary_decision"]].copy()
-    prim_valid = prim[prim["n_bets"] > 0].sort_values(
+    min_m = 10
+    prim_valid = prim[(prim["n_bets"] > 0) & (prim["n_meetings"] >= min_m)].sort_values(
         ["lo", "return_per_100"], ascending=[False, False]
     )
+    if prim_valid.empty:
+        prim_valid = prim[prim["n_bets"] > 0].sort_values(
+            ["lo", "return_per_100"], ascending=[False, False]
+        )
     if not prim_valid.empty:
         best = prim_valid.iloc[0]
         chosen = {"allocator": str(best["allocator"]), "margin": float(best["margin"])}
@@ -425,17 +464,19 @@ def score_study(
         "max_tickets_per_race": max_per_race,
         "max_per_horse": max_per_horse,
         "exclusions": ["jump_races", "floor_bound_pools", "negative_ev_covers"],
+        "upstream_provenance": dict(data_builds or {}),
     }
     out_path = live_spec_path(spec_hash)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     write_report(
         out_path, json.dumps(live_spec, indent=2, sort_keys=True) + "\n", sources=tuple(sources)
     )
+    registry.append_many(records)
 
     return RouterStudyResult(
         returns=ret_df,
         quarterly=pd.DataFrame(q_rows),
         live_spec=live_spec,
         live_spec_file=out_path,
-        variant_count=int(spec["variant_count"]),
+        variant_count=registry.family_size(str(spec["family_id"])),
     )
