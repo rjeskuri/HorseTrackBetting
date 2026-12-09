@@ -390,6 +390,14 @@ Japan models (`countries/japan/models/`)
   protocol, called through `win_return`. The chosen member's fold models (`ChallengerModel`: fills, booster,
   offset, rounds) and p, f, u go under `features/japan/models/gbm_softmax/<decision>/`; fold fits run in threads
   (`--workers`); private `reports/gbm-challenger/`.
+- `studies/gbm_challenger_wave3.py` and `studies/gbm_challenger_wave3_run.py` (#1338, `horsetrack japan
+  gbm-challenger-v2`, `docs/experiments/gbm-challenger-wave3-japan.md`): the later frozen version
+  `japan-gbm-challenger-v2` of #1306's family (its members unchanged) on the full 13-concept store (waves 1, 2 and
+  3 plus jrdb_joa and debut, each at its declared fill), paired against #1328's anchor (`japan-win-return-v3`)
+  and against #1306's chosen member read from its export (comparison column `reference`); the selection and
+  the money row read off the anchor rows. Every working member's fold models and p, f, u are exported under
+  `features/japan/models/gbm_softmax/<decision>/japan-gbm-challenger-v2-<hash16>/<quarter>/`; private
+  `reports/gbm-challenger/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
