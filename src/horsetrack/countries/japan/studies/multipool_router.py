@@ -13,7 +13,7 @@ At BET (primary) and T-3 (race-day operational horizon):
      exposure caps: at most 1 ticket per pool per anchor horse, and at most 2 tickets total
      involving any horse in a race.
   5. `capped_multi_ev`: raw-EV comparator of `capped_multi` under the identical exposure caps.
-- Flat stakes per ticket only (D19: no Kelly; live play capped at ¥30,000/day at ¥1,000 stake;
+- Flat stakes per ticket only (D19: no Kelly; no fixed daily cap unless explicitly configured;
   research scoring uncapped at ¥100 flat stake).
 - Exports live-ready decision specification JSON for Saturday race-day scoring.
 """
@@ -183,7 +183,7 @@ def build_spec(
     margins: Sequence[float] = DEFAULT_MARGINS,
     bootstrap: Mapping[str, Any],
     live_stake_yen: float = 1000.0,
-    live_day_cap_yen: float = 30000.0,
+    live_day_cap_yen: float | None = None,
     max_tickets_per_race: int = 2,
     max_per_horse: int = 2,
 ) -> dict[str, Any]:
@@ -205,7 +205,7 @@ def build_spec(
         },
         "stake": float(STAKE),
         "live_stake_yen": float(live_stake_yen),
-        "live_day_cap_yen": float(live_day_cap_yen),
+        "live_day_cap_yen": None if live_day_cap_yen is None else float(live_day_cap_yen),
         "max_tickets_per_race": int(max_tickets_per_race),
         "max_per_horse": int(max_per_horse),
     }
@@ -391,7 +391,9 @@ def score_study(
         "recommended": chosen,
         "pools": list(POOLS),
         "live_stake_yen": float(spec["live_stake_yen"]),
-        "live_day_cap_yen": float(spec["live_day_cap_yen"]),
+        "live_day_cap_yen": (
+            None if spec.get("live_day_cap_yen") is None else float(spec["live_day_cap_yen"])
+        ),
         "max_tickets_per_race": max_per_race,
         "max_per_horse": max_per_horse,
         "exclusions": ["jump_races", "floor_bound_pools", "negative_ev_covers"],

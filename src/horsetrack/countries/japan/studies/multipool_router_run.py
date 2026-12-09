@@ -45,7 +45,7 @@ def study_spec(*, decisions: tuple[str, ...] = DECISIONS) -> dict[str, Any]:
         margins=mr.DEFAULT_MARGINS,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         live_stake_yen=1000.0,
-        live_day_cap_yen=30000.0,
+        live_day_cap_yen=None,
     ) | {"sources": list(SOURCES)}
 
 
