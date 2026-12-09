@@ -15,8 +15,9 @@
 - `gbm_challenger_command`: `horsetrack japan gbm-challenger`, the run; it prints the outcome
   (family, spec hash, report path, failures) and writes no committed registry summary. The
   family's money record exists only when the chosen member wins, and its label names the member,
-  so the summary would publish the selection's outcome, which D21 bars; the durable withholding
-  across the other whole-registry summary writers is #1336.
+  so publishing it would publish the selection's outcome, which D21 bars: the record is
+  outcome-conditional (#1336), so every committed summary writer (`write_summary`) and the public
+  leaderboard leave it out.
 
 `studies.gbm_challenger` (and LightGBM with it) is imported where it is used, so the CLI that
 registers the command stays importable where LightGBM's OpenMP runtime is absent.
@@ -341,10 +342,11 @@ def gbm_challenger_command(
     store's development days; the private report goes under the reports dir and the chosen
     member's fold models under the data dir. Prints only the outcome JSON, no figure.
 
-    It writes no committed registry summary for the family: the money record exists only when the
-    chosen member wins and its label names the member, so the summary would publish the
-    selection's outcome, which D21 bars (the durable withholding across the other whole-registry
-    summary writers is #1336). The records stay in the registry under the data directory."""
+    It writes no committed registry summary for the family. The money record exists only when the
+    chosen member wins and its label names the member, so it is outcome-conditional (#1336): every
+    committed summary writer and the public leaderboard leave it out, since showing it would
+    publish the selection's outcome, which D21 bars. The records stay in the registry under the
+    data directory."""
     gc = _study()
     registry = default_registry(COUNTRY)
     outcome = run_study(

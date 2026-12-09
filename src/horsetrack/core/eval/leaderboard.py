@@ -57,6 +57,14 @@ writer passes every row's sources to ``write_report`` and itself refuses a path 
 repository when any row is withheld, so a row marked licensed under a public source name is
 refused too.
 
+Outcome-conditional rows (#1336). A row of a run whose existence depends on a licensed outcome
+(``registry.is_outcome_conditional``) is marked ``outcome_conditional``. The public text and
+``public_view`` are built as if those runs had never been appended (``without_conditional``): no
+such row appears, not even in the withheld list, and every count (each row's variants searched,
+carried as ``public_variants_searched`` where it differs, the family lines, the variants total,
+the pools' k) and every shrunk value and SPA p is computed without them. The private text lists
+and counts them like any other row.
+
 Capacity (#491). A row may name its stake-capacity cell beside its pool (``class_group``,
 ``odds_band``) and carry that cell's capacity, ``capacity``: (edge, quantile, stake in yen)
 triples, the stake at which our own money eats the study's share of that edge (+inf where it
@@ -93,6 +101,7 @@ from horsetrack.core.eval.registry import (
     Registry,
     RunRecord,
     is_licensed_record,
+    is_outcome_conditional,
     variant_count,
 )
 from horsetrack.core.eval.reports import (
@@ -190,6 +199,8 @@ class LeaderboardRow:
     shrunk_lo_per_100: float | None = None
     family_spa_p: float | None = None
     protocol: int | None = None
+    outcome_conditional: bool = False
+    public_variants_searched: int | None = None
 
     def __post_init__(self) -> None:
         problem = self._problem()
@@ -253,6 +264,11 @@ class LeaderboardRow:
             return f"family_spa_p must be a number in [0, 1] or None, got {p!r}"
         if self.protocol is not None and not (_is_int(self.protocol) and self.protocol >= 1):
             return f"protocol must be an int of at least 1 or None, got {self.protocol!r}"
+        if not isinstance(self.outcome_conditional, bool):
+            return f"outcome_conditional must be a bool, got {self.outcome_conditional!r}"
+        shown = self.public_variants_searched
+        if shown is not None and not (_is_int(shown) and shown >= 1):
+            return f"public_variants_searched must be an int of at least 1 or None, got {shown!r}"
         return _capacity_problem(self.capacity)
 
     @property
@@ -494,9 +510,25 @@ def rank(
     ]
 
 
+def without_conditional(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
+    """The rows as if no outcome-conditional run had been appended (#1336): the conditional rows
+    dropped and every other row's variants searched its public count
+    (``public_variants_searched`` when set)."""
+    return [
+        r
+        if r.public_variants_searched is None
+        else dataclasses.replace(
+            r, variants_searched=r.public_variants_searched, public_variants_searched=None
+        )
+        for r in rows
+        if not r.outcome_conditional
+    ]
+
+
 def public_view(rows: Iterable[LeaderboardRow]) -> list[LeaderboardRow]:
-    """The rows that are not withheld, reshrunk over themselves alone."""
-    return shrink([r for r in rows if not r.withheld])
+    """The rows that are neither withheld nor outcome-conditional, each with its public variants
+    searched (``without_conditional``), reshrunk over themselves alone."""
+    return shrink([r for r in without_conditional(rows) if not r.withheld])
 
 
 def _cell(text: str) -> str:
@@ -533,7 +565,9 @@ def _variants_total(rows: list[LeaderboardRow]) -> int:
     exists for multiple-testing honesty, and a public-only total would understate how many
     variants were searched in all. Every figure of a withheld row (return,
     bounds, se, n, n_meetings, payout_rate, shrunk value, rule, note, sources) stays out of the
-    public text, which names withheld rows by option id and family only.
+    public text, which names withheld rows by option id and family only. The public text passes
+    ``without_conditional``'s rows, so an outcome-conditional run (#1336) counts in the private
+    total only.
     """
     families: dict[str, int] = {}
     for row in rows:
@@ -706,7 +740,9 @@ def render_markdown(
 ) -> str:
     """The leaderboard as Markdown: shrunk and ranked over every row, or, when ``public``, over
     the public view alone, with the withheld rows listed by option id and family only; the
-    Capacity column is ``_capacity``'s.
+    Capacity column is ``_capacity``'s. The public text is built from ``without_conditional``'s
+    rows, so no outcome-conditional row appears in it, the withheld list included, and every
+    count is the one it would show had those runs never been appended (#1336).
 
     The ranked table holds the rows ``rank`` ranks under ``min_bets`` and ``min_meetings``, each
     with its shrunk value and the shrunk value's lower bound; every other row that is not
@@ -716,6 +752,8 @@ def render_markdown(
     break-even; the public withheld list comes last."""
     rows = list(rows)
     _refuse_duplicates(rows)
+    if public:
+        rows = without_conditional(rows)
     shown = public_view(rows) if public else shrink(rows)
     lines = [
         f"# {title}",
@@ -735,7 +773,8 @@ def render_markdown(
         "",
         # Over every row, withheld ones included, public or not, by the ticket's decision (#449,
         # Context): a public-only total would understate the search. No other figure of a
-        # withheld row reaches the public text (see ``_variants_total``).
+        # withheld row reaches the public text (see ``_variants_total``). The public ``rows``
+        # hold no outcome-conditional row and carry the counts without them (#1336).
         f"Variants searched in total: {_variants_total(rows)} (each family's variants searched, "
         "its largest count across its rows, added over every family, withheld families "
         "included).",
@@ -914,14 +953,14 @@ def write_leaderboard(
     min_meetings: int = MIN_MEETINGS,
 ) -> Path:
     """Render (``render_markdown`` with the minima) and write through ``write_report`` with the
-    union of the rendered rows' sources: every row when private, the public rows when public. A
-    path inside the repository is refused when any rendered row is withheld, by its sources or by
-    its licensed mark."""
+    union of the rendered rows' sources: every row when private, the public rows (neither
+    withheld nor outcome-conditional) when public. A path inside the repository is refused when
+    any rendered row is withheld, by its sources or by its licensed mark."""
     rows = list(rows)
     text = render_markdown(
         rows, title=title, public=public, min_bets=min_bets, min_meetings=min_meetings
     )
-    rendered = [r for r in rows if not r.withheld] if public else rows
+    rendered = [r for r in without_conditional(rows) if not r.withheld] if public else rows
     sources = tuple(sorted({s for r in rendered for s in r.sources}))
     if any(r.withheld for r in rendered):
         root = env.repo_root()
@@ -1101,6 +1140,13 @@ def rows_from_registry(
     ``params['protocol']`` as ``protocol`` when it is an int (#1141), and, on every row of a
     family, ``family_spa_p`` from the latest development ``family_spa_p`` metric any of its
     non-holdout runs recorded (#1161; the metric gives no row).
+
+    #1336: every row of an outcome-conditional run (``is_outcome_conditional``; an adapter's
+    rows too, which also keep their own mark) carries ``outcome_conditional``. A family's other
+    rows carry what the public text shows had those runs never been appended: as
+    ``public_variants_searched`` their variants searched at the family size without them (only
+    where that differs), and a ``family_spa_p`` read from the family's other runs alone; a
+    conditional row's p is read from every run.
     """
     adapters = adapters or {}
     # one read of the registry; a family's size counts every run of it, holdout runs included
@@ -1112,18 +1158,55 @@ def rows_from_registry(
             families.setdefault(record.family_id, []).append(record)
     latest: dict[str, LeaderboardRow] = {}
     spa_p: dict[str, float] = {}
+    public_p: dict[str, float] = {}  # from the runs that are not outcome-conditional (#1336)
     for family_id, runs in families.items():
         size = variant_count(all_runs[family_id])
+        public_size = variant_count(r for r in all_runs[family_id] if not is_outcome_conditional(r))
         adapter = adapters.get(family_id)
         for record in runs:
-            made, problem = _record_rows(record, size, adapter)
+            conditional = is_outcome_conditional(record)
+            made = _run_rows(record, size, adapter)
+            if not conditional and public_size != size:
+                made = _with_public_count(made, _run_rows(record, public_size, adapter))
             protocol = _protocol(record)
-            for row in made or [_unmeasured_row(record, size, problem)]:
-                latest[row.option_id] = dataclasses.replace(row, protocol=row.protocol or protocol)
+            for row in made:
+                latest[row.option_id] = dataclasses.replace(
+                    row,
+                    protocol=row.protocol or protocol,
+                    outcome_conditional=row.outcome_conditional or conditional,
+                )
             p = _family_spa_p(record)
             if p is not None:
                 spa_p[family_id] = p
-    return [dataclasses.replace(r, family_spa_p=spa_p.get(r.family_id)) for r in latest.values()]
+                if not conditional:
+                    public_p[family_id] = p
+    return [
+        dataclasses.replace(
+            r, family_spa_p=(spa_p if r.outcome_conditional else public_p).get(r.family_id)
+        )
+        for r in latest.values()
+    ]
+
+
+def _run_rows(record: RunRecord, size: int, adapter: Adapter | None) -> list[LeaderboardRow]:
+    """The run's rows at family size ``size``: ``_record_rows``'s, else its unmeasured row."""
+    made, problem = _record_rows(record, size, adapter)
+    return made or [_unmeasured_row(record, size, problem)]
+
+
+def _with_public_count(
+    rows: list[LeaderboardRow], public: list[LeaderboardRow]
+) -> list[LeaderboardRow]:
+    """``rows`` each carrying, as ``public_variants_searched``, the variants searched of its
+    option in ``public`` (the same run's rows at the family's size without its
+    outcome-conditional runs) where that differs."""
+    counts = {row.option_id: row.variants_searched for row in public}
+    return [
+        row
+        if counts.get(row.option_id, row.variants_searched) == row.variants_searched
+        else dataclasses.replace(row, public_variants_searched=counts[row.option_id])
+        for row in rows
+    ]
 
 
 def _protocol(record: RunRecord) -> int | None:

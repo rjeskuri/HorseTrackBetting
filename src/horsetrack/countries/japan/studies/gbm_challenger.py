@@ -835,7 +835,9 @@ def _member_records(
 def money_record(
     spec: Mapping, member: str, money: MoneyRow, *, git_sha: str, sources, data_builds
 ) -> RunRecord:
-    """The money row's record: #1294's leaderboard block, the chosen member's p at the board."""
+    """The money row's record: #1294's leaderboard block, the chosen member's p at the board.
+    Marked outcome-conditional (#1336): it exists only when the chosen member clears the frozen
+    bar and its variant names that member, so no public output shows it (D21)."""
     decision = spec["primary_decision"]
     block = wr.leaderboard_block(spec, member, wr.BOARD) | {"kind": "model"}
     metrics = []
@@ -875,6 +877,7 @@ def money_record(
             "staked": repr(float(overall["staked"])),
             "received": repr(float(overall["received"])),
         },
+        outcome_conditional=True,
     )
 
 
