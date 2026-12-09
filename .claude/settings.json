@@ -2,7 +2,10 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
     "CLAUDE_VERIFY_CMD": "scripts/verify.sh",
-    "HARNESS_TEST_CMD": "uv run pytest -q {files}"
+    "HARNESS_TEST_CMD": "uv run pytest -q {files}",
+    "HARNESS_CODEX_DATA": "allow",
+    "HARNESS_GEMINI_DATA": "allow",
+    "HARNESS_GPT_ATTACH_ROOTS": "~/Data/horsetrack/reports,/data/shared/horsetrack/reports"
   },
   "permissions": {
     "allow": [
