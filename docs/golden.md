@@ -514,5 +514,5 @@ Board (`countries/japan/board/`, `docs/specs/board-at-t.md`)
 
 Elsewhere
 - `countries/hongkong/hkjc/`: the Hong Kong source (paused).
-- Not indexed one by one: `countries/japan/studies/` (including `wide_quinella.py` and `wide_quinella_run.py` for #1344, and one module per earlier study), `handicap/`, `shadow/`,
+- Not indexed one by one: `countries/japan/studies/` (including `wide_quinella.py`/`wide_quinella_run.py` for #1344, `place_model.py`/`place_model_run.py` for #1342, and one module per earlier study), `handicap/`, `shadow/`,
   `logger/`, `jra/`, `nar/`; each module's docstring names its ticket.
