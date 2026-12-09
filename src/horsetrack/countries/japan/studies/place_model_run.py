@@ -84,25 +84,37 @@ def _all_13_concept_features() -> tuple[list[str], list[str]]:
 
 
 def resolve_pl_top3(
-    decision: str, *, model_root: Path, ordering: str, quarters: list[str]
+    decision: str,
+    *,
+    model_root: Path,
+    family_id: str = "japan-gbm-blend-pl-v1",
+    ordering: str,
+    quarters: list[str],
 ) -> pd.DataFrame:
     """Load exported #1307 Plackett-Luce `-top3.parquet` across `quarters`."""
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing #1307 ordering export dir: {dec_dir}")
     candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(family_id)),
         key=lambda p: p.stat().st_mtime,
     )
+    if not candidates:
+        candidates = sorted(
+            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+            key=lambda p: p.stat().st_mtime,
+        )
     base = candidates[-1] if candidates else dec_dir
     parts: list[pd.DataFrame] = []
     for q in quarters:
         p = base / q / f"{ordering}-top3.parquet"
         if not p.is_file():
-            raise FileNotFoundError(f"missing {ordering} top3 for {decision} {q}: {p}")
+            continue
         df = pd.read_parquet(p, columns=["race_id", "horse_id", "p_top2", "p_top3"])
         df = df.rename(columns={"p_top2": "pl_p_top2", "p_top3": "pl_p_top3"})
         parts.append(df)
+    if not parts:
+        raise FileNotFoundError(f"missing {ordering} top3 for {decision} under {base}")
     out = pd.concat(parts, ignore_index=True)
     out["race_id"] = out["race_id"].astype(str)
     out["horse_id"] = out["horse_id"].astype(str)
@@ -112,7 +124,7 @@ def resolve_pl_top3(
 def study_spec(
     *,
     pl_family_id: str = "japan-gbm-blend-pl-v1",
-    pl_ordering: str = "pl_gbm_discounted",
+    pl_ordering: str = "order_chosen_discounted",
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     feats, late = _all_13_concept_features()
@@ -120,7 +132,7 @@ def study_spec(
         decisions=decisions,
         features=feats,
         late_features=late,
-        quarters=wrr.scored_quarters(),
+        quarters=wrr.scored_quarters()[1:],
         embargo_days=load_country_scheme(COUNTRY).embargo_days,
         ridge_grid=RIDGE_GRID,
         late_grid=LATE_GRID,
@@ -319,7 +331,7 @@ def run_study(
     registry: Registry,
     pl_model_dir: Path | None = None,
     pl_family_id: str = "japan-gbm-blend-pl-v1",
-    pl_ordering: str = "pl_gbm_discounted",
+    pl_ordering: str = "order_chosen_discounted",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -333,14 +345,18 @@ def run_study(
     counts: dict[str, Any] = {}
     if load is None:
         model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_blend_pl"
+            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
             if pl_model_dir is None
             else Path(pl_model_dir)
         )
         frames: dict[str, pd.DataFrame] = {}
         for d in spec["decisions"]:
             pl_df = resolve_pl_top3(
-                d, model_root=model_root, ordering=pl_ordering, quarters=list(spec["quarters"])
+                d,
+                model_root=model_root,
+                family_id=pl_family_id,
+                ordering=pl_ordering,
+                quarters=list(spec["quarters"]),
             )
             frames[d] = _load_one_decision(spec, d, pl_df, counts)
     else:
@@ -392,7 +408,7 @@ def place_model_command(
     ] = "japan-gbm-blend-pl-v1",
     pl_ordering: Annotated[
         str, typer.Option("--pl-ordering", help="Upstream #1307 ordering name.")
-    ] = "pl_gbm_discounted",
+    ] = "order_chosen_discounted",
 ) -> None:
     """Run #1342: Dedicated Place model at BET and T-3."""
     outcome = run_study(
