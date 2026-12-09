@@ -162,3 +162,11 @@ for play.
   switches; nothing is switched here (feature-spec 1.2, from wave 3 on).
 - The weather family (#1283): once it lands, the same marginal test on the then-assembled policy, as a later run
   of this ticket's frozen protocol (owner, 2026-12-07 on #1278).
+
+## course_draw's fill: the owner's decision (2026-12-09, #1339)
+
+course_draw keeps `fold_mean` plus flag, its declared fill. The check under #1215's frozen rule picked
+`race_mean`; on #1339 the owner decided against switching (2026-12-09). The owner's rule: keep `fold_mean` unless
+the paired lower bound of #1278 clearly preferred another fill, and it did not (`race_mean`'s overall gain and
+lower bound are within noise of `fold_mean`'s; the figures stay in the private report's check section).
+`native_nan` stays a variant on the GBM side (#1338). No code or frozen spec changes.
