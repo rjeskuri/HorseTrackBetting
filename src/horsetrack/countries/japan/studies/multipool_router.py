@@ -35,7 +35,7 @@ from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.studies import win_return as wr
 
 TICKET = 1346
-FAMILY_ID = "japan-multipool-router-v1"
+FAMILY_ID = "japan-multipool-router-v2"
 HYPOTHESIS_ID = "E1346"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -225,10 +225,12 @@ def _summarise_routed(
 ) -> dict[str, Any]:
     n_bets = len(picked)
     n_races = int(picked["race_id"].nunique()) if n_bets else 0
+    n_meetings = int(picked["meeting_id"].nunique()) if n_bets else 0
     pool_shares = {f"pool_share_{p.lower()}": 0.0 for p in POOLS}
     out: dict[str, Any] = {
         "n_bets": n_bets,
         "n_races": n_races,
+        "n_meetings": n_meetings,
         "skip_rate": float(1.0 - n_races / max(total_races, 1)),
         "staked": float(n_bets * STAKE),
         "received": 0.0,
@@ -341,6 +343,27 @@ def score_study(
                     q_rows.append(
                         {"decision": d, "allocator": alloc, "margin": margin, "quarter": q, **q_row}
                     )
+                f_metrics: list[FoldMetric] = []
+                n_b = int(row["n_bets"])
+                val = float(row["return_per_100"])
+                if n_b > 0 and np.isfinite(val):
+                    lo_v = float(row["lo"]) if np.isfinite(row["lo"]) else None
+                    hi_v = float(row["hi"]) if np.isfinite(row["hi"]) else None
+                    f_metrics.append(
+                        FoldMetric(
+                            fold="development",
+                            metric="return_per_100",
+                            value=val,
+                            lo=lo_v,
+                            hi=hi_v,
+                            n=n_b,
+                        )
+                    )
+                    n_m = int(row.get("n_meetings", 0))
+                    if n_m > 0:
+                        f_metrics.append(
+                            FoldMetric("development", "n_meetings", float(n_m), None, None, n_m)
+                        )
                 records.append(
                     RunRecord(
                         hypothesis_id=str(spec["hypothesis_id"]),
@@ -352,19 +375,24 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{quarters[0]}-{quarters[-1]}",
                         components={"model": "multipool_router", "allocator": alloc},
-                        params={"decision": d, "allocator": alloc, "margin": margin},
-                        metrics=(
-                            FoldMetric(
-                                fold=ALL,
-                                metric="return_per_100",
-                                value=float(row["return_per_100"])
-                                if np.isfinite(row["return_per_100"])
-                                else 0.0,
-                                lo=float(row["lo"]) if np.isfinite(row["lo"]) else 0.0,
-                                hi=float(row["hi"]) if np.isfinite(row["hi"]) else 0.0,
-                                n=int(row["n_bets"]),
-                            ),
-                        ),
+                        params={
+                            "decision": d,
+                            "allocator": alloc,
+                            "margin": margin,
+                            "leaderboard": {
+                                "kind": "model",
+                                "pool": "MULTIPOOL",
+                                "rule": (
+                                    f"flat ¥{float(spec['stake']):.0f} {alloc} when "
+                                    f"EV >= {1.0 + margin:.2f}"
+                                ),
+                                "selection": "decision_time",
+                                "payout_rate": 0.78,
+                                "ci_level": float(spec["bootstrap"]["level"]),
+                                "n_unit": "bets",
+                            },
+                        },
+                        metrics=tuple(f_metrics),
                         status="scored",
                     )
                 )

@@ -172,3 +172,85 @@ def test_causality_guard_and_router_study_e2e(tmp_path: Path, monkeypatch):
     # Live decision specification JSON exported
     live_spec_path = mr.live_spec_path(spec_hash)
     assert live_spec_path.is_file()
+
+    records = [r for r in reg.records() if r.family_id == mr.FAMILY_ID]
+    assert len(records) == 40
+    for rec in records:
+        assert "leaderboard" in rec.params
+        for m in rec.metrics:
+            assert m.fold == "development"
+            assert np.isfinite(m.value)
+            assert m.n > 0
+
+
+def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
+    import os
+
+    from horsetrack.countries.japan.studies import multipool_router_run as mrr
+
+    assert mr.FAMILY_ID == "japan-multipool-router-v2"
+    spec = mrr.study_spec()
+    assert spec["upstream_ref"] == {
+        "win_family": "japan-race-selectivity-v3",
+        "win_gate": "chosen",
+        "place_family": "japan-place-money-v2",
+        "pair_family": "japan-wide-quinella-v2",
+    }
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    w_hash = reg.freeze_family(
+        "japan-race-selectivity-v3", {"family_id": "japan-race-selectivity-v3"}
+    )
+    ret_dir = tmp_path / "reports" / "race-selectivity"
+    ret_dir.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "decision": "BET",
+                "period": "all",
+                "gate": "structural_only",
+                "n_bets": 100,
+                "lo": 95.0,
+                "return_per_100": 104.0,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
+                "gate": "bound_positive",
+                "n_bets": 100,
+                "lo": 91.0,
+                "return_per_100": 98.0,
+            },
+        ]
+    ).to_parquet(ret_dir / f"japan-race-selectivity-v3-{w_hash[:16]}-returns.parquet", index=False)
+    assert (
+        mrr.resolve_chosen_win_gate(
+            "japan-race-selectivity-v3", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "structural_only"
+    )
+
+    root = tmp_path / "models" / "race_selectivity"
+    pinned = root / "BET" / f"japan-race-selectivity-v3-{w_hash[:16]}"
+    newer = root / "BET" / "japan-race-selectivity-v3-ffffffffffffffff"
+    for d in (pinned, newer):
+        d.mkdir(parents=True)
+    os.utime(pinned, (1_700_000_000, 1_700_000_000))
+    os.utime(newer, (1_800_000_000, 1_800_000_000))
+    assert (
+        mrr._resolve_export_dir(root, "BET", family_id="japan-race-selectivity-v3", registry=reg)
+        == pinned
+    )
+    with pytest.raises(FileNotFoundError):
+        mrr._resolve_export_dir(root, "BET", family_id="japan-missing-family-v1")
+
+    reg_fail = Registry(tmp_path / "reg_fail.jsonl", holdout_log=tmp_path / "holdout_fail.jsonl")
+
+    def _boom(_spec):
+        raise RuntimeError("mr boom")
+
+    with pytest.raises(RuntimeError, match="mr boom"):
+        mrr.run_study(out_dir=tmp_path / "out", registry=reg_fail, spec=spec, load=_boom)
+    failed = [r for r in reg_fail.records() if r.family_id == mr.FAMILY_ID]
+    assert len(failed) == 40
+    assert all(r.status == "failed" for r in failed)
