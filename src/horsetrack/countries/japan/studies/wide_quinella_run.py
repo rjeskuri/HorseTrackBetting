@@ -53,13 +53,13 @@ class RunOutcome:
 def study_spec(
     *,
     ordering_family_id: str = "japan-gbm-blend-pl-v1",
-    ordering_name: str = "pl_gbm_discounted",
+    ordering_name: str = "order_chosen_discounted",
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     return wq.build_spec(
         decisions=decisions,
         pools=wq.POOLS,
-        quarters=wrr.scored_quarters(),
+        quarters=wrr.scored_quarters()[1:],
         margins=wq.DEFAULT_MARGINS,
         odds_edges=PAIR_ODDS_EDGES,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
@@ -67,29 +67,43 @@ def study_spec(
     ) | {"sources": list(SOURCES)}
 
 
-def _resolve_ordering_base(decision: str, model_root: Path) -> Path:
+def _resolve_ordering_base(decision: str, model_root: Path, family_id: str) -> Path:
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing #1307 ordering dir: {dec_dir}")
     candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
         key=lambda p: p.stat().st_mtime,
     )
+    if not candidates:
+        candidates = sorted(
+            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+            key=lambda p: p.stat().st_mtime,
+        )
     return candidates[-1] if candidates else dec_dir
 
 
 def _load_ordering(
-    decision: str, *, model_root: Path, ordering: str, quarters: list[str]
+    decision: str, *, model_root: Path, family_id: str, ordering: str, quarters: list[str]
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    base = _resolve_ordering_base(decision, model_root)
+    base = _resolve_ordering_base(decision, model_root, family_id)
     pair_parts, runner_parts = [], []
     for q in quarters:
         pf = base / q / f"{ordering}-pairs.parquet"
         tf = base / q / f"{ordering}-top3.parquet"
+        sf = base / q / f"{ordering}-stages.json"
         if not pf.is_file() or not tf.is_file():
-            raise FileNotFoundError(f"missing #1307 ordering exports for {decision} {q}: {pf}")
+            continue
         pair_parts.append(pd.read_parquet(pf))
-        runner_parts.append(pd.read_parquet(tf, columns=["race_id", "horse_id", "u"]))
+        t_df = pd.read_parquet(tf, columns=["race_id", "horse_id", "u"])
+        if sf.is_file():
+            st = json.loads(sf.read_text("utf-8"))
+            g2, g3 = st.get("gammas", [1.0, 1.0])
+            t_df["gamma_2"] = float(g2)
+            t_df["gamma_3"] = float(g3)
+        runner_parts.append(t_df)
+    if not pair_parts or not runner_parts:
+        raise FileNotFoundError(f"no #1307 ordering exports found under {base} for {ordering}")
     pairs = pd.concat(pair_parts, ignore_index=True)
     runners = pd.concat(runner_parts, ignore_index=True)
     for col in ("race_id", "horse_id_i", "horse_id_j"):
@@ -200,11 +214,11 @@ def _latest_tn_pair_board(
 
 
 def _load_decision_data(
-    spec: Mapping[str, Any], decision: str, *, model_root: Path, ordering: str
+    spec: Mapping[str, Any], decision: str, *, model_root: Path, family_id: str, ordering: str
 ) -> dict[str, pd.DataFrame]:
     quarters = list(spec["quarters"])
     pl_pairs, pl_runners = _load_ordering(
-        decision, model_root=model_root, ordering=ordering, quarters=quarters
+        decision, model_root=model_root, family_id=family_id, ordering=ordering, quarters=quarters
     )
     years = sorted({int(q[:4]) for q in quarters})
     lag_path = paths.reports_dir() / LOGGER_LAG_FILE
@@ -424,7 +438,7 @@ def run_study(
     registry: Registry,
     ordering_model_dir: Path | None = None,
     ordering_family_id: str = "japan-gbm-blend-pl-v1",
-    ordering_name: str = "pl_gbm_discounted",
+    ordering_name: str = "order_chosen_discounted",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, dict[str, pd.DataFrame]]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -440,12 +454,18 @@ def run_study(
     say = log or (lambda _m: None)
     if load is None:
         model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_blend_pl"
+            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
             if ordering_model_dir is None
             else Path(ordering_model_dir)
         )
         data = {
-            d: _load_decision_data(spec, d, model_root=model_root, ordering=ordering_name)
+            d: _load_decision_data(
+                spec,
+                d,
+                model_root=model_root,
+                family_id=ordering_family_id,
+                ordering=ordering_name,
+            )
             for d in spec["decisions"]
         }
     else:
@@ -491,7 +511,7 @@ def wide_quinella_command(
     ] = "japan-gbm-blend-pl-v1",
     ordering_name: Annotated[
         str, typer.Option("--ordering-name", help="Upstream #1307 ordering name.")
-    ] = "pl_gbm_discounted",
+    ] = "order_chosen_discounted",
 ) -> None:
     """Run #1344: Wide and Quinella pair-pool study at BET and T-3."""
     outcome = run_study(

@@ -763,11 +763,16 @@ def score_study(
                         combos,
                         rate=rate,
                     )
+                    gammas_race = (
+                        (float(r_df["gamma_2"].iloc[0]), float(r_df["gamma_3"].iloc[0]))
+                        if "gamma_2" in r_df.columns and "gamma_3" in r_df.columns
+                        else (1.0, 1.0)
+                    )
                     ed, sdd = wide_expected_dividend_race(
                         shares,
                         combos,
                         u=r_df["u"].to_numpy(dtype=float),
-                        gammas=(1.0, 1.0),
+                        gammas=gammas_race,
                         rate=rate,
                     )
                     exp_d[idx] = ed
