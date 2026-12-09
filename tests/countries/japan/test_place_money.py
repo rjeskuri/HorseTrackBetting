@@ -233,7 +233,7 @@ def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
 
     from horsetrack.countries.japan.studies import place_money_run as pmr
 
-    assert plm.FAMILY_ID == "japan-place-money-v2"
+    assert plm.FAMILY_ID == "japan-place-money-v3"
     spec = pmr.study_spec()
     assert spec["upstream_ref"] == {
         "place_family": "japan-place-model-v3",
