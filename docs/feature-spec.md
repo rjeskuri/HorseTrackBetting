@@ -54,6 +54,19 @@ interactions with runner features (for example `missing_board x ln q`) or by rou
 7. The menu and the penalty grid are frozen before any scored read (`freeze_family`); every variant is a registry
    record; within uncertainty the simpler treatment wins.
 
+**From wave 3 on** (the owner's decisions of 2026-12-07, #1278; waves 1 and 2, #1215 and #1240, stand as
+recorded). The families overlap heavily (the solo gains over the market sum well above the joint's), the
+calibration baseline gains on its own, and across all eight wave 1+2 families the fills differed only negligibly.
+So:
+- A concept declares the training-fold mean plus flag (`Fill.FOLD_MEAN`) from the start.
+- The per-family fill menu (step 3) runs only as a check, under #1215's frozen choice rule (step 7). It never
+  changes a declared fill: when the rule picks another fill, the report says so and a proposed follow-up goes to
+  the owner.
+- A family is scored by its marginal gain on top of the assembled policy of the earlier waves plus a free
+  coefficient on ln q (b x ln q, the calibration baseline), not against the bare market: base + family against the
+  base, paired and meeting-clustered, per quarter and overall, with and without missing values. Then all families
+  jointly against the base and against the market (`studies/missing_values_wave3.py`).
+
 **Eligible races** (the owner's decision of 2026-12-07, #1292; `missing_values_run.drop_ineligible`, used by
 wave 1, wave 2 and the T-3 study). A runner is a row when it holds a Win share at the decision. A race is dropped
 when (a) fewer than two of its runners hold one, none at all included (`under_two_prices`, checked first), or
