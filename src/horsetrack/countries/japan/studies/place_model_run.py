@@ -114,20 +114,16 @@ def resolve_pl_top3(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
             raise FileNotFoundError(f"missing pinned #1307 ordering export dir: {base}")
     else:
-        candidates = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-            key=lambda p: p.name,
+        raise FileNotFoundError(
+            f"cannot resolve {family_id!r} without upstream_hash or frozen registry"
         )
-        if not candidates:
-            raise FileNotFoundError(
-                f"no #1307 ordering export dir matching {family_id}-* under {dec_dir}"
-            )
-        base = candidates[-1]
     parts: list[pd.DataFrame] = []
     for q in quarters:
         p = base / q / f"{ordering}-top3.parquet"
@@ -173,9 +169,14 @@ def resolve_chosen_pl_ordering(
     return str(best["member"])
 
 
-def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _store_builds(
+    spec: Mapping[str, Any],
+    *,
+    pl_family_id: str | None = None,
+    pl_hash: str | None = None,
+) -> dict[str, str]:
     reg = feature_registry()
-    by: dict[str, list[str]] = {}
+    by: dict[str, list[str]] = {"market": []}
     for name in spec["features"]:
         by.setdefault(reg.feature(name).concept, []).append(name)
     sub_spec = {
@@ -183,7 +184,10 @@ def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
         "quarters": list(spec["quarters"]),
         "families": by,
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    if pl_family_id and pl_hash:
+        builds[f"upstream:{pl_family_id}"] = pl_hash[:16]
+    return builds
 
 
 def study_spec(
@@ -288,16 +292,17 @@ def _load_one_decision(
         runs["horse_id"] = runs["horse_id"].astype(str)
         prices["race_id"] = prices["race_id"].astype(str)
         prices["horse_id"] = prices["horse_id"].astype(str)
-        f = f.merge(runs, on=list(KEYS), how="left", validate="one_to_one")
+        f = f.merge(runs, on=list(KEYS), how="inner", validate="one_to_one")
         f = f.merge(prices, on=list(KEYS), how="left", validate="one_to_one")
 
         ln_pl = _place_ln_share_at_d(f, decision)
         q_pl, k_arr = pm.anchor_q_place_from_ln_share(ln_pl, f["race_id"].to_numpy())
         finish = pd.to_numeric(f["finish_pos"], errors="coerce").to_numpy(float)
         placed = np.isfinite(finish) & (k_arr > 0) & (finish >= 1) & (finish <= k_arr)
-        # Reconstruct approximate place_lo_d for band calibration (q_place = k * (1/lo)/sum(1/lo))
+        # Reconstruct unclamped approximate place_lo_d for band calibration display only
+        # (_prepare_frame derives q_place directly from unclamped place_ln_share_d).
         place_lo_approx = np.where(
-            np.isfinite(q_pl) & (q_pl > 0), np.maximum(1.1, pm.PLACE_PAYOUT_RATE / q_pl), np.nan
+            np.isfinite(q_pl) & (q_pl > 0), pm.PLACE_PAYOUT_RATE / q_pl, np.nan
         )
         out = pd.DataFrame(
             {
@@ -445,6 +450,8 @@ def run_study(
     say = log or (lambda _m: None)
     counts: dict[str, Any] = {}
     builds: dict[str, str] = {}
+    resolved_ordering = pl_ordering or "chosen"
+    pl_hash = registry.frozen_spec_hash(pl_family_id)
     try:
         if load is None:
             resolved_ordering = (
@@ -452,7 +459,7 @@ def run_study(
                 if pl_ordering is not None
                 else resolve_chosen_pl_ordering(pl_family_id, registry=registry)
             )
-            builds = _store_builds(spec)
+            builds = _store_builds(spec, pl_family_id=pl_family_id, pl_hash=pl_hash)
             model_root = (
                 paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
                 if pl_model_dir is None
@@ -488,10 +495,11 @@ def run_study(
     except Exception as exc:
         registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
         raise
+    pl_tag = pl_hash[:16] if pl_hash else "none"
     about = {
         "family": f"`{pm.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": pm.HYPOTHESIS_ID,
-        "pl_ordering": f"`{spec['pl_ordering_ref']}`",
+        "pl_ordering": f"`{pl_family_id}` (`{resolved_ordering}`, hash `{pl_tag}`)",
         "git": git_sha,
         "workers": str(workers),
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),

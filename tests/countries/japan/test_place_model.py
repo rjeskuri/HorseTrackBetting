@@ -363,7 +363,7 @@ def test_place_runner_d21_lazy_lgb_pinning_and_failed_records(tmp_path: Path, mo
     from horsetrack.countries.japan.features.store import store_dir
     from horsetrack.countries.japan.studies import place_model_run as pmr
 
-    assert pm.FAMILY_ID == "japan-place-model-v2"
+    assert pm.FAMILY_ID == "japan-place-model-v3"
 
     # D21: spec must not hardcode an upstream ordering name.
     spec = pmr.study_spec()
@@ -386,6 +386,7 @@ def test_place_runner_d21_lazy_lgb_pinning_and_failed_records(tmp_path: Path, mo
         "        if name == 'lightgbm' or name.startswith('lightgbm.'):\n"
         "            raise ImportError('blocked')\n"
         "sys.meta_path.insert(0, BlockLgb())\n"
+        "import horsetrack.countries.japan.studies.place_model\n"
         "import horsetrack.countries.japan.studies.place_model_run\n"
         "import horsetrack.cli\n"
         "assert 'lightgbm' not in sys.modules\n"
@@ -467,3 +468,70 @@ def test_place_runner_d21_lazy_lgb_pinning_and_failed_records(tmp_path: Path, mo
     failed = [r for r in reg_fail.records() if r.family_id == pm.FAMILY_ID]
     assert len(failed) == 8
     assert all(r.status == "failed" for r in failed)
+
+    # H3: unfrozen upstream family must raise FileNotFoundError
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        pmr.resolve_pl_top3(
+            "BET",
+            model_root=model_root,
+            family_id="japan-gbm-blend-pl-v1",
+            ordering="ord_b",
+            quarters=["2021Q2"],
+            registry=reg_empty,
+        )
+
+
+def test_place_h1_h2_m2_m4_regressions():
+    """Regressions for H1 (uniform closing-board D5), H2 (unclamped q_place from ln_share),
+    M2 (scratched non-starters filtered), and M4 (partial-NaN race returns NaN loss)."""
+    # H1: post_race_place_baseline does not selectively penalize placers with realized dividends
+    all_lo = np.array([1.2, 1.6, 3.4, 2.2, 3.0, 4.5, 8.0, 14.0])
+    all_div = np.array([190.0, 280.0, 620.0, np.nan, np.nan, np.nan, np.nan, np.nan])
+    placed = np.array([True, True, True, False, False, False, False, False])
+    q_a = pm.post_race_place_baseline(
+        final_place_lo=all_lo, place_dividend=all_div, placed=placed, race_id=np.array(["R1"] * 8)
+    )
+    q_b = pm.post_race_place_baseline(
+        final_place_lo=all_lo,
+        place_dividend=np.full(8, np.nan),
+        placed=np.zeros(8, dtype=bool),
+        race_id=np.array(["R1"] * 8),
+    )
+    np.testing.assert_allclose(q_a, q_b, atol=1e-12)
+
+    # H2 + M2: _prepare_frame uses unclamped place_ln_share_d (even if place_lo_d is clamped at 1.1)
+    # and drops non-starters before computing q_place and k_places
+    ln_raw = np.log(np.array([0.30, 0.14, 0.12, 0.11, 0.10, 0.09, 0.08, 0.06, 0.05]))
+    q_exp, _ = pm.anchor_q_place_from_ln_share(ln_raw[:8], np.array(["R1"] * 8))
+    assert q_exp[0] > 0.78  # heavy favorite above 0.80 / 1.1 = 0.7273
+    df = pd.DataFrame(
+        {
+            "race_id": ["R1"] * 9,
+            "horse_id": [f"H{i}" for i in range(9)],
+            "race_date": pd.Timestamp("2021-06-01"),
+            "place_ln_share_d": ln_raw,
+            "place_lo_d": np.maximum(1.1, 0.80 / np.append(q_exp, 0.15)),
+            "final_place_lo": np.array([1.1, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]),
+            "place_dividend": np.array([110.0, 210.0, 260.0] + [np.nan] * 6),
+            "placed": [True, True, True] + [False] * 6,
+            "starter": [True] * 8 + [False],
+            "pl_p_top3": [0.8, 0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.2, 0.1],
+            "pl_p_top2": [0.6, 0.35, 0.25, 0.2, 0.18, 0.15, 0.14, 0.13, 0.05],
+        }
+    )
+    prep = pm._prepare_frame(df, payout_rate=0.80)
+    assert len(prep) == 8  # non-starter dropped
+    np.testing.assert_allclose(prep["q_place"].to_numpy(), q_exp, atol=1e-10)
+
+    # M4: partial-NaN race produces NaN loss for the entire race
+    loss_df = pd.DataFrame(
+        {
+            "race_id": ["R1", "R1", "R2", "R2"],
+            "placed": [True, False, True, False],
+            "p": [0.6, np.nan, 0.7, 0.3],
+        }
+    )
+    ll, brier = pm._race_loss_series(loss_df, "p")
+    assert np.isnan(ll.loc["R1"]) and np.isnan(brier.loc["R1"])
+    assert np.isfinite(ll.loc["R2"]) and np.isfinite(brier.loc["R2"])

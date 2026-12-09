@@ -2,7 +2,7 @@
 with exact per-race sum-to-K_r intercept normalization, compared paired against q_place, the
 JRA stake-back-share post-race D5 dividend baseline, and #1307's Plackett-Luce P(top K_r).
 
-Frozen family (`FAMILY_ID`, `japan-place-model-v1`), BET (primary) and T-3:
+Frozen family (`FAMILY_ID`, `japan-place-model-v3`), BET (primary) and T-3:
 1. `place_ridge`: penalized logistic ridge on offset `b_hat * logit(q_place)` + 13-concept store,
    followed by unique per-race intercept shift `c_r` solving `sum_{i in r} sigma(c_r + m_i) = K_r`.
 2. `place_gbm`: shallow LightGBM binary residual (`native_nan=True`, `rounds_grid` up to `600`,
@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -34,13 +33,13 @@ from scipy.optimize import minimize
 from horsetrack.core import paths
 from horsetrack.core.eval.bootstrap import paired_bootstrap
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec_hash
-from horsetrack.countries.japan.models import final_odds as fm
-from horsetrack.countries.japan.studies import final_odds as fs
 from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days, inner_folds
 
+VALID_DECISIONS = ("BET", "T-3", "T-10")
+
 TICKET = 1342
-FAMILY_ID = "japan-place-model-v2"
+FAMILY_ID = "japan-place-model-v3"
 HYPOTHESIS_ID = "E1342"
 ALL = wr.ALL
 PLACE_PAYOUT_RATE = 0.80  # config/jra.yaml PLACE takeout 0.20 since 2014-06-07
@@ -296,19 +295,18 @@ def recover_placer_shares_from_dividends(
 def post_race_place_baseline(
     *,
     final_place_lo: Any,
-    place_dividend: Any,
-    placed: Any,
+    place_dividend: Any = None,
+    placed: Any = None,
     race_id: Any,
     rate: float = PLACE_PAYOUT_RATE,
     unit: float = 100.0,
 ) -> np.ndarray:
-    """Post-race D5 baseline from final Place dividends via the JRA payout rule (never naive
-    P x money share): placers' implied fair odds come directly from final dividends (with +5 yen
-    half-step detruncation) and non-placers from final Place low odds, normalized to sum to K_r
-    via exact per-race sum-to-K_r logit shift."""
+    """Post-race D5 baseline from the closing Place board (`final_place_lo`) uniformly across all
+    runners in a race (+0.05 half-step detruncation on the 0.1 display grid, no outcome-conditioned
+    dividend substitution on placers only), normalized to sum to K_r via exact per-race sum-to-K_r
+    logit shift."""
+    del place_dividend, placed, unit
     lo = np.asarray(final_place_lo, dtype=float)
-    div = np.asarray(place_dividend, dtype=float)
-    pl = np.asarray(placed, dtype=bool)
     rids = np.asarray(race_id, dtype=object)
 
     n = len(lo)
@@ -322,24 +320,17 @@ def post_race_place_baseline(
         if len(idx) == 0:
             continue
         lo_r = lo[idx]
-        div_r = div[idx]
-        pl_r = pl[idx]
         ok = np.isfinite(lo_r) & (lo_r >= 1.0)
         k = places_paid_for_field(int(ok.sum()))
         if k == 0:
             continue
-        # Payout-rule implied fair probability per runner: rate / O_final_effective
         eff_odds = lo_r + 0.05  # half-step detruncation on 0.1 display grid
-        paid = pl_r & np.isfinite(div_r) & (div_r >= 100.0)
-        if paid.any():
-            eff_odds = np.where(paid, (div_r + 5.0) / float(unit), eff_odds)
         raw_p = np.where(
             ok & np.isfinite(eff_odds) & (eff_odds > 0), float(rate) / eff_odds, np.nan
         )
         valid = np.isfinite(raw_p)
         if int(valid.sum()) <= k:
             continue
-        # Normalize strictly into (0, 1) summing to k via logit intercept shift
         margins = np.log(np.clip(raw_p[valid], _PROB_EPS, 1.0 - _PROB_EPS))
         margins = margins - np.log(1.0 - np.clip(raw_p[valid], _PROB_EPS, 1.0 - _PROB_EPS))
         out[idx[valid]] = solve_race_sum_constraint(margins, target_sum=float(k))
@@ -526,6 +517,8 @@ def fit_place_gbm(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Shallow LightGBM binary residual (`native_nan=True`) on offset `b_hat * logit(q_place)`,
     rounds chosen by inner chronological CV, then exact per-race sum-to-K_r normalization."""
+    import lightgbm as lgb
+
     rounds = sorted({int(r) for r in rounds_grid})
     y_tr = train["placed"].to_numpy(dtype=float)
     lq_tr = logit(train["q_place"].to_numpy(dtype=float))
@@ -640,8 +633,8 @@ def build_spec(
     pl_ordering_ref: Mapping[str, Any],
 ) -> dict[str, Any]:
     decisions = list(decisions)
-    if not decisions or any(d not in fm.DECISIONS for d in decisions):
-        raise ValueError(f"decisions must be subset of {fm.DECISIONS}, got {decisions}")
+    if not decisions or any(d not in VALID_DECISIONS for d in decisions):
+        raise ValueError(f"decisions must be subset of {VALID_DECISIONS}, got {decisions}")
     quarters = sorted(set(str(q) for q in quarters))
     if len(quarters) < 2:
         raise ValueError("need at least 2 quarters (burn-in + scored)")
@@ -688,10 +681,12 @@ class PlaceStudyResult:
 
 def _prepare_frame(frame: pd.DataFrame, *, payout_rate: float) -> pd.DataFrame:
     df = frame.copy()
-    if "place_lo_d" in df.columns and df["place_lo_d"].notna().any():
-        q_place, k_arr = anchor_q_place(df["place_lo_d"], df["race_id"])
-    else:
+    if "starter" in df.columns:
+        df = df[df["starter"].fillna(True).to_numpy(dtype=bool)].copy()
+    if "place_ln_share_d" in df.columns and df["place_ln_share_d"].notna().any():
         q_place, k_arr = anchor_q_place_from_ln_share(df["place_ln_share_d"], df["race_id"])
+    else:
+        q_place, k_arr = anchor_q_place(df["place_lo_d"], df["race_id"])
     df["q_place"] = q_place
     df["k_places"] = k_arr
     # Keep eligible Place races (k_places in {2, 3}, finite q_place)
@@ -716,8 +711,10 @@ def _prepare_frame(frame: pd.DataFrame, *, payout_rate: float) -> pd.DataFrame:
 
 
 def _fit_fold_job(
-    member: str, decision: str, fold: fs.OuterFold, df: pd.DataFrame, spec: Mapping[str, Any]
+    member: str, decision: str, fold: Any, df: pd.DataFrame, spec: Mapping[str, Any]
 ) -> tuple[str, str, str, pd.DataFrame, dict[str, Any]]:
+    from horsetrack.countries.japan.models import final_odds as fm
+
     t0 = time.monotonic()
     train = df.iloc[fold.train_idx]
     test = df.iloc[fold.test_idx]
@@ -763,13 +760,20 @@ def _fit_fold_job(
 
 
 def _race_loss_series(df: pd.DataFrame, p_col: str) -> tuple[pd.Series, pd.Series]:
-    """Per-race mean binary log loss and per-race mean Brier score."""
+    """Per-race mean binary log loss and per-race mean Brier score. Any race containing a
+    non-finite prediction returns NaN for the whole race so paired comparisons stay strictly
+    matched over identical starter sets."""
     y = df["placed"].to_numpy(dtype=float)
-    p = np.clip(df[p_col].to_numpy(dtype=float), 1e-12, 1.0 - 1e-12)
-    ll = -(y * np.log(p) + (1.0 - y) * np.log(1.0 - p))
-    brier = (y - p) ** 2
+    raw_p = df[p_col].to_numpy(dtype=float)
+    ok = np.isfinite(raw_p) & np.isfinite(y)
+    p = np.where(ok, np.clip(raw_p, 1e-12, 1.0 - 1e-12), np.nan)
+    ll = np.where(ok, -(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)), np.nan)
+    brier = np.where(ok, (y - p) ** 2, np.nan)
     tmp = pd.DataFrame({"race_id": df["race_id"].to_numpy(), "ll": ll, "brier": brier})
-    g = tmp.groupby("race_id", sort=False).mean()
+    g = tmp.groupby("race_id", sort=False).agg(
+        ll=("ll", lambda s: float(s.mean()) if not s.isna().any() else np.nan),
+        brier=("brier", lambda s: float(s.mean()) if not s.isna().any() else np.nan),
+    )
     return g["ll"], g["brier"]
 
 
@@ -805,7 +809,7 @@ def _calibration_by_band(df: pd.DataFrame, edges: Sequence[float]) -> pd.DataFra
 _FORK_CTX: dict[str, Any] = {}
 
 
-def _fork_worker(task: tuple[str, str, fs.OuterFold]):
+def _fork_worker(task: tuple[str, str, Any]):
     d, m, fold = task
     d_o, m_o, q_o, pred, info = _fit_fold_job(
         m, d, fold, _FORK_CTX["prepared"][d], _FORK_CTX["spec"]
@@ -842,7 +846,9 @@ def score_study(
         d: _prepare_frame(frames[d], payout_rate=payout) for d in decisions
     }
 
-    jobs: list[tuple[str, str, fs.OuterFold]] = []
+    from horsetrack.countries.japan.studies import final_odds as fs
+
+    jobs: list[tuple[str, str, Any]] = []
     for d in decisions:
         folds = fs.outer_folds(
             prepared[d]["race_date"], quarters=quarters, embargo_days=int(spec["embargo_days"])
