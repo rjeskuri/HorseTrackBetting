@@ -41,7 +41,7 @@ def study_spec(*, decisions: tuple[str, ...] = DECISIONS) -> dict[str, Any]:
     quarters = wrr.scored_quarters()
     return mr.build_spec(
         decisions=decisions,
-        quarters=quarters[1:],  # post burn-in quarters
+        quarters=quarters[3:],  # 2021Q4..2026Q3: common quarters across Win, Place, Wide & Quinella
         margins=mr.DEFAULT_MARGINS,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         live_stake_yen=1000.0,
