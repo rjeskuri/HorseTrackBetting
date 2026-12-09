@@ -30,7 +30,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1331
-FAMILY_ID = "japan-race-selectivity-v2"
+FAMILY_ID = "japan-race-selectivity-v3"
 HYPOTHESIS_ID = "E1331"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -373,6 +373,27 @@ def score_study(
                 ret_rows.append(
                     {"decision": d, "gate": gate, "margin": margin, "period": ALL, **row}
                 )
+                f_metrics: list[FoldMetric] = []
+                n_b = int(row["n_bets"])
+                val = float(row["return_per_100"])
+                if n_b > 0 and np.isfinite(val):
+                    lo_v = float(row["lo"]) if np.isfinite(row["lo"]) else None
+                    hi_v = float(row["hi"]) if np.isfinite(row["hi"]) else None
+                    f_metrics.append(
+                        FoldMetric(
+                            fold="development",
+                            metric="return_per_100",
+                            value=val,
+                            lo=lo_v,
+                            hi=hi_v,
+                            n=n_b,
+                        )
+                    )
+                    n_m = int(row.get("n_meetings", 0))
+                    if n_m > 0:
+                        f_metrics.append(
+                            FoldMetric("development", "n_meetings", float(n_m), None, None, n_m)
+                        )
                 records.append(
                     RunRecord(
                         hypothesis_id=str(spec["hypothesis_id"]),
@@ -384,19 +405,24 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                         components={"model": "race_selectivity", "gate": gate},
-                        params={"decision": d, "gate": gate, "margin": margin},
-                        metrics=(
-                            FoldMetric(
-                                fold=ALL,
-                                metric="return_per_100",
-                                value=float(row["return_per_100"])
-                                if np.isfinite(row["return_per_100"])
-                                else 0.0,
-                                lo=float(row["lo"]) if np.isfinite(row["lo"]) else 0.0,
-                                hi=float(row["hi"]) if np.isfinite(row["hi"]) else 0.0,
-                                n=int(row["n_bets"]),
-                            ),
-                        ),
+                        params={
+                            "decision": d,
+                            "gate": gate,
+                            "margin": margin,
+                            "leaderboard": {
+                                "kind": "model",
+                                "pool": "WIN",
+                                "rule": (
+                                    f"flat ¥{float(spec['stake']):.0f} Win under {gate} "
+                                    f"when EV >= {1.0 + margin:.2f}"
+                                ),
+                                "selection": "decision_time",
+                                "payout_rate": 0.80,
+                                "ci_level": float(spec["bootstrap"]["level"]),
+                                "n_unit": "bets",
+                            },
+                        },
+                        metrics=tuple(f_metrics),
                         status="scored",
                     )
                 )

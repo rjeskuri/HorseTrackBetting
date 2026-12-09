@@ -18,7 +18,7 @@ import typer
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import _git_sha, development_filter
-from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.features.store import development_days, store_dir
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
@@ -38,10 +38,50 @@ class RunOutcome:
     report_path: Path
 
 
+def resolve_chosen_forecast_variant(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve #1330's best calibrated Win forecast variant dynamically from its private returns
+    table (highest BET lower bound, tie-breaking on return_per_100 and name)."""
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    ret_path = root / "win-forecast-price" / f"{stem}-returns.parquet"
+    if not ret_path.is_file():
+        raise FileNotFoundError(f"missing private returns table: {ret_path}")
+    table = pd.read_parquet(ret_path)
+    sub = table[
+        (table["decision"] == "BET")
+        & (table["period"] == "all")
+        & (table["variant"].astype(str).str.endswith("_calibrated"))
+        & (table["n_bets"] > 0)
+    ].copy()
+    if sub.empty:
+        raise ValueError(f"no calibrated BET rows found in {ret_path}")
+    best = sub.sort_values(
+        ["lo", "return_per_100", "variant"], ascending=[False, False, True]
+    ).iloc[0]
+    return str(best["variant"])
+
+
+def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+    sub_spec = {
+        "decisions": list(spec["decisions"]),
+        "quarters": list(spec["quarters"]),
+        "families": {"market": ["win_board_age_s"]},
+    }
+    return wrr.store_builds(sub_spec)
+
+
 def study_spec(
     *,
-    upstream_family: str = "japan-win-forecast-price-v1",
-    upstream_variant: str = "gbm_calibrated",
+    upstream_family: str = "japan-win-forecast-price-v2",
+    upstream_variant: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     return rs.build_spec(
@@ -49,7 +89,7 @@ def study_spec(
         quarters=wrr.scored_quarters()[1:],
         margins=rs.DEFAULT_MARGINS,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
-        upstream_ref={"family_id": upstream_family, "variant": upstream_variant},
+        upstream_ref={"family_id": upstream_family, "variant": upstream_variant or "chosen"},
     ) | {"sources": list(SOURCES)}
 
 
@@ -62,20 +102,50 @@ def _classify_tier(race_class: object) -> str:
     return "allowance_conditions"
 
 
-def _load_decision_frame(
-    spec: Mapping[str, Any], decision: str, *, forecast_dir: Path, variant: str
-) -> pd.DataFrame:
+def _resolve_forecast_base(
+    forecast_dir: Path,
+    decision: str,
+    *,
+    family_id: str,
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
+) -> Path:
     dec_dir = forecast_dir / decision
+    if not dec_dir.is_dir():
+        raise FileNotFoundError(f"missing #1330 export dir: {dec_dir}")
+    pinned = upstream_hash
+    if pinned is None and registry is not None:
+        pinned = registry.frozen_spec_hash(family_id)
+    if pinned is not None:
+        base = dec_dir / f"{family_id}-{pinned[:16]}"
+        if not base.is_dir():
+            raise FileNotFoundError(f"missing pinned #1330 export dir: {base}")
+        return base
     candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-        key=lambda p: p.stat().st_mtime,
+        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
+        key=lambda p: p.name,
     )
-    base = candidates[-1] if candidates else dec_dir
+    if not candidates:
+        raise FileNotFoundError(f"no #1330 export dir matching {family_id}-* under {dec_dir}")
+    return candidates[-1]
+
+
+def _load_decision_frame(
+    spec: Mapping[str, Any],
+    decision: str,
+    *,
+    forecast_dir: Path,
+    variant: str,
+    registry: Registry | None = None,
+) -> pd.DataFrame:
+    family_id = str(spec["upstream_ref"]["family_id"])
+    base = _resolve_forecast_base(forecast_dir, decision, family_id=family_id, registry=registry)
     parts = []
     for q in spec["quarters"]:
         p = base / q / f"{variant}.parquet"
-        if p.is_file():
-            parts.append(pd.read_parquet(p))
+        if not p.is_file():
+            raise FileNotFoundError(f"missing quarter {q} #1330 export for {variant}: {p}")
+        parts.append(pd.read_parquet(p))
     if not parts:
         raise FileNotFoundError(f"no #1330 exports found under {base} for {variant}")
     df = pd.concat(parts, ignore_index=True)
@@ -197,35 +267,92 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _failed_records(
+    error: str, git_sha: str, builds: dict[str, str], spec: Mapping[str, Any]
+) -> list[RunRecord]:
+    scored_qs = list(spec.get("scored_quarters") or spec["quarters"][1:])
+    fold_scheme = (
+        f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}"
+        if scored_qs
+        else "expanding_quarterly"
+    )
+    return [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=str(spec["family_id"]),
+            variant=f"{gate}:m{float(margin):.2f}:{d}",
+            ticket=int(spec["ticket"]),
+            git_sha=git_sha,
+            data_builds=dict(builds),
+            sources=SOURCES,
+            fold_scheme=fold_scheme,
+            components={"model": "race_selectivity", "gate": gate},
+            params={"decision": d, "gate": gate, "margin": float(margin)},
+            metrics=(),
+            status="failed",
+            notes={"error": error},
+        )
+        for d in spec["decisions"]
+        for gate in rs.GATES
+        for margin in spec["margins"]
+    ]
+
+
 def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
     forecast_dir: Path | None = None,
-    upstream_variant: str = "gbm_calibrated",
+    upstream_family: str = "japan-win-forecast-price-v2",
+    upstream_variant: str | None = None,
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> RunOutcome:
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
-    spec = study_spec(upstream_variant=upstream_variant) if spec is None else spec
+    spec = (
+        study_spec(upstream_family=upstream_family, upstream_variant=upstream_variant)
+        if spec is None
+        else spec
+    )
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(rs.FAMILY_ID, spec)
-    if load is None:
-        f_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "win_forecast_price"
-            if forecast_dir is None
-            else Path(forecast_dir)
+    builds: dict[str, str] = {}
+    try:
+        if load is None:
+            resolved_variant = (
+                upstream_variant
+                if upstream_variant is not None
+                else resolve_chosen_forecast_variant(
+                    str(spec["upstream_ref"]["family_id"]), registry=registry
+                )
+            )
+            builds = _store_builds(spec)
+            f_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "win_forecast_price"
+                if forecast_dir is None
+                else Path(forecast_dir)
+            )
+            frames = {
+                d: _load_decision_frame(
+                    spec, d, forecast_dir=f_root, variant=resolved_variant, registry=registry
+                )
+                for d in spec["decisions"]
+            }
+        else:
+            frames = load(spec)
+        result = rs.score_study(
+            frames,
+            spec=spec,
+            registry=registry,
+            git_sha=git_sha,
+            sources=SOURCES,
+            data_builds=builds,
+            log=log,
         )
-        frames = {
-            d: _load_decision_frame(spec, d, forecast_dir=f_root, variant=upstream_variant)
-            for d in spec["decisions"]
-        }
-    else:
-        frames = load(spec)
-    result = rs.score_study(
-        frames, spec=spec, registry=registry, git_sha=git_sha, sources=SOURCES, log=log
-    )
+    except Exception as exc:
+        registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
+        raise
     about = {
         "family": f"`{rs.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": rs.HYPOTHESIS_ID,
@@ -250,15 +377,23 @@ def race_selectivity_command(
     forecast_dir: Annotated[
         Path | None, typer.Option("--forecast-dir", help="Root dir of #1330 exports.")
     ] = None,
+    upstream_family: Annotated[
+        str, typer.Option("--upstream-family", help="#1330 calibrated Win forecast family id.")
+    ] = "japan-win-forecast-price-v2",
     upstream_variant: Annotated[
-        str, typer.Option("--upstream-variant", help="#1330 calibrated variant name.")
-    ] = "gbm_calibrated",
+        str | None,
+        typer.Option(
+            "--upstream-variant",
+            help="Optional #1330 calibrated variant; defaults to best BET variant at runtime.",
+        ),
+    ] = None,
 ) -> None:
     """Run #1331: Race selectivity diagnostic and 3x5 skipping family at BET and T-3."""
     outcome = run_study(
         out_dir=out,
         registry=default_registry(COUNTRY),
         forecast_dir=forecast_dir,
+        upstream_family=upstream_family,
         upstream_variant=upstream_variant,
         log=lambda m: print(m, file=sys.stderr, flush=True),
     )
