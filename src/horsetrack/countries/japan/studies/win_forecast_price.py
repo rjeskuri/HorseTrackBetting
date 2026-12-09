@@ -21,6 +21,9 @@ out-of-fold probabilities at BET (primary) and T-3:
 from __future__ import annotations
 
 import math
+import multiprocessing as mp
+import os
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -597,6 +600,22 @@ def _summarise_variant(
     return ret_rows, null_rows
 
 
+_FORK_CTX: dict[str, Any] = {}
+
+
+def _fork_worker(task: tuple[str, str, fs.OuterFold]):
+    d, m, fold = task
+    d_o, m_o, q_o, pred, info = _fit_one_fold(
+        m, d, fold, _FORK_CTX["kept_frames"][d], _FORK_CTX["spec"]
+    )
+    print(
+        f"[#1330] {d_o} {m_o} {q_o} choice={info['choice']} n={info['n_fit']} ({info['seconds']}s)",
+        file=sys.stderr,
+        flush=True,
+    )
+    return d_o, m_o, q_o, pred, info
+
+
 def score_study(
     frames: Mapping[str, pd.DataFrame],
     *,
@@ -644,7 +663,18 @@ def score_study(
     say(f"#1330: running {len(jobs)} share-forecast fold fits with workers={workers}")
     pred_parts: list[pd.DataFrame] = []
     fit_rows: list[dict[str, Any]] = []
-    if int(workers) > 1:
+    if int(workers) > 1 and os.environ.get("HORSETRACK_MP_FORK") == "1" and sys.platform == "linux":
+        _FORK_CTX["kept_frames"] = kept_frames
+        _FORK_CTX["spec"] = spec
+        try:
+            ctx = mp.get_context("fork")
+            with ctx.Pool(processes=int(workers)) as pool:
+                for _d, _m, _q, pred, info in pool.imap_unordered(_fork_worker, jobs):
+                    pred_parts.append(pred)
+                    fit_rows.append(info)
+        finally:
+            _FORK_CTX.clear()
+    elif int(workers) > 1:
         with ThreadPoolExecutor(max_workers=int(workers)) as pool:
             futs = [
                 pool.submit(_fit_one_fold, m, d, fold, kept_frames[d], spec) for d, m, fold in jobs
