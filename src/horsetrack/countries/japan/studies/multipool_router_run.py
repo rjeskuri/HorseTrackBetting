@@ -68,8 +68,15 @@ def _parse_div_map(yp: pd.DataFrame, pool_lower: str) -> dict[tuple[str, str], f
     for rid, combos, yens, refs in zip(yp["race_id"], yp[c_col], yp[y_col], yp[r_col], strict=True):
         if combos is None or yens is None:
             continue
-        for c, y, is_ref in zip(combos, yens, refs or [False] * len(combos), strict=True):
-            if is_ref or y is None or not c:
+        if isinstance(combos, float) or isinstance(yens, float):
+            continue
+        combos_list = list(combos)
+        yens_list = list(yens)
+        refs_list = (
+            [False] * len(combos_list) if refs is None or isinstance(refs, float) else list(refs)
+        )
+        for c, y, is_ref in zip(combos_list, yens_list, refs_list, strict=True):
+            if bool(is_ref) or y is None or (isinstance(y, float) and np.isnan(y)) or not c:
                 continue
             parts = str(c).replace("-", ",").split(",")
             if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
@@ -78,7 +85,9 @@ def _parse_div_map(yp: pd.DataFrame, pool_lower: str) -> dict[tuple[str, str], f
     return out
 
 
-def _load_decision_candidates(spec: Mapping[str, Any], decision: str) -> pd.DataFrame:
+def _load_decision_candidates(
+    spec: Mapping[str, Any], decision: str, *, win_gate: str = "structural_only"
+) -> pd.DataFrame:
     base_models = paths.data_dir() / "features" / "japan" / "models"
     quarters = list(spec["quarters"])
     years = sorted({int(q[:4]) for q in quarters})
@@ -142,7 +151,12 @@ def _load_decision_candidates(spec: Mapping[str, Any], decision: str) -> pd.Data
         ]
         if w_dfs:
             w = pd.concat(w_dfs, ignore_index=True)
-            w = w[w["eligible_structural"].astype(bool)].copy()
+            gate_col = {
+                "structural_only": "eligible_structural",
+                "point_positive": "eligible_point_positive",
+                "bound_positive": "eligible_bound_positive",
+            }.get(win_gate, "eligible_structural")
+            w = w[w[gate_col].astype(bool)].copy()
             w = w.merge(
                 meta[[*KEYS, "starter", "finish_num", "y_win_dividend"]],
                 on=list(KEYS),
@@ -243,6 +257,10 @@ def _load_decision_candidates(spec: Mapping[str, Any], decision: str) -> pd.Data
                 div_lookup.get((str(r), f"{a},{b}"), np.nan)
                 for r, a, b in zip(dfp["race_id"], a_no, b_no, strict=True)
             ]
+            if top_k == 2:
+                hit_pair = ((fi == 1) & (fj >= 1) & (fj <= 2)) | ((fj == 1) & (fi >= 1) & (fi <= 2))
+            else:
+                hit_pair = (fi >= 1) & (fi <= 3) & (fj >= 1) & (fj <= 3) & ~((fi == 3) & (fj == 3))
             parts.append(
                 pd.DataFrame(
                     {
@@ -257,7 +275,7 @@ def _load_decision_candidates(spec: Mapping[str, Any], decision: str) -> pd.Data
                         "horse_id_j": dfp["horse_id_j"].astype(str),
                         "ev": dfp["ev"].to_numpy(dtype=float),
                         "sd_ticket": dfp["sd_ticket"].to_numpy(dtype=float),
-                        "hit": (fi >= 1) & (fi <= top_k) & (fj >= 1) & (fj <= top_k),
+                        "hit": hit_pair,
                         "dividend": divs,
                         "starter": si & sj,
                     }
@@ -299,16 +317,20 @@ def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
+    win_gate: str = "structural_only",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> RunOutcome:
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
-    spec = study_spec() if spec is None else spec
+    if spec is None:
+        spec = study_spec()
+        if win_gate != "structural_only":
+            spec = dict(spec) | {"win_gate": win_gate}
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(mr.FAMILY_ID, spec)
     candidates = (
-        {d: _load_decision_candidates(spec, d) for d in spec["decisions"]}
+        {d: _load_decision_candidates(spec, d, win_gate=win_gate) for d in spec["decisions"]}
         if load is None
         else load(spec)
     )
@@ -336,11 +358,19 @@ def multipool_router_command(
     out: Annotated[
         Path | None, typer.Option("--out", help="Report directory, outside the repository.")
     ] = None,
+    win_gate: Annotated[
+        str,
+        typer.Option(
+            "--win-gate",
+            help="#1331 Win selectivity gate (structural_only, point_positive, bound_positive).",
+        ),
+    ] = "structural_only",
 ) -> None:
     """Run #1346: Unified C6 multi-pool EV router across Win, Place, Wide and Quinella."""
     outcome = run_study(
         out_dir=out,
         registry=default_registry(COUNTRY),
+        win_gate=win_gate,
         log=lambda m: print(m, file=sys.stderr, flush=True),
     )
     typer.echo(
