@@ -123,6 +123,7 @@ per family, each holding that family's runs.
 - [japan-missing-values-t3-v2](japan-missing-values-t3-v2.md)
 - [japan-missing-values-v1](japan-missing-values-v1.md)
 - [japan-missing-values-v2](japan-missing-values-v2.md)
+- [japan-missing-values-v3](japan-missing-values-v3.md)
 - [japan-move-interaction-p2](japan-move-interaction-p2.md)
 - [japan-move-interaction-v1](japan-move-interaction-v1.md)
 - [japan-move-interaction-v2](japan-move-interaction-v2.md)
