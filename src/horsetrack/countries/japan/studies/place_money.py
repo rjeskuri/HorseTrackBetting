@@ -36,7 +36,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1343
-FAMILY_ID = "japan-place-money-v1"
+FAMILY_ID = "japan-place-money-v2"
 HYPOTHESIS_ID = "E1343"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -401,9 +401,11 @@ def _summarise_place(
     bet = stake > 0
     n_bets = int(bet.sum())
     bet_races = int(pd.unique(df["race_id"].to_numpy()[bet]).size) if n_bets else 0
+    bet_meetings = int(pd.unique(df["meeting_id"].to_numpy()[bet]).size) if n_bets else 0
     out: dict[str, Any] = {
         "n_bets": n_bets,
         "n_races": bet_races,
+        "n_meetings": bet_meetings,
         "skip_rate": float(1.0 - bet_races / max(total_races, 1)),
         "staked": float(stake[bet].sum()) if n_bets else 0.0,
         "received": float(got[bet].sum()) if n_bets else 0.0,
@@ -542,6 +544,27 @@ def score_study(
                 ret_rows.append(
                     {"decision": d, "variant": variant, "margin": margin, "period": ALL, **row}
                 )
+                f_metrics: list[FoldMetric] = []
+                n_b = int(row["n_bets"])
+                val = float(row["return_per_100"])
+                if n_b > 0 and np.isfinite(val):
+                    lo_v = float(row["lo"]) if np.isfinite(row["lo"]) else None
+                    hi_v = float(row["hi"]) if np.isfinite(row["hi"]) else None
+                    f_metrics.append(
+                        FoldMetric(
+                            fold="development",
+                            metric="return_per_100",
+                            value=val,
+                            lo=lo_v,
+                            hi=hi_v,
+                            n=n_b,
+                        )
+                    )
+                    n_m = int(row.get("n_meetings", 0))
+                    if n_m > 0:
+                        f_metrics.append(
+                            FoldMetric("development", "n_meetings", float(n_m), None, None, n_m)
+                        )
                 records.append(
                     RunRecord(
                         hypothesis_id=str(spec["hypothesis_id"]),
@@ -553,19 +576,24 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                         components={"model": "place_money", "variant": variant},
-                        params={"decision": d, "variant": variant, "margin": margin},
-                        metrics=(
-                            FoldMetric(
-                                fold=ALL,
-                                metric="return_per_100",
-                                value=float(row["return_per_100"])
-                                if np.isfinite(row["return_per_100"])
-                                else 0.0,
-                                lo=float(row["lo"]) if np.isfinite(row["lo"]) else 0.0,
-                                hi=float(row["hi"]) if np.isfinite(row["hi"]) else 0.0,
-                                n=int(row["n_bets"]),
-                            ),
-                        ),
+                        params={
+                            "decision": d,
+                            "variant": variant,
+                            "margin": margin,
+                            "leaderboard": {
+                                "kind": "model",
+                                "pool": "PLACE",
+                                "rule": (
+                                    f"flat ¥{float(spec['stake']):.0f} Place under {variant} "
+                                    f"when EV >= {1.0 + margin:.2f}"
+                                ),
+                                "selection": "decision_time",
+                                "payout_rate": float(PLACE_RATE),
+                                "ci_level": float(spec["bootstrap"]["level"]),
+                                "n_unit": "bets",
+                            },
+                        },
+                        metrics=tuple(f_metrics),
                         status="scored",
                     )
                 )

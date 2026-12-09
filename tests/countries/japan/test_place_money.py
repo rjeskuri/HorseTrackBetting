@@ -207,3 +207,114 @@ def test_calibration_strictly_earlier_folds_and_study_e2e(tmp_path: Path, monkey
             exp_df = pd.read_parquet(p)
             for col in ("race_id", "horse_id", "ev", "sd_ticket"):
                 assert col in exp_df.columns
+
+    records = [r for r in reg.records() if r.family_id == plm.FAMILY_ID]
+    assert len(records) == 20
+    for rec in records:
+        assert "leaderboard" in rec.params
+        for m in rec.metrics:
+            assert m.fold == "development"
+            assert np.isfinite(m.value)
+            assert m.n > 0
+
+
+def test_place_money_runner_d21_pinning_and_failed_records(tmp_path: Path):
+    import os
+
+    from horsetrack.countries.japan.studies import place_money_run as pmr
+
+    assert plm.FAMILY_ID == "japan-place-money-v2"
+    spec = pmr.study_spec()
+    assert spec["upstream_ref"] == {
+        "place_family": "japan-place-model-v2",
+        "place_member": "chosen",
+        "ordering_family": "japan-gbm-blend-pl-v1",
+        "ordering": "chosen",
+    }
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    p_hash = reg.freeze_family("japan-place-model-v2", {"family_id": "japan-place-model-v2"})
+    o_hash = reg.freeze_family("japan-gbm-blend-pl-v1", {"family_id": "japan-gbm-blend-pl-v1"})
+
+    p_comp = tmp_path / "reports" / "place-model"
+    p_comp.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "decision": "BET",
+                "period": "all",
+                "reference": "q_place",
+                "member": "place_ridge",
+                "gain": 0.005,
+                "lo": 0.002,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
+                "reference": "q_place",
+                "member": "blend_place_gbm_pl",
+                "gain": 0.015,
+                "lo": 0.010,
+            },
+        ]
+    ).to_parquet(p_comp / f"japan-place-model-v2-{p_hash[:16]}-comparison.parquet", index=False)
+    assert (
+        pmr.resolve_chosen_place_member(
+            "japan-place-model-v2", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "blend_place_gbm_pl"
+    )
+
+    o_comp = tmp_path / "reports" / "gbm-blend-pl"
+    o_comp.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_a",
+                "gain": 0.01,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_b",
+                "gain": 0.04,
+            },
+        ]
+    ).to_parquet(o_comp / f"japan-gbm-blend-pl-v1-{o_hash[:16]}-comparison.parquet", index=False)
+    assert (
+        pmr.resolve_chosen_ordering(
+            "japan-gbm-blend-pl-v1", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "ord_b"
+    )
+
+    p_root = tmp_path / "models" / "place_model"
+    pinned = p_root / "BET" / f"japan-place-model-v2-{p_hash[:16]}"
+    newer = p_root / "BET" / "japan-place-model-v2-ffffffffffffffff"
+    for d in (pinned, newer):
+        d.mkdir(parents=True)
+    os.utime(pinned, (1_700_000_000, 1_700_000_000))
+    os.utime(newer, (1_800_000_000, 1_800_000_000))
+    assert (
+        pmr._resolve_export_dir(p_root, "BET", family_id="japan-place-model-v2", registry=reg)
+        == pinned
+    )
+    with pytest.raises(FileNotFoundError):
+        pmr._resolve_export_dir(p_root, "BET", family_id="japan-missing-family-v1")
+
+    reg_fail = Registry(tmp_path / "reg_fail.jsonl", holdout_log=tmp_path / "holdout_fail.jsonl")
+
+    def _boom(_spec):
+        raise RuntimeError("pm boom")
+
+    with pytest.raises(RuntimeError, match="pm boom"):
+        pmr.run_study(out_dir=tmp_path / "out", registry=reg_fail, spec=spec, load=_boom)
+    failed = [r for r in reg_fail.records() if r.family_id == plm.FAMILY_ID]
+    assert len(failed) == 20
+    assert all(r.status == "failed" for r in failed)

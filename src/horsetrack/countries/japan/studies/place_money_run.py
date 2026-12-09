@@ -18,7 +18,7 @@ import typer
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import _git_sha, development_filter
-from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
 from horsetrack.countries.japan.studies import place_money as plm
@@ -38,10 +38,77 @@ class RunOutcome:
     report_path: Path
 
 
+def resolve_chosen_place_member(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve #1342's best Place member dynamically from its private comparison table."""
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    comp_path = root / "place-model" / f"{stem}-comparison.parquet"
+    if not comp_path.is_file():
+        raise FileNotFoundError(f"missing private comparison table: {comp_path}")
+    table = pd.read_parquet(comp_path)
+    sub = table[
+        (table["decision"] == "BET")
+        & (table["period"] == "all")
+        & (table["reference"] == "q_place")
+    ]
+    sub = sub[np.isfinite(sub["gain"].to_numpy(dtype=float))]
+    if sub.empty:
+        raise ValueError(f"no BET q_place comparison rows found in {comp_path}")
+    best = sub.sort_values(["gain", "member"], ascending=[False, True]).iloc[0]
+    return str(best["member"])
+
+
+def resolve_chosen_ordering(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve #1307's best top-3 ordering dynamically from its private comparison table."""
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    comp_path = root / "gbm-blend-pl" / f"{stem}-comparison.parquet"
+    if not comp_path.is_file():
+        raise FileNotFoundError(f"missing private comparison table: {comp_path}")
+    table = pd.read_parquet(comp_path)
+    sub = table[(table["decision"] == "BET") & (table["period"] == "all")]
+    if "metric" in sub.columns:
+        sub = sub[sub["metric"] == "top3_ll"]
+    if "reference" in sub.columns:
+        sub = sub[sub["reference"] == "anchor"]
+    sub = sub[np.isfinite(sub["gain"].to_numpy(dtype=float))]
+    if sub.empty:
+        raise ValueError(f"no top3_ll ordering rows found in {comp_path}")
+    best = sub.sort_values(["gain", "member"], ascending=[False, True]).iloc[0]
+    return str(best["member"])
+
+
+def _frame_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+    sub_spec = {
+        "decisions": list(spec["decisions"]),
+        "quarters": list(spec["quarters"]),
+        "families": {},
+    }
+    return wrr.store_builds(sub_spec)
+
+
 def study_spec(
     *,
-    place_member: str = "blend_place_gbm_pl",
-    pl_ordering: str = "order_chosen_discounted",
+    place_family: str = "japan-place-model-v2",
+    place_member: str | None = None,
+    ordering_family: str = "japan-gbm-blend-pl-v1",
+    pl_ordering: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     return plm.build_spec(
@@ -52,30 +119,40 @@ def study_spec(
         heavy_fav_share=plm.DEFAULT_HEAVY_FAV_SHARE,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         upstream_ref={
-            "place_family": "japan-place-model-v1",
-            "place_member": place_member,
-            "ordering_family": "japan-gbm-blend-pl-v1",
-            "ordering": pl_ordering,
+            "place_family": place_family,
+            "place_member": place_member or "chosen",
+            "ordering_family": ordering_family,
+            "ordering": pl_ordering or "chosen",
         },
     ) | {"sources": list(SOURCES)}
 
 
-def _newest_subdir(root: Path, decision: str, *, family_id: str | None = None) -> Path:
+def _resolve_export_dir(
+    root: Path,
+    decision: str,
+    *,
+    family_id: str,
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
+) -> Path:
     dec_dir = root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing export dir: {dec_dir}")
-    subs: list[Path] = []
-    if family_id:
-        subs = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-            key=lambda p: p.stat().st_mtime,
-        )
+    pinned = upstream_hash
+    if pinned is None and registry is not None:
+        pinned = registry.frozen_spec_hash(family_id)
+    if pinned is not None:
+        base = dec_dir / f"{family_id}-{pinned[:16]}"
+        if not base.is_dir():
+            raise FileNotFoundError(f"missing pinned export dir: {base}")
+        return base
+    subs = sorted(
+        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
+        key=lambda p: p.name,
+    )
     if not subs:
-        subs = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-            key=lambda p: p.stat().st_mtime,
-        )
-    return subs[-1] if subs else dec_dir
+        raise FileNotFoundError(f"no export dir matching {family_id}-* under {dec_dir}")
+    return subs[-1]
 
 
 def _load_decision_frame(
@@ -86,32 +163,43 @@ def _load_decision_frame(
     place_member: str,
     ordering_root: Path,
     pl_ordering: str,
+    registry: Registry | None = None,
 ) -> pd.DataFrame:
-    p_base = _newest_subdir(place_root, decision, family_id=spec["upstream_ref"]["place_family"])
-    o_base = _newest_subdir(
-        ordering_root, decision, family_id=spec["upstream_ref"]["ordering_family"]
+    p_base = _resolve_export_dir(
+        place_root,
+        decision,
+        family_id=str(spec["upstream_ref"]["place_family"]),
+        registry=registry,
+    )
+    o_base = _resolve_export_dir(
+        ordering_root,
+        decision,
+        family_id=str(spec["upstream_ref"]["ordering_family"]),
+        registry=registry,
     )
     p_parts, o_parts = [], []
     for q in spec["quarters"]:
         pf = p_base / q / f"{place_member}-predictions.parquet"
         of = o_base / q / f"{pl_ordering}-top3.parquet"
         sf = o_base / q / f"{pl_ordering}-stages.json"
-        if pf.is_file():
-            p_parts.append(pd.read_parquet(pf))
-        if of.is_file():
-            odf = pd.read_parquet(of, columns=["race_id", "horse_id", "u"])
-            g2, g3 = 1.0, 1.0
-            if sf.is_file():
-                meta = json.loads(sf.read_text(encoding="utf-8"))
-                gammas = meta.get("gammas") or meta.get("gamma") or {}
-                if isinstance(gammas, Mapping):
-                    g2 = float(gammas.get("2", gammas.get("stage2", 1.0)))
-                    g3 = float(gammas.get("3", gammas.get("stage3", 1.0)))
-                elif isinstance(gammas, (list, tuple)) and len(gammas) >= 2:
-                    g2, g3 = float(gammas[0]), float(gammas[1])
-            odf["gamma_2"] = g2
-            odf["gamma_3"] = g3
-            o_parts.append(odf)
+        if not pf.is_file():
+            raise FileNotFoundError(f"missing quarter {q} Place export: {pf}")
+        if not of.is_file():
+            raise FileNotFoundError(f"missing quarter {q} ordering export: {of}")
+        p_parts.append(pd.read_parquet(pf))
+        odf = pd.read_parquet(of, columns=["race_id", "horse_id", "u"])
+        g2, g3 = 1.0, 1.0
+        if sf.is_file():
+            meta = json.loads(sf.read_text(encoding="utf-8"))
+            gammas = meta.get("gammas") or meta.get("gamma") or {}
+            if isinstance(gammas, Mapping):
+                g2 = float(gammas.get("2", gammas.get("stage2", 1.0)))
+                g3 = float(gammas.get("3", gammas.get("stage3", 1.0)))
+            elif isinstance(gammas, (list, tuple)) and len(gammas) >= 2:
+                g2, g3 = float(gammas[0]), float(gammas[1])
+        odf["gamma_2"] = g2
+        odf["gamma_3"] = g3
+        o_parts.append(odf)
     if not p_parts or not o_parts:
         raise FileNotFoundError(f"missing #1342 or #1307 exports for {decision}")
     df = pd.concat(p_parts, ignore_index=True)
@@ -291,49 +379,118 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _failed_records(
+    error: str, git_sha: str, builds: dict[str, str], spec: Mapping[str, Any]
+) -> list[RunRecord]:
+    scored_qs = list(spec.get("scored_quarters") or spec["quarters"][1:])
+    fold_scheme = (
+        f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}"
+        if scored_qs
+        else "expanding_quarterly"
+    )
+    return [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=str(spec["family_id"]),
+            variant=f"{variant}:m{float(margin):.2f}:{d}",
+            ticket=int(spec["ticket"]),
+            git_sha=git_sha,
+            data_builds=dict(builds),
+            sources=SOURCES,
+            fold_scheme=fold_scheme,
+            components={"model": "place_money", "variant": variant},
+            params={"decision": d, "variant": variant, "margin": float(margin)},
+            metrics=(),
+            status="failed",
+            notes={"error": error},
+        )
+        for d in spec["decisions"]
+        for variant in plm.VARIANTS
+        for margin in spec["margins"]
+    ]
+
+
 def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
     place_model_dir: Path | None = None,
-    place_member: str = "blend_place_gbm_pl",
+    place_family: str = "japan-place-model-v2",
+    place_member: str | None = None,
     ordering_model_dir: Path | None = None,
-    pl_ordering: str = "order_chosen_discounted",
+    ordering_family: str = "japan-gbm-blend-pl-v1",
+    pl_ordering: str | None = None,
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> RunOutcome:
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
-    spec = study_spec(place_member=place_member, pl_ordering=pl_ordering) if spec is None else spec
+    spec = (
+        study_spec(
+            place_family=place_family,
+            place_member=place_member,
+            ordering_family=ordering_family,
+            pl_ordering=pl_ordering,
+        )
+        if spec is None
+        else spec
+    )
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(plm.FAMILY_ID, spec)
-    if load is None:
-        p_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "place_model"
-            if place_model_dir is None
-            else Path(place_model_dir)
-        )
-        o_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
-            if ordering_model_dir is None
-            else Path(ordering_model_dir)
-        )
-        frames = {
-            d: _load_decision_frame(
-                spec,
-                d,
-                place_root=p_root,
-                place_member=place_member,
-                ordering_root=o_root,
-                pl_ordering=pl_ordering,
+    builds: dict[str, str] = {}
+    try:
+        if load is None:
+            resolved_place = (
+                place_member
+                if place_member is not None
+                else resolve_chosen_place_member(
+                    str(spec["upstream_ref"]["place_family"]), registry=registry
+                )
             )
-            for d in spec["decisions"]
-        }
-    else:
-        frames = load(spec)
-    result = plm.score_study(
-        frames, spec=spec, registry=registry, git_sha=git_sha, sources=SOURCES, log=log
-    )
+            resolved_ordering = (
+                pl_ordering
+                if pl_ordering is not None
+                else resolve_chosen_ordering(
+                    str(spec["upstream_ref"]["ordering_family"]), registry=registry
+                )
+            )
+            builds = _frame_builds(spec)
+            p_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "place_model"
+                if place_model_dir is None
+                else Path(place_model_dir)
+            )
+            o_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
+                if ordering_model_dir is None
+                else Path(ordering_model_dir)
+            )
+            frames = {
+                d: _load_decision_frame(
+                    spec,
+                    d,
+                    place_root=p_root,
+                    place_member=resolved_place,
+                    ordering_root=o_root,
+                    pl_ordering=resolved_ordering,
+                    registry=registry,
+                )
+                for d in spec["decisions"]
+            }
+        else:
+            frames = load(spec)
+        result = plm.score_study(
+            frames,
+            spec=spec,
+            registry=registry,
+            git_sha=git_sha,
+            sources=SOURCES,
+            data_builds=builds,
+            log=log,
+        )
+    except Exception as exc:
+        registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
+        raise
     about = {
         "family": f"`{plm.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": plm.HYPOTHESIS_ID,
@@ -358,24 +515,40 @@ def place_money_command(
     place_model_dir: Annotated[
         Path | None, typer.Option("--place-model-dir", help="Root dir of #1342 Place exports.")
     ] = None,
+    place_family: Annotated[
+        str, typer.Option("--place-family", help="#1342 Place model family id.")
+    ] = "japan-place-model-v2",
     place_member: Annotated[
-        str, typer.Option("--place-member", help="#1342 winning Place member.")
-    ] = "blend_place_gbm_pl",
+        str | None,
+        typer.Option(
+            "--place-member",
+            help="Optional #1342 Place member; defaults to best BET member at runtime.",
+        ),
+    ] = None,
     ordering_model_dir: Annotated[
         Path | None,
         typer.Option("--ordering-model-dir", help="Root dir of #1307 ordering exports."),
     ] = None,
+    ordering_family: Annotated[
+        str, typer.Option("--ordering-family", help="#1307 ordering family id.")
+    ] = "japan-gbm-blend-pl-v1",
     pl_ordering: Annotated[
-        str, typer.Option("--pl-ordering", help="#1307 ordering name.")
-    ] = "order_chosen_discounted",
+        str | None,
+        typer.Option(
+            "--pl-ordering",
+            help="Optional #1307 ordering; defaults to best top-3 ordering at runtime.",
+        ),
+    ] = None,
 ) -> None:
     """Run #1343: Place money test priced by JRA's co-placer dividend rule at BET and T-3."""
     outcome = run_study(
         out_dir=out,
         registry=default_registry(COUNTRY),
         place_model_dir=place_model_dir,
+        place_family=place_family,
         place_member=place_member,
         ordering_model_dir=ordering_model_dir,
+        ordering_family=ordering_family,
         pl_ordering=pl_ordering,
         log=lambda m: print(m, file=sys.stderr, flush=True),
     )
