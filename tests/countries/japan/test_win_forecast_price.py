@@ -431,3 +431,119 @@ def test_resolve_chosen_win_member_dynamic(tmp_path: Path):
         )
         == "m_b"
     )
+
+
+def test_family_id_bumped_to_v2():
+    assert wfp.FAMILY_ID == "japan-win-forecast-price-v2"
+
+
+def test_store_builds_handles_multi_decision_spec(tmp_path: Path, monkeypatch):
+    import json
+
+    from horsetrack.countries.japan.features.store import store_dir
+    from horsetrack.countries.japan.studies import win_forecast_price_run as wfpr
+
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path))
+    for dec in ("BET", "T-3"):
+        m_path = store_dir() / "market" / dec / "manifest.json"
+        m_path.parent.mkdir(parents=True, exist_ok=True)
+        m_path.write_text(json.dumps({"years": {"2021": {"sha256": "abc123"}}}), encoding="utf-8")
+    spec = wfpr.study_spec()
+    builds = wfpr._store_builds(spec)
+    assert "store_market_BET" in builds
+    assert "store_market_T-3" in builds
+    assert "frame_runs" in builds
+    assert "frame_y_price" in builds
+
+
+def test_runner_defers_lightgbm_import():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "class BlockLgb:\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'lightgbm' or name.startswith('lightgbm.'):\n"
+        "            raise ImportError('blocked lightgbm for CLI importability test')\n"
+        "sys.meta_path.insert(0, BlockLgb())\n"
+        "import horsetrack.countries.japan.studies.win_forecast_price_run\n"
+        "import horsetrack.cli\n"
+        "assert 'lightgbm' not in sys.modules\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+def test_resolve_win_predictions_pins_hash_and_checks_scored_quarters(tmp_path: Path):
+    import os
+
+    from horsetrack.countries.japan.studies import win_forecast_price_run as wfpr
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    up_hash = reg.freeze_family("japan-gbm-blend-pl-v1", {"family_id": "japan-gbm-blend-pl-v1"})
+    model_root = tmp_path / "models" / "gbm_softmax"
+
+    pinned_dir = model_root / "BET" / f"japan-gbm-blend-pl-v1-{up_hash[:16]}"
+    newer_dir = model_root / "BET" / "japan-gbm-blend-pl-v1-ffffffffffffffff"
+    foreign_dir = model_root / "BET" / "japan-gbm-challenger-v2-aaaaaaaaaaaaaaaa"
+
+    for d, p_val in ((pinned_dir, 0.25), (newer_dir, 0.99), (foreign_dir, 0.50)):
+        q_dir = d / "2021Q2"
+        q_dir.mkdir(parents=True)
+        pd.DataFrame({"race_id": ["r1"], "horse_id": ["h1"], "p": [p_val]}).to_parquet(
+            q_dir / "blend_best-predictions.parquet", index=False
+        )
+    # Give newer_dir a newer mtime to confirm pinning beats mtime ordering.
+    os.utime(pinned_dir, (1_700_000_000, 1_700_000_000))
+    os.utime(newer_dir, (1_800_000_000, 1_800_000_000))
+
+    # Burn-in 2021Q1 absent is allowed; scored 2021Q2 comes from pinned_dir (p == 0.25).
+    out = wfpr.resolve_win_predictions(
+        "BET",
+        model_root=model_root,
+        family_id="japan-gbm-blend-pl-v1",
+        member="blend_best",
+        quarters=["2021Q1", "2021Q2"],
+        registry=reg,
+    )
+    assert out["p"].tolist() == [0.25]
+
+    # Missing scored quarter 2021Q3 must raise FileNotFoundError rather than silent NaN.
+    with pytest.raises(FileNotFoundError, match="2021Q3"):
+        wfpr.resolve_win_predictions(
+            "BET",
+            model_root=model_root,
+            family_id="japan-gbm-blend-pl-v1",
+            member="blend_best",
+            quarters=["2021Q1", "2021Q2", "2021Q3"],
+            registry=reg,
+        )
+
+    # Unrelated family must NOT be picked as a fallback when requested family is missing.
+    with pytest.raises(FileNotFoundError):
+        wfpr.resolve_win_predictions(
+            "BET",
+            model_root=model_root,
+            family_id="japan-missing-family-v1",
+            member="blend_best",
+            quarters=["2021Q1", "2021Q2"],
+        )
+
+
+def test_run_study_records_failed_entries_on_exception(tmp_path: Path):
+    from horsetrack.countries.japan.studies import win_forecast_price_run as wfpr
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    spec = wfpr.study_spec()
+
+    def _boom(_spec):
+        raise RuntimeError("boom during load")
+
+    with pytest.raises(RuntimeError, match="boom during load"):
+        wfpr.run_study(out_dir=tmp_path / "reports", registry=reg, spec=spec, load=_boom)
+
+    failed = [r for r in reg.records() if r.family_id == wfp.FAMILY_ID]
+    assert len(failed) == 6
+    assert all(r.status == "failed" for r in failed)
+    assert all("boom during load" in str(r.notes.get("error", "")) for r in failed)

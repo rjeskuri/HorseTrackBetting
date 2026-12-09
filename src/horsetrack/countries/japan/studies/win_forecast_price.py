@@ -43,7 +43,7 @@ from horsetrack.countries.japan.studies.missing_values_run import drop_ineligibl
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1330
-FAMILY_ID = "japan-win-forecast-price-v1"
+FAMILY_ID = "japan-win-forecast-price-v2"
 HYPOTHESIS_ID = "E1330"
 ALL = wr.ALL
 STAKE = wr.STAKE

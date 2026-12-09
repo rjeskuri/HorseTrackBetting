@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import numpy as np
 import pandas as pd
@@ -25,17 +25,46 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.eval.folds import load_country_scheme
 from horsetrack.core.eval.holdout import _git_sha, development_filter
-from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.features import registry as features
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
-from horsetrack.countries.japan.models import final_odds as fm
-from horsetrack.countries.japan.studies import final_odds_run as forun
-from horsetrack.countries.japan.studies import gbm_blend_pl as gbp
-from horsetrack.countries.japan.studies import gbm_challenger as gc
-from horsetrack.countries.japan.studies import win_forecast_price as wfp
 from horsetrack.countries.japan.studies import win_return_run as wrr
 from horsetrack.countries.japan.studies.speed_run import markdown_table
+
+if TYPE_CHECKING:
+    from horsetrack.countries.japan.studies import win_forecast_price as wfp
+
+
+def _study():
+    from horsetrack.countries.japan.studies import win_forecast_price
+
+    return win_forecast_price
+
+
+def _final_odds_model():
+    from horsetrack.countries.japan.models import final_odds
+
+    return final_odds
+
+
+def _final_odds_run():
+    from horsetrack.countries.japan.studies import final_odds_run
+
+    return final_odds_run
+
+
+def _gbm_blend_pl():
+    from horsetrack.countries.japan.studies import gbm_blend_pl
+
+    return gbm_blend_pl
+
+
+def _gbm_challenger():
+    from horsetrack.countries.japan.studies import gbm_challenger
+
+    return gbm_challenger
+
 
 COUNTRY = "japan"
 SOURCES = ("jravan", "jrdb", "teamnave")
@@ -66,6 +95,7 @@ class RunOutcome:
 
 
 def _study_features(decision: str = "BET") -> tuple[list[str], list[str], dict[str, str]]:
+    forun = _final_odds_run()
     reg = features.default_registry()
     names = forun.study_features(decision, reg)
     market = {f.name: f for f in reg.concept("market").features}
@@ -88,27 +118,44 @@ def resolve_win_predictions(
     family_id: str,
     member: str,
     quarters: list[str],
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
 ) -> pd.DataFrame:
-    """Load exported out-of-fold Win `p` parquets for `member` across `quarters` (skipping a
-    burn-in quarter where a blended member has no export)."""
+    """Load exported out-of-fold Win `p` parquets for `member` across `quarters`.
+
+    Pins `f"{family_id}-{upstream_hash[:16]}"` when `upstream_hash` or `registry` provides the
+    frozen spec hash; never falls back to another family's directory. Only the burn-in quarter
+    (`quarters[0]`) may be absent; any missing scored quarter (`quarters[1:]`) raises
+    `FileNotFoundError`.
+    """
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing Win model export dir: {dec_dir}")
-    candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-        key=lambda p: p.stat().st_mtime,
-    )
-    if not candidates:
+    pinned = upstream_hash
+    if pinned is None and registry is not None:
+        pinned = registry.frozen_spec_hash(family_id)
+    if pinned is not None:
+        base = dec_dir / f"{family_id}-{pinned[:16]}"
+        if not base.is_dir():
+            raise FileNotFoundError(f"missing pinned upstream export dir: {base}")
+    else:
         candidates = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-            key=lambda p: p.stat().st_mtime,
+            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
+            key=lambda p: p.name,
         )
-    base = candidates[-1] if candidates else dec_dir
+        if not candidates:
+            raise FileNotFoundError(
+                f"no upstream export dir matching {family_id}-* under {dec_dir}"
+            )
+        base = candidates[-1]
     parts: list[pd.DataFrame] = []
+    burn_in = quarters[0] if quarters else None
     for q in quarters:
         p = base / q / f"{member}-predictions.parquet"
         if not p.is_file():
-            continue
+            if q == burn_in:
+                continue
+            raise FileNotFoundError(f"missing scored quarter {q} predictions for {member}: {p}")
         df = pd.read_parquet(p, columns=["race_id", "horse_id", "p"])
         parts.append(df)
     if not parts:
@@ -127,6 +174,8 @@ def resolve_chosen_win_member(
 ) -> str:
     """Resolve an upstream Win family's chosen member dynamically at runtime from its private
     comparison table using its frozen selection rule (no chosen member name in public code)."""
+    gbp = _gbm_blend_pl()
+    gc = _gbm_challenger()
     upstream_spec = registry.frozen_spec(family_id)
     upstream_hash = registry.frozen_spec_hash(family_id)
     if upstream_spec is None or upstream_hash is None:
@@ -154,11 +203,14 @@ def resolve_chosen_win_member(
 
 
 def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
-    by = forun._concepts({"features": spec["features"]})
+    reg = features.default_registry()
+    by: dict[str, list[str]] = {"market": []}
+    for name in spec["features"]:
+        by.setdefault(reg.feature(name).concept, []).append(name)
     sub_spec = {
         "decisions": list(spec["decisions"]),
         "quarters": list(spec["quarters"]),
-        "families": {c: list(cols) for c, cols in by.items()},
+        "families": by,
     }
     return wrr.store_builds(sub_spec)
 
@@ -169,6 +221,7 @@ def study_spec(
     win_member: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
+    wfp = _study()
     names, late, _ = _study_features("BET")
     fills_by_decision = {d: _study_features(d)[2] for d in decisions}
     return wfp.build_spec(
@@ -197,6 +250,8 @@ def _load_one_decision(
     win_preds: pd.DataFrame,
     counts: dict[str, Any],
 ) -> pd.DataFrame:
+    fm = _final_odds_model()
+    forun = _final_odds_run()
     sub_spec = {
         "decision": decision,
         "features": [c for c in spec["features"] if not fm.after_d(c, decision)],
@@ -260,6 +315,7 @@ def render_report(
     counts: Mapping[str, Any],
     about: Mapping[str, str],
 ) -> str:
+    wfp = _study()
     overall_ret = result.returns[result.returns["period"] == wfp.ALL]
     overall_cov = result.coverage[result.coverage["period"] == wfp.ALL]
     by_q_cov = result.coverage[result.coverage["period"] != wfp.ALL]
@@ -311,6 +367,37 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _failed_records(
+    error: str, git_sha: str, builds: dict[str, str], spec: Mapping[str, Any]
+) -> list[RunRecord]:
+    wfp = _study()
+    scored_qs = list(spec.get("scored_quarters") or spec["quarters"][1:])
+    fold_scheme = (
+        f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}"
+        if scored_qs
+        else "expanding_quarterly"
+    )
+    return [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=str(spec["family_id"]),
+            variant=f"{v}:{d}",
+            ticket=int(spec["ticket"]),
+            git_sha=git_sha,
+            data_builds=dict(builds),
+            sources=SOURCES,
+            fold_scheme=fold_scheme,
+            components={"model": "win_forecast_price", "variant": v},
+            params={"decision": d, "variant": v},
+            metrics=(),
+            status="failed",
+            notes={"error": error},
+        )
+        for d in spec["decisions"]
+        for v in wfp.FROZEN_VARIANTS
+    ]
+
+
 def run_study(
     *,
     out_dir: Path | None,
@@ -323,6 +410,7 @@ def run_study(
     log: Callable[[str], None] | None = None,
     workers: int = 2,
 ) -> RunOutcome:
+    wfp = _study()
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     spec = study_spec(win_family_id=win_family_id, win_member=win_member) if spec is None else spec
     git_sha = _git_sha()
@@ -330,44 +418,49 @@ def run_study(
     say = log or (lambda _m: None)
     counts: dict[str, Any] = {}
     builds: dict[str, str] = {}
-    if load is None:
-        resolved_member = (
-            win_member
-            if win_member is not None
-            else resolve_chosen_win_member(win_family_id, registry=registry)
-        )
-        builds = _store_builds(spec)
-        model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
-            if win_model_dir is None
-            else Path(win_model_dir)
-        )
-        frames: dict[str, pd.DataFrame] = {}
-        for d in spec["decisions"]:
-            wp = resolve_win_predictions(
-                d,
-                model_root=model_root,
-                family_id=win_family_id,
-                member=resolved_member,
-                quarters=list(spec["quarters"]),
+    try:
+        if load is None:
+            resolved_member = (
+                win_member
+                if win_member is not None
+                else resolve_chosen_win_member(win_family_id, registry=registry)
             )
-            frames[d] = _load_one_decision(spec, d, wp, counts)
-    else:
-        frames = load(spec)
-        counts = {
-            d: {"rows": len(f), "races": int(f["race_id"].nunique())} for d, f in frames.items()
-        }
-    say(f"frames: {json.dumps(counts, sort_keys=True)}")
-    result = wfp.score_study(
-        frames,
-        spec=spec,
-        registry=registry,
-        git_sha=git_sha,
-        sources=SOURCES,
-        data_builds=builds,
-        log=log,
-        workers=workers,
-    )
+            builds = _store_builds(spec)
+            model_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
+                if win_model_dir is None
+                else Path(win_model_dir)
+            )
+            frames: dict[str, pd.DataFrame] = {}
+            for d in spec["decisions"]:
+                wp = resolve_win_predictions(
+                    d,
+                    model_root=model_root,
+                    family_id=win_family_id,
+                    member=resolved_member,
+                    quarters=list(spec["quarters"]),
+                    registry=registry,
+                )
+                frames[d] = _load_one_decision(spec, d, wp, counts)
+        else:
+            frames = load(spec)
+            counts = {
+                d: {"rows": len(f), "races": int(f["race_id"].nunique())} for d, f in frames.items()
+            }
+        say(f"frames: {json.dumps(counts, sort_keys=True)}")
+        result = wfp.score_study(
+            frames,
+            spec=spec,
+            registry=registry,
+            git_sha=git_sha,
+            sources=SOURCES,
+            data_builds=builds,
+            log=log,
+            workers=workers,
+        )
+    except Exception as exc:
+        registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
+        raise
     about = {
         "family": f"`{wfp.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": wfp.HYPOTHESIS_ID,
@@ -412,6 +505,7 @@ def win_forecast_price_command(
     ] = None,
 ) -> None:
     """Run #1330: Win money study with calibrated final-odds forecast at BET and T-3."""
+    wfp = _study()
     outcome = run_study(
         out_dir=out,
         registry=default_registry(COUNTRY),
