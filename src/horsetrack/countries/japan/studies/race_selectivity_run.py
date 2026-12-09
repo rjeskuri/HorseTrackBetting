@@ -1,0 +1,274 @@
+"""Real runner and CLI for #1331 (Race selectivity diagnostic and 3x5 skipping family)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Annotated, Any
+
+import numpy as np
+import pandas as pd
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+import typer
+
+from horsetrack.core import paths
+from horsetrack.core.eval.holdout import _git_sha, development_filter
+from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.reports import write_report
+from horsetrack.countries.japan.features.store import development_days, store_dir
+from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
+from horsetrack.countries.japan.studies import race_selectivity as rs
+from horsetrack.countries.japan.studies import win_return_run as wrr
+from horsetrack.countries.japan.studies.speed_run import markdown_table
+
+COUNTRY = "japan"
+SOURCES = ("jravan", "jrdb", "teamnave")
+DECISIONS = ("BET", "T-3")
+BOOTSTRAP_SEED = 1331
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    spec_hash: str
+    report_path: Path
+
+
+def study_spec(
+    *,
+    upstream_family: str = "japan-win-forecast-price-v1",
+    upstream_variant: str = "gbm_calibrated",
+    decisions: tuple[str, ...] = DECISIONS,
+) -> dict[str, Any]:
+    return rs.build_spec(
+        decisions=decisions,
+        quarters=wrr.scored_quarters(),
+        margins=rs.DEFAULT_MARGINS,
+        bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
+        upstream_ref={"family_id": upstream_family, "variant": upstream_variant},
+    ) | {"sources": list(SOURCES)}
+
+
+def _classify_tier(race_class: object) -> str:
+    s = str(race_class or "").lower()
+    if any(k in s for k in ("new", "maiden", "debut", "新馬", "未勝利")):
+        return "newcomer_maiden"
+    if any(k in s for k in ("open", "g1", "g2", "g3", "listed", "op", "オープン", "重賞")):
+        return "open_graded"
+    return "allowance_conditions"
+
+
+def _load_decision_frame(
+    spec: Mapping[str, Any], decision: str, *, forecast_dir: Path, variant: str
+) -> pd.DataFrame:
+    dec_dir = forecast_dir / decision
+    candidates = sorted(
+        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+        key=lambda p: p.stat().st_mtime,
+    )
+    base = candidates[-1] if candidates else dec_dir
+    parts = []
+    for q in spec["quarters"]:
+        p = base / q / f"{variant}.parquet"
+        if p.is_file():
+            parts.append(pd.read_parquet(p))
+    if not parts:
+        raise FileNotFoundError(f"no #1330 exports found under {base} for {variant}")
+    df = pd.concat(parts, ignore_index=True)
+    df["race_id"] = df["race_id"].astype(str)
+    df["horse_id"] = df["horse_id"].astype(str)
+
+    years = sorted({int(q[:4]) for q in spec["quarters"]})
+    run_parts, yp_parts, mkt_parts, card_parts = [], [], [], []
+    for year in years:
+        start, end = date(year, 1, 1), date(year, 12, 31)
+        runs = wrr._read(
+            frame_dir() / "long" / "runs" / f"{year}.parquet",
+            [*KEYS, "venue", "finish_pos", "is_scratched"],
+            development_filter(COUNTRY, start, end),
+        )
+        run_parts.append(runs)
+        races = runs["race_id"].astype(str).unique().tolist()
+        yp = wrr._read(
+            frame_dir() / "runners" / "y_price" / f"{year}.parquet",
+            [*KEYS, "y_final_win_odds", "y_win_dividend"],
+            ds.field("race_id").isin(races),
+        )
+        yp_parts.append(yp)
+        mkt = wrr._read(
+            store_dir() / "market" / decision / f"{year}.parquet",
+            [*KEYS, "win_board_age_s"],
+            development_days(start, end),
+        )
+        mkt_parts.append(mkt)
+        card_path = frame_dir() / "runners" / "card" / f"{year}.parquet"
+        if card_path.is_file():
+            names = pq.read_schema(card_path).names
+            cols = [c for c in ("race_id", "surface", "race_class", "grade") if c in names]
+            card = pq.read_table(
+                card_path, columns=cols, filters=[("race_id", "in", races)]
+            ).to_pandas()
+            card_parts.append(card.drop_duplicates("race_id"))
+
+    runs_all = pd.concat(run_parts, ignore_index=True)
+    yp_all = pd.concat(yp_parts, ignore_index=True)
+    mkt_all = pd.concat(mkt_parts, ignore_index=True)
+    for t in (runs_all, yp_all, mkt_all):
+        t["race_id"] = t["race_id"].astype(str)
+        t["horse_id"] = t["horse_id"].astype(str)
+    df = df.merge(runs_all, on=list(KEYS), how="left", validate="one_to_one")
+    df = df.merge(yp_all, on=list(KEYS), how="left", validate="one_to_one")
+    df = df.merge(mkt_all, on=list(KEYS), how="left", validate="one_to_one")
+    if card_parts:
+        card_all = pd.concat(card_parts, ignore_index=True).drop_duplicates("race_id")
+        card_all["race_id"] = card_all["race_id"].astype(str)
+        df = df.merge(card_all, on="race_id", how="left")
+
+    surf_raw = (
+        df["surface"].astype(str).str.lower()
+        if "surface" in df.columns
+        else pd.Series("turf", index=df.index)
+    )
+    df["is_jump"] = surf_raw.isin(["jump", "obstacle", "steeplechase", "障害"])
+    df["surface"] = np.where(surf_raw.str.contains("dirt|ダ"), "dirt", "turf")
+    cls_col = (
+        "race_class" if "race_class" in df.columns else ("grade" if "grade" in df.columns else None)
+    )
+    df["class_tier"] = (
+        df[cls_col].map(_classify_tier)
+        if cls_col
+        else pd.Series("allowance_conditions", index=df.index)
+    )
+    df["meeting_id"] = (
+        pd.to_datetime(df["race_date"]).dt.strftime("%Y-%m-%d") + ":" + df["venue"].astype(str)
+    )
+    df["won"] = pd.to_numeric(df["finish_pos"], errors="coerce") == 1
+    df["starter"] = ~df["is_scratched"].fillna(False).to_numpy(dtype=bool)
+    df["final_odds"] = pd.to_numeric(df["y_final_win_odds"], errors="coerce")
+    df["win_dividend"] = pd.to_numeric(df["y_win_dividend"], errors="coerce")
+    df["board_age_s"] = pd.to_numeric(df["win_board_age_s"], errors="coerce")
+
+    # Race-normalized q_d and q_final
+    inv_d = np.where(df["odds_d"] > 0, 1.0 / df["odds_d"], 0.0)
+    df["q_d"] = inv_d / df.groupby("race_id")["odds_d"].transform(
+        lambda s: np.nansum(1.0 / s[s > 0])
+    )
+    inv_f = np.where(df["final_odds"] > 0, 1.0 / df["final_odds"], 0.0)
+    df["q_final"] = inv_f / df.groupby("race_id")["final_odds"].transform(
+        lambda s: np.nansum(1.0 / s[s > 0])
+    )
+    return df
+
+
+def render_report(
+    result: rs.SelectivityResult, spec: Mapping[str, Any], about: Mapping[str, str]
+) -> str:
+    lines = [
+        f"# Race selectivity diagnostic and 3x5 skipping family (Japan, #{rs.TICKET})",
+        "",
+        "Private report (D21: built on JRA-VAN, JRDB and Team-Nave). Segment diagnostic vs final "
+        "price and board at d precedes all money rows. All three gates exclude jump races and "
+        "floor-bound Win pools. Nothing is adopted (D16, D17, D19).",
+        "",
+        *(f"- {k}: {v}" for k, v in about.items()),
+        "",
+        f"Frozen counted variants (3 gates x 5 margins x decisions): {result.variant_count}.",
+        "",
+        "## Segment diagnostic (winner log-loss gain, no betting)",
+        "",
+        markdown_table(result.diagnostics),
+        "",
+        "## Skipping family money rows (flat ¥100 when EV >= 1 + m)",
+        "",
+        markdown_table(result.returns),
+        "",
+        "## Prior-fold gate status by quarter",
+        "",
+        markdown_table(result.gates_by_quarter),
+        "",
+        "## Exported selective Win candidates",
+        "",
+        markdown_table(result.artifacts),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def run_study(
+    *,
+    out_dir: Path | None,
+    registry: Registry,
+    forecast_dir: Path | None = None,
+    upstream_variant: str = "gbm_calibrated",
+    spec: dict[str, Any] | None = None,
+    load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
+    log: Callable[[str], None] | None = None,
+) -> RunOutcome:
+    out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
+    spec = study_spec(upstream_variant=upstream_variant) if spec is None else spec
+    git_sha = _git_sha()
+    spec_hash = registry.freeze_family(rs.FAMILY_ID, spec)
+    if load is None:
+        f_root = (
+            paths.data_dir() / "features" / "japan" / "models" / "win_forecast_price"
+            if forecast_dir is None
+            else Path(forecast_dir)
+        )
+        frames = {
+            d: _load_decision_frame(spec, d, forecast_dir=f_root, variant=upstream_variant)
+            for d in spec["decisions"]
+        }
+    else:
+        frames = load(spec)
+    result = rs.score_study(
+        frames, spec=spec, registry=registry, git_sha=git_sha, sources=SOURCES, log=log
+    )
+    about = {
+        "family": f"`{rs.FAMILY_ID}`, spec sha256 `{spec_hash}`",
+        "hypothesis": rs.HYPOTHESIS_ID,
+        "upstream": f"`{spec['upstream_ref']}`",
+        "git": git_sha,
+        "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    folder = out_dir / "race-selectivity"
+    stem = f"{rs.FAMILY_ID}-{spec_hash[:16]}"
+    report = write_report(
+        folder / f"{stem}.md", render_report(result, spec, about), sources=SOURCES
+    )
+    for name in ("diagnostics", "returns", "gates_by_quarter", "artifacts"):
+        getattr(result, name).to_parquet(folder / f"{stem}-{name}.parquet", index=False)
+    return RunOutcome(spec_hash=spec_hash, report_path=report)
+
+
+def race_selectivity_command(
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Report directory, outside the repository.")
+    ] = None,
+    forecast_dir: Annotated[
+        Path | None, typer.Option("--forecast-dir", help="Root dir of #1330 exports.")
+    ] = None,
+    upstream_variant: Annotated[
+        str, typer.Option("--upstream-variant", help="#1330 calibrated variant name.")
+    ] = "gbm_calibrated",
+) -> None:
+    """Run #1331: Race selectivity diagnostic and 3x5 skipping family at BET and T-3."""
+    outcome = run_study(
+        out_dir=out,
+        registry=default_registry(COUNTRY),
+        forecast_dir=forecast_dir,
+        upstream_variant=upstream_variant,
+        log=lambda m: print(m, file=sys.stderr, flush=True),
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "family_id": rs.FAMILY_ID,
+                "spec_hash": outcome.spec_hash,
+                "report_path": str(outcome.report_path),
+            },
+            indent=2,
+        )
+    )
