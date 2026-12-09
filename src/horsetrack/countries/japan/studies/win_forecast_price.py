@@ -625,6 +625,24 @@ def _fork_worker(task: tuple[str, str, fs.OuterFold]):
     return d_o, m_o, q_o, pred, info
 
 
+def record_params(spec: Mapping[str, Any], *, decision: str, variant: str) -> dict[str, Any]:
+    """Canonical RunRecord `params` (including `leaderboard`) shared by scored and failed records
+    so `Registry.family_size` stays stable across retries."""
+    return {
+        "decision": str(decision),
+        "variant": str(variant),
+        "leaderboard": {
+            "kind": "comparator" if variant == BOARD_VARIANT else "model",
+            "pool": "WIN",
+            "rule": f"flat ¥{float(spec['stake']):.0f} Win when EV >= 1 using {variant}",
+            "selection": "decision_time",
+            "payout_rate": float(spec["payout_rate"]),
+            "ci_level": float(spec["bootstrap"]["level"]),
+            "n_unit": "bets",
+        },
+    }
+
+
 def score_study(
     frames: Mapping[str, pd.DataFrame],
     *,
@@ -863,19 +881,7 @@ def score_study(
                         f"-{spec['scored_quarters'][-1]}"
                     ),
                     components={"model": "win_forecast_price", "variant": v},
-                    params={
-                        "decision": d,
-                        "variant": v,
-                        "leaderboard": {
-                            "kind": "comparator" if v == BOARD_VARIANT else "model",
-                            "pool": "WIN",
-                            "rule": f"flat ¥{float(spec['stake']):.0f} Win when EV >= 1 using {v}",
-                            "selection": "decision_time",
-                            "payout_rate": float(spec["payout_rate"]),
-                            "ci_level": float(spec["bootstrap"]["level"]),
-                            "n_unit": "bets",
-                        },
-                    },
+                    params=record_params(spec, decision=d, variant=v),
                     metrics=tuple(metrics),
                     status="scored",
                 )
@@ -890,5 +896,5 @@ def score_study(
         nulls=pd.DataFrame(null_rows),
         fits=pd.DataFrame(fit_rows),
         artifacts=pd.DataFrame(artifact_rows),
-        variant_count=int(spec["variant_count"]),
+        variant_count=registry.family_size(str(spec["family_id"])),
     )

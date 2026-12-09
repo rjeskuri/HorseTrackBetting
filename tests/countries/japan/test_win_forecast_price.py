@@ -546,4 +546,19 @@ def test_run_study_records_failed_entries_on_exception(tmp_path: Path):
     failed = [r for r in reg.records() if r.family_id == wfp.FAMILY_ID]
     assert len(failed) == 6
     assert all(r.status == "failed" for r in failed)
+    assert all("leaderboard" in r.params for r in failed)
     assert all("boom during load" in str(r.notes.get("error", "")) for r in failed)
+
+    # Unfrozen upstream family must raise FileNotFoundError instead of falling back
+    model_root = tmp_path / "models" / "gbm_softmax"
+    (model_root / "BET" / "japan-gbm-blend-pl-v1-ffffffffffffffff").mkdir(parents=True)
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        wfpr.resolve_win_predictions(
+            "BET",
+            model_root=model_root,
+            family_id="japan-gbm-blend-pl-v1",
+            member="cand_a",
+            quarters=["2021Q2"],
+            registry=reg_empty,
+        )

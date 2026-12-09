@@ -134,20 +134,16 @@ def resolve_win_predictions(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
             raise FileNotFoundError(f"missing pinned upstream export dir: {base}")
     else:
-        candidates = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-            key=lambda p: p.name,
+        raise FileNotFoundError(
+            f"cannot resolve {family_id!r} under {dec_dir} without upstream_hash or frozen registry"
         )
-        if not candidates:
-            raise FileNotFoundError(
-                f"no upstream export dir matching {family_id}-* under {dec_dir}"
-            )
-        base = candidates[-1]
     parts: list[pd.DataFrame] = []
     burn_in = quarters[0] if quarters else None
     for q in quarters:
@@ -202,7 +198,12 @@ def resolve_chosen_win_member(
     return str(chosen)
 
 
-def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _store_builds(
+    spec: Mapping[str, Any],
+    *,
+    win_family_id: str | None = None,
+    win_hash: str | None = None,
+) -> dict[str, str]:
     reg = features.default_registry()
     by: dict[str, list[str]] = {"market": []}
     for name in spec["features"]:
@@ -212,7 +213,10 @@ def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
         "quarters": list(spec["quarters"]),
         "families": by,
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    if win_family_id and win_hash:
+        builds[f"upstream:{win_family_id}"] = win_hash[:16]
+    return builds
 
 
 def study_spec(
@@ -278,7 +282,7 @@ def _load_one_decision(
         runs["horse_id"] = runs["horse_id"].astype(str)
         prices["race_id"] = prices["race_id"].astype(str)
         prices["horse_id"] = prices["horse_id"].astype(str)
-        f = f.merge(runs, on=list(KEYS), how="left", validate="one_to_one")
+        f = f.merge(runs, on=list(KEYS), how="inner", validate="one_to_one")
         f = f.merge(prices, on=list(KEYS), how="left", validate="one_to_one")
         odds_d, _fb = wrr.displayed_odds(
             np.exp(f["ln_share_d"].to_numpy(dtype=float)),
@@ -388,7 +392,7 @@ def _failed_records(
             sources=SOURCES,
             fold_scheme=fold_scheme,
             components={"model": "win_forecast_price", "variant": v},
-            params={"decision": d, "variant": v},
+            params=wfp.record_params(spec, decision=d, variant=v),
             metrics=(),
             status="failed",
             notes={"error": error},
@@ -418,6 +422,8 @@ def run_study(
     say = log or (lambda _m: None)
     counts: dict[str, Any] = {}
     builds: dict[str, str] = {}
+    resolved_member = win_member or "chosen"
+    win_hash = registry.frozen_spec_hash(win_family_id)
     try:
         if load is None:
             resolved_member = (
@@ -425,7 +431,7 @@ def run_study(
                 if win_member is not None
                 else resolve_chosen_win_member(win_family_id, registry=registry)
             )
-            builds = _store_builds(spec)
+            builds = _store_builds(spec, win_family_id=win_family_id, win_hash=win_hash)
             model_root = (
                 paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
                 if win_model_dir is None
@@ -461,10 +467,11 @@ def run_study(
     except Exception as exc:
         registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
         raise
+    win_tag = win_hash[:16] if win_hash else "none"
     about = {
         "family": f"`{wfp.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": wfp.HYPOTHESIS_ID,
-        "win_model": f"`{spec['win_model_ref']}`",
+        "win_model": f"`{win_family_id}` (`{resolved_member}`, hash `{win_tag}`)",
         "git": git_sha,
         "workers": str(workers),
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
