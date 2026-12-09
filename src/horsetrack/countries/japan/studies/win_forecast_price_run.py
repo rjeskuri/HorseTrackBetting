@@ -79,25 +79,37 @@ def _study_features(decision: str = "BET") -> tuple[list[str], list[str], dict[s
 
 
 def resolve_win_predictions(
-    decision: str, *, model_root: Path, member: str, quarters: list[str]
+    decision: str,
+    *,
+    model_root: Path,
+    family_id: str,
+    member: str,
+    quarters: list[str],
 ) -> pd.DataFrame:
-    """Load exported out-of-fold Win `p` parquets for `member` across `quarters`."""
+    """Load exported out-of-fold Win `p` parquets for `member` across `quarters` (skipping a
+    burn-in quarter where a blended member has no export)."""
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing Win model export dir: {dec_dir}")
-    # Find newest family-hash subdir inside dec_dir if dec_dir holds family folders
     candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
         key=lambda p: p.stat().st_mtime,
     )
+    if not candidates:
+        candidates = sorted(
+            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+            key=lambda p: p.stat().st_mtime,
+        )
     base = candidates[-1] if candidates else dec_dir
     parts: list[pd.DataFrame] = []
     for q in quarters:
         p = base / q / f"{member}-predictions.parquet"
         if not p.is_file():
-            raise FileNotFoundError(f"missing {member} predictions for {decision} {q}: {p}")
+            continue
         df = pd.read_parquet(p, columns=["race_id", "horse_id", "p"])
         parts.append(df)
+    if not parts:
+        raise FileNotFoundError(f"no {member} predictions found under {base}")
     out = pd.concat(parts, ignore_index=True)
     out["race_id"] = out["race_id"].astype(str)
     out["horse_id"] = out["horse_id"].astype(str)
@@ -271,14 +283,18 @@ def run_study(
     counts: dict[str, Any] = {}
     if load is None:
         model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_blend_pl"
+            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
             if win_model_dir is None
             else Path(win_model_dir)
         )
         frames: dict[str, pd.DataFrame] = {}
         for d in spec["decisions"]:
             wp = resolve_win_predictions(
-                d, model_root=model_root, member=win_member, quarters=list(spec["quarters"])
+                d,
+                model_root=model_root,
+                family_id=win_family_id,
+                member=win_member,
+                quarters=list(spec["quarters"]),
             )
             frames[d] = _load_one_decision(spec, d, wp, counts)
     else:
