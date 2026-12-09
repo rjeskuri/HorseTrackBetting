@@ -193,7 +193,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
     assert spec["upstream_ref"] == {
         "win_family": "japan-race-selectivity-v3",
         "win_gate": "chosen",
-        "place_family": "japan-place-money-v2",
+        "place_family": "japan-place-money-v3",
         "pair_family": "japan-wide-quinella-v3",
     }
 

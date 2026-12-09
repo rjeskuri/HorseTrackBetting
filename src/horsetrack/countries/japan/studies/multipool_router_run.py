@@ -97,7 +97,7 @@ def study_spec(
     *,
     win_family: str = "japan-race-selectivity-v3",
     win_gate: str | None = None,
-    place_family: str = "japan-place-money-v2",
+    place_family: str = "japan-place-money-v3",
     pair_family: str = "japan-wide-quinella-v3",
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
@@ -243,7 +243,7 @@ def _load_decision_candidates(
 
     up = spec.get("upstream_ref") or {}
     win_family = str(up.get("win_family", "japan-race-selectivity-v3"))
-    place_family = str(up.get("place_family", "japan-place-money-v2"))
+    place_family = str(up.get("place_family", "japan-place-money-v3"))
     pair_family = str(up.get("pair_family", "japan-wide-quinella-v3"))
 
     gate_map = {
@@ -481,7 +481,7 @@ def run_study(
     registry: Registry,
     win_family: str = "japan-race-selectivity-v3",
     win_gate: str | None = None,
-    place_family: str = "japan-place-money-v2",
+    place_family: str = "japan-place-money-v3",
     pair_family: str = "japan-wide-quinella-v3",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
@@ -558,7 +558,7 @@ def multipool_router_command(
     ] = None,
     place_family: Annotated[
         str, typer.Option("--place-family", help="#1343 Place money family id.")
-    ] = "japan-place-money-v2",
+    ] = "japan-place-money-v3",
     pair_family: Annotated[
         str, typer.Option("--pair-family", help="#1344 Wide & Quinella family id.")
     ] = "japan-wide-quinella-v3",
