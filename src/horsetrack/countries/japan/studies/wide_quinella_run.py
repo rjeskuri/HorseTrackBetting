@@ -128,8 +128,15 @@ def _parse_div_map(y_price_race: pd.DataFrame, pool_lower: str) -> dict[tuple[st
     ):
         if combos is None or yens is None:
             continue
-        for c, y, is_ref in zip(combos, yens, refs or [False] * len(combos), strict=True):
-            if is_ref or y is None or not c:
+        if isinstance(combos, float) or isinstance(yens, float):
+            continue
+        combos_list = list(combos)
+        yens_list = list(yens)
+        refs_list = (
+            [False] * len(combos_list) if refs is None or isinstance(refs, float) else list(refs)
+        )
+        for c, y, is_ref in zip(combos_list, yens_list, refs_list, strict=True):
+            if bool(is_ref) or y is None or (isinstance(y, float) and np.isnan(y)) or not c:
                 continue
             parts = str(c).replace("-", ",").split(",")
             if len(parts) != 2:
