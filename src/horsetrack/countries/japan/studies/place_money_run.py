@@ -41,12 +41,12 @@ class RunOutcome:
 def study_spec(
     *,
     place_member: str = "blend_place_gbm_pl",
-    pl_ordering: str = "pl_gbm_discounted",
+    pl_ordering: str = "order_chosen_discounted",
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     return plm.build_spec(
         decisions=decisions,
-        quarters=wrr.scored_quarters(),
+        quarters=wrr.scored_quarters()[1:],
         margins=plm.DEFAULT_MARGINS,
         odds_edges=PLACE_ODDS_EDGES,
         heavy_fav_share=plm.DEFAULT_HEAVY_FAV_SHARE,
@@ -60,14 +60,21 @@ def study_spec(
     ) | {"sources": list(SOURCES)}
 
 
-def _newest_subdir(root: Path, decision: str) -> Path:
+def _newest_subdir(root: Path, decision: str, *, family_id: str | None = None) -> Path:
     dec_dir = root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing export dir: {dec_dir}")
-    subs = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-        key=lambda p: p.stat().st_mtime,
-    )
+    subs: list[Path] = []
+    if family_id:
+        subs = sorted(
+            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
+            key=lambda p: p.stat().st_mtime,
+        )
+    if not subs:
+        subs = sorted(
+            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
+            key=lambda p: p.stat().st_mtime,
+        )
     return subs[-1] if subs else dec_dir
 
 
@@ -80,16 +87,31 @@ def _load_decision_frame(
     ordering_root: Path,
     pl_ordering: str,
 ) -> pd.DataFrame:
-    p_base = _newest_subdir(place_root, decision)
-    o_base = _newest_subdir(ordering_root, decision)
+    p_base = _newest_subdir(place_root, decision, family_id=spec["upstream_ref"]["place_family"])
+    o_base = _newest_subdir(
+        ordering_root, decision, family_id=spec["upstream_ref"]["ordering_family"]
+    )
     p_parts, o_parts = [], []
     for q in spec["quarters"]:
         pf = p_base / q / f"{place_member}-predictions.parquet"
         of = o_base / q / f"{pl_ordering}-top3.parquet"
+        sf = o_base / q / f"{pl_ordering}-stages.json"
         if pf.is_file():
             p_parts.append(pd.read_parquet(pf))
         if of.is_file():
-            o_parts.append(pd.read_parquet(of, columns=["race_id", "horse_id", "u"]))
+            odf = pd.read_parquet(of, columns=["race_id", "horse_id", "u"])
+            g2, g3 = 1.0, 1.0
+            if sf.is_file():
+                meta = json.loads(sf.read_text(encoding="utf-8"))
+                gammas = meta.get("gammas") or meta.get("gamma") or {}
+                if isinstance(gammas, Mapping):
+                    g2 = float(gammas.get("2", gammas.get("stage2", 1.0)))
+                    g3 = float(gammas.get("3", gammas.get("stage3", 1.0)))
+                elif isinstance(gammas, (list, tuple)) and len(gammas) >= 2:
+                    g2, g3 = float(gammas[0]), float(gammas[1])
+            odf["gamma_2"] = g2
+            odf["gamma_3"] = g3
+            o_parts.append(odf)
     if not p_parts or not o_parts:
         raise FileNotFoundError(f"missing #1342 or #1307 exports for {decision}")
     df = pd.concat(p_parts, ignore_index=True)
@@ -276,7 +298,7 @@ def run_study(
     place_model_dir: Path | None = None,
     place_member: str = "blend_place_gbm_pl",
     ordering_model_dir: Path | None = None,
-    pl_ordering: str = "pl_gbm_discounted",
+    pl_ordering: str = "order_chosen_discounted",
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -292,7 +314,7 @@ def run_study(
             else Path(place_model_dir)
         )
         o_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_blend_pl"
+            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
             if ordering_model_dir is None
             else Path(ordering_model_dir)
         )
@@ -345,7 +367,7 @@ def place_money_command(
     ] = None,
     pl_ordering: Annotated[
         str, typer.Option("--pl-ordering", help="#1307 ordering name.")
-    ] = "pl_gbm_discounted",
+    ] = "order_chosen_discounted",
 ) -> None:
     """Run #1343: Place money test priced by JRA's co-placer dividend rule at BET and T-3."""
     outcome = run_study(

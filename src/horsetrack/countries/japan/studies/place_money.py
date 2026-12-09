@@ -485,11 +485,16 @@ def score_study(
                 places=k,
                 rate=PLACE_RATE,
             )
+            gammas_race = (
+                (float(grp["gamma_2"].iloc[0]), float(grp["gamma_3"].iloc[0]))
+                if "gamma_2" in grp.columns and "gamma_3" in grp.columns
+                else (1.0, 1.0)
+            )
             ed, sdd = expected_place_dividend_race(
                 shares,
                 u=grp["u"].to_numpy(dtype=float),
                 k_places=k,
-                gammas=(1.0, 1.0),
+                gammas=gammas_race,
                 rate=PLACE_RATE,
             )
             exp_d[idx] = ed
