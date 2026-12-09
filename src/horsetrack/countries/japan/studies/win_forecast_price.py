@@ -1,6 +1,6 @@
 """Win money study with calibrated final-odds forecast (#1330, epic #1185).
 
-Implements D1 (A)'s calibrated final-price betting protocol on the winning Win model's
+Implements D1 (A)'s calibrated final-price betting protocol on an upstream Win model's
 out-of-fold probabilities at BET (primary) and T-3:
 
 1. All-runner share residual forecasts (`models.final_odds.fit_residual`, `target="share"` only —
@@ -426,7 +426,7 @@ def build_spec(
     null_seeds: Sequence[int],
     payout_rate: float,
     win_model_ref: Mapping[str, Any],
-    fills: Mapping[str, str] | None = None,
+    fills: Mapping[str, Any] | None = None,
     prior_weight: float = DEFAULT_PRIOR_WEIGHT,
     sigma_prior_weight: float = DEFAULT_SIGMA_PRIOR_WEIGHT,
 ) -> dict[str, Any]:
@@ -491,6 +491,15 @@ class ForecastPriceResult:
     variant_count: int
 
 
+def _fills_for_decision(spec: Mapping[str, Any], decision: str) -> Mapping[str, str] | None:
+    raw = spec.get("fills")
+    if not raw:
+        return None
+    if decision in raw and isinstance(raw[decision], Mapping):
+        return raw[decision]
+    return raw
+
+
 def _fit_one_fold(
     model_name: str,
     decision: str,
@@ -516,7 +525,7 @@ def _fit_one_fold(
         late_factor=float(spec["late_factor"]),
         params=spec["gbm_params"] if model_name == "gbm" else None,
         target="share",
-        fills=spec.get("fills") or None,
+        fills=_fills_for_decision(spec, decision),
     )
     raw_ln = test["ln_share_d"].to_numpy(dtype=float) + fit.residual
     q_hat = renormalize_shares(raw_ln, test["race_id"].to_numpy())
@@ -666,14 +675,18 @@ def score_study(
     if int(workers) > 1 and os.environ.get("HORSETRACK_MP_FORK") == "1" and sys.platform == "linux":
         _FORK_CTX["kept_frames"] = kept_frames
         _FORK_CTX["spec"] = spec
+        by_key: dict[tuple[str, str, str], tuple[pd.DataFrame, dict[str, Any]]] = {}
         try:
             ctx = mp.get_context("fork")
             with ctx.Pool(processes=int(workers), maxtasksperchild=1) as pool:
-                for _d, _m, _q, pred, info in pool.imap_unordered(_fork_worker, jobs):
-                    pred_parts.append(pred)
-                    fit_rows.append(info)
+                for d_o, m_o, q_o, pred, info in pool.imap_unordered(_fork_worker, jobs):
+                    by_key[(d_o, m_o, q_o)] = (pred, info)
         finally:
             _FORK_CTX.clear()
+        for d, m, fold in jobs:
+            pred, info = by_key[(d, m, fold.quarter)]
+            pred_parts.append(pred)
+            fit_rows.append(info)
     elif int(workers) > 1:
         with ThreadPoolExecutor(max_workers=int(workers)) as pool:
             futs = [
@@ -812,19 +825,30 @@ def score_study(
         ret_df_tmp = pd.DataFrame(ret_rows)
         for v in FROZEN_VARIANTS:
             v_rows = ret_df_tmp[(ret_df_tmp["decision"] == d) & (ret_df_tmp["variant"] == v)]
-            fold_metrics = tuple(
-                FoldMetric(
-                    fold=str(row["period"]),
-                    metric="return_per_100",
-                    value=float(row["return_per_100"])
-                    if np.isfinite(row["return_per_100"])
-                    else 0.0,
-                    lo=float(row["lo"]) if np.isfinite(row["lo"]) else 0.0,
-                    hi=float(row["hi"]) if np.isfinite(row["hi"]) else 0.0,
-                    n=int(row["n_bets"]),
+            metrics: list[FoldMetric] = []
+            for _, row in v_rows.iterrows():
+                n_bets = int(row["n_bets"])
+                val = float(row["return_per_100"])
+                if n_bets == 0 or not np.isfinite(val):
+                    continue
+                fold_name = "development" if row["period"] == ALL else str(row["period"])
+                lo = float(row["lo"]) if np.isfinite(row["lo"]) else None
+                hi = float(row["hi"]) if np.isfinite(row["hi"]) else None
+                metrics.append(
+                    FoldMetric(
+                        fold=fold_name,
+                        metric="return_per_100",
+                        value=val,
+                        lo=lo,
+                        hi=hi,
+                        n=n_bets,
+                    )
                 )
-                for _, row in v_rows[v_rows["period"] != ALL].iterrows()
-            )
+                if row["period"] == ALL and "n_meetings" in row and np.isfinite(row["n_meetings"]):
+                    n_m = int(row["n_meetings"])
+                    metrics.append(
+                        FoldMetric("development", "n_meetings", float(n_m), None, None, n_m)
+                    )
             records.append(
                 RunRecord(
                     hypothesis_id=str(spec["hypothesis_id"]),
@@ -839,8 +863,20 @@ def score_study(
                         f"-{spec['scored_quarters'][-1]}"
                     ),
                     components={"model": "win_forecast_price", "variant": v},
-                    params={"decision": d, "variant": v},
-                    metrics=fold_metrics,
+                    params={
+                        "decision": d,
+                        "variant": v,
+                        "leaderboard": {
+                            "kind": "comparator" if v == BOARD_VARIANT else "model",
+                            "pool": "WIN",
+                            "rule": f"flat ¥{float(spec['stake']):.0f} Win when EV >= 1 using {v}",
+                            "selection": "decision_time",
+                            "payout_rate": float(spec["payout_rate"]),
+                            "ci_level": float(spec["bootstrap"]["level"]),
+                            "n_unit": "bets",
+                        },
+                    },
+                    metrics=tuple(metrics),
                     status="scored",
                 )
             )

@@ -351,3 +351,83 @@ def test_score_study_end_to_end_and_worker_determinism(tmp_path: Path, monkeypat
         drop=True
     )
     assert np.allclose(p1["ev"].to_numpy(), p2["ev"].to_numpy(), equal_nan=True)
+
+    # Registry records must include overall development fold, leaderboard metadata, and omit NaN
+    # 0-bet quarters so rows_from_registry can classify them cleanly.
+    from horsetrack.core.eval.leaderboard import rows_from_registry
+
+    records = [r for r in reg.records() if r.family_id == wfp.FAMILY_ID]
+    assert len(records) == 6
+    for rec in records:
+        assert "leaderboard" in rec.params
+        folds = {m.fold for m in rec.metrics}
+        assert "development" in folds
+        for m in rec.metrics:
+            assert math.isfinite(m.value)
+            assert m.n > 0
+    lb_rows = [r for r in rows_from_registry(reg) if r.family_id == wfp.FAMILY_ID]
+    assert len(lb_rows) == 6
+    assert all(r.status != "unmeasured" for r in lb_rows)
+
+
+def test_study_spec_d21_no_hardcoded_member_and_per_decision_fills():
+    from horsetrack.countries.japan.studies import win_forecast_price_run as wfpr
+
+    spec = wfpr.study_spec()
+    assert spec["win_model_ref"] == {"family_id": "japan-gbm-blend-pl-v1", "member": "chosen"}
+    assert "BET" in spec["fills"] and "T-3" in spec["fills"]
+    assert isinstance(spec["fills"]["BET"], dict) and isinstance(spec["fills"]["T-3"], dict)
+    # Per-decision fills helper picks the matching decision mapping
+    assert wfp._fills_for_decision(spec, "BET") == spec["fills"]["BET"]
+    assert wfp._fills_for_decision(spec, "T-3") == spec["fills"]["T-3"]
+
+
+def test_resolve_chosen_win_member_dynamic(tmp_path: Path):
+    from horsetrack.countries.japan.studies import gbm_blend_pl as gbp
+    from horsetrack.countries.japan.studies import win_forecast_price_run as wfpr
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    up_spec = {
+        "family_id": "japan-gbm-blend-pl-v1",
+        "primary_decision": "BET",
+        "members": [{"name": "m_a"}, {"name": "m_b"}],
+        "selection": {"rule": "best_gain_positive_lo", "tie_order": ["m_a", "m_b"]},
+    }
+    up_hash = reg.freeze_family("japan-gbm-blend-pl-v1", up_spec)
+    comp_dir = tmp_path / "reports" / "gbm-blend-pl"
+    comp_dir.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "member": "m_a",
+                "decision": "BET",
+                "reference": gbp.ANCHOR,
+                "metric": "win_ll",
+                "period": "all",
+                "races": 100,
+                "meetings": 10,
+                "gain": 0.002,
+                "lo": 0.001,
+                "hi": 0.003,
+            },
+            {
+                "member": "m_b",
+                "decision": "BET",
+                "reference": gbp.ANCHOR,
+                "metric": "win_ll",
+                "period": "all",
+                "races": 100,
+                "meetings": 10,
+                "gain": 0.008,
+                "lo": 0.006,
+                "hi": 0.010,
+            },
+        ]
+    ).to_parquet(comp_dir / f"japan-gbm-blend-pl-v1-{up_hash[:16]}-comparison.parquet", index=False)
+
+    assert (
+        wfpr.resolve_chosen_win_member(
+            "japan-gbm-blend-pl-v1", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "m_b"
+    )

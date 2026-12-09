@@ -1,7 +1,8 @@
 """Real feature-store runner and CLI for #1330 (calibrated final-odds forecast Win study).
 
-Loads the current #1325 rebuilt market + 13-concept store at BET and T-3, attaches the winning Win
-model's out-of-fold probabilities `p` from `#1307` (or `#1338` if specified), freezes the spec,
+Loads the current #1325 rebuilt market + 13-concept store at BET and T-3, attaches an upstream Win
+model's out-of-fold probabilities `p` (resolved dynamically from the upstream family's private
+comparison table via its frozen selection rule when not specified explicitly), freezes the spec,
 runs `studies.win_forecast_price.score_study`, writes the private report and parquet tables via
 `write_report`, and prints the D21-clean outcome JSON.
 """
@@ -30,6 +31,8 @@ from horsetrack.countries.japan.features import registry as features
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
 from horsetrack.countries.japan.models import final_odds as fm
 from horsetrack.countries.japan.studies import final_odds_run as forun
+from horsetrack.countries.japan.studies import gbm_blend_pl as gbp
+from horsetrack.countries.japan.studies import gbm_challenger as gc
 from horsetrack.countries.japan.studies import win_forecast_price as wfp
 from horsetrack.countries.japan.studies import win_return_run as wrr
 from horsetrack.countries.japan.studies.speed_run import markdown_table
@@ -116,18 +119,63 @@ def resolve_win_predictions(
     return out
 
 
+def resolve_chosen_win_member(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve an upstream Win family's chosen member dynamically at runtime from its private
+    comparison table using its frozen selection rule (no chosen member name in public code)."""
+    upstream_spec = registry.frozen_spec(family_id)
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_spec is None or upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    candidates = [
+        root / "gbm-blend-pl" / f"{stem}-comparison.parquet",
+        root / "gbm-challenger" / f"{stem}-comparison.parquet",
+    ]
+    comp_path = next((p for p in candidates if p.is_file()), None)
+    if comp_path is None:
+        raise FileNotFoundError(
+            f"missing private comparison table for {stem}; checked {[str(p) for p in candidates]}"
+        )
+    table = pd.read_parquet(comp_path)
+    if "metric" in table.columns:
+        table = table[table["metric"] == "win_ll"]
+    if "reference" in table.columns:
+        table = table[table["reference"] == gbp.ANCHOR]
+    chosen = gc.select(table, upstream_spec).member
+    if chosen is None:
+        raise ValueError(f"upstream family {family_id!r} frozen selection rule chose no member")
+    return str(chosen)
+
+
+def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+    by = forun._concepts({"features": spec["features"]})
+    sub_spec = {
+        "decisions": list(spec["decisions"]),
+        "quarters": list(spec["quarters"]),
+        "families": {c: list(cols) for c, cols in by.items()},
+    }
+    return wrr.store_builds(sub_spec)
+
+
 def study_spec(
     *,
     win_family_id: str = "japan-gbm-blend-pl-v1",
-    win_member: str = "blend_depth3_native_nan",
+    win_member: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
-    names, late, fills = _study_features("BET")
+    names, late, _ = _study_features("BET")
+    fills_by_decision = {d: _study_features(d)[2] for d in decisions}
     return wfp.build_spec(
         decisions=decisions,
         features=names,
         late_features=late,
-        fills=fills,
+        fills=fills_by_decision,
         quarters=wrr.scored_quarters(),
         embargo_days=load_country_scheme(COUNTRY).embargo_days,
         penalty_grid=PENALTY_GRID,
@@ -139,7 +187,7 @@ def study_spec(
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         null_seeds=NULL_SEEDS,
         payout_rate=wrr.payout_rate(),
-        win_model_ref={"family_id": win_family_id, "member": win_member},
+        win_model_ref={"family_id": win_family_id, "member": win_member or "chosen"},
     ) | {"sources": list(SOURCES)}
 
 
@@ -269,7 +317,7 @@ def run_study(
     registry: Registry,
     win_model_dir: Path | None = None,
     win_family_id: str = "japan-gbm-blend-pl-v1",
-    win_member: str = "blend_depth3_native_nan",
+    win_member: str | None = None,
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -281,7 +329,14 @@ def run_study(
     spec_hash = registry.freeze_family(wfp.FAMILY_ID, spec)
     say = log or (lambda _m: None)
     counts: dict[str, Any] = {}
+    builds: dict[str, str] = {}
     if load is None:
+        resolved_member = (
+            win_member
+            if win_member is not None
+            else resolve_chosen_win_member(win_family_id, registry=registry)
+        )
+        builds = _store_builds(spec)
         model_root = (
             paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
             if win_model_dir is None
@@ -293,7 +348,7 @@ def run_study(
                 d,
                 model_root=model_root,
                 family_id=win_family_id,
-                member=win_member,
+                member=resolved_member,
                 quarters=list(spec["quarters"]),
             )
             frames[d] = _load_one_decision(spec, d, wp, counts)
@@ -309,6 +364,7 @@ def run_study(
         registry=registry,
         git_sha=git_sha,
         sources=SOURCES,
+        data_builds=builds,
         log=log,
         workers=workers,
     )
@@ -345,8 +401,15 @@ def win_forecast_price_command(
         str, typer.Option("--win-family-id", help="Upstream Win family id.")
     ] = "japan-gbm-blend-pl-v1",
     win_member: Annotated[
-        str, typer.Option("--win-member", help="Upstream Win member name.")
-    ] = "blend_depth3_native_nan",
+        str | None,
+        typer.Option(
+            "--win-member",
+            help=(
+                "Optional explicit upstream Win member; defaults to the upstream family's "
+                "frozen selection."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Run #1330: Win money study with calibrated final-odds forecast at BET and T-3."""
     outcome = run_study(
