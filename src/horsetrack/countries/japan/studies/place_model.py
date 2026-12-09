@@ -16,6 +16,9 @@ Frozen family (`FAMILY_ID`, `japan-place-model-v1`), BET (primary) and T-3:
 from __future__ import annotations
 
 import math
+import multiprocessing as mp
+import os
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -799,6 +802,18 @@ def _calibration_by_band(df: pd.DataFrame, edges: Sequence[float]) -> pd.DataFra
     return pd.DataFrame(rows)
 
 
+_FORK_CTX: dict[str, Any] = {}
+
+
+def _fork_worker(task: tuple[str, str, fs.OuterFold]):
+    d, m, fold = task
+    d_o, m_o, q_o, pred, info = _fit_fold_job(
+        m, d, fold, _FORK_CTX["prepared"][d], _FORK_CTX["spec"]
+    )
+    print(f"[#1342] {d_o} {m_o} {q_o} ({info['seconds']}s)", file=sys.stderr, flush=True)
+    return d_o, m_o, q_o, pred, info
+
+
 def score_study(
     frames: Mapping[str, pd.DataFrame],
     *,
@@ -839,7 +854,18 @@ def score_study(
     say(f"#1342: running {len(jobs)} Place fold fits with workers={workers}")
     by_dec_member: dict[tuple[str, str], list[pd.DataFrame]] = {}
     fit_rows: list[dict[str, Any]] = []
-    if int(workers) > 1:
+    if int(workers) > 1 and os.environ.get("HORSETRACK_MP_FORK") == "1" and sys.platform == "linux":
+        _FORK_CTX["prepared"] = prepared
+        _FORK_CTX["spec"] = spec
+        try:
+            ctx = mp.get_context("fork")
+            with ctx.Pool(processes=int(workers)) as pool:
+                for d, m, _q, pred, info in pool.imap_unordered(_fork_worker, jobs):
+                    by_dec_member.setdefault((d, m), []).append(pred)
+                    fit_rows.append(info)
+        finally:
+            _FORK_CTX.clear()
+    elif int(workers) > 1:
         with ThreadPoolExecutor(max_workers=int(workers)) as pool:
             futs = [
                 pool.submit(_fit_fold_job, m, d, fold, prepared[d], spec) for d, m, fold in jobs
