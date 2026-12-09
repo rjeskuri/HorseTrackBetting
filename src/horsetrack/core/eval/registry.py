@@ -15,6 +15,17 @@ licensed-source runs withheld. ``masked_row`` maps a licensed-source row written
 status shown, to that masked form. A record's ``notes`` (run metadata, such as why a measurement
 could not be made) are outside its variant identity and the summary; a record without notes is
 written without the key, so its line and id are those it had before ``notes`` existed.
+
+Outcome-conditional runs (#1336). A run whose existence depends on a licensed outcome (a study
+appends it only when a scored selection clears a bar, and its label names what was selected)
+carries ``outcome_conditional=True``. ``is_outcome_conditional`` also holds for a record of a
+``LEGACY_OUTCOME_CONDITIONAL`` family whose params carry a ``leaderboard`` block: that family's
+runs could have appended such a record before the mark existed, and one, if appended, carries no
+mark. A conditional run's presence, absence or label would publish the selection's outcome (D21),
+so ``write_summary`` leaves it out as if it had never been appended, and so does the public
+leaderboard (``core.eval.leaderboard``); it stays in the registry and in the private outputs. A
+record whose mark is False is written without the key, so its line and id are those it had before
+the mark existed. The mark is outside the variant identity (``variant_count``).
 """
 
 from __future__ import annotations
@@ -55,6 +66,7 @@ __all__ = [
     "RunRecord",
     "default_registry",
     "is_licensed_record",
+    "is_outcome_conditional",
     "masked_row",
     "summary_dir",
     "summary_stem",
@@ -117,6 +129,9 @@ class RunRecord:
     holdout_open: str | None = None
     owner_signoff: int | None = None
     notes: dict[str, str] | None = None  # run metadata, outside the variant identity
+    # #1336: the run exists only because a licensed outcome cleared a bar, so no public output
+    # shows it; outside the variant identity
+    outcome_conditional: bool = False
 
 
 def _canonical(value: Any) -> str:
@@ -136,12 +151,14 @@ def _spec_hash(spec: dict) -> str:
 
 
 def _record_data(record: RunRecord) -> dict:
-    """The record as its line holds it: ``asdict`` without ``notes`` when they are None, so a
-    record without notes has the id it had before the field existed, and an older line reads back
-    with notes None."""
+    """The record as its line holds it: ``asdict`` without ``notes`` when they are None and
+    without ``outcome_conditional`` when it is False, so such a record has the id it had before
+    those fields existed, and an older line reads back with notes None and unmarked."""
     data = asdict(record)
     if data["notes"] is None:
         del data["notes"]
+    if data["outcome_conditional"] is False:
+        del data["outcome_conditional"]
     return data
 
 
@@ -178,6 +195,24 @@ def is_licensed_record(record: RunRecord) -> bool:
     """Whether ``write_summary`` withholds the run's values: what ``_licensed`` returns, so other
     readers (the leaderboard, #450) withhold exactly the runs the summary withholds."""
     return _licensed(record)
+
+
+# Families whose runs could have appended an outcome-conditional record before the mark existed
+# (#1336): #1306's v1 money row, if one was appended, carries no mark (the registry is
+# append-only, so no record is marked after the fact), so the family is listed whatever its
+# records hold. A record of one of these families (exact id) whose params carry a ``leaderboard``
+# block is conditional; a later study sets the mark and never joins this list.
+LEGACY_OUTCOME_CONDITIONAL = frozenset({"japan-gbm-challenger-v1"})
+
+
+def is_outcome_conditional(record: RunRecord) -> bool:
+    """Whether the run's existence depends on a licensed outcome (#1336), so that no public output
+    shows it: marked (anything but a real False fails closed), or a record of a
+    ``LEGACY_OUTCOME_CONDITIONAL`` family whose params carry a ``leaderboard`` block."""
+    if record.outcome_conditional is not False:
+        return True
+    params = record.params if isinstance(record.params, dict) else {}
+    return record.family_id in LEGACY_OUTCOME_CONDITIONAL and "leaderboard" in params
 
 
 # --------------------------------------------------------------------------- validation
@@ -241,6 +276,8 @@ def _problem(r: RunRecord) -> str | None:
         return f"holdout_open must be a line hash (str), got {r.holdout_open!r}"
     if r.notes is not None and not _names(r.notes):
         return f"notes must be None or map names to strings, got {r.notes!r}"
+    if not isinstance(r.outcome_conditional, bool):
+        return f"outcome_conditional must be a bool, got {r.outcome_conditional!r}"
     try:
         if _record_from(json.loads(_canonical(_record_data(r)))) != r:
             return "the record would not read back unchanged (tuples or non-str keys in params?)"
@@ -336,8 +373,9 @@ def variant_count(records: Iterable[RunRecord]) -> int:
     of runs, failed ones included; a change to params, components, fold_scheme, sources or a
     build's identity, or an added, removed or renamed build, is a new variant even under the
     same label. A later decision, retry or rerun (another status, owner_signoff, metrics,
-    holdout_open, notes, git_sha or ticket, or a refresh of the same builds) is another run in
-    ``records()``, not another variant. ``Registry.family_size`` is this over one family's runs.
+    holdout_open, notes, outcome_conditional, git_sha or ticket, or a refresh of the same builds)
+    is another run in ``records()``, not another variant. ``Registry.family_size`` is this over
+    one family's runs.
     """
     return len(
         {
@@ -608,10 +646,14 @@ def write_summary(registry: Registry, directory: Path | str) -> None:
     variant) and ``withheld (licensed source)`` in place of its status and values. A family's
     file depends on that family's records alone: its public runs in append order, then its
     licensed-source runs in identity order, so the file is the same whatever order those were
-    appended in (a study may append them ranked)."""
+    appended in (a study may append them ranked). An outcome-conditional run
+    (``is_outcome_conditional``, #1336) is left out entirely, so every file is what it would be
+    had the run never been appended: a family of only such runs gets no file and no index line.
+    Reads ``registry.records()`` alone, so a records-only view gets the same summary."""
     families: dict[str, list[RunRecord]] = {}
     for record in registry.records():
-        families.setdefault(record.family_id, []).append(record)
+        if not is_outcome_conditional(record):
+            families.setdefault(record.family_id, []).append(record)
     stems: dict[str, str] = {}
     taken: dict[str, str] = {}
     for family in families:

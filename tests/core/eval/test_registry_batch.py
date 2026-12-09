@@ -75,10 +75,12 @@ def canonical(value) -> str:
 
 def expected_run_id(record: RunRecord) -> str:
     """The run id derived here: sha256 of the record's canonical JSON, no ``notes`` key when
-    they are None (#74's id rule)."""
+    they are None (#74's id rule) and no ``outcome_conditional`` key when it is False (#1336)."""
     data = asdict(record)
     if data["notes"] is None:
         del data["notes"]
+    if data["outcome_conditional"] is False:
+        del data["outcome_conditional"]
     return hashlib.sha256(canonical(data).encode("ascii")).hexdigest()
 
 

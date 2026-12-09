@@ -41,6 +41,8 @@ adopted or rejected by the leaderboard; it orders the options.
 | `class_group`, `odds_band` | the row's stake-capacity cell beside its `pool`, or None (#491) |
 | `capacity` | the cell's capacity stake: (edge, quantile, yen) triples, yen +inf where own money never eats that share of the edge; `capacity_at(edge, quantile=0.5)` reads one |
 | `capacity_note` | why the row carries no capacity, or None |
+| `outcome_conditional` | a bool, default False: the row's run exists only because a licensed outcome cleared a bar (`registry.is_outcome_conditional`, #1336); no public output shows it |
+| `public_variants_searched` | the variants searched the public text shows, at the family size without its outcome-conditional runs, or None when that equals `variants_searched` (#1336) |
 
 A row is checked on construction (`RowRefused`). A row is *measured* when `return_per_100` is set
 and *withheld* when it is marked licensed or its sources name JRDB or JRA-VAN in any spelling
@@ -241,6 +243,14 @@ convention (#451 backfills them).
   and family only. The public variants total still counts withheld families, so the search the
   multiple-testing count discloses is not understated. The public Japan leaderboard is
   `docs/leaderboard/japan.md` (#452).
+- Outcome-conditional rows (#1336): a run a study appends only when a scored selection clears a
+  bar (its presence, absence or label carries the outcome) is marked `outcome_conditional` in the
+  registry, and `rows_from_registry` marks its rows (an adapter's too). The public text and
+  `public_view` are what they would be had those runs never been appended
+  (`without_conditional`): no such row, not even in the withheld list, and every count (each
+  row's variants searched, the family lines, the total, the pools' k), shrunk value and SPA p
+  computed without them. The private text lists and counts them. `write_summary` leaves them out
+  of the committed registry summary the same way.
 - The pooling line: both texts show, outside the table and before it, one line per pool of the
   shown rows (`- TRIO: k 3, Q 0.08, tau² 0; complete pooling: every shrunk value is the pool
   mean`). The sentence appears where tau² is exactly 0 and the pool has more than one row (a

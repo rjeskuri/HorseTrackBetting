@@ -84,9 +84,16 @@ from horsetrack.core.eval.leaderboard import (
     LeaderboardRow,
     shrink,
     to_json,
+    without_conditional,
     write_leaderboard,
 )
-from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
+from horsetrack.core.eval.registry import (
+    Registry,
+    RunRecord,
+    default_registry,
+    is_outcome_conditional,
+    variant_count,
+)
 from horsetrack.core.eval.reports import LicensedOutputInRepo, is_inside, write_report
 from horsetrack.countries.japan.research import pool_depth
 from horsetrack.countries.japan.research.leaderboard_backfill import legacy_rows
@@ -494,12 +501,24 @@ def _build(
     rows = legacy_rows(registry)
     cells = _read_cells(Path(candidate_dir), frozenset(row.option_id for row in rows), named)
     # rows_from_registry gives every row of a family that family's size, so the size is asked
-    # again only for a candidate family with no row (none, or holdout runs only).
+    # again only for a candidate family with no row (none, or holdout runs only). The public
+    # size is the one without the family's outcome-conditional runs (#1336), from its other rows
+    # or, without one, from its other runs.
     sizes = {row.family_id: row.variants_searched for row in rows}
+    public = {row.family_id: row.variants_searched for row in without_conditional(rows)}
     for row in cells.rows:
-        if row.family_id not in sizes:
-            sizes[row.family_id] = max(1, registry.family_size(row.family_id))
-        rows.append(dataclasses.replace(row, variants_searched=sizes[row.family_id]))
+        family = row.family_id
+        if family not in sizes:
+            sizes[family] = max(1, registry.family_size(family))
+        if family not in public:
+            runs = registry.records(family)
+            public[family] = max(1, variant_count(r for r in runs if not is_outcome_conditional(r)))
+        shown = None if public[family] == sizes[family] else public[family]
+        rows.append(
+            dataclasses.replace(
+                row, variants_searched=sizes[family], public_variants_searched=shown
+            )
+        )
     return with_capacity(rows, pool_depth.read_depth_tables(depth_dir)), cells
 
 
