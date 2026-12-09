@@ -93,6 +93,7 @@ from horsetrack.countries.japan.studies.gbm_challenger_run import gbm_challenger
 from horsetrack.countries.japan.studies.gbm_challenger_wave3_run import gbm_challenger_v2_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.training_span_run import training_span_command
+from horsetrack.countries.japan.studies.wide_quinella_run import wide_quinella_command
 from horsetrack.countries.japan.studies.win_return_run import win_return_command
 from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
@@ -123,6 +124,7 @@ japan.command("ability-study")(ability_study_command)
 japan.command("debut-members")(debut_members_command)
 japan.command("training-span")(training_span_command)
 japan.command("win-return")(win_return_command)
+japan.command("wide-quinella")(wide_quinella_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("coverage")(coverage_command)
