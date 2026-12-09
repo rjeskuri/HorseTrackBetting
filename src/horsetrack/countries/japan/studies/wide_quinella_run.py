@@ -28,7 +28,7 @@ import typer
 
 from horsetrack.core import paths
 from horsetrack.core.eval.holdout import _git_sha, development_filter
-from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.board.snapshot import LOGGER_LAG_FILE, load_board_lag
 from horsetrack.countries.japan.features.store import decision_offset
@@ -50,10 +50,48 @@ class RunOutcome:
     report_path: Path
 
 
+def resolve_chosen_ordering(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve #1307's best top-3 ordering dynamically at runtime from its private comparison table
+    (no chosen ordering name hardcoded in public code or frozen specs)."""
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    comp_path = root / "gbm-blend-pl" / f"{stem}-comparison.parquet"
+    if not comp_path.is_file():
+        raise FileNotFoundError(f"missing private comparison table: {comp_path}")
+    table = pd.read_parquet(comp_path)
+    sub = table[(table["decision"] == "BET") & (table["period"] == "all")]
+    if "metric" in sub.columns:
+        sub = sub[sub["metric"] == "top3_ll"]
+    if "reference" in sub.columns:
+        sub = sub[sub["reference"] == "anchor"]
+    sub = sub[np.isfinite(sub["gain"].to_numpy(dtype=float))]
+    if sub.empty:
+        raise ValueError(f"no top3_ll ordering rows found in {comp_path}")
+    best = sub.sort_values(["gain", "member"], ascending=[False, True]).iloc[0]
+    return str(best["member"])
+
+
+def _frame_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+    sub_spec = {
+        "decisions": list(spec["decisions"]),
+        "quarters": list(spec["quarters"]),
+        "families": {},
+    }
+    return wrr.store_builds(sub_spec)
+
+
 def study_spec(
     *,
     ordering_family_id: str = "japan-gbm-blend-pl-v1",
-    ordering_name: str = "order_chosen_discounted",
+    ordering_name: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
     return wq.build_spec(
@@ -63,37 +101,60 @@ def study_spec(
         margins=wq.DEFAULT_MARGINS,
         odds_edges=PAIR_ODDS_EDGES,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
-        ordering_ref={"family_id": ordering_family_id, "ordering": ordering_name},
+        ordering_ref={"family_id": ordering_family_id, "ordering": ordering_name or "chosen"},
     ) | {"sources": list(SOURCES)}
 
 
-def _resolve_ordering_base(decision: str, model_root: Path, family_id: str) -> Path:
+def _resolve_ordering_base(
+    decision: str,
+    model_root: Path,
+    family_id: str,
+    *,
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
+) -> Path:
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing #1307 ordering dir: {dec_dir}")
+    pinned = upstream_hash
+    if pinned is None and registry is not None:
+        pinned = registry.frozen_spec_hash(family_id)
+    if pinned is not None:
+        base = dec_dir / f"{family_id}-{pinned[:16]}"
+        if not base.is_dir():
+            raise FileNotFoundError(f"missing pinned #1307 ordering dir: {base}")
+        return base
     candidates = sorted(
         (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-        key=lambda p: p.stat().st_mtime,
+        key=lambda p: p.name,
     )
     if not candidates:
-        candidates = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-            key=lambda p: p.stat().st_mtime,
-        )
-    return candidates[-1] if candidates else dec_dir
+        raise FileNotFoundError(f"no #1307 ordering dir matching {family_id}-* under {dec_dir}")
+    return candidates[-1]
 
 
 def _load_ordering(
-    decision: str, *, model_root: Path, family_id: str, ordering: str, quarters: list[str]
+    decision: str,
+    *,
+    model_root: Path,
+    family_id: str,
+    ordering: str,
+    quarters: list[str],
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    base = _resolve_ordering_base(decision, model_root, family_id)
+    base = _resolve_ordering_base(
+        decision, model_root, family_id, registry=registry, upstream_hash=upstream_hash
+    )
     pair_parts, runner_parts = [], []
     for q in quarters:
         pf = base / q / f"{ordering}-pairs.parquet"
         tf = base / q / f"{ordering}-top3.parquet"
         sf = base / q / f"{ordering}-stages.json"
         if not pf.is_file() or not tf.is_file():
-            continue
+            raise FileNotFoundError(
+                f"missing quarter {q} #1307 ordering exports for {ordering}: {pf}"
+            )
         pair_parts.append(pd.read_parquet(pf))
         t_df = pd.read_parquet(tf, columns=["race_id", "horse_id", "u"])
         if sf.is_file():
@@ -221,11 +282,22 @@ def _latest_tn_pair_board(
 
 
 def _load_decision_data(
-    spec: Mapping[str, Any], decision: str, *, model_root: Path, family_id: str, ordering: str
+    spec: Mapping[str, Any],
+    decision: str,
+    *,
+    model_root: Path,
+    family_id: str,
+    ordering: str,
+    registry: Registry | None = None,
 ) -> dict[str, pd.DataFrame]:
     quarters = list(spec["quarters"])
     pl_pairs, pl_runners = _load_ordering(
-        decision, model_root=model_root, family_id=family_id, ordering=ordering, quarters=quarters
+        decision,
+        model_root=model_root,
+        family_id=family_id,
+        ordering=ordering,
+        quarters=quarters,
+        registry=registry,
     )
     years = sorted({int(q[:4]) for q in quarters})
     lag_path = paths.reports_dir() / LOGGER_LAG_FILE
@@ -442,13 +514,45 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _failed_records(
+    error: str, git_sha: str, builds: dict[str, str], spec: Mapping[str, Any]
+) -> list[RunRecord]:
+    scored_qs = list(spec.get("scored_quarters") or spec["quarters"][1:])
+    fold_scheme = (
+        f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}"
+        if scored_qs
+        else "expanding_quarterly"
+    )
+    return [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=str(spec["family_id"]),
+            variant=f"{pool}:{variant}:m{float(margin):.2f}:{d}",
+            ticket=int(spec["ticket"]),
+            git_sha=git_sha,
+            data_builds=dict(builds),
+            sources=SOURCES,
+            fold_scheme=fold_scheme,
+            components={"model": "wide_quinella", "pool": pool, "variant": variant},
+            params={"decision": d, "pool": pool, "variant": variant, "margin": float(margin)},
+            metrics=(),
+            status="failed",
+            notes={"error": error},
+        )
+        for d in spec["decisions"]
+        for pool in spec["pools"]
+        for variant in wq.VARIANTS
+        for margin in spec["margins"]
+    ]
+
+
 def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
     ordering_model_dir: Path | None = None,
     ordering_family_id: str = "japan-gbm-blend-pl-v1",
-    ordering_name: str = "order_chosen_discounted",
+    ordering_name: str | None = None,
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, dict[str, pd.DataFrame]]] | None = None,
     log: Callable[[str], None] | None = None,
@@ -462,35 +566,53 @@ def run_study(
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(wq.FAMILY_ID, spec)
     say = log or (lambda _m: None)
-    if load is None:
-        model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
-            if ordering_model_dir is None
-            else Path(ordering_model_dir)
-        )
-        data = {
-            d: _load_decision_data(
-                spec,
-                d,
-                model_root=model_root,
-                family_id=ordering_family_id,
-                ordering=ordering_name,
+    builds: dict[str, str] = {}
+    try:
+        if load is None:
+            resolved_ordering = (
+                ordering_name
+                if ordering_name is not None
+                else resolve_chosen_ordering(ordering_family_id, registry=registry)
             )
+            builds = _frame_builds(spec)
+            model_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
+                if ordering_model_dir is None
+                else Path(ordering_model_dir)
+            )
+            data = {
+                d: _load_decision_data(
+                    spec,
+                    d,
+                    model_root=model_root,
+                    family_id=ordering_family_id,
+                    ordering=resolved_ordering,
+                    registry=registry,
+                )
+                for d in spec["decisions"]
+            }
+        else:
+            data = load(spec)
+        counts = {
+            d: {
+                "quinella_rows": len(data[d][wq.QUINELLA]),
+                "wide_rows": len(data[d][wq.WIDE]),
+            }
             for d in spec["decisions"]
         }
-    else:
-        data = load(spec)
-    counts = {
-        d: {
-            "quinella_rows": len(data[d][wq.QUINELLA]),
-            "wide_rows": len(data[d][wq.WIDE]),
-        }
-        for d in spec["decisions"]
-    }
-    say(f"pair frames: {json.dumps(counts, sort_keys=True)}")
-    result = wq.score_study(
-        data, spec=spec, registry=registry, git_sha=git_sha, sources=SOURCES, log=log
-    )
+        say(f"pair frames: {json.dumps(counts, sort_keys=True)}")
+        result = wq.score_study(
+            data,
+            spec=spec,
+            registry=registry,
+            git_sha=git_sha,
+            sources=SOURCES,
+            data_builds=builds,
+            log=log,
+        )
+    except Exception as exc:
+        registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
+        raise
     about = {
         "family": f"`{wq.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": wq.HYPOTHESIS_ID,
@@ -520,8 +642,14 @@ def wide_quinella_command(
         str, typer.Option("--ordering-family-id", help="Upstream #1307 family id.")
     ] = "japan-gbm-blend-pl-v1",
     ordering_name: Annotated[
-        str, typer.Option("--ordering-name", help="Upstream #1307 ordering name.")
-    ] = "order_chosen_discounted",
+        str | None,
+        typer.Option(
+            "--ordering-name",
+            help=(
+                "Optional upstream #1307 ordering; defaults to the best top-3 ordering at runtime."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Run #1344: Wide and Quinella pair-pool study at BET and T-3."""
     outcome = run_study(

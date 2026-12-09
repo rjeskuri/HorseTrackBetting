@@ -41,7 +41,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1344
-FAMILY_ID = "japan-wide-quinella-v1"
+FAMILY_ID = "japan-wide-quinella-v2"
 HYPOTHESIS_ID = "E1344"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -639,10 +639,12 @@ def _money_row(
     bet = stake > 0
     n_bets = int(bet.sum())
     bet_races = int(pd.unique(df["race_id"].to_numpy()[bet]).size) if n_bets else 0
+    bet_meetings = int(pd.unique(df["meeting_id"].to_numpy()[bet]).size) if n_bets else 0
     skip_rate = 1.0 - (bet_races / max(total_races, 1))
     out: dict[str, Any] = {
         "n_bets": n_bets,
         "n_races": bet_races,
+        "n_meetings": bet_meetings,
         "skip_rate": float(skip_rate),
         "staked": float(stake[bet].sum()) if n_bets else 0.0,
         "received": float(got[bet].sum()) if n_bets else 0.0,
@@ -903,6 +905,27 @@ def score_study(
                         }
                     )
                     # Record registry entry for this (decision, pool, variant, margin)
+                    f_metrics: list[FoldMetric] = []
+                    n_b = int(mr["n_bets"])
+                    val = float(mr["return_per_100"])
+                    if n_b > 0 and np.isfinite(val):
+                        lo_v = float(mr["lo"]) if np.isfinite(mr["lo"]) else None
+                        hi_v = float(mr["hi"]) if np.isfinite(mr["hi"]) else None
+                        f_metrics.append(
+                            FoldMetric(
+                                fold="development",
+                                metric="return_per_100",
+                                value=val,
+                                lo=lo_v,
+                                hi=hi_v,
+                                n=n_b,
+                            )
+                        )
+                        n_m = int(mr.get("n_meetings", 0))
+                        if n_m > 0:
+                            f_metrics.append(
+                                FoldMetric("development", "n_meetings", float(n_m), None, None, n_m)
+                            )
                     records.append(
                         RunRecord(
                             hypothesis_id=str(spec["hypothesis_id"]),
@@ -919,19 +942,20 @@ def score_study(
                                 "pool": pool,
                                 "variant": variant,
                                 "margin": margin,
+                                "leaderboard": {
+                                    "kind": "model",
+                                    "pool": pool,
+                                    "rule": (
+                                        f"flat ¥{float(spec['stake']):.0f} {pool} when "
+                                        f"EV >= {1.0 + margin:.2f} using {variant}"
+                                    ),
+                                    "selection": "decision_time",
+                                    "payout_rate": float(rate),
+                                    "ci_level": float(spec["bootstrap"]["level"]),
+                                    "n_unit": "bets",
+                                },
                             },
-                            metrics=(
-                                FoldMetric(
-                                    fold=ALL,
-                                    metric="return_per_100",
-                                    value=float(mr["return_per_100"])
-                                    if np.isfinite(mr["return_per_100"])
-                                    else 0.0,
-                                    lo=float(mr["lo"]) if np.isfinite(mr["lo"]) else 0.0,
-                                    hi=float(mr["hi"]) if np.isfinite(mr["hi"]) else 0.0,
-                                    n=int(mr["n_bets"]),
-                                ),
-                            ),
+                            metrics=tuple(f_metrics),
                             status="scored",
                         )
                     )

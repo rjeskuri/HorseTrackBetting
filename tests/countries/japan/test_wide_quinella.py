@@ -308,3 +308,104 @@ def test_wide_quinella_score_study_end_to_end(tmp_path: Path, monkeypatch):
     assert set(res.returns["margin"]) == {0.00, 0.04, 0.08, 0.12, 0.18}
     assert "skip_rate" in res.returns.columns
     assert "bets_for_5pct_power" in res.returns.columns
+    assert "n_meetings" in res.returns.columns
+
+    # Registry records must include leaderboard metadata and omit non-finite 0-bet rows.
+    records = [r for r in reg.records() if r.family_id == wq.FAMILY_ID]
+    assert len(records) == 40
+    for rec in records:
+        assert "leaderboard" in rec.params
+        for m in rec.metrics:
+            assert m.fold == "development"
+            assert np.isfinite(m.value)
+            assert m.n > 0
+
+
+def test_wide_quinella_runner_d21_pinning_and_failed_records(tmp_path: Path):
+    import json
+    import os
+
+    from horsetrack.countries.japan.studies import wide_quinella_run as wqr
+
+    assert wq.FAMILY_ID == "japan-wide-quinella-v2"
+    spec = wqr.study_spec()
+    assert spec["ordering_ref"] == {"family_id": "japan-gbm-blend-pl-v1", "ordering": "chosen"}
+
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    up_hash = reg.freeze_family("japan-gbm-blend-pl-v1", {"family_id": "japan-gbm-blend-pl-v1"})
+    comp_dir = tmp_path / "reports" / "gbm-blend-pl"
+    comp_dir.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_a",
+                "gain": 0.01,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_b",
+                "gain": 0.04,
+            },
+        ]
+    ).to_parquet(comp_dir / f"japan-gbm-blend-pl-v1-{up_hash[:16]}-comparison.parquet", index=False)
+    assert (
+        wqr.resolve_chosen_ordering(
+            "japan-gbm-blend-pl-v1", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "ord_b"
+    )
+
+    model_root = tmp_path / "models" / "gbm_softmax"
+    pinned_dir = model_root / "BET" / f"japan-gbm-blend-pl-v1-{up_hash[:16]}"
+    newer_dir = model_root / "BET" / "japan-gbm-blend-pl-v1-ffffffffffffffff"
+    for d, val in ((pinned_dir, 0.12), (newer_dir, 0.88)):
+        q_dir = d / "2021Q2"
+        q_dir.mkdir(parents=True)
+        pd.DataFrame(
+            {"race_id": ["r1"], "horse_id_i": ["h1"], "horse_id_j": ["h2"], "p_top2": [val]}
+        ).to_parquet(q_dir / "ord_b-pairs.parquet", index=False)
+        pd.DataFrame({"race_id": ["r1"], "horse_id": ["h1"], "u": [val]}).to_parquet(
+            q_dir / "ord_b-top3.parquet", index=False
+        )
+        (q_dir / "ord_b-stages.json").write_text(json.dumps({"gammas": [0.9, 0.8]}), "utf-8")
+    os.utime(pinned_dir, (1_700_000_000, 1_700_000_000))
+    os.utime(newer_dir, (1_800_000_000, 1_800_000_000))
+
+    pairs, runners = wqr._load_ordering(
+        "BET",
+        model_root=model_root,
+        family_id="japan-gbm-blend-pl-v1",
+        ordering="ord_b",
+        quarters=["2021Q2"],
+        registry=reg,
+    )
+    assert pairs["p_top2"].tolist() == [0.12]
+    assert runners["gamma_2"].tolist() == [0.9]
+
+    with pytest.raises(FileNotFoundError, match="2021Q3"):
+        wqr._load_ordering(
+            "BET",
+            model_root=model_root,
+            family_id="japan-gbm-blend-pl-v1",
+            ordering="ord_b",
+            quarters=["2021Q2", "2021Q3"],
+            registry=reg,
+        )
+
+    reg_fail = Registry(tmp_path / "reg_fail.jsonl", holdout_log=tmp_path / "holdout_fail.jsonl")
+
+    def _boom(_spec):
+        raise RuntimeError("wq boom")
+
+    with pytest.raises(RuntimeError, match="wq boom"):
+        wqr.run_study(out_dir=tmp_path / "out", registry=reg_fail, spec=spec, load=_boom)
+    failed = [r for r in reg_fail.records() if r.family_id == wq.FAMILY_ID]
+    assert len(failed) == 40
+    assert all(r.status == "failed" for r in failed)
