@@ -169,7 +169,7 @@ def test_ev_margin_selection_and_skip_rate_and_study_e2e(tmp_path: Path, monkeyp
         quarters=("2021Q1", "2021Q2", "2021Q3"),
         margins=(0.00, 0.03, 0.06, 0.10, 0.15),
         bootstrap={"n_boot": 50, "level": 0.95, "seed": 1331},
-        upstream_ref={"family_id": "japan-win-forecast-price-v1", "variant": "gbm_calibrated"},
+        upstream_ref={"family_id": "japan-win-forecast-price-v2", "variant": "chosen"},
     )
     assert spec["variant_count"] == 3 * 5 * 2
     reg = Registry(tmp_path / "registry.jsonl", holdout_log=tmp_path / "holdout.jsonl")
@@ -224,7 +224,7 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
             {
                 "decision": "BET",
                 "period": "all",
-                "variant": "ridge_calibrated",
+                "variant": "cand_a_calibrated",
                 "n_bets": 100,
                 "lo": 90.0,
                 "return_per_100": 95.0,
@@ -232,7 +232,7 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
             {
                 "decision": "BET",
                 "period": "all",
-                "variant": "gbm_calibrated",
+                "variant": "cand_b_calibrated",
                 "n_bets": 100,
                 "lo": 96.0,
                 "return_per_100": 103.0,
@@ -245,7 +245,7 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
         rsr.resolve_chosen_forecast_variant(
             "japan-win-forecast-price-v2", registry=reg, reports_root=tmp_path / "reports"
         )
-        == "gbm_calibrated"
+        == "cand_b_calibrated"
     )
 
     f_root = tmp_path / "models" / "win_forecast_price"
@@ -262,6 +262,12 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
         == pinned_dir
     )
 
+    reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
+    with pytest.raises(FileNotFoundError, match="not frozen"):
+        rsr._resolve_forecast_base(
+            f_root, "BET", family_id="japan-win-forecast-price-v2", registry=reg_empty
+        )
+
     with pytest.raises(FileNotFoundError):
         rsr._resolve_forecast_base(f_root, "BET", family_id="japan-missing-family-v1")
 
@@ -275,3 +281,35 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
     failed = [r for r in reg_fail.records() if r.family_id == rs.FAMILY_ID]
     assert len(failed) == 30
     assert all(r.status == "failed" for r in failed)
+    assert all("leaderboard" in r.params for r in failed)
+
+
+def test_selectivity_nan_entropy_tertiles_and_non_starter_refund() -> None:
+    """M5, M6, M8 regressions: all-NaN race has NaN entropy, NaN tertiles are 'missing' not
+    'high', and non-starter refunds do not shrink sd_per_bet."""
+    df_ent = pd.DataFrame({"race_id": ["r1", "r1", "r2", "r2"], "q_d": [0.6, 0.4, np.nan, np.nan]})
+    ent = rs.race_board_entropy(df_ent)
+    assert np.isfinite(ent.loc["r1"]) and np.isnan(ent.loc["r2"])
+
+    df_ref = pd.DataFrame(
+        {
+            "race_id": ["r1", "r2", "r3"],
+            "meeting_id": ["m1", "m2", "m3"],
+            "won": [True, False, False],
+            "starter": [True, True, False],
+            "win_dividend": [400.0, np.nan, np.nan],
+        }
+    )
+    s_with_scr = rs.summarise_policy(
+        df_ref,
+        np.array([100.0, 100.0, 100.0]),
+        eligible_races=3,
+        boot={"n_boot": 50, "level": 0.95, "seed": 1},
+    )
+    s_no_scr = rs.summarise_policy(
+        df_ref.iloc[:2],
+        np.array([100.0, 100.0]),
+        eligible_races=2,
+        boot={"n_boot": 50, "level": 0.95, "seed": 1},
+    )
+    assert np.isclose(s_with_scr["sd_per_bet"], s_no_scr["sd_per_bet"], atol=1e-12)

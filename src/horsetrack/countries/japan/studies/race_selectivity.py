@@ -73,10 +73,13 @@ def quarter_labels(race_date: Any) -> np.ndarray:
 
 
 def race_board_entropy(df: pd.DataFrame) -> pd.Series:
-    """Shannon entropy -sum q_d ln q_d per race from decision-time shares."""
-    q = np.clip(df["q_d"].to_numpy(dtype=float), 1e-12, 1.0)
-    ent = -q * np.log(q)
-    return pd.Series(ent, index=df.index).groupby(df["race_id"]).sum()
+    """Shannon entropy -sum q_d ln q_d per race from decision-time shares (NaN for races with no
+    finite positive share)."""
+    raw_q = df["q_d"].to_numpy(dtype=float)
+    ok = np.isfinite(raw_q) & (raw_q > 0.0)
+    q = np.where(ok, np.clip(raw_q, 1e-12, 1.0), np.nan)
+    ent = np.where(ok, -q * np.log(q), np.nan)
+    return pd.Series(ent, index=df.index).groupby(df["race_id"]).sum(min_count=1)
 
 
 def structural_eligible_mask(df: pd.DataFrame) -> np.ndarray:
@@ -107,9 +110,12 @@ def fit_tertile_cutpoints_oof(
 def _winner_gain_by_race(df: pd.DataFrame, ref_col: str) -> pd.Series:
     """Per-race winner log-loss gain = loss(ref_col) - loss(p) (positive: model beats ref)."""
     won = df["won"].to_numpy(dtype=bool)
-    p = np.clip(df["p"].to_numpy(dtype=float), 1e-12, 1.0)
-    r = np.clip(df[ref_col].to_numpy(dtype=float), 1e-12, 1.0)
-    gain = (-np.log(r) - (-np.log(p)))[won]
+    raw_p = df["p"].to_numpy(dtype=float)
+    raw_r = df[ref_col].to_numpy(dtype=float)
+    ok = np.isfinite(raw_p) & (raw_p > 0.0) & np.isfinite(raw_r) & (raw_r > 0.0)
+    p = np.where(ok, np.clip(raw_p, 1e-12, 1.0), np.nan)
+    r = np.where(ok, np.clip(raw_r, 1e-12, 1.0), np.nan)
+    gain = np.where(ok, -np.log(r) - (-np.log(p)), np.nan)[won]
     w_rids = df["race_id"].to_numpy()[won]
     return pd.Series(gain).groupby(w_rids, sort=False).mean()
 
@@ -119,7 +125,7 @@ def fit_segment_gates_oof(
 ) -> dict[tuple[str, str], tuple[bool, bool]]:
     """For each `(class_tier, surface)` segment, compute strictly on quarters `< quarter` whether:
     - `point_positive`: mean OOF gain vs `q_final` > 0
-    - `bound_positive`: one-sided meeting-bootstrap lower bound vs `q_final` > 0."""
+    - `bound_positive`: meeting-bootstrap lower bound vs `q_final` > 0."""
     prior = df[(df["quarter"].astype(str) < str(quarter)) & structural_eligible_mask(df)]
     if prior.empty:
         raise ValueError(f"no earlier eligible rows before {quarter}")
@@ -133,13 +139,14 @@ def fit_segment_gates_oof(
     out: dict[tuple[str, str], tuple[bool, bool]] = {}
     for (cls, surf), g_idx in meta.groupby(["class_tier", "surface"], sort=True).groups.items():
         sub_g = gain_r.loc[g_idx].dropna()
-        if len(sub_g) < 2:
+        m_sub = meta["meeting_id"].reindex(sub_g.index)
+        if len(sub_g) < 2 or int(m_sub.nunique()) < 2:
             out[(str(cls), str(surf))] = (False, False)
             continue
         pt_pos = float(sub_g.mean()) > 0.0
         iv = paired_bootstrap(
             sub_g,
-            meta["meeting_id"],
+            m_sub,
             n_boot=int(boot["n_boot"]),
             level=float(boot["level"]),
             seed=int(boot["seed"]),
@@ -171,10 +178,16 @@ def summarise_policy(
         seed=int(boot["seed"]),
     )
     got = wr.receipts(df, stake)
-    bet = stake > 0
-    n_bets = int(bet.sum())
-    sd_bet = float(np.std(got[bet] / stake[bet], ddof=1)) if n_bets > 1 else np.nan
-    power = float((1.96 * sd_bet / 0.05) ** 2) if (np.isfinite(sd_bet) and sd_bet > 0) else np.nan
+    starter = (
+        df["starter"].to_numpy(dtype=bool) if "starter" in df.columns else np.ones(len(df), bool)
+    )
+    settled = (stake > 0) & starter
+    n_settled = int(settled.sum())
+    sd_bet = float(np.std(got[settled] / stake[settled], ddof=1)) if n_settled > 1 else np.nan
+    z_power = 1.6448536269514722 + 0.8416212335729143
+    power = (
+        float((z_power * sd_bet / 0.05) ** 2) if (np.isfinite(sd_bet) and sd_bet > 0) else np.nan
+    )
     skip_rate = 1.0 - (int(s["n_races"]) / max(int(eligible_races), 1))
     return {
         **s,
@@ -202,7 +215,11 @@ def segment_diagnostic(df: pd.DataFrame, *, boot: Mapping[str, Any]) -> pd.DataF
                 continue
             m = elig["quarter"].astype(str) == q
             v = elig.loc[m, col].to_numpy(dtype=float)
-            elig.loc[m, t_col] = np.where(v <= c1, "low", np.where(v <= c2, "mid", "high"))
+            elig.loc[m, t_col] = np.where(
+                ~np.isfinite(v),
+                "missing",
+                np.where(v <= c1, "low", np.where(v <= c2, "mid", "high")),
+            )
 
     scored = elig[elig["quarter"].astype(str) > quarters[0]] if len(quarters) > 1 else elig
     meta = scored.groupby("race_id", sort=False).agg(
@@ -225,12 +242,15 @@ def segment_diagnostic(df: pd.DataFrame, *, boot: Mapping[str, Any]) -> pd.DataF
             "board_age_s_tertile",
         ):
             for seg_val, idx in meta.groupby(dim, sort=True).groups.items():
+                if str(seg_val) in ("missing", "burn_in"):
+                    continue
                 sub_g = gain_r.reindex(idx).dropna()
-                if len(sub_g) < 2:
+                m_sub = meta["meeting_id"].reindex(sub_g.index)
+                if len(sub_g) < 2 or int(m_sub.nunique()) < 2:
                     continue
                 iv = paired_bootstrap(
                     sub_g,
-                    meta["meeting_id"],
+                    m_sub,
                     n_boot=int(boot["n_boot"]),
                     level=float(boot["level"]),
                     seed=int(boot["seed"]),
@@ -248,6 +268,30 @@ def segment_diagnostic(df: pd.DataFrame, *, boot: Mapping[str, Any]) -> pd.DataF
                     }
                 )
     return pd.DataFrame(rows)
+
+
+def record_params(
+    spec: Mapping[str, Any], *, decision: str, gate: str, margin: float
+) -> dict[str, Any]:
+    """Canonical RunRecord `params` (including `leaderboard`) shared by scored and failed records
+    so `Registry.family_size` stays stable across retries."""
+    return {
+        "decision": str(decision),
+        "gate": str(gate),
+        "margin": float(margin),
+        "leaderboard": {
+            "kind": "model",
+            "pool": "WIN",
+            "rule": (
+                f"flat ¥{float(spec['stake']):.0f} Win under {gate} "
+                f"when EV >= {1.0 + float(margin):.2f}"
+            ),
+            "selection": "decision_time",
+            "payout_rate": 0.80,
+            "ci_level": float(spec["bootstrap"]["level"]),
+            "n_unit": "bets",
+        },
+    }
 
 
 def build_spec(
@@ -405,23 +449,7 @@ def score_study(
                         sources=tuple(sources),
                         fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                         components={"model": "race_selectivity", "gate": gate},
-                        params={
-                            "decision": d,
-                            "gate": gate,
-                            "margin": margin,
-                            "leaderboard": {
-                                "kind": "model",
-                                "pool": "WIN",
-                                "rule": (
-                                    f"flat ¥{float(spec['stake']):.0f} Win under {gate} "
-                                    f"when EV >= {1.0 + margin:.2f}"
-                                ),
-                                "selection": "decision_time",
-                                "payout_rate": 0.80,
-                                "ci_level": float(spec["bootstrap"]["level"]),
-                                "n_unit": "bets",
-                            },
-                        },
+                        params=record_params(spec, decision=d, gate=gate, margin=margin),
                         metrics=tuple(f_metrics),
                         status="scored",
                     )
@@ -447,5 +475,5 @@ def score_study(
         returns=pd.DataFrame(ret_rows),
         gates_by_quarter=pd.DataFrame(gate_rows),
         artifacts=pd.DataFrame(artifact_rows),
-        variant_count=int(spec["variant_count"]),
+        variant_count=registry.family_size(str(spec["family_id"])),
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections.abc import Callable, Mapping
@@ -69,13 +70,34 @@ def resolve_chosen_forecast_variant(
     return str(best["variant"])
 
 
-def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+def _files_digest(file_paths: list[Path]) -> str:
+    h = hashlib.sha256()
+    for p in sorted(file_paths):
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{p.name}:{st.st_size}:{int(st.st_mtime)}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _store_builds(
+    spec: Mapping[str, Any],
+    *,
+    upstream_family: str | None = None,
+    upstream_hash: str | None = None,
+) -> dict[str, str]:
     sub_spec = {
         "decisions": list(spec["decisions"]),
         "quarters": list(spec["quarters"]),
         "families": {"market": ["win_board_age_s"]},
     }
-    return wrr.store_builds(sub_spec)
+    builds = wrr.store_builds(sub_spec)
+    years = sorted({int(q[:4]) for q in spec["quarters"]})
+    card_files = [frame_dir() / "runners" / "card" / f"{y:04d}.parquet" for y in years]
+    if any(p.is_file() for p in card_files):
+        builds["frame_card"] = _files_digest(card_files)
+    if upstream_family and upstream_hash:
+        builds[f"upstream:{upstream_family}"] = upstream_hash[:16]
+    return builds
 
 
 def study_spec(
@@ -116,18 +138,16 @@ def _resolve_forecast_base(
     pinned = upstream_hash
     if pinned is None and registry is not None:
         pinned = registry.frozen_spec_hash(family_id)
+        if pinned is None:
+            raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
     if pinned is not None:
         base = dec_dir / f"{family_id}-{pinned[:16]}"
         if not base.is_dir():
             raise FileNotFoundError(f"missing pinned #1330 export dir: {base}")
         return base
-    candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
-        key=lambda p: p.name,
+    raise FileNotFoundError(
+        f"cannot resolve {family_id!r} under {dec_dir} without upstream_hash or frozen registry"
     )
-    if not candidates:
-        raise FileNotFoundError(f"no #1330 export dir matching {family_id}-* under {dec_dir}")
-    return candidates[-1]
 
 
 def _load_decision_frame(
@@ -176,13 +196,18 @@ def _load_decision_frame(
         )
         mkt_parts.append(mkt)
         card_path = frame_dir() / "runners" / "card" / f"{year}.parquet"
-        if card_path.is_file():
-            names = pq.read_schema(card_path).names
-            cols = [c for c in ("race_id", "surface", "race_class", "grade") if c in names]
-            card = pq.read_table(
-                card_path, columns=cols, filters=[("race_id", "in", races)]
-            ).to_pandas()
-            card_parts.append(card.drop_duplicates("race_id"))
+        if not card_path.is_file():
+            raise FileNotFoundError(
+                f"missing card frame block for jump/segment slicing: {card_path}"
+            )
+        names = pq.read_schema(card_path).names
+        cols = [c for c in ("race_id", "surface", "race_class", "grade") if c in names]
+        if "surface" not in cols:
+            raise KeyError(f"card block {card_path} missing surface column")
+        card = pq.read_table(
+            card_path, columns=cols, filters=[("race_id", "in", races)]
+        ).to_pandas()
+        card_parts.append(card.drop_duplicates("race_id"))
 
     runs_all = pd.concat(run_parts, ignore_index=True)
     yp_all = pd.concat(yp_parts, ignore_index=True)
@@ -190,29 +215,25 @@ def _load_decision_frame(
     for t in (runs_all, yp_all, mkt_all):
         t["race_id"] = t["race_id"].astype(str)
         t["horse_id"] = t["horse_id"].astype(str)
-    df = df.merge(runs_all, on=list(KEYS), how="left", validate="one_to_one")
+    # Enforce development_filter strictly via inner join on runs_all
+    df = df.merge(runs_all, on=list(KEYS), how="inner", validate="one_to_one")
     df = df.merge(yp_all, on=list(KEYS), how="left", validate="one_to_one")
     df = df.merge(mkt_all, on=list(KEYS), how="left", validate="one_to_one")
-    if card_parts:
-        card_all = pd.concat(card_parts, ignore_index=True).drop_duplicates("race_id")
-        card_all["race_id"] = card_all["race_id"].astype(str)
-        df = df.merge(card_all, on="race_id", how="left")
+    card_all = pd.concat(card_parts, ignore_index=True).drop_duplicates("race_id")
+    card_all["race_id"] = card_all["race_id"].astype(str)
+    df = df.merge(card_all, on="race_id", how="left")
 
-    surf_raw = (
-        df["surface"].astype(str).str.lower()
-        if "surface" in df.columns
-        else pd.Series("turf", index=df.index)
+    surf_raw = df["surface"].astype(str).str.lower()
+    df["is_jump"] = surf_raw.str.contains("jump|obstacle|steeplechase|障害", regex=True, na=False)
+    df["surface"] = np.where(surf_raw.str.contains("dirt|ダ", regex=True, na=False), "dirt", "turf")
+    cls_text = (
+        df["race_class"].fillna("").astype(str)
+        if "race_class" in df.columns
+        else pd.Series("", index=df.index)
     )
-    df["is_jump"] = surf_raw.isin(["jump", "obstacle", "steeplechase", "障害"])
-    df["surface"] = np.where(surf_raw.str.contains("dirt|ダ"), "dirt", "turf")
-    cls_col = (
-        "race_class" if "race_class" in df.columns else ("grade" if "grade" in df.columns else None)
-    )
-    df["class_tier"] = (
-        df[cls_col].map(_classify_tier)
-        if cls_col
-        else pd.Series("allowance_conditions", index=df.index)
-    )
+    if "grade" in df.columns:
+        cls_text = cls_text + " " + df["grade"].fillna("").astype(str)
+    df["class_tier"] = cls_text.map(_classify_tier)
     df["meeting_id"] = (
         pd.to_datetime(df["race_date"]).dt.strftime("%Y-%m-%d") + ":" + df["venue"].astype(str)
     )
@@ -222,15 +243,16 @@ def _load_decision_frame(
     df["win_dividend"] = pd.to_numeric(df["y_win_dividend"], errors="coerce")
     df["board_age_s"] = pd.to_numeric(df["win_board_age_s"], errors="coerce")
 
-    # Race-normalized q_d and q_final
-    inv_d = np.where(df["odds_d"] > 0, 1.0 / df["odds_d"], 0.0)
-    df["q_d"] = inv_d / df.groupby("race_id")["odds_d"].transform(
-        lambda s: np.nansum(1.0 / s[s > 0])
-    )
-    inv_f = np.where(df["final_odds"] > 0, 1.0 / df["final_odds"], 0.0)
-    df["q_final"] = inv_f / df.groupby("race_id")["final_odds"].transform(
-        lambda s: np.nansum(1.0 / s[s > 0])
-    )
+    # Race-normalized q_d and q_final preserving NaN when odds are missing/non-positive
+    od = pd.to_numeric(df["odds_d"], errors="coerce").to_numpy(dtype=float)
+    inv_d = np.where(np.isfinite(od) & (od > 0.0), 1.0 / od, np.nan)
+    den_d = pd.Series(inv_d, index=df.index).groupby(df["race_id"]).transform("sum").to_numpy(float)
+    df["q_d"] = np.where(np.isfinite(inv_d) & (den_d > 0.0), inv_d / den_d, np.nan)
+
+    of = df["final_odds"].to_numpy(dtype=float)
+    inv_f = np.where(np.isfinite(of) & (of > 0.0), 1.0 / of, np.nan)
+    den_f = pd.Series(inv_f, index=df.index).groupby(df["race_id"]).transform("sum").to_numpy(float)
+    df["q_final"] = np.where(np.isfinite(inv_f) & (den_f > 0.0), inv_f / den_f, np.nan)
     return df
 
 
@@ -287,13 +309,13 @@ def _failed_records(
             sources=SOURCES,
             fold_scheme=fold_scheme,
             components={"model": "race_selectivity", "gate": gate},
-            params={"decision": d, "gate": gate, "margin": float(margin)},
+            params=rs.record_params(spec, decision=d, gate=gate, margin=float(margin)),
             metrics=(),
             status="failed",
             notes={"error": error},
         )
         for d in spec["decisions"]
-        for gate in rs.GATES
+        for gate in spec.get("gates", rs.GATES)
         for margin in spec["margins"]
     ]
 
@@ -318,16 +340,15 @@ def run_study(
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(rs.FAMILY_ID, spec)
     builds: dict[str, str] = {}
+    up = spec.get("upstream_ref", {})
+    up_fam = str(up.get("family_id", upstream_family))
+    up_hash = registry.frozen_spec_hash(up_fam)
+    resolved_variant = upstream_variant or str(up.get("variant", "chosen"))
     try:
         if load is None:
-            resolved_variant = (
-                upstream_variant
-                if upstream_variant is not None
-                else resolve_chosen_forecast_variant(
-                    str(spec["upstream_ref"]["family_id"]), registry=registry
-                )
-            )
-            builds = _store_builds(spec)
+            builds = _store_builds(spec, upstream_family=up_fam, upstream_hash=up_hash)
+            if resolved_variant == "chosen":
+                resolved_variant = resolve_chosen_forecast_variant(up_fam, registry=registry)
             f_root = (
                 paths.data_dir() / "features" / "japan" / "models" / "win_forecast_price"
                 if forecast_dir is None
@@ -356,7 +377,7 @@ def run_study(
     about = {
         "family": f"`{rs.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": rs.HYPOTHESIS_ID,
-        "upstream": f"`{spec['upstream_ref']}`",
+        "upstream": f"`{up_fam}` (`{resolved_variant}`)",
         "git": git_sha,
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
