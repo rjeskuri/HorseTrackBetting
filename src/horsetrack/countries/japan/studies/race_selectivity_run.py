@@ -46,7 +46,7 @@ def study_spec(
 ) -> dict[str, Any]:
     return rs.build_spec(
         decisions=decisions,
-        quarters=wrr.scored_quarters(),
+        quarters=wrr.scored_quarters()[1:],
         margins=rs.DEFAULT_MARGINS,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         upstream_ref={"family_id": upstream_family, "variant": upstream_variant},
