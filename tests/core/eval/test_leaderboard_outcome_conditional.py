@@ -47,7 +47,7 @@ V1 = "japan-gbm-challenger-v1"
 V2 = "japan-gbm-challenger-v2"
 PUBLIC_FAMILY = "japan-public-rule-v1"
 ONLY_FAMILY = "japan-conditional-only-v1"
-LICENSED = ("jravan", "jrdb", "teamnave")  # the sources #1306's real run recorded
+LICENSED = ("jravan", "jrdb", "teamnave")  # the licensed sources the challenger reads
 PUBLIC = ("netkeiba",)
 FOLDS = 'quarters:{"embargo_days": 7, "quarters": ["2021Q1", "2021Q2"]}'
 CHALLENGER_COMPONENTS = {
@@ -162,8 +162,8 @@ def members(family: str, sources) -> list[RunRecord]:
 
 
 def money(family: str, sources, **overrides) -> RunRecord:
-    """A money record as ``gbm_challenger.money_record`` made #1306's: measured in WIN, its variant
-    naming the chosen member."""
+    """A money record shaped as ``gbm_challenger.money_record`` makes one: measured in WIN, its
+    variant naming the chosen member."""
     fields = {
         "hypothesis_id": "E1306",
         "ticket": 1306,
@@ -220,9 +220,10 @@ def shrunk_view(rows) -> dict[str, tuple]:
 # Each scenario: the registry without the conditional records, the conditional records, and the
 # variants searched in total counted by hand without them and with them.
 SCENARIOS = {
-    # #1306's real case: members and the money row all licensed, the money row unmarked. Today the
-    # withheld list names the money row and the family's count grows by one.
-    "the v1 money row as #1306 appended it (unmarked, licensed)": (
+    # The legacy case: members and a v1 money row all licensed, the money row unmarked (had #1306
+    # appended one before the mark existed). Without the rule the withheld list would name it and
+    # the family's count would grow by one.
+    "an unmarked v1 money row (legacy, licensed)": (
         lambda: public_family() + members(V1, LICENSED),
         lambda: [money(V1, LICENSED)],
         2 + 2,

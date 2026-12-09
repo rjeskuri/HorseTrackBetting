@@ -7,8 +7,8 @@ bar, and its variant names the chosen member, so its presence carries the select
 - ``gbm_challenger.money_record(...)`` returns a record with ``outcome_conditional=True``, so a
   later frozen version of the family (#1338, e.g. ``japan-gbm-challenger-v2``) is withheld with
   no list entry; ``member_record(...)`` stays unmarked.
-- ``registry.is_outcome_conditional`` still holds for a v1 money record appended unmarked (the
-  real run's), and holds for none of the member records.
+- ``registry.is_outcome_conditional`` still holds for an unmarked v1 money record (the legacy
+  case, had #1306 appended one before the mark existed), and holds for none of the member records.
 - A later version's money record reaches neither the committed summary (``write_summary``) nor
   the public leaderboard, whichever its sources; the private leaderboard still lists it.
 
@@ -35,7 +35,7 @@ GIT = "0" * 40
 BUILDS = {"store_market": "market/BET/2019-2021@synthetic"}
 V1 = "japan-gbm-challenger-v1"
 V2 = "japan-gbm-challenger-v2"
-LICENSED = ("jravan", "jrdb", "teamnave")  # the sources #1306's real run recorded
+LICENSED = ("jravan", "jrdb", "teamnave")  # the licensed sources the challenger reads
 CONFIGS = {"leaves7": {"num_leaves": 7, "learning_rate": 0.2, "num_threads": 1, "seed": 0}}
 CHOSEN = "leaves7_native_nan"
 TITLE = "Japan leaderboard (synthetic)"
@@ -133,7 +133,7 @@ def test_the_money_record_is_marked_outcome_conditional(family):
     assert is_conditional(record) is True
 
 
-def test_the_v1_money_record_appended_unmarked_is_still_conditional():
+def test_an_unmarked_v1_money_record_is_still_conditional():
     unmarked = dataclasses.replace(money_record(spec(V1)), outcome_conditional=False)
     assert unmarked.family_id == V1
     assert is_conditional(unmarked) is True

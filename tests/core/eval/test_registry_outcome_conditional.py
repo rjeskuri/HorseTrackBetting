@@ -9,8 +9,9 @@ Contract pinned here (the coder implements what these tests call):
   ``Registry.append`` refuses a mark that is not a bool (``RecordRefused``, nothing written).
 - ``registry.is_outcome_conditional(record) -> bool``: True for a marked record and for the one
   listed legacy case, a ``japan-gbm-challenger-v1`` record whose params carry a ``leaderboard``
-  block (#1306's money row, appended unmarked; the registry is append-only). The v1 member
-  records (no block) are not conditional, and a later version is conditional only by its mark.
+  block (an unmarked v1 money row, had #1306 appended one; the registry is append-only). The v1
+  member records (no block) are not conditional, and a later version is conditional only by its
+  mark.
 - ``write_summary`` leaves outcome-conditional records out entirely: every file it writes is
   byte-identical with or without them, and a family made only of them gets no file and no index
   line. It reads ``records()`` only, so a records-only view (``studies.ability._Families``,
@@ -45,7 +46,7 @@ BUILD_HASH = hashlib.sha256(b"synthetic build").hexdigest()
 V1 = "japan-gbm-challenger-v1"
 V2 = "japan-gbm-challenger-v2"
 PUBLIC_FAMILY = "japan-public-rule-v1"
-LICENSED = ("jravan", "jrdb", "teamnave")  # the sources #1306's real run recorded
+LICENSED = ("jravan", "jrdb", "teamnave")  # the licensed sources the challenger reads
 FOLDS = 'quarters:{"embargo_days": 7, "quarters": ["2021Q1", "2021Q2"]}'
 CHALLENGER_COMPONENTS = {
     "model": "gbm_softmax",
@@ -154,7 +155,7 @@ def member(variant: str = "leaves15:BET", *, family: str = V1, sources=LICENSED,
 
 
 def money(name: str = "leaves15", *, family: str = V1, sources=LICENSED, **overrides) -> RunRecord:
-    """A challenger money record, shaped as ``gbm_challenger.money_record`` made #1306's: the
+    """A challenger money record, shaped as ``gbm_challenger.money_record`` makes one: the
     chosen member named in its variant and params, #1294's leaderboard block."""
     fields = {
         "hypothesis_id": "E1306",
@@ -258,7 +259,7 @@ def written(directory: Path) -> dict[str, bytes]:
     "build",
     [
         pytest.param(lambda: make_record(), id="an ordinary record"),
-        pytest.param(lambda: money(), id="the v1 money record, unmarked as #1306 appended it"),
+        pytest.param(lambda: money(), id="an unmarked v1 money record (legacy)"),
         pytest.param(lambda: make_record(notes=None, status="failed", metrics=()), id="no notes"),
     ],
 )
@@ -317,7 +318,7 @@ CONDITIONAL_CASES = [
         lambda: make_record(outcome_conditional=False),
         False,
     ),
-    ("#1306's v1 money record, unmarked as appended", lambda: money(), True),
+    ("an unmarked v1 money record (legacy)", lambda: money(), True),
     ("the v1 money record on public sources", lambda: money(sources=("netkeiba",)), True),
     ("the v1 money record naming another member", lambda: money("leaves7_native_nan"), True),
     ("a failed v1 record with a block", lambda: money(status="failed", metrics=()), True),
@@ -374,7 +375,7 @@ BASES = {
 }
 
 CONDITIONAL_SETS = {
-    "the v1 money record as #1306 appended it (unmarked, licensed)": lambda: [money()],
+    "an unmarked v1 money record (legacy, licensed)": lambda: [money()],
     "the v1 money record on public sources": lambda: [money(sources=("netkeiba",))],
     "a marked public run in a public family": lambda: [
         make_record(
