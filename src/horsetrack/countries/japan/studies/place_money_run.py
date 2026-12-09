@@ -46,7 +46,7 @@ def study_spec(
 ) -> dict[str, Any]:
     return plm.build_spec(
         decisions=decisions,
-        quarters=wrr.scored_quarters()[1:],
+        quarters=wrr.scored_quarters()[2:],
         margins=plm.DEFAULT_MARGINS,
         odds_edges=PLACE_ODDS_EDGES,
         heavy_fav_share=plm.DEFAULT_HEAVY_FAV_SHARE,
