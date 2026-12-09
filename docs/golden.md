@@ -321,7 +321,7 @@ Japan models (`countries/japan/models/`)
 - `gbm_softmax.py` (#1305): LightGBM on a within-race softmax objective over the offset b·ln q (b the in-fold
   `condlogit` calibration, ln q also a feature), dead heats at 1/k, floored hessians; `predict` gives p, the
   race-centred margin f and u; save/load; `fit_rounds` picks the rounds on inner chronological folds and refits
-  at that count. Native NaN is a flagged variant, off by default. Tooling only, no study run.
+  at that count. Native NaN is a flagged variant, off by default. First run by #1306's challenger.
 - `final_odds.py` (#1293): the final-odds forecast as a residual on the random walk, y = ln q_final - ln q_d:
   `ln_final_share`, `ln_share_at_d` (the board out by d at T-10, T-3 and BET), `after_d` (a `t<k>` grid point
   after d), the Gaussian `log_score` and `fit_residual` ("ridge": the declared fills plus missing flags, value
@@ -368,7 +368,7 @@ Japan models (`countries/japan/models/`)
   each fold's forecast exported to `features/japan/models/final_odds/<decision>/<quarter>.parquet` (`export_folds`,
   `load_fold`) for #1294; private `reports/final-odds/`.
 - `studies/win_return.py` and `studies/win_return_run.py` (#1294, `horsetrack japan win-return`,
-  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v2` (scored by run 2
+  `docs/experiments/win-return-japan.md`): the first return study, family `japan-win-return-v3` (#1328, scored on the store rebuilt under #1288 and #1325; v2, scored by run 2
   on 2026-12-08; v1's run failed, kept). One within-race conditional logit per decision
   (BET, T-3) on the wave 1+2 families with their declared fills, u = a ln q_d + c era ln q_d + b'x (a free, the
   #1291 late tier at its own inner-CV ridge), from 2003 and from 2020-09-26; flat ¥100 Win when p x O >= 1 at the
@@ -378,6 +378,18 @@ Japan models (`countries/japan/models/`)
   eligibility with the (b) races' would-be stake. `WinModel` persists each fold model (fills, standardisation,
   coefficients, cutoff, source versions) and its per-runner p, f, b and u under
   `features/japan/models/condlogit/<decision>/`; private `reports/win-return/`.
+  `scripts/compare_win_return.py` (#1328): two runs side by side and paired over the races either bet (private).
+- `studies/gbm_challenger.py` and `studies/gbm_challenger_run.py` (#1306, `horsetrack japan gbm-challenger`,
+  `docs/experiments/gbm-challenger-japan.md`): the LightGBM challenger to #1294's ridge anchor, family
+  `japan-gbm-challenger-v1`. Three frozen `gbm_softmax` configs and the native-NaN twin of the simplest, on #1294's
+  store read, decisions (BET, T-3), quarters, folds, declared fills, late tier and eligibility; rounds picked on
+  inner chronological folds, then refitted. Each member is paired against the anchor's exported out-of-fold p
+  (`japan-win-return-v3`, never refitted) on per-race winner log loss, per quarter and overall with D7's
+  bounds, with calibration by odds band. The frozen rule chooses a member (the best BET gain, then the simplest
+  within its bound); only if the chosen member's lower bound is above 0 is it one more row of #1294's money
+  protocol, called through `win_return`. The chosen member's fold models (`ChallengerModel`: fills, booster,
+  offset, rounds) and p, f, u go under `features/japan/models/gbm_softmax/<decision>/`; fold fits run in threads
+  (`--workers`); private `reports/gbm-challenger/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
