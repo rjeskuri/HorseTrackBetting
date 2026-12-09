@@ -892,7 +892,7 @@ def _score_decision(
         )
         try:
             mp_ctx = mp.get_context("fork")
-            with mp_ctx.Pool(processes=int(workers)) as pool:
+            with mp_ctx.Pool(processes=int(workers), maxtasksperchild=1) as pool:
                 ran = list(pool.imap_unordered(_fork_run_job, jobs))
         finally:
             _FORK_CTX.clear()
