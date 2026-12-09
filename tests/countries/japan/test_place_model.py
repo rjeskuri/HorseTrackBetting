@@ -345,3 +345,125 @@ def test_place_score_study_end_to_end_and_workers(tmp_path: Path, monkeypatch):
     p2 = res2.predictions.sort_values(["decision", "race_id", "horse_id"]).reset_index(drop=True)
     for m in pm.MEMBERS:
         assert np.allclose(p1[f"p_{m}"].to_numpy(), p2[f"p_{m}"].to_numpy(), equal_nan=True)
+
+    # Registry records must include overall development fold and omit non-finite 0-race rows.
+    records = [r for r in reg.records() if r.family_id == pm.FAMILY_ID]
+    assert len(records) == 8
+    for rec in records:
+        folds = {m.fold for m in rec.metrics}
+        assert "development" in folds
+
+
+def test_place_runner_d21_lazy_lgb_pinning_and_failed_records(tmp_path: Path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    from horsetrack.countries.japan.features.store import store_dir
+    from horsetrack.countries.japan.studies import place_model_run as pmr
+
+    assert pm.FAMILY_ID == "japan-place-model-v2"
+
+    # D21: spec must not hardcode an upstream ordering name.
+    spec = pmr.study_spec()
+    assert spec["pl_ordering_ref"] == {"family_id": "japan-gbm-blend-pl-v1", "ordering": "chosen"}
+
+    # _store_builds works across multi-decision spec.
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(tmp_path))
+    for dec in ("BET", "T-3"):
+        m_path = store_dir() / "market" / dec / "manifest.json"
+        m_path.parent.mkdir(parents=True, exist_ok=True)
+        m_path.write_text(json.dumps({"years": {"2021": {"sha256": "abc"}}}), encoding="utf-8")
+    builds = pmr._store_builds(spec)
+    assert "store_market_BET" in builds and "store_market_T-3" in builds
+
+    # Lazy LightGBM import: importing place_model_run must not import lightgbm.
+    code = (
+        "import sys\n"
+        "class BlockLgb:\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'lightgbm' or name.startswith('lightgbm.'):\n"
+        "            raise ImportError('blocked')\n"
+        "sys.meta_path.insert(0, BlockLgb())\n"
+        "import horsetrack.countries.japan.studies.place_model_run\n"
+        "import horsetrack.cli\n"
+        "assert 'lightgbm' not in sys.modules\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+    # Dynamic upstream ordering lookup + pinned hash resolution.
+    reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
+    up_hash = reg.freeze_family("japan-gbm-blend-pl-v1", {"family_id": "japan-gbm-blend-pl-v1"})
+    comp_dir = tmp_path / "reports" / "gbm-blend-pl"
+    comp_dir.mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_a",
+                "gain": 0.01,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
+                "metric": "top3_ll",
+                "reference": "anchor",
+                "member": "ord_b",
+                "gain": 0.03,
+            },
+        ]
+    ).to_parquet(comp_dir / f"japan-gbm-blend-pl-v1-{up_hash[:16]}-comparison.parquet", index=False)
+    assert (
+        pmr.resolve_chosen_pl_ordering(
+            "japan-gbm-blend-pl-v1", registry=reg, reports_root=tmp_path / "reports"
+        )
+        == "ord_b"
+    )
+
+    model_root = tmp_path / "models" / "gbm_softmax"
+    pinned_dir = model_root / "BET" / f"japan-gbm-blend-pl-v1-{up_hash[:16]}"
+    newer_dir = model_root / "BET" / "japan-gbm-blend-pl-v1-ffffffffffffffff"
+    for d, val in ((pinned_dir, 0.2), (newer_dir, 0.9)):
+        q_dir = d / "2021Q2"
+        q_dir.mkdir(parents=True)
+        pd.DataFrame(
+            {"race_id": ["r1"], "horse_id": ["h1"], "p_top2": [val], "p_top3": [val + 0.05]}
+        ).to_parquet(q_dir / "ord_b-top3.parquet", index=False)
+    os.utime(pinned_dir, (1_700_000_000, 1_700_000_000))
+    os.utime(newer_dir, (1_800_000_000, 1_800_000_000))
+    loaded = pmr.resolve_pl_top3(
+        "BET",
+        model_root=model_root,
+        family_id="japan-gbm-blend-pl-v1",
+        ordering="ord_b",
+        quarters=["2021Q2"],
+        registry=reg,
+    )
+    assert loaded["pl_p_top2"].tolist() == [0.2]
+
+    with pytest.raises(FileNotFoundError, match="2021Q3"):
+        pmr.resolve_pl_top3(
+            "BET",
+            model_root=model_root,
+            family_id="japan-gbm-blend-pl-v1",
+            ordering="ord_b",
+            quarters=["2021Q2", "2021Q3"],
+            registry=reg,
+        )
+
+    # Failed run_study must append status="failed" records.
+    reg_fail = Registry(tmp_path / "reg_fail.jsonl", holdout_log=tmp_path / "holdout_fail.jsonl")
+
+    def _boom(_spec):
+        raise RuntimeError("place boom")
+
+    with pytest.raises(RuntimeError, match="place boom"):
+        pmr.run_study(out_dir=tmp_path / "out", registry=reg_fail, spec=spec, load=_boom)
+    failed = [r for r in reg_fail.records() if r.family_id == pm.FAMILY_ID]
+    assert len(failed) == 8
+    assert all(r.status == "failed" for r in failed)

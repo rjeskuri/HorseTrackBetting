@@ -40,7 +40,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days, inner_folds
 
 TICKET = 1342
-FAMILY_ID = "japan-place-model-v1"
+FAMILY_ID = "japan-place-model-v2"
 HYPOTHESIS_ID = "E1342"
 ALL = wr.ALL
 PLACE_PAYOUT_RATE = 0.80  # config/jra.yaml PLACE takeout 0.20 since 2014-06-07
@@ -857,14 +857,18 @@ def score_study(
     if int(workers) > 1 and os.environ.get("HORSETRACK_MP_FORK") == "1" and sys.platform == "linux":
         _FORK_CTX["prepared"] = prepared
         _FORK_CTX["spec"] = spec
+        by_key: dict[tuple[str, str, str], tuple[pd.DataFrame, dict[str, Any]]] = {}
         try:
             ctx = mp.get_context("fork")
             with ctx.Pool(processes=int(workers), maxtasksperchild=1) as pool:
-                for d, m, _q, pred, info in pool.imap_unordered(_fork_worker, jobs):
-                    by_dec_member.setdefault((d, m), []).append(pred)
-                    fit_rows.append(info)
+                for d_o, m_o, q_o, pred, info in pool.imap_unordered(_fork_worker, jobs):
+                    by_key[(d_o, m_o, q_o)] = (pred, info)
         finally:
             _FORK_CTX.clear()
+        for d, m, fold in jobs:
+            pred, info = by_key[(d, m, fold.quarter)]
+            by_dec_member.setdefault((d, m), []).append(pred)
+            fit_rows.append(info)
     elif int(workers) > 1:
         with ThreadPoolExecutor(max_workers=int(workers)) as pool:
             futs = [
@@ -1025,19 +1029,26 @@ def score_study(
                 (comp_tmp["decision"] == d)
                 & (comp_tmp["member"] == member)
                 & (comp_tmp["reference"] == "q_place")
-                & (comp_tmp["period"] != ALL)
             ]
-            f_metrics = tuple(
-                FoldMetric(
-                    fold=str(r["period"]),
-                    metric="place_log_loss_gain",
-                    value=float(r["gain"]) if np.isfinite(r["gain"]) else 0.0,
-                    lo=float(r["lo"]) if np.isfinite(r["lo"]) else 0.0,
-                    hi=float(r["hi"]) if np.isfinite(r["hi"]) else 0.0,
-                    n=int(r["races"]),
+            f_metrics: list[FoldMetric] = []
+            for _, r in m_rows.iterrows():
+                n_races = int(r["races"])
+                val = float(r["gain"])
+                if n_races == 0 or not np.isfinite(val):
+                    continue
+                fold_name = "development" if r["period"] == ALL else str(r["period"])
+                lo = float(r["lo"]) if np.isfinite(r["lo"]) else None
+                hi = float(r["hi"]) if np.isfinite(r["hi"]) else None
+                f_metrics.append(
+                    FoldMetric(
+                        fold=fold_name,
+                        metric="place_log_loss_gain",
+                        value=val,
+                        lo=lo,
+                        hi=hi,
+                        n=n_races,
+                    )
                 )
-                for _, r in m_rows.iterrows()
-            )
             records.append(
                 RunRecord(
                     hypothesis_id=str(spec["hypothesis_id"]),
@@ -1050,7 +1061,7 @@ def score_study(
                     fold_scheme=f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}",
                     components={"model": "place_model", "member": member},
                     params={"decision": d, "member": member},
-                    metrics=f_metrics,
+                    metrics=tuple(f_metrics),
                     status="scored",
                 )
             )

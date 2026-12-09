@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import numpy as np
 import pandas as pd
@@ -25,14 +25,23 @@ import typer
 from horsetrack.core import paths
 from horsetrack.core.eval.folds import load_country_scheme
 from horsetrack.core.eval.holdout import _git_sha, development_filter
-from horsetrack.core.eval.registry import Registry, default_registry
+from horsetrack.core.eval.registry import Registry, RunRecord, default_registry
 from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.features.registry import default_registry as feature_registry
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
 from horsetrack.countries.japan.studies import gbm_challenger_wave3_run as gwr
-from horsetrack.countries.japan.studies import place_model as pm
 from horsetrack.countries.japan.studies import win_return_run as wrr
 from horsetrack.countries.japan.studies.speed_run import markdown_table
+
+if TYPE_CHECKING:
+    from horsetrack.countries.japan.studies import place_model as pm
+
+
+def _study():
+    from horsetrack.countries.japan.studies import place_model
+
+    return place_model
+
 
 COUNTRY = "japan"
 SOURCES = ("jravan", "jrdb", "teamnave")
@@ -90,26 +99,40 @@ def resolve_pl_top3(
     family_id: str = "japan-gbm-blend-pl-v1",
     ordering: str,
     quarters: list[str],
+    registry: Registry | None = None,
+    upstream_hash: str | None = None,
 ) -> pd.DataFrame:
-    """Load exported #1307 Plackett-Luce `-top3.parquet` across `quarters`."""
+    """Load exported #1307 Plackett-Luce `-top3.parquet` across `quarters`.
+
+    Pins `f"{family_id}-{pinned[:16]}"` when `upstream_hash` or `registry` supplies the frozen
+    spec hash; never falls back to an unrelated family and raises if any requested quarter is
+    missing.
+    """
     dec_dir = model_root / decision
     if not dec_dir.is_dir():
         raise FileNotFoundError(f"missing #1307 ordering export dir: {dec_dir}")
-    candidates = sorted(
-        (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(family_id)),
-        key=lambda p: p.stat().st_mtime,
-    )
-    if not candidates:
+    pinned = upstream_hash
+    if pinned is None and registry is not None:
+        pinned = registry.frozen_spec_hash(family_id)
+    if pinned is not None:
+        base = dec_dir / f"{family_id}-{pinned[:16]}"
+        if not base.is_dir():
+            raise FileNotFoundError(f"missing pinned #1307 ordering export dir: {base}")
+    else:
         candidates = sorted(
-            (p for p in dec_dir.iterdir() if p.is_dir() and not p.name.startswith("20")),
-            key=lambda p: p.stat().st_mtime,
+            (p for p in dec_dir.iterdir() if p.is_dir() and p.name.startswith(f"{family_id}-")),
+            key=lambda p: p.name,
         )
-    base = candidates[-1] if candidates else dec_dir
+        if not candidates:
+            raise FileNotFoundError(
+                f"no #1307 ordering export dir matching {family_id}-* under {dec_dir}"
+            )
+        base = candidates[-1]
     parts: list[pd.DataFrame] = []
     for q in quarters:
         p = base / q / f"{ordering}-top3.parquet"
         if not p.is_file():
-            continue
+            raise FileNotFoundError(f"missing quarter {q} {ordering} top3 export: {p}")
         df = pd.read_parquet(p, columns=["race_id", "horse_id", "p_top2", "p_top3"])
         df = df.rename(columns={"p_top2": "pl_p_top2", "p_top3": "pl_p_top3"})
         parts.append(df)
@@ -121,12 +144,55 @@ def resolve_pl_top3(
     return out
 
 
+def resolve_chosen_pl_ordering(
+    family_id: str,
+    *,
+    registry: Registry,
+    reports_root: Path | None = None,
+) -> str:
+    """Resolve #1307's best top-3 ordering dynamically at runtime from its private comparison table
+    (no chosen ordering name hardcoded in public code or frozen specs)."""
+    upstream_hash = registry.frozen_spec_hash(family_id)
+    if upstream_hash is None:
+        raise FileNotFoundError(f"upstream family {family_id!r} is not frozen in the registry")
+    root = paths.reports_dir() if reports_root is None else Path(reports_root)
+    stem = f"{family_id}-{upstream_hash[:16]}"
+    comp_path = root / "gbm-blend-pl" / f"{stem}-comparison.parquet"
+    if not comp_path.is_file():
+        raise FileNotFoundError(f"missing private comparison table: {comp_path}")
+    table = pd.read_parquet(comp_path)
+    sub = table[(table["decision"] == "BET") & (table["period"] == "all")]
+    if "metric" in sub.columns:
+        sub = sub[sub["metric"] == "top3_ll"]
+    if "reference" in sub.columns:
+        sub = sub[sub["reference"] == "anchor"]
+    sub = sub[np.isfinite(sub["gain"].to_numpy(dtype=float))]
+    if sub.empty:
+        raise ValueError(f"no top3_ll ordering rows found in {comp_path}")
+    best = sub.sort_values(["gain", "member"], ascending=[False, True]).iloc[0]
+    return str(best["member"])
+
+
+def _store_builds(spec: Mapping[str, Any]) -> dict[str, str]:
+    reg = feature_registry()
+    by: dict[str, list[str]] = {}
+    for name in spec["features"]:
+        by.setdefault(reg.feature(name).concept, []).append(name)
+    sub_spec = {
+        "decisions": list(spec["decisions"]),
+        "quarters": list(spec["quarters"]),
+        "families": by,
+    }
+    return wrr.store_builds(sub_spec)
+
+
 def study_spec(
     *,
     pl_family_id: str = "japan-gbm-blend-pl-v1",
-    pl_ordering: str = "order_chosen_discounted",
+    pl_ordering: str | None = None,
     decisions: tuple[str, ...] = DECISIONS,
 ) -> dict[str, Any]:
+    pm = _study()
     feats, late = _all_13_concept_features()
     return pm.build_spec(
         decisions=decisions,
@@ -142,7 +208,7 @@ def study_spec(
         odds_edges=PLACE_ODDS_EDGES,
         bootstrap=wrr.bootstrap_settings() | {"seed": BOOTSTRAP_SEED},
         payout_rate=pm.PLACE_PAYOUT_RATE,
-        pl_ordering_ref={"family_id": pl_family_id, "ordering": pl_ordering},
+        pl_ordering_ref={"family_id": pl_family_id, "ordering": pl_ordering or "chosen"},
     ) | {"sources": list(SOURCES)}
 
 
@@ -165,6 +231,8 @@ def _load_one_decision(
 ) -> pd.DataFrame:
     from horsetrack.countries.japan.features.store import development_days, store_dir
     from horsetrack.countries.japan.models import final_odds as fm
+
+    pm = _study()
 
     reg = feature_registry()
     feats = [c for c in spec["features"] if not fm.after_d(c, decision)]
@@ -284,6 +352,7 @@ def render_report(
     counts: Mapping[str, Any],
     about: Mapping[str, str],
 ) -> str:
+    pm = _study()
     overall = result.comparison[result.comparison["period"] == pm.ALL]
     by_q = result.comparison[result.comparison["period"] != pm.ALL]
     lines = [
@@ -325,55 +394,100 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _failed_records(
+    error: str, git_sha: str, builds: dict[str, str], spec: Mapping[str, Any]
+) -> list[RunRecord]:
+    pm = _study()
+    scored_qs = list(spec.get("scored_quarters") or spec["quarters"][1:])
+    fold_scheme = (
+        f"expanding_quarterly:{scored_qs[0]}-{scored_qs[-1]}"
+        if scored_qs
+        else "expanding_quarterly"
+    )
+    return [
+        RunRecord(
+            hypothesis_id=str(spec["hypothesis_id"]),
+            family_id=str(spec["family_id"]),
+            variant=f"{member}:{d}",
+            ticket=int(spec["ticket"]),
+            git_sha=git_sha,
+            data_builds=dict(builds),
+            sources=SOURCES,
+            fold_scheme=fold_scheme,
+            components={"model": "place_model", "member": member},
+            params={"decision": d, "member": member},
+            metrics=(),
+            status="failed",
+            notes={"error": error},
+        )
+        for d in spec["decisions"]
+        for member in pm.MEMBERS
+    ]
+
+
 def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
     pl_model_dir: Path | None = None,
     pl_family_id: str = "japan-gbm-blend-pl-v1",
-    pl_ordering: str = "order_chosen_discounted",
+    pl_ordering: str | None = None,
     spec: dict[str, Any] | None = None,
     load: Callable[[dict[str, Any]], dict[str, pd.DataFrame]] | None = None,
     log: Callable[[str], None] | None = None,
     workers: int = 4,
 ) -> RunOutcome:
+    pm = _study()
     out_dir = paths.reports_dir() if out_dir is None else paths.outside_repo(out_dir, what="out")
     spec = study_spec(pl_family_id=pl_family_id, pl_ordering=pl_ordering) if spec is None else spec
     git_sha = _git_sha()
     spec_hash = registry.freeze_family(pm.FAMILY_ID, spec)
     say = log or (lambda _m: None)
     counts: dict[str, Any] = {}
-    if load is None:
-        model_root = (
-            paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
-            if pl_model_dir is None
-            else Path(pl_model_dir)
-        )
-        frames: dict[str, pd.DataFrame] = {}
-        for d in spec["decisions"]:
-            pl_df = resolve_pl_top3(
-                d,
-                model_root=model_root,
-                family_id=pl_family_id,
-                ordering=pl_ordering,
-                quarters=list(spec["quarters"]),
+    builds: dict[str, str] = {}
+    try:
+        if load is None:
+            resolved_ordering = (
+                pl_ordering
+                if pl_ordering is not None
+                else resolve_chosen_pl_ordering(pl_family_id, registry=registry)
             )
-            frames[d] = _load_one_decision(spec, d, pl_df, counts)
-    else:
-        frames = load(spec)
-        counts = {
-            d: {"rows": len(f), "races": int(f["race_id"].nunique())} for d, f in frames.items()
-        }
-    say(f"frames: {json.dumps(counts, sort_keys=True)}")
-    result = pm.score_study(
-        frames,
-        spec=spec,
-        registry=registry,
-        git_sha=git_sha,
-        sources=SOURCES,
-        log=log,
-        workers=workers,
-    )
+            builds = _store_builds(spec)
+            model_root = (
+                paths.data_dir() / "features" / "japan" / "models" / "gbm_softmax"
+                if pl_model_dir is None
+                else Path(pl_model_dir)
+            )
+            frames: dict[str, pd.DataFrame] = {}
+            for d in spec["decisions"]:
+                pl_df = resolve_pl_top3(
+                    d,
+                    model_root=model_root,
+                    family_id=pl_family_id,
+                    ordering=resolved_ordering,
+                    quarters=list(spec["quarters"]),
+                    registry=registry,
+                )
+                frames[d] = _load_one_decision(spec, d, pl_df, counts)
+        else:
+            frames = load(spec)
+            counts = {
+                d: {"rows": len(f), "races": int(f["race_id"].nunique())} for d, f in frames.items()
+            }
+        say(f"frames: {json.dumps(counts, sort_keys=True)}")
+        result = pm.score_study(
+            frames,
+            spec=spec,
+            registry=registry,
+            git_sha=git_sha,
+            sources=SOURCES,
+            data_builds=builds,
+            log=log,
+            workers=workers,
+        )
+    except Exception as exc:
+        registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
+        raise
     about = {
         "family": f"`{pm.FAMILY_ID}`, spec sha256 `{spec_hash}`",
         "hypothesis": pm.HYPOTHESIS_ID,
@@ -407,10 +521,17 @@ def place_model_command(
         str, typer.Option("--pl-family-id", help="Upstream #1307 family id.")
     ] = "japan-gbm-blend-pl-v1",
     pl_ordering: Annotated[
-        str, typer.Option("--pl-ordering", help="Upstream #1307 ordering name.")
-    ] = "order_chosen_discounted",
+        str | None,
+        typer.Option(
+            "--pl-ordering",
+            help=(
+                "Optional upstream #1307 ordering; defaults to the best top-3 ordering at runtime."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Run #1342: Dedicated Place model at BET and T-3."""
+    pm = _study()
     outcome = run_study(
         out_dir=out,
         registry=default_registry(COUNTRY),
