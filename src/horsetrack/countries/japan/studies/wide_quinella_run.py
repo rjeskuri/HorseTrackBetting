@@ -332,8 +332,11 @@ def _load_decision_data(
     )
     fi = pd.to_numeric(fin_map.reindex(idx_i), errors="coerce").to_numpy(float)
     fj = pd.to_numeric(fin_map.reindex(idx_j), errors="coerce").to_numpy(float)
-    base["hit_qn"] = (fi >= 1) & (fi <= 2) & (fj >= 1) & (fj <= 2)
-    base["hit_wd"] = (fi >= 1) & (fi <= 3) & (fj >= 1) & (fj <= 3)
+    # Exact JRA dead-heat settlement rules:
+    # - Quinella: one runner 1st and the other 1st or 2nd (two tied for 2nd do NOT win).
+    # - Wide: both in top 3, excluding two runners tied for 3rd place.
+    base["hit_qn"] = ((fi == 1) & (fj >= 1) & (fj <= 2)) | ((fj == 1) & (fi >= 1) & (fi <= 2))
+    base["hit_wd"] = (fi >= 1) & (fi <= 3) & (fj >= 1) & (fj <= 3) & ~((fi == 3) & (fj == 3))
 
     # Load Team-Nave UMAFUKU & WIDE boards + JRA-VAN pairs_board fallback for Quinella
     qn_boards, wd_boards = [], []
