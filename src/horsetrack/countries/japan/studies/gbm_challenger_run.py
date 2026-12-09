@@ -15,7 +15,7 @@
 - `gbm_challenger_command`: `horsetrack japan gbm-challenger`, the run; it prints the outcome
   (family, spec hash, report path, failures) and writes no committed registry summary. The
   family's money record exists only when the chosen member wins, and its label names the member,
-  so publishing it would publish the selection's outcome, which D21 bars: the record is
+  so publishing it would publish the selection's outcome, which D21 bars: such a record is
   outcome-conditional (#1336), so every committed summary writer (`write_summary`) and the public
   leaderboard leave it out.
 

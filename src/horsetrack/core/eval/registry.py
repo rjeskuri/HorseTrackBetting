@@ -18,13 +18,14 @@ written without the key, so its line and id are those it had before ``notes`` ex
 
 Outcome-conditional runs (#1336). A run whose existence depends on a licensed outcome (a study
 appends it only when a scored selection clears a bar, and its label names what was selected)
-carries ``outcome_conditional=True``; ``is_outcome_conditional`` also holds for the one record
-appended unmarked before the mark existed (``LEGACY_OUTCOME_CONDITIONAL``). Its presence, absence
-or label would publish the selection's outcome (D21), so ``write_summary`` leaves it out as if it
-had never been appended, and so does the public leaderboard (``core.eval.leaderboard``); it stays
-in the registry and in the private outputs. An unmarked record is written without the key, so its
-line and id are those it had before the mark existed. The mark is outside the variant identity
-(``variant_count``).
+carries ``outcome_conditional=True``. ``is_outcome_conditional`` also holds for a record of a
+``LEGACY_OUTCOME_CONDITIONAL`` family whose params carry a ``leaderboard`` block: that family's
+runs could have appended such a record before the mark existed, and one, if appended, carries no
+mark. A conditional run's presence, absence or label would publish the selection's outcome (D21),
+so ``write_summary`` leaves it out as if it had never been appended, and so does the public
+leaderboard (``core.eval.leaderboard``); it stays in the registry and in the private outputs. A
+record whose mark is False is written without the key, so its line and id are those it had before
+the mark existed. The mark is outside the variant identity (``variant_count``).
 """
 
 from __future__ import annotations
@@ -196,10 +197,11 @@ def is_licensed_record(record: RunRecord) -> bool:
     return _licensed(record)
 
 
-# Families whose outcome-conditional record was appended before the mark existed (#1336). The
-# registry is append-only, so that record cannot be marked after the fact: a record of one of
-# these families (exact id) whose params carry a ``leaderboard`` block is conditional. #1306's
-# money row is the only one; a later study sets the mark and never joins this list.
+# Families whose runs could have appended an outcome-conditional record before the mark existed
+# (#1336): #1306's v1 money row, if one was appended, carries no mark (the registry is
+# append-only, so no record is marked after the fact), so the family is listed whatever its
+# records hold. A record of one of these families (exact id) whose params carry a ``leaderboard``
+# block is conditional; a later study sets the mark and never joins this list.
 LEGACY_OUTCOME_CONDITIONAL = frozenset({"japan-gbm-challenger-v1"})
 
 
