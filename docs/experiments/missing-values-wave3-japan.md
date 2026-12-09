@@ -158,7 +158,7 @@ for play.
 ## Follow-ups filed
 
 - course_draw's check pick: the frozen rule picks `race_mean` against the declared `fold_mean`. Proposed
-  follow-up (filed with this PR) for the owner to decide whether course_draw keeps fold mean plus flag or
+  follow-up #1339 for the owner to decide whether course_draw keeps fold mean plus flag or
   switches; nothing is switched here (feature-spec 1.2, from wave 3 on).
 - The weather family (#1283): once it lands, the same marginal test on the then-assembled policy, as a later run
   of this ticket's frozen protocol (owner, 2026-12-07 on #1278).
