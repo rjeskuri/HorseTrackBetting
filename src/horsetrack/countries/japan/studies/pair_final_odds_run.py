@@ -279,11 +279,10 @@ def _harville_win_pair_and_bracket_shares(
     decision: str,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Compute per-race Win-implied Harville top-2 shares for `QUINELLA` (`horse_no` pairs)
-    and `BRACKET_QUINELLA` (`bracket` pairs) at `decision`."""
-    m = runs_year[["race_id", "horse_id", "horse_no", "bracket", "is_scratched"]].merge(
+    and `BRACKET_QUINELLA` (`bracket` pairs) at `decision` from decision-time priced runners."""
+    m = runs_year[["race_id", "horse_id", "horse_no", "bracket"]].merge(
         mkt_df, on=["race_id", "horse_id"], how="inner"
     )
-    m = m[~m["is_scratched"].fillna(False)].copy()
     if m.empty:
         return (
             pd.DataFrame(columns=["race_id", "ticket_key", "ln_q_harville_win_d"]),
@@ -434,7 +433,6 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
                 "horse_no",
                 "bracket",
                 "finish_pos",
-                "is_scratched",
             )
             if c in r_names
         ]
@@ -644,7 +642,7 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
                 fin_d = fin_boards[pl_s][["race_id", "ticket_key", "final_odds", "ln_q_final"]]
 
                 merged = (
-                    cur_d.merge(fin_d, on=["race_id", "ticket_key"], how="inner")
+                    cur_d.merge(fin_d, on=["race_id", "ticket_key"], how="left")
                     .merge(t10_d, on=["race_id", "ticket_key"], how="left")
                     .merge(t3_d, on=["race_id", "ticket_key"], how="left")
                     .merge(r_meta, on="race_id", how="inner")
