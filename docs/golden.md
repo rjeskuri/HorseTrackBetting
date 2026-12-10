@@ -555,9 +555,13 @@ Japan models (`countries/japan/models/`)
   `docs/experiments/dynamic-staking-japan.md`): family `japan-dynamic-staking-v1`, on-the-fly `¥100–¥10,000`
   concave-impact LCB covariance staking across the locked 4-pool universe and private live Saturday bundle refresh;
   private `reports/dynamic-staking/`.
-- Planned pre-Saturday chain (#1368–#1372): `studies/dual_stage_order.py` and `studies/dual_stage_order_run.py`
-  (#1368, planned); `studies/pair_final_odds.py` and `studies/pair_final_odds_run.py` (#1369, planned);
-  `studies/regime_meta_calibrator.py` and `studies/regime_meta_calibrator_run.py` (#1370, planned);
+- `studies/pair_final_odds.py` and `studies/pair_final_odds_run.py` (#1369, `horsetrack japan pair-final-odds`,
+  `docs/experiments/pair-final-odds-japan.md`): family `japan-pair-final-odds-v1`, `BRACKET_QUINELLA` and
+  `QUINELLA` closing-share drift residual forecasters (`ridge`, `gbm`, `< q` convex `blend_ridge_gbm`), cross-pool
+  implied-share arbitrage, `< q` Empirical-Bayes `sigma_drift` and exact per-race JRA payout-rate boosts
+  (`takeout.race_takeout`); private `reports/pair-final-odds/`.
+- Planned pre-Saturday chain (#1368, #1370–#1372): `studies/dual_stage_order.py` and `studies/dual_stage_order_run.py`
+  (#1368, planned); `studies/regime_meta_calibrator.py` and `studies/regime_meta_calibrator_run.py` (#1370, planned);
   `studies/dynamic_staking_v2.py` and `studies/dynamic_staking_v2_run.py` (#1371, planned);
   `board/playbook_live.py` (#1372, planned).
 

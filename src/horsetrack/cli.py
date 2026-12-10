@@ -101,6 +101,7 @@ from horsetrack.countries.japan.studies.gbm_challenger_wave3_run import gbm_chal
 from horsetrack.countries.japan.studies.late_flow_timing_run import late_flow_timing_command
 from horsetrack.countries.japan.studies.multipool_router_run import multipool_router_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
+from horsetrack.countries.japan.studies.pair_final_odds_run import pair_final_odds_command
 from horsetrack.countries.japan.studies.place_model_run import place_model_command
 from horsetrack.countries.japan.studies.place_money_run import place_money_command
 from horsetrack.countries.japan.studies.race_selectivity_run import race_selectivity_command
@@ -152,6 +153,7 @@ japan.command("ev-calibration-dml")(ev_calibration_dml_command)
 japan.command("combination-playbook")(combination_playbook_command)
 japan.command("subregime-dutching")(subregime_dutching_command)
 japan.command("dynamic-staking")(dynamic_staking_command)
+japan.command("pair-final-odds")(pair_final_odds_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
