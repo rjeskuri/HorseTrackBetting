@@ -641,8 +641,9 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
                 if merged.empty:
                     continue
 
-                ln_t3 = merged["ln_q_T-3"].fillna(merged["ln_q_d"]).to_numpy(float)
-                ln_t10 = merged["ln_q_T-10"].fillna(ln_t3).to_numpy(float)
+                s_t3 = merged["ln_q_T-3"].fillna(merged["ln_q_d"])
+                ln_t3 = s_t3.to_numpy(float)
+                ln_t10 = merged["ln_q_T-10"].fillna(s_t3).to_numpy(float)
                 merged["delta_ln_q_t10_t3"] = ln_t3 - ln_t10
                 if dec_s == "BET":
                     merged["delta_ln_q_t3_bet"] = merged["ln_q_d"].to_numpy(float) - ln_t3
