@@ -1,7 +1,8 @@
 # Golden document: Japan data, features, models and plan
 
-Start here. As of 2026-12-05 (#1186, epic #1185). Public: no JRDB, JRA-VAN or Team-Nave figure appears (D21);
-figures live in private reports under `$HORSETRACK_DATA_DIR/reports/`, named by path. Dead formulations:
+Start here. As of 2026-12-10 (#1186 and 2026-12-10 synthesis, epic #1185). Public: no JRDB, JRA-VAN or Team-Nave figure
+appears (D21); figures and the 2026-12-08 to 2026-12-10 empirical synthesis live in private reports under
+`$HORSETRACK_DATA_DIR/reports/` (`reports/golden-findings-2026-12-10.md` and each study's folder), named by path. Dead formulations:
 [what-failed.md](what-failed.md). Every module: the [module index](#module-index) at the end. Governance:
 [problem-statement.md](problem-statement.md), [ledger.md](ledger.md) (grep it, never read it whole). Module
 paths in sections 1 to 6 are relative to `src/horsetrack/countries/japan/` unless they start with `core/`. A path
@@ -207,6 +208,59 @@ Model register:
 | Live pointer | `stack_c4_v2` (cannot score) | `models/japan/v0/ensemble-<id>.json` | archived (#1227): `a593b4c:research/ensemble.py` |
 | Shadow decider (C6) | v0 calibration, ordering, drift nowcast: shadow values E[p x O_final] over the nowcast's draws | `models/v0/loader.py` (the fits `current.json` names), `models/v0/shadow_values.py`, run by `shadow/day.py` | `japan shadow-day` |
 
+### 5.1 Rebuilt 13-concept store & multi-pool pipeline (2026-12-08 to 2026-12-10)
+
+After the 13-concept feature store (`#1211`–`#1290`, `BET` and `T-3`) and per-concept missing-value policies
+(`#1215`, `#1240`, `#1272`, `#1278`) replaced the per-study frame builders above, modeling moved through four
+stages (all empirical figures, confidence intervals, SPA/StepM tests and variant comparisons withheld under D21 in
+`reports/golden-findings-2026-12-10.md` and each study's `reports/<study>/` folder):
+
+1. **Full-store outcome & finishing-order models (`#1294/#1328` -> `#1305/#1306/#1338` -> `#1307` -> `#1368`):**
+   progressed from penalized conditional logit (`win_return`) to within-race LightGBM softmax over `b * ln q`
+   (`gbm_challenger_wave3`) and top-3 Plackett-Luce with strictly prior-quarter (`< k`) ridge + GBM margin
+   blending (`gbm_blend_pl`). Post-`#1365` structural review motivated `#1368` (dual-stage full-store ordering,
+   planned/in flight) to remove five structural bottlenecks in `#1307`: fitting L-BFGS-B penalized conditional
+   logit across the full 600+ column store rather than a 16-column subset, adding depth-4 ExtraTrees interactions
+   with explicit fine regime context, separating Stage-2/3 co-finisher utility `(u_2, u_3)` from Stage-1 win
+   utility `u_1` (instead of scalar discounting `u_2 = gamma_2 * u_1`), adding pairwise pace-duel and draw synergy
+   `psi_ij`, and incorporating causal same-day `(venue, surface)` intraday rail and front-runner track bias.
+2. **Pool-by-pool pricing, closing-share drift & capacity (`#1293`, `#1330`, `#1331`, `#1342`–`#1345`, `#1369`):**
+   evaluated closing-share residual nowcasts (`final_odds`) and Win selectivity (`win_forecast_price`,
+   `race_selectivity`), Place co-placer pricing (`place_model`, `place_money`), Wide and Quinella (`wide_quinella`),
+   and single-winner exotics (`exacta_exotics` across `FORECAST`, `TRIO`, and `BRACKET_QUINELLA`) under conservative
+   `< k` 25th-percentile pool depth `V_hat` and explicit own-stake price dilution `(1 - tau_k)(V_k + s)/(v_c + s)`.
+   Because `#1293` covered Win closing drift only and exotic/pair studies used constant base payout rates, `#1369`
+   (pair-pool closing-share drift, planned/in flight) adds dedicated `BRACKET_QUINELLA` and `QUINELLA` closing-share
+   residual models (including cross-pool implied-share arbitrage) alongside exact per-race JRA payout-rate boosts
+   via `takeout.race_takeout`.
+3. **Why the immediate race-day playbook locked four pools and moved from flat either/or picks to 2D calibration and
+   covariance staking (`#1346`, `#1358`–`#1360`, `#1364`, `#1365`, `#1370`–`#1372`):**
+   - **4-pool playbook universe (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`):** owner scope (2026-12-10) locked
+     the immediate Saturday race-day universe to the four `20%–22.5%`-takeout single- and pair-outcome pools,
+     keeping `WIDE`, `FORECAST` (Exacta) and `TRIO` on the research track so higher-takeout (`25%`) or higher
+     per-ticket payoff dispersion does not dilute multi-venue capital allocation.
+   - **Causal two-pass (`T-3 -> BET`) multi-pool and within-pool combinations (`#1358`, `#1360`, `#1364`):** rather
+     than forcing an either/or single-pool bet per race, two-pass routing commits `T-3`-eligible tickets (`WIN`,
+     `BRACKET_QUINELLA` under late-flow/adverse-selection gates) and evaluates `BET` additions (`PLACE`, `QUINELLA`)
+     against exact intra-race top-3 Plackett-Luce payoff covariance `Sigma_race`, down-weighting redundant positive
+     correlation across overlapping tickets while rewarding mutually exclusive within-pool overlays (`WIN` dutching
+     and, in `#1371`, `BRACKET_QUINELLA` wheeling, where off-diagonal covariance is negative).
+   - **Continuous 2D `(EV_raw, ln O_d)` + fine-regime Empirical-Bayes meta-calibration (`#1359`, `#1364` -> `#1370`):**
+     pooling short-priced runners and longshots into a single 1D isotonic step-PAV curve (`#1359`) compresses
+     low-variance short/mid-odds `WIN` overlays toward longshot winner's-curse attenuation, while discrete step
+     jumps and hard binary `(pool, coarse_regime)` cell cutoffs (`#1364`) create threshold cliffs and lump
+     heterogeneous race structures (handicap vs set/allowance weights, filly/mare vs open sex, graded G1–G3 vs
+     listed/open non-graded, race-number cadence, field size, and debut share alongside `Newcomer` vs `Maiden`
+     surface splits). `#1370` (planned) replaces 1D step-PAV and binary cell masks with continuous 2D odds-band
+     calibration and hierarchical Empirical-Bayes lower-confidence-bound shrinkage.
+   - **On-the-fly concave-impact covariance staking (`#1365` -> `#1371`) and read-only live scoring (`#1372`):**
+     sizing stakes on the JRA `¥100` grid by maximizing concave pool-impact-diluted LCB gain minus quadratic
+     payoff-plus-epistemic risk (`Sigma_race + diag(se^2)`) scales ticket size inversely with odds variance and pool
+     thinness, avoiding variance-blind conviction ladders that over-allocate into thin or high-odds pools. Anchoring
+     the least-confident active bets at `min_stake_yen = ¥100` motivates evaluating both `max_stake_yen = ¥10,000`
+     and `¥20,000` in `#1371` (planned), scored read-only on live cards by `#1372` (planned) while keeping
+     `config/betting.yaml` and `bets/pat.py` unchanged under D19 unless edited by the owner.
+
 ## 6. The plan
 
 This epic's order (#1185):
@@ -224,6 +278,59 @@ This epic's order (#1185):
 Separately: #1190, the 即PAT placer's next pools and receipts. Open threads the model discussion inherits: #992
 (member live fits), #1172 and #1143 (longer scored history), #1180 (the flat incumbent export), #1153 (timed
 policy), #1125 (GBM v2).
+
+### 6.1 Pre-Saturday chain (2026-12-12) and post-weekend research roadmap
+
+1. **Pre-Saturday (`2026-12-12`) 4-pool modeling & live-scorer chain:** `#1368` (`0a` dual-stage full-store
+   ordering) and `#1369` (`0b` pair-pool closing-share drift and takeout boosts) -> `#1370` (`A` continuous 2D
+   odds-band and fine-regime Empirical-Bayes meta-calibrator) -> `#1371` (`B` dynamic concave-impact covariance
+   staking v2 with `2x BRACKET_QUINELLA` wheeling and `¥10,000` vs `¥20,000` caps) -> `#1372` (`C` read-only
+   `playbook-live` 3-venue `T-3`/`BET` scorer CLI and `/best-bets` wiring; Sunday `2026-12-13` locked holdout
+   untouched under D14; `betting.yaml` and `pat.py` untouched under D19).
+2. **Pre-cancellation Team-Nave Trifecta (`SANTAN` / `3連単`, `#1131`) download assessment:**
+   - **Why archive before cancelling:** the live JRA logger captures no Trifecta snapshots (`docs/specs/teamnave.md`
+     "Pool coverage near the close"), and JRA-VAN DataLab holds final `3連単` dividends/votes rather than the near-off
+     `T-5` to `T-1` trajectory. Once the Team-Nave GAMBLE-OS subscription is cancelled, its `2020-09-26` to present
+     pre-close `SANTAN` history (`opt=ALL`) cannot be reconstructed from any other source.
+   - **HTTP pace vs disk budget:** `teamnave/fetch.py` sends one `opt=ALL` POST per `(race, kind)` at `2.5`
+     requests/s (`config/teamnave.yaml`, pausing `06:00–08:00` JST), so pulling all historical JRA races since
+     `2020-09-26` takes roughly two to three hours of wall-clock HTTP time. The binding constraint is storage: an
+     `N`-runner field has `N(N - 1)(N - 2)` ordered `SANTAN` triples (`6x` `SANFUKU`'s `N(N - 1)(N - 2) / 6`
+     combinations per snapshot), and `teamnave/fetch.py` stops when free disk drops below `MIN_FREE_BYTES` (`40 GB`).
+   - **Two-tier storage approach:** (a) pull and preserve the raw zstd-19 replies
+     (`raw/teamnave/odds/<date>/<rcs>-<rno>-SANTAN.json.zst`) onto a volume with ample headroom first so every
+     vendor snapshot is archived permanently before subscription expiry; (b) materialize checkpoint-projected
+     `SANTAN` parquets (`open, morning, t15, t10, t5..t1, LAST-ODDS`) rather than exploding every intraday `seq`
+     snapshot row, cutting Parquet size by an order of magnitude while preserving every causal decision checkpoint.
+3. **Further Exacta (`馬単`), Trio (`3連複`) and Trifecta (`3連単`) analysis (post-weekend):**
+   - **Directional co-finishing & pairwise pace synergy:** replace single-utility scalar discounting
+     (`u_2 = gamma_2 * u_1`, which forces relative `2nd`-place odds between two runners to match their `1st`-place
+     ratio) with `#1368`'s dedicated Stage-2/3 co-finisher utilities `(u_2, u_3)` and pairwise pace/draw synergy
+     `psi_ij`, separating vulnerable front-runners from consistent stalkers/closers (`裏` reversals in `馬単`/`3連単`).
+   - **Exotic closing-share drift, cross-pool arbitrage & race-specific takeout boosts:** extend `#1369`'s
+     closing-share residual model and `takeout.race_takeout` JRA Plus-5% / Super-Premium lookup (`25%` / `27.5%`
+     base takeout reduced on designated boosted races) to `UMATAN`, `SANFUKU` and archived `SANTAN`, conditioning on
+     late `WIN`/`QUINELLA` moves to isolate stale exotic prices.
+   - **Covariance-sized multi-ticket formations (`ながし` / `フォーメーション`) vs single-ticket picking:** in large
+     combination pools, single-ticket `1 / SD` ranking gravitates toward over-bet chalk, whereas mutually exclusive
+     multi-ticket formations sum hit probability across disjoint legs (negative off-diagonal payoff covariance in
+     `Sigma_race`) while keeping each leg's stake small (`¥100–¥300`) so own-stake dilution
+     `(1 - tau_k)(V_k + s)/(v_c + s)` stays small on thin combinations.
+4. **Post-weekend extreme hyperparameter & regularizer tuning without overfitting:**
+   - **Three-wall anti-overfit protocol:** (a) `D14` locked prospective holdout remains closed
+     (`holdout_days_opened = 0`); (b) `D9` outer expanding quarterly test folds are never used to choose
+     hyperparameters — every search runs strictly inside `< q` inner chronological splits with a 7-day embargo and
+     meeting-clustered proper scoring rules, predicting outer quarter `q` once per frozen inner policy; (c) `D17`
+     pre-registered outer family freeze (`freeze_family`) with joint Hansen SPA, Romano-Wolf StepM (`stationary`
+     meeting-block bootstrap) and hierarchical Empirical-Bayes shrinkage over all counted outer candidates.
+   - **Search axes:** decoupled LightGBM tree geometry (`max_depth` vs `num_leaves`, sample-size-scaled
+     `min_data_in_leaf`, `path_smooth` hierarchical leaf shrinkage, `extra_trees`, feature/node subsampling,
+     low-learning-rate early-stopped round schedules, Plackett-Luce stage weights), concept-grouped elastic-net
+     penalties (`jrdb`, `form`, `market_early`, `market_late`, `connections`, `pedigree_debut`, `course_going`,
+     `intraday_bias`) with temporal recency decay across eras, variance-reduced `< q` OOF simplex ensembling across
+     a diverse inner anchor portfolio (replacing noisy single-config argmax), and strictly `< q` inner-OOF tuning of
+     2D meta-calibration smoothness, Empirical-Bayes prior pseudo-counts, pool-depth quantiles and concave-impact
+     risk scales.
 
 ## 7. Data coverage
 
@@ -410,6 +517,49 @@ Japan models (`countries/japan/models/`)
   P(top 2), P(top 3), pair probabilities and stage parameters exported under
   `features/japan/models/gbm_softmax/<decision>/japan-gbm-blend-pl-v1-<hash16>/<quarter>/`; private
   `reports/gbm-blend-pl/`.
+- `studies/win_forecast_price.py` and `studies/win_forecast_price_run.py` (#1330, `horsetrack japan
+  win-forecast-price`, `docs/experiments/win-forecast-price-japan.md`): Win money study pairing outcome models with
+  #1293's calibrated closing-share forecast; private `reports/win-forecast-price/`.
+- `studies/race_selectivity.py` and `studies/race_selectivity_run.py` (#1331, `horsetrack japan race-selectivity`,
+  `docs/experiments/race-selectivity-japan.md`): Win race-selectivity diagnostics and skipping family; private
+  `reports/race-selectivity/`.
+- `studies/place_model.py`, `studies/place_model_run.py` (#1342, `docs/experiments/place-model-japan.md`) and
+  `studies/place_money.py`, `studies/place_money_run.py` (#1343, `docs/experiments/place-money-japan.md`): Place
+  top-3 co-placer ordering/dividend expectation and walk-forward money evaluation; private `reports/place-model/`
+  and `reports/place-money/`.
+- `studies/wide_quinella.py` and `studies/wide_quinella_run.py` (#1344, `horsetrack japan wide-quinella`,
+  `docs/experiments/wide-quinella-japan.md`): Wide and Quinella pair-probability and board-blended walk-forward
+  return study; private `reports/wide-quinella/`.
+- `studies/exacta_exotics.py` and `studies/exacta_exotics_run.py` (#1345, `horsetrack japan exacta-exotics`,
+  `docs/experiments/exacta-exotics-japan.md`): family `japan-exacta-exotics-v1`, pool-blended ordering, `< k`
+  25th-percentile pool depth and own-stake price-impact evaluation across `FORECAST` (Exacta), `TRIO` and
+  `BRACKET_QUINELLA`; private `reports/exacta-exotics/`.
+- `studies/multipool_router.py` and `studies/multipool_router_run.py` (#1346, `horsetrack japan multipool-router`,
+  `docs/experiments/multipool-router-japan.md`): unified multi-pool EV router across Win, Place, Wide and Quinella;
+  private `reports/multipool-router/`.
+- `studies/late_flow_timing.py` and `studies/late_flow_timing_run.py` (#1358, `horsetrack japan late-flow-timing`,
+  `docs/experiments/late-flow-timing-japan.md`): `T-3` vs `BET` adverse-selection and late-flow gate with
+  `BRACKET_QUINELLA` OOF candidate export; private `reports/late-flow-timing/`.
+- `studies/ev_calibration_dml.py` and `studies/ev_calibration_dml_run.py` (#1359, `horsetrack japan
+  ev-calibration-dml`, `docs/experiments/ev-calibration-dml-japan.md`): per-pool `< k` OOF EV post-calibration and
+  cross-fitted DML confidence attribution; private `reports/ev-calibration-dml/`.
+- `studies/combination_playbook.py` and `studies/combination_playbook_run.py` (#1360, `horsetrack japan
+  combination-playbook`, `docs/experiments/combination-playbook-japan.md`): locked 4-pool (`WIN`, `PLACE`,
+  `BRACKET_QUINELLA`, `QUINELLA`) multi-pool combination and confidence-stacking router with exact intra-race top-3
+  covariance `Sigma_race` on the causal `T-3 -> BET` clock; private `reports/combination-playbook/`.
+- `studies/subregime_dutching.py` and `studies/subregime_dutching_run.py` (#1364, `horsetrack japan
+  subregime-dutching`, `docs/experiments/subregime-dutching-japan.md`): continuous conviction tiers,
+  `Newcomer`/`Maiden`/class-surface sub-regime `< k` Empirical-Bayes gating and within-pool `Sigma_race` dutching;
+  private `reports/subregime-dutching/`.
+- `studies/dynamic_staking.py` and `studies/dynamic_staking_run.py` (#1365, `horsetrack japan dynamic-staking`,
+  `docs/experiments/dynamic-staking-japan.md`): family `japan-dynamic-staking-v1`, on-the-fly `¥100–¥10,000`
+  concave-impact LCB covariance staking across the locked 4-pool universe and private live Saturday bundle refresh;
+  private `reports/dynamic-staking/`.
+- Planned pre-Saturday chain (#1368–#1372): `studies/dual_stage_order.py` and `studies/dual_stage_order_run.py`
+  (#1368, planned); `studies/pair_final_odds.py` and `studies/pair_final_odds_run.py` (#1369, planned);
+  `studies/regime_meta_calibrator.py` and `studies/regime_meta_calibrator_run.py` (#1370, planned);
+  `studies/dynamic_staking_v2.py` and `studies/dynamic_staking_v2_run.py` (#1371, planned);
+  `board/playbook_live.py` (#1372, planned).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
@@ -514,5 +664,5 @@ Board (`countries/japan/board/`, `docs/specs/board-at-t.md`)
 
 Elsewhere
 - `countries/hongkong/hkjc/`: the Hong Kong source (paused).
-- Not indexed one by one: `countries/japan/studies/` (including `win_forecast_price.py`/`win_forecast_price_run.py` for #1330, `race_selectivity.py`/`race_selectivity_run.py` for #1331, `wide_quinella.py`/`wide_quinella_run.py` for #1344, `place_model.py`/`place_model_run.py` for #1342, `place_money.py`/`place_money_run.py` for #1343, `exacta_exotics.py`/`exacta_exotics_run.py` for #1345, `multipool_router.py`/`multipool_router_run.py` for #1346, `late_flow_timing.py`/`late_flow_timing_run.py` for #1358, `ev_calibration_dml.py`/`ev_calibration_dml_run.py` for #1359, `combination_playbook.py`/`combination_playbook_run.py` for #1360, `subregime_dutching.py`/`subregime_dutching_run.py` for #1364, `dynamic_staking.py`/`dynamic_staking_run.py` for #1365, and one module per earlier study), `handicap/`, `shadow/`,
+- Not indexed one by one: earlier modules under `countries/japan/studies/`, `handicap/`, `shadow/`,
   `logger/`, `jra/`, `nar/`; each module's docstring names its ticket.
