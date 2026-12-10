@@ -93,6 +93,7 @@ from horsetrack.countries.japan.studies.exacta_exotics_run import exacta_exotics
 from horsetrack.countries.japan.studies.gbm_blend_pl_run import gbm_blend_pl_command
 from horsetrack.countries.japan.studies.gbm_challenger_run import gbm_challenger_command
 from horsetrack.countries.japan.studies.gbm_challenger_wave3_run import gbm_challenger_v2_command
+from horsetrack.countries.japan.studies.late_flow_timing_run import late_flow_timing_command
 from horsetrack.countries.japan.studies.multipool_router_run import multipool_router_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.place_model_run import place_model_command
@@ -140,6 +141,7 @@ japan.command("place-money")(place_money_command)
 japan.command("wide-quinella")(wide_quinella_command)
 japan.command("exacta-exotics")(exacta_exotics_command)
 japan.command("multipool-router")(multipool_router_command)
+japan.command("late-flow-timing")(late_flow_timing_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
