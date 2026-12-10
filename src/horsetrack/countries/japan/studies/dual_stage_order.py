@@ -223,14 +223,14 @@ def _parse_post_minutes(df: pd.DataFrame) -> np.ndarray:
 
     if "post_time_local" in df.columns:
         raw = df["post_time_local"]
-        if np.issubdtype(raw.dtype, np.number):
+        if pd.api.types.is_numeric_dtype(raw.dtype):
             num = pd.to_numeric(raw, errors="coerce").to_numpy(dtype=float)
             # Some stores hold minutes of day directly as numeric, or HHMM
             hhmm_mask = np.isfinite(num) & (num >= 900.0) & ((num % 100) < 60) & (num > 1440.0)
             parsed = np.where(hhmm_mask, np.floor(num / 100.0) * 60.0 + (num % 100.0), num)
             pm = np.where(np.isfinite(pm), pm, parsed)
         else:
-            s_col = raw.astype(str)
+            s_col = raw.fillna("").astype(str)
             parts = s_col.str.extract(r"(\d{1,2}):(\d{2})")
             hh = pd.to_numeric(parts[0], errors="coerce").to_numpy(dtype=float)
             mm = pd.to_numeric(parts[1], errors="coerce").to_numpy(dtype=float)
@@ -280,25 +280,17 @@ def compute_intraday_track_bias(
         if "venue" in df.columns
         else np.array([rid.split(":")[2] if rid.count(":") >= 2 else "UNK" for rid in rids])
     )
-    surfs_raw = (
-        df["surface"].astype(str).str.lower().to_numpy()
-        if "surface" in df.columns
-        else np.full(n, "turf", dtype=object)
-    )
-    surfs = np.where(
-        np.char.find(surfs_raw.astype(str), "turf") >= 0,
-        "turf",
-        np.where(
-            np.char.find(surfs_raw.astype(str), "芝") >= 0,
-            "turf",
-            np.where(
-                (np.char.find(surfs_raw.astype(str), "dirt") >= 0)
-                | (np.char.find(surfs_raw.astype(str), "ダ") >= 0),
-                "dirt",
-                "other",
-            ),
-        ),
-    )
+    if "surface" in df.columns:
+        s_low = df["surface"].fillna("").astype(str).str.lower()
+        is_turf = (
+            s_low.str.contains("turf", regex=False) | s_low.str.contains("芝", regex=False)
+        ).to_numpy(dtype=bool)
+        is_dirt = (
+            s_low.str.contains("dirt", regex=False) | s_low.str.contains("ダ", regex=False)
+        ).to_numpy(dtype=bool)
+        surfs = np.where(is_turf, "turf", np.where(is_dirt, "dirt", "other"))
+    else:
+        surfs = np.full(n, "turf", dtype=object)
     post_m = _parse_post_minutes(df)
 
     if "draw_rel" in df.columns:
@@ -967,8 +959,12 @@ def _encode_base_column_pair(tr_s: pd.Series, te_s: pd.Series) -> tuple[np.ndarr
             np.full(len(tr_s), np.nan, dtype=np.float32),
             np.full(len(te_s), np.nan, dtype=np.float32),
         )
-    tr_mapped = tr_s.map(vocab).to_numpy(dtype=np.float32, na_value=np.nan)
-    te_mapped = te_s.map(vocab).to_numpy(dtype=np.float32, na_value=np.nan)
+    tr_mapped = pd.to_numeric(tr_s.astype("object").map(vocab), errors="coerce").to_numpy(
+        dtype=np.float32
+    )
+    te_mapped = pd.to_numeric(te_s.astype("object").map(vocab), errors="coerce").to_numpy(
+        dtype=np.float32
+    )
     return tr_mapped, te_mapped
 
 
