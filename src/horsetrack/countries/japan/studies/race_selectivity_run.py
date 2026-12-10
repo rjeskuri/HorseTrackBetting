@@ -75,7 +75,7 @@ def _files_digest(file_paths: list[Path]) -> str:
     for p in sorted(file_paths):
         if p.is_file():
             st = p.stat()
-            h.update(f"{p.name}:{st.st_size}:{int(st.st_mtime)}\n".encode())
+            h.update(f"{p.name}:{st.st_size}\n".encode())
     return h.hexdigest()[:16]
 
 
@@ -94,7 +94,7 @@ def _store_builds(
     years = sorted({int(q[:4]) for q in spec["quarters"]})
     card_files = [frame_dir() / "runners" / "card" / f"{y:04d}.parquet" for y in years]
     if any(p.is_file() for p in card_files):
-        builds["frame_card"] = _files_digest(card_files)
+        builds["frame_card"] = f"card/{years[0]}-{years[-1]}@{_files_digest(card_files)}"
     if upstream_family and upstream_hash:
         builds[f"upstream:{upstream_family}"] = upstream_hash[:16]
     return builds
@@ -116,10 +116,13 @@ def study_spec(
 
 
 def _classify_tier(race_class: object) -> str:
-    s = str(race_class or "").lower()
+    s = str(race_class or "").strip().lower()
+    tokens = set(s.split())
     if any(k in s for k in ("new", "maiden", "debut", "新馬", "未勝利")):
         return "newcomer_maiden"
-    if any(k in s for k in ("open", "g1", "g2", "g3", "listed", "op", "オープン", "重賞")):
+    if "l" in tokens or any(
+        k in s for k in ("open", "g1", "g2", "g3", "listed", "op", "オープン", "重賞")
+    ):
         return "open_graded"
     return "allowance_conditions"
 

@@ -206,7 +206,7 @@ def test_race_selectivity_runner_d21_pinning_and_failed_records(tmp_path: Path):
 
     from horsetrack.countries.japan.studies import race_selectivity_run as rsr
 
-    assert rs.FAMILY_ID == "japan-race-selectivity-v3"
+    assert rs.FAMILY_ID == "japan-race-selectivity-v4"
     spec = rsr.study_spec()
     assert spec["upstream_ref"] == {
         "family_id": "japan-win-forecast-price-v2",
@@ -313,3 +313,34 @@ def test_selectivity_nan_entropy_tertiles_and_non_starter_refund() -> None:
         boot={"n_boot": 50, "level": 0.95, "seed": 1},
     )
     assert np.isclose(s_with_scr["sd_per_bet"], s_no_scr["sd_per_bet"], atol=1e-12)
+
+    df_seg = _synth_selectivity_frame()
+    df_seg["quarter"] = rs.quarter_labels(df_seg["race_date"])
+    diag_clean = rs.segment_diagnostic(df_seg, boot={"n_boot": 40, "level": 0.95, "seed": 1})
+    q3_rids = df_seg[df_seg["quarter"] == "2021Q3"]["race_id"].unique()
+    # Pick structurally eligible races (indices >= 2 avoid jump r==0 and floor r==1)
+    df_seg.loc[df_seg["race_id"].isin(q3_rids[2:6]), "board_age_s"] = np.nan
+    diag_nan = rs.segment_diagnostic(df_seg, boot={"n_boot": 40, "level": 0.95, "seed": 1})
+    clean_age = diag_clean[
+        (diag_clean["reference"] == "final_price")
+        & (diag_clean["dimension"] == "board_age_s_tertile")
+    ]
+    nan_age = diag_nan[
+        (diag_nan["reference"] == "final_price") & (diag_nan["dimension"] == "board_age_s_tertile")
+    ]
+    assert int(nan_age["races"].sum()) == int(clean_age["races"].sum()) - 4
+    high_clean = int(clean_age[clean_age["segment"] == "high"]["races"].sum())
+    high_nan = int(nan_age[nan_age["segment"] == "high"]["races"].sum())
+    assert high_nan <= high_clean
+
+
+def test_classify_tier_jravan_codes() -> None:
+    """M1 regression: JRA-VAN Listed ('L') maps to open_graded without matching 'allowance'."""
+    from horsetrack.countries.japan.studies import race_selectivity_run as rsr
+
+    for code in ("DEBUT", "MAIDEN", "新馬", "未勝利"):
+        assert rsr._classify_tier(code) == "newcomer_maiden"
+    for code in ("C1", "C2", "C3", "1勝クラス", "allowance", ""):
+        assert rsr._classify_tier(code) == "allowance_conditions"
+    for code in ("OP", "L", "G1", "G2", "G3", "Listed", "OPEN", "L ", "オープン", "重賞"):
+        assert rsr._classify_tier(code) == "open_graded"

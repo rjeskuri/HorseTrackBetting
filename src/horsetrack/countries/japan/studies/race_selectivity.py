@@ -30,7 +30,7 @@ from horsetrack.countries.japan.studies import win_return as wr
 from horsetrack.countries.japan.studies.training_span import _days
 
 TICKET = 1331
-FAMILY_ID = "japan-race-selectivity-v3"
+FAMILY_ID = "japan-race-selectivity-v4"
 HYPOTHESIS_ID = "E1331"
 ALL = wr.ALL
 STAKE = wr.STAKE
