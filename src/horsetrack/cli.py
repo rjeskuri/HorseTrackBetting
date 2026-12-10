@@ -89,6 +89,7 @@ from horsetrack.countries.japan.research.win5_backfill import win5_history_comma
 from horsetrack.countries.japan.shadow.day import shadow_day_command
 from horsetrack.countries.japan.studies.ability import ability_study_command
 from horsetrack.countries.japan.studies.debut_members import debut_members_command
+from horsetrack.countries.japan.studies.ev_calibration_dml_run import ev_calibration_dml_command
 from horsetrack.countries.japan.studies.exacta_exotics_run import exacta_exotics_command
 from horsetrack.countries.japan.studies.gbm_blend_pl_run import gbm_blend_pl_command
 from horsetrack.countries.japan.studies.gbm_challenger_run import gbm_challenger_command
@@ -142,6 +143,7 @@ japan.command("wide-quinella")(wide_quinella_command)
 japan.command("exacta-exotics")(exacta_exotics_command)
 japan.command("multipool-router")(multipool_router_command)
 japan.command("late-flow-timing")(late_flow_timing_command)
+japan.command("ev-calibration-dml")(ev_calibration_dml_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
