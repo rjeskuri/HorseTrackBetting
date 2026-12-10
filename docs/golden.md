@@ -321,7 +321,9 @@ Japan models (`countries/japan/models/`)
 - `gbm_softmax.py` (#1305): LightGBM on a within-race softmax objective over the offset b·ln q (b the in-fold
   `condlogit` calibration, ln q also a feature), dead heats at 1/k, floored hessians; `predict` gives p, the
   race-centred margin f and u; save/load; `fit_rounds` picks the rounds on inner chronological folds and refits
-  at that count. Native NaN is a flagged variant, off by default. First run by #1306's challenger.
+  at that count. Native NaN is a flagged variant, off by default. First run by #1306's challenger. #1307 adds
+  the top-3 down-weighted Plackett-Luce objective (`PL_STAGE_WEIGHTS` 0.5, 0.25; `pl_top3_loss`,
+  `pl_top3_gradients`, `fit_gbm_plackett_luce`, native NaN by default).
 - `final_odds.py` (#1293): the final-odds forecast as a residual on the random walk, y = ln q_final - ln q_d:
   `ln_final_share`, `ln_share_at_d` (the board out by d at T-10, T-3 and BET), `after_d` (a `t<k>` grid point
   after d), the Gaussian `log_score` and `fit_residual` ("ridge": the declared fills plus missing flags, value
@@ -398,6 +400,16 @@ Japan models (`countries/japan/models/`)
   the money row read off the anchor rows. Every working member's fold models and p, f, u are exported under
   `features/japan/models/gbm_softmax/<decision>/japan-gbm-challenger-v2-<hash16>/<quarter>/`; private
   `reports/gbm-challenger/`.
+- `studies/gbm_blend_pl.py` and `studies/gbm_blend_pl_run.py` (#1307, `horsetrack japan gbm-blend-pl`,
+  `docs/experiments/gbm-blend-pl-japan.md`): family `japan-gbm-blend-pl-v1` on #1338's 13-concept store at BET
+  and T-3: the 13-concept ridge (with and without debut/low-starts interactions), the linear and the LightGBM
+  top-3 Plackett-Luce models, #1338's depth3 and depth3_native_nan to 600 rounds, and the one-weight ridge + GBM
+  margin blends (w fitted on earlier quarters' out-of-fold margins only); orderings scored on the top-3
+  Plackett-Luce log loss, including the discounted-stage ordering of the chosen Win member (gammas from earlier
+  quarters only). Paired against #1328's anchor and #1338's chosen member; every quarter's p, f, u, P(1st),
+  P(top 2), P(top 3), pair probabilities and stage parameters exported under
+  `features/japan/models/gbm_softmax/<decision>/japan-gbm-blend-pl-v1-<hash16>/<quarter>/`; private
+  `reports/gbm-blend-pl/`.
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
@@ -502,5 +514,5 @@ Board (`countries/japan/board/`, `docs/specs/board-at-t.md`)
 
 Elsewhere
 - `countries/hongkong/hkjc/`: the Hong Kong source (paused).
-- Not indexed one by one: `countries/japan/studies/` (one module per earlier study), `handicap/`, `shadow/`,
+- Not indexed one by one: `countries/japan/studies/` (including `win_forecast_price.py`/`win_forecast_price_run.py` for #1330, `race_selectivity.py`/`race_selectivity_run.py` for #1331, `wide_quinella.py`/`wide_quinella_run.py` for #1344, `place_model.py`/`place_model_run.py` for #1342, `place_money.py`/`place_money_run.py` for #1343, `multipool_router.py`/`multipool_router_run.py` for #1346, and one module per earlier study), `handicap/`, `shadow/`,
   `logger/`, `jra/`, `nar/`; each module's docstring names its ticket.
