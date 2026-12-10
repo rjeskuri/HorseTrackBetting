@@ -251,7 +251,7 @@ stages (all empirical figures, confidence intervals, SPA/StepM tests and variant
      jumps and hard binary `(pool, coarse_regime)` cell cutoffs (`#1364`) create threshold cliffs and lump
      heterogeneous race structures (handicap vs set/allowance weights, filly/mare vs open sex, graded G1–G3 vs
      listed/open non-graded, race-number cadence, field size, and debut share alongside `Newcomer` vs `Maiden`
-     surface splits). `#1370` (planned) replaces 1D step-PAV and binary cell masks with continuous 2D odds-band
+     surface splits). `#1370` replaces 1D step-PAV and binary cell masks with continuous 2D odds-band
      calibration and hierarchical Empirical-Bayes lower-confidence-bound shrinkage.
    - **On-the-fly concave-impact covariance staking (`#1365` -> `#1371`) and read-only live scoring (`#1372`):**
      sizing stakes on the JRA `¥100` grid by maximizing concave pool-impact-diluted LCB gain minus quadratic
@@ -565,9 +565,14 @@ Japan models (`countries/japan/models/`)
   `QUINELLA` closing-share drift residual forecasters (`ridge`, `gbm`, `< q` convex `blend_ridge_gbm`), cross-pool
   implied-share arbitrage, `< q` Empirical-Bayes `sigma_drift` and exact per-race JRA payout-rate boosts
   (`takeout.race_takeout`); private `reports/pair-final-odds/`.
-- Planned pre-Saturday chain (#1370–#1372): `studies/regime_meta_calibrator.py` and
-  `studies/regime_meta_calibrator_run.py` (#1370, planned); `studies/dynamic_staking_v2.py` and
-  `studies/dynamic_staking_v2_run.py` (#1371, planned); `bets/playbook_live.py` (#1372, planned).
+- `studies/regime_meta_calibrator.py` and `studies/regime_meta_calibrator_run.py` (#1370, `horsetrack japan
+  regime-meta-calibrator`, `docs/experiments/regime-meta-calibrator-japan.md`): family
+  `japan-regime-meta-calibrator-v1`, continuous 2D smooth monotone `(EV_raw, odds_band)` + fine-regime
+  Empirical-Bayes ridge EV meta-calibrator with analytical posterior epistemic SE (`se_meta_est`), unified
+  `R_lcb > 1.0 & conf_dml > 0` gating across the locked 4-pool universe, SPA/StepM (`FWER = 0.05`) and causal
+  OOF parquet export; private `reports/regime-meta-calibrator/`.
+- Planned pre-Saturday chain (#1371–#1372): `studies/dynamic_staking_v2.py` and `studies/dynamic_staking_v2_run.py`
+  (#1371, planned); `bets/playbook_live.py` (#1372, planned).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
