@@ -26,7 +26,7 @@ Ticket #1369 (epic #1185). Family `japan-pair-final-odds-v1` (hypothesis `E1369`
 
 ## Execution
 
-Frozen as `japan-pair-final-odds-v1`, spec sha256 `2d9ea555eb3bcf148997631925bb8cc4bbaea16b1f503c56c772cf790006f572` (scored run at git `93c3963`, 2026-12-10, exit 0; append-only registry retains earlier pre-fix run records). Scored on development days only across `2021Q3-2026Q3` with zero holdout row groups opened.
+Frozen as `japan-pair-final-odds-v1`, spec sha256 `2d9ea555eb3bcf148997631925bb8cc4bbaea16b1f503c56c772cf790006f572` (scored run at git `d02a5b3`, 2026-12-10, exit 0; append-only registry retains earlier pre-fix run records). Scored on development days only across `2021Q3-2026Q3` with zero holdout row groups opened.
 
 ## Results
 
