@@ -59,7 +59,13 @@ def resolve_chosen_win_gate(
     ].copy()
     if sub.empty:
         raise ValueError(f"no BET selectivity rows found in {ret_path}")
-    best = sub.sort_values(["lo", "return_per_100", "gate"], ascending=[False, False, True]).iloc[0]
+    if "n_meetings" in sub.columns:
+        guarded = sub[pd.to_numeric(sub["n_meetings"], errors="coerce") >= 10]
+        if not guarded.empty:
+            sub = guarded
+    best = sub.sort_values(
+        ["lo", "return_per_100", "gate"], ascending=[False, False, True], kind="mergesort"
+    ).iloc[0]
     return str(best["gate"])
 
 
@@ -72,7 +78,6 @@ def _frame_builds(
     spec: Mapping[str, Any],
     *,
     registry: Registry | None = None,
-    resolved_gate: str | None = None,
 ) -> dict[str, str]:
     sub_spec = {
         "decisions": list(spec["decisions"]),
@@ -88,14 +93,12 @@ def _frame_builds(
                 h = registry.frozen_spec_hash(str(fam))
                 if h:
                     builds[f"upstream:{fam}"] = h[:16]
-    if resolved_gate:
-        builds["resolved_win_gate"] = str(resolved_gate)
     return builds
 
 
 def study_spec(
     *,
-    win_family: str = "japan-race-selectivity-v3",
+    win_family: str = "japan-race-selectivity-v4",
     win_gate: str | None = None,
     place_family: str = "japan-place-money-v3",
     pair_family: str = "japan-wide-quinella-v3",
@@ -203,21 +206,25 @@ def _load_decision_candidates(
         )
         run_parts.append(runs)
         races = runs["race_id"].astype(str).unique().tolist()
-        yp = wrr._read(
-            frame_dir() / "runners" / "y_price" / f"{year}.parquet",
-            [
-                *KEYS,
-                "y_win_dividend",
-                "y_place_dividend",
-                "y_div_quinella_combinations",
-                "y_div_quinella_yen",
-                "y_div_quinella_refund",
-                "y_div_quinella_place_combinations",
-                "y_div_quinella_place_yen",
-                "y_div_quinella_place_refund",
-            ],
-            ds.field("race_id").isin(races),
-        )
+        yp_path = frame_dir() / "runners" / "y_price" / f"{year}.parquet"
+        yp_schema = set(ds.dataset(yp_path).schema.names)
+        yp_cols = [
+            *KEYS,
+            "y_win_dividend",
+            "y_place_dividend",
+            *(c for c in ("y_win_refund", "y_place_refund") if c in yp_schema),
+            "y_div_quinella_combinations",
+            "y_div_quinella_yen",
+            "y_div_quinella_refund",
+            "y_div_quinella_place_combinations",
+            "y_div_quinella_place_yen",
+            "y_div_quinella_place_refund",
+        ]
+        yp = wrr._read(yp_path, yp_cols, ds.field("race_id").isin(races))
+        if "y_win_refund" not in yp.columns:
+            yp["y_win_refund"] = False
+        if "y_place_refund" not in yp.columns:
+            yp["y_place_refund"] = False
         yp_parts.append(yp)
 
     runs_all = pd.concat(run_parts, ignore_index=True)
@@ -226,12 +233,14 @@ def _load_decision_candidates(
         t["race_id"] = t["race_id"].astype(str)
         t["horse_id"] = t["horse_id"].astype(str)
     meta = runs_all.merge(
-        yp_all[[*KEYS, "y_win_dividend", "y_place_dividend"]],
+        yp_all[[*KEYS, "y_win_dividend", "y_place_dividend", "y_win_refund", "y_place_refund"]],
         on=list(KEYS),
         how="left",
         validate="one_to_one",
     )
     meta["starter"] = ~meta["is_scratched"].fillna(False).to_numpy(dtype=bool)
+    meta["win_refunded"] = meta["y_win_refund"].fillna(False).to_numpy(dtype=bool)
+    meta["place_refunded"] = meta["y_place_refund"].fillna(False).to_numpy(dtype=bool)
     meta["finish_num"] = pd.to_numeric(meta["finish_pos"], errors="coerce")
     race_yp = yp_all.drop_duplicates("race_id")
     qn_divs, qn_refs = _parse_div_map(race_yp, "quinella")
@@ -242,7 +251,7 @@ def _load_decision_candidates(
     parts: list[pd.DataFrame] = []
 
     up = spec.get("upstream_ref") or {}
-    win_family = str(up.get("win_family", "japan-race-selectivity-v3"))
+    win_family = str(up.get("win_family", "japan-race-selectivity-v4"))
     place_family = str(up.get("place_family", "japan-place-money-v3"))
     pair_family = str(up.get("pair_family", "japan-wide-quinella-v3"))
 
@@ -263,14 +272,17 @@ def _load_decision_candidates(
         wf = w_base / q / "win-candidates.parquet"
         if not wf.is_file():
             raise FileNotFoundError(f"missing quarter {q} Win candidates: {wf}")
-        w_dfs.append(pd.read_parquet(wf))
+        q_df = pd.read_parquet(wf)
+        if not q_df.empty and (q_df["quarter"].astype(str) != q).any():
+            raise ValueError(f"quarter mismatch in {wf}: expected only {q}")
+        w_dfs.append(q_df)
     if w_dfs:
         w = pd.concat(w_dfs, ignore_index=True)
         w = w[w[gate_col].astype(bool)].copy()
         w["race_id"] = w["race_id"].astype(str)
         w["horse_id"] = w["horse_id"].astype(str)
         w = w.merge(
-            meta[[*KEYS, "starter", "finish_num", "y_win_dividend"]],
+            meta[[*KEYS, "starter", "finish_num", "y_win_dividend", "win_refunded"]],
             on=list(KEYS),
             how="inner",
         )
@@ -293,7 +305,7 @@ def _load_decision_candidates(
                     "hit": (w["finish_num"] == 1).to_numpy(dtype=bool),
                     "dividend": pd.to_numeric(w["y_win_dividend"], errors="coerce"),
                     "starter": w["starter"].to_numpy(dtype=bool),
-                    "refunded": False,
+                    "refunded": w["win_refunded"].to_numpy(dtype=bool),
                 }
             )
         )
@@ -306,13 +318,16 @@ def _load_decision_candidates(
         pf = p_base / q / "place-ev.parquet"
         if not pf.is_file():
             raise FileNotFoundError(f"missing quarter {q} Place candidates: {pf}")
-        p_dfs.append(pd.read_parquet(pf))
+        q_df = pd.read_parquet(pf)
+        if not q_df.empty and (q_df["quarter"].astype(str) != q).any():
+            raise ValueError(f"quarter mismatch in {pf}: expected only {q}")
+        p_dfs.append(q_df)
     if p_dfs:
         p = pd.concat(p_dfs, ignore_index=True)
         p["race_id"] = p["race_id"].astype(str)
         p["horse_id"] = p["horse_id"].astype(str)
         p = p.merge(
-            meta[[*KEYS, "starter", "finish_num", "y_place_dividend"]],
+            meta[[*KEYS, "starter", "finish_num", "y_place_dividend", "place_refunded"]],
             on=list(KEYS),
             how="inner",
         )
@@ -337,7 +352,7 @@ def _load_decision_candidates(
                     "hit": p_st & np.isfinite(p_div) & (p_div >= 100.0),
                     "dividend": p_div,
                     "starter": p_st,
-                    "refunded": False,
+                    "refunded": p["place_refunded"].to_numpy(dtype=bool),
                 }
             )
         )
@@ -356,7 +371,10 @@ def _load_decision_candidates(
             qf = q_base / q / pool_file
             if not qf.is_file():
                 raise FileNotFoundError(f"missing quarter {q} {pool_label} candidates: {qf}")
-            dfs.append(pd.read_parquet(qf))
+            q_df = pd.read_parquet(qf)
+            if not q_df.empty and (q_df["quarter"].astype(str) != q).any():
+                raise ValueError(f"quarter mismatch in {qf}: expected only {q}")
+            dfs.append(q_df)
         if not dfs:
             continue
         dfp = pd.concat(dfs, ignore_index=True)
@@ -479,7 +497,7 @@ def run_study(
     *,
     out_dir: Path | None,
     registry: Registry,
-    win_family: str = "japan-race-selectivity-v3",
+    win_family: str = "japan-race-selectivity-v4",
     win_gate: str | None = None,
     place_family: str = "japan-place-money-v3",
     pair_family: str = "japan-wide-quinella-v3",
@@ -496,23 +514,25 @@ def run_study(
             pair_family=pair_family,
         )
     git_sha = _git_sha()
-    spec_hash = registry.freeze_family(mr.FAMILY_ID, spec)
+    fam_id = str(spec["family_id"])
+    spec_hash = registry.freeze_family(fam_id, spec)
     builds: dict[str, str] = {}
     up = spec.get("upstream_ref") or {}
     resolved_gate = win_gate or str(up.get("win_gate", "chosen"))
     try:
         if load is None:
+            builds = _frame_builds(spec, registry=registry)
             if resolved_gate == "chosen":
                 resolved_gate = resolve_chosen_win_gate(
                     str(up.get("win_family", win_family)), registry=registry
                 )
-            builds = _frame_builds(spec, registry=registry, resolved_gate=resolved_gate)
             candidates = {
                 d: _load_decision_candidates(spec, d, win_gate=resolved_gate, registry=registry)
                 for d in spec["decisions"]
             }
         else:
             candidates = load(spec)
+        extra_prov = {"resolved_win_gate": str(resolved_gate)} if load is None else None
         result = mr.score_study(
             candidates,
             spec=spec,
@@ -520,20 +540,22 @@ def run_study(
             git_sha=git_sha,
             sources=SOURCES,
             data_builds=builds,
+            extra_provenance=extra_prov,
             log=log,
         )
     except Exception as exc:
         registry.append_many(_failed_records(f"{type(exc).__name__}: {exc}", git_sha, builds, spec))
         raise
     about = {
-        "family": f"`{mr.FAMILY_ID}`, spec sha256 `{spec_hash}`",
+        "family": f"`{fam_id}`, spec sha256 `{spec_hash}`",
         "hypothesis": mr.HYPOTHESIS_ID,
+        "resolved_win_gate": f"`{resolved_gate}`",
         "recommended": f"`{result.live_spec['recommended']}`",
         "git": git_sha,
         "written (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     folder = out_dir / "multipool-router"
-    stem = f"{mr.FAMILY_ID}-{spec_hash[:16]}"
+    stem = f"{fam_id}-{spec_hash[:16]}"
     report = write_report(
         folder / f"{stem}.md", render_report(result, spec, about), sources=SOURCES
     )
@@ -548,7 +570,7 @@ def multipool_router_command(
     ] = None,
     win_family: Annotated[
         str, typer.Option("--win-family", help="#1331 Win selectivity family id.")
-    ] = "japan-race-selectivity-v3",
+    ] = "japan-race-selectivity-v4",
     win_gate: Annotated[
         str | None,
         typer.Option(

@@ -188,10 +188,10 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
 
     from horsetrack.countries.japan.studies import multipool_router_run as mrr
 
-    assert mr.FAMILY_ID == "japan-multipool-router-v2"
+    assert mr.FAMILY_ID == "japan-multipool-router-v3"
     spec = mrr.study_spec()
     assert spec["upstream_ref"] == {
-        "win_family": "japan-race-selectivity-v3",
+        "win_family": "japan-race-selectivity-v4",
         "win_gate": "chosen",
         "place_family": "japan-place-money-v3",
         "pair_family": "japan-wide-quinella-v3",
@@ -199,7 +199,7 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
 
     reg = Registry(tmp_path / "reg.jsonl", holdout_log=tmp_path / "holdout.jsonl")
     w_hash = reg.freeze_family(
-        "japan-race-selectivity-v3", {"family_id": "japan-race-selectivity-v3"}
+        "japan-race-selectivity-v4", {"family_id": "japan-race-selectivity-v4"}
     )
     ret_dir = tmp_path / "reports" / "race-selectivity"
     ret_dir.mkdir(parents=True)
@@ -208,8 +208,18 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
             {
                 "decision": "BET",
                 "period": "all",
+                "gate": "sparse_gate",
+                "n_bets": 3,
+                "n_meetings": 2,
+                "lo": 140.0,
+                "return_per_100": 150.0,
+            },
+            {
+                "decision": "BET",
+                "period": "all",
                 "gate": "gate_a",
                 "n_bets": 100,
+                "n_meetings": 50,
                 "lo": 95.0,
                 "return_per_100": 104.0,
             },
@@ -218,33 +228,34 @@ def test_multipool_router_runner_d21_pinning_and_failed_records(tmp_path: Path):
                 "period": "all",
                 "gate": "gate_b",
                 "n_bets": 100,
+                "n_meetings": 50,
                 "lo": 91.0,
                 "return_per_100": 98.0,
             },
         ]
-    ).to_parquet(ret_dir / f"japan-race-selectivity-v3-{w_hash[:16]}-returns.parquet", index=False)
+    ).to_parquet(ret_dir / f"japan-race-selectivity-v4-{w_hash[:16]}-returns.parquet", index=False)
     assert (
         mrr.resolve_chosen_win_gate(
-            "japan-race-selectivity-v3", registry=reg, reports_root=tmp_path / "reports"
+            "japan-race-selectivity-v4", registry=reg, reports_root=tmp_path / "reports"
         )
         == "gate_a"
     )
 
     root = tmp_path / "models" / "race_selectivity"
-    pinned = root / "BET" / f"japan-race-selectivity-v3-{w_hash[:16]}"
-    newer = root / "BET" / "japan-race-selectivity-v3-ffffffffffffffff"
+    pinned = root / "BET" / f"japan-race-selectivity-v4-{w_hash[:16]}"
+    newer = root / "BET" / "japan-race-selectivity-v4-ffffffffffffffff"
     for d in (pinned, newer):
         d.mkdir(parents=True)
     os.utime(pinned, (1_700_000_000, 1_700_000_000))
     os.utime(newer, (1_800_000_000, 1_800_000_000))
     assert (
-        mrr._resolve_export_dir(root, "BET", family_id="japan-race-selectivity-v3", registry=reg)
+        mrr._resolve_export_dir(root, "BET", family_id="japan-race-selectivity-v4", registry=reg)
         == pinned
     )
     reg_empty = Registry(tmp_path / "reg_empty.jsonl", holdout_log=tmp_path / "h_empty.jsonl")
     with pytest.raises(FileNotFoundError, match="not frozen"):
         mrr._resolve_export_dir(
-            root, "BET", family_id="japan-race-selectivity-v3", registry=reg_empty
+            root, "BET", family_id="japan-race-selectivity-v4", registry=reg_empty
         )
     with pytest.raises(FileNotFoundError):
         mrr._resolve_export_dir(root, "BET", family_id="japan-missing-family-v1")
@@ -291,3 +302,25 @@ def test_router_nan_horse_id_j_and_refund_settlement() -> None:
     )
     got = mr.settle_tickets(ref_df, stake=100.0)
     np.testing.assert_allclose(got, [500.0, 100.0, 100.0])
+
+
+def test_router_pair_tie_break_and_fail_closed_causal_guard() -> None:
+    """R2 M1 & M2 regressions: pair ties break deterministically on horse_id_j regardless of input
+    row order, and verify_causal_inputs fails closed when train_end_quarter/quarter is absent."""
+    tied = pd.DataFrame(
+        {
+            "race_id": ["R1", "R1"],
+            "pool": ["WIDE", "WIDE"],
+            "horse_id_i": ["H1", "H1"],
+            "horse_id_j": ["H3", "H2"],
+            "ev": [1.15, 1.15],
+            "sd_ticket": [2.0, 2.0],
+        }
+    )
+    p1 = mr.route_race(tied, variant=mr.BEST_SHARPE_SINGLE, margin=0.02)
+    p2 = mr.route_race(tied.iloc[::-1], variant=mr.BEST_SHARPE_SINGLE, margin=0.02)
+    assert p1["horse_id_j"].iloc[0] == "H2"
+    assert p2["horse_id_j"].iloc[0] == "H2"
+
+    with pytest.raises(ValueError, match="train_end_quarter"):
+        mr.verify_causal_inputs(pd.DataFrame({"race_id": ["R1"], "quarter": ["2021Q4"]}))

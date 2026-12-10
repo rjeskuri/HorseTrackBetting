@@ -35,7 +35,7 @@ from horsetrack.core.eval.reports import write_report
 from horsetrack.countries.japan.studies import win_return as wr
 
 TICKET = 1346
-FAMILY_ID = "japan-multipool-router-v2"
+FAMILY_ID = "japan-multipool-router-v3"
 HYPOTHESIS_ID = "E1346"
 ALL = wr.ALL
 STAKE = wr.STAKE
@@ -60,22 +60,23 @@ class SpecNotFrozen(RuntimeError):
     """The registry does not hold exactly this spec frozen for the family."""
 
 
-def live_spec_path(spec_hash: str) -> Path:
+def live_spec_path(spec_hash: str, *, family_id: str = FAMILY_ID) -> Path:
     return (
         paths.data_dir()
         / "features"
         / "japan"
         / "models"
         / "multipool_router"
-        / f"{FAMILY_ID}-{spec_hash[:16]}-live-spec.json"
+        / f"{family_id}-{spec_hash[:16]}-live-spec.json"
     )
 
 
 def verify_causal_inputs(candidates: pd.DataFrame) -> None:
     """Verify every candidate row's upstream calibration/fit quarter is strictly before its scored
-    quarter (`train_end_quarter < quarter`, non-empty)."""
-    if "train_end_quarter" not in candidates.columns or "quarter" not in candidates.columns:
-        return
+    quarter (`train_end_quarter < quarter`, non-empty). Fails closed if either column is absent."""
+    missing = [c for c in ("train_end_quarter", "quarter") if c not in candidates.columns]
+    if missing:
+        raise ValueError(f"verify_causal_inputs requires columns {missing} (fail-closed)")
     tq = candidates["train_end_quarter"].fillna("").astype(str).str.strip()
     q = candidates["quarter"].fillna("").astype(str).str.strip()
     bad = (tq == "") | (q == "") | (tq >= q)
@@ -130,29 +131,36 @@ def route_race(
         return sub
 
     sub["_sharpe"] = (sub["ev"] - 1.0) / sub["sd_ticket"]
+    sub["_h_i"] = sub["horse_id_i"].astype(object).fillna("").astype(str)
+    sub["_h_j"] = (
+        sub["horse_id_j"].astype(object).fillna("").astype(str)
+        if "horse_id_j" in sub.columns
+        else ""
+    )
+    tmp_cols = ["_sharpe", "_h_i", "_h_j"]
 
     if variant in (WIN_ONLY, BEST_EV_SINGLE):
         sub = sub.sort_values(
-            ["ev", "_sharpe", "pool", "horse_id_i"],
-            ascending=[False, False, True, True],
+            ["ev", "_sharpe", "pool", "_h_i", "_h_j"],
+            ascending=[False, False, True, True, True],
             kind="mergesort",
         )
-        return sub.iloc[:1].drop(columns=["_sharpe"])
+        return sub.iloc[:1].drop(columns=tmp_cols)
 
     if variant == BEST_SHARPE_SINGLE:
         sub = sub.sort_values(
-            ["_sharpe", "ev", "pool", "horse_id_i"],
-            ascending=[False, False, True, True],
+            ["_sharpe", "ev", "pool", "_h_i", "_h_j"],
+            ascending=[False, False, True, True, True],
             kind="mergesort",
         )
-        return sub.iloc[:1].drop(columns=["_sharpe"])
+        return sub.iloc[:1].drop(columns=tmp_cols)
 
     key_cols = (
-        ["_sharpe", "ev", "pool", "horse_id_i"]
+        ["_sharpe", "ev", "pool", "_h_i", "_h_j"]
         if variant == CAPPED_MULTI
-        else ["ev", "_sharpe", "pool", "horse_id_i"]
+        else ["ev", "_sharpe", "pool", "_h_i", "_h_j"]
     )
-    sub = sub.sort_values(key_cols, ascending=[False, False, True, True], kind="mergesort")
+    sub = sub.sort_values(key_cols, ascending=[False, False, True, True, True], kind="mergesort")
     picked_pos: list[int] = []
     pool_horse_used: set[tuple[str, str]] = set()
     horse_counts: dict[str, int] = {}
@@ -169,7 +177,7 @@ def route_race(
         for h in horses:
             pool_horse_used.add((pool, h))
             horse_counts[h] = horse_counts.get(h, 0) + 1
-    return sub.iloc[picked_pos].drop(columns=["_sharpe"])
+    return sub.iloc[picked_pos].drop(columns=tmp_cols)
 
 
 def settle_tickets(tickets: pd.DataFrame, *, stake: float = STAKE) -> np.ndarray:
@@ -339,6 +347,7 @@ def score_study(
     git_sha: str,
     sources: Sequence[str] = (),
     data_builds: Mapping[str, str] | None = None,
+    extra_provenance: Mapping[str, str] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> RouterStudyResult:
     frozen = registry.frozen_spec(spec["family_id"])
@@ -438,11 +447,15 @@ def score_study(
     prim = ret_df[ret_df["decision"] == spec["primary_decision"]].copy()
     min_m = 10
     prim_valid = prim[(prim["n_bets"] > 0) & (prim["n_meetings"] >= min_m)].sort_values(
-        ["lo", "return_per_100"], ascending=[False, False]
+        ["lo", "return_per_100", "allocator", "margin"],
+        ascending=[False, False, True, True],
+        kind="mergesort",
     )
     if prim_valid.empty:
         prim_valid = prim[prim["n_bets"] > 0].sort_values(
-            ["lo", "return_per_100"], ascending=[False, False]
+            ["lo", "return_per_100", "allocator", "margin"],
+            ascending=[False, False, True, True],
+            kind="mergesort",
         )
     if not prim_valid.empty:
         best = prim_valid.iloc[0]
@@ -450,8 +463,12 @@ def score_study(
     else:
         chosen = {"allocator": BEST_SHARPE_SINGLE, "margin": float(margins[0])}
 
+    fam_id = str(spec["family_id"])
+    prov = dict(data_builds or {})
+    if extra_provenance:
+        prov.update({str(k): str(v) for k, v in extra_provenance.items()})
     live_spec = {
-        "family_id": FAMILY_ID,
+        "family_id": fam_id,
         "spec_hash": spec_hash,
         "primary_decision": spec["primary_decision"],
         "operational_decisions": list(decisions),
@@ -464,9 +481,9 @@ def score_study(
         "max_tickets_per_race": max_per_race,
         "max_per_horse": max_per_horse,
         "exclusions": ["jump_races", "floor_bound_pools", "negative_ev_covers"],
-        "upstream_provenance": dict(data_builds or {}),
+        "upstream_provenance": prov,
     }
-    out_path = live_spec_path(spec_hash)
+    out_path = live_spec_path(spec_hash, family_id=fam_id)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     write_report(
         out_path, json.dumps(live_spec, indent=2, sort_keys=True) + "\n", sources=tuple(sources)
