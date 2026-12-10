@@ -41,7 +41,6 @@ from horsetrack.core.pricing import floor_bound
 from horsetrack.countries.japan import odds_log, takeout
 from horsetrack.countries.japan.board import shadow_feed, snapshot
 from horsetrack.countries.japan.studies import combination_playbook as cp
-from horsetrack.countries.japan.studies import dual_stage_order as dso
 from horsetrack.countries.japan.studies import dynamic_staking_v2 as ds2
 from horsetrack.countries.japan.studies import exacta_exotics as ee
 from horsetrack.countries.japan.studies import late_flow_timing as lft
@@ -77,6 +76,10 @@ POLICY_ALIASES: dict[str, tuple[str, str]] = {
 
 DEFAULT_POOL_BLEND_ALPHA = 0.40
 DEFAULT_MAX_BOARD_AGE_S = 300.0
+# Mirror dual_stage_order.{DEFAULT_BUFFER_MINUTES, DEFAULT_PRIOR_RACES_WEIGHT} locally
+# so importing playbook_live / horsetrack.cli does not pull in lightgbm at import time.
+DEFAULT_BUFFER_MINUTES = 30.0
+DEFAULT_PRIOR_RACES_WEIGHT = 3.0
 DEFAULT_POOL_DEPTH_FALLBACK: dict[str, float] = {
     "WIN": 180_000_000.0,
     "PLACE": 150_000_000.0,
@@ -227,8 +230,8 @@ def compute_intraday_track_bias(
     venue: str,
     surface: str,
     as_of_utc: datetime,
-    buffer_minutes: float = dso.DEFAULT_BUFFER_MINUTES,
-    prior_races_weight: float = dso.DEFAULT_PRIOR_RACES_WEIGHT,
+    buffer_minutes: float = DEFAULT_BUFFER_MINUTES,
+    prior_races_weight: float = DEFAULT_PRIOR_RACES_WEIGHT,
 ) -> IntradayTrackBias:
     """Compute strictly causal same-day `(venue, surface)` rail (`draw_bias`) and front-runner
     (`front_bias`) bias using only completed races with `post_utc + buffer_minutes <= as_of_utc`."""
