@@ -97,6 +97,9 @@ from horsetrack.countries.japan.studies.place_model_run import place_model_comma
 from horsetrack.countries.japan.studies.place_money_run import place_money_command
 from horsetrack.countries.japan.studies.training_span_run import training_span_command
 from horsetrack.countries.japan.studies.wide_quinella_run import wide_quinella_command
+from horsetrack.countries.japan.studies.win_forecast_price_run import (
+    win_forecast_price_command,
+)
 from horsetrack.countries.japan.studies.win_return_run import win_return_command
 from horsetrack.countries.japan.teamnave.cli import teamnave_app
 
@@ -127,6 +130,7 @@ japan.command("ability-study")(ability_study_command)
 japan.command("debut-members")(debut_members_command)
 japan.command("training-span")(training_span_command)
 japan.command("win-return")(win_return_command)
+japan.command("win-forecast-price")(win_forecast_price_command)
 japan.command("place-model")(place_model_command)
 japan.command("place-money")(place_money_command)
 japan.command("wide-quinella")(wide_quinella_command)
