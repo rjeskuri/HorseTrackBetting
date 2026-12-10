@@ -35,7 +35,6 @@ from horsetrack.core.eval import snooping
 from horsetrack.core.eval.bootstrap import paired_bootstrap
 from horsetrack.core.eval.registry import FoldMetric, Registry, RunRecord, _spec_hash
 from horsetrack.countries.japan.studies import wide_quinella as wq
-from horsetrack.countries.japan.studies import win_forecast_price as wfp
 from horsetrack.countries.japan.studies import win_return as wr
 
 TICKET = 1345
@@ -392,6 +391,13 @@ def fit_pool_depth_oof(
     return out
 
 
+def _odds_band(odds: Any, edges: Sequence[float]) -> np.ndarray:
+    """Band index in `0..len(edges)` matching `win_forecast_price.odds_band` without LightGBM."""
+    arr = np.asarray(odds, dtype=float)
+    e = np.asarray(edges, dtype=float)
+    return np.searchsorted(e, np.where(np.isfinite(arr), arr, np.inf), side="left")
+
+
 def calibrate_exotic_kappa_oof(
     df: pd.DataFrame,
     *,
@@ -411,7 +417,7 @@ def calibrate_exotic_kappa_oof(
         if "refunded" in df.columns
         else np.zeros(len(df), dtype=bool)
     )
-    bands = wfp.odds_band(odds_d, edges)
+    bands = _odds_band(odds_d, edges)
     n_bands = len(edges) + 1
     paid_hit = (
         hit
