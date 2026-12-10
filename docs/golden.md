@@ -555,6 +555,11 @@ Japan models (`countries/japan/models/`)
   `docs/experiments/dynamic-staking-japan.md`): family `japan-dynamic-staking-v1`, on-the-fly `¥100–¥10,000`
   concave-impact LCB covariance staking across the locked 4-pool universe and private live Saturday bundle refresh;
   private `reports/dynamic-staking/`.
+- `studies/dual_stage_order.py` and `studies/dual_stage_order_run.py` (#1368, `horsetrack japan dual-stage-order`,
+  `docs/experiments/dual-stage-order-japan.md`): family `japan-dual-stage-order-v1`, 3-family Stage-1 Win OOF simplex
+  stack (`elastic_condlogit`, `gbm_depth4_et`, `gbm_pl_depth3`), dedicated Stage-2/3 Co-Finisher head
+  (`gbm_cofinish_depth4`), 6-term pairwise pace/draw synergy kernel (`psi_{ij}`) and causal intraday `(venue, surface)`
+  track bias across `BET` and `T-3`; private `reports/dual-stage-order/`.
 - `studies/pair_final_odds.py` and `studies/pair_final_odds_run.py` (#1369, `horsetrack japan pair-final-odds`,
   `docs/experiments/pair-final-odds-japan.md`): family `japan-pair-final-odds-v1`, `BRACKET_QUINELLA` and
   `QUINELLA` closing-share drift residual forecasters (`ridge`, `gbm`, `< q` convex `blend_ridge_gbm`), cross-pool
@@ -571,8 +576,7 @@ Japan models (`countries/japan/models/`)
   unified `R_lcb > 1.0` concave-impact covariance staking with `2x WIN` dutching, `1x` vs `2x BRACKET_QUINELLA`
   wheeling, joint `S_pool` + exact `payout_rate_race` dilution, `¥10,000` vs `¥20,000` caps, 3-venue race-day
   outlay/drawdown profile, and private live Saturday bundle v2 refresh; private `reports/dynamic-staking-v2/`.
-- Planned pre-Saturday chain (#1368, #1372): `studies/dual_stage_order.py` and `studies/dual_stage_order_run.py`
-  (#1368, planned); `board/playbook_live.py` (#1372, planned).
+- Planned pre-Saturday chain (#1372): `bets/playbook_live.py` (#1372, planned).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research

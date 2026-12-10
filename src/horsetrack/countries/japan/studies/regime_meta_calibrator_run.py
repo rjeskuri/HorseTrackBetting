@@ -131,62 +131,143 @@ def _frame_builds(
     return dict(sorted(builds.items()))
 
 
+def _fit_pair_blend_alpha_oof(
+    df_pool: pd.DataFrame,
+    quarters: Sequence[str],
+) -> np.ndarray:
+    """Compute strictly `< q` log-linear pool-blend probabilities combining `q_pool_d` and
+    `p_order_0a` (`q_pool_d^(1 - a) * p_order_0a^a / Z_race`) per quarter with zero test leakage."""
+    q_arr = df_pool["quarter"].astype(str).to_numpy()
+    rids = df_pool["race_id"].astype(str).to_numpy()
+    qp = np.clip(
+        pd.to_numeric(df_pool["q_pool_d"], errors="coerce").fillna(1e-4).to_numpy(float),
+        1e-6,
+        0.99,
+    )
+    po_raw = pd.to_numeric(df_pool["p_order_0a"], errors="coerce").to_numpy(float)
+    has_0a = np.isfinite(po_raw) & (po_raw > 0.0)
+    po = np.clip(np.where(has_0a, po_raw, qp), 1e-6, 0.99)
+    hit = df_pool["hit"].fillna(False).to_numpy(bool)
+    st = df_pool["starter"].fillna(True).to_numpy(bool) & (
+        ~df_pool["refunded"].fillna(False).to_numpy(bool)
+    )
+
+    ln_qp = np.log(qp)
+    ln_po = np.log(po)
+    codes_all, _ = pd.factorize(rids, sort=False)
+
+    def _blend_probs(mask: np.ndarray, alpha: float) -> np.ndarray:
+        sub_c = codes_all[mask]
+        re_c, _ = pd.factorize(sub_c, sort=False)
+        u = (1.0 - alpha) * ln_qp[mask] + alpha * ln_po[mask]
+        df_tmp = pd.DataFrame({"g": re_c, "u": u})
+        g_max = df_tmp.groupby("g", sort=False)["u"].transform("max").to_numpy(float)
+        ew = np.exp(np.clip(u - g_max, -40.0, 0.0))
+        den = np.bincount(re_c, weights=ew)
+        return ew / np.maximum(den[re_c], 1e-12)
+
+    out_p = qp.copy()
+    alpha_grid = (0.10, 0.25, 0.40, 0.55, 0.70, 0.85)
+    for q_k in sorted({str(q) for q in quarters}):
+        cur_m = (q_arr == q_k) & has_0a
+        if not cur_m.any():
+            continue
+        pri_m = (q_arr < q_k) & has_0a & st
+        best_a = 0.45
+        if int((pri_m & hit).sum()) >= 15:
+            pri_hits = hit[pri_m]
+            best_ll = -np.inf
+            for a_cand in alpha_grid:
+                pb_pri = _blend_probs(pri_m, a_cand)
+                ll = float(np.sum(np.log(np.maximum(pb_pri[pri_hits], 1e-12))))
+                if ll > best_ll:
+                    best_ll = ll
+                    best_a = a_cand
+        out_p[cur_m] = _blend_probs(cur_m, best_a)
+    return out_p
+
+
 def _load_optional_dual_stage_signals(
     base_models: Path,
     decision: str,
     quarters: Sequence[str],
     dev_races: set[str],
+    runs_all: pd.DataFrame | None = None,
 ) -> tuple[
     dict[tuple[str, str], float],
     dict[tuple[str, str], float],
     dict[tuple[str, str], float],
     dict[tuple[str, str], float],
+    dict[tuple[str, str], float],
+    dict[tuple[str, str, str], float],
 ]:
-    """Load `0a` (`dual_stage_order`) runner exports if present, returning maps for
-    `(u, agree_score, intraday_draw_ae, intraday_front_ae)` keyed by `(race_id, horse_id)`."""
+    """Load `0a` (`dual_stage_order`) runner and pair exports if present, returning maps for
+    `(u, p_1, agree_score, intraday_draw_ae, intraday_front_ae)` keyed by `(race_id, horse_id)`
+    plus `pair_p2_map` keyed by `(race_id, pool, ticket_key)`."""
     ds_root = base_models / "dual_stage_order" / decision
     if not ds_root.is_dir():
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}, {}
 
     parts: list[pd.DataFrame] = []
+    pair_parts: list[pd.DataFrame] = []
     for q in quarters:
         candidates = [
+            *sorted(ds_root.glob(f"*/{q}/order_dual_stage_synergy-top3.parquet")),
+            *sorted(ds_root.glob(f"*/{q}/*-top3.parquet")),
             ds_root / f"{q}.parquet",
-            *sorted(ds_root.glob(f"*/{q}/*.parquet")),
             *sorted(ds_root.glob(f"*/{q}.parquet")),
+            *sorted(ds_root.glob(f"*/{q}/*.parquet")),
         ]
         found = next((p for p in candidates if p.is_file()), None)
-        if found is None:
-            continue
-        schema_cols = set(pq.read_schema(found).names)
-        want = [
-            c
-            for c in (
-                "race_id",
-                "horse_id",
-                "u",
-                "u_1",
-                "agree_score",
-                "intraday_draw_ae",
-                "intraday_front_ae",
-            )
-            if c in schema_cols
+        if found is not None:
+            schema_cols = set(pq.read_schema(found).names)
+            want = [
+                c
+                for c in (
+                    "race_id",
+                    "horse_id",
+                    "u",
+                    "u_1",
+                    "p_1",
+                    "p",
+                    "agree_score",
+                    "intraday_draw_ae",
+                    "intraday_front_ae",
+                )
+                if c in schema_cols
+            ]
+            if "race_id" in want and "horse_id" in want:
+                df_q = pd.read_parquet(found, columns=want)
+                df_q["race_id"] = df_q["race_id"].astype(str)
+                df_q["horse_id"] = df_q["horse_id"].astype(str)
+                df_q = df_q[df_q["race_id"].isin(dev_races)]
+                if not df_q.empty:
+                    parts.append(df_q)
+
+        pair_cands = [
+            *sorted(ds_root.glob(f"*/{q}/order_dual_stage_synergy-pairs.parquet")),
+            *sorted(ds_root.glob(f"*/{q}/*-pairs.parquet")),
         ]
-        if "race_id" not in want or "horse_id" not in want:
-            continue
-        df_q = pd.read_parquet(found, columns=want)
-        df_q["race_id"] = df_q["race_id"].astype(str)
-        df_q["horse_id"] = df_q["horse_id"].astype(str)
-        df_q = df_q[df_q["race_id"].isin(dev_races)]
-        if not df_q.empty:
-            parts.append(df_q)
+        found_p = next((p for p in pair_cands if p.is_file()), None)
+        if found_p is not None:
+            p_cols = set(pq.read_schema(found_p).names)
+            if {"race_id", "horse_no_i", "horse_no_j", "p_top2"}.issubset(p_cols):
+                pdf_q = pd.read_parquet(
+                    found_p, columns=["race_id", "horse_no_i", "horse_no_j", "p_top2"]
+                )
+                pdf_q["race_id"] = pdf_q["race_id"].astype(str)
+                pdf_q = pdf_q[pdf_q["race_id"].isin(dev_races)]
+                if not pdf_q.empty:
+                    pair_parts.append(pdf_q)
 
     if not parts:
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}, {}
     full = pd.concat(parts, ignore_index=True).drop_duplicates(list(KEYS), keep="last")
     idx_df = full.set_index(list(KEYS))
     u_col = "u_1" if "u_1" in idx_df.columns else ("u" if "u" in idx_df.columns else None)
+    p1_col = "p_1" if "p_1" in idx_df.columns else ("p" if "p" in idx_df.columns else None)
     u_map = pd.to_numeric(idx_df[u_col], errors="coerce").to_dict() if u_col else {}
+    p1_map = pd.to_numeric(idx_df[p1_col], errors="coerce").to_dict() if p1_col else {}
     ag_map = (
         pd.to_numeric(idx_df["agree_score"], errors="coerce").to_dict()
         if "agree_score" in idx_df.columns
@@ -202,7 +283,50 @@ def _load_optional_dual_stage_signals(
         if "intraday_front_ae" in idx_df.columns
         else {}
     )
-    return u_map, ag_map, draw_map, front_map
+
+    pair_p2_map: dict[tuple[str, str, str], float] = {}
+    if pair_parts:
+        p_all = pd.concat(pair_parts, ignore_index=True)
+        h1 = pd.to_numeric(p_all["horse_no_i"], errors="coerce").fillna(0).to_numpy(int)
+        h2 = pd.to_numeric(p_all["horse_no_j"], errors="coerce").fillna(0).to_numpy(int)
+        p2 = pd.to_numeric(p_all["p_top2"], errors="coerce").fillna(0.0).to_numpy(float)
+        r_p = p_all["race_id"].to_numpy()
+        hno_to_brk: dict[tuple[str, int], int] = {}
+        if (
+            runs_all is not None
+            and "bracket" in runs_all.columns
+            and "horse_no" in runs_all.columns
+        ):
+            hb_df = (
+                runs_all[["race_id", "horse_no", "bracket"]]
+                .dropna()
+                .drop_duplicates(["race_id", "horse_no"])
+            )
+            hno_to_brk = {
+                (str(r), int(h)): int(b)
+                for r, h, b in zip(
+                    hb_df["race_id"],
+                    pd.to_numeric(hb_df["horse_no"], errors="coerce").fillna(0).astype(int),
+                    pd.to_numeric(hb_df["bracket"], errors="coerce").fillna(0).astype(int),
+                    strict=True,
+                )
+                if 1 <= int(h) <= 18 and 1 <= int(b) <= 8
+            }
+        for rid_v, a_i, b_i, pv in zip(r_p, h1, h2, p2, strict=True):
+            if pv <= 0.0 or a_i <= 0 or b_i <= 0 or a_i == b_i:
+                continue
+            lo_h, hi_h = (a_i, b_i) if a_i < b_i else (b_i, a_i)
+            rs = str(rid_v)
+            pair_p2_map[(rs, "QUINELLA", f"{lo_h},{hi_h}")] = float(pv)
+            if hno_to_brk:
+                b1 = hno_to_brk.get((rs, lo_h), 0)
+                b2 = hno_to_brk.get((rs, hi_h), 0)
+                if 1 <= b1 <= 8 and 1 <= b2 <= 8:
+                    lo_b, hi_b = (b1, b2) if b1 <= b2 else (b2, b1)
+                    wk = (rs, "BRACKET_QUINELLA", f"{lo_b},{hi_b}")
+                    pair_p2_map[wk] = pair_p2_map.get(wk, 0.0) + float(pv)
+
+    return u_map, p1_map, ag_map, draw_map, front_map, pair_p2_map
 
 
 def _load_optional_pair_final_odds(
@@ -544,8 +668,15 @@ def load_meta_calibrator_candidates(
         c_df = c_df[c_df["race_id"].isin(dev_races)].reset_index(drop=True)
 
         # 0a dual_stage_order if available, falling back to #1307 gbm_blend_pl
-        ds_u_map, ds_ag_map, draw_ae_map, front_ae_map = _load_optional_dual_stage_signals(
-            base_models, decision, quarters, dev_races
+        (
+            ds_u_map,
+            ds_p1_map,
+            ds_ag_map,
+            draw_ae_map,
+            front_ae_map,
+            ds_pair_p2_map,
+        ) = _load_optional_dual_stage_signals(
+            base_models, decision, quarters, dev_races, runs_all=runs_all
         )
         if ds_u_map and ds_ag_map:
             u_map = ds_u_map
@@ -774,11 +905,91 @@ def load_meta_calibrator_candidates(
         )
         if "o_plug_pair" in c_df.columns:
             o_plug = pd.to_numeric(c_df["o_plug_pair"], errors="coerce").to_numpy(dtype=float)
-            c_df["odds_eff_d"] = np.where(
-                np.isfinite(o_plug) & (o_plug >= 1.1), o_plug, odds_fallback
-            )
+            has_o_plug = np.isfinite(o_plug) & (o_plug >= 1.1)
+            odds_eff = np.where(has_o_plug, o_plug, odds_fallback)
         else:
-            c_df["odds_eff_d"] = odds_fallback
+            has_o_plug = np.zeros(n_c, dtype=bool)
+            odds_eff = odds_fallback.copy()
+
+        c_df["hit"] = hit_arr
+        c_df["starter"] = st_arr
+        c_df["refunded"] = ref_arr
+
+        pools_arr = c_df["pool"].to_numpy()
+        rids_arr = c_df["race_id"].to_numpy()
+        tks_arr = c_df["ticket_key"].to_numpy()
+        ev_new = ev_r.copy()
+        sd_new = sd_t.copy()
+
+        # 1) WIN: upgrade probability to 0a `blend_3fam` `p_1` and apply per-race takeout boost
+        win_m = pools_arr == "WIN"
+        if win_m.any():
+            boost_w = prate_arr[win_m] / 0.80
+            o_w = np.maximum(1.1, odds_fallback[win_m] * boost_w)
+            odds_eff[win_m] = o_w
+            if ds_p1_map:
+                p_w_old = np.clip(ev_r[win_m] / np.maximum(odds_fallback[win_m], 1.1), 1e-5, 0.99)
+                p_w = np.array(
+                    [
+                        ds_p1_map.get((str(r), str(tk)), float(po))
+                        for r, tk, po in zip(rids_arr[win_m], tks_arr[win_m], p_w_old, strict=True)
+                    ],
+                    dtype=float,
+                )
+                p_w = np.clip(np.where(np.isfinite(p_w) & (p_w > 0.0), p_w, p_w_old), 1e-5, 0.99)
+                ev_new[win_m] = p_w * o_w
+                sd_new[win_m] = np.sqrt(np.maximum(p_w * (1.0 - p_w), 1e-8)) * o_w
+            else:
+                ev_new[win_m] = ev_r[win_m] * boost_w
+                sd_new[win_m] = sd_t[win_m] * boost_w
+
+        # 2) PLACE: apply per-race JRA takeout boost lift
+        pl_m = pools_arr == "PLACE"
+        if pl_m.any():
+            boost_pl = prate_arr[pl_m] / 0.80
+            odds_eff[pl_m] = np.maximum(1.1, odds_fallback[pl_m] * boost_pl)
+            ev_new[pl_m] = ev_r[pl_m] * boost_pl
+            sd_new[pl_m] = sd_t[pl_m] * boost_pl
+
+        # 3) QUINELLA & BRACKET_QUINELLA: combine 0a `order_dual_stage_synergy` `< q` pool-blended
+        #    top-2 pair probabilities with 0b `o_plug_pair` (plus ¥1,000 WAKU capacity dilution)
+        if ds_pair_p2_map:
+            c_df["p_order_0a"] = [
+                ds_pair_p2_map.get((str(r), str(p), str(tk)), np.nan)
+                for r, p, tk in zip(rids_arr, pools_arr, tks_arr, strict=True)
+            ]
+            for pair_pool in ("QUINELLA", "BRACKET_QUINELLA"):
+                pm = pools_arr == pair_pool
+                if not pm.any():
+                    continue
+                p_blend = _fit_pair_blend_alpha_oof(c_df.loc[pm], quarters)
+                has_p0a = np.isfinite(c_df.loc[pm, "p_order_0a"].to_numpy(float))
+                o_base = odds_eff[pm].copy()
+                if pair_pool == "BRACKET_QUINELLA":
+                    v_w = np.maximum(vh_arr[pm], 100_000.0)
+                    r_w = prate_arr[pm]
+                    s_cap = float(rmc.CAPACITY_STAKE_YEN)
+                    denom_w = np.maximum((r_w * v_w) / np.maximum(o_base, 1.1) + s_cap, 1.0)
+                    o_dil = np.maximum(1.1, (r_w * (v_w + s_cap)) / denom_w)
+                    o_eff_p = np.where(has_o_plug[pm], o_dil, o_base)
+                else:
+                    o_eff_p = o_base
+                odds_eff[pm] = o_eff_p
+                upd = has_p0a | has_o_plug[pm]
+                p_use = np.clip(p_blend, 1e-6, 0.99)
+                ev_cand = p_use * o_eff_p
+                sd_cand = np.sqrt(np.maximum(p_use * (1.0 - p_use), 1e-8)) * o_eff_p
+                ev_cur_sub = ev_new[pm]
+                sd_cur_sub = sd_new[pm]
+                ev_cur_sub[upd] = ev_cand[upd]
+                sd_cur_sub[upd] = sd_cand[upd]
+                ev_new[pm] = ev_cur_sub
+                sd_new[pm] = sd_cur_sub
+            c_df.drop(columns=["p_order_0a"], inplace=True)
+
+        c_df["ev_raw"] = ev_new
+        c_df["sd_ticket"] = sd_new
+        c_df["odds_eff_d"] = odds_eff
 
         if "sigma_drift" not in c_df.columns:
             c_df["sigma_drift"] = 0.05
