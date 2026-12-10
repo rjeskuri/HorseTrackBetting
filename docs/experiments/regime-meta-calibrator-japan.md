@@ -30,7 +30,7 @@ Ticket #1370 (epic #1185). Family `japan-regime-meta-calibrator-v1` (hypothesis 
 
 ## Execution
 
-Protocol and code implemented under `#1370` for family `japan-regime-meta-calibrator-v1` (12 frozen variants, first quarter burn-in, development days only, zero holdout days opened). Private scored run outputs and registry entries remain under `$HORSETRACK_DATA_DIR` (D21).
+Frozen as `japan-regime-meta-calibrator-v1`, spec sha256 `19e5dfdbc3ec90d729ad7a97a29e944212b83dbf0cafbd079e14e8a16871ffbd` (scored run at git `d177591`, 2026-12-10, 12 frozen variants across `2022Q1–2026Q3` with `2021Q4` burn-in, exit 0). Scored on development days only with zero holdout days opened; private scored run outputs, causal OOF parquets and registry entries remain under `$HORSETRACK_DATA_DIR` (D21).
 
 ## Results
 

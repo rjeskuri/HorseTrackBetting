@@ -979,3 +979,113 @@ def test_score_study_lcb_gate_dilution_diagnostics_run_study_and_cli(
     # 4. CLI command registration
     cli_res = CliRunner().invoke(cli_app, ["japan", "regime-meta-calibrator", "--help"])
     assert cli_res.exit_code == 0
+
+
+def test_dual_stage_0a_top3_and_pairs_loader_and_oof_pair_blend(tmp_path: Path) -> None:
+    """Verify `_load_optional_dual_stage_signals` prefers `order_dual_stage_synergy-top3.parquet`
+    over alphabetically earlier `blend_3fam-predictions.parquet`, aggregates pair `p_top2` for both
+    `QUINELLA` and `BRACKET_QUINELLA`, and `_fit_pair_blend_alpha_oof` fits strictly on `< q`."""
+    q_dir = (
+        tmp_path
+        / "dual_stage_order"
+        / "T-3"
+        / "japan-dual-stage-order-v1-ed09be2e8d7e1a79"
+        / "2024Q2"
+    )
+    q_dir.mkdir(parents=True, exist_ok=True)
+    rid = "jra:2024-04-06:TOK:01"
+    # Alphabetically earlier file lacking `agree_score` / `intraday_*`
+    pd.DataFrame(
+        {
+            "race_id": [rid, rid],
+            "horse_id": ["h1", "h2"],
+            "p": [0.10, 0.20],
+            "f": [0.05, 0.15],
+            "u": [0.1, 0.2],
+        }
+    ).to_parquet(q_dir / "blend_3fam-predictions.parquet", index=False)
+    # Full 0a synergy top-3 export
+    pd.DataFrame(
+        {
+            "race_id": [rid, rid],
+            "horse_id": ["h1", "h2"],
+            "u": [1.1, 0.7],
+            "u_1": [1.2, 0.8],
+            "u_2": [0.9, 0.6],
+            "p_1": [0.42, 0.28],
+            "p_top2": [0.68, 0.52],
+            "p_top3": [0.81, 0.69],
+            "agree_score": [0.35, 0.18],
+            "intraday_draw_ae": [1.14, 0.92],
+            "intraday_front_ae": [1.08, 0.96],
+        }
+    ).to_parquet(q_dir / "order_dual_stage_synergy-top3.parquet", index=False)
+    pd.DataFrame(
+        {
+            "race_id": [rid],
+            "horse_id_i": ["h1"],
+            "horse_id_j": ["h2"],
+            "horse_no_i": [2],
+            "horse_no_j": [1],
+            "p_top2": [0.24],
+            "p_top3": [0.48],
+            "psi_pair": [0.12],
+        }
+    ).to_parquet(q_dir / "order_dual_stage_synergy-pairs.parquet", index=False)
+
+    runs_all = pd.DataFrame(
+        {
+            "race_id": [rid, rid],
+            "horse_id": ["h1", "h2"],
+            "horse_no": [2, 1],
+            "bracket": [2, 1],
+        }
+    )
+    u_map, p1_map, ag_map, draw_map, front_map, pair_p2_map = (
+        rmcr._load_optional_dual_stage_signals(
+            tmp_path, "T-3", ["2024Q2"], {rid}, runs_all=runs_all
+        )
+    )
+    assert u_map[(rid, "h1")] == pytest.approx(1.2)
+    assert p1_map[(rid, "h1")] == pytest.approx(0.42)
+    assert ag_map[(rid, "h1")] == pytest.approx(0.35)
+    assert draw_map[(rid, "h1")] == pytest.approx(1.14)
+    assert front_map[(rid, "h1")] == pytest.approx(1.08)
+    assert pair_p2_map[(rid, "QUINELLA", "1,2")] == pytest.approx(0.24)
+    assert pair_p2_map[(rid, "BRACKET_QUINELLA", "1,2")] == pytest.approx(0.24)
+
+    # Strict `< q` invariance of `_fit_pair_blend_alpha_oof`
+    rows = []
+    for qi, q_name in enumerate(("2024Q1", "2024Q2")):
+        for ri in range(20):
+            r_k = f"r_{qi}_{ri}"
+            rows.append(
+                {
+                    "race_id": r_k,
+                    "quarter": q_name,
+                    "q_pool_d": 0.25,
+                    "p_order_0a": 0.65,
+                    "hit": True,
+                    "starter": True,
+                    "refunded": False,
+                }
+            )
+            rows.append(
+                {
+                    "race_id": r_k,
+                    "quarter": q_name,
+                    "q_pool_d": 0.75,
+                    "p_order_0a": 0.35,
+                    "hit": False,
+                    "starter": True,
+                    "refunded": False,
+                }
+            )
+    df_p1 = pd.DataFrame(rows)
+    df_p2 = df_p1.copy()
+    # Flip hits in test quarter 2024Q2: predictions on 2024Q2 must remain bit-identical
+    q2_m = df_p2["quarter"] == "2024Q2"
+    df_p2.loc[q2_m, "hit"] = ~df_p2.loc[q2_m, "hit"]
+    b1 = rmcr._fit_pair_blend_alpha_oof(df_p1, ["2024Q1", "2024Q2"])
+    b2 = rmcr._fit_pair_blend_alpha_oof(df_p2, ["2024Q1", "2024Q2"])
+    np.testing.assert_allclose(b1[q2_m.to_numpy()], b2[q2_m.to_numpy()], rtol=0.0, atol=1e-12)
