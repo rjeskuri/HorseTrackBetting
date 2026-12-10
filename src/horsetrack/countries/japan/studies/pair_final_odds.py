@@ -19,10 +19,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from lightgbm.basic import LightGBMError
 
 from horsetrack.core import paths
 from horsetrack.core.eval.bootstrap import paired_bootstrap
@@ -53,7 +51,7 @@ DEFAULT_PRIOR_WEIGHT = 40.0
 MIN_ODDS = 1.1
 MAX_ODDS = 9999.9
 TENTHS = 10.0
-FIT_ERRORS = (ValueError, RuntimeError, np.linalg.LinAlgError, LightGBMError)
+FIT_ERRORS = (ValueError, RuntimeError, np.linalg.LinAlgError)
 
 DEFAULT_QUARTERS = (
     "2021Q2",
@@ -410,6 +408,9 @@ def fit_and_predict_pair_drift_fold(
         pars_full = _fit_ridge_closed_form(x_tr, y_tr, best_lam)
         mu_raw = np.clip(_predict_ridge_closed_form(x_te, pars_full), -2.5, 2.5)
     elif variant == GBM:
+        import lightgbm as lgb
+        from lightgbm.basic import LightGBMError
+
         r_grid = sorted({max(1, int(r)) for r in rounds_grid})
         min_leaf = min(200, max(8, len(tr_sub) // 20))
         lgb_params = {
@@ -433,21 +434,24 @@ def fit_and_predict_pair_drift_fold(
         totals = dict.fromkeys(r_grid, 0.0)
         n_val = 0
         f_names = [f"f{j}" for j in range(x_tr.shape[1])]
-        for f_i, v_i in splits:
-            if len(f_i) < 16 or len(v_i) == 0:
-                continue
-            d_in = lgb.Dataset(
-                x_tr[f_i], label=y_tr[f_i], feature_name=f_names, free_raw_data=False
-            )
-            bst = lgb.train(lgb_params, d_in, num_boost_round=r_grid[-1])
-            for rc in r_grid:
-                pv = bst.predict(x_tr[v_i], num_iteration=rc)
-                totals[rc] += float(np.sum(np.square(y_tr[v_i] - pv)))
-            n_val += len(v_i)
-        best_r = min(r_grid, key=lambda r: (totals[r] / max(1, n_val), r))
-        d_full = lgb.Dataset(x_tr, label=y_tr, feature_name=f_names, free_raw_data=False)
-        bst_full = lgb.train(lgb_params, d_full, num_boost_round=best_r)
-        mu_raw = np.clip(bst_full.predict(x_te, num_iteration=best_r), -2.5, 2.5)
+        try:
+            for f_i, v_i in splits:
+                if len(f_i) < 16 or len(v_i) == 0:
+                    continue
+                d_in = lgb.Dataset(
+                    x_tr[f_i], label=y_tr[f_i], feature_name=f_names, free_raw_data=False
+                )
+                bst = lgb.train(lgb_params, d_in, num_boost_round=r_grid[-1])
+                for rc in r_grid:
+                    pv = bst.predict(x_tr[v_i], num_iteration=rc)
+                    totals[rc] += float(np.sum(np.square(y_tr[v_i] - pv)))
+                n_val += len(v_i)
+            best_r = min(r_grid, key=lambda r: (totals[r] / max(1, n_val), r))
+            d_full = lgb.Dataset(x_tr, label=y_tr, feature_name=f_names, free_raw_data=False)
+            bst_full = lgb.train(lgb_params, d_full, num_boost_round=best_r)
+            mu_raw = np.clip(bst_full.predict(x_te, num_iteration=best_r), -2.5, 2.5)
+        except LightGBMError as exc:
+            raise RuntimeError(str(exc)) from exc
     else:
         raise ValueError(f"unknown pair drift variant: {variant!r}")
 
@@ -816,10 +820,10 @@ def score_study(
         for pl_n, q_n, m_n, pr, sec in ran:
             if isinstance(pr, str):
                 say(f"[#1369] {dec} {pl_n} {q_n} {m_n}: failed ({pr})")
-            else:
-                te_m = (p_arr == pl_n) & (q_arr == q_n)
-                df_dec.loc[te_m, f"ln_hat_{m_n}"] = pr["ln_q_hat_final"].to_numpy(dtype=float)
-                say(f"[#1369] {dec} {pl_n} {q_n} {m_n}: fitted ({sec:.1f}s)")
+                raise RuntimeError(f"pair drift fold failed for {dec} {pl_n} {q_n} {m_n}: {pr}")
+            te_m = (p_arr == pl_n) & (q_arr == q_n)
+            df_dec.loc[te_m, f"ln_hat_{m_n}"] = pr["ln_q_hat_final"].to_numpy(dtype=float)
+            say(f"[#1369] {dec} {pl_n} {q_n} {m_n}: fitted ({sec:.1f}s)")
 
         # Build `< q` OOF convex blend per pool
         for pl_n in pools:
