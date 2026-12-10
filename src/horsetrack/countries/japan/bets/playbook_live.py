@@ -18,12 +18,14 @@ Emitted shadow slips are appended idempotently to a tamper-evident hash-chained 
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import logging
+import math
 import os
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -331,6 +333,9 @@ def compute_intraday_track_bias(
         elif "odds_d" in grp.columns:
             od = pd.to_numeric(grp["odds_d"], errors="coerce").to_numpy(dtype=float)
             q_raw = np.where(np.isfinite(od) & (od > 0.0), 1.0 / od, 0.0)
+        elif "win_odds" in grp.columns:
+            od = pd.to_numeric(grp["win_odds"], errors="coerce").to_numpy(dtype=float)
+            q_raw = np.where(np.isfinite(od) & (od > 0.0), 1.0 / od, 0.0)
         else:
             q_raw = np.ones(n, dtype=float)
         q_raw = np.maximum(q_raw, 0.0)
@@ -375,6 +380,379 @@ def compute_intraday_track_bias(
         draw_bias=s_draw / (float(m_elig) + w_prior),
         front_bias=s_front / (float(m_elig) + w_prior),
     )
+
+
+_POST_TIME_LOCAL_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$")
+_SCORE_UTILITY_COLS = ("u", "score", "utility", "log_p")
+_SCORE_PROB_COLS = ("p_1", "p_win", "prob", "p")
+_RESULT_ROW_KEYS = frozenset({"finish_pos", "finish", "won", "horse_no", "draw"})
+
+
+def _parse_post_time_local_utc(race_date: date, value: Any) -> datetime | None:
+    if value is None:
+        return None
+    m = _POST_TIME_LOCAL_RE.match(str(value))
+    if m is None:
+        return None
+    hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+        return None
+    return datetime(
+        race_date.year, race_date.month, race_date.day, hh, mm, ss, tzinfo=JST
+    ).astimezone(UTC)
+
+
+def _first_corner_early_pct(running_positions: Any, field_size: float) -> float:
+    if running_positions is None:
+        return 0.5
+    pos_list: list[float] = []
+    if isinstance(running_positions, (list, tuple, np.ndarray)):
+        for item in running_positions:
+            try:
+                val = float(item)
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(val) and val >= 1.0:
+                pos_list.append(val)
+    if not pos_list:
+        return 0.5
+    c1 = pos_list[0]
+    denom = max(float(field_size) - 1.0, 1.0)
+    return float(np.clip(1.0 - (c1 - 1.0) / denom, 0.0, 1.0))
+
+
+def _read_jsonl_objects(path: Path) -> list[dict[str, Any]]:
+    opener = gzip.open if path.suffix == ".gz" else open
+    rows: list[dict[str, Any]] = []
+    with opener(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            text = line.strip()
+            if not text:
+                continue
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                rows.append(obj)
+    return rows
+
+
+def _read_results_file_raw(path: Path) -> pd.DataFrame | None:
+    suffixes = [s.lower() for s in path.suffixes]
+    if suffixes and suffixes[-1] == ".parquet":
+        return pd.read_parquet(path)
+    if suffixes[-2:] == [".jsonl", ".gz"] or (suffixes and suffixes[-1] == ".jsonl"):
+        rows = _read_jsonl_objects(path)
+        return pd.DataFrame(rows) if rows else pd.DataFrame()
+    if suffixes and suffixes[-1] == ".json":
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            dict_rows = [r for r in raw if isinstance(r, Mapping)]
+            return pd.DataFrame(dict_rows) if dict_rows else pd.DataFrame()
+        if isinstance(raw, Mapping):
+            # Ignore odds_log publication-timestamp sidecars (e.g. <VENUE>.results.json)
+            if "published_utc" in raw and not any(k in raw for k in ("rows", "results", "race_id")):
+                return None
+            for container_key in ("rows", "results"):
+                val = raw.get(container_key)
+                if isinstance(val, list):
+                    dict_rows = [r for r in val if isinstance(r, Mapping)]
+                    return pd.DataFrame(dict_rows) if dict_rows else pd.DataFrame()
+            if "race_id" in raw and (_RESULT_ROW_KEYS & set(raw)):
+                return pd.DataFrame([dict(raw)])
+            # Mapping of race_id -> list[runner_row]
+            expanded: list[dict[str, Any]] = []
+            for key, val in raw.items():
+                if isinstance(val, list):
+                    for item in val:
+                        if isinstance(item, Mapping):
+                            row = dict(item)
+                            row.setdefault("race_id", str(key))
+                            expanded.append(row)
+            if expanded:
+                return pd.DataFrame(expanded)
+            return None
+        return None
+    raise ValueError(f"unsupported results file format: {path}")
+
+
+def _normalize_completed_results_frame(
+    df: pd.DataFrame,
+    *,
+    race_date: date | None = None,
+    posts_by_race: Mapping[str, datetime] | None = None,
+    cards_by_race: Mapping[str, Mapping[str, Any]] | None = None,
+) -> pd.DataFrame:
+    if df.empty or "race_id" not in df.columns:
+        return pd.DataFrame()
+    work = df.copy()
+    work["race_id"] = work["race_id"].astype(str)
+
+    if "is_scratched" in work.columns:
+        scr = work["is_scratched"].fillna(False).astype(bool)
+        work = work.loc[~scr].copy()
+        if work.empty:
+            return pd.DataFrame()
+
+    if "race_date" not in work.columns:
+        work["race_date"] = work["race_id"].map(
+            lambda rid: rid.split(":")[1] if rid.count(":") >= 3 else ""
+        )
+    else:
+        work["race_date"] = work["race_date"].map(_norm_day_str)
+
+    if race_date is not None:
+        target_day = race_date.isoformat()
+        work = work.loc[work["race_date"] == target_day].copy()
+        if work.empty:
+            return pd.DataFrame()
+
+    if "venue" not in work.columns:
+        work["venue"] = work["race_id"].map(
+            lambda rid: rid.split(":")[2].upper() if rid.count(":") >= 3 else ""
+        )
+
+    if cards_by_race:
+        if "surface" not in work.columns:
+            work["surface"] = work["race_id"].map(
+                lambda rid: str((cards_by_race.get(rid) or {}).get("surface") or "")
+            )
+        else:
+            missing_surf = work["surface"].isna() | (work["surface"].astype(str).str.strip() == "")
+            if missing_surf.any():
+                work.loc[missing_surf, "surface"] = work.loc[missing_surf, "race_id"].map(
+                    lambda rid: str((cards_by_race.get(rid) or {}).get("surface") or "")
+                )
+
+    if "post_utc" not in work.columns:
+        work["post_utc"] = None
+    missing_post = work["post_utc"].isna() | (work["post_utc"].astype(str).str.strip() == "")
+    if missing_post.any():
+        if posts_by_race:
+            filled = work.loc[missing_post, "race_id"].map(
+                lambda rid: (
+                    posts_by_race[rid].astimezone(UTC).isoformat() if rid in posts_by_race else None
+                )
+            )
+            work.loc[missing_post, "post_utc"] = filled
+            missing_post = work["post_utc"].isna() | (
+                work["post_utc"].astype(str).str.strip() == ""
+            )
+        if missing_post.any() and "post_time_local" in work.columns:
+            for idx in work.index[missing_post]:
+                r_day_s = str(work.at[idx, "race_date"])
+                try:
+                    d_obj = date.fromisoformat(r_day_s)
+                except ValueError:
+                    continue
+                pt = _parse_post_time_local_utc(d_obj, work.at[idx, "post_time_local"])
+                if pt is not None:
+                    work.at[idx, "post_utc"] = pt.isoformat()
+
+    if "odds_d" not in work.columns and "win_odds" in work.columns:
+        work["odds_d"] = pd.to_numeric(work["win_odds"], errors="coerce")
+
+    return work.reset_index(drop=True)
+
+
+def load_completed_results(
+    path: Path | str,
+    *,
+    race_date: date | None = None,
+    posts_by_race: Mapping[str, datetime] | None = None,
+    cards_by_race: Mapping[str, Mapping[str, Any]] | None = None,
+) -> pd.DataFrame:
+    """Load same-day completed race results from JSON, JSONL(.gz), or Parquet."""
+    resolved = Path(path)
+    if not resolved.is_file():
+        raise FileNotFoundError(f"completed results file not found: {resolved}")
+    raw_df = _read_results_file_raw(resolved)
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame()
+    return _normalize_completed_results_frame(
+        raw_df, race_date=race_date, posts_by_race=posts_by_race, cards_by_race=cards_by_race
+    )
+
+
+def _load_store_same_day_results(
+    race_date: date,
+    *,
+    posts_by_race: Mapping[str, datetime] | None = None,
+) -> pd.DataFrame | None:
+    """Load same-day completed JRA results from `$HORSETRACK_DATA_DIR/processed/{jravan,jra}`
+    using `read_store_table` (preserving D14 holdout exclusion)."""
+    from horsetrack.countries.japan.models.v0.store import read_store_table
+
+    for source in ("jravan", "jra"):
+        try:
+            proc_dir = paths.processed_dir(source)
+        except (paths.DataDirNotSet, paths.DataDirInsideRepo):
+            return None
+        races_path = proc_dir / "races.parquet"
+        runners_path = proc_dir / "runners.parquet"
+        if not (races_path.is_file() and runners_path.is_file()):
+            continue
+        try:
+            races_tbl = read_store_table(
+                "races",
+                columns=[
+                    "race_id",
+                    "race_date",
+                    "venue",
+                    "surface",
+                    "post_time_local",
+                    "field_size",
+                    "status",
+                ],
+                start=race_date,
+                end=race_date,
+                touches_price=False,
+                source=source,
+            )
+            if races_tbl.num_rows == 0:
+                continue
+            runners_tbl = read_store_table(
+                "runners",
+                columns=[
+                    "race_id",
+                    "race_date",
+                    "venue",
+                    "horse_no",
+                    "draw",
+                    "finish_pos",
+                    "win_odds",
+                    "is_scratched",
+                    "running_positions",
+                ],
+                start=race_date,
+                end=race_date,
+                touches_price=False,
+                source=source,
+            )
+            if runners_tbl.num_rows == 0:
+                continue
+        except (FileNotFoundError, KeyError, ValueError, OSError):
+            continue
+
+        races_df = races_tbl.to_pandas()
+        runners_df = runners_tbl.to_pandas()
+        races_df["race_id"] = races_df["race_id"].astype(str)
+        runners_df["race_id"] = runners_df["race_id"].astype(str)
+        if "status" in races_df.columns:
+            bad_status = (
+                races_df["status"]
+                .fillna("")
+                .astype(str)
+                .str.lower()
+                .isin({"abandoned", "cancelled"})
+            )
+            races_df = races_df.loc[~bad_status].copy()
+        if races_df.empty:
+            continue
+
+        merged = runners_df.merge(
+            races_df[["race_id", "surface", "post_time_local", "field_size"]],
+            on="race_id",
+            how="inner",
+        )
+        if merged.empty:
+            continue
+        if "is_scratched" in merged.columns:
+            merged = merged.loc[~merged["is_scratched"].fillna(False).astype(bool)].copy()
+        if merged.empty:
+            continue
+
+        fin = pd.to_numeric(merged["finish_pos"], errors="coerce")
+        winner_rids = set(merged.loc[fin == 1.0, "race_id"].astype(str))
+        if not winner_rids:
+            continue
+        merged = merged.loc[merged["race_id"].isin(winner_rids)].copy()
+        merged["completed"] = True
+        merged["odds_d"] = pd.to_numeric(merged["win_odds"], errors="coerce")
+        fs_series = pd.to_numeric(merged["field_size"], errors="coerce").fillna(8.0)
+        merged["style_early_pct"] = [
+            _first_corner_early_pct(rp, fs)
+            for rp, fs in zip(merged["running_positions"], fs_series, strict=True)
+        ]
+        norm = _normalize_completed_results_frame(
+            merged, race_date=race_date, posts_by_race=posts_by_race
+        )
+        if not norm.empty:
+            return norm
+    return None
+
+
+def _resolve_completed_results(
+    race_date: date,
+    *,
+    completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
+    results_path: Path | str | None = None,
+    day_dir: Path | None = None,
+    venues: Sequence[str] | None = None,
+    posts_by_race: Mapping[str, datetime] | None = None,
+    cards_by_race: Mapping[str, Mapping[str, Any]] | None = None,
+) -> pd.DataFrame | Sequence[Mapping[str, Any]] | None:
+    """Resolve same-day completed results from explicit argument, explicit file path,
+    `day_dir` live results files, or the processed JRA-VAN/JRA store."""
+    if completed_results is not None:
+        return completed_results
+    if results_path is not None:
+        return load_completed_results(
+            results_path,
+            race_date=race_date,
+            posts_by_race=posts_by_race,
+            cards_by_race=cards_by_race,
+        )
+
+    parts: list[pd.DataFrame] = []
+    if day_dir is not None and day_dir.is_dir():
+        candidates: list[Path] = []
+        for stem in ("results", "completed_results"):
+            for ext in (".parquet", ".jsonl", ".jsonl.gz", ".json"):
+                p = day_dir / f"{stem}{ext}"
+                if p.is_file():
+                    candidates.append(p)
+        venue_list = (
+            [str(v).strip().upper() for v in venues if str(v).strip()]
+            if venues is not None
+            else sorted(
+                {
+                    p.name.split(".", 1)[0].upper()
+                    for p in day_dir.glob("*.results.*")
+                    if p.is_file()
+                }
+            )
+        )
+        for v in venue_list:
+            for ext in (".parquet", ".jsonl", ".jsonl.gz", ".json"):
+                p = day_dir / f"{v}.results{ext}"
+                if p.is_file():
+                    candidates.append(p)
+        seen_paths: set[Path] = set()
+        for cand in candidates:
+            if cand in seen_paths:
+                continue
+            seen_paths.add(cand)
+            try:
+                raw_df = _read_results_file_raw(cand)
+            except (ValueError, OSError):
+                log.warning("ignoring unreadable live results file %s", cand)
+                continue
+            if raw_df is not None and not raw_df.empty:
+                norm = _normalize_completed_results_frame(
+                    raw_df,
+                    race_date=race_date,
+                    posts_by_race=posts_by_race,
+                    cards_by_race=cards_by_race,
+                )
+                if not norm.empty:
+                    parts.append(norm)
+
+    if parts:
+        combined = pd.concat(parts, ignore_index=True)
+        if "horse_no" in combined.columns:
+            combined = combined.drop_duplicates(subset=["race_id", "horse_no"], keep="last")
+        return combined.reset_index(drop=True)
+
+    return _load_store_same_day_results(race_date, posts_by_race=posts_by_race)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -682,6 +1060,403 @@ def _resolve_runner_utilities(
     return u_raw - float(np.mean(u_raw))
 
 
+def _parse_score_records(
+    rows: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Parse tabular runner-score records into either flat `{race_id: {key: u}}` or
+    horizon-keyed `{'T-3': ..., 'BET': ...}` mappings."""
+    flat: dict[str, dict[int | str, float]] = {}
+    by_horizon: dict[str, dict[str, dict[int | str, float]]] = {}
+
+    for rec in rows:
+        rid = rec.get("race_id")
+        if rid is None or not str(rid).strip():
+            continue
+        rid_s = str(rid).strip()
+
+        u_val: float | None = None
+        for col in _SCORE_UTILITY_COLS:
+            raw = rec.get(col)
+            if raw is not None:
+                try:
+                    fval = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(fval):
+                    u_val = fval
+                    break
+        if u_val is None:
+            for col in _SCORE_PROB_COLS:
+                raw = rec.get(col)
+                if raw is not None:
+                    try:
+                        fval = float(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(fval) and fval > 0.0:
+                        u_val = math.log(max(fval, 1e-12))
+                        break
+        if u_val is None:
+            continue
+
+        horizon_raw = rec.get("pass_horizon") or rec.get("decision")
+        horizon = str(horizon_raw).strip() if horizon_raw is not None else ""
+        if horizon in PASS_HORIZONS:
+            bucket = by_horizon.setdefault(horizon, {}).setdefault(rid_s, {})
+        else:
+            bucket = flat.setdefault(rid_s, {})
+
+        h_no = rec.get("horse_no")
+        if h_no is not None:
+            try:
+                h_int = int(h_no)
+            except (TypeError, ValueError):
+                h_int = 0
+            if h_int >= 1:
+                bucket[h_int] = u_val
+                bucket[str(h_int)] = u_val
+        h_id = rec.get("horse_id")
+        if h_id is not None and str(h_id).strip():
+            bucket[str(h_id).strip()] = u_val
+
+    if by_horizon:
+        out: dict[str, Any] = {dec: races for dec, races in by_horizon.items()}
+        if flat:
+            out["__default__"] = flat
+        return out
+    return flat
+
+
+def _coerce_race_score_mapping(raw_map: Mapping[Any, Any]) -> dict[int | str, float]:
+    out: dict[int | str, float] = {}
+    for k, v in raw_map.items():
+        u_val: float | None = None
+        if isinstance(v, Mapping):
+            for col in _SCORE_UTILITY_COLS:
+                if v.get(col) is not None:
+                    fval = float(v[col])
+                    if math.isfinite(fval):
+                        u_val = fval
+                        break
+            if u_val is None:
+                for col in _SCORE_PROB_COLS:
+                    if v.get(col) is not None:
+                        fval = float(v[col])
+                        if math.isfinite(fval) and fval > 0.0:
+                            u_val = math.log(max(fval, 1e-12))
+                            break
+        else:
+            try:
+                fval = float(v)
+            except (TypeError, ValueError):
+                fval = math.nan
+            if math.isfinite(fval):
+                u_val = fval
+        if u_val is None:
+            continue
+        k_str = str(k).strip()
+        if k_str.isdigit():
+            out[int(k_str)] = u_val
+        out[k_str] = u_val
+    return out
+
+
+def load_runner_scores(path: Path | str) -> dict[str, Any]:
+    """Load per-race runner ordering utilities/probabilities from JSON, JSONL(.gz), or Parquet."""
+    resolved = Path(path)
+    if not resolved.is_file():
+        raise FileNotFoundError(f"runner scores file not found: {resolved}")
+    suffixes = [s.lower() for s in resolved.suffixes]
+    if suffixes and suffixes[-1] == ".parquet":
+        df = pd.read_parquet(resolved)
+        return _parse_score_records(df.to_dict(orient="records"))
+    if suffixes[-2:] == [".jsonl", ".gz"] or (suffixes and suffixes[-1] == ".jsonl"):
+        return _parse_score_records(_read_jsonl_objects(resolved))
+    if suffixes and suffixes[-1] == ".json":
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return _parse_score_records([r for r in raw if isinstance(r, Mapping)])
+        if isinstance(raw, Mapping):
+            for container_key in ("rows", "scores", "runners"):
+                if isinstance(raw.get(container_key), list):
+                    return _parse_score_records(
+                        [r for r in raw[container_key] if isinstance(r, Mapping)]
+                    )
+            if raw and set(raw).issubset(set(PASS_HORIZONS) | {"__default__"}):
+                nested: dict[str, dict[str, dict[int | str, float]]] = {}
+                for dec, dec_map in raw.items():
+                    if isinstance(dec_map, Mapping):
+                        nested[str(dec)] = {
+                            str(rid): _coerce_race_score_mapping(rmap)
+                            for rid, rmap in dec_map.items()
+                            if isinstance(rmap, Mapping)
+                        }
+                return nested
+            return {
+                str(rid): _coerce_race_score_mapping(rmap)
+                for rid, rmap in raw.items()
+                if isinstance(rmap, Mapping)
+            }
+        raise ValueError(f"unsupported runner scores JSON root in {resolved}")
+    raise ValueError(f"unsupported runner scores file format: {resolved}")
+
+
+def _merge_runner_scores_into(
+    dest_by_dec: dict[str, dict[str, dict[int | str, float]]],
+    dest_default: dict[str, dict[int | str, float]],
+    loaded: Mapping[str, Any],
+    *,
+    forced_horizon: str | None = None,
+) -> None:
+    if forced_horizon in PASS_HORIZONS:
+        sub = loaded.get(forced_horizon) if forced_horizon in loaded else loaded
+        if isinstance(sub, Mapping):
+            slot = dest_by_dec.setdefault(forced_horizon, {})
+            for rid, rmap in sub.items():
+                if str(rid) in PASS_HORIZONS or str(rid) == "__default__":
+                    continue
+                if isinstance(rmap, Mapping):
+                    slot.setdefault(str(rid), dict(rmap))
+        return
+    if any(k in loaded for k in PASS_HORIZONS):
+        for dec in PASS_HORIZONS:
+            sub = loaded.get(dec)
+            if isinstance(sub, Mapping):
+                slot = dest_by_dec.setdefault(dec, {})
+                for rid, rmap in sub.items():
+                    if isinstance(rmap, Mapping):
+                        slot.setdefault(str(rid), dict(rmap))
+        if isinstance(loaded.get("__default__"), Mapping):
+            for rid, rmap in loaded["__default__"].items():
+                if isinstance(rmap, Mapping):
+                    dest_default.setdefault(str(rid), dict(rmap))
+    else:
+        for rid, rmap in loaded.items():
+            if isinstance(rmap, Mapping):
+                dest_default.setdefault(str(rid), dict(rmap))
+
+
+def _resolve_runner_scores(
+    race_date: date,
+    *,
+    bundle: PlaybookBundle,
+    day_dir: Path | None = None,
+    runner_scores: Mapping[str, Any] | None = None,
+    runner_scores_path: Path | str | None = None,
+) -> Mapping[str, Any] | None:
+    """Resolve per-race runner ordering utilities from explicit input, CLI path, `day_dir`,
+    or bundle ordering artifacts."""
+    if runner_scores is not None:
+        return runner_scores
+    if runner_scores_path is not None:
+        return load_runner_scores(runner_scores_path)
+
+    by_dec: dict[str, dict[str, dict[int | str, float]]] = {}
+    default_map: dict[str, dict[int | str, float]] = {}
+    day_str = race_date.isoformat()
+    exts = (".parquet", ".json", ".jsonl", ".jsonl.gz")
+
+    def _try_load(cand: Path, *, forced_horizon: str | None = None) -> None:
+        if not cand.is_file():
+            return
+        try:
+            loaded = load_runner_scores(cand)
+        except (ValueError, OSError):
+            log.warning("ignoring unreadable runner scores artifact %s", cand)
+            return
+        if loaded:
+            _merge_runner_scores_into(by_dec, default_map, loaded, forced_horizon=forced_horizon)
+
+    if day_dir is not None and day_dir.is_dir():
+        for dec in ("T-3", "BET"):
+            for ext in exts:
+                _try_load(day_dir / f"runner_scores_{dec}{ext}", forced_horizon=dec)
+        for ext in exts:
+            _try_load(day_dir / f"runner_scores{ext}")
+
+    bdir = bundle.bundle_dir
+    for dec in ("T-3", "BET"):
+        manifest_entry = bundle.ordering_manifests.get(dec, {})
+        raw_ref = manifest_entry.get("runner_scores_path")
+        if isinstance(raw_ref, str) and raw_ref.strip():
+            ref_path = Path(raw_ref.strip())
+            if not ref_path.is_absolute():
+                ref_path = (
+                    (bdir / dec / ref_path)
+                    if (bdir / dec / ref_path).is_file()
+                    else (bdir / ref_path)
+                )
+            _try_load(ref_path, forced_horizon=dec)
+        dec_dir = bdir / dec
+        if dec_dir.is_dir():
+            for ext in exts:
+                _try_load(dec_dir / f"runner_scores_{day_str}{ext}", forced_horizon=dec)
+                _try_load(dec_dir / f"runner_scores{ext}", forced_horizon=dec)
+            _try_load(dec_dir / "blend_3fam-predictions.parquet", forced_horizon=dec)
+            for glob_cand in sorted(dec_dir.glob("runner_scores*.*"), reverse=True):
+                if glob_cand.suffix.lower() in {".parquet", ".json", ".jsonl", ".gz"}:
+                    _try_load(glob_cand, forced_horizon=dec)
+    for ext in exts:
+        _try_load(bdir / f"runner_scores_{day_str}{ext}")
+        _try_load(bdir / f"runner_scores{ext}")
+
+    if by_dec:
+        out: dict[str, Any] = dict(by_dec)
+        if default_map:
+            out["__default__"] = default_map
+        return out
+    return default_map or None
+
+
+def _lookup_race_runner_scores(
+    scores_map: Mapping[str, Any] | None,
+    race_id: str,
+    pass_horizon: str,
+) -> Mapping[int | str, float] | None:
+    if not scores_map:
+        return None
+    if pass_horizon in scores_map and isinstance(scores_map[pass_horizon], Mapping):
+        hit = scores_map[pass_horizon].get(race_id)
+        if isinstance(hit, Mapping):
+            return hit
+    if "__default__" in scores_map and isinstance(scores_map["__default__"], Mapping):
+        hit = scores_map["__default__"].get(race_id)
+        if isinstance(hit, Mapping):
+            return hit
+    hit = scores_map.get(race_id)
+    return hit if isinstance(hit, Mapping) else None
+
+
+def _auto_load_shadow_models() -> Any:
+    """Load `ShadowModels` from `$HORSETRACK_DATA_DIR/models/japan/v0/current.json` when present."""
+    from horsetrack.countries.japan.models.v0.loader import current_pointer, load_shadow_models
+
+    try:
+        pointer = current_pointer()
+    except (paths.DataDirNotSet, paths.DataDirInsideRepo):
+        return None
+    if not pointer.is_file():
+        return None
+    try:
+        return load_shadow_models(pointer)
+    except (ValueError, OSError):
+        log.warning("shadow models pointer %s unreadable; continuing without it", pointer)
+        return None
+
+
+def _scores_from_models(
+    *,
+    models: Any,
+    race_id: str,
+    venue: str,
+    race_no: int,
+    post_dt: datetime,
+    cutoff_utc: datetime,
+    horse_nos: list[int],
+    win_odds: Mapping[int, float],
+    place_odds: Mapping[int, tuple[float, float | None]],
+    scratched: frozenset[int],
+    meta: Mapping[str, Any],
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
+) -> dict[int, float] | None:
+    """Derive per-runner log-probability utilities from live `ShadowModels` (ensemble when
+    `ensemble_inputs` is available, falling back to `models.win.predict`)."""
+    if models is None or not win_odds:
+        return None
+
+    has_ensemble = getattr(models, "ensemble", None) is not None or bool(
+        getattr(models, "ensemble_segments", None)
+    )
+    if has_ensemble and ensemble_inputs is not None:
+        from horsetrack.countries.japan.board import ensemble_live
+        from horsetrack.countries.japan.research import race_types
+
+        labels: dict[str, str] | None = None
+        if getattr(models, "ensemble_segments", None):
+            board = snapshot.RaceBoard(
+                race_id=race_id,
+                post_utc=post_dt,
+                at_utc=cutoff_utc,
+                capture_utc=cutoff_utc,
+                final=False,
+                win=dict(win_odds),
+                place=dict(place_odds),
+                wide={},
+                totals={},
+                scratched=scratched,
+            )
+            card = {
+                "race_class": meta.get("race_class"),
+                "surface": meta.get("surface"),
+                "distance_m": meta.get("distance_m"),
+                "weight_type": meta.get("weight_type"),
+                "going": meta.get("going"),
+                "venue": venue,
+            }
+            try:
+                labels = race_types.segment_labels(card, board)
+            except Exception:
+                labels = None
+
+        entry = ensemble_live.entry_for(models, labels)
+        if entry is not None:
+            q_proj = {
+                h: 1.0 / float(win_odds[h])
+                for h in horse_nos
+                if h in win_odds and win_odds[h] > 0.0
+            }
+            if q_proj:
+                for ckpt in (6, 11):
+                    try:
+                        inputs = ensemble_inputs(race_id, ckpt)
+                    except Exception:
+                        inputs = None
+                    if inputs is None or (isinstance(inputs, pd.DataFrame) and inputs.empty):
+                        continue
+                    try:
+                        p_map = ensemble_live.ensemble_p(inputs, entry.fit, q_proj=q_proj)
+                    except Exception:
+                        continue
+                    scores = {
+                        int(h): math.log(max(float(p), 1e-12))
+                        for h, p in p_map.items()
+                        if math.isfinite(float(p)) and float(p) > 0.0
+                    }
+                    if scores:
+                        return scores
+
+    win_model = getattr(models, "win", None)
+    if win_model is not None and callable(getattr(win_model, "predict", None)):
+        inv = np.array(
+            [
+                1.0 / float(win_odds[h]) if h in win_odds and win_odds[h] > 0.0 else np.nan
+                for h in horse_nos
+            ],
+            dtype=float,
+        )
+        ok = np.isfinite(inv) & (inv > 0.0)
+        if ok.any():
+            q_arr = np.full(len(horse_nos), np.nan, dtype=float)
+            q_arr[ok] = inv[ok] / float(np.sum(inv[ok]))
+            ctx = snapshot.RaceContext(
+                race_id=race_id, venue=venue, race_no=race_no, starters=int(ok.sum())
+            )
+            try:
+                p_pred = np.asarray(win_model.predict(q_arr, ctx), dtype=float)
+            except Exception:
+                log.debug("%s: models.win.predict failed; falling back to market", race_id)
+                return None
+            if p_pred.shape == (len(horse_nos),):
+                scores = {
+                    h: math.log(max(float(p_pred[i]), 1e-12))
+                    for i, h in enumerate(horse_nos)
+                    if math.isfinite(float(p_pred[i])) and float(p_pred[i]) > 0.0
+                }
+                if scores:
+                    return scores
+    return None
+
+
 def _prior_slips_frame(
     prior_t3_slips: Sequence[Mapping[str, Any]] | None,
     *,
@@ -731,6 +1506,8 @@ def score_live_race(
     completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
     boost_calendar: takeout.BoostCalendar | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
+    models: Any = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Score one live JRA race at `pass_horizon` (`'T-3'` or `'BET'`) using strict `as_of_utc`
     causality, frozen 2D meta-calibration, and dynamic concave-impact covariance staking v2."""
@@ -808,8 +1585,25 @@ def score_live_race(
     )
     k_places = 3 if n_runners >= 8 else (2 if n_runners >= 5 else 0)
 
+    effective_scores = runner_scores
+    if effective_scores is None and models is not None:
+        effective_scores = _scores_from_models(
+            models=models,
+            race_id=race_id,
+            venue=venue,
+            race_no=race_no,
+            post_dt=post_dt,
+            cutoff_utc=cutoff_utc,
+            horse_nos=horse_nos,
+            win_odds=win_odds,
+            place_odds=place_odds,
+            scratched=scratched,
+            meta=meta,
+            ensemble_inputs=ensemble_inputs,
+        )
+
     u = _resolve_runner_utilities(
-        horse_nos, horse_ids, win_odds=win_odds, runner_scores=runner_scores
+        horse_nos, horse_ids, win_odds=win_odds, runner_scores=effective_scores
     )
     ord_card = cp.RaceOrderingCard(
         u=u,
@@ -1245,6 +2039,10 @@ def _canonical_record_sha(record_without_sha: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _pass_key(record: Mapping[str, Any]) -> tuple[str, str]:
+    return (str(record["race_id"]), str(record["pass_horizon"]))
+
+
 def _dedup_key(record: Mapping[str, Any]) -> tuple[str, str, str]:
     return (
         str(record["race_id"]),
@@ -1306,8 +2104,10 @@ def append_playbook_records(
 ) -> list[dict[str, Any]]:
     """Idempotently append hash-chained shadow playbook records outside the repository (D21).
 
-    Deduplicates by `(race_id, pass_horizon, ticket_key)` against existing log entries and within
-    the batch. Writes nothing if no new records remain.
+    Locks each `(race_id, pass_horizon)` once committed in the existing log so subsequent polls
+    never append extra slips to a locked pass, while still allowing multi-ticket passes within a
+    single batch (deduplicated by `(race_id, pass_horizon, ticket_key)`). Writes nothing if no new
+    records remain.
     """
     target = Path(path)
     _assert_outside_repo(target)
@@ -1316,17 +2116,21 @@ def append_playbook_records(
     if not incoming:
         return []
 
+    committed_passes: set[tuple[str, str]] = set()
     seen_keys: set[tuple[str, str, str]] = set()
     prev_sha = ZERO_SHA
     if target.exists():
         existing = verify_playbook_log(target)
         for rec in existing:
+            committed_passes.add(_pass_key(rec))
             seen_keys.add(_dedup_key(rec))
         if existing:
             prev_sha = str(existing[-1]["record_sha256"])
 
     to_write: list[dict[str, Any]] = []
     for raw_rec in incoming:
+        if _pass_key(raw_rec) in committed_passes:
+            continue
         dkey = _dedup_key(raw_rec)
         if dkey in seen_keys:
             continue
@@ -1434,13 +2238,22 @@ def score_live_day(
     max_stake_yen: int = 10_000,
     log_path: Path | None = None,
     dry_run: bool = False,
-    runner_scores: Mapping[str, Mapping[int | str, float]] | None = None,
+    runner_scores: Mapping[str, Any] | None = None,
     completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
     boost_calendar: takeout.BoostCalendar | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
+    runner_scores_path: Path | str | None = None,
+    completed_results_path: Path | str | None = None,
+    models: Any = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> dict[str, Any]:
     """Chronologically score all active venues on `race_date` across due `T-3` and `BET` passes
-    and append idempotently to the hash-chained shadow log when `dry_run=False`."""
+    and append idempotently to the hash-chained shadow log when `dry_run=False`.
+
+    Any `(race_id, pass_horizon)` already committed in the shadow log is treated as immutable: it
+    is never re-scored on later polls and its committed slips are reused verbatim in both
+    `result["tickets"]` and `BET`-pass covariance conditioning.
+    """
     user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
     as_of_dt = _utc_dt(as_of_utc)
 
@@ -1452,15 +2265,15 @@ def score_live_day(
     resolved_day_dir = snapshot.jra_day_dir(race_date, day_dir)
     active_venues = _discover_venues(resolved_day_dir, venues)
 
-    # Load any already-locked T-3 slips from the existing shadow log
-    locked_t3_by_race: dict[str, list[dict[str, Any]]] = {}
+    # Load all already-committed slips (both T-3 and BET) from the existing shadow log
+    locked_by_pass: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if not dry_run and target_log.is_file():
         for rec in verify_playbook_log(target_log):
-            if str(rec.get("pass_horizon")) == "T-3":
-                locked_t3_by_race.setdefault(str(rec["race_id"]), []).append(rec)
+            locked_by_pass.setdefault(_pass_key(rec), []).append(rec)
 
     odds_by_race: dict[str, list[dict[str, Any]]] = {}
     cards_by_race: dict[str, dict[str, Any]] = {}
+    posts_by_race: dict[str, datetime] = {}
     schedule: list[tuple[datetime, int, datetime, str, int, str, str]] = []
 
     for venue in active_venues:
@@ -1477,6 +2290,7 @@ def score_live_day(
         for race_no, post_utc in sorted(posts.items()):
             post_dt = _utc_dt(post_utc)
             rid = f"jra:{race_date.isoformat()}:{venue}:{race_no:02d}"
+            posts_by_race[rid] = post_dt
             for h_idx, horizon in enumerate(("T-3", "BET")):
                 _pools, offset_s = PASS_HORIZONS[horizon]
                 due_utc = post_dt - timedelta(seconds=offset_s)
@@ -1485,12 +2299,36 @@ def score_live_day(
 
     schedule.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
 
+    resolved_scores = _resolve_runner_scores(
+        race_date,
+        bundle=active_bundle,
+        day_dir=resolved_day_dir,
+        runner_scores=runner_scores,
+        runner_scores_path=runner_scores_path,
+    )
+    active_models = models if models is not None else _auto_load_shadow_models()
+    resolved_results = _resolve_completed_results(
+        race_date,
+        completed_results=completed_results,
+        results_path=completed_results_path,
+        day_dir=resolved_day_dir,
+        venues=active_venues,
+        posts_by_race=posts_by_race,
+        cards_by_race=cards_by_race,
+    )
+
     emitted_tickets: list[dict[str, Any]] = []
+    new_tickets: list[dict[str, Any]] = []
     for _due_utc, _h_idx, post_dt, _venue, _race_no, rid, horizon in schedule:
+        p_key = (rid, horizon)
+        if p_key in locked_by_pass:
+            emitted_tickets.extend(locked_by_pass[p_key])
+            continue
+
         race_odds = odds_by_race.get(rid, [])
         if not race_odds:
             continue
-        r_scores = runner_scores.get(rid) if runner_scores is not None else None
+        r_scores = _lookup_race_runner_scores(resolved_scores, rid, horizon)
         r_meta = cards_by_race.get(rid)
 
         if horizon == "T-3":
@@ -1505,13 +2343,16 @@ def score_live_day(
                 max_stake_yen=cap_yen,
                 runner_scores=r_scores,
                 race_meta=r_meta,
-                completed_results=completed_results,
+                completed_results=resolved_results,
                 boost_calendar=boost_calendar,
                 max_board_age_s=max_board_age_s,
+                models=active_models,
+                ensemble_inputs=ensemble_inputs,
             )
-            if rid not in locked_t3_by_race:
-                locked_t3_by_race[rid] = slips
-            emitted_tickets.extend(slips)
+            if slips:
+                locked_by_pass[p_key] = slips
+                emitted_tickets.extend(slips)
+                new_tickets.extend(slips)
         else:
             slips = score_live_race(
                 rid,
@@ -1522,18 +2363,23 @@ def score_live_day(
                 as_of_utc=as_of_dt,
                 policy=user_policy,
                 max_stake_yen=cap_yen,
-                prior_t3_slips=locked_t3_by_race.get(rid),
+                prior_t3_slips=locked_by_pass.get((rid, "T-3")),
                 runner_scores=r_scores,
                 race_meta=r_meta,
-                completed_results=completed_results,
+                completed_results=resolved_results,
                 boost_calendar=boost_calendar,
                 max_board_age_s=max_board_age_s,
+                models=active_models,
+                ensemble_inputs=ensemble_inputs,
             )
-            emitted_tickets.extend(slips)
+            if slips:
+                locked_by_pass[p_key] = slips
+                emitted_tickets.extend(slips)
+                new_tickets.extend(slips)
 
     appended_count = 0
-    if not dry_run and emitted_tickets:
-        appended = append_playbook_records(target_log, emitted_tickets)
+    if not dry_run and new_tickets:
+        appended = append_playbook_records(target_log, new_tickets)
         appended_count = len(appended)
 
     return {
@@ -1559,6 +2405,12 @@ def score_venue_upcoming_playbook(
     bundle: PlaybookBundle,
     day_dir: Path | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
+    runner_scores: Mapping[str, Any] | None = None,
+    runner_scores_path: Path | str | None = None,
+    completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
+    completed_results_path: Path | str | None = None,
+    models: Any = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Read-only upcoming `T-3` / `BET` playbook tickets for one venue (for `/best-bets`)."""
     resolved_day_dir = snapshot.jra_day_dir(race_date, day_dir)
@@ -1581,6 +2433,27 @@ def score_venue_upcoming_playbook(
         if isinstance(rid, str):
             odds_by_race.setdefault(rid, []).append(row)
     cards = load_venue_cards(resolved_day_dir, venue_u)
+    posts_by_race = {
+        f"jra:{race_date.isoformat()}:{venue_u}:{race_no:02d}": _utc_dt(post)
+        for race_no, post in posts.items()
+    }
+    resolved_scores = _resolve_runner_scores(
+        race_date,
+        bundle=bundle,
+        day_dir=resolved_day_dir,
+        runner_scores=runner_scores,
+        runner_scores_path=runner_scores_path,
+    )
+    active_models = models if models is not None else _auto_load_shadow_models()
+    resolved_results = _resolve_completed_results(
+        race_date,
+        completed_results=completed_results,
+        results_path=completed_results_path,
+        day_dir=resolved_day_dir,
+        venues=[venue_u],
+        posts_by_race=posts_by_race,
+        cards_by_race=cards,
+    )
 
     rec = bundle.live_spec.get("recommended") or {}
     raw_pol = str(rec.get("policy", "aggressive"))
@@ -1608,8 +2481,12 @@ def score_venue_upcoming_playbook(
                 as_of_utc=now_utc,
                 policy=user_pol,
                 max_stake_yen=cap_yen,
+                runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "T-3"),
                 race_meta=r_meta,
+                completed_results=resolved_results,
                 max_board_age_s=max_board_age_s,
+                models=active_models,
+                ensemble_inputs=ensemble_inputs,
             )
             tickets.extend(t3_slips)
         if bet_due:
@@ -1623,8 +2500,12 @@ def score_venue_upcoming_playbook(
                 policy=user_pol,
                 max_stake_yen=cap_yen,
                 prior_t3_slips=t3_slips,
+                runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "BET"),
                 race_meta=r_meta,
+                completed_results=resolved_results,
                 max_board_age_s=max_board_age_s,
+                models=active_models,
+                ensemble_inputs=ensemble_inputs,
             )
             tickets.extend(bet_slips)
     return tickets
@@ -1681,6 +2562,23 @@ def playbook_live_command(
         float,
         typer.Option("--max-board-age-s", help="Maximum board snapshot age at cutoff in seconds."),
     ] = DEFAULT_MAX_BOARD_AGE_S,
+    runner_scores: Annotated[
+        Path | None,
+        typer.Option(
+            "--runner-scores",
+            help="Optional per-race runner ordering scores/probabilities file "
+            "(JSON, JSONL(.gz), or Parquet).",
+        ),
+    ] = None,
+    completed_results: Annotated[
+        Path | None,
+        typer.Option(
+            "--results",
+            "--completed-results",
+            help="Optional same-day completed race results file "
+            "(JSON, JSONL(.gz), or Parquet) for causal intraday track bias.",
+        ),
+    ] = None,
 ) -> None:
     """Score live 3-venue Saturday T-3 and BET playbook slips (read-only; D19/D21)."""
     try:
@@ -1701,6 +2599,8 @@ def playbook_live_command(
             log_path=log_path,
             dry_run=dry_run,
             max_board_age_s=max_board_age_s,
+            runner_scores_path=runner_scores,
+            completed_results_path=completed_results,
         )
     except (ValueError, FileNotFoundError, LicensedOutputInRepo, RuntimeError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)

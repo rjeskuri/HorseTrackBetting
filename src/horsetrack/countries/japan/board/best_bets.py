@@ -449,6 +449,8 @@ def _attach_playbook_tickets(
     now_utc: datetime,
     day_dir: Path | None,
     playbook_bundle: Any,
+    models: ShadowModels | None = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> None:
     """Attach read-only `playbook_tickets` when a frozen live playbook bundle is configured or
     present under `$HORSETRACK_DATA_DIR`, leaving `out` unchanged when absent."""
@@ -473,6 +475,8 @@ def _attach_playbook_tickets(
             now_utc=now_utc,
             bundle=bundle,
             day_dir=day_dir,
+            models=models,
+            ensemble_inputs=ensemble_inputs,
         )
     except Exception:
         log.exception("%s: live playbook scoring failed; returning empty playbook_tickets", venue)
@@ -508,6 +512,8 @@ def build_best_bets(
         now_utc=now_utc,
         day_dir=day_dir,
         playbook_bundle=playbook_bundle,
+        models=models,
+        ensemble_inputs=ensemble_inputs,
     )
     found = _next_race(posts, now_utc)
     if found is None:
