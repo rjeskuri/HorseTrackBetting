@@ -1,0 +1,57 @@
+# Experiment report: Dynamic real-time concave-impact LCB covariance staking and Saturday playbook refresh (Japan, #1365)
+
+Ticket #1365 (epic #1185). Family `japan-dynamic-staking-v1` (hypothesis `E1365`). Modules `studies/dynamic_staking.py` and `studies/dynamic_staking_run.py`, command `horsetrack japan dynamic-staking`. **Nothing is adopted into live configuration automatically** (D16, D17, D19): every variant is a registry record, `betting.yaml` is untouched, no holdout is opened and no bet is placed by code.
+
+**Every figure is withheld (D21).** The study reads JRA-VAN runs, realized dividends and 4-pool Yen totals (`y_pool_yen_{win,place,bracket_quinella,quinella}`), `#1364`'s causal enriched candidate parquets (built on JRA-VAN, JRDB and Team-Nave), `#1359`'s EV calibration lineage, and `#1307`'s Plackett-Luce ordering exports, so every capital-weighted return, daily Yen P&L statistic, stake distribution quantile, bootstrap interval, conviction-tier stake profile, sub-regime capital allocation row, paper-replay ledger, SPA p-value, StepM superior set, recommended staking policy/variant identity and resolved upstream ordering identity lives in the private report (`$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1.md`), the private SPA/StepM JSON (`$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1-spa-stepm.json`), the private variable-stake paper replay (`$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1-paper-replay.md`), the private live spec (`$HORSETRACK_DATA_DIR/features/japan/models/dynamic_staking/japan-dynamic-staking-v1-5ef50c25988416a1-live-spec.json`), the refreshed private live Saturday bundle (`$HORSETRACK_DATA_DIR/features/japan/models/live/2026-12-12-playbook/`), and the registry records; this page gives no figure, sign, outcome count or selection identity.
+
+## Owner decision used
+
+- **Locked 4-pool universe and variable ticket stake bounds (owner, 2026-12-10):** locks the candidate pool set strictly to `WIN`, `PLACE`, `BRACKET_QUINELLA` (`枠連`), and `QUINELLA` (`馬連`), excluding `WIDE`, `TRIO`, and `FORECAST`, and authorizes evaluating mathematical on-the-fly ticket stake sizing on the JRA `¥100`-unit grid with minimum active ticket `¥100` (`min_stake_yen = 100`) and maximum ticket `¥10,000` (`max_stake_yen = 10000`) against the `flat_1000` D19 flat-stake comparator while keeping `countries/japan/config/betting.yaml` unchanged unless edited by the owner.
+- **D7, D9, D14, D16, D17, D19 & D21:** strictly prior-quarter (`< k`) top-candidate Empirical-Bayes proven-cell and conviction-posterior estimation, causal `T-3 -> BET` two-pass optimization, exact stake-dependent 4-pool own-stake dilution at settlement, D7 one-sided 95% meeting-cluster ratio bootstrap, and joint family multiple-testing control via Hansen's SPA and Romano-Wolf StepM (`block_size = 5`, `FWER = 0.05`) on meeting net Yen loss vs break-even (`0` Yen). Holdout days are skipped unread via `development_filter`; all empirical outputs and live bundles stay outside git under `$HORSETRACK_DATA_DIR`.
+
+## Hypothesis
+
+1. **Top-candidate prior-quarter (`< k`) Empirical-Bayes calibration:** fitting `(pool, sub_regime)` shrunk return `top_cell_shrunk_ret_oof` and `(pool, conviction_tier)` posterior expected return and epistemic SE `(ev_top_post, se_top_est)` strictly on `< k` playable top-ranked overlays per `(race_id, pool)` (up to 2 `WIN` overlays for dutching and 1 per `{BRACKET_QUINELLA, PLACE, QUINELLA}` clearing `ev_cal >= 1.03` and `conf_dml > 0`, settled with `single_ticket_prior = True`) avoids unpicked longshot-tail distortion in sub-regime gating and posterior EV estimation.
+2. **Concave 4-pool own-stake price-impact and intra-race covariance integer sizing (`¥100-¥10,000`):** sizing stakes $s_i \in \{0, 100, 200, \dots, 10000\}$ on the fly by maximizing concave impact-diluted lower-confidence-bound expected gain minus total payoff-plus-epistemic quadratic risk over exact top-3 Plackett-Luce covariance $\Sigma_{\text{race}}$ allocates larger stakes to low-variance, deep-pool, multi-pool-aligned proven convictions, automatically caps thin-pool (`BRACKET_QUINELLA`) tickets below `¥10,000` before marginal concave profit turns negative, down-sizes positively correlated cross-pool overlaps, and hedges mutually exclusive `WIN`-dutched overlays ($\text{Cov}_{ab} < 0$), improving daily Yen P&L and risk control relative to variance-blind conviction ladders (`tiered_conviction`) and flat stakes (`flat_1000`). The null: no staking rule in the 12-variant family beats break-even (`0` Yen net loss) after exact 4-pool own-stake dilution and family-wide multiple-testing adjustment.
+
+## Method (frozen in the spec before any scored read)
+
+- **Playable shortlist & strictly `< k` top-candidate Empirical-Bayes calibration (`prepare_playable_shortlist_oof`):**
+  - Deduplicates `(race_id, pool, ticket_key)`, excludes jump races, floor-bound pools, and `conf_dml <= 0`, ranks candidates with `ev_cal >= 1.03` by `(ev_cal - 1) / sd_ticket`, and retains up to `max_win_dutch = 2` `WIN` candidates and `1` `{BRACKET_QUINELLA, PLACE, QUINELLA}` candidate per `(decision, race_id)`.
+  - On strictly prior quarters `< k` (`single_ticket_prior = True` at `¥100`), fits `(pool, sub_regime)` shrunk return `top_cell_shrunk_ret_oof` (`cell_prior_weight = 35.0`, neutral cold-start prior `cell_prior_mean = 100.5`) and `(pool, conviction_tier)` posterior `ev_top_post = clip(ev_cal * eta, 0.05, 1.85)` (`post_prior_weight = 40.0`, `eta in [0.50, 1.35]`) with epistemic SE `se_top_est = sd_ticket / sqrt(900.0 + 2.0 * n_prior)`.
+- **On-the-fly `¥100`-grid concave-impact covariance solver (`solve_race_stakes_yen`):**
+  - Gates active capital strictly to `top_cell_shrunk_ret_oof > 100.0`, `conf_dml > 0`, and `R_lcb = ev_top_post - kappa_lcb * se_top_est > 1.0` (up to `max_tickets = 4` per race).
+  - Models combination $i$'s effective crowd backing from strictly `< k` p25 pool depth `v_hat_pool` as $w_i = (\rho_i / K_i) \, \hat{V}_i / \max(O_{i,d}, 1.1)$, with JRA payout rate $\rho_i \in \{0.80, 0.775\}$ and decision-time place count $K_i = \max(k_{\text{places}}, 1)$ for `PLACE` ($K_i = 1$ otherwise).
+  - Maximizes $\sum_i s_i \bigl(\frac{R_{\text{lcb}, i}}{1 + s_i / w_i} - 1\bigr) - \frac{1}{2 \tau} \tilde{s}^\top (\Sigma_{\text{race}} + \operatorname{diag}(\text{se}_{\text{top}}^2)) \tilde{s}$ over $s_i \in \{0, 100, \dots, 10000\}$ by cyclic `¥100`-grid coordinate ascent at `T-3` (`WIN`, `BRACKET_QUINELLA` using `T-3` cards only), then at `BET` (`PLACE`, `QUINELLA`) holding committed $s_{\text{T-3}}$ strictly fixed.
+- **Frozen 12-variant family (`2021Q4-2026Q3`) & 4-pool stake-dependent settlement (`settle_dynamic_tickets`):**
+  - Crosses `4 staking policies` (`flat_1000` D19 comparator, `tiered_conviction` deterministic `¥600 / ¥2,500 / ¥5,000` tier ladder with `1.4x` multi-pool stack boost clamped to the discrete positive-marginal-concave-profit peak, `concave_kelly_moderate` at $\tau = 120{,}000$ Yen, and `concave_kelly_aggressive` at $\tau = 300{,}000$ Yen) x `3 LCB conservatism levels kappa_lcb in {0.0, 0.5, 1.0}` (`12` counted variants).
+  - Settles winning tickets at real JRA-VAN dividends and 4-pool Yen sizes `y_pool_yen_{win,place,bracket_quinella,quinella}` (fallback `v_hat_pool`), delegating single-winner pools (`WIN`, `BRACKET_QUINELLA`, `QUINELLA`) to `adjust_realized_dividend` at actual ticket stake $s_i$ and total same-(race, pool) active stake $S_{\text{pool}}$ around the `div + ¥5` pre-floor midpoint capped at historical `div`, and applying exact JRA $K_r$ co-placer surplus-sharing dilution on `PLACE` (`¥10` floor, `¥110` Plus-10 minimum, exact `s_i` refunds).
+- **Private Saturday live bundle refresh:** refreshes `$HORSETRACK_DATA_DIR/features/japan/models/live/2026-12-12-playbook/` (`live-spec.json`, `proven_subregimes.json`, `pool_depths_vhat.json`, `{T-3,BET}/ev_calibrators.json`, `manifest.json` with `holdout_days_opened = 0`).
+
+## Execution
+
+Frozen and scored as `japan-dynamic-staking-v1`, spec sha256 `5ef50c25988416a1064c529703d53b50b587f68d861427ef8d0c772fc5ee0cd1` (git `67636ec`, 2026-12-10, exit 0). All 12 counted variants scored across `2021Q4-2026Q3` on development days only with zero failed records and zero holdout days opened.
+
+## Results
+
+Withheld (D21). All 12-variant capital-weighted ROI and daily Yen P&L tables, conviction-tier stake profiles, fine `Newcomer`/`Maiden`/class-surface capital-allocation tables, settled variable-stake paper-replay ledgers, and joint Hansen SPA / Romano-Wolf StepM statistics live in `$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1.md`, `$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1-spa-stepm.json`, `$HORSETRACK_DATA_DIR/reports/dynamic-staking/japan-dynamic-staking-v1-5ef50c25988416a1-paper-replay.md`, and the family's registry records.
+
+## Alternatives rejected and why
+
+- **Fitting prior-quarter (`< k`) sub-regime proven-cell gates on all ~150 unranked candidate pairs per race:** rejected because unpicked rank-40+ longshot tail payouts distort `(pool, sub_regime)` cell averages and `(pool, conviction_tier)` posterior multipliers relative to the top-ranked candidates actually eligible for play; fitting strictly on `< k` playable top candidates eliminates tail pollution with zero look-ahead.
+- **Re-flooring already-`¥10`-floored historical JRA dividends without half-step (`+¥5`) midpoint detruncation on deep pools:** rejected because subtracting `< ¥0.05` of continuous impact from an integer multiple of `¥10` imposes an artifactual `-¥10` step loss even at minimal `¥100` stakes in `¥200M+` `WIN` pools, whereas `div + ¥5` midpoint detruncation capped at `div` eliminates spurious double-flooring while charging full tote dilution whenever own-stake dilution reaches `>= ¥5`.
+- **Unconstrained Kelly staking without concave pool-impact `w_i` or `Sigma_race` covariance:** rejected because linear-EV Kelly over-allocates into thin `BRACKET_QUINELLA` pools past the negative-marginal-profit threshold $w_i (\sqrt{R_{\text{lcb}}} - 1)$ and double-counts correlated `WIN + QUINELLA` runner exposure.
+
+## What this rules out
+
+Withheld (D21): every return, daily Yen P&L figure, stake quantile, drawdown, sub-regime allocation statistic and SPA/StepM statistic lives in the private report and registry records. Read against the frozen protocol, the run evaluates `¥100-¥10,000` dynamic concave-impact LCB covariance staking against `tiered_conviction` and `flat_1000` across `WIN`, `PLACE`, `BRACKET_QUINELLA`, and `QUINELLA` over development quarters `2021Q4-2026Q3` only. None of it modifies `betting.yaml` or opens the locked holdout, and it is a single run (ledger).
+
+## Leaderboard rows
+
+One row per frozen `policy x kappa_lcb` (`4 x 3 = 12` rows). Built on licensed sources, so only option patterns are listed here, with no rank or figure (D21). The public `docs/leaderboard/japan.md` is not regenerated by this PR, and no committed registry summary is written (#1336).
+
+- `japan-dynamic-staking-v1/{flat_1000,tiered_conviction,concave_kelly_moderate,concave_kelly_aggressive}:k{0.0,0.5,1.0}`
+
+## Follow-ups
+
+Run paper/manual Saturday shadow scoring from the refreshed private bundle (`$HORSETRACK_DATA_DIR/features/japan/models/live/2026-12-12-playbook/`) under owner-selected staking limits without opening locked holdout days.
