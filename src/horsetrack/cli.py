@@ -105,6 +105,9 @@ from horsetrack.countries.japan.studies.pair_final_odds_run import pair_final_od
 from horsetrack.countries.japan.studies.place_model_run import place_model_command
 from horsetrack.countries.japan.studies.place_money_run import place_money_command
 from horsetrack.countries.japan.studies.race_selectivity_run import race_selectivity_command
+from horsetrack.countries.japan.studies.regime_meta_calibrator_run import (
+    regime_meta_calibrator_command,
+)
 from horsetrack.countries.japan.studies.subregime_dutching_run import subregime_dutching_command
 from horsetrack.countries.japan.studies.training_span_run import training_span_command
 from horsetrack.countries.japan.studies.wide_quinella_run import wide_quinella_command
@@ -154,6 +157,7 @@ japan.command("combination-playbook")(combination_playbook_command)
 japan.command("subregime-dutching")(subregime_dutching_command)
 japan.command("dynamic-staking")(dynamic_staking_command)
 japan.command("pair-final-odds")(pair_final_odds_command)
+japan.command("regime-meta-calibrator")(regime_meta_calibrator_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
