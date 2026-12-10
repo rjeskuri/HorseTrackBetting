@@ -34,7 +34,6 @@ from horsetrack.countries.japan.features import registry as feat_reg
 from horsetrack.countries.japan.features.registry import Reason
 from horsetrack.countries.japan.features.store import development_days, store_dir
 from horsetrack.countries.japan.frame.spec import KEYS, frame_dir
-from horsetrack.countries.japan.studies import final_odds_run as forun
 from horsetrack.countries.japan.studies import win_return_run as wrr
 from horsetrack.countries.japan.studies.speed_run import markdown_table
 
@@ -87,6 +86,8 @@ def _late_features(reg: feat_reg.Registry) -> list[str]:
 
 
 def study_spec() -> dict[str, Any]:
+    from horsetrack.countries.japan.studies import final_odds_run as forun
+
     dso = _study()
     reg = feat_reg.default_registry()
     feats_by_dec = {dec: forun.study_features(dec, reg) for dec in DECISIONS}
