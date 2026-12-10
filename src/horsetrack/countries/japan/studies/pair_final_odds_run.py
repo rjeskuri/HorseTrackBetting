@@ -470,10 +470,13 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
             if "sex" in runs.columns
             else pd.Series("m", index=runs.index)
         )
-        runs["_is_fem"] = sex_s.isin({"f", "m", "牝", "female", "filly", "mare"}).astype(float)
+        runs["_is_fem"] = sex_s.isin({"f", "牝", "female", "filly", "mare"}).astype(float)
         runs["_age_n"] = (
             pd.to_numeric(runs["age"], errors="coerce") if "age" in runs.columns else 4.0
         )
+        runs["_rc_raw"] = runs["race_class_raw"] if "race_class_raw" in runs.columns else ""
+        runs["_rc_col"] = runs["race_class"] if "race_class" in runs.columns else ""
+        runs["_wt_col"] = runs["weight_type"] if "weight_type" in runs.columns else ""
 
         r_meta = (
             runs.groupby("race_id", sort=False)
@@ -482,15 +485,9 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
                 quarter=("quarter", "first"),
                 venue=("venue", "first"),
                 race_no=("race_no", "first"),
-                race_class=("race_class", "first")
-                if "race_class" in runs.columns
-                else ("venue", "first"),
-                race_class_raw=("race_class_raw", "first")
-                if "race_class_raw" in runs.columns
-                else ("venue", "first"),
-                weight_type=("weight_type", "first")
-                if "weight_type" in runs.columns
-                else ("venue", "first"),
+                race_class=("_rc_col", "first"),
+                race_class_raw=("_rc_raw", "first"),
+                weight_type=("_wt_col", "first"),
                 field_size=("field_size", "first")
                 if "field_size" in runs.columns
                 else ("horse_id", "count"),
@@ -595,12 +592,26 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
             by_cp, fin_df = _load_tn_pair_year_d14(
                 str(pl_code), year, post_map, dev_days=dev_day_set, lag=lags[str(pl_code)]
             )
-            cp_boards[str(pl_code)] = {
-                cp_n: _odds_to_ln_share(df_cp, "odds_d", f"ln_q_{cp_n}")
-                if not df_cp.empty
-                else pd.DataFrame(columns=["race_id", "ticket_key", "odds_d", f"ln_q_{cp_n}"])
-                for cp_n, df_cp in by_cp.items()
-            }
+            cp_map: dict[str, pd.DataFrame] = {}
+            for cp_n, df_cp in by_cp.items():
+                if df_cp.empty:
+                    cp_map[cp_n] = pd.DataFrame(
+                        columns=["race_id", "ticket_key", "odds_d", f"ln_q_{cp_n}"]
+                    )
+                    continue
+                od_num = pd.to_numeric(df_cp["odds_d"], errors="coerce")
+                floor_rids = set(df_cp.loc[od_num <= pfo.MIN_ODDS, "race_id"].astype(str))
+                clean_cp = (
+                    df_cp[~df_cp["race_id"].astype(str).isin(floor_rids)].copy()
+                    if floor_rids
+                    else df_cp
+                )
+                cp_map[cp_n] = (
+                    _odds_to_ln_share(clean_cp, "odds_d", f"ln_q_{cp_n}")
+                    if not clean_cp.empty
+                    else pd.DataFrame(columns=["race_id", "ticket_key", "odds_d", f"ln_q_{cp_n}"])
+                )
+            cp_boards[str(pl_code)] = cp_map
             fin_boards[str(pl_code)] = (
                 _odds_to_ln_share(fin_df, "final_odds", "ln_q_final")
                 if not fin_df.empty
@@ -680,7 +691,7 @@ def load_pair_drift_frames(spec: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
                             venue=str(ven_m),
                             race_no=int(rno_m) if pd.notna(rno_m) else int(rs_k.split(":")[-1]),
                             pool=pl_s,
-                            race_class_raw=str(rcr_m),
+                            race_class_raw="" if pd.isna(rcr_m) else str(rcr_m),
                             is_2yo_only=bool(t2_m),
                             calendar=cal,
                         )
@@ -794,6 +805,8 @@ def run_study(
             log=log,
         )
     except Exception as exc:
+        qs_spec = [str(q) for q in spec["quarters"]]
+        f_scheme = f"expanding_quarterly:{qs_spec[1]}-{qs_spec[-1]}"
         fail_recs = [
             RunRecord(
                 hypothesis_id=str(spec["hypothesis_id"]),
@@ -803,7 +816,7 @@ def run_study(
                 git_sha=git_sha,
                 data_builds=builds,
                 sources=sources,
-                fold_scheme="expanding_quarterly",
+                fold_scheme=f_scheme,
                 components={"model": str(v), "pool": str(pl)},
                 params={"decision": str(dec), "pool": str(pl), "variant": str(v)},
                 metrics=(),

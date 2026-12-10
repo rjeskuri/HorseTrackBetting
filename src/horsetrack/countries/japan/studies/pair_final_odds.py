@@ -13,7 +13,7 @@ import multiprocessing as mp
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -148,8 +148,8 @@ def resolve_race_payout_rate(
     r_int = max(1, int(race_no))
     canonical_rid = f"jra:{d_obj.isoformat()}:{v_str}:{r_int:02d}"
 
-    lbl = str(race_class_raw or "").strip()
-    if not lbl or lbl.isdigit() or lbl.lower() == "nan":
+    lbl = "" if race_class_raw is None or pd.isna(race_class_raw) else str(race_class_raw).strip()
+    if not lbl or lbl.isdigit() or lbl.lower() in {"nan", "none", "<na>"}:
         lbl = "2歳未勝利" if is_2yo_only else "3歳以上条件"
     try:
         return takeout.race_takeout(
@@ -732,7 +732,7 @@ def score_study(
                         venue=str(ven_v),
                         race_no=int(rno_v) if pd.notna(rno_v) else 6,
                         pool=str(pl_v),
-                        race_class_raw=str(rcr_v),
+                        race_class_raw="" if pd.isna(rcr_v) else str(rcr_v),
                     )
                     race_cache[ck] = (float(rt.payout_rate), str(rt.boost or "none"))
                 rates[idx_r], boosts[idx_r] = race_cache[ck]
@@ -766,8 +766,12 @@ def score_study(
             )
             try:
                 mp_ctx = mp.get_context("fork")
-                with mp_ctx.Pool(processes=int(workers), maxtasksperchild=4) as pool_mp:
-                    ran = list(pool_mp.imap_unordered(_fork_pair_worker, tasks))
+                with ProcessPoolExecutor(
+                    max_workers=int(workers),
+                    mp_context=mp_ctx,
+                    max_tasks_per_child=4,
+                ) as pool_ex:
+                    ran = list(pool_ex.map(_fork_pair_worker, tasks))
             finally:
                 _FORK_PAIR_CTX.clear()
         else:
