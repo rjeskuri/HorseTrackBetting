@@ -92,6 +92,7 @@ from horsetrack.countries.japan.studies.combination_playbook_run import (
     combination_playbook_command,
 )
 from horsetrack.countries.japan.studies.debut_members import debut_members_command
+from horsetrack.countries.japan.studies.dual_stage_order_run import dual_stage_order_command
 from horsetrack.countries.japan.studies.dynamic_staking_run import dynamic_staking_command
 from horsetrack.countries.japan.studies.ev_calibration_dml_run import ev_calibration_dml_command
 from horsetrack.countries.japan.studies.exacta_exotics_run import exacta_exotics_command
@@ -152,6 +153,7 @@ japan.command("ev-calibration-dml")(ev_calibration_dml_command)
 japan.command("combination-playbook")(combination_playbook_command)
 japan.command("subregime-dutching")(subregime_dutching_command)
 japan.command("dynamic-staking")(dynamic_staking_command)
+japan.command("dual-stage-order")(dual_stage_order_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
