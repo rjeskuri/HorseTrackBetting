@@ -93,7 +93,10 @@ from horsetrack.countries.japan.studies.gbm_blend_pl_run import gbm_blend_pl_com
 from horsetrack.countries.japan.studies.gbm_challenger_run import gbm_challenger_command
 from horsetrack.countries.japan.studies.gbm_challenger_wave3_run import gbm_challenger_v2_command
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
+from horsetrack.countries.japan.studies.place_model_run import place_model_command
+from horsetrack.countries.japan.studies.place_money_run import place_money_command
 from horsetrack.countries.japan.studies.training_span_run import training_span_command
+from horsetrack.countries.japan.studies.wide_quinella_run import wide_quinella_command
 from horsetrack.countries.japan.studies.win_forecast_price_run import (
     win_forecast_price_command,
 )
@@ -128,6 +131,9 @@ japan.command("debut-members")(debut_members_command)
 japan.command("training-span")(training_span_command)
 japan.command("win-return")(win_return_command)
 japan.command("win-forecast-price")(win_forecast_price_command)
+japan.command("place-model")(place_model_command)
+japan.command("place-money")(place_money_command)
+japan.command("wide-quinella")(wide_quinella_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)

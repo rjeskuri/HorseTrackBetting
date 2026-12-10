@@ -1,6 +1,6 @@
 # Experiment report: Win money study with calibrated final-odds forecast (Japan, #1330)
 
-Ticket #1330 (epic #1185). Family `japan-win-forecast-price-v1` (hypothesis `E1330`). Modules
+Ticket #1330 (epic #1185). Family `japan-win-forecast-price-v2` (hypothesis `E1330`; prior `japan-win-forecast-price-v1` kept in registry). Modules
 `studies/win_forecast_price.py` and `studies/win_forecast_price_run.py`, command
 `horsetrack japan win-forecast-price`. **Nothing is adopted** (D16, D17, D19): every variant is a registry record, no
 holdout is opened and no stake follows automatically.
@@ -9,7 +9,7 @@ holdout is opened and no stake follows automatically.
 Team-Nave), the frame's runs and price labels (JRA-VAN), and #1307's exported out-of-fold Win predictions, so every
 coverage reading, RMSE, PIT statistic, calibration multiplier, bet count, return, interval and chosen upstream member
 lives in the private report
-(`$HORSETRACK_DATA_DIR/reports/win-forecast-price/japan-win-forecast-price-v1-ea3f84cdb51bde2e.md`) and the registry
+(`$HORSETRACK_DATA_DIR/reports/win-forecast-price/japan-win-forecast-price-v2-47cd22825a169b28.md`) and the registry
 records; this page gives no figure, sign, outcome count or selection identity.
 
 ## Hypothesis
@@ -29,27 +29,31 @@ conditional payout multiplier `kappa_b` improves Win expected-value pricing over
   / boosting rounds.
 - **Forecast interval coverage & PIT:** residual spread coverage (50%, 80%, 95%), PIT mean/SD and RMSE reported per
   quarter and overall before any money row.
-- **Calibrated expected odds & EV:** `O_plug = O_d * exp(-mu_hat)` multiplied by an empirical conditional calibration
-  factor `kappa_b = E[O_final / O_plug | won, odds band b]` fitted strictly on earlier quarters (`< k`) with empirical
-  Bayes shrinkage toward the global prior-fold mean; `EV = p * kappa_b * O_plug`, alongside per-ticket `SD_ticket`.
-  Plug-in (`kappa = 1`), closed-form lognormal (`exp(-mu + sigma^2 / 2)`), raw `board_at_d` and `final_odds_ceiling`
-  (unplayable look-ahead diagnostic) are reported alongside.
+- **Calibrated expected odds & EV:** raw predicted log shares `ln q_d + mu_hat` are renormalized per race via softmax
+  (`q_hat = softmax_within_race(ln q_d + mu_hat)`) and mapped to JRA's 0.1-grid floored plug-in odds
+  `O_plug = clip(floor((payout_rate / q_hat) * 10) / 10, 1.0, 9999.9)`, then multiplied by an empirical conditional
+  calibration factor `kappa_b = E[O_final / O_plug | won, odds band b]` fitted strictly on earlier quarters (`< k`)
+  with empirical Bayes shrinkage toward the global prior-fold mean; `EV = p * kappa_b * O_plug`, alongside per-ticket
+  `SD_ticket`. Plug-in (`kappa = 1`), closed-form lognormal (`clip(payout_rate * exp(-ln q_hat + sigma_b^2 / 2), 1.0, 9999.9)`),
+  raw `board_at_d` and `final_odds_ceiling` (unplayable look-ahead diagnostic) are reported alongside.
 - **Money protocol:** #1294's flat-stake settlement (real Win dividends, non-starter refunds, matched market-only null
   bettor across 5 seeds, D7 one-sided 95% meeting-cluster bootstrap).
 
 ## Execution
 
-Frozen and scored as `japan-win-forecast-price-v1`, spec sha256
-`ea3f84cdb51bde2e90fe644ac466b95cefbcc1ad08b24020191c63c03aeb2961` (git `dcfdaff`, 2026-12-09, exit 0), with 6 forked
-worker processes (`HORSETRACK_MP_FORK=1`, `maxtasksperchild=1`) on the 32-core / 128 GB Azure VM. Zero failed folds.
-Per-quarter calibrated Win price forecasts, EV and `SD_ticket` exported under
-`$HORSETRACK_DATA_DIR/features/japan/models/win_forecast_price/{BET,T-3}/japan-win-forecast-price-v1-ea3f84cdb51bde2e/`
+Frozen and scored as `japan-win-forecast-price-v2`, spec sha256
+`47cd22825a169b281e90e528c28975020ac064948648c7cf9c495ee4cddc4770` (git `ece2b3b`, 2026-12-10, exit 0; prior
+`japan-win-forecast-price-v1`, spec sha256 `ea3f84cdb51bde2e90fe644ac466b95cefbcc1ad08b24020191c63c03aeb2961`, git
+`dcfdaff`, kept in registry), with 6 forked worker processes (`HORSETRACK_MP_FORK=1`, `maxtasksperchild=1`) on the
+32-core / 128 GB Azure VM. Zero failed folds. Per-quarter calibrated Win price forecasts, EV and `SD_ticket` exported
+under
+`$HORSETRACK_DATA_DIR/features/japan/models/win_forecast_price/{BET,T-3}/japan-win-forecast-price-v2-47cd22825a169b28/`
 for downstream studies #1331 and #1346.
 
 ## Results
 
 Withheld (D21). All coverage, PIT, RMSE, quarter-by-quarter and overall money rows and matched market-only null
-comparisons live in `$HORSETRACK_DATA_DIR/reports/win-forecast-price/japan-win-forecast-price-v1-ea3f84cdb51bde2e.md`
+comparisons live in `$HORSETRACK_DATA_DIR/reports/win-forecast-price/japan-win-forecast-price-v2-47cd22825a169b28.md`
 and the family's registry records.
 
 ## Alternatives rejected and why
@@ -75,9 +79,9 @@ One row per frozen variant x decision (`board_at_d`, `ridge_calibrated`, `gbm_ca
 row is built on licensed sources, so only option ids are listed here, with no rank or figure (D21). The public
 `docs/leaderboard/japan.md` is not regenerated by this PR, and no committed registry summary is written (#1336).
 
-- `japan-win-forecast-price-v1/board_at_d:{BET,T-3}`
-- `japan-win-forecast-price-v1/ridge_calibrated:{BET,T-3}`
-- `japan-win-forecast-price-v1/gbm_calibrated:{BET,T-3}`
+- `japan-win-forecast-price-v2/board_at_d:{BET,T-3}`
+- `japan-win-forecast-price-v2/ridge_calibrated:{BET,T-3}`
+- `japan-win-forecast-price-v2/gbm_calibrated:{BET,T-3}`
 
 ## Follow-ups
 
