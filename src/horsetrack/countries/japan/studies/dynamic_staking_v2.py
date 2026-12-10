@@ -480,23 +480,25 @@ def _shared_anchor_epistemic_cov(
     return corr_ep * np.outer(se_full, se_full)
 
 
-def _extract_ev_and_se(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+def _extract_se(df: pd.DataFrame) -> np.ndarray:
     m = len(df)
-    if "ev_meta_post" in df.columns:
-        ev = pd.to_numeric(df["ev_meta_post"], errors="coerce").to_numpy(dtype=float)
-    elif "ev_post" in df.columns:
-        ev = pd.to_numeric(df["ev_post"], errors="coerce").to_numpy(dtype=float)
-    else:
-        ev = pd.to_numeric(df["ev_cal"], errors="coerce").to_numpy(dtype=float)
-
     if "se_meta_est" in df.columns:
         se = pd.to_numeric(df["se_meta_est"], errors="coerce").fillna(0.04).to_numpy(dtype=float)
     elif "se_est" in df.columns:
         se = pd.to_numeric(df["se_est"], errors="coerce").fillna(0.04).to_numpy(dtype=float)
     else:
         se = np.full(m, 0.04, dtype=float)
-    se = np.where(np.isfinite(se) & (se >= 0.0), se, 0.04)
-    return ev, se
+    return np.where(np.isfinite(se) & (se >= 0.0), se, 0.04)
+
+
+def _extract_ev_and_se(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    if "ev_meta_post" in df.columns:
+        ev = pd.to_numeric(df["ev_meta_post"], errors="coerce").to_numpy(dtype=float)
+    elif "ev_post" in df.columns:
+        ev = pd.to_numeric(df["ev_post"], errors="coerce").to_numpy(dtype=float)
+    else:
+        ev = pd.to_numeric(df["ev_cal"], errors="coerce").to_numpy(dtype=float)
+    return ev, _extract_se(df)
 
 
 def solve_race_stakes_v2(
@@ -540,10 +542,15 @@ def solve_race_stakes_v2(
     if prior_tickets is not None and not prior_tickets.empty:
         lft.validate_locked_pools(prior_tickets)
 
-    ev_base, se_arr = _extract_ev_and_se(cands)
-    if "r_lcb" in cands.columns:
+    has_ev_col = any(col in cands.columns for col in ("ev_meta_post", "ev_post", "ev_cal"))
+    if has_ev_col:
+        ev_base, se_arr = _extract_ev_and_se(cands)
+        r_lcb = ev_base - float(kappa_lcb) * se_arr
+    elif "r_lcb" in cands.columns:
         r_lcb = pd.to_numeric(cands["r_lcb"], errors="coerce").to_numpy(dtype=float)
+        se_arr = _extract_se(cands)
     else:
+        ev_base, se_arr = _extract_ev_and_se(cands)
         r_lcb = ev_base - float(kappa_lcb) * se_arr
 
     dml_arr = (
@@ -708,7 +715,7 @@ def solve_race_stakes_v2(
             cov = _fallback_ticket_covariance(combined_t)
 
     if prior_active is not None and n_p > 0:
-        _, se_prior = _extract_ev_and_se(prior_active)
+        se_prior = _extract_se(prior_active)
         prior_pools = prior_active["pool"].astype(str).to_numpy()
     else:
         se_prior = np.empty(0, dtype=float)

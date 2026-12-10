@@ -522,8 +522,14 @@ def _load_candidates_and_orderings(
         c_df["dividend"] = div_arr
         c_df["starter"] = st_arr
         c_df["refunded"] = ref_arr
-        c_df["is_jump"] = jump_arr
-        c_df["floor_bound"] = False
+        if "is_jump" in c_df.columns:
+            c_df["is_jump"] = c_df["is_jump"].fillna(False).to_numpy(dtype=bool) | jump_arr
+        else:
+            c_df["is_jump"] = jump_arr
+        if "floor_bound" in c_df.columns:
+            c_df["floor_bound"] = c_df["floor_bound"].fillna(False).astype(bool)
+        else:
+            c_df["floor_bound"] = False
         lft.validate_locked_pools(c_df)
         mr.verify_causal_inputs(c_df)
         cands_out[decision] = c_df
@@ -662,6 +668,7 @@ def _fit_full_dev_meta_weights(
             "cont_stds": [round(float(v), 6) for v in cont_stats.stds],
             "cont_active": [bool(v) for v in cont_stats.active],
             "theta": [round(float(v), 6) for v in theta],
+            "h_inv": [[round(float(x), 8) for x in row] for row in h_inv],
             "h_inv_diag": [round(float(v), 8) for v in np.diag(h_inv)],
         }
     return out
