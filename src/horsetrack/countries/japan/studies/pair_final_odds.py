@@ -766,12 +766,15 @@ def score_study(
             )
             try:
                 mp_ctx = mp.get_context("fork")
-                with ProcessPoolExecutor(
-                    max_workers=int(workers),
-                    mp_context=mp_ctx,
-                    max_tasks_per_child=4,
-                ) as pool_ex:
-                    ran = list(pool_ex.map(_fork_pair_worker, tasks))
+                ran = []
+                wave = max(int(workers) * 3, 1)
+                for w_start in range(0, len(tasks), wave):
+                    chunk = tasks[w_start : w_start + wave]
+                    with ProcessPoolExecutor(
+                        max_workers=min(int(workers), len(chunk)),
+                        mp_context=mp_ctx,
+                    ) as pool_ex:
+                        ran.extend(pool_ex.map(_fork_pair_worker, chunk))
             finally:
                 _FORK_PAIR_CTX.clear()
         else:
