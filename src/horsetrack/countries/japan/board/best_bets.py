@@ -440,6 +440,49 @@ def _empty(race_date: date, venue: str, now_utc: datetime) -> dict[str, Any]:
     }
 
 
+def _attach_playbook_tickets(
+    out: dict[str, Any],
+    race_date: date,
+    *,
+    venue: str,
+    posts: dict[int, datetime],
+    now_utc: datetime,
+    day_dir: Path | None,
+    playbook_bundle: Any,
+    models: ShadowModels | None = None,
+    ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
+) -> None:
+    """Attach read-only `playbook_tickets` when a frozen live playbook bundle is configured or
+    present under `$HORSETRACK_DATA_DIR`, leaving `out` unchanged when absent."""
+    from horsetrack.core import paths
+    from horsetrack.countries.japan.bets import playbook_live as pl
+
+    if playbook_bundle is None:
+        try:
+            bundle = pl.load_playbook_bundle()
+        except (FileNotFoundError, paths.DataDirNotSet, paths.DataDirInsideRepo):
+            return
+    elif isinstance(playbook_bundle, (str, Path)):
+        bundle = pl.load_playbook_bundle(Path(playbook_bundle))
+    else:
+        bundle = playbook_bundle
+
+    try:
+        out["playbook_tickets"] = pl.score_venue_upcoming_playbook(
+            race_date,
+            venue=venue,
+            posts=posts,
+            now_utc=now_utc,
+            bundle=bundle,
+            day_dir=day_dir,
+            models=models,
+            ensemble_inputs=ensemble_inputs,
+        )
+    except Exception:
+        log.exception("%s: live playbook scoring failed; returning empty playbook_tickets", venue)
+        out["playbook_tickets"] = []
+
+
 def build_best_bets(
     race_date: date,
     *,
@@ -450,14 +493,28 @@ def build_best_bets(
     day_dir: Path | None = None,
     cache: MutableMapping | None = None,
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
+    playbook_bundle: Any = None,
 ) -> dict[str, Any]:
     """The best bets of `venue`'s next race as of now() (module docstring), and one plan per
     upcoming race (`plans`, #820): `ensemble_inputs(race_id, k)` gives a race's ensemble member
-    inputs at T-k (k 11 or 6) or None; without it no race has a plan."""
+    inputs at T-k (k 11 or 6) or None; without it no race has a plan. When a frozen live playbook
+    bundle is passed via `playbook_bundle` or present under `$HORSETRACK_DATA_DIR`, upcoming
+    `T-3`/`BET` slips are attached as `playbook_tickets` (#1372)."""
     leaderboard = list(leaderboard)
     now_utc = now().astimezone(timezone.utc)
     out = _empty(race_date, venue, now_utc)
     posts = post_times_for(race_date, venue, day_dir=day_dir)
+    _attach_playbook_tickets(
+        out,
+        race_date,
+        venue=venue,
+        posts=posts,
+        now_utc=now_utc,
+        day_dir=day_dir,
+        playbook_bundle=playbook_bundle,
+        models=models,
+        ensemble_inputs=ensemble_inputs,
+    )
     found = _next_race(posts, now_utc)
     if found is None:
         return out

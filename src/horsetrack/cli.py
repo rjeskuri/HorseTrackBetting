@@ -6,6 +6,7 @@ from horsetrack import __version__
 from horsetrack.core.ingest.cli import scrape_app
 from horsetrack.core.store.cli import store_app
 from horsetrack.countries.japan.bets.cli import bets_app
+from horsetrack.countries.japan.bets.playbook_live import playbook_live_command
 from horsetrack.countries.japan.board.server import board_serve_command
 from horsetrack.countries.japan.features.cli import features_app
 from horsetrack.countries.japan.frame.cli import frame_app
@@ -162,6 +163,7 @@ japan.command("dual-stage-order")(dual_stage_order_command)
 japan.command("pair-final-odds")(pair_final_odds_command)
 japan.command("regime-meta-calibrator")(regime_meta_calibrator_command)
 japan.command("dynamic-staking-v2")(dynamic_staking_v2_command)
+japan.command("playbook-live")(playbook_live_command)
 japan.command("gbm-challenger")(gbm_challenger_command)
 japan.command("gbm-challenger-v2")(gbm_challenger_v2_command)
 japan.command("gbm-blend-pl")(gbm_blend_pl_command)
