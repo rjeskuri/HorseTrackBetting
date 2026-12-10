@@ -95,6 +95,7 @@ from horsetrack.countries.japan.studies.gbm_challenger_wave3_run import gbm_chal
 from horsetrack.countries.japan.studies.nowcast import nowcast_study_command
 from horsetrack.countries.japan.studies.place_model_run import place_model_command
 from horsetrack.countries.japan.studies.place_money_run import place_money_command
+from horsetrack.countries.japan.studies.race_selectivity_run import race_selectivity_command
 from horsetrack.countries.japan.studies.training_span_run import training_span_command
 from horsetrack.countries.japan.studies.wide_quinella_run import wide_quinella_command
 from horsetrack.countries.japan.studies.win_forecast_price_run import (
@@ -131,6 +132,7 @@ japan.command("debut-members")(debut_members_command)
 japan.command("training-span")(training_span_command)
 japan.command("win-return")(win_return_command)
 japan.command("win-forecast-price")(win_forecast_price_command)
+japan.command("race-selectivity")(race_selectivity_command)
 japan.command("place-model")(place_model_command)
 japan.command("place-money")(place_money_command)
 japan.command("wide-quinella")(wide_quinella_command)
