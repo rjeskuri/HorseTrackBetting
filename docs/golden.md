@@ -258,7 +258,7 @@ stages (all empirical figures, confidence intervals, SPA/StepM tests and variant
      payoff-plus-epistemic risk (`Sigma_race + diag(se^2)`) scales ticket size inversely with odds variance and pool
      thinness, avoiding variance-blind conviction ladders that over-allocate into thin or high-odds pools. Anchoring
      the least-confident active bets at `min_stake_yen = ¥100` motivates evaluating both `max_stake_yen = ¥10,000`
-     and `¥20,000` in `#1371` (planned), scored read-only on live cards by `#1372` (planned) while keeping
+     and `¥20,000` in `#1371`, scored read-only on live cards by `#1372` (planned) while keeping
      `config/betting.yaml` and `bets/pat.py` unchanged under D19 unless edited by the owner.
 
 ## 6. The plan
@@ -571,8 +571,12 @@ Japan models (`countries/japan/models/`)
   Empirical-Bayes ridge EV meta-calibrator with analytical posterior epistemic SE (`se_meta_est`), unified
   `R_lcb > 1.0 & conf_dml > 0` gating across the locked 4-pool universe, SPA/StepM (`FWER = 0.05`) and causal
   OOF parquet export; private `reports/regime-meta-calibrator/`.
-- Planned pre-Saturday chain (#1371–#1372): `studies/dynamic_staking_v2.py` and `studies/dynamic_staking_v2_run.py`
-  (#1371, planned); `bets/playbook_live.py` (#1372, planned).
+- `studies/dynamic_staking_v2.py` and `studies/dynamic_staking_v2_run.py` (#1371, `horsetrack japan
+  dynamic-staking-v2`, `docs/experiments/dynamic-staking-v2-japan.md`): family `japan-dynamic-staking-v2`,
+  unified `R_lcb > 1.0` concave-impact covariance staking with `2x WIN` dutching, `1x` vs `2x BRACKET_QUINELLA`
+  wheeling, joint `S_pool` + exact `payout_rate_race` dilution, `¥10,000` vs `¥20,000` caps, 3-venue race-day
+  outlay/drawdown profile, and private live Saturday bundle v2 refresh; private `reports/dynamic-staking-v2/`.
+- Planned pre-Saturday chain (#1372): `bets/playbook_live.py` (#1372, planned).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
