@@ -29,7 +29,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -440,7 +440,7 @@ def build_regime_context_features(df: pd.DataFrame) -> pd.DataFrame:
         is_fem = pd.to_numeric(df["sex_female"], errors="coerce").fillna(0.0).to_numpy(float) >= 0.5
     elif "sex" in df.columns:
         sx = df["sex"].astype(str).str.lower()
-        is_fem = sx.isin({"f", "m", "牝", "female", "filly", "mare"}).to_numpy(bool)
+        is_fem = sx.isin({"f", "牝", "female", "filly", "mare"}).to_numpy(bool)
     else:
         is_fem = np.zeros(n, dtype=bool)
     fem_share = (
@@ -1830,8 +1830,12 @@ def score_study(
             )
             try:
                 mp_ctx = mp.get_context("fork")
-                with mp_ctx.Pool(processes=int(workers), maxtasksperchild=1) as pool:
-                    ran = list(pool.imap_unordered(_fork_worker, tasks))
+                with ProcessPoolExecutor(
+                    max_workers=int(workers),
+                    mp_context=mp_ctx,
+                    max_tasks_per_child=1,
+                ) as pool_ex:
+                    ran = list(pool_ex.map(_fork_worker, tasks))
             finally:
                 _FORK_CTX.clear()
         else:

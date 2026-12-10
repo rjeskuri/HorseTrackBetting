@@ -417,6 +417,8 @@ def run_study(
             log=log,
         )
     except Exception as exc:
+        qs_spec = [str(q) for q in spec["quarters"]]
+        f_scheme = f"expanding_quarterly:{qs_spec[1]}-{qs_spec[-1]}"
         fail_recs = [
             RunRecord(
                 hypothesis_id=str(spec["hypothesis_id"]),
@@ -426,9 +428,13 @@ def run_study(
                 git_sha=git_sha,
                 data_builds=builds,
                 sources=sources,
-                fold_scheme="expanding_quarterly",
-                components={"name": name},
-                params={"decision": str(dec), "pool": "QUINELLA"},
+                fold_scheme=f_scheme,
+                components={"ordering": name, "kind": "dual_stage_ordering"}
+                if name in dso.ORDERINGS
+                else {"member": name, "kind": "win_member"},
+                params={"decision": str(dec), "ordering": name, "pool": "QUINELLA"}
+                if name in dso.ORDERINGS
+                else {"decision": str(dec), "member": name, "pool": "WIN"},
                 metrics=(),
                 status="failed",
                 notes={"error": f"{type(exc).__name__}: {exc}"},
