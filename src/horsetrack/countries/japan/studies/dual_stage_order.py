@@ -470,12 +470,13 @@ def build_regime_context_features(df: pd.DataFrame) -> pd.DataFrame:
         "OPEN": 5.0,
         "L": 5.0,
         "LISTED": 5.0,
-        "G2": 6.0,
-        "G3": 7.0,
-        "G1": 7.0,
+        "G3": 6.0,
+        "G2": 7.0,
+        "G1_G3": 7.0,
+        "G1": 8.0,
     }
     fine_code = np.array([code_map.get(str(x), 2.0) for x in rc], dtype=float)
-    is_g1_g3 = np.isin(rc, ["G1", "G3"]).astype(float)
+    is_g1_g3 = np.isin(rc, ["G1", "G2", "G3", "G1_G3"]).astype(float)
     is_l_op = np.isin(rc, ["L", "LISTED", "OP", "OPEN"]).astype(float)
 
     rno = (
@@ -652,8 +653,12 @@ def _pair_feature_tensor(
 
     z[:, :, 2] = -np.abs(d[:, None] - d[None, :])
     z[:, :, 3] = (0.5 - 0.5 * (d[:, None] + d[None, :])) * (0.5 * (db[:, None] + db[None, :]))
-    z[:, :, 4] = (bracket[:, None] == bracket[None, :]).astype(float)
-    z[:, :, 5] = (trainer[:, None] == trainer[None, :]).astype(float)
+    b_num = pd.to_numeric(pd.Series(bracket), errors="coerce").fillna(-1.0).to_numpy(dtype=float)
+    b_ok = np.isfinite(b_num) & (b_num > 0.0)
+    z[:, :, 4] = ((b_num[:, None] == b_num[None, :]) & b_ok[:, None] & b_ok[None, :]).astype(float)
+    t_str = np.array(["" if x is None else str(x).strip() for x in trainer], dtype=str)
+    t_ok = ~np.isin(np.char.lower(t_str), ["", "nan", "none", "<na>"])
+    z[:, :, 5] = ((t_str[:, None] == t_str[None, :]) & t_ok[:, None] & t_ok[None, :]).astype(float)
     return z
 
 
@@ -828,15 +833,26 @@ def fit_stage23_combiner_oof(
     coefs: list[np.ndarray] = []
     for stage in (2, 3):
         in_set = (~(fin < float(stage))) & np.isfinite(ln_q)
-        if int(in_set.sum()) < 20 or int((fin[in_set] == float(stage)).sum()) < 5:
+        if int(in_set.sum()) >= 20:
+            r_in = rids[in_set]
+            y_in = fin[in_set] == float(stage)
+            rc_codes, _ = pd.factorize(r_in, sort=False)
+            cnt_r = np.bincount(rc_codes)
+            win_r = np.bincount(rc_codes, weights=y_in.astype(float))
+            valid_race = (cnt_r >= 2) & (win_r >= 1.0)
+            keep_sub = valid_race[rc_codes]
+            idx_in = np.flatnonzero(in_set)[keep_sub]
+        else:
+            idx_in = np.empty(0, dtype=int)
+        if len(idx_in) < 20 or int((fin[idx_in] == float(stage)).sum()) < 5:
             coefs.append(np.array([0.85, 0.50, 0.50], dtype=float))
             continue
-        x_s = np.column_stack([ln_q[in_set], f_w[in_set], f_c[in_set]])
+        x_s = np.column_stack([ln_q[idx_in], f_w[idx_in], f_c[idx_in]])
         try:
             fit = fit_conditional_logit(
                 x_s,
-                rids[in_set],
-                fin[in_set] == float(stage),
+                rids[idx_in],
+                fin[idx_in] == float(stage),
                 ridge=np.array([1.0, 10.0, 10.0], dtype=float),
             )
             coefs.append(np.asarray(fit.coef, dtype=float))
@@ -2086,13 +2102,11 @@ def score_study(
 
         # Build & score the 3 orderings (`order_blend_3fam_discounted`, `order_dual_stage_plain`,
         # `order_dual_stage_synergy`) strictly `< q`
-        if BLEND_3FAM in preds and GBM_COFINISH_DEPTH4 in preds:
-            rows_oof = rows.copy()
+        mkt_pair_ll: pd.Series | None = None
+        rows_oof = rows.copy()
+        if BLEND_3FAM in preds:
             rows_oof["f_blend3"] = preds[BLEND_3FAM]["f"]
-            rows_oof["f_cofinish"] = preds[GBM_COFINISH_DEPTH4]["f"]
             rows_oof["u"] = preds[BLEND_3FAM]["u"]
-
-            # Market plain Harville reference for paired top2_pair_ll
             _, mkt_pairs_sc = _batch_dual_probabilities(
                 rows_sc,
                 u1=np.log(mkt_q_sc),
@@ -2101,8 +2115,40 @@ def score_study(
                 theta_psi=None,
             )
             mkt_pair_ll = _per_race_top2_pair_logloss(rows_sc, mkt_pairs_sc)
+        if GBM_COFINISH_DEPTH4 in preds:
+            rows_oof["f_cofinish"] = preds[GBM_COFINISH_DEPTH4]["f"]
 
+        if True:
             for ord_name in ORDERINGS:
+                needs_cofin = ord_name != ORDER_BLEND_DISCOUNTED
+                missing_dep: str | None = None
+                if BLEND_3FAM not in preds:
+                    missing_dep = failures.get(f"{BLEND_3FAM}:{dec}", f"{BLEND_3FAM} unavailable")
+                elif needs_cofin and GBM_COFINISH_DEPTH4 not in preds:
+                    missing_dep = failures.get(
+                        f"{GBM_COFINISH_DEPTH4}:{dec}", f"{GBM_COFINISH_DEPTH4} unavailable"
+                    )
+                if missing_dep is not None or mkt_pair_ll is None:
+                    records.append(
+                        RunRecord(
+                            hypothesis_id=str(spec["hypothesis_id"]),
+                            family_id=fam_id,
+                            variant=f"{ord_name}:{dec}",
+                            ticket=int(spec["ticket"]),
+                            git_sha=git_sha,
+                            data_builds=dict(data_builds or {}),
+                            sources=sources,
+                            fold_scheme=(
+                                f"expanding_quarterly:{scored_quarters[0]}-{scored_quarters[-1]}"
+                            ),
+                            components={"ordering": ord_name, "kind": "dual_stage_ordering"},
+                            params={"decision": dec, "ordering": ord_name, "pool": "QUINELLA"},
+                            metrics=(),
+                            status="failed",
+                            notes={"error": missing_dep or "upstream ordering component failed"},
+                        )
+                    )
+                    continue
                 pair_sc_parts: list[pd.DataFrame] = []
                 for q_k in active_qs[1:]:
                     qm = rows_oof["quarter"].to_numpy() == q_k

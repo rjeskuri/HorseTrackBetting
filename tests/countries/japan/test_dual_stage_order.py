@@ -460,3 +460,128 @@ def test_end_to_end_score_and_run_study_synthetic_with_empty_data_dir(
             for forbidden in ("won", "finish", "win_dividend", "hit", "dividend"):
                 assert forbidden not in t_df.columns
                 assert forbidden not in p_df.columns
+
+    chosen = dsor.resolve_chosen_dual_stage_ordering(
+        registry=reg,
+        reports_root=ext_data / "reports",
+    )
+    assert chosen in dso.ORDERINGS
+
+
+def test_regime_g2_ordering_pair_missing_sentinels_and_decision_lag_edge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression test for Round-1 review findings:
+    1. `build_regime_context_features` orders `G3 < G2 < G1` and flags `G2` in `is_graded_g1_g3`.
+    2. `_pair_feature_tensor` masks missing bracket (`<= 0`) and trainer (`""`/`"nan"`/`"None"`)
+       sentinels instead of equating unrelated missing runners.
+    3. `compute_intraday_track_bias` strictly subtracts `DECISION_LAG_MINUTES[decision]`
+       (`post=632.0` after `r1=600.0`: `632 - 3.0 = 629 < 630` at `T-3` -> 0 prior races, whereas
+       `632 - 1.1 = 630.9 >= 630` at `BET` -> 1 prior race).
+    4. `score_study` scores `order_blend_3fam_discounted` and records `status="failed"` for
+       `order_dual_stage_*` when `gbm_cofinish_depth4` fails.
+    """
+    classes = ["DEBUT", "MAIDEN", "C1", "C2", "C3", "OP", "L", "G3", "G2", "G1"]
+    reg_df = pd.DataFrame(
+        {
+            "race_id": [f"r_{c}" for c in classes],
+            "race_class": classes,
+            "weight_type": ["set"] * 10,
+            "sex": ["M"] * 10,
+            "race_no": [11] * 10,
+            "field_size": [14] * 10,
+        }
+    )
+    ctx = dso.build_regime_context_features(reg_df)
+    by_cls = ctx.assign(rc=reg_df["race_class"]).set_index("rc")
+    assert float(by_cls.loc["OP", "fine_class_code"]) < float(by_cls.loc["G3", "fine_class_code"])
+    assert float(by_cls.loc["G3", "fine_class_code"]) < float(by_cls.loc["G2", "fine_class_code"])
+    assert float(by_cls.loc["G2", "fine_class_code"]) < float(by_cls.loc["G1", "fine_class_code"])
+    for g_cls in ("G1", "G2", "G3"):
+        assert float(by_cls.loc[g_cls, "is_graded_g1_g3"]) == 1.0
+    for ng_cls in ("DEBUT", "MAIDEN", "C1", "OP", "L"):
+        assert float(by_cls.loc[ng_cls, "is_graded_g1_g3"]) == 0.0
+
+    # Missing sentinels on bracket (-1, 0) and trainer ("", "nan", "None") must never match
+    z_miss = dso._pair_feature_tensor(
+        early=np.array([0.5, 0.5, 0.5, 0.5]),
+        draw_rel=np.array([0.2, 0.4, 0.6, 0.8]),
+        draw_bias=np.zeros(4),
+        bracket=np.array([-1, -1, 0, 0], dtype=int),
+        trainer=np.array(["", "", "nan", "nan"], dtype=object),
+    )
+    assert float(z_miss[0, 1, 4]) == 0.0
+    assert float(z_miss[2, 3, 4]) == 0.0
+    assert float(z_miss[0, 1, 5]) == 0.0
+    assert float(z_miss[2, 3, 5]) == 0.0
+
+    z_valid = dso._pair_feature_tensor(
+        early=np.array([0.5, 0.5]),
+        draw_rel=np.array([0.2, 0.4]),
+        draw_bias=np.zeros(2),
+        bracket=np.array([3, 3], dtype=int),
+        trainer=np.array(["TR01", "TR01"], dtype=object),
+    )
+    assert float(z_valid[0, 1, 4]) == 1.0
+    assert float(z_valid[0, 1, 5]) == 1.0
+
+    # Exact decision-lag boundary at post_minutes = 632.0 after r1 at 600.0
+    card = _make_intraday_card()
+    r_lag = card[card["race_id"] == "r2_tok_turf"].copy()
+    r_lag["race_id"] = "r_lag_632"
+    r_lag["horse_id"] = [f"r_lag_632_h{i}" for i in range(len(r_lag))]
+    r_lag["post_minutes"] = 632.0
+    card_edge = pd.concat([card, r_lag], ignore_index=True)
+    b_t3 = (
+        dso.compute_intraday_track_bias(card_edge, decision="T-3")
+        .assign(race_id=card_edge["race_id"])
+        .groupby("race_id", sort=False)
+        .first()
+    )
+    b_bet = (
+        dso.compute_intraday_track_bias(card_edge, decision="BET")
+        .assign(race_id=card_edge["race_id"])
+        .groupby("race_id", sort=False)
+        .first()
+    )
+    assert float(b_t3.loc["r_lag_632", "intraday_prior_races"]) == 0.0
+    assert float(b_bet.loc["r_lag_632", "intraday_prior_races"]) == 1.0
+
+    # Partial failure of `gbm_cofinish_depth4` still scores `order_blend_3fam_discounted` and
+    # emits `status="failed"` records for `order_dual_stage_plain` and `order_dual_stage_synergy`
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", "")
+    ext = tmp_path / "ext_fail"
+    reg = Registry(ext / "registry" / "japan.jsonl", holdout_log=ext / "holdout.jsonl")
+    frames = _make_synth_study_frames(
+        quarters=("2021Q1", "2021Q2", "2021Q3"), races_per_quarter=8, n_runners=5
+    )
+    fcols = ["jrdb_kyi_idm", "jrdb_joa_ls_index", "style_early_pct", "draw_rel", "is_debut"]
+    spec = dso.build_spec(
+        quarters=("2021Q1", "2021Q2", "2021Q3"),
+        decisions=("BET",),
+        features_by_decision={"BET": fcols},
+        rounds_grid=(0, 10),
+        ridge_grid=(50.0,),
+        bootstrap={"n_boot": 40, "level": 0.95, "seed": 1368},
+    )
+    reg.freeze_family(dso.FAMILY_ID, spec)
+    orig_fit = dso.fit_job
+
+    def _fail_cofinish(job_k: str, *args: object, **kwargs: object) -> dict:
+        if job_k == dso.GBM_COFINISH_DEPTH4:
+            raise RuntimeError("simulated cofinish failure")
+        return orig_fit(job_k, *args, **kwargs)
+
+    monkeypatch.setattr(dso, "fit_job", _fail_cofinish)
+    dso.score_study(
+        {"BET": frames["BET"]},
+        spec=spec,
+        registry=reg,
+        git_sha="deadbeef",
+        export_root=ext / "models",
+        workers=1,
+    )
+    recs = {r.variant: r.status for r in reg.records(family_id=dso.FAMILY_ID)}
+    assert recs[f"{dso.ORDER_BLEND_DISCOUNTED}:BET"] == "scored"
+    assert recs[f"{dso.ORDER_DUAL_PLAIN}:BET"] == "failed"
+    assert recs[f"{dso.ORDER_DUAL_SYNERGY}:BET"] == "failed"

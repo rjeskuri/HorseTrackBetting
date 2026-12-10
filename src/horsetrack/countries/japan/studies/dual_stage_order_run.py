@@ -173,8 +173,13 @@ def _load_one_decision(
         runs_p = frame_dir() / "long" / "runs" / f"{year}.parquet"
         import pyarrow.parquet as pq
 
-        avail_runs = [c for c in RUNS_METADATA_COLS if c in set(pq.read_schema(runs_p).names)]
-        runs = wrr._read(runs_p, avail_runs, development_filter(COUNTRY, start, end))
+        schema_names = set(pq.read_schema(runs_p).names)
+        missing_runs = [c for c in RUNS_METADATA_COLS if c not in schema_names]
+        if missing_runs:
+            raise ValueError(
+                f"frame/long/runs/{year}.parquet missing required metadata columns: {missing_runs}"
+            )
+        runs = wrr._read(runs_p, list(RUNS_METADATA_COLS), development_filter(COUNTRY, start, end))
         if "jurisdiction" in runs.columns:
             runs = runs[runs["jurisdiction"].astype(str) == "jra"]
             jra_rids = set(runs["race_id"].astype(str).unique())
