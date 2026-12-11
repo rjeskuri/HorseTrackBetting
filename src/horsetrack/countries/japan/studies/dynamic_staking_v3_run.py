@@ -1463,7 +1463,7 @@ def run_study(
         net_cols[v.name] = net_m
         records.append(
             RunRecord(
-                hypothesis_id=ds3.HYPOTHESIS_ID,
+                hypothesis_id=f"E{ds3.TICKET}",
                 family_id=fam_id,
                 variant=v.name,
                 ticket=ds3.TICKET,
@@ -1522,23 +1522,41 @@ def run_study(
             )
         )
 
+    reg.append_many(records)
+    reg.verify()
+
     net_matrix = pd.DataFrame(net_cols, index=all_meetings)
+    losses_matrix = -net_matrix.astype(float)
     say("[v3] running 10,000-rep Hansen SPA, Romano-Wolf StepM & paired portfolio contrasts...")
     zero_bench = pd.Series(0.0, index=all_meetings)
-    spa = snooping.spa_test(
-        net_matrix,
-        zero_bench,
-        reps=n_boot,
-        block_size=ds3.BLOCK_SIZE,
-        seed=BOOTSTRAP_SEED,
+    clusters_ser = pd.Series(all_meetings.to_numpy(), index=all_meetings)
+    order_ser = pd.Series(
+        pd.to_datetime([str(m)[:10] for m in all_meetings]),
+        index=all_meetings,
     )
-    stepm = snooping.stepm_set(
-        net_matrix,
+    eff_block = min(ds3.BLOCK_SIZE, max(1, len(all_meetings) // 2))
+    spa = snooping.spa(
         zero_bench,
-        reps=n_boot,
-        alpha=ds3.STEPM_FWER,
-        block_size=ds3.BLOCK_SIZE,
+        losses_matrix,
+        clusters=clusters_ser,
+        order=order_ser,
+        block_size=eff_block,
+        n_boot=n_boot,
         seed=BOOTSTRAP_SEED,
+        registry=reg,
+        family_id=fam_id,
+    )
+    stepm = snooping.stepm(
+        zero_bench,
+        losses_matrix,
+        clusters=clusters_ser,
+        order=order_ser,
+        block_size=eff_block,
+        n_boot=n_boot,
+        seed=BOOTSTRAP_SEED,
+        level=ds3.STEPM_FWER,
+        registry=reg,
+        family_id=fam_id,
     )
     contrasts = ds3.compute_paired_portfolio_contrasts(
         net_matrix, n_boot=n_boot, level=level, seed=BOOTSTRAP_SEED
@@ -1621,11 +1639,8 @@ def run_study(
         "daily_sharpe": float(best_row["daily_sharpe"]),
         "max_drawdown_yen": float(best_row["max_drawdown_yen"]),
         "stepm_superior": bool(best_row["stepm_superior"]),
-        "spa_p_consistent": float(spa.p_consistent),
+        "spa_p_consistent": float(spa.pvalue),
     }
-
-    reg.append_many(records)
-    reg.verify()
 
     result = ds3.DynamicStakingV3Result(
         returns=returns_df,
@@ -1653,7 +1668,7 @@ def run_study(
             "`0` holdout opens)"
         ),
         (
-            f"- **Hansen SPA `p_consistent` vs zero net Yen**: `{spa.p_consistent:.4f}` "
+            f"- **Hansen SPA `p_consistent` vs zero net Yen**: `{spa.pvalue:.4f}` "
             f"(`StepM FWER=0.05` survivors: `{len(stepm.superior)}/{len(variants)}`)"
         ),
         (
@@ -1697,7 +1712,7 @@ def run_study(
         "family_id": fam_id,
         "spec_hash": spec_hash,
         "git_sha": git_sha,
-        "spa_p_consistent": float(spa.p_consistent),
+        "spa_p_consistent": float(spa.pvalue),
         "stepm_superior": list(stepm.superior),
         "recommended": recommended,
         "exotic_logloss": exotic_logloss.to_dict(orient="records"),
