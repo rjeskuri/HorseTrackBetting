@@ -630,3 +630,226 @@ def test_trio_v4_live_bundle_scoring_trimming_and_v4_solver(tmp_path: Path) -> N
         race_meta=meta_open,
     )
     assert all(s["pool"] != "TRIO" for s in slips_open)
+
+
+def test_v4_two_pass_prior_trio_covariance_and_live_feature_enrichment() -> None:
+    """Verify:
+    1) `solve_race_stakes_v4` conditions Pass-2 (`BET`: `PLACE`, `QUINELLA`) stakes on Pass-1
+       (`T-3`: `WIN`, `BRACKET_QUINELLA`, `TRIO`) locked tickets via exact 7-pool ordered top-3
+       `seven_pool_ticket_covariance_race` + `two_component_epistemic_cov` and `max_tickets` cap.
+    2) Live scoring populates all 211 `market.live` features from live `odds_rows`, live
+       `jrdb_base_odds_log_ratio` / `jrdb_idm_rank_gap` / `jrdb_total_index_rank_gap`, within-race
+       `field_relative` features, today's `going` / `doy_*` interactions, and live weigh-in
+       `body_wt_kg`."""
+    from datetime import date, datetime, timedelta, timezone
+    from itertools import combinations
+
+    from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+    from horsetrack.countries.japan.bets import playbook_live as pl
+    from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
+
+    ord_card = ds3.DualStageOrderingCard(
+        u1=np.array([1.9, 1.5, 1.1, -0.4, -0.8, -1.1, -1.0, -1.2]),
+        u2=np.array([1.7, 1.4, 1.0, -0.3, -0.7, -1.0, -1.0, -1.1]),
+        u3=np.array([1.5, 1.3, 0.9, -0.3, -0.6, -0.9, -0.9, -1.0]),
+        psi=np.zeros((8, 8), dtype=float),
+        horse_ids=tuple(f"h{i:02d}" for i in range(1, 9)),
+        horse_nos=np.arange(1, 9, dtype=int),
+        brackets=np.arange(1, 9, dtype=int),
+        k_places=3,
+    )
+    bet_cands = pd.DataFrame(
+        [
+            {
+                "pool": "QUINELLA",
+                "ticket_key": "1,2",
+                "horse_ids": "h01|h02",
+                "odds_eff_d": 5.5,
+                "ev_meta_post": 1.24,
+                "se_meta_est": 0.06,
+                "sd_ticket": 2.2,
+                "conf_dml": 0.12,
+                "v_hat_pool": 95_000_000.0,
+                "payout_rate_race": 0.775,
+                "k_places": 3,
+                "is_jump": False,
+                "floor_bound": False,
+            },
+            {
+                "pool": "PLACE",
+                "ticket_key": "h01",
+                "horse_ids": "h01",
+                "odds_eff_d": 1.8,
+                "ev_meta_post": 1.14,
+                "se_meta_est": 0.04,
+                "sd_ticket": 0.85,
+                "conf_dml": 0.08,
+                "v_hat_pool": 150_000_000.0,
+                "payout_rate_race": 0.80,
+                "k_places": 3,
+                "is_jump": False,
+                "floor_bound": False,
+            },
+        ]
+    )
+    stakes_no_prior = wtv4.solve_race_stakes_v4(
+        bet_cands,
+        ord_card=ord_card,
+        risk_scale_yen=40_000.0,
+        max_stake_yen=4_000,
+        kappa_by_pool=0.40,
+        pool_caps={"PLACE": 1, "QUINELLA": 1},
+        max_tickets=5,
+    )
+    assert int(stakes_no_prior.sum()) > 0
+
+    prior_t3 = pd.DataFrame(
+        [
+            {
+                "pool": "WIN",
+                "ticket_key": "h01",
+                "horse_ids": "h01",
+                "stake_yen": 3_500.0,
+                "sd_ticket": 1.9,
+                "se_meta_est": 0.05,
+                "payout_rate_race": 0.80,
+            },
+            {
+                "pool": "TRIO",
+                "ticket_key": "1,2,3",
+                "horse_ids": "h01|h02|h03",
+                "stake_yen": 2_500.0,
+                "sd_ticket": 7.4,
+                "se_meta_est": 0.14,
+                "payout_rate_race": 0.75,
+            },
+        ]
+    )
+    stakes_with_prior = wtv4.solve_race_stakes_v4(
+        bet_cands,
+        ord_card=ord_card,
+        prior_tickets=prior_t3,
+        risk_scale_yen=40_000.0,
+        max_stake_yen=4_000,
+        kappa_by_pool=0.40,
+        pool_caps={"PLACE": 1, "QUINELLA": 1},
+        max_tickets=5,
+    )
+    assert int(stakes_with_prior.sum()) < int(stakes_no_prior.sum())
+
+    # Verify live 211-feature market.live + JRDB rank-gap + field_relative + going enrichment
+    rid = "jra:2026-12-12:NAK:03"
+    post = datetime(2026, 12, 12, 2, 0, tzinfo=timezone.utc)
+    odds_logs: list[dict[str, object]] = []
+    for mins_before, mult in ((18, 1.10), (8, 1.04), (4, 1.00), (2, 0.96)):
+        stamp = (post - timedelta(minutes=mins_before)).isoformat()
+        fetched = (post - timedelta(minutes=mins_before) + timedelta(seconds=15)).isoformat()
+        for h_i in range(1, 10):
+            w_od = round((2.5 + 1.4 * h_i) * (mult if h_i == 1 else (2.0 - mult)), 1)
+            odds_logs.append(
+                {
+                    "race_id": rid,
+                    "pool": "WIN",
+                    "combination": str(h_i),
+                    "odds": max(1.2, w_od),
+                    "odds_hi": None,
+                    "status_raw": None,
+                    "source_update_utc": stamp,
+                    "fetched_utc": fetched,
+                    "snapshot_utc": fetched,
+                }
+            )
+            odds_logs.append(
+                {
+                    "race_id": rid,
+                    "pool": "PLACE",
+                    "combination": str(h_i),
+                    "odds": max(1.1, round(w_od * 0.35, 1)),
+                    "odds_hi": max(1.2, round(w_od * 0.55, 1)),
+                    "status_raw": None,
+                    "source_update_utc": stamp,
+                    "fetched_utc": fetched,
+                    "snapshot_utc": fetched,
+                }
+            )
+        for a, b in combinations(range(1, 10), 2):
+            odds_logs.append(
+                {
+                    "race_id": rid,
+                    "pool": "QUINELLA",
+                    "combination": f"{a},{b}",
+                    "odds": round(4.0 + 1.5 * (a + b), 1),
+                    "odds_hi": None,
+                    "status_raw": None,
+                    "source_update_utc": stamp,
+                    "fetched_utc": fetched,
+                    "snapshot_utc": fetched,
+                }
+            )
+
+    base_rf = pd.DataFrame(
+        [
+            {
+                "race_id": rid,
+                "race_date": "2026-12-12",
+                "venue": "NAK",
+                "race_no": 3,
+                "horse_no": h_i,
+                "horse_id": f"20231000{h_i:02d}",
+                "bracket": min(h_i, 8),
+                "surface": "turf",
+                "race_class": "C1",
+                "weight_type": "handicap",
+                "actual_wt_kg": 53.0 + 0.5 * h_i,
+                "jrdb_kyi_idm": 62.0 - 2.0 * h_i,
+                "jrdb_kyi_total_index": 58.0 - 1.5 * h_i,
+                "jrdb_kyi_base_odds": 3.0 + 1.5 * h_i,
+                "last1_figure": 70.0 - 1.8 * h_i,
+                "form_figure_decayed": 69.0 - 1.6 * h_i,
+                "form_finish_pct_decayed": 0.10 + 0.05 * h_i,
+                "jockey_ae": 1.20 - 0.04 * h_i,
+                "trainer_ae": 1.15 - 0.03 * h_i,
+                "horse_going_ae": 1.10,
+                "sire_ae": 1.05,
+                "age_months": 36.0,
+                "sex_female": 1.0 if h_i % 2 == 0 else 0.0,
+                "sex_gelding": 0.0,
+                "body_wt_kg": 470.0,
+                "body_wt_dev_kg": 2.0,
+                "body_wt_z": 0.5,
+            }
+            for h_i in range(1, 10)
+        ]
+    )
+    enriched_day = lbf.finalize_live_day_derived_features(
+        base_rf, race_date=date(2026, 12, 12), live_going_by_race={rid: "HEAVY"}
+    )
+    assert np.all(np.isfinite(enriched_day["field_rank_idm"].to_numpy(float)))
+    assert np.all(np.isfinite(enriched_day["field_z_idm"].to_numpy(float)))
+    assert np.all(np.isfinite(enriched_day["handicap_x_carried_weight"].to_numpy(float)))
+    assert np.allclose(enriched_day["going_off_x_horse_going_ae"].to_numpy(float), 1.10)
+    assert np.all(np.isfinite(enriched_day["doy_cos_x_age_months"].to_numpy(float)))
+
+    mkt_live = pl._compute_live_market_features_for_race(
+        race_id=rid,
+        race_date_str="2026-12-12",
+        post_dt=post,
+        horse_nos=list(range(1, 10)),
+        horse_ids=[f"20231000{h_i:02d}" for h_i in range(1, 10)],
+        brackets_list=[min(h_i, 8) for h_i in range(1, 10)],
+        odds_rows=odds_logs,
+        cutoff_utc=post - timedelta(seconds=66),
+        avail_cap_utc=post - timedelta(seconds=66),
+        pass_horizon="BET",
+    )
+    assert mkt_live is not None and len(mkt_live) == 9
+    for col_expected in (
+        "win_ln_share_t15",
+        "win_ln_share_t3",
+        "win_phase_t5_d",
+        "win_board_age_s",
+        "xp_place_lo_gap_d",
+        "xp_quinella_gap_d",
+    ):
+        assert col_expected in mkt_live.columns
+        assert mkt_live[col_expected].notna().any(), f"expected non-null {col_expected}"

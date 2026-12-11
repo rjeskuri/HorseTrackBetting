@@ -1622,6 +1622,144 @@ def _resolve_active_clock(bundle: PlaybookBundle) -> dict[str, tuple[tuple[str, 
     return dict(PASS_HORIZONS)
 
 
+def _compute_live_market_features_for_race(
+    *,
+    race_id: str,
+    race_date_str: str,
+    post_dt: datetime,
+    horse_nos: Sequence[int],
+    horse_ids: Sequence[str],
+    brackets_list: Sequence[int],
+    odds_rows: Iterable[Mapping[str, Any]],
+    cutoff_utc: datetime,
+    avail_cap_utc: datetime,
+    pass_horizon: str,
+) -> pd.DataFrame | None:
+    """Compute the 211 live `market` concept features for `race_id` at `pass_horizon` strictly from
+    causal logged odds rows (`avail <= avail_cap_utc` and `board_ts <= cutoff_utc`)."""
+    if not horse_nos or pass_horizon not in ("T-3", "T-10", "BET"):
+        return None
+    pool_alias = {"WIDE": "QUINELLA_PLACE", "EXACTA": "FORECAST"}
+    valid_pools = {
+        "WIN",
+        "PLACE",
+        "QUINELLA",
+        "BRACKET_QUINELLA",
+        "QUINELLA_PLACE",
+        "FORECAST",
+        "TRIO",
+    }
+    log_records: list[dict[str, Any]] = []
+    has_page_clock = False
+    for row in odds_rows:
+        if str(row.get("race_id") or "") != race_id:
+            continue
+        raw_p = str(row.get("pool") or "")
+        pool = pool_alias.get(raw_p, raw_p)
+        if pool not in valid_pools:
+            continue
+        avail, board_ts = _row_timestamps(row)
+        if avail is None or board_ts is None:
+            continue
+        if avail > avail_cap_utc or board_ts > cutoff_utc:
+            continue
+        src_upd = row.get("source_update_utc")
+        fetched = row.get("fetched_utc") or row.get("snapshot_utc")
+        snap = row.get("snapshot_utc") or fetched
+        if src_upd is not None and fetched is not None:
+            has_page_clock = True
+        log_records.append(
+            {
+                "race_id": race_id,
+                "pool": pool,
+                "combination": row.get("combination"),
+                "snapshot_utc": snap,
+                "fetched_utc": fetched,
+                "source_update_utc": src_upd,
+                "odds": row.get("odds"),
+                "odds_hi": row.get("odds_hi"),
+                "status_raw": row.get("status_raw"),
+            }
+        )
+    if not log_records or not has_page_clock:
+        return None
+    try:
+        from horsetrack.countries.japan.features import market as mkt_feat
+
+        n_r = len(horse_nos)
+        card_df = pd.DataFrame(
+            {
+                "race_id": [race_id] * n_r,
+                "horse_id": [str(h) for h in horse_ids],
+                "horse_no": [int(h) for h in horse_nos],
+                "race_date": [race_date_str] * n_r,
+                "post_utc": [post_dt.astimezone(UTC).isoformat()] * n_r,
+                "bracket": [int(b) for b in brackets_list],
+            }
+        )
+        logs_df = pd.DataFrame(log_records)
+        mkt_out = mkt_feat.live({"card": card_df, "logs": logs_df}, pass_horizon)
+        if mkt_out is None or mkt_out.empty:
+            return None
+        feat_cols = [f.name for f in mkt_feat.FEATURES if f.name in mkt_out.columns]
+        keep_cols = [c for c in ("horse_no", "horse_id", *feat_cols) if c in mkt_out.columns]
+        out_df = mkt_out[keep_cols].copy()
+        out_df["horse_no"] = [int(h) for h in horse_nos]
+        return out_df
+    except Exception:
+        log.debug("%s: market.live enrichment skipped; using available features", race_id)
+        return None
+
+
+def _update_live_jrdb_market_gaps(
+    df: pd.DataFrame,
+    *,
+    horse_nos: Sequence[int],
+    win_odds: Mapping[int, float] | None,
+) -> pd.DataFrame:
+    """Recompute live JRDB base-odds ratios and index-vs-price rank gaps against current causal
+    `win_odds` using the exact formulas in `features/jrdb.py`."""
+    if not win_odds or df.empty:
+        return df
+    work = df.copy()
+    odds_arr = np.array(
+        [
+            float(win_odds[h]) if (h in win_odds and float(win_odds[h]) > 0.0) else np.nan
+            for h in horse_nos
+        ],
+        dtype=float,
+    )
+    priced = np.isfinite(odds_arr) & (odds_arr > 0.0)
+    if not priced.any():
+        return work
+
+    for base_col, ratio_col in (
+        ("jrdb_kyi_base_odds", "jrdb_base_odds_log_ratio"),
+        ("jrdb_joa_cid_odds", "jrdb_joa_cid_odds_log_ratio"),
+    ):
+        if base_col in work.columns:
+            base_v = pd.to_numeric(work[base_col], errors="coerce").to_numpy(dtype=float)
+            both = priced & np.isfinite(base_v) & (base_v > 0.0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                work[ratio_col] = np.where(
+                    both, np.log(np.where(both, base_v / odds_arr, 1.0)), np.nan
+                )
+
+    for idx_col, gap_col in (
+        ("jrdb_kyi_idm", "jrdb_idm_rank_gap"),
+        ("jrdb_kyi_total_index", "jrdb_total_index_rank_gap"),
+        ("jrdb_joa_ls_index", "jrdb_joa_ls_index_rank_gap"),
+    ):
+        if idx_col in work.columns:
+            val_s = pd.to_numeric(work[idx_col], errors="coerce")
+            valid = pd.Series(priced, index=work.index) & val_s.notna()
+            if bool(valid.any()):
+                idx_rank = val_s.where(valid).rank(ascending=False, method="min")
+                prc_rank = pd.Series(odds_arr, index=work.index).where(valid).rank(method="min")
+                work[gap_col] = (idx_rank - prc_rank).where(valid).to_numpy(dtype=float)
+    return work
+
+
 def _align_live_runner_features(
     runner_features: pd.DataFrame,
     *,
@@ -1638,12 +1776,28 @@ def _align_live_runner_features(
     race_no: int,
     race_date_str: str,
     meta: Mapping[str, Any],
+    pass_horizon: str = "T-3",
+    win_odds: Mapping[int, float] | None = None,
+    mkt_live_df: pd.DataFrame | None = None,
+    live_going: str | None = None,
 ) -> pd.DataFrame:
     df = runner_features.copy()
     if "race_id" in df.columns:
         sub = df[df["race_id"].astype(str) == race_id]
         if not sub.empty:
             df = sub.copy()
+
+    has_precomputed_market = any(
+        c in df.columns and bool(df[c].notna().any())
+        for c in ("win_board_age_s", "win_ln_share_t10", "win_ln_share_t3")
+    )
+    mkt_by_hno: dict[int, Mapping[str, Any]] = {}
+    if mkt_live_df is not None and not mkt_live_df.empty and not has_precomputed_market:
+        for _, m_row in mkt_live_df.iterrows():
+            try:
+                mkt_by_hno[int(m_row["horse_no"])] = m_row.to_dict()
+            except (KeyError, TypeError, ValueError):
+                pass
 
     by_hno: dict[int, pd.Series] = {}
     by_hid: dict[str, pd.Series] = {}
@@ -1657,6 +1811,12 @@ def _align_live_runner_features(
         for _, r_row in df.iterrows():
             by_hid[str(r_row["horse_id"])] = r_row
 
+    raw_weights = (
+        meta.get("runner_weights") if isinstance(meta.get("runner_weights"), Mapping) else {}
+    )
+    raw_act_wts = (
+        meta.get("actual_weights") if isinstance(meta.get("actual_weights"), Mapping) else {}
+    )
     aligned_rows: list[dict[str, Any]] = []
     n = len(horse_nos)
     for i, (h_no, h_id, brk) in enumerate(zip(horse_nos, horse_ids, brackets_list, strict=True)):
@@ -1664,6 +1824,10 @@ def _align_live_runner_features(
         if src is None:
             src = by_hid.get(h_id)
         rec = dict(src.to_dict()) if src is not None else {}
+        if h_no in mkt_by_hno:
+            for mk_col, mk_val in mkt_by_hno[h_no].items():
+                if mk_col not in ("horse_no", "horse_id"):
+                    rec[mk_col] = mk_val
         rec["race_id"] = race_id
         rec["race_date"] = race_date_str
         rec["venue"] = venue
@@ -1677,12 +1841,59 @@ def _align_live_runner_features(
         rec.setdefault("race_class_raw", meta.get("race_class_raw", ""))
         rec.setdefault("weight_type", meta.get("weight_type", "set"))
         rec.setdefault("is_filly_only", 1.0 if bool(meta.get("is_filly_only", False)) else 0.0)
+        if not has_precomputed_market:
+            act_w = raw_act_wts.get(h_no, raw_act_wts.get(str(h_no)))
+            if act_w is not None:
+                try:
+                    aw_f = float(act_w)
+                    if math.isfinite(aw_f) and aw_f > 30.0:
+                        rec["actual_wt_kg"] = aw_f
+                except (TypeError, ValueError):
+                    pass
+            w_pair = raw_weights.get(h_no, raw_weights.get(str(h_no)))
+            if isinstance(w_pair, (list, tuple)) and len(w_pair) >= 1 and w_pair[0] is not None:
+                try:
+                    wt_live = float(w_pair[0])
+                except (TypeError, ValueError):
+                    wt_live = math.nan
+                if math.isfinite(wt_live) and wt_live > 200.0:
+                    old_wt = pd.to_numeric(
+                        pd.Series([rec.get("body_wt_kg")]), errors="coerce"
+                    ).iloc[0]
+                    old_dev = pd.to_numeric(
+                        pd.Series([rec.get("body_wt_dev_kg")]), errors="coerce"
+                    ).iloc[0]
+                    old_z = pd.to_numeric(pd.Series([rec.get("body_wt_z")]), errors="coerce").iloc[
+                        0
+                    ]
+                    rec["body_wt_kg"] = wt_live
+                    if len(w_pair) >= 2 and w_pair[1] is not None:
+                        try:
+                            chg_f = float(w_pair[1])
+                            if math.isfinite(chg_f):
+                                rec["body_wt_change_kg"] = chg_f
+                        except (TypeError, ValueError):
+                            pass
+                    if np.isfinite(old_wt) and np.isfinite(old_dev):
+                        prior_mean = float(old_wt - old_dev)
+                        new_dev = float(wt_live - prior_mean)
+                        rec["body_wt_dev_kg"] = new_dev
+                        if np.isfinite(old_z) and abs(float(old_z)) > 1e-6:
+                            prior_sd = abs(float(old_dev) / float(old_z))
+                            if prior_sd > 0.0:
+                                rec["body_wt_z"] = new_dev / prior_sd
+
         q_cur = float(np.clip(q_win_arr[i], 1e-12, 1.0))
         ln_q_cur = float(np.log(q_cur))
         rec["q"] = q_cur
         rec["ln_q"] = ln_q_cur
-        rec["win_ln_share_t3"] = ln_q_cur
-        if h_no in q_win_t10_map and q_win_t10_map[h_no] > 0.0:
+        cur_t3 = pd.to_numeric(pd.Series([rec.get("win_ln_share_t3")]), errors="coerce").iloc[0]
+        if pass_horizon == "T-3" and not (h_no in mkt_by_hno and np.isfinite(cur_t3)):
+            rec["win_ln_share_t3"] = ln_q_cur
+        elif not np.isfinite(cur_t3):
+            rec["win_ln_share_t3"] = ln_q_cur
+        cur_t10 = pd.to_numeric(pd.Series([rec.get("win_ln_share_t10")]), errors="coerce").iloc[0]
+        if not np.isfinite(cur_t10) and h_no in q_win_t10_map and q_win_t10_map[h_no] > 0.0:
             rec["win_ln_share_t10"] = float(np.log(max(q_win_t10_map[h_no], 1e-12)))
         rec["intraday_prior_races"] = float(bias.prior_races)
         rec["intraday_draw_bias"] = float(bias.draw_bias)
@@ -1690,7 +1901,24 @@ def _align_live_runner_features(
         rec["intraday_draw_ae"] = float(draw_ae_by_h.get(h_no, 0.0))
         rec["intraday_front_ae"] = float(front_ae_by_h.get(h_no, 0.0))
         aligned_rows.append(rec)
-    return pd.DataFrame(aligned_rows)
+
+    aligned_df = pd.DataFrame(aligned_rows)
+    if not has_precomputed_market and not aligned_df.empty:
+        aligned_df = _update_live_jrdb_market_gaps(
+            aligned_df, horse_nos=horse_nos, win_odds=win_odds
+        )
+        try:
+            from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+            g_map = {race_id: str(live_going)} if live_going else None
+            aligned_df = lbf.finalize_live_day_derived_features(
+                aligned_df,
+                race_date=date.fromisoformat(race_date_str),
+                live_going_by_race=g_map,
+            )
+        except Exception:
+            log.debug("%s: finalize_live_day_derived_features skipped", race_id)
+    return aligned_df
 
 
 def load_runner_features(path: Path | str) -> pd.DataFrame:
@@ -2075,7 +2303,27 @@ def score_live_race(
             .dropna()
             .astype(int)
         }
-    runner_set -= set(scratched)
+    card_scratched = {
+        int(h)
+        for h in (meta.get("scratched_runners") or ())
+        if isinstance(h, (int, str)) and str(h).isdigit()
+    }
+    all_scratched = set(scratched) | card_scratched
+    if card_scratched:
+        for h_sc in card_scratched:
+            win_odds.pop(h_sc, None)
+            place_odds.pop(h_sc, None)
+            for p_s in ("WIN", "PLACE"):
+                if p_s in boards:
+                    boards[p_s].pop(str(h_sc), None)
+        for multi_p in ("QUINELLA", "TRIO"):
+            if multi_p in boards:
+                for comb_k in list(boards[multi_p]):
+                    parts_k = [int(x) for x in comb_k.replace("-", ",").split(",") if x.isdigit()]
+                    if any(x in card_scratched for x in parts_k):
+                        boards[multi_p].pop(comb_k, None)
+    runner_set -= all_scratched
+    scratched = frozenset(all_scratched)
     horse_nos = sorted(h for h in runner_set if h >= 1)
     n_runners = len(horse_nos)
     if n_runners < 2:
@@ -2233,6 +2481,39 @@ def score_live_race(
 
     rf_aligned: pd.DataFrame | None = None
     if runner_features is not None and not runner_features.empty:
+        has_pre_mkt = any(
+            c in runner_features.columns and bool(runner_features[c].notna().any())
+            for c in ("win_board_age_s", "win_ln_share_t10", "win_ln_share_t3")
+        )
+        avail_cap_dt = min(as_of_dt, cutoff_utc) if strict_avail else as_of_dt
+        mkt_live_df = (
+            None
+            if has_pre_mkt
+            else _compute_live_market_features_for_race(
+                race_id=race_id,
+                race_date_str=race_date_str,
+                post_dt=post_dt,
+                horse_nos=horse_nos,
+                horse_ids=horse_ids,
+                brackets_list=brackets_list,
+                odds_rows=odds_list,
+                cutoff_utc=cutoff_utc,
+                avail_cap_utc=avail_cap_dt,
+                pass_horizon=pass_horizon,
+            )
+        )
+        live_going_val = str(meta["going"]) if meta.get("going") else None
+        if not has_pre_mkt:
+            try:
+                from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+                g_map_live, _w_live = lbf.resolve_live_track_going_and_weather(
+                    date.fromisoformat(race_date_str), as_of_utc=cutoff_utc
+                )
+                if (venue, surface) in g_map_live:
+                    live_going_val = g_map_live[(venue, surface)]
+            except Exception:
+                pass
         rf_aligned = _align_live_runner_features(
             runner_features,
             race_id=race_id,
@@ -2248,6 +2529,10 @@ def score_live_race(
             race_no=race_no,
             race_date_str=race_date_str,
             meta=meta,
+            pass_horizon=pass_horizon,
+            win_odds=win_odds,
+            mkt_live_df=mkt_live_df,
+            live_going=live_going_val,
         )
         # If runner_features carried win_ln_share_t10 when boards_t10 was absent, populate flow_by_h
         if not q_win_t10_map and "win_ln_share_t10" in rf_aligned.columns:
@@ -2541,16 +2826,24 @@ def score_live_race(
             pfo_pred = pfo_model.predict_pool_frame(pd.DataFrame(pfo_rows), pool=pair_pool)
             for idx_k, nk in enumerate(sorted_keys):
                 o_pl = float(pfo_pred["o_plug_pair"].iloc[idx_k])
+                sig_p = float(pfo_pred["sigma_drift"].iloc[idx_k])
+                kap_p = float(pfo_pred["kappa_pair_oof"].iloc[idx_k])
+                if pass_horizon == "BET":
+                    ov_cur = float(blended[nk][2])
+                    ts_cur = ts_map.get(nk)
+                    if ts_cur is not None and ov_cur > 0.0 and o_pl > 0.0:
+                        close_dt = post_dt - timedelta(seconds=60.0)
+                        rem_s = max(0.0, (close_dt - ts_cur).total_seconds())
+                        if rem_s < 90.0:
+                            rem_frac = float(np.clip(rem_s / 120.0, 0.35, 1.0))
+                            o_pl = max(1.1, ov_cur * math.exp(rem_frac * math.log(o_pl / ov_cur)))
+                            sig_p = sig_p * rem_frac
                 if pair_pool == "BRACKET_QUINELLA":
                     v_w = max(v_p, 100_000.0)
                     s_cap = float(rmc.CAPACITY_STAKE_YEN)
                     denom_w = max((rate_p * v_w) / max(o_pl, 1.1) + s_cap, 1.0)
                     o_pl = max(1.1, (rate_p * (v_w + s_cap)) / denom_w)
-                plug_map[nk] = (
-                    o_pl,
-                    float(pfo_pred["sigma_drift"].iloc[idx_k]),
-                    float(pfo_pred["kappa_pair_oof"].iloc[idx_k]),
-                )
+                plug_map[nk] = (o_pl, sig_p, kap_p)
 
         for norm_k, (p_b, q_b, o_board) in sorted(blended.items()):
             a_s, b_s = norm_k.split(",")
@@ -2947,7 +3240,7 @@ def score_live_race(
 
     is_v4 = staking_ver == "v4"
     is_v3 = staking_ver == "v3"
-    if is_v4 and prior_df is None:
+    if is_v4:
         from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
         from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
 
@@ -2983,6 +3276,7 @@ def score_live_race(
         stakes = wtv4.solve_race_stakes_v4(
             cands,
             ord_card=v4_card,
+            prior_tickets=prior_df,
             flat_1000=ds2_policy == ds2.POLICY_FLAT_1000,
             kappa_by_pool=kap_map_v4,
             risk_scale_yen=risk_tau,
@@ -3306,6 +3600,11 @@ def load_venue_cards(day_dir: Path, venue: str) -> dict[str, dict[str, Any]]:
         brackets: dict[int, int] = {}
         horse_ids: dict[int, str] = {}
         horse_names: dict[int, str] = {}
+        runner_weights: dict[int, tuple[float | None, float | None]] = {}
+        actual_weights: dict[int, float] = {}
+        jockey_codes: dict[int, str] = {}
+        trainer_codes: dict[int, str] = {}
+        scratched_runners: list[int] = []
         for h_no, (_at, r_row) in sorted(r_runners.items()):
             brk = r_row.get("bracket")
             if isinstance(brk, int) and 1 <= brk <= 8:
@@ -3316,9 +3615,45 @@ def load_venue_cards(day_dir: Path, venue: str) -> dict[str, dict[str, Any]]:
             hname = r_row.get("horse_name")
             if isinstance(hname, str) and hname:
                 horse_names[h_no] = hname
+            if bool(r_row.get("is_scratched", False)) or (
+                str(r_row.get("status_raw") or "").strip() in _SCRATCH_SET
+            ):
+                scratched_runners.append(h_no)
+            wt_kg = r_row.get("horse_wt_kg", r_row.get("body_wt_kg"))
+            wt_chg = r_row.get("horse_wt_change_kg", r_row.get("body_wt_change_kg"))
+            if wt_kg is not None:
+                try:
+                    w_f = float(wt_kg)
+                    c_f = float(wt_chg) if wt_chg is not None else None
+                    if math.isfinite(w_f) and w_f > 200.0:
+                        runner_weights[h_no] = (
+                            w_f,
+                            c_f if (c_f is not None and math.isfinite(c_f)) else None,
+                        )
+                except (TypeError, ValueError):
+                    pass
+            act_kg = r_row.get("weight_carried_kg", r_row.get("actual_wt_kg"))
+            if act_kg is not None:
+                try:
+                    ak_f = float(act_kg)
+                    if math.isfinite(ak_f) and ak_f > 30.0:
+                        actual_weights[h_no] = ak_f
+                except (TypeError, ValueError):
+                    pass
+            jc = r_row.get("jockey_code")
+            if isinstance(jc, str) and jc.strip():
+                jockey_codes[h_no] = jc.strip()
+            tc = r_row.get("trainer_code")
+            if isinstance(tc, str) and tc.strip():
+                trainer_codes[h_no] = tc.strip()
         r_info["brackets"] = brackets
         r_info["horse_ids"] = horse_ids
         r_info["horse_names"] = horse_names
+        r_info["runner_weights"] = runner_weights
+        r_info["actual_weights"] = actual_weights
+        r_info["jockey_codes"] = jockey_codes
+        r_info["trainer_codes"] = trainer_codes
+        r_info["scratched_runners"] = scratched_runners
         out[rid] = r_info
     return out
 

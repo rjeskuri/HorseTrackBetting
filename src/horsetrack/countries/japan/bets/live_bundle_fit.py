@@ -2032,16 +2032,712 @@ def load_day_runner_features_from_store(
     return frame
 
 
+_LIVE_OFF_GOINGS: frozenset[str] = frozenset(
+    {
+        "GOOD TO YIELDING",
+        "YIELDING",
+        "SOFT",
+        "HEAVY",
+        "稍重",
+        "重",
+        "不良",
+        "off",
+    }
+)
+_KAB_GOING_CODE_MAP: dict[int, str] = {
+    1: "GOOD",
+    2: "GOOD TO YIELDING",
+    3: "SOFT",
+    4: "HEAVY",
+}
+
+
+def _going_is_off(value: Any) -> float | None:
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    su = s.upper()
+    if su in ("GOOD", "FIRM", "STANDARD", "FAST", "良", "GOOD_TRACK"):
+        return 0.0
+    if su in _LIVE_OFF_GOINGS or s in _LIVE_OFF_GOINGS:
+        return 1.0
+    from horsetrack.countries.japan.features import pedigree as ped_feat
+
+    grp = ped_feat.GOING_GROUPS.get(su) or ped_feat.GOING_GROUPS.get(s)
+    if grp == "off":
+        return 1.0
+    if grp == "good":
+        return 0.0
+    return None
+
+
+def resolve_live_track_going_and_weather(
+    race_date: date,
+    *,
+    as_of_utc: datetime | None = None,
+) -> tuple[dict[tuple[str, str], str], dict[str, dict[str, float]]]:
+    """Read strictly causal `(venue, surface) -> going` from `processed/jra/track_condition.parquet`
+    (`going-live` / `fetch-going`) and venue weather telemetry from `processed/jra/weather_live/`
+    (`weather live` 10-min bosai feed)."""
+    going_map: dict[tuple[str, str], str] = {}
+    weather_by_venue: dict[str, dict[str, float]] = {}
+    cutoff_ts = pd.Timestamp(as_of_utc).tz_convert("UTC") if as_of_utc is not None else None
+
+    try:
+        tc_path = paths.processed_dir("jra") / "track_condition.parquet"
+        if tc_path.is_file():
+            tc_df = pd.read_parquet(tc_path)
+            if not tc_df.empty and "race_date" in tc_df.columns:
+                rd_s = pd.to_datetime(tc_df["race_date"]).dt.strftime("%Y-%m-%d")
+                sub = tc_df.loc[rd_s == race_date.isoformat()].copy()
+                if not sub.empty and cutoff_ts is not None and "available_utc" in sub.columns:
+                    av = pd.to_datetime(sub["available_utc"], utc=True, errors="coerce")
+                    sub = sub.loc[av.notna() & (av <= cutoff_ts)].copy()
+                if not sub.empty:
+                    if "available_utc" in sub.columns:
+                        sub = sub.sort_values("available_utc", kind="mergesort")
+                    for row in sub.itertuples(index=False):
+                        g_val = getattr(row, "going", None)
+                        ven = str(getattr(row, "venue", "") or "").strip().upper()
+                        surf = str(getattr(row, "surface", "") or "").strip().lower()
+                        if ven and surf and g_val is not None and str(g_val).strip():
+                            going_map[(ven, surf)] = str(g_val).strip()
+    except Exception:
+        pass
+
+    try:
+        from horsetrack.countries.japan.jma import live as jma_live
+        from horsetrack.countries.japan.jma import stations as jma_stations
+
+        w_store = jma_live.default_store()
+        if (w_store / jma_live.VALUES_FILE).is_file():
+            w_rows = jma_live.read_live(w_store)
+            if not w_rows.empty:
+                if cutoff_ts is not None and hasattr(jma_live, "as_of"):
+                    w_rows = jma_live.as_of(w_rows, cutoff_ts.to_pydatetime())
+                if not w_rows.empty:
+                    for ven_code, st_id in jma_stations.venue_stations().items():
+                        st_sub = w_rows.loc[w_rows["station_id"].astype(str) == str(st_id)]
+                        if st_sub.empty:
+                            continue
+                        last_w = st_sub.sort_values("interval_end_utc").iloc[-1]
+                        w_rec: dict[str, float] = {}
+                        for f_col in ("precip_mm", "precipitation_mm", "temp_c", "wind_ms"):
+                            if f_col in last_w.index:
+                                fv = pd.to_numeric(
+                                    pd.Series([last_w[f_col]]), errors="coerce"
+                                ).iloc[0]
+                                if np.isfinite(fv):
+                                    w_rec[f_col] = float(fv)
+                        if w_rec:
+                            weather_by_venue[str(ven_code).upper()] = w_rec
+    except Exception:
+        pass
+
+    return going_map, weather_by_venue
+
+
+def _find_jrdb_day_file(jrdb_raw: Path, family: str, yymmdd: str) -> Path | None:
+    fam_u = family.upper()
+    fam_dir = jrdb_raw / fam_u
+    candidates = [
+        fam_dir / f"{fam_u}{yymmdd}.txt",
+        fam_dir / f"{fam_u}{yymmdd}.zip",
+        jrdb_raw / f"{fam_u}{yymmdd}.txt",
+        jrdb_raw / f"{fam_u}{yymmdd}.zip",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _classify_bac_race_class(row: Any) -> tuple[str, str]:
+    g_code = getattr(row, "grade_code", np.nan)
+    cond = str(getattr(row, "race_condition", "") or "").strip()
+    rname = str(getattr(row, "race_name", "") or "").strip()
+    if np.isfinite(g_code) and int(g_code) == 1:
+        return "G1", rname or "G1"
+    if np.isfinite(g_code) and int(g_code) == 2:
+        return "G2", rname or "G2"
+    if np.isfinite(g_code) and int(g_code) == 3:
+        return "G3", rname or "G3"
+    if np.isfinite(g_code) and int(g_code) in (4, 5, 6):
+        return "L", rname or "L"
+    if cond == "A1" or "新馬" in rname:
+        return "DEBUT", rname or "新馬"
+    if cond in ("A2", "A3") or "未勝利" in rname:
+        return "MAIDEN", rname or "未勝利"
+    if cond in ("05", "5"):
+        return "C1", rname or "1勝クラス"
+    if cond in ("10",):
+        return "C2", rname or "2勝クラス"
+    if cond in ("16",):
+        return "C3", rname or "3勝クラス"
+    if cond == "OP" or "オープン" in rname:
+        return "OP", rname or "オープン"
+    return "C1", rname
+
+
+def _load_live_jrdb_day_frame(race_date: date) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Parse race-day `BAC/KAB/KYI/CYB/KKA/JOA` deliveries from `$HORSETRACK_DATA_DIR/raw/jrdb`
+    and build all 127 `jrdb` (+ 17 `jrdb_joa`) pre-market features with zero future leakage."""
+    from horsetrack.core.config import load_source
+    from horsetrack.countries.japan.features import jrdb as jrdb_feat
+    from horsetrack.countries.japan.features import jrdb_joa as joa_feat
+    from horsetrack.countries.japan.jrdb import join as jrdb_join
+    from horsetrack.countries.japan.jrdb import parse as jrdb_parse
+
+    try:
+        jrdb_raw = paths.raw_dir("jrdb")
+    except (paths.DataDirNotSet, paths.DataDirInsideRepo):
+        return pd.DataFrame(), {}
+    if not jrdb_raw.is_dir():
+        return pd.DataFrame(), {}
+
+    yymmdd = race_date.strftime("%y%m%d")
+    kyi_path = _find_jrdb_day_file(jrdb_raw, "KYI", yymmdd)
+    if kyi_path is None:
+        return pd.DataFrame(), {}
+
+    num_to_venue = {
+        str(v.number).zfill(2): str(code).upper()
+        for code, v in load_source("japan", "jra").venues.items()
+        if v.number
+    }
+
+    bac_meta: dict[str, dict[str, Any]] = {}
+    kab_going: dict[tuple[str, str], str] = {}
+    kab_path = _find_jrdb_day_file(jrdb_raw, "KAB", yymmdd)
+    if kab_path is not None:
+        try:
+            kab_df = jrdb_parse.parse_file(kab_path)
+            for k_row in kab_df.itertuples(index=False):
+                mkey = str(getattr(k_row, "meeting_key", "") or "")
+                ven_c = num_to_venue.get(mkey[:2])
+                if not ven_c:
+                    continue
+                tg = getattr(k_row, "turf_going_code", np.nan)
+                dg = getattr(k_row, "dirt_going_code", np.nan)
+                if np.isfinite(tg) and int(tg) in _KAB_GOING_CODE_MAP:
+                    kab_going[(ven_c, "turf")] = _KAB_GOING_CODE_MAP[int(tg)]
+                if np.isfinite(dg) and int(dg) in _KAB_GOING_CODE_MAP:
+                    kab_going[(ven_c, "dirt")] = _KAB_GOING_CODE_MAP[int(dg)]
+        except Exception:
+            pass
+
+    bac_path = _find_jrdb_day_file(jrdb_raw, "BAC", yymmdd)
+    if bac_path is not None:
+        try:
+            bac_df = jrdb_parse.parse_file(bac_path)
+            for b_row in bac_df.itertuples(index=False):
+                rkey = str(getattr(b_row, "race_key", "") or "")
+                if len(rkey) != 8 or not rkey[6:].isdigit():
+                    continue
+                ven_c = num_to_venue.get(rkey[:2])
+                if not ven_c:
+                    continue
+                r_no = int(rkey[6:])
+                rid = f"jra:{race_date.isoformat()}:{ven_c}:{r_no:02d}"
+                sc = getattr(b_row, "surface_code", np.nan)
+                surf = (
+                    "jump"
+                    if (np.isfinite(sc) and int(sc) == 3)
+                    else ("dirt" if (np.isfinite(sc) and int(sc) == 2) else "turf")
+                )
+                wtc = getattr(b_row, "weight_type_code", np.nan)
+                wtype = "handicap" if (np.isfinite(wtc) and int(wtc) == 1) else "set"
+                rclass, rclass_raw = _classify_bac_race_class(b_row)
+                sym = str(getattr(b_row, "race_symbol_code", "") or "")
+                filly = (
+                    1.0 if ((len(sym) >= 2 and sym[1] in ("2", "3")) or "牝" in rclass_raw) else 0.0
+                )
+                dist_v = getattr(b_row, "distance_m", np.nan)
+                bac_meta[rkey] = {
+                    "race_id": rid,
+                    "venue": ven_c,
+                    "race_no": r_no,
+                    "surface": surf,
+                    "is_jump": surf == "jump",
+                    "distance_m": float(dist_v) if np.isfinite(dist_v) else np.nan,
+                    "weight_type": wtype,
+                    "race_class": rclass,
+                    "race_class_raw": rclass_raw,
+                    "is_filly_only": filly,
+                    "going": kab_going.get((ven_c, surf)),
+                }
+        except Exception:
+            pass
+
+    kyi_df = jrdb_parse.parse_file(kyi_path)
+    if kyi_df.empty:
+        return pd.DataFrame(), {}
+    kyi_df = kyi_df.drop_duplicates(["race_key", "horse_no"], keep="last").reset_index(drop=True)
+
+    rkeys = kyi_df["race_key"].astype(str).tolist()
+    hnos = pd.to_numeric(kyi_df["horse_no"], errors="coerce").fillna(0).astype(int).tolist()
+    keep_idx: list[int] = []
+    rids_out: list[str] = []
+    vens_out: list[str] = []
+    rnos_out: list[int] = []
+    for idx_i, (rk, hn) in enumerate(zip(rkeys, hnos, strict=True)):
+        if len(rk) != 8 or not rk[6:].isdigit() or hn < 1:
+            continue
+        vc = num_to_venue.get(rk[:2])
+        if not vc:
+            continue
+        rn = int(rk[6:])
+        keep_idx.append(idx_i)
+        rids_out.append(f"jra:{race_date.isoformat()}:{vc}:{rn:02d}")
+        vens_out.append(vc)
+        rnos_out.append(rn)
+    if not keep_idx:
+        return pd.DataFrame(), {}
+
+    kyi_df = kyi_df.iloc[keep_idx].reset_index(drop=True)
+    base: dict[str, Any] = {
+        "race_key": kyi_df["race_key"].astype(str),
+        "race_id": rids_out,
+        "race_date": [race_date.isoformat()] * len(kyi_df),
+        "venue": vens_out,
+        "race_no": rnos_out,
+        "horse_no": pd.to_numeric(kyi_df["horse_no"], errors="coerce").astype(int),
+        "horse_id": [
+            jrdb_join.horse_id(str(jid).strip()) or f"h{int(hn):02d}"
+            for jid, hn in zip(kyi_df["jrdb_horse_id"], kyi_df["horse_no"], strict=True)
+        ],
+        "bracket": pd.to_numeric(kyi_df.get("bracket", 1), errors="coerce").fillna(1).astype(int),
+        "jockey_code": kyi_df["jockey_code"].astype(object) if "jockey_code" in kyi_df else None,
+        "trainer_code": kyi_df["trainer_code"].astype(object) if "trainer_code" in kyi_df else None,
+        "actual_wt_kg": (
+            pd.to_numeric(kyi_df["weight_carried"], errors="coerce") / 10.0
+            if "weight_carried" in kyi_df
+            else np.nan
+        ),
+        "is_scratched": (
+            pd.to_numeric(kyi_df["scratched"], errors="coerce").fillna(0) == 1
+            if "scratched" in kyi_df
+            else False
+        ),
+        "jrdb_printed": np.ones(len(kyi_df), dtype=float),
+    }
+    if "base_odds" in kyi_df.columns:
+        base["jrdb_kyi_base_odds"] = pd.to_numeric(kyi_df["base_odds"], errors="coerce")
+
+    going_by_race: dict[str, str] = {}
+    for m_col, default_v in (
+        ("surface", "turf"),
+        ("distance_m", np.nan),
+        ("weight_type", "set"),
+        ("race_class", "C1"),
+        ("race_class_raw", ""),
+        ("is_filly_only", 0.0),
+        ("going", None),
+    ):
+        base[m_col] = [bac_meta.get(rk, {}).get(m_col, default_v) for rk in base["race_key"]]
+    for rk_i, rid_i in zip(base["race_key"], rids_out, strict=True):
+        g_i = bac_meta.get(rk_i, {}).get("going")
+        if g_i:
+            going_by_race[rid_i] = str(g_i)
+
+    def _fmt_code_series(ser: pd.Series) -> pd.Series:
+        out_c: list[str | None] = []
+        is_num = pd.api.types.is_numeric_dtype(ser)
+        for val in ser.tolist():
+            if val is None or (isinstance(val, float) and np.isnan(val)) or pd.isna(val):
+                out_c.append(None)
+            elif is_num:
+                fv = float(val)
+                out_c.append(str(int(fv)) if fv.is_integer() else repr(fv))
+            else:
+                sv = str(val).strip()
+                out_c.append(sv if sv else None)
+        return pd.Series(out_c, dtype=object)
+
+    fam_frames: dict[str, pd.DataFrame] = {"kyi": kyi_df}
+    for fam in ("CYB", "KKA", "JOA"):
+        fpath = _find_jrdb_day_file(jrdb_raw, fam, yymmdd)
+        if fpath is not None:
+            try:
+                fdf = jrdb_parse.parse_file(fpath)
+                if not fdf.empty:
+                    fdf = fdf.drop_duplicates(["race_key", "horse_no"], keep="last")
+                    fdf["race_key"] = fdf["race_key"].astype(str)
+                    fdf["horse_no"] = pd.to_numeric(fdf["horse_no"], errors="coerce").astype(int)
+                    fam_frames[fam.lower()] = fdf
+            except Exception:
+                pass
+
+    out = pd.DataFrame(base)
+    for fam_k, fdf in fam_frames.items():
+        if fam_k == "kyi":
+            src_df = kyi_df
+        else:
+            src_df = out[["race_key", "horse_no"]].merge(
+                fdf, on=["race_key", "horse_no"], how="left"
+            )
+        prefix = f"jrdb_{fam_k}_"
+        all_idx = (*jrdb_feat.INDICES, *joa_feat.INDICES)
+        all_cod = (*jrdb_feat.CODES, *joa_feat.CODES)
+        for col_f in all_idx:
+            if col_f.startswith(prefix):
+                raw_name = col_f[len(prefix) :]
+                if raw_name in src_df.columns:
+                    out[col_f] = pd.to_numeric(src_df[raw_name], errors="coerce").to_numpy(float)
+        for col_c in all_cod:
+            if col_c.startswith(prefix):
+                raw_name = col_c[len(prefix) :]
+                if raw_name in src_df.columns:
+                    out[col_c] = _fmt_code_series(src_df[raw_name]).to_numpy(object)
+        if fam_k == "joa":
+            has_joa = (
+                src_df["cid"].notna().to_numpy()
+                if "cid" in src_df.columns
+                else np.zeros(len(out), dtype=bool)
+            )
+            out["jrdb_joa_printed"] = has_joa.astype(float)
+            if "base_odds" in src_df.columns:
+                out["jrdb_joa_base_odds"] = pd.to_numeric(src_df["base_odds"], errors="coerce")
+
+    if "kka" in fam_frames:
+        kka_merged = out[["race_key", "horse_no"]].merge(
+            fam_frames["kka"], on=["race_key", "horse_no"], how="left"
+        )
+        try:
+            daily_kka = jrdb_feat._kka_daily(race_date.year)
+        except Exception:
+            daily_kka = pd.DataFrame()
+        day_ser = pd.to_datetime(pd.Series([race_date.isoformat()] * len(out)))
+        for grp_k in jrdb_feat.KKA_GROUPS:
+            raw_places = [f"{grp_k}_{p}" for p in jrdb_feat.PLACES]
+            if not all(c in kka_merged.columns for c in raw_places):
+                continue
+            p_arrs = [
+                pd.to_numeric(kka_merged[c], errors="coerce").to_numpy(dtype=float)
+                for c in raw_places
+            ]
+            ok_k = np.logical_and.reduce([np.isfinite(a) for a in p_arrs])
+            c1, c2, c3, c_out = p_arrs
+            starts_k = c1 + c2 + c3 + c_out
+            pw, pt = jrdb_feat._kka_priors(daily_kka, day_ser, grp_k)
+            m_sh = float(jrdb_feat.SHRINK_STARTS)
+            out[f"jrdb_kka_{grp_k}_starts"] = np.where(ok_k, starts_k, np.nan)
+            out[f"jrdb_kka_{grp_k}_win_rate"] = np.where(
+                ok_k, (c1 + m_sh * pw) / (starts_k + m_sh), np.nan
+            )
+            out[f"jrdb_kka_{grp_k}_top3_rate"] = np.where(
+                ok_k, (c1 + c2 + c3 + m_sh * pt) / (starts_k + m_sh), np.nan
+            )
+
+    fs_by_rid = out.groupby("race_id")["horse_no"].transform("count").clip(lower=2)
+    out["field_size"] = fs_by_rid.astype(int)
+    out = out.drop(columns=["race_key"])
+    return out, going_by_race
+
+
+def _backfill_live_connections_by_person(
+    out_df: pd.DataFrame,
+    *,
+    prior_start: date,
+    prior_end: date,
+    decision: str,
+) -> pd.DataFrame:
+    """Populate `jockey_*` and `trainer_*` features by today's card `jockey_code` and
+    `trainer_code` (so debut runners and jockey/trainer changes use today's actual rider/trainer
+    instead of `NaN` or last start's rider)."""
+    import pyarrow.parquet as pq_pa
+
+    from horsetrack.countries.japan.features.store import development_days, store_dir
+    from horsetrack.countries.japan.frame.spec import frame_dir
+    from horsetrack.countries.japan.studies import win_return_run as wrr
+
+    if not ({"jockey_code", "trainer_code"} & set(out_df.columns)):
+        return out_df
+    try:
+        base = store_dir()
+        fdir = frame_dir()
+    except (paths.DataDirNotSet, paths.DataDirInsideRepo):
+        return out_df
+
+    j_codes = (
+        set(out_df["jockey_code"].dropna().astype(str).str.strip()) - {""}
+        if "jockey_code" in out_df.columns
+        else set()
+    )
+    t_codes = (
+        set(out_df["trainer_code"].dropna().astype(str).str.strip()) - {""}
+        if "trainer_code" in out_df.columns
+        else set()
+    )
+    if not j_codes and not t_codes:
+        return out_df
+
+    conn_parts: list[pd.DataFrame] = []
+    for yr in sorted({prior_start.year, prior_end.year}):
+        conn_p = base / "connections" / decision / f"{yr}.parquet"
+        card_p = fdir / "runners" / "card" / f"{yr}.parquet"
+        if not (conn_p.is_file() and card_p.is_file()):
+            continue
+        s_y = max(prior_start, date(yr, 1, 1))
+        e_y = min(prior_end, date(yr, 12, 31))
+        if s_y > e_y:
+            continue
+        c_schema = set(pq_pa.read_schema(conn_p).names)
+        j_cols = [
+            c
+            for c in c_schema
+            if c.startswith("jockey_")
+            and not c.startswith("jockey_trainer_")
+            and not c.endswith("__reason")
+        ]
+        t_cols = [
+            c
+            for c in c_schema
+            if c.startswith("trainer_")
+            and not c.startswith("trainer_run_index_")
+            and not c.startswith("trainer_up_index_")
+            and not c.endswith("__reason")
+        ]
+        card_df = pq_pa.read_table(
+            card_p, columns=["race_id", "horse_id", "jockey_code", "trainer_code"]
+        ).to_pandas()
+        card_df = card_df[
+            card_df["jockey_code"].astype(str).isin(j_codes)
+            | card_df["trainer_code"].astype(str).isin(t_codes)
+        ]
+        if card_df.empty:
+            continue
+        conn_df = wrr._read(
+            conn_p,
+            ["race_id", "horse_id", "race_date", *j_cols, *t_cols],
+            development_days(s_y, e_y),
+        )
+        if conn_df.empty:
+            continue
+        merged = conn_df.merge(card_df, on=["race_id", "horse_id"], how="inner")
+        if not merged.empty:
+            conn_parts.append(merged)
+
+    if not conn_parts:
+        return out_df
+
+    work = out_df.copy()
+    hist_conn = pd.concat(conn_parts, ignore_index=True).sort_values("race_date")
+    if j_codes and "jockey_code" in work.columns:
+        j_feat_cols = [
+            c
+            for c in hist_conn.columns
+            if c.startswith("jockey_")
+            and c != "jockey_code"
+            and not c.startswith("jockey_trainer_")
+        ]
+        if j_feat_cols:
+            j_latest = (
+                hist_conn.dropna(subset=["jockey_code"])
+                .drop_duplicates("jockey_code", keep="last")[["jockey_code", *j_feat_cols]]
+                .copy()
+            )
+            j_latest["jockey_code"] = j_latest["jockey_code"].astype(str).str.strip()
+            j_map = j_latest.set_index("jockey_code")
+            j_key = work["jockey_code"].fillna("").astype(str).str.strip()
+            has_j = j_key.isin(j_map.index)
+            for jc in j_feat_cols:
+                mapped_v = j_key.map(j_map[jc])
+                if jc in work.columns:
+                    work.loc[has_j, jc] = mapped_v.loc[has_j].to_numpy()
+                else:
+                    work[jc] = mapped_v.to_numpy()
+
+    if t_codes and "trainer_code" in work.columns:
+        t_feat_cols = [
+            c
+            for c in hist_conn.columns
+            if c.startswith("trainer_")
+            and c != "trainer_code"
+            and not c.startswith("trainer_run_index_")
+            and not c.startswith("trainer_up_index_")
+        ]
+        if t_feat_cols:
+            t_latest = (
+                hist_conn.dropna(subset=["trainer_code"])
+                .drop_duplicates("trainer_code", keep="last")[["trainer_code", *t_feat_cols]]
+                .copy()
+            )
+            t_latest["trainer_code"] = t_latest["trainer_code"].astype(str).str.strip()
+            t_map = t_latest.set_index("trainer_code")
+            t_key = work["trainer_code"].fillna("").astype(str).str.strip()
+            has_t = t_key.isin(t_map.index)
+            for tc in t_feat_cols:
+                mapped_t = t_key.map(t_map[tc])
+                if tc in work.columns:
+                    work.loc[has_t, tc] = mapped_t.loc[has_t].to_numpy()
+                else:
+                    work[tc] = mapped_t.to_numpy()
+
+    return work
+
+
+def finalize_live_day_derived_features(
+    df: pd.DataFrame,
+    *,
+    race_date: date,
+    live_going_by_race: Mapping[str, str] | None = None,
+    live_going_by_venue_surface: Mapping[tuple[str, str], str] | None = None,
+) -> pd.DataFrame:
+    """Compute within-race `field_relative` (24 features), causal `going` & `doy_{sin,cos}_x_*`
+    (10 features), `course_draw` (`draw_rel`, `draw_rel_x_field_size`), and true-debut defaults on
+    today's assembled race card."""
+    from horsetrack.countries.japan.features import field_relative as fr_feat
+    from horsetrack.countries.japan.features import form as form_feat
+    from horsetrack.countries.japan.features import going as going_feat
+
+    if df.empty:
+        return df
+    work = df.copy().reset_index(drop=True)
+    n = len(work)
+
+    # 1. True debut defaults for valid 10-digit horses without prior runs
+    if "is_debut" not in work.columns:
+        work["is_debut"] = np.nan
+    is_valid_hid = work["horse_id"].astype(str).str.fullmatch(r"[0-9]{10}") & (
+        work["horse_id"].astype(str) != "0000000000"
+    )
+    deb_missing = is_valid_hid & work["is_debut"].isna()
+    if deb_missing.any():
+        work.loc[deb_missing, "is_debut"] = 1.0
+        for col_z, val_z in (
+            ("first_jra_run", 0.0),
+            ("career_starts", 0.0),
+            ("career_wins", 0.0),
+            ("first_weigh_in", 1.0),
+            ("horse_going_ae", 1.0),
+            ("horse_going_starts", 0.0),
+        ):
+            if col_z not in work.columns:
+                work[col_z] = np.nan
+            work.loc[deb_missing & work[col_z].isna(), col_z] = val_z
+
+    # 2. Course draw scalars (`draw_rel = draw / G`, `draw_rel_x_field_size = (draw_rel - 0.5) * G`)
+    hno_num = pd.to_numeric(work["horse_no"], errors="coerce").fillna(1.0)
+    g_gates = hno_num.groupby(work["race_id"].astype(str)).transform("max").clip(lower=2.0)
+    work["draw_rel"] = (hno_num / g_gates).to_numpy(dtype=float)
+    work["draw_rel_x_field_size"] = ((work["draw_rel"] - 0.5) * g_gates).to_numpy(dtype=float)
+
+    # 3. Today's `doy_{sin,cos}_x_*` and live `going_off_x_*`
+    theta = going_feat._theta(pd.Series([race_date.isoformat()] * n))
+    doy_sin = np.sin(theta)
+    doy_cos = np.cos(theta)
+    for tr_name in ("age_months", "sex_female", "sex_gelding"):
+        if tr_name in work.columns:
+            tv = pd.to_numeric(work[tr_name], errors="coerce").to_numpy(dtype=float)
+            work[f"doy_sin_x_{tr_name}"] = doy_sin * tv
+            work[f"doy_cos_x_{tr_name}"] = doy_cos * tv
+
+    going_off_arr = np.full(n, np.nan, dtype=float)
+    rids_s = work["race_id"].astype(str).tolist()
+    vens_s = work["venue"].astype(str).str.upper().tolist() if "venue" in work.columns else [""] * n
+    surfs_s = (
+        work["surface"].astype(str).str.lower().tolist()
+        if "surface" in work.columns
+        else ["turf"] * n
+    )
+    card_goings = work["going"].tolist() if "going" in work.columns else [None] * n
+    for i in range(n):
+        g_raw: Any = None
+        if live_going_by_race and rids_s[i] in live_going_by_race:
+            g_raw = live_going_by_race[rids_s[i]]
+        elif live_going_by_venue_surface and (vens_s[i], surfs_s[i]) in live_going_by_venue_surface:
+            g_raw = live_going_by_venue_surface[(vens_s[i], surfs_s[i])]
+        elif card_goings[i] is not None:
+            g_raw = card_goings[i]
+        g_off = _going_is_off(g_raw)
+        if g_off is not None:
+            going_off_arr[i] = g_off
+
+    has_go = np.isfinite(going_off_arr)
+    if has_go.any():
+        if "horse_going_ae" in work.columns:
+            hgae = pd.to_numeric(work["horse_going_ae"], errors="coerce").to_numpy(dtype=float)
+            prod_h = np.where(has_go, going_off_arr * hgae, np.nan)
+            if "going_off_x_horse_going_ae" not in work.columns:
+                work["going_off_x_horse_going_ae"] = prod_h
+            else:
+                work.loc[has_go, "going_off_x_horse_going_ae"] = prod_h[has_go]
+        if "sire_ae" in work.columns:
+            sae = pd.to_numeric(work["sire_ae"], errors="coerce").to_numpy(dtype=float)
+            prod_s = np.where(has_go, going_off_arr * sae, np.nan)
+            if "going_off_x_sire_ae" not in work.columns:
+                work["going_off_x_sire_ae"] = prod_s
+            else:
+                work.loc[has_go, "going_off_x_sire_ae"] = prod_s[has_go]
+
+    # 4. Within-race `field_relative` (24 features) computed strictly on TODAY'S active field!
+    scratched = (
+        work["is_scratched"].fillna(False).to_numpy(dtype=bool)
+        if "is_scratched" in work.columns
+        else np.zeros(n, dtype=bool)
+    )
+    race_arr = work["race_id"].astype(str).to_numpy()
+    blank_why = np.full(n, None, dtype=object)
+    for short, (_c_name, src_col, higher) in fr_feat.INPUTS.items():
+        if src_col in work.columns:
+            val_arr = pd.to_numeric(work[src_col], errors="coerce").to_numpy(dtype=float)
+        else:
+            val_arr = np.full(n, np.nan, dtype=float)
+        f_res = fr_feat._field(val_arr, blank_why, scratched, race_arr, higher)
+        for kind, (v_out, _w_out) in f_res.items():
+            work[f"field_{kind}_{short}"] = v_out
+
+    fig_dec = (
+        pd.to_numeric(work["form_figure_decayed"], errors="coerce").to_numpy(dtype=float)
+        if "form_figure_decayed" in work.columns
+        else np.full(n, np.nan, dtype=float)
+    )
+    if "race_class" in work.columns:
+        cls_lvl = (
+            work["race_class"]
+            .astype(object)
+            .map(form_feat.CLASS_LEVELS)
+            .to_numpy(dtype=float, na_value=np.nan)
+        )
+        work["class_x_figure_decayed"] = np.where(~scratched, cls_lvl * fig_dec, np.nan)
+    if "weight_type" in work.columns:
+        wt_s = work["weight_type"].fillna("").astype(str).str.lower().to_numpy()
+        is_hcap = wt_s == fr_feat.HANDICAP
+        act_kg = (
+            pd.to_numeric(work["actual_wt_kg"], errors="coerce").to_numpy(dtype=float)
+            if "actual_wt_kg" in work.columns
+            else np.full(n, np.nan, dtype=float)
+        )
+        work["handicap_x_carried_weight"] = np.where(
+            ~scratched & (wt_s != ""),
+            np.where(is_hcap, act_kg, 0.0),
+            np.nan,
+        )
+    active_size = pd.Series(~scratched).groupby(race_arr).transform("sum").to_numpy(dtype=float)
+    if "field_rank_figure_decayed" in work.columns:
+        work["field_size_x_figure_rank"] = active_size * work["field_rank_figure_decayed"].to_numpy(
+            dtype=float
+        )
+
+    return work
+
+
 def build_live_day_runner_features(
     race_date: Any,
     *,
     day_dir: Path | None = None,
     decision: str = "T-3",
+    as_of_utc: datetime | None = None,
     out_path: Path | None = None,
 ) -> pd.DataFrame:
-    """Assemble live race-day runner feature rows from `<day_dir>/*.cards.jsonl.gz` merged with
-    each runner's latest strictly-prior (`<= race_date - 1 day`, non-holdout) historical feature
-    store profile when the morning batch feature store has not yet been built for `race_date`."""
+    """Assemble live race-day runner feature rows from `<day_dir>/*.cards.jsonl.gz` + today's
+    `raw/jrdb/{BAC,KAB,KYI,CYB,KKA,JOA}` deliveries + live `track_condition.parquet` (`going-live`)
+    + live `weather_live` (`weather live`) + each runner's/rider's/trainer's strictly-prior
+    (`<= race_date - 1 day`, non-holdout) historical feature store profile + within-race
+    `field_relative` features."""
     import pyarrow.parquet as pq_pa
 
     from horsetrack.countries.japan.bets import playbook_live as pl_mod
@@ -2059,6 +2755,9 @@ def build_live_day_runner_features(
             direct.to_parquet(safe_out, index=False)
         return direct
 
+    jrdb_day_df, jrdb_going_by_race = _load_live_jrdb_day_frame(d_obj)
+    live_going_vs, live_weather_v = resolve_live_track_going_and_weather(d_obj, as_of_utc=as_of_utc)
+
     r_day_dir = snapshot.jra_day_dir(d_obj, day_dir)
     venues = pl_mod._discover_venues(r_day_dir, None)
     card_rows: list[dict[str, Any]] = []
@@ -2068,9 +2767,15 @@ def build_live_day_runner_features(
             _, v_code, r_no = pl_mod._parse_race_id_parts(rid)
             hids_m = cmeta.get("horse_ids") or {}
             brks_m = cmeta.get("brackets") or {}
+            wts_m = cmeta.get("runner_weights") or {}
+            act_wts_m = cmeta.get("actual_weights") or {}
+            jocks_m = cmeta.get("jockey_codes") or {}
+            trns_m = cmeta.get("trainer_codes") or {}
+            scr_set = set(cmeta.get("scratched_runners") or ())
             all_hnos = sorted({int(k) for k in set(hids_m) | set(brks_m) if int(k) >= 1})
             n_f = max(len(all_hnos), 2)
             for h_no in all_hnos:
+                wt_pair = wts_m.get(h_no)
                 card_rows.append(
                     {
                         "race_id": rid,
@@ -2081,18 +2786,69 @@ def build_live_day_runner_features(
                         "horse_id": str(hids_m.get(h_no, f"h{h_no:02d}")),
                         "bracket": int(brks_m.get(h_no, min(h_no, 8))),
                         "field_size": n_f,
-                        "draw_rel": float(h_no - 1) / float(max(n_f - 1, 1)),
+                        "draw_rel": float(h_no) / float(max(all_hnos) if all_hnos else n_f),
                         "surface": cmeta.get("surface", "turf"),
+                        "distance_m": cmeta.get("distance_m", np.nan),
+                        "going": cmeta.get("going"),
                         "race_class": cmeta.get("race_class", ""),
                         "race_class_raw": cmeta.get("race_class_raw", ""),
                         "weight_type": cmeta.get("weight_type", "set"),
                         "is_filly_only": 1.0 if bool(cmeta.get("is_filly_only", False)) else 0.0,
+                        "is_scratched": h_no in scr_set,
+                        "live_horse_wt_kg": wt_pair[0] if isinstance(wt_pair, tuple) else np.nan,
+                        "live_horse_wt_change_kg": (
+                            wt_pair[1] if isinstance(wt_pair, tuple) else np.nan
+                        ),
+                        "actual_wt_kg": act_wts_m.get(h_no, np.nan),
+                        "jockey_code": jocks_m.get(h_no),
+                        "trainer_code": trns_m.get(h_no),
                     }
                 )
-    out_df = pd.DataFrame(card_rows)
+
+    if card_rows:
+        out_df = pd.DataFrame(card_rows)
+        if not jrdb_day_df.empty:
+            j_sub = jrdb_day_df.copy()
+            # Backfill placeholder horse_ids (`h01`..) or missing metadata from today's JRDB KYI/BAC
+            j_idx = j_sub.set_index(["race_id", "horse_no"])
+            m_keys = list(
+                zip(out_df["race_id"].astype(str), out_df["horse_no"].astype(int), strict=True)
+            )
+            for idx_r, mk in enumerate(m_keys):
+                if mk not in j_idx.index:
+                    continue
+                j_row = j_idx.loc[mk]
+                cur_hid = str(out_df.at[idx_r, "horse_id"])
+                if cur_hid.startswith("h") and len(cur_hid) <= 4:
+                    out_df.at[idx_r, "horse_id"] = str(j_row["horse_id"])
+                for meta_c in (
+                    "jockey_code",
+                    "trainer_code",
+                    "actual_wt_kg",
+                    "distance_m",
+                    "going",
+                ):
+                    cur_v = out_df.at[idx_r, meta_c] if meta_c in out_df.columns else None
+                    if (
+                        cur_v is None
+                        or (isinstance(cur_v, float) and np.isnan(cur_v))
+                        or str(cur_v) == ""
+                    ):
+                        if meta_c in j_row.index:
+                            out_df.at[idx_r, meta_c] = j_row[meta_c]
+            jrdb_only_cols = [
+                c for c in j_sub.columns if c not in out_df.columns or c in ("race_id", "horse_no")
+            ]
+            out_df = out_df.merge(j_sub[jrdb_only_cols], on=["race_id", "horse_no"], how="left")
+    elif not jrdb_day_df.empty:
+        out_df = jrdb_day_df.copy()
+    else:
+        return pd.DataFrame()
+
     if out_df.empty:
         return out_df
 
+    has_live_jrdb = not jrdb_day_df.empty
     try:
         base = store_dir()
         reg = feat_reg.default_registry()
@@ -2100,7 +2856,9 @@ def build_live_day_runner_features(
         prior_start = date(max(2024, d_obj.year - 1), 1, 1)
         target_hids = set(out_df["horse_id"].astype(str).unique())
         for c_name in reg.concepts():
-            if c_name == "market":
+            # Never copy stale `market` or previous-opponent `field_relative`; skip stale `jrdb`
+            # when today's live JRDB delivery is already loaded.
+            if c_name in ("market", "field_relative") or (c_name == "jrdb" and has_live_jrdb):
                 continue
             parts_c: list[pd.DataFrame] = []
             for yr in sorted({prior_start.year, prior_end.year}):
@@ -2131,8 +2889,81 @@ def build_live_day_runner_features(
                 if drop_dup:
                     cat_c = cat_c.drop(columns=drop_dup)
                 out_df = out_df.merge(cat_c, on="horse_id", how="left")
+
+        out_df = _backfill_live_connections_by_person(
+            out_df, prior_start=prior_start, prior_end=prior_end, decision=decision
+        )
     except (paths.DataDirNotSet, paths.DataDirInsideRepo, OSError):
         pass
+
+    # Update live race-day weigh-in body_weight features when announced on `<VENUE>.cards.jsonl.gz`
+    if "live_horse_wt_kg" in out_df.columns:
+        live_wt = pd.to_numeric(out_df["live_horse_wt_kg"], errors="coerce").to_numpy(dtype=float)
+        has_wt = np.isfinite(live_wt) & (live_wt > 200.0)
+        if has_wt.any():
+            prev_wt = (
+                pd.to_numeric(out_df["body_wt_kg"], errors="coerce").to_numpy(dtype=float)
+                if "body_wt_kg" in out_df.columns
+                else np.full(len(out_df), np.nan, dtype=float)
+            )
+            prev_dev = (
+                pd.to_numeric(out_df["body_wt_dev_kg"], errors="coerce").to_numpy(dtype=float)
+                if "body_wt_dev_kg" in out_df.columns
+                else np.full(len(out_df), np.nan, dtype=float)
+            )
+            prev_z = (
+                pd.to_numeric(out_df["body_wt_z"], errors="coerce").to_numpy(dtype=float)
+                if "body_wt_z" in out_df.columns
+                else np.full(len(out_df), np.nan, dtype=float)
+            )
+            live_chg = (
+                pd.to_numeric(out_df["live_horse_wt_change_kg"], errors="coerce").to_numpy(
+                    dtype=float
+                )
+                if "live_horse_wt_change_kg" in out_df.columns
+                else np.full(len(out_df), np.nan, dtype=float)
+            )
+            normal_est = prev_wt - prev_dev
+            with np.errstate(divide="ignore", invalid="ignore"):
+                spread_est = np.where(
+                    np.isfinite(prev_z) & (np.abs(prev_z) > 1e-4), prev_dev / prev_z, np.nan
+                )
+                chg_new = np.where(np.isfinite(prev_wt), live_wt - prev_wt, live_chg)
+                dev_new = np.where(np.isfinite(normal_est), live_wt - normal_est, chg_new)
+                z_new = np.where(
+                    np.isfinite(spread_est) & (spread_est > 0.0), dev_new / spread_est, prev_z
+                )
+            if "body_wt_kg" not in out_df.columns:
+                out_df["body_wt_kg"] = np.nan
+            if "body_wt_change_kg" not in out_df.columns:
+                out_df["body_wt_change_kg"] = np.nan
+            if "body_wt_dev_kg" not in out_df.columns:
+                out_df["body_wt_dev_kg"] = np.nan
+            if "body_wt_z" not in out_df.columns:
+                out_df["body_wt_z"] = np.nan
+            out_df.loc[has_wt, "body_wt_kg"] = live_wt[has_wt]
+            out_df.loc[has_wt, "body_wt_change_kg"] = chg_new[has_wt]
+            out_df.loc[has_wt, "body_wt_dev_kg"] = dev_new[has_wt]
+            out_df.loc[has_wt, "body_wt_z"] = z_new[has_wt]
+
+    if live_weather_v and "venue" in out_df.columns:
+        for w_k in ("precip_mm", "temp_c", "wind_ms"):
+            out_df[f"live_weather_{w_k}"] = [
+                live_weather_v.get(str(v).upper(), {}).get(
+                    w_k,
+                    live_weather_v.get(str(v).upper(), {}).get("precipitation_mm", np.nan)
+                    if w_k == "precip_mm"
+                    else np.nan,
+                )
+                for v in out_df["venue"]
+            ]
+
+    out_df = finalize_live_day_derived_features(
+        out_df,
+        race_date=d_obj,
+        live_going_by_race=jrdb_going_by_race if not live_going_vs else None,
+        live_going_by_venue_surface=live_going_vs or None,
+    )
 
     if out_path is not None:
         safe_out = paths.outside_repo(Path(out_path), what="out_path")

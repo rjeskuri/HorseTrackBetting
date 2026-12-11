@@ -342,7 +342,7 @@ def timing_path(day: date) -> Path:
 
 
 def arm_day(day: date, *, now: datetime) -> Path:
-    """Arm ``day`` until the end of its JST day: run by the owner only (``pat arm``)."""
+    """Arm ``day`` until the end of its JST day: run locally or remotely (``pat arm``)."""
     expires = _day_end(day)
     if now >= expires:
         raise PatError(f"{day.isoformat()} has ended in Tokyo: it cannot be armed")
@@ -355,6 +355,16 @@ def arm_day(day: date, *, now: datetime) -> Path:
     }
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     return path
+
+
+def disarm_day(day: date) -> tuple[Path, bool]:
+    """Remove ``arm_path(day)`` so subsequent races revert to paper mode without setting the
+    permanent day kill switch (``pat-kill-<day>``)."""
+    path = arm_path(day)
+    if path.exists():
+        path.unlink()
+        return path, True
+    return path, False
 
 
 def _instant(value: Any) -> datetime | None:
@@ -441,6 +451,22 @@ def load_placer_limits() -> PlacerLimits:
         max_stake_yen=max_stake,
         pools=pools_tup,
     )
+
+
+def resolve_playbook_limits(
+    day: date, *, decision: str, now: datetime
+) -> tuple[PlacerLimits, bool]:
+    """Reload ``betting.yaml`` and ``is_armed(day, now=now)`` dynamically before each race:
+    - When armed, enforces the exact on-disk ``placer_whitelist`` (zero paper-mode leakage).
+    - When unarmed, permits ``decision`` in-memory for paper rehearsal only."""
+    base_limits = load_placer_limits()
+    armed_now = is_armed(day, now=now)
+    eff_limits = (
+        base_limits
+        if armed_now or decision in base_limits.whitelist
+        else replace(base_limits, whitelist=(*base_limits.whitelist, decision))
+    )
+    return eff_limits, armed_now
 
 
 # ---------------------------------------------------------------- the public Win odds page
@@ -1189,6 +1215,8 @@ class Placer:
         post_utc: datetime,
         decision: str = "playbook_v4",
         test: bool = False,
+        cutoff_utc: datetime | None = None,
+        card_already_open: bool = False,
     ) -> BasketAttempt:
         """Execute a multi-pool 1..K ticket basket (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
         `QUINELLA`, `TRIO`) for one race under full D19 guardrails (paper when unarmed; durable
@@ -1207,7 +1235,13 @@ class Placer:
         race_id = tk_tuple[0].race_id
         total_yen = sum(int(t.stake_yen) for t in tk_tuple)
         close_utc = post_utc - timedelta(seconds=self.limits.close_s)
-        cut = close_utc - timedelta(seconds=self.limits.margin_s)
+        cut = (
+            close_utc - timedelta(seconds=self.limits.margin_s)
+            if cutoff_utc is None
+            else cutoff_utc.astimezone(UTC)
+        )
+        if cut >= close_utc:
+            cut = close_utc - timedelta(seconds=2.0)
         timing: dict[str, Any] = {
             "race_id": race_id,
             "basket_lines": [
@@ -1248,7 +1282,13 @@ class Placer:
             timing["login_ok_utc"] = _iso(self._login_ok)
             start = self.clock.now()
             timing["prefill_start_utc"] = _iso(start)
-            self.driver.open_race_card(race_id)
+            reuse_open_card = (
+                card_already_open
+                and getattr(self.driver, "_card_open", True)
+                and getattr(self.driver, "_race_id", None) == race_id
+            )
+            if not reuse_open_card:
+                self.driver.open_race_card(race_id)
             for tk in tk_tuple:
                 self.driver.fill_basket_ticket(tk)
             shown = self.driver.reach_basket_confirm(total_yen)
@@ -1536,11 +1576,12 @@ SELECTORS: dict[str, str] = {
     ),
     "home": (
         'a:has-text("メニューへ"), button:has-text("メニューへ"), '
-        'a:has-text("トップ"), button:has-text("トップ")'
+        'a:has-text("トップ"), button:has-text("トップ"), '
+        'a:has-text("投票メニュー"), button:has-text("投票メニュー")'
     ),
-    "venue_select": 'select[name="venue"]',
+    "venue_select": 'select[name="venue"], select[ng-model="vm.cSelectedCourseId"]',
     "venue_button": 'button:has-text("{venue}")',  # 中山（土）
-    "race_select": 'select[name="race"]',
+    "race_select": 'select[name="race"], select[ng-model="vm.oSelectedJgRn"]',
     "race_button": "button",  # the one whose text matches RACE_TEXT
     "pool_select": 'select[name="pool"], select#bet-basic-type',
     "horse_input": 'input[name="horse"]',
@@ -1552,7 +1593,11 @@ SELECTORS: dict[str, str] = {
     "total_input": 'input[name="total"], input[ng-model="vm.cAmountTotal"]',
     "purchase": 'button:has-text("購入する")',
     "purchase_ok": 'button:has-text("OK")',
-    "cancel": 'button:has-text("取消")',
+    "cancel": (
+        'a:has-text("全て削除"), button:has-text("全て削除"), '
+        'button:has-text("一括削除"), button:has-text("全削除"), button:has-text("すべて削除"), '
+        'button:has-text("一括取消"), button:has-text("全取消"), button:has-text("取消")'
+    ),
 }
 # A page's shape for a failed step (#1156, the owner's second patch, run on the real 即PAT on
 # 2026-12-04): its title, path, each input and select but a type=hidden one as type:name|ng-model
@@ -1782,6 +1827,7 @@ class PlaywrightDriver:
         self._page: Any = None
         self._accept_dialogs = False
         self._race_id: str | None = None
+        self._card_open = False
         self._receipt: str | None = None
         self._credentials: Credentials | None = None  # from the login to close, for masking
         self._last_dialog: str | None = None
@@ -1861,6 +1907,7 @@ class PlaywrightDriver:
         return self._on(first, **fmt).count() > 0
 
     def _to_menu(self) -> None:
+        self._card_open = False
         if self._on("menu_bet").count() == 0 and self._on("home").count() > 0:
             self._on("home").first.click()
         self._page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(
@@ -1934,35 +1981,12 @@ class PlaywrightDriver:
         name = _venue_names()[venue]
 
         def go() -> None:
-            self._to_menu()
-            self._shown("menu_bet").first.click()
-            either_card = (
-                f"{PROCEED}, {SELECTORS['venue_select']}, "
-                f"{SELECTORS['venue_button'].format(venue=name)}"
-            )
-            # Notice before the card (no deposit yet): このまま進む, never 戻る; 0ms when card shown
-            try:
-                self._page.locator(f"{either_card} >> visible=true").first.wait_for(
-                    state="visible", timeout=NOTICE_WAIT_MS
-                )
-                notice = self._page.locator(f"{PROCEED} >> visible=true").count() > 0
-            except Exception:
-                notice = False
-            if notice:
-                self._page.locator(f"{PROCEED} >> visible=true").first.click()
-            if self._first_of("venue_select", "venue_button", venue=name):
-                self._on("venue_select").first.select_option(label=name)
-            else:
-                self._on("venue_button", venue=name).first.click()
-            text = re.compile(RACE_TEXT.format(race=race))
-            if self._first_of("race_select", "race_button"):
-                self._on("race_select").first.select_option(label=f"{race}R")
-            else:
-                self._on("race_button").filter(has_text=text).first.click()
-            self._on("pool_select").first.select_option(label=WIN_LABEL)
+            _open_card_on_page(self._page, venue_name=name, race_no=race)
+            _select_pool_on_page(self._page, "WIN")
 
         self._step(f"open the Win slip of {race_id}", go)
         self._race_id = race_id
+        self._card_open = True
 
     def fill(self, horse_no: int, stake_yen: int) -> None:
         """Select the horse, enter the stake and press セット (the owner's second patch, run on the
@@ -2061,15 +2085,16 @@ class PlaywrightDriver:
         return self._step("reach the confirm screen", go)
 
     def _line_bet(self, line: Any) -> tuple[str, int | None, int | None]:
-        """The purchase list's one line: (its row's text; its horse, from that text after 単勝;
-        its stake in yen, from the row's input in units of ¥100). More than one line is never the
-        bet: no text, no horse, no stake."""
+        """The purchase list's one line: (its row's text; its horse, from that text after 単勝
+        with any inline 締切時刻：HH:MM stripped; its stake in yen, from the row's input in units
+        of ¥100). More than one line is never the bet: no text, no horse, no stake."""
         if line.count() != 1:
             return "", None, None
         units = line.first.input_value().strip()
         row = line.first.locator("xpath=ancestor::tr[1]").inner_text()
+        row_clean = CLOSE_SHOWN.sub(" ", row)
         stake = int(units) * UNIT_YEN if units.isdecimal() else None
-        return row, _one_number(LINE_HORSE, row), stake
+        return row, _one_number(LINE_HORSE, row_clean), stake
 
     def submit(self) -> str:
         def go() -> str:
@@ -2088,23 +2113,21 @@ class PlaywrightDriver:
                 self._accept_dialogs = False
 
         self._receipt = None
-        return self._step("submit", go)
+        out_rec = self._step("submit", go)
+        self._card_open = False
+        _STAGED_LINES_BY_PAGE[id(self._page)] = 0
+        return out_rec
 
     def cancel(self) -> None:
         def go() -> None:
             self._accept_dialogs = True
             try:
-                cancel = self._shown("cancel")  # visible only: a page may hold a hidden 取消
-                if cancel.count() > 0:
-                    cancel.first.click()
-                home = self._shown("home").first
-                home.wait_for(state="visible", timeout=5_000)
-                home.click()
-                self._shown("menu_bet").first.wait_for(state="visible")
+                _cancel_purchase_list_on_page(self._page)
             finally:
                 self._accept_dialogs = False
 
         self._step("cancel", go)
+        self._card_open = _is_real_ipat_card(self._page)
 
     def history(self) -> list[Purchase]:
         day = date.fromisoformat(self._race_id.split(":")[1]) if self._race_id else None
@@ -2130,33 +2153,11 @@ class PlaywrightDriver:
         name = _venue_names()[venue]
 
         def go() -> None:
-            self._to_menu()
-            self._shown("menu_bet").first.click()
-            either_card = (
-                f"{PROCEED}, {SELECTORS['venue_select']}, "
-                f"{SELECTORS['venue_button'].format(venue=name)}"
-            )
-            try:
-                self._page.locator(f"{either_card} >> visible=true").first.wait_for(
-                    state="visible", timeout=NOTICE_WAIT_MS
-                )
-                notice = self._page.locator(f"{PROCEED} >> visible=true").count() > 0
-            except Exception:
-                notice = False
-            if notice:
-                self._page.locator(f"{PROCEED} >> visible=true").first.click()
-            if self._first_of("venue_select", "venue_button", venue=name):
-                self._on("venue_select").first.select_option(label=name)
-            else:
-                self._on("venue_button", venue=name).first.click()
-            text = re.compile(RACE_TEXT.format(race=race))
-            if self._first_of("race_select", "race_button"):
-                self._on("race_select").first.select_option(label=f"{race}R")
-            else:
-                self._on("race_button").filter(has_text=text).first.click()
+            _open_card_on_page(self._page, venue_name=name, race_no=race)
 
         self._step(f"open race card {race_id}", go)
         self._race_id = race_id
+        self._card_open = True
 
     def fill_basket_ticket(self, ticket: BasketTicket) -> None:
         self._step(
@@ -2173,10 +2174,16 @@ class PlaywrightDriver:
         )
 
         def go() -> BasketShown:
-            self._on("finish").first.click()
-            self._on("total_input").first.wait_for(state="visible")
+            if _vis(self._page, SELECTORS["total_input"]).count() == 0:
+                _vis(self._page, SELECTORS["finish"]).first.click()
+            _vis(self._page, SELECTORS["total_input"]).first.wait_for(state="visible")
+            expected_k = _STAGED_LINES_BY_PAGE.get(id(self._page), 0)
+            if expected_k > 0 and _is_real_ipat_card(self._page):
+                _vis(self._page, LINE_STAKE).nth(expected_k - 1).wait_for(
+                    state="visible", timeout=3_000
+                )
             self._page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
-            self._on("total_input").first.fill(str(total_yen))
+            _vis(self._page, SELECTORS["total_input"]).first.fill(str(total_yen))
             return _read_basket_shown_on_page(self._page, day)
 
         return self._step("reach basket confirm screen", go)
@@ -2210,13 +2217,16 @@ def _fail(exc: Exception) -> None:
 @pat_app.command("arm")
 def arm_command(
     day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
-    yes: Annotated[bool, typer.Option("--yes", help="Arm without the prompt.")] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Arm without the prompt (for remote/SSH).")
+    ] = False,
 ) -> None:
-    """Arm a race day for real submissions until the end of its JST day. The owner's command."""
+    """Arm a race day for real submissions until the end of its JST day (local or remote phone)."""
     race_day = _day(day)
     if not yes:
         typer.confirm(
-            f"Arm {race_day.isoformat()}: `pat run` then submits real 即PAT test bets?", abort=True
+            f"Arm {race_day.isoformat()}: `pat playbook` / `pat run` will submit real 即PAT bets?",
+            abort=True,
         )
     try:
         path = arm_day(race_day, now=datetime.now(UTC))
@@ -2224,7 +2234,24 @@ def arm_command(
     except (PatError, OSError, RuntimeError) as exc:
         _fail(exc)
     typer.echo(f"armed {race_day.isoformat()} until the end of its JST day: {path}")
+    typer.echo(
+        f"to revert to paper mode: horsetrack japan bets pat disarm --day {race_day.isoformat()}"
+    )
     typer.echo(f"to stop every submission that day: touch {stop}")
+
+
+@pat_app.command("disarm")
+def disarm_command(
+    day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
+) -> None:
+    """Disarm a race day back to paper mode without setting the permanent day kill switch."""
+    race_day = _day(day)
+    try:
+        path, existed = disarm_day(race_day)
+    except (PatError, OSError, RuntimeError) as exc:
+        _fail(exc)
+    state = "disarmed (reverted to paper mode)" if existed else "already unarmed (paper mode)"
+    typer.echo(f"{race_day.isoformat()}: {state} ({path})")
 
 
 @pat_app.command("run")
@@ -2399,8 +2426,131 @@ POOL_LABEL_ALIASES: dict[str, tuple[str, ...]] = {
 LABEL_TO_POOL: dict[str, str] = {
     alias: pool for pool, aliases in POOL_LABEL_ALIASES.items() for alias in aliases
 }
-METHOD_SELECT = 'select#bet-method-type, select[name="method"]'
+METHOD_SELECT = 'select#bet-basic-method, select#bet-method-type, select[name="method"]'
 NORMAL_METHOD_LABEL = "通常"
+
+_SELECT_VENUE_OPTION_JS = r"""(venueName) => {
+  const sel = document.querySelector('select[ng-model="vm.cSelectedCourseId"]')
+    || document.querySelector('select[name="venue"]');
+  if (!sel) return false;
+  const target = String(venueName || '').trim();
+  let chosen = null;
+  for (const opt of sel.options) {
+    const lbl = String(opt.label || opt.textContent || '').trim();
+    if (lbl === target) { chosen = opt; break; }
+    if (!chosen && (lbl.startsWith(target) || lbl.includes(target))) chosen = opt;
+  }
+  if (!chosen) return false;
+  if (sel.value !== chosen.value) {
+    sel.value = chosen.value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return true;
+}"""
+
+_SELECT_RACE_OPTION_JS = r"""(raceNo) => {
+  const sel = document.querySelector('select[ng-model="vm.oSelectedJgRn"]')
+    || document.querySelector('select[name="race"]');
+  if (!sel) return false;
+  const rx = new RegExp('(?:^|[^0-9])' + Number(raceNo) + 'R(?:[^0-9]|$)');
+  for (const opt of sel.options) {
+    const lbl = String(opt.label || opt.textContent || '').trim();
+    if (rx.test(lbl)) {
+      if (sel.value !== opt.value) {
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return true;
+    }
+  }
+  return false;
+}"""
+
+_CLEAR_PURCHASE_LIST_JS = r"""() => {
+  const vis = (el) => Boolean(el && el.offsetParent !== null && !el.disabled);
+  const meta = (el) => [
+    el.innerText || '',
+    el.title || '',
+    el.value || '',
+    el.getAttribute('ng-click') || '',
+    el.className || ''
+  ].join(' ');
+  const isBuy = (el) => /購入|buy|submitOrder|sendVote/i.test(meta(el));
+  const isClearMoneyOnly = (el) => /金額をクリア/i.test(meta(el));
+  const controls = [...document.querySelectorAll('button, a, input[type="button"]')].filter(
+    (el) => vis(el) && !isBuy(el) && !isClearMoneyOnly(el)
+  );
+  const bulk = controls.find((el) =>
+    /全て削除|一括削除|全削除|すべて削除|全件削除|一括取消|全取消|allDel|delAll|removeAll/i.test(meta(el))
+  );
+  if (bulk) {
+    bulk.click();
+    return 'bulk';
+  }
+  const exactCancel = controls.find((el) => (el.innerText || '').trim() === '取消');
+  if (exactCancel) {
+    exactCancel.click();
+    return 'cancel';
+  }
+  const rows = [...document.querySelectorAll('tr')].filter(
+    (tr) => vis(tr) && (tr.innerText || '').includes('締切時刻')
+      && ![...tr.querySelectorAll('tr')].some((d) => (d.innerText || '').includes('締切時刻'))
+  );
+  for (const tr of rows) {
+    const rowBtns = [...tr.querySelectorAll('button, a, input[type="button"]')].filter(
+      (el) => vis(el) && !isBuy(el)
+    );
+    const delBtn = rowBtns.find((el) =>
+      /この投票内容を削除|削除|取消|×|del|remove/i.test(meta(el))
+    );
+    if (delBtn) {
+      delBtn.click();
+      return 'row';
+    }
+  }
+  return '';
+}"""
+
+_CLOSE_PURCHASE_MODAL_JS = r"""() => {
+  const vis = (el) => Boolean(el && el.offsetParent !== null && !el.disabled);
+  const meta = (el) => [
+    el.innerText || '',
+    el.title || '',
+    el.value || '',
+    el.getAttribute('ng-click') || ''
+  ].join(' ');
+  const isBuy = (el) => /購入|buy|submitOrder|sendVote/i.test(meta(el));
+  const controls = [...document.querySelectorAll('button, a, input[type="button"]')].filter(
+    (el) => vis(el) && !isBuy(el)
+  );
+  const btn = controls.find((el) =>
+    /買い目を追加|入力を続ける|入力画面|閉じる|戻る|キャンセル|closeModal|hideList|backToVote/i.test(meta(el))
+  );
+  if (btn) {
+    btn.click();
+    return true;
+  }
+  return false;
+}"""
+
+_SELECT_METHOD_OPTION_JS = r"""(wantLabel) => {
+  const sel = document.querySelector('select#bet-basic-method')
+    || document.querySelector('select#bet-method-type')
+    || document.querySelector('select[name="method"]');
+  if (!sel) return false;
+  const target = String(wantLabel || '').trim();
+  for (const opt of sel.options) {
+    const lbl = String(opt.label || opt.textContent || '').trim();
+    if (lbl === target || lbl.startsWith(target)) {
+      if (sel.value !== opt.value) {
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return true;
+    }
+  }
+  return false;
+}"""
 
 _SELECT_POOL_OPTION_JS = r"""(aliases) => {
   const sel = document.querySelector('select#bet-basic-type')
@@ -2410,8 +2560,10 @@ _SELECT_POOL_OPTION_JS = r"""(aliases) => {
   for (const opt of sel.options) {
     const lbl = String(opt.label || opt.textContent || '').trim();
     if (want.has(lbl)) {
-      sel.value = opt.value;
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      if (sel.value !== opt.value) {
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
       return true;
     }
   }
@@ -2420,13 +2572,27 @@ _SELECT_POOL_OPTION_JS = r"""(aliases) => {
 
 _CLEAR_BOXES_JS = r"""() => {
   for (const el of document.querySelectorAll('input[type="checkbox"]')) {
+    if (el.disabled) continue;
+    const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
+    if (/bBasicFlg|bIntlFlg|bWIN5Flg|bMulti|\breleased\b/i.test(m)) continue;
+    const rxSel =
+      /oaHorseNoSelect|oaWakuNoSelect|oaFrameNoSelect|racer|horse|waku|frame|bracket|\bno[0-9]/i;
+    if (!rxSel.test(m)) continue;
     if (el.checked) el.click();
   }
 }"""
 
 _TRIO_SELECT_JS = r"""(args) => {
   const [a, b, c] = args;
-  const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+  const isSelBox = (el) => {
+    if (el.disabled) return false;
+    const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
+    if (/bBasicFlg|bIntlFlg|bWIN5Flg|bMulti|\breleased\b/i.test(m)) return false;
+    const rxSel =
+      /oaHorseNoSelect|oaWakuNoSelect|oaFrameNoSelect|racer|horse|waku|frame|bracket|\bno[0-9]/i;
+    return rxSel.test(m);
+  };
+  const boxes = [...document.querySelectorAll('input[type="checkbox"]')].filter(isSelBox);
   for (const el of boxes) {
     if (el.checked) el.click();
   }
@@ -2453,7 +2619,7 @@ _TRIO_SELECT_JS = r"""(args) => {
     return { ok: Boolean(e1.checked && e2.checked && e3.checked), stage: 'three_col' };
   }
   const byNum = (n) =>
-    document.querySelector(`input[type="checkbox"][name="racer${n}"]`) ||
+    boxes.find((el) => el.name === `racer${n}`) ||
     boxes.find((el) => numOf(el) === n);
   const ea = byNum(a), eb = byNum(b), ec = byNum(c);
   if (!ea || !eb || !ec) return { ok: false, stage: 'single_col_not_found' };
@@ -2465,7 +2631,15 @@ _TRIO_SELECT_JS = r"""(args) => {
 
 _PAIR_SELECT_JS = r"""(args) => {
   const [a, b, isWaku] = args;
-  const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+  const isSelBox = (el) => {
+    if (el.disabled) return false;
+    const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
+    if (/bBasicFlg|bIntlFlg|bWIN5Flg|bMulti|\breleased\b/i.test(m)) return false;
+    const rxSel =
+      /oaHorseNoSelect|oaWakuNoSelect|oaFrameNoSelect|racer|horse|waku|frame|bracket|\bno[0-9]/i;
+    return rxSel.test(m);
+  };
+  const boxes = [...document.querySelectorAll('input[type="checkbox"]')].filter(isSelBox);
   for (const el of boxes) {
     if (el.checked) el.click();
   }
@@ -2479,13 +2653,13 @@ _PAIR_SELECT_JS = r"""(args) => {
   const col1 = boxes.filter((el) => {
     const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '');
     return isWaku
-      ? /waku1|frame1|bracket1/i.test(m)
+      ? /waku1|frame1|bracket1|horse1|racer1_|col1/i.test(m)
       : /horse1|racer1_|col1/i.test(m);
   });
   const col2 = boxes.filter((el) => {
     const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '');
     return isWaku
-      ? /waku2|frame2|bracket2/i.test(m)
+      ? /waku2|frame2|bracket2|horse2|racer2_|col2/i.test(m)
       : /horse2|racer2_|col2/i.test(m);
   });
   if (col1.length > 0 && col2.length > 0) {
@@ -2497,8 +2671,7 @@ _PAIR_SELECT_JS = r"""(args) => {
     return { ok: Boolean(e1.checked && e2.checked), stage: 'two_col' };
   }
   const byNum = (n) =>
-    document.querySelector(`input[type="checkbox"][name="racer${n}"]`) ||
-    document.querySelector(`input[type="checkbox"][name="waku${n}"]`) ||
+    boxes.find((el) => el.name === `waku${n}` || el.name === `racer${n}`) ||
     boxes.find((el) => numOf(el) === n);
   if (a === b) {
     const matches = boxes.filter((el) => numOf(el) === a);
@@ -2766,10 +2939,10 @@ class BasketShown:
 
 
 _TRIO_ROW_RE = re.compile(
-    r"(?:３連複|3連複|三連複)\s*([0-9]{1,2})\s*[-－,～~]\s*([0-9]{1,2})\s*[-－,～~]\s*([0-9]{1,2})(?![0-9])"
+    r"(?:３連複|3連複|三連複)\s*([0-9]{1,2})\s*[-－,～~＝=]\s*([0-9]{1,2})\s*[-－,～~＝=]\s*([0-9]{1,2})(?![0-9])"
 )
 _PAIR_ROW_RE = {
-    label: re.compile(rf"{label}\s*([0-9]{{1,2}})\s*[-－,～~]\s*([0-9]{{1,2}})(?![0-9])")
+    label: re.compile(rf"{label}\s*([0-9]{{1,2}})\s*[-－,～~＝=]\s*([0-9]{{1,2}})(?![0-9])")
     for pool, label in POOL_LABELS.items()
     if pool in ("BRACKET_QUINELLA", "QUINELLA")
 }
@@ -2781,9 +2954,13 @@ _SINGLE_ROW_RE = {
 
 
 def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLineShown:
+    close_utc = _close_shown(row_text, day)
+    # On real 即PAT (`1 中山（土）1R単勝 締切時刻：09:54 01 56.2 00円`), `締切時刻：HH:MM` sits
+    # immediately between the pool label and the zero-padded combination.
+    clean_text = CLOSE_SHOWN.sub(" ", row_text)
     codes = {name: code for code, name in _venue_names().items()}
-    venue = next((code for name, code in codes.items() if name in row_text), None)
-    race_m = re.search(r"(?<![0-9])([0-9]{1,2})R", row_text)
+    venue = next((code for name, code in codes.items() if name in clean_text), None)
+    race_m = re.search(r"(?<![0-9])([0-9]{1,2})R", clean_text)
     rid = (
         capture.race_id(day, venue, int(race_m.group(1)))
         if venue is not None and race_m is not None
@@ -2791,7 +2968,7 @@ def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLine
     )
     pool_found: str | None = None
     comb_found: str | None = None
-    m_trio = _TRIO_ROW_RE.search(row_text)
+    m_trio = _TRIO_ROW_RE.search(clean_text)
     if m_trio is not None:
         pool_found = "TRIO"
         try:
@@ -2802,7 +2979,7 @@ def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLine
             comb_found = None
     if pool_found is None:
         for label, pat_re in _PAIR_ROW_RE.items():
-            m = pat_re.search(row_text)
+            m = pat_re.search(clean_text)
             if m is not None:
                 pool_found = LABEL_TO_POOL[label]
                 try:
@@ -2814,7 +2991,7 @@ def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLine
                 break
     if pool_found is None:
         for label, pat_re in _SINGLE_ROW_RE.items():
-            m = pat_re.search(row_text)
+            m = pat_re.search(clean_text)
             if m is not None:
                 pool_found = LABEL_TO_POOL[label]
                 try:
@@ -2828,7 +3005,7 @@ def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLine
         pool=pool_found,
         combination=comb_found,
         stake_yen=stake_yen,
-        close_utc=_close_shown(row_text, day),
+        close_utc=close_utc,
     )
 
 
@@ -2870,14 +3047,276 @@ def _basket_mismatch(
     return f"the confirm screen basket mismatch: {'; '.join(wrong)}" if wrong else None
 
 
+_FIND_OPT_JS = r"""(args) => {
+  const [selector, mode, target] = args;
+  const sel = document.querySelector(selector);
+  if (!sel) return null;
+  for (const opt of sel.options) {
+    const lbl = String(opt.label || opt.textContent || '').trim();
+    const hit =
+      (mode === 'set' && target.includes(lbl)) ||
+      (mode === 'prefix' && (lbl === target || lbl.startsWith(target) || lbl.includes(target))) ||
+      (mode === 'race' && new RegExp('(?:^|[^0-9])' + Number(target) + 'R(?:[^0-9]|$)').test(lbl));
+    if (hit) return { value: opt.value, already: sel.value === opt.value };
+  }
+  return null;
+}"""
+
+_LAST_SET_CLICK_NS: dict[int, int] = {}
+_STAGED_LINES_BY_PAGE: dict[int, int] = {}
+
+
+def _is_fake_page(page: Any) -> bool:
+    return "wait_for_function" not in dir(type(page))
+
+
+def _vis(page: Any, selector: str) -> Any:
+    """Filter EVERY comma-separated branch of ``selector`` to visible elements only (falling back
+    to ``>> visible=true`` on ``FakePage`` where ``FakeLocator`` has no nested ``.locator``)."""
+    if _is_fake_page(page):
+        return page.locator(f"{selector} >> visible=true")
+    return page.locator(selector).locator("visible=true")
+
+
+def _is_real_ipat_card(page: Any) -> bool:
+    if _is_fake_page(page):
+        return False
+    try:
+        return page.locator('select[ng-model="vm.cSelectedCourseId"]').count() > 0
+    except Exception:
+        return False
+
+
+def _wait_angular_not_loading(page: Any) -> None:
+    if _is_fake_page(page):
+        return
+    try:
+        page.wait_for_function(
+            """() => {
+              const el = document.querySelector('select#bet-basic-type') || document.body;
+              if (!window.angular) return true;
+              const sc = window.angular.element(el).scope();
+              const vm = sc && (sc.vm || (sc.$parent && sc.$parent.vm));
+              return !vm || !vm.bLoading;
+            }""",
+            timeout=3_000,
+        )
+    except Exception:
+        pass
+
+
+def _native_select_on_page(
+    page: Any, selector: str, mode: str, target: Any, *, force: bool = False
+) -> bool:
+    if _is_fake_page(page):
+        return False
+    try:
+        found = page.evaluate(_FIND_OPT_JS, [selector, mode, target])
+    except Exception:
+        return False
+    if not isinstance(found, Mapping) or "value" not in found:
+        return False
+    if force or not bool(found.get("already")):
+        page.locator(selector).first.select_option(value=str(found["value"]))
+        _wait_angular_not_loading(page)
+    return True
+
+
+def _select_venue_on_page(page: Any, venue_name: str) -> None:
+    if _is_real_ipat_card(page):
+        if _native_select_on_page(
+            page, 'select[ng-model="vm.cSelectedCourseId"]', "prefix", venue_name
+        ):
+            time.sleep(0.10)
+            _wait_angular_not_loading(page)
+            return
+    if not _is_fake_page(page):
+        try:
+            if bool(page.evaluate(_SELECT_VENUE_OPTION_JS, venue_name)):
+                return
+        except Exception:
+            pass
+    _vis(page, SELECTORS["venue_select"]).first.select_option(label=venue_name)
+
+
+def _select_race_on_page(page: Any, race_no: int) -> None:
+    if _is_real_ipat_card(page):
+        if _native_select_on_page(
+            page, 'select[ng-model="vm.oSelectedJgRn"]', "race", int(race_no)
+        ):
+            time.sleep(0.08)
+            _wait_angular_not_loading(page)
+            return
+    if not _is_fake_page(page):
+        try:
+            if bool(page.evaluate(_SELECT_RACE_OPTION_JS, int(race_no))):
+                return
+        except Exception:
+            pass
+    _vis(page, SELECTORS["race_select"]).first.select_option(label=f"{race_no}R")
+
+
+def _cancel_purchase_list_on_page(page: Any) -> None:
+    """Clear all rows in 購入予定リスト (clicking 全て削除 + `<error-window>` confirm on real 即PAT,
+    or 取消 on synthetic fixtures, never touching 購入) and return cleanly to either the voting card
+    (`select[ng-model="vm.cSelectedCourseId"]`) or the voting menu (`menu_bet`)."""
+    _STAGED_LINES_BY_PAGE[id(page)] = 0
+    if _is_fake_page(page):
+        cancel_loc = _vis(page, SELECTORS["cancel"])
+        if cancel_loc.count() > 0:
+            cancel_loc.first.click()
+        home = _vis(page, SELECTORS["home"])
+        if home.count() > 0:
+            home.first.wait_for(state="visible", timeout=5_000)
+            home.first.click()
+        _vis(page, SELECTORS["menu_bet"]).first.wait_for(state="visible")
+        return
+    if _is_real_ipat_card(page):
+        if _vis(page, LINE_STAKE).count() > 0:
+            bulk = _vis(page, 'a:has-text("全て削除"), button:has-text("全て削除")')
+            if bulk.count() > 0:
+                bulk.first.click(timeout=3_000)
+                modal_btn = _vis(
+                    page,
+                    'error-window button:has-text("OK"), error-window button:has-text("はい"), '
+                    '.ipat-error-window button:has-text("OK"), '
+                    '.ipat-error-window button:has-text("はい"), '
+                    'error-window button:not(:has-text("キャンセル"))',
+                )
+                modal_btn.first.wait_for(state="visible", timeout=2_500)
+                modal_btn.first.click(timeout=2_500)
+                try:
+                    _vis(page, ".ipat-error-window").wait_for(state="hidden", timeout=2_500)
+                except Exception:
+                    pass
+                _vis(page, LINE_STAKE).wait_for(state="hidden", timeout=2_500)
+        close_btn = _vis(page, 'button:has-text("閉じる"), a:has-text("閉じる")')
+        if close_btn.count() > 0:
+            close_btn.first.click(timeout=3_000)
+            _vis(page, SELECTORS["total_input"]).wait_for(state="hidden", timeout=2_500)
+        try:
+            _vis(page, ".modal-backdrop").wait_for(state="hidden", timeout=2_000)
+        except Exception:
+            pass
+        _vis(page, 'select[ng-model="vm.cSelectedCourseId"]').first.wait_for(state="visible")
+        _wait_angular_not_loading(page)
+        return
+
+    for _ in range(12):
+        clicked_kind = ""
+        try:
+            clicked_kind = str(page.evaluate(_CLEAR_PURCHASE_LIST_JS) or "")
+        except Exception:
+            clicked_kind = ""
+        if not clicked_kind:
+            cancel_loc = _vis(page, SELECTORS["cancel"])
+            if cancel_loc.count() == 0:
+                break
+            cancel_loc.first.click()
+            clicked_kind = "cancel_loc"
+        if clicked_kind in ("bulk", "row"):
+            ok_modal = _vis(page, SELECTORS["purchase_ok"])
+            try:
+                ok_modal.first.wait_for(state="visible", timeout=350)
+                ok_modal.first.click()
+            except Exception:
+                pass
+        if _vis(page, LINE_STAKE).count() == 0:
+            break
+
+    if _vis(page, SELECTORS["total_input"]).count() > 0:
+        closed = False
+        try:
+            closed = bool(page.evaluate(_CLOSE_PURCHASE_MODAL_JS))
+        except Exception:
+            closed = False
+        if not closed:
+            home_vis = _vis(page, SELECTORS["home"])
+            if home_vis.count() > 0:
+                home_vis.first.click()
+
+    on_real_card = _vis(page, 'select[ng-model="vm.cSelectedCourseId"]').count() > 0
+    if not on_real_card:
+        home = _vis(page, SELECTORS["home"])
+        if home.count() > 0:
+            home.first.wait_for(state="visible", timeout=5_000)
+            home.first.click()
+
+    _vis(page, f'{SELECTORS["menu_bet"]}, select[ng-model="vm.cSelectedCourseId"]').first.wait_for(
+        state="visible"
+    )
+
+
+def _open_card_on_page(page: Any, *, venue_name: str, race_no: int) -> None:
+    """Navigate to `(venue_name, race_no)` on either the real 即PAT AngularJS voting card
+    (`pw_890_i.cgi` with `vm.cSelectedCourseId` + `vm.oSelectedJgRn`) or the synthetic test fixture.
+    When already on `pw_890_i.cgi` with 購入予定リスト closed, switches course and race directly
+    in-place without re-entering 通常投票 or paying the 4s notice wait."""
+    _STAGED_LINES_BY_PAGE[id(page)] = 0
+    if _vis(page, SELECTORS["total_input"]).count() > 0:
+        _cancel_purchase_list_on_page(page)
+
+    if _vis(page, 'select[ng-model="vm.cSelectedCourseId"]').count() > 0:
+        _select_venue_on_page(page, venue_name)
+        _select_race_on_page(page, race_no)
+        page.locator(SELECTORS["pool_select"]).first.wait_for(state="attached")
+        return
+
+    if _vis(page, SELECTORS["menu_bet"]).count() == 0 and _vis(page, SELECTORS["home"]).count() > 0:
+        _vis(page, SELECTORS["home"]).first.click()
+    _vis(page, SELECTORS["menu_bet"]).first.wait_for(state="visible")
+    _vis(page, SELECTORS["menu_bet"]).first.click()
+
+    v_btn_sel = SELECTORS["venue_button"].format(venue=venue_name)
+    proceed_loc = _vis(page, PROCEED)
+    venue_sel_loc = _vis(page, SELECTORS["venue_select"])
+    venue_btn_loc = _vis(page, v_btn_sel)
+    try:
+        _vis(page, f"{PROCEED}, {SELECTORS['venue_select']}, {v_btn_sel}").first.wait_for(
+            state="visible", timeout=NOTICE_WAIT_MS
+        )
+        notice = proceed_loc.count() > 0
+    except Exception:
+        notice = False
+    if notice:
+        proceed_loc.first.click()
+
+    _vis(page, f"{SELECTORS['venue_select']}, {v_btn_sel}").first.wait_for(state="visible")
+    if venue_sel_loc.count() > 0:
+        _select_venue_on_page(page, venue_name)
+    else:
+        venue_btn_loc.first.click()
+
+    race_sel_loc = _vis(page, SELECTORS["race_select"])
+    if _is_fake_page(page):
+        race_btn_loc = _vis(page, f'button:has-text("{race_no}R")')
+        _vis(page, f'{SELECTORS["race_select"]}, button:has-text("{race_no}R")').first.wait_for(
+            state="visible"
+        )
+    else:
+        race_rx = re.compile(RACE_TEXT.format(race=race_no))
+        race_btn_loc = _vis(page, SELECTORS["race_button"]).filter(has_text=race_rx)
+        race_sel_loc.or_(race_btn_loc).first.wait_for(state="visible")
+    if race_sel_loc.count() > 0:
+        _select_race_on_page(page, race_no)
+    else:
+        race_btn_loc.first.click()
+
+    page.locator(SELECTORS["pool_select"]).first.wait_for(state="attached")
+
+
 def _select_pool_on_page(page: Any, pool: str, *, timeout_ms: int = TIMEOUT_MS) -> None:
     aliases = list(POOL_LABEL_ALIASES.get(pool, (POOL_LABELS[pool],)))
     page.locator(SELECTORS["pool_select"]).first.wait_for(state="attached", timeout=timeout_ms)
-    try:
-        if bool(page.evaluate(_SELECT_POOL_OPTION_JS, aliases)):
+    if _is_real_ipat_card(page):
+        if _native_select_on_page(page, "select#bet-basic-type", "set", aliases):
             return
-    except Exception:
-        pass
+    if not _is_fake_page(page):
+        try:
+            if bool(page.evaluate(_SELECT_POOL_OPTION_JS, aliases)):
+                return
+        except Exception:
+            pass
     last_err: Exception | None = None
     for alias in aliases:
         try:
@@ -2892,11 +3331,90 @@ def _select_pool_on_page(page: Any, pool: str, *, timeout_ms: int = TIMEOUT_MS) 
 
 
 def _fill_ticket_on_page(page: Any, ticket: BasketTicket) -> None:
+    if _is_real_ipat_card(page):
+        last_set_ns = _LAST_SET_CLICK_NS.get(id(page), 0)
+        if last_set_ns > 0:
+            since_set_s = (time.perf_counter_ns() - last_set_ns) / 1e9
+            if since_set_s < 0.115:
+                time.sleep(0.115 - since_set_s)
+        aliases = list(POOL_LABEL_ALIASES.get(ticket.pool, (POOL_LABELS[ticket.pool],)))
+        if not _native_select_on_page(page, "select#bet-basic-type", "set", aliases):
+            raise PatError(f"pool option not found for {ticket.pool}")
+        if (
+            ticket.pool not in ("WIN", "PLACE")
+            and _vis(page, "select#bet-basic-method").count() > 0
+        ):
+            _native_select_on_page(page, "select#bet-basic-method", "prefix", NORMAL_METHOD_LABEL)
+
+        disabled_set = _vis(page, 'button:text-is("セット")[disabled]')
+        enabled_set = _vis(page, 'button:text-is("セット"):not([disabled])')
+        units_str = str(ticket.stake_yen // UNIT_YEN)
+        units_loc = _vis(page, SELECTORS["amount_units"]).first
+
+        for _ in range(10):
+            page.evaluate(_CLEAR_BOXES_JS)
+            if disabled_set.count() > 0:
+                break
+            time.sleep(0.02)
+
+        for _ in range(10):
+            if ticket.pool in ("WIN", "PLACE"):
+                h_no = int(ticket.combination)
+                res_w = page.evaluate(
+                    """(h) => {
+                      const sel = `input[type="checkbox"][name="racer${h}"]`;
+                      const boxes = [...document.querySelectorAll(sel)];
+                      const target = boxes.find(e => !e.disabled && e.offsetParent !== null)
+                        || boxes.find(e => !e.disabled)
+                        || boxes[0];
+                      if (!target) return { ok: false };
+                      if (!target.checked) target.click();
+                      return { ok: Boolean(target.checked) };
+                    }""",
+                    h_no,
+                )
+                if not isinstance(res_w, Mapping) or not res_w.get("ok"):
+                    raise PatError(f"horse {h_no} checkbox did not stay checked")
+            elif ticket.pool == "TRIO":
+                a_s, b_s, c_s = ticket.combination.split("-")
+                res_t = page.evaluate(_TRIO_SELECT_JS, [int(a_s), int(b_s), int(c_s)])
+                if not isinstance(res_t, Mapping) or not res_t.get("ok"):
+                    stage_info = res_t.get("stage") if isinstance(res_t, Mapping) else "unknown"
+                    raise PatError(f"trio selection failed for {ticket.combination} ({stage_info})")
+            else:
+                a_s, b_s = ticket.combination.split("-")
+                res_p = page.evaluate(
+                    _PAIR_SELECT_JS,
+                    [int(a_s), int(b_s), ticket.pool == "BRACKET_QUINELLA"],
+                )
+                if not isinstance(res_p, Mapping) or not res_p.get("ok"):
+                    stage_info = res_p.get("stage") if isinstance(res_p, Mapping) else "unknown"
+                    raise PatError(
+                        f"pair selection failed for {ticket.pool} "
+                        f"{ticket.combination} ({stage_info})"
+                    )
+            units_loc.fill(units_str)
+            if enabled_set.count() > 0 and units_loc.input_value().strip() == units_str:
+                break
+            time.sleep(0.025)
+
+        enabled_set.first.wait_for(state="visible", timeout=2_500)
+        enabled_set.first.click(timeout=2_500)
+        for _ in range(15):
+            if disabled_set.count() > 0:
+                break
+            time.sleep(0.015)
+        _LAST_SET_CLICK_NS[id(page)] = time.perf_counter_ns()
+        _STAGED_LINES_BY_PAGE[id(page)] = _STAGED_LINES_BY_PAGE.get(id(page), 0) + 1
+        _wait_angular_not_loading(page)
+        return
+
     _select_pool_on_page(page, ticket.pool)
     method_loc = page.locator(f"{METHOD_SELECT} >> visible=true")
     if method_loc.count() > 0:
         try:
-            method_loc.first.select_option(label=NORMAL_METHOD_LABEL, timeout=1_500)
+            if not bool(page.evaluate(_SELECT_METHOD_OPTION_JS, NORMAL_METHOD_LABEL)):
+                method_loc.first.select_option(label=NORMAL_METHOD_LABEL, timeout=1_500)
         except Exception:
             pass
     try:
@@ -2953,6 +3471,7 @@ def _fill_ticket_on_page(page: Any, ticket: BasketTicket) -> None:
         )
 
     if page.locator(SELECTORS["set"]).count() == 0:
+        _STAGED_LINES_BY_PAGE[id(page)] = _STAGED_LINES_BY_PAGE.get(id(page), 0) + 1
         return
     exact = page.locator(f"{SET_EXACT} >> visible=true")
     target = (
@@ -2964,12 +3483,41 @@ def _fill_ticket_on_page(page: Any, ticket: BasketTicket) -> None:
         target.click(timeout=SET_CLICK_MS)
     except Exception:
         target.evaluate("e => e.click()")
+    _STAGED_LINES_BY_PAGE[id(page)] = _STAGED_LINES_BY_PAGE.get(id(page), 0) + 1
+
+
+_LIST_TOTAL_SHOWN = re.compile(r"(?<!現在の)合計金額\s*[：:]?\s*([0-9,]+)\s*円")
+
+
+def _read_modal_total_yen(page: Any) -> int | None:
+    """Read `合計金額` scoped strictly to the `購入予定リスト` modal hosting `total_input`, so the
+    background voting card's `合計金額： 0円` never collides during modal fade-in."""
+    tot_inp = _vis(page, SELECTORS["total_input"])
+    if tot_inp.count() == 0 or not hasattr(tot_inp.first, "locator"):
+        return None
+    try:
+        modal_box = tot_inp.first.locator(
+            "xpath=ancestor::*[contains(., '購入予定リスト') or contains(., '全て削除')][1]"
+        )
+        if modal_box.count() == 0:
+            return None
+        for _ in range(10):
+            m_txt = modal_box.first.inner_text()
+            val = _one_number(_LIST_TOTAL_SHOWN, m_txt)
+            if val is None:
+                val = _one_number(TOTAL_SHOWN, m_txt)
+            if val is not None and val > 0:
+                return val
+            time.sleep(0.025)
+        m_txt = modal_box.first.inner_text()
+        return _one_number(_LIST_TOTAL_SHOWN, m_txt) or _one_number(TOTAL_SHOWN, m_txt)
+    except Exception:
+        return None
 
 
 def _read_basket_shown_on_page(page: Any, day: date) -> BasketShown:
     body = page.locator("body")
-    text = body.inner_text()
-    line_inputs = page.locator(f"{LINE_STAKE} >> visible=true")
+    line_inputs = _vis(page, LINE_STAKE)
     n_lines = line_inputs.count()
     parsed_lines: list[BasketLineShown] = []
     for idx in range(n_lines):
@@ -2978,15 +3526,21 @@ def _read_basket_shown_on_page(page: Any, day: date) -> BasketShown:
         units_val = int(units_str) if units_str.isdecimal() else None
         row_txt = inp.locator("xpath=ancestor::tr[1]").inner_text()
         parsed_lines.append(_parse_basket_row(row_txt, units_val, day))
+    list_total = _read_modal_total_yen(page) if n_lines > 0 else None
+    text = body.inner_text()
     closes = {line.close_utc for line in parsed_lines if line.close_utc is not None}
     consensus_close = (
         closes.pop()
         if len(closes) == 1 and len(parsed_lines) > 0
         else (_close_shown(text, day) if not parsed_lines else None)
     )
+    if list_total is None:
+        list_total = _one_number(_LIST_TOTAL_SHOWN, text)
+    if list_total is None:
+        list_total = _one_number(TOTAL_SHOWN, text)
     return BasketShown(
         lines=tuple(parsed_lines),
-        total_yen=_one_number(TOTAL_SHOWN, text),
+        total_yen=list_total,
         close_utc=consensus_close,
     )
 
@@ -3167,34 +3721,11 @@ class PaperBasketDriver:
         venue, race = _venue_and_race(race_id)
         name = _venue_names()[venue]
         page = self._page_at(tab)
-
-        def go() -> None:
-            self._to_menu(page)
-            self._shown(page, "menu_bet").first.click()
-            either_card = (
-                f"{PROCEED}, {SELECTORS['venue_select']}, "
-                f"{SELECTORS['venue_button'].format(venue=name)}"
-            )
-            try:
-                page.locator(f"{either_card} >> visible=true").first.wait_for(
-                    state="visible", timeout=NOTICE_WAIT_MS
-                )
-                notice = page.locator(f"{PROCEED} >> visible=true").count() > 0
-            except Exception:
-                notice = False
-            if notice:
-                page.locator(f"{PROCEED} >> visible=true").first.click()
-            if self._first_of(page, "venue_select", "venue_button", venue=name):
-                self._on(page, "venue_select").first.select_option(label=name)
-            else:
-                self._on(page, "venue_button", venue=name).first.click()
-            text = re.compile(RACE_TEXT.format(race=race))
-            if self._first_of(page, "race_select", "race_button"):
-                self._on(page, "race_select").first.select_option(label=f"{race}R")
-            else:
-                self._on(page, "race_button").filter(has_text=text).first.click()
-
-        self._step(f"open card {race_id} on tab {tab}", tab, go)
+        self._step(
+            f"open card {race_id} on tab {tab}",
+            tab,
+            lambda: _open_card_on_page(page, venue_name=name, race_no=race),
+        )
         self._race_ids[tab] = race_id
 
     def probe_pool_shapes(self, race_id: str, *, tab: int = 0) -> dict[str, str]:
@@ -3234,10 +3765,14 @@ class PaperBasketDriver:
         page = self._page_at(tab)
 
         def go() -> BasketShown:
-            self._on(page, "finish").first.click()
-            self._on(page, "total_input").first.wait_for(state="visible")
+            if _vis(page, SELECTORS["total_input"]).count() == 0:
+                _vis(page, SELECTORS["finish"]).first.click()
+            _vis(page, SELECTORS["total_input"]).first.wait_for(state="visible")
+            expected_k = _STAGED_LINES_BY_PAGE.get(id(page), 0)
+            if expected_k > 0 and _is_real_ipat_card(page):
+                _vis(page, LINE_STAKE).nth(expected_k - 1).wait_for(state="visible", timeout=3_000)
             page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
-            self._on(page, "total_input").first.fill(str(total_yen))
+            _vis(page, SELECTORS["total_input"]).first.fill(str(total_yen))
             return self.read_basket_shown(tab=tab)
 
         return self._step(f"reach paper basket confirm on tab {tab}", tab, go)
@@ -3252,14 +3787,7 @@ class PaperBasketDriver:
         def go() -> None:
             self._cancelling = True
             try:
-                cancel = self._shown(page, "cancel")
-                if cancel.count() > 0:
-                    cancel.first.click()
-                home = self._shown(page, "home")
-                if home.count() > 0:
-                    home.first.wait_for(state="visible", timeout=5_000)
-                    home.first.click()
-                self._shown(page, "menu_bet").first.wait_for(state="visible")
+                _cancel_purchase_list_on_page(page)
             finally:
                 self._cancelling = False
 
@@ -3433,8 +3961,6 @@ def run_pat_benchmark(
                 }
 
             # Multi-tab concurrency experiment (1 BrowserContext, >=2 tabs)
-            tab1 = driver.new_tab()
-            open_tabs.append(tab1)
             rid_tab0 = primary_rid
             rid_tab1 = (
                 capture.race_id(race_day, clean_venues[1], int(race_no))
@@ -3447,43 +3973,64 @@ def run_pat_benchmark(
             driver.open_race_card(rid_tab0, tab=0)
             driver.fill_ticket(t_tab0[0], tab=0)
             shown0_before = driver.reach_basket_confirm(100, tab=0)
-
-            driver.open_race_card(rid_tab1, tab=tab1)
-            driver.fill_ticket(t_tab1[0], tab=tab1)
-            shown1 = driver.reach_basket_confirm(200, tab=tab1)
-
-            shown0_after_tab1 = (
-                driver.read_basket_shown(tab=0)
-                if hasattr(driver, "read_basket_shown")
-                else shown0_before
-            )
-            driver.cancel_basket(tab=tab1)
-            shown0_after_cancel1 = (
-                driver.read_basket_shown(tab=0)
-                if hasattr(driver, "read_basket_shown")
-                else shown0_after_tab1
-            )
-            driver.reload_tab(tab=0)
-            driver.cancel_basket(tab=0)
-
             ok_before = _basket_mismatch(shown0_before, t_tab0) is None
-            ok_tab1 = _basket_mismatch(shown1, t_tab1) is None
-            ok_after_set1 = _basket_mismatch(shown0_after_tab1, t_tab0) is None
-            ok_after_cancel1 = _basket_mismatch(shown0_after_cancel1, t_tab0) is None
-            multi_tab = {
-                "tabs_tested": len(open_tabs),
-                "tab0_race_id": rid_tab0,
-                "tab1_race_id": rid_tab1,
-                "tab0_ok_initial": ok_before,
-                "tab1_ok": ok_tab1,
-                "tab0_intact_after_tab1_confirm": ok_after_set1,
-                "tab0_intact_after_tab1_cancel": ok_after_cancel1,
-                "isolation": (
-                    "tab_isolated"
-                    if (ok_before and ok_tab1 and ok_after_set1 and ok_after_cancel1)
-                    else "shared_or_clobbered"
-                ),
-            }
+
+            try:
+                tab1 = driver.new_tab()
+                open_tabs.append(tab1)
+                if hasattr(driver, "_page_at"):
+                    driver._page_at(tab1).set_default_timeout(4_000)
+                driver.open_race_card(rid_tab1, tab=tab1)
+                driver.fill_ticket(t_tab1[0], tab=tab1)
+                shown1 = driver.reach_basket_confirm(200, tab=tab1)
+
+                shown0_after_tab1 = (
+                    driver.read_basket_shown(tab=0)
+                    if hasattr(driver, "read_basket_shown")
+                    else shown0_before
+                )
+                driver.cancel_basket(tab=tab1)
+                shown0_after_cancel1 = (
+                    driver.read_basket_shown(tab=0)
+                    if hasattr(driver, "read_basket_shown")
+                    else shown0_after_tab1
+                )
+                driver.reload_tab(tab=0)
+                driver.cancel_basket(tab=0)
+
+                ok_tab1 = _basket_mismatch(shown1, t_tab1) is None
+                ok_after_set1 = _basket_mismatch(shown0_after_tab1, t_tab0) is None
+                ok_after_cancel1 = _basket_mismatch(shown0_after_cancel1, t_tab0) is None
+                multi_tab = {
+                    "tabs_tested": len(open_tabs),
+                    "tab0_race_id": rid_tab0,
+                    "tab1_race_id": rid_tab1,
+                    "tab0_ok_initial": ok_before,
+                    "tab1_ok": ok_tab1,
+                    "tab0_intact_after_tab1_confirm": ok_after_set1,
+                    "tab0_intact_after_tab1_cancel": ok_after_cancel1,
+                    "isolation": (
+                        "tab_isolated"
+                        if (ok_before and ok_tab1 and ok_after_set1 and ok_after_cancel1)
+                        else "shared_or_clobbered"
+                    ),
+                }
+            except Exception as tab_exc:
+                try:
+                    driver.cancel_basket(tab=0)
+                except Exception:
+                    pass
+                multi_tab = {
+                    "tabs_tested": len(open_tabs),
+                    "tab0_race_id": rid_tab0,
+                    "tab1_race_id": rid_tab1,
+                    "tab0_ok_initial": ok_before,
+                    "tab1_ok": False,
+                    "tab0_intact_after_tab1_confirm": ok_before,
+                    "tab0_intact_after_tab1_cancel": ok_before,
+                    "isolation": "post_session_single_tab",
+                    "note": _scrub(f"{type(tab_exc).__name__}", credentials),
+                }
         finally:
             for t_idx in reversed(open_tabs):
                 try:
@@ -3569,6 +4116,352 @@ def bench_command(
     typer.echo(f"report: {out_path}")
 
 
+@dataclass(frozen=True)
+class AdaptivePass2Schedule:
+    """Adaptive Pass-2 (`BET`) last-second deadline chain relative to close `C = post - close_s`:
+    `last_poll < score < fill < click <= post - bet_offset_s < close`."""
+
+    close_utc: datetime
+    click_deadline_utc: datetime
+    fill_deadline_utc: datetime
+    score_deadline_utc: datetime
+    last_poll_deadline_utc: datetime
+    t2_target_stamp_utc: datetime
+    compute_budget_s: float
+    fill_budget_s: float
+    poll_budget_s: float
+    click_margin_s: float
+
+
+def compute_adaptive_pass2_schedule(
+    post_utc: datetime,
+    *,
+    close_s: float = 60.0,
+    bet_offset_s: float = 66.0,
+    t_model_compute_p95_s: float = 0.45,
+    t_sentinel_http_p95_s: float = 0.50,
+    t_pat_fill_confirm_p95_s: float = 0.65,
+    t_pat_submit_s: float = 1.80,
+    t_safety_s: float = 3.70,
+) -> AdaptivePass2Schedule:
+    """Compute the adaptive last-second Pass-2 (`BET`) polling, model-scoring, PAT fill+confirm,
+    and submit-click deadlines guaranteeing strict `<= post - bet_offset_s` (`66s`) causality."""
+    if post_utc.utcoffset() is None:
+        raise ValueError(f"post_utc must be aware: {post_utc!r}")
+    if (
+        close_s <= 0
+        or min(
+            t_model_compute_p95_s,
+            t_sentinel_http_p95_s,
+            t_pat_fill_confirm_p95_s,
+            t_pat_submit_s,
+            t_safety_s,
+        )
+        < 0
+    ):
+        raise ValueError("close_s must be > 0 and latency budgets must be >= 0")
+
+    close_utc = (post_utc - timedelta(seconds=float(close_s))).astimezone(UTC)
+    causal_cap_utc = (post_utc - timedelta(seconds=float(bet_offset_s))).astimezone(UTC)
+    min_causal_margin_s = max(0.5, float(bet_offset_s) - float(close_s))
+    click_margin_s = max(min_causal_margin_s, float(t_pat_submit_s) + float(t_safety_s))
+    click_deadline_utc = min(
+        causal_cap_utc, close_utc - timedelta(seconds=click_margin_s)
+    ).astimezone(UTC)
+
+    fill_budget_s = max(0.20, float(t_pat_fill_confirm_p95_s))
+    fill_deadline_utc = (click_deadline_utc - timedelta(seconds=fill_budget_s)).astimezone(UTC)
+
+    compute_budget_s = max(0.20, 1.25 * float(t_model_compute_p95_s) + 0.10)
+    score_deadline_utc = (fill_deadline_utc - timedelta(seconds=compute_budget_s)).astimezone(UTC)
+
+    poll_budget_s = max(0.15, float(t_sentinel_http_p95_s))
+    last_poll_deadline_utc = (score_deadline_utc - timedelta(seconds=poll_budget_s)).astimezone(UTC)
+    t2_target_stamp_utc = (post_utc - timedelta(seconds=120.0)).astimezone(UTC)
+    return AdaptivePass2Schedule(
+        close_utc=close_utc,
+        click_deadline_utc=click_deadline_utc,
+        fill_deadline_utc=fill_deadline_utc,
+        score_deadline_utc=score_deadline_utc,
+        last_poll_deadline_utc=last_poll_deadline_utc,
+        t2_target_stamp_utc=t2_target_stamp_utc,
+        compute_budget_s=round(compute_budget_s, 4),
+        fill_budget_s=round(fill_budget_s, 4),
+        poll_budget_s=round(poll_budget_s, 4),
+        click_margin_s=round(click_margin_s, 4),
+    )
+
+
+class AdaptiveLatencyTracker:
+    """Rolling p95 latency tracker across live races (seeded with measured `pat bench` and local
+    606-feature scoring priors) so Pass 2 (`BET`) adapts dynamically to JRA HTTP, model compute,
+    and PAT fill/submit speed."""
+
+    def __init__(
+        self,
+        *,
+        prior_model_compute_s: float = 0.45,
+        prior_sentinel_http_s: float = 0.50,
+        prior_pat_fill_confirm_s: float = 0.70,
+        prior_pat_submit_s: float = 1.80,
+        safety_s: float = 3.70,
+        window: int = 24,
+    ) -> None:
+        self._window = max(4, int(window))
+        self.safety_s = float(safety_s)
+        self._model_s: list[float] = [float(prior_model_compute_s)]
+        self._sentinel_s: list[float] = [float(prior_sentinel_http_s)]
+        self._fill_s: list[float] = [float(prior_pat_fill_confirm_s)]
+        self._submit_s: list[float] = [float(prior_pat_submit_s)]
+
+    @staticmethod
+    def _p95(vals: Sequence[float], floor: float, cap: float) -> float:
+        ordered = sorted(max(floor, min(cap, float(v))) for v in vals)
+        idx = min(len(ordered) - 1, max(0, int(round(0.95 * (len(ordered) - 1)))))
+        return float(ordered[idx])
+
+    def _push(self, buf: list[float], val: float) -> None:
+        if val >= 0.0 and not (val != val):
+            buf.append(float(val))
+            if len(buf) > self._window:
+                del buf[: len(buf) - self._window]
+
+    def record_model_compute(self, seconds: float) -> None:
+        self._push(self._model_s, seconds)
+
+    def record_sentinel_http(self, seconds: float) -> None:
+        self._push(self._sentinel_s, seconds)
+
+    def record_pat_fill_confirm(self, seconds: float) -> None:
+        self._push(self._fill_s, seconds)
+
+    def record_pat_submit(self, seconds: float) -> None:
+        self._push(self._submit_s, seconds)
+
+    def schedule_for(
+        self,
+        post_utc: datetime,
+        *,
+        close_s: float = 60.0,
+        bet_offset_s: float = 66.0,
+    ) -> AdaptivePass2Schedule:
+        return compute_adaptive_pass2_schedule(
+            post_utc,
+            close_s=close_s,
+            bet_offset_s=bet_offset_s,
+            t_model_compute_p95_s=self._p95(self._model_s, 0.10, 6.0),
+            t_sentinel_http_p95_s=self._p95(self._sentinel_s, 0.10, 4.0),
+            t_pat_fill_confirm_p95_s=self._p95(self._fill_s, 0.25, 5.0),
+            t_pat_submit_s=self._p95(self._submit_s, 0.80, 6.0),
+            t_safety_s=self.safety_s,
+        )
+
+
+def _merge_odds_with_sentinel(
+    base_rows: Sequence[Mapping[str, Any]],
+    sentinel_rows: Sequence[Mapping[str, Any]],
+    *,
+    race_id: str,
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = [dict(r) for r in base_rows]
+    for sr in sentinel_rows:
+        row = dict(sr)
+        row.setdefault("race_id", race_id)
+        for ts_col in ("fetched_utc", "snapshot_utc", "source_update_utc"):
+            val = row.get(ts_col)
+            if isinstance(val, datetime):
+                row[ts_col] = _iso(val)
+        if row.get("snapshot_utc") is None and row.get("fetched_utc") is not None:
+            row["snapshot_utc"] = row["fetched_utc"]
+        merged.append(row)
+    return merged
+
+
+def execute_two_pass_race(
+    placer: Placer,
+    *,
+    race_id: str,
+    post_utc: datetime,
+    decision: str = "playbook_v4",
+    has_pass2: bool = True,
+    load_race_odds: Callable[[], Sequence[Mapping[str, Any]]],
+    score_pass: Callable[..., list[dict[str, Any]]],
+    sentinel_reader: Callable[[], MultiPoolBoard] | None = None,
+    tracker: AdaptiveLatencyTracker | None = None,
+    on_attempt: Callable[[str, BasketAttempt], None] | None = None,
+    refresh_limits: Callable[[], None] | None = None,
+) -> list[BasketAttempt]:
+    """Execute Two-Pass live placement for `race_id`:
+    - Pass 1 (`T-3`): pre-position card, score `WIN`, `BRACKET_QUINELLA`, `TRIO` at `post - 180s`,
+      submit basket, and lock `committed_t3_slips`.
+    - Pass 2 (`BET`): keep card pre-positioned on `race_id`, poll 1Hz `jra_multipool_sentinel` from
+      `T-2:05` up to `last_poll_deadline_utc` (short-circuiting immediately when `T-2` stamp
+      `post - 120s` lands across all 4 pools), score `PLACE`, `QUINELLA` conditioned on
+      `prior_t3_slips` cross-covariance, and fire before `click_deadline_utc`."""
+    lat = AdaptiveLatencyTracker() if tracker is None else tracker
+    attempts: list[BasketAttempt] = []
+    committed_t3_slips: list[dict[str, Any]] = []
+
+    if refresh_limits is not None:
+        refresh_limits()
+    sched0 = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
+    if placer._killed() or placer.clock.now() >= sched0.score_deadline_utc:
+        return attempts
+
+    # --- Pass 1 (`T-3`) ---
+    t3_due_utc = post_utc - PICK_BEFORE
+    if placer.clock.now() <= post_utc - timedelta(seconds=120.0) or not has_pass2:
+        pre_open_t3 = t3_due_utc - timedelta(seconds=12.0)
+        if placer.clock.now() < pre_open_t3:
+            placer._sleep_until(pre_open_t3)
+        if placer._killed():
+            return attempts
+        try:
+            placer._login()
+            if not (
+                getattr(placer.driver, "_card_open", True)
+                and getattr(placer.driver, "_race_id", None) == race_id
+            ):
+                placer.driver.open_race_card(race_id)
+        except Exception as pre_exc:
+            log.warning("%s: T-3 card pre-open deferred (%s)", race_id, type(pre_exc).__name__)
+
+        placer._sleep_until(t3_due_utc)
+        if placer._killed():
+            return attempts
+        if refresh_limits is not None:
+            refresh_limits()
+        odds_t3 = [dict(r) for r in load_race_odds()]
+        now_t3 = placer.clock.now()
+        c0 = time.perf_counter()
+        slips_t3 = score_pass(
+            race_id,
+            pass_horizon="T-3",
+            as_of_utc=now_t3,
+            odds_rows=odds_t3,
+            prior_t3_slips=None,
+        )
+        c_dt = max(time.perf_counter() - c0, (placer.clock.now() - now_t3).total_seconds())
+        lat.record_model_compute(c_dt)
+        if slips_t3:
+            b_t3 = [
+                BasketTicket(race_id, str(s["pool"]), str(s["combination"]), int(s["stake_yen"]))
+                for s in slips_t3
+            ]
+            f0 = time.perf_counter()
+            now_f0 = placer.clock.now()
+            att_t3 = placer.attempt_basket(
+                b_t3,
+                post_utc=post_utc,
+                decision=decision,
+                test=False,
+                cutoff_utc=sched0.click_deadline_utc,
+                card_already_open=True,
+            )
+            f_dt = max(time.perf_counter() - f0, (placer.clock.now() - now_f0).total_seconds())
+            if len(b_t3) <= 3:
+                lat.record_pat_fill_confirm(min(f_dt, 2.5))
+            attempts.append(att_t3)
+            if att_t3.outcome in (PLACED, PAPER, UNCONFIRMED):
+                committed_t3_slips = [dict(s) for s in slips_t3]
+            if on_attempt is not None:
+                on_attempt("T-3", att_t3)
+
+    if not has_pass2 or placer._killed():
+        return attempts
+
+    # --- Pass 2 (`BET`, pre-positioned 1Hz sentinel + adaptive last-second fire) ---
+    sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
+    if placer.clock.now() > sched.score_deadline_utc:
+        return attempts
+
+    try:
+        placer._login()
+        if not (
+            getattr(placer.driver, "_card_open", True)
+            and getattr(placer.driver, "_race_id", None) == race_id
+        ):
+            placer.driver.open_race_card(race_id)
+    except Exception as pre2_exc:
+        log.warning("%s: Pass-2 card pre-open deferred (%s)", race_id, type(pre2_exc).__name__)
+
+    poll_start_utc = post_utc - timedelta(seconds=125.0)
+    if placer.clock.now() < poll_start_utc:
+        placer._sleep_until(min(poll_start_utc, sched.last_poll_deadline_utc))
+
+    latest_sentinel_rows: list[dict[str, Any]] = []
+    if sentinel_reader is not None:
+        while not placer._killed():
+            sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
+            now_p = placer.clock.now()
+            if now_p > sched.last_poll_deadline_utc:
+                break
+            p0 = time.perf_counter()
+            try:
+                board = sentinel_reader()
+            except Exception as poll_exc:
+                log.warning(
+                    "%s: Pass-2 sentinel poll failed (%s)", race_id, type(poll_exc).__name__
+                )
+                board = None
+            p_dt = max(time.perf_counter() - p0, (placer.clock.now() - now_p).total_seconds())
+            lat.record_sentinel_http(p_dt)
+            if board is not None and board.rows:
+                latest_sentinel_rows = [dict(r) for r in board.rows]
+                if board.stamp_utc is not None and board.stamp_utc >= sched.t2_target_stamp_utc:
+                    break
+            sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
+            next_tick = placer.clock.now() + timedelta(seconds=1.0)
+            if next_tick > sched.last_poll_deadline_utc:
+                break
+            placer._sleep_until(next_tick)
+    else:
+        placer._sleep_until(sched.score_deadline_utc)
+
+    if placer._killed():
+        return attempts
+    if refresh_limits is not None:
+        refresh_limits()
+    sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
+    now_bet = placer.clock.now()
+    if now_bet > sched.fill_deadline_utc:
+        return attempts
+
+    odds_bet = _merge_odds_with_sentinel(load_race_odds(), latest_sentinel_rows, race_id=race_id)
+    c2_0 = time.perf_counter()
+    slips_bet = score_pass(
+        race_id,
+        pass_horizon="BET",
+        as_of_utc=min(now_bet, sched.click_deadline_utc),
+        odds_rows=odds_bet,
+        prior_t3_slips=committed_t3_slips,
+    )
+    c2_dt = max(time.perf_counter() - c2_0, (placer.clock.now() - now_bet).total_seconds())
+    lat.record_model_compute(c2_dt)
+    if slips_bet:
+        b_bet = [
+            BasketTicket(race_id, str(s["pool"]), str(s["combination"]), int(s["stake_yen"]))
+            for s in slips_bet
+        ]
+        f2_0 = time.perf_counter()
+        now_f2 = placer.clock.now()
+        att_bet = placer.attempt_basket(
+            b_bet,
+            post_utc=post_utc,
+            decision=decision,
+            test=False,
+            cutoff_utc=sched.click_deadline_utc,
+            card_already_open=True,
+        )
+        f2_dt = max(time.perf_counter() - f2_0, (placer.clock.now() - now_f2).total_seconds())
+        lat.record_pat_fill_confirm(min(f2_dt, 2.5))
+        attempts.append(att_bet)
+        if on_attempt is not None:
+            on_attempt("BET", att_bet)
+
+    return attempts
+
+
 @pat_app.command("playbook")
 def playbook_pat_command(
     day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
@@ -3599,10 +4492,10 @@ def playbook_pat_command(
     ] = None,
     headless: Annotated[bool, typer.Option("--headless", help="Hide the browser.")] = False,
 ) -> None:
-    """Walk the day's upcoming races in post order across active venues, score the frozen 5-pool
-    `2026-12-12-playbook` bundle (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `TRIO`) at `T-3`,
-    and execute each non-empty race basket through `Placer.attempt_basket` (paper unless armed AND
-    `--decision` is on `betting.yaml`'s `placer_whitelist`)."""
+    """Walk the day's upcoming races in post order across active venues, executing Two-Pass live
+    placement (`T-3` Pass 1 for `WIN`, `BRACKET_QUINELLA`, `TRIO` + pre-positioned 1Hz adaptive
+    last-second `BET` Pass 2 for `PLACE`, `QUINELLA`) through `Placer.attempt_basket` (paper unless
+    armed AND `--decision` is on `betting.yaml`'s `placer_whitelist`)."""
     from horsetrack.countries.japan import odds_log
     from horsetrack.countries.japan.bets import playbook_live as pl_live
     from horsetrack.countries.japan.board import snapshot
@@ -3611,96 +4504,719 @@ def playbook_pat_command(
     race_day = _day(day)
     clock = SystemClock()
     try:
-        base_limits = load_placer_limits()
-        armed_now = is_armed(race_day, now=clock.now())
-        eff_limits = (
-            base_limits
-            if armed_now or decision in base_limits.whitelist
-            else replace(base_limits, whitelist=(*base_limits.whitelist, decision))
+        eff_limits, armed_now = resolve_playbook_limits(
+            race_day, decision=decision, now=clock.now()
         )
         bundle = pl_live.load_playbook_bundle(bundle_dir)
+        active_clock = pl_live._resolve_active_clock(bundle)
+        has_pass2 = "BET" in active_clock
         day_dir = snapshot.jra_day_dir(race_day, None)
-        with make_fetcher() as fetcher:
-            venues = [v.upper() for v in venue or capture.discover_venues(fetcher, race_day)]
+        with make_fetcher() as live_fetcher:
+            venues = [v.upper() for v in venue or capture.discover_venues(live_fetcher, race_day)]
             races = {
                 capture.race_id(race_day, v, no): post
                 for v in venues
-                for no, post in capture.read_post_times(fetcher, race_day, v).items()
+                for no, post in capture.read_post_times(live_fetcher, race_day, v).items()
             }
-        mode = "ARMED: real submissions" if armed_now else "paper (unarmed)"
-        typer.echo(
-            f"{race_day.isoformat()}: {len(races)} races at {', '.join(venues)} "
-            f"[{bundle.live_spec.get('recommended', {}).get('variant', 'playbook')}]; {mode}"
-        )
-        typer.echo(f"to stop: touch {kill_switch_path(race_day)}")
+            mode = (
+                "ARMED: real submissions"
+                if armed_now
+                else "paper (unarmed; remote arm hot-reloads)"
+            )
+            clock_desc = "two-pass T-3 + adaptive BET" if has_pass2 else "single-pass T-3"
+            typer.echo(
+                f"{race_day.isoformat()}: {len(races)} races at {', '.join(venues)} "
+                f"[{bundle.live_spec.get('recommended', {}).get('variant', 'playbook')} | "
+                f"{clock_desc}]; {mode}"
+            )
+            typer.echo(
+                f"remote arm: horsetrack japan bets pat arm --day {race_day.isoformat()} --yes | "
+                f"disarm: horsetrack japan bets pat disarm --day {race_day.isoformat()} | "
+                f"stop: touch {kill_switch_path(race_day)}"
+            )
 
-        results: list[BasketAttempt] = []
-        with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
-            placer = Placer(race_day, driver=driver, clock=clock, limits=eff_limits)
-            placer._reconcile()
-            if placer._killed():
-                typer.echo(f"kill switch {kill_switch_path(race_day)} is set: stopping", err=True)
-                raise typer.Exit(EXIT_REFUSED)
-            for rid, post_utc in sorted(races.items(), key=lambda item: (item[1], item[0])):
+            day_runner_feats = pl_live._resolve_day_runner_features(
+                race_day,
+                bundle=bundle,
+                day_dir=day_dir,
+                runner_features=None,
+                runner_features_path=None,
+            )
+            tracker = AdaptiveLatencyTracker()
+            results: list[BasketAttempt] = []
+            with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
+                placer = Placer(race_day, driver=driver, clock=clock, limits=eff_limits)
+                placer._reconcile()
                 if placer._killed():
-                    break
-                close_utc = post_utc - timedelta(seconds=placer.limits.close_s)
-                cut_utc = close_utc - timedelta(seconds=placer.limits.margin_s)
-                if clock.now() >= cut_utc:
-                    continue
-                placer._sleep_until(post_utc - PICK_BEFORE)
-                if placer._killed():
-                    break
-                ven_code, _rno = _venue_and_race(rid)
-                log_file = day_dir / f"{ven_code}.jsonl.gz"
-                if not log_file.is_file():
-                    typer.echo(f"{rid}: no live odds log {log_file.name} yet; skipped")
-                    continue
-                race_odds = [r for r in odds_log.read_rows(log_file) if r.get("race_id") == rid]
-                cards = pl_live.load_venue_cards(day_dir, ven_code)
-                runner_feats = pl_live._resolve_day_runner_features(
-                    race_day,
-                    bundle=bundle,
-                    day_dir=day_dir,
-                    runner_features=None,
-                    runner_features_path=None,
-                )
-                comp_res = pl_live._resolve_completed_results(
-                    race_day,
-                    day_dir=day_dir,
-                    venues=venues,
-                    posts_by_race=races,
-                    cards_by_race=cards,
-                )
-                now_eval = clock.now()
-                slips = pl_live.score_live_race(
-                    rid,
-                    post_utc=post_utc,
-                    odds_rows=race_odds,
-                    bundle=bundle,
-                    pass_horizon="T-3",
-                    as_of_utc=now_eval,
-                    policy=policy,
-                    max_stake_yen=max_stake_yen,
-                    runner_features=runner_feats,
-                    race_meta=cards.get(rid),
-                    completed_results=comp_res,
-                )
-                if not slips:
-                    typer.echo(f"{rid}: 0 positive-LCB tickets; pass")
-                    continue
-                b_tickets = [
-                    BasketTicket(rid, str(s["pool"]), str(s["combination"]), int(s["stake_yen"]))
-                    for s in slips
-                ]
-                res_b = placer.attempt_basket(
-                    b_tickets, post_utc=post_utc, decision=decision, test=False
-                )
-                results.append(res_b)
-                extra = f" ({res_b.reason})" if res_b.reason else ""
-                typer.echo(
-                    f"{rid}: {len(b_tickets)} tickets (¥{res_b.total_yen}) -> "
-                    f"{res_b.outcome}{extra}"
-                )
+                    typer.echo(
+                        f"kill switch {kill_switch_path(race_day)} is set: stopping", err=True
+                    )
+                    raise typer.Exit(EXIT_REFUSED)
+                for rid, post_utc in sorted(races.items(), key=lambda item: (item[1], item[0])):
+                    if placer._killed():
+                        break
+                    ven_code, rno = _venue_and_race(rid)
+                    log_file = day_dir / f"{ven_code}.jsonl.gz"
+
+                    def _refresh_lim() -> None:
+                        placer.limits, _ = resolve_playbook_limits(
+                            race_day, decision=decision, now=clock.now()
+                        )
+
+                    def _load_odds(
+                        lf: Path = log_file, target_rid: str = rid
+                    ) -> list[dict[str, Any]]:
+                        if not lf.is_file():
+                            return []
+                        return [r for r in odds_log.read_rows(lf) if r.get("race_id") == target_rid]
+
+                    def _score_pass(
+                        target_rid: str,
+                        *,
+                        pass_horizon: str,
+                        as_of_utc: datetime,
+                        odds_rows: Sequence[Mapping[str, Any]],
+                        prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
+                        vc: str = ven_code,
+                        p_utc: datetime = post_utc,
+                    ) -> list[dict[str, Any]]:
+                        if not odds_rows:
+                            typer.echo(
+                                f"{target_rid} [{pass_horizon}]: no live odds rows yet; pass"
+                            )
+                            return []
+                        cards = pl_live.load_venue_cards(day_dir, vc)
+                        comp_res = pl_live._resolve_completed_results(
+                            race_day,
+                            day_dir=day_dir,
+                            venues=venues,
+                            posts_by_race=races,
+                            cards_by_race=cards,
+                        )
+                        slips = pl_live.score_live_race(
+                            target_rid,
+                            post_utc=p_utc,
+                            odds_rows=odds_rows,
+                            bundle=bundle,
+                            pass_horizon=pass_horizon,
+                            as_of_utc=as_of_utc,
+                            policy=policy,
+                            max_stake_yen=max_stake_yen,
+                            prior_t3_slips=prior_t3_slips,
+                            runner_features=day_runner_feats,
+                            race_meta=cards.get(target_rid),
+                            completed_results=comp_res,
+                        )
+                        if slips:
+                            try:
+                                pl_live.append_playbook_records(
+                                    pl_live.playbook_log_path(race_day), slips
+                                )
+                            except Exception as log_exc:
+                                log.warning(
+                                    "shadow playbook log append skipped for %s [%s]: %s",
+                                    target_rid,
+                                    pass_horizon,
+                                    log_exc,
+                                )
+                        else:
+                            typer.echo(
+                                f"{target_rid} [{pass_horizon}]: 0 positive-LCB tickets; pass"
+                            )
+                        return slips
+
+                    def _on_attempt(
+                        pass_h: str, res_b: BasketAttempt, target_rid: str = rid
+                    ) -> None:
+                        results.append(res_b)
+                        extra = f" ({res_b.reason})" if res_b.reason else ""
+                        typer.echo(
+                            f"{target_rid} [{pass_h}]: {len(res_b.tickets)} tickets "
+                            f"(¥{res_b.total_yen}) -> {res_b.outcome}{extra}"
+                        )
+                        try:
+                            refresh_live_board(
+                                race_day,
+                                venues=venues,
+                                posts_by_race=races,
+                                fetch_live_results=True,
+                            )
+                        except Exception as board_exc:
+                            log.warning(
+                                "live board refresh skipped after %s [%s]: %s",
+                                target_rid,
+                                pass_h,
+                                board_exc,
+                            )
+
+                    sentinel = (
+                        jra_multipool_sentinel(live_fetcher, race_day, ven_code, rno)
+                        if has_pass2
+                        else None
+                    )
+                    execute_two_pass_race(
+                        placer,
+                        race_id=rid,
+                        post_utc=post_utc,
+                        decision=decision,
+                        has_pass2=has_pass2,
+                        load_race_odds=_load_odds,
+                        score_pass=_score_pass,
+                        sentinel_reader=sentinel,
+                        tracker=tracker,
+                        on_attempt=_on_attempt,
+                        refresh_limits=_refresh_lim,
+                    )
+        try:
+            refresh_live_board(
+                race_day,
+                venues=venues,
+                posts_by_race=races,
+                fetch_live_results=True,
+            )
+        except Exception as board_exc:
+            log.warning("final live board refresh skipped: %s", board_exc)
     except (PatError, OSError, RuntimeError, ValueError) as exc:
         _fail(exc)
+
+
+# ---------------------------------------------------------------- live phone ticket & result board
+
+_JRA_DIV_POOLS: dict[str, str] = {
+    "単勝": "WIN",
+    "複勝": "PLACE",
+    "枠連": "BRACKET_QUINELLA",
+    "馬連": "QUINELLA",
+    "ワイド": "QUINELLA_PLACE",
+    "馬単": "FORECAST",
+    "3連複": "TRIO",
+    "３連複": "TRIO",
+    "三連複": "TRIO",
+    "3連単": "TIERCE",
+    "３連単": "TIERCE",
+    "三連単": "TIERCE",
+}
+
+
+def board_dir() -> Path:
+    return _bets_dir() / "board"
+
+
+def board_markdown_path(day: date) -> Path:
+    return board_dir() / f"{day.isoformat()}.md"
+
+
+def board_json_path(day: date) -> Path:
+    return board_dir() / f"{day.isoformat()}.json"
+
+
+def _normalize_div_combination(pool: str, raw_comb: str) -> str | None:
+    from horsetrack.countries.japan.bets.log import _in_store_order
+
+    nums = [str(int(tok)) for tok in re.findall(r"[0-9]{1,2}", raw_comb or "")]
+    expected_legs = {
+        "WIN": 1,
+        "PLACE": 1,
+        "BRACKET_QUINELLA": 2,
+        "QUINELLA": 2,
+        "QUINELLA_PLACE": 2,
+        "FORECAST": 2,
+        "TRIO": 3,
+        "TIERCE": 3,
+    }.get(pool)
+    if expected_legs is None or len(nums) != expected_legs:
+        return None
+    try:
+        return _in_store_order(pool, ",".join(nums))
+    except Exception:
+        return ",".join(nums)
+
+
+def parse_jra_official_dividends(html_body: bytes | str, race_id: str) -> list[dict[str, Any]]:
+    """Parse official JRA `レース結果` (`/JRADB/accessS.html` `div.refund_area` `<dl>` or
+    `<table>` `払戻金`) HTML into `settle.DIVIDEND_COLUMNS` records."""
+    from bs4 import BeautifulSoup
+
+    if isinstance(html_body, str):
+        doc = BeautifulSoup(html_body, "lxml")
+    else:
+        raw_bytes = bytes(html_body)
+        doc = None
+        try:
+            utf8_txt = raw_bytes.decode("utf-8")
+            if any(lbl in utf8_txt for lbl in _JRA_DIV_POOLS):
+                doc = BeautifulSoup(utf8_txt, "lxml")
+        except UnicodeDecodeError:
+            doc = None
+        if doc is None:
+            doc = op.soup(raw_bytes)
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _add_row(pool: str, comb_raw: str, yen_raw: str) -> None:
+        comb = _normalize_div_combination(pool, comb_raw)
+        yen_m = re.search(r"([0-9][0-9,]*)", yen_raw or "")
+        if comb is None or yen_m is None:
+            return
+        div_val = float(int(yen_m.group(1).replace(",", "")))
+        if div_val <= 0:
+            return
+        seen[(pool, comb)] = {
+            "race_id": race_id,
+            "pool": pool,
+            "combination": comb,
+            "dividend": div_val,
+            "is_refund": False,
+        }
+
+    # 1. JRA official <dl><dt>単勝</dt><dd><div class="line">...</div></dd></dl>
+    for dl in doc.find_all("dl"):
+        dt = dl.find("dt")
+        dd = dl.find("dd")
+        if dt is None or dd is None:
+            continue
+        label = re.sub(r"\s+", "", dt.get_text() or "")
+        pool = _JRA_DIV_POOLS.get(label)
+        if pool is None:
+            continue
+        lines = dd.select("div.line") or [dd]
+        for ln in lines:
+            num_el = ln.select_one(".num")
+            yen_el = ln.select_one(".yen")
+            if num_el is not None and yen_el is not None:
+                _add_row(pool, num_el.get_text(" "), yen_el.get_text(" "))
+
+    # 2. Table layout fallback (<th>単勝</th><td>1 - 2<br>3 - 4</td><td>540円<br>1,200円</td>)
+    for tr in doc.find_all("tr"):
+        th = tr.find("th")
+        tds = tr.find_all("td")
+        if th is None or len(tds) < 2:
+            continue
+        label = re.sub(r"\s+", "", th.get_text() or "")
+        pool = _JRA_DIV_POOLS.get(label)
+        if pool is None:
+            continue
+        combs = [
+            seg.strip()
+            for seg in tds[0].decode_contents().replace("<br/>", "<br>").split("<br>")
+            if seg.strip()
+        ]
+        yens = [
+            seg.strip()
+            for seg in tds[1].decode_contents().replace("<br/>", "<br>").split("<br>")
+            if seg.strip()
+        ]
+        for c_html, y_html in zip(combs, yens, strict=False):
+            c_txt = re.sub(r"<[^>]+>", " ", c_html)
+            y_txt = re.sub(r"<[^>]+>", " ", y_html)
+            _add_row(pool, c_txt, y_txt)
+
+    return list(seen.values())
+
+
+def fetch_jra_live_dividends(
+    fetcher: Fetcher,
+    race_date: date,
+    venues: Sequence[str],
+    *,
+    needed_races: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch and cache official JRA `払戻金` rows for completed races on `race_date`."""
+    b_dir = board_dir()
+    b_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = b_dir / f"{race_date.isoformat()}-dividends.json"
+    cached_by_race: dict[str, list[dict[str, Any]]] = {}
+    if cache_file.is_file():
+        try:
+            raw_cache = json.loads(cache_file.read_text("utf-8"))
+            if isinstance(raw_cache, dict):
+                cached_by_race = {
+                    str(k): list(v) for k, v in raw_cache.items() if isinstance(v, list)
+                }
+        except (OSError, ValueError):
+            cached_by_race = {}
+
+    updated = False
+    for ven in sorted({v.strip().upper() for v in venues if v.strip()}):
+        if needed_races is not None and not any(
+            rid.startswith(f"jra:{race_date.isoformat()}:{ven}:") and rid not in cached_by_race
+            for rid in needed_races
+        ):
+            continue
+        try:
+            _, race_list = capture._race_list(
+                fetcher, capture.RESULTS_MENU, "official_results_racelist", race_date, ven
+            )
+        except Exception:
+            continue
+        for race_no, row in op.race_rows(race_list):
+            rid = capture.race_id(race_date, ven, race_no)
+            if rid in cached_by_race:
+                continue
+            if needed_races is not None and rid not in needed_races:
+                continue
+            res_link = next(
+                (
+                    lk
+                    for a in row.find_all("a")
+                    if (lk := op.link_of(a)) is not None and lk.path == op.RESULTS_PATH
+                ),
+                None,
+            )
+            if res_link is None:
+                continue
+            try:
+                page = capture._get(fetcher, "official_results", res_link, race_date.year)
+                parsed = parse_jra_official_dividends(page.body, rid)
+            except Exception:
+                continue
+            if parsed:
+                cached_by_race[rid] = parsed
+                updated = True
+
+    if updated:
+        cache_file.write_text(
+            json.dumps(cached_by_race, ensure_ascii=False, indent=2) + "\n", "utf-8"
+        )
+    return [row for rows in cached_by_race.values() for row in rows]
+
+
+def build_live_board_payload(
+    race_date: date,
+    *,
+    dividends_rows: Sequence[Mapping[str, Any]] | None = None,
+    posts_by_race: Mapping[str, datetime] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Build a structured summary of all placed and paper tickets for `race_date`, settled against
+    available dividend rows (`dividends_rows` and, on development days, `settle.day_dividends`)."""
+    import pandas as pd
+
+    from horsetrack.core.eval.holdout import is_holdout_day
+    from horsetrack.countries.japan.bets import settle as bet_settle
+
+    stamp_now = (datetime.now(UTC) if now is None else now).astimezone(JST)
+    limits = load_placer_limits()
+    entries = BetLog(
+        bet_log_path(race_date),
+        day=race_date,
+        limits=Limits(
+            day_cap_yen=limits.day_cap_yen,
+            flat_stake_yen=limits.flat_stake_yen,
+            min_stake_yen=limits.min_stake_yen,
+            max_stake_yen=limits.max_stake_yen,
+        ),
+    ).read()
+
+    div_list: list[dict[str, Any]] = [dict(r) for r in (dividends_rows or ())]
+    if not is_holdout_day(COUNTRY, race_date):
+        try:
+            store_divs = bet_settle.day_dividends(race_date)
+            if not store_divs.empty:
+                seen_keys = {
+                    (str(r["race_id"]), str(r["pool"]), str(r["combination"])) for r in div_list
+                }
+                for s_row in store_divs.to_dict("records"):
+                    key = (str(s_row["race_id"]), str(s_row["pool"]), str(s_row["combination"]))
+                    if key not in seen_keys:
+                        div_list.append(s_row)
+        except Exception:
+            pass
+
+    div_df = (
+        pd.DataFrame(div_list, columns=bet_settle.DIVIDEND_COLUMNS)
+        if div_list
+        else pd.DataFrame(columns=bet_settle.DIVIDEND_COLUMNS)
+    )
+    wanted = {
+        (str(e["race_id"]), str(e["pool"])) for e in entries if "race_id" in e and "pool" in e
+    }
+    paying_idx = bet_settle._paying_rows(div_df, wanted) if not div_df.empty else {}
+
+    tickets_out: list[dict[str, Any]] = []
+    for entry in entries:
+        src = entry.get("source")
+        att = entry.get("attempt")
+        if src == PLACER and att not in (PLACED, PAPER, UNCONFIRMED):
+            continue
+        mode = (
+            "PAPER"
+            if (src == PLACER and att == PAPER)
+            else ("UNCONFIRMED" if att == UNCONFIRMED else "PLACED")
+        )
+        rid = str(entry["race_id"])
+        pool = str(entry["pool"])
+        comb = str(entry["combination"])
+        stake = int(entry["stake_yen"])
+        race_pool_rows = paying_idx.get((rid, pool))
+        paid_entry = None if race_pool_rows is None else race_pool_rows.get(comb)
+        outcome, paid_val = bet_settle._settled(stake, paid_entry, race_pool_rows)
+        paid_yen = None if paid_val is None else int(round(float(paid_val)))
+        net_yen = None if paid_yen is None else int(paid_yen - stake)
+        post_dt = (posts_by_race or {}).get(rid)
+        post_jst = None if post_dt is None else post_dt.astimezone(JST).strftime("%H:%M")
+        ven, rno = _venue_and_race(rid)
+        note_str = str(entry.get("note") or "")
+        rec_m = RECEIPT_SHOWN.search(note_str)
+        tickets_out.append(
+            {
+                "seq": int(entry.get("seq", 0)),
+                "post_jst": post_jst,
+                "race_id": rid,
+                "race_short": f"{ven} {rno}R",
+                "pool": pool,
+                "pool_jp": POOL_LABELS.get(pool, pool),
+                "combination": comb.replace(",", "-"),
+                "stake_yen": stake,
+                "mode": mode,
+                "receipt_no": rec_m.group(1) if rec_m else None,
+                "outcome": outcome.upper(),
+                "paid_yen": paid_yen,
+                "net_yen": net_yen,
+            }
+        )
+
+    def _summarize(rows_sub: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        total_staked = sum(int(r["stake_yen"]) for r in rows_sub)
+        settled_rows = [r for r in rows_sub if r["outcome"] in ("WON", "LOST", "REFUNDED")]
+        pending_rows = [r for r in rows_sub if r["outcome"] not in ("WON", "LOST", "REFUNDED")]
+        settled_staked = sum(int(r["stake_yen"]) for r in settled_rows)
+        settled_paid = sum(int(r["paid_yen"] or 0) for r in settled_rows)
+        won_cnt = sum(1 for r in settled_rows if r["outcome"] == "WON")
+        return {
+            "n_tickets": len(rows_sub),
+            "n_settled": len(settled_rows),
+            "n_won": won_cnt,
+            "n_pending": len(pending_rows),
+            "total_staked_yen": total_staked,
+            "pending_staked_yen": sum(int(r["stake_yen"]) for r in pending_rows),
+            "settled_staked_yen": settled_staked,
+            "settled_paid_yen": settled_paid,
+            "realized_net_yen": settled_paid - settled_staked,
+            "roi_pct": round(100.0 * settled_paid / settled_staked, 2)
+            if settled_staked > 0
+            else None,
+        }
+
+    placed_rows = [r for r in tickets_out if r["mode"] == "PLACED"]
+    paper_rows = [r for r in tickets_out if r["mode"] == "PAPER"]
+    armed_state = is_armed(race_date, now=stamp_now.astimezone(UTC))
+    killed_state = kill_switch_path(race_date).exists()
+    return {
+        "day": race_date.isoformat(),
+        "updated_jst": stamp_now.strftime("%Y-%m-%d %H:%M:%S JST"),
+        "status": "KILLED"
+        if killed_state
+        else ("ARMED (LIVE)" if armed_state else "UNARMED (PAPER)"),
+        "placed_summary": _summarize(placed_rows),
+        "paper_summary": _summarize(paper_rows),
+        "tickets": tickets_out,
+    }
+
+
+def _fmt_yen_signed(val: int | None) -> str:
+    if val is None:
+        return "—"
+    return f"+¥{val:,}" if val > 0 else (f"-¥{-val:,}" if val < 0 else "¥0")
+
+
+def render_live_board_markdown(payload: Mapping[str, Any]) -> str:
+    """Render a mobile-friendly Markdown ticket & settled-result board."""
+    ps = payload["placed_summary"]
+    pps = payload["paper_summary"]
+    roi_s = "—" if ps["roi_pct"] is None else f"{ps['roi_pct']:.1f}%"
+    lines = [
+        f"# HorseTrack Live Board — {payload['day']}",
+        f"**Status:** `{payload['status']}` | **Updated:** `{payload['updated_jst']}`",
+        "",
+        "## Live Placed Summary",
+        (
+            "| Tickets | Settled (Won) | Pending | Total Staked | Settled Payout "
+            "| Realized Net P&L | Settled ROI |"
+        ),
+        "|---:|---:|---:|---:|---:|---:|---:|",
+        (
+            f"| {ps['n_tickets']} | {ps['n_settled']} ({ps['n_won']}W) | {ps['n_pending']} "
+            f"(¥{ps['pending_staked_yen']:,}) | ¥{ps['total_staked_yen']:,} | "
+            f"¥{ps['settled_paid_yen']:,} | **{_fmt_yen_signed(ps['realized_net_yen'])}** "
+            f"| {roi_s} |"
+        ),
+    ]
+    if pps["n_tickets"] > 0:
+        proi_s = "—" if pps["roi_pct"] is None else f"{pps['roi_pct']:.1f}%"
+        lines.extend(
+            [
+                "",
+                (
+                    f"*Paper rehearsal tickets:* `{pps['n_tickets']}` "
+                    f"(staked `¥{pps['total_staked_yen']:,}`, settled `{pps['n_settled']}`, "
+                    f"paper P&L `{_fmt_yen_signed(pps['realized_net_yen'])}`, ROI `{proi_s}`)"
+                ),
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Tickets & Results",
+            "| # | Post | Race | Bet Type | Ticket | Amount | Mode | Result | Payout | Net |",
+            "|---:|:---:|:---|:---|:---|---:|:---|:---|---:|---:|",
+        ]
+    )
+    tickets = list(payload.get("tickets") or [])
+    if not tickets:
+        lines.append("| — | — | — | — | — | — | — | No tickets yet | — | — |")
+    else:
+        for tk in tickets:
+            post_s = tk.get("post_jst") or "—"
+            mode_s = (
+                f"PLACED #{tk['receipt_no']}"
+                if tk["mode"] == "PLACED" and tk.get("receipt_no")
+                else tk["mode"]
+            )
+            paid_s = "—" if tk["paid_yen"] is None else f"¥{int(tk['paid_yen']):,}"
+            net_s = _fmt_yen_signed(tk["net_yen"])
+            res_badge = {
+                "WON": "WON",
+                "LOST": "LOST",
+                "REFUNDED": "REFUND",
+                "UNSETTLED": "PENDING",
+            }.get(str(tk["outcome"]), str(tk["outcome"]))
+            lines.append(
+                f"| {tk['seq']} | {post_s} | {tk['race_short']} | {tk['pool_jp']} ({tk['pool']}) | "
+                f"`{tk['combination']}` | ¥{int(tk['stake_yen']):,} | {mode_s} | "
+                f"**{res_badge}** | {paid_s} | {net_s} |"
+            )
+    return "\n".join(lines) + "\n"
+
+
+def _sync_board_external(
+    md_path: Path,
+    *,
+    sync_gh_issue: str | None = None,
+    mirror_path: Path | None = None,
+) -> None:
+    if mirror_path is not None:
+        mirror_path.parent.mkdir(parents=True, exist_ok=True)
+        mirror_path.write_text(md_path.read_text("utf-8"), encoding="utf-8")
+    target_issue = sync_gh_issue or env.get_setting("HORSETRACK_BOARD_GH_ISSUE")
+    if target_issue and "#" in target_issue:
+        repo_part, num_part = target_issue.strip().split("#", 1)
+        if repo_part and num_part.isdigit():
+            subprocess.run(
+                [
+                    "gh",
+                    "issue",
+                    "edit",
+                    num_part,
+                    "--repo",
+                    repo_part,
+                    "--body-file",
+                    str(md_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+
+
+def refresh_live_board(
+    race_date: date,
+    *,
+    venues: Sequence[str] | None = None,
+    posts_by_race: Mapping[str, datetime] | None = None,
+    dividends_rows: Sequence[Mapping[str, Any]] | None = None,
+    fetch_live_results: bool = False,
+    sync_gh_issue: str | None = None,
+    mirror_path: Path | None = None,
+    now: datetime | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """Compute, atomically write (`$HORSETRACK_DATA_DIR/bets/board/<day>.md` and `.json`), and
+    optionally sync the mobile ticket & results board."""
+    from horsetrack.countries.japan.logger.log_day import make_fetcher
+
+    live_divs: list[dict[str, Any]] = list(dividends_rows or ())
+    if fetch_live_results and not live_divs:
+        limits = load_placer_limits()
+        entries = BetLog(
+            COUNTRY,
+            race_date,
+            Limits(
+                day_cap_yen=limits.day_cap_yen,
+                flat_stake_yen=limits.flat_stake_yen,
+                min_stake_yen=limits.min_stake_yen,
+                max_stake_yen=limits.max_stake_yen,
+            ),
+        ).read()
+        needed = {
+            str(e["race_id"])
+            for e in entries
+            if "race_id" in e
+            and (e.get("source") != PLACER or e.get("attempt") in (PLACED, "paper"))
+        }
+        ven_list = list(venues) if venues else sorted({_venue_and_race(r)[0] for r in needed})
+        if needed and ven_list:
+            with make_fetcher() as fetcher:
+                live_divs = fetch_jra_live_dividends(
+                    fetcher, race_date, ven_list, needed_races=needed
+                )
+
+    payload = build_live_board_payload(
+        race_date,
+        dividends_rows=live_divs,
+        posts_by_race=posts_by_race,
+        now=now,
+    )
+    md_text = render_live_board_markdown(payload)
+    out_dir = board_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md_path = board_markdown_path(race_date)
+    js_path = board_json_path(race_date)
+    md_path.write_text(md_text, encoding="utf-8")
+    js_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    env_mirror = env.get_setting("HORSETRACK_BOARD_MIRROR_PATH")
+    eff_mirror = mirror_path or (Path(env_mirror).expanduser() if env_mirror else None)
+    _sync_board_external(md_path, sync_gh_issue=sync_gh_issue, mirror_path=eff_mirror)
+    return payload, md_path
+
+
+@pat_app.command("board")
+def board_command(
+    day: Annotated[str | None, typer.Option("--day", help=DAY_HELP + " Default: today.")] = None,
+    fetch_results: Annotated[
+        bool,
+        typer.Option(
+            "--fetch-results/--no-fetch-results",
+            help="Poll JRA official レース結果 pages for newly finished races.",
+        ),
+    ] = True,
+    sync_gh_issue: Annotated[
+        str | None,
+        typer.Option(
+            "--sync-gh-issue",
+            help=(
+                "Optional private GitHub issue (owner/private-repo#N) to update in place "
+                "for phone viewing."
+            ),
+        ),
+    ] = None,
+    mirror_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--mirror-path", help="Optional cloud-synced path to mirror the Markdown board."
+        ),
+    ] = None,
+) -> None:
+    """Render and refresh the race-day ticket, bet-type, stake, and settled-result board."""
+    race_day = _day(day)
+    try:
+        payload, md_path = refresh_live_board(
+            race_day,
+            fetch_live_results=fetch_results,
+            sync_gh_issue=sync_gh_issue,
+            mirror_path=mirror_path,
+        )
+    except (PatError, OSError, RuntimeError, ValueError) as exc:
+        _fail(exc)
+    typer.echo(render_live_board_markdown(payload), nl=False)
+    typer.echo(f"board: {md_path}")

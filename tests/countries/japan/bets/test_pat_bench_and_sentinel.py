@@ -558,3 +558,507 @@ def test_placer_attempt_basket_5pool_paper_armed_guardrails_and_history(
     )
     assert res_unconf.outcome == UNCONFIRMED
     assert pat.kill_switch_path(DAY).exists()
+
+
+def test_remote_arm_disarm_hot_switch_and_real_site_card_selectors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify remote phone `pat arm --yes` / `pat disarm` lifecycle, per-race dynamic limit reload
+    (`resolve_playbook_limits` enforcing on-disk `placer_whitelist` the instant a running unarmed
+    loop is remotely armed, and reverting cleanly on remote disarm), and real-site `pw_890_i.cgi`
+    course/race/method selectors."""
+    from typer.testing import CliRunner
+
+    data_root = tmp_path / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data_root))
+
+    # 1. Real-site pw_890_i.cgi selectors & inline-close row parsing
+    assert "vm.cSelectedCourseId" in pat.SELECTORS["venue_select"]
+    assert "vm.oSelectedJgRn" in pat.SELECTORS["race_select"]
+    assert "select#bet-basic-method" in pat.METHOD_SELECT
+    assert "投票メニュー" in pat.SELECTORS["home"]
+    assert "bBasicFlg" in pat._CLEAR_BOXES_JS
+
+    # Real-site 購入予定リスト row places `締切時刻：HH:MM` between 式別 and zero-padded combination
+    real_shape_win = pat._parse_basket_row(
+        "1 中山（土）1R単勝 締切時刻：09:54 01 12.3 00円", 1, DAY
+    )
+    assert real_shape_win.race_id == "jra:2026-12-12:NAK:01"
+    assert real_shape_win.pool == "WIN"
+    assert real_shape_win.combination == "1"
+    assert real_shape_win.stake_yen == 100
+    assert real_shape_win.close_utc == jst(DAY, 9, 54, 0)
+
+    real_shape_trio = pat._parse_basket_row(
+        "2 阪神（土）1R３連複 締切時刻：10:04 02－07－11 45.0 00円", 3, DAY
+    )
+    assert real_shape_trio.race_id == "jra:2026-12-12:HSN:01"
+    assert real_shape_trio.pool == "TRIO"
+    assert real_shape_trio.combination == "2-7-11"
+    assert real_shape_trio.stake_yen == 300
+
+    # 2. Unarmed startup: paper rehearsal temporarily allows `playbook_v4` only while unarmed
+    base_empty_wl = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=(),
+        pools=pat.BENCH_POOLS,
+    )
+    monkeypatch.setattr(pat, "load_placer_limits", lambda: base_empty_wl)
+    now_morning = jst(DAY, 9, 30, 0)
+    lim_unarmed, armed_flag = pat.resolve_playbook_limits(
+        DAY, decision="playbook_v4", now=now_morning
+    )
+    assert armed_flag is False
+    assert "playbook_v4" in lim_unarmed.whitelist
+
+    # 3. Remote phone `pat arm --yes`: hot-reloads on-disk whitelist (no paper leak!)
+    runner = CliRunner()
+    res_arm = runner.invoke(pat.pat_app, ["arm", "--day", DAY.isoformat(), "--yes"])
+    assert res_arm.exit_code == 0, res_arm.output
+    assert pat.is_armed(DAY, now=now_morning) is True
+
+    lim_armed_empty, armed_flag2 = pat.resolve_playbook_limits(
+        DAY, decision="playbook_v4", now=now_morning
+    )
+    assert armed_flag2 is True
+    assert lim_armed_empty.whitelist == ()
+
+    # Owner whitelists `playbook_v4` -> picked up dynamically without restarting process
+    base_whitelisted = pat.replace(base_empty_wl, whitelist=("playbook_v4",))
+    monkeypatch.setattr(pat, "load_placer_limits", lambda: base_whitelisted)
+    lim_armed_ok, armed_flag3 = pat.resolve_playbook_limits(
+        DAY, decision="playbook_v4", now=now_morning
+    )
+    assert armed_flag3 is True
+    assert lim_armed_ok.whitelist == ("playbook_v4",)
+
+    # 4. Remote phone `pat disarm --day 2026-12-12`: drops back to paper mode without kill switch
+    res_disarm = runner.invoke(pat.pat_app, ["disarm", "--day", DAY.isoformat()])
+    assert res_disarm.exit_code == 0, res_disarm.output
+    assert pat.is_armed(DAY, now=now_morning) is False
+    assert not pat.kill_switch_path(DAY).exists()
+
+    # Idempotent second disarm
+    res_disarm2 = runner.invoke(pat.pat_app, ["disarm", "--day", DAY.isoformat()])
+    assert res_disarm2.exit_code == 0, res_disarm2.output
+
+
+def test_live_ticket_and_result_board_parses_dividends_and_renders_markdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify `parse_jra_official_dividends` (<dl> and <table> `払戻金` blocks across single, pair,
+    and TRIO pools) and `refresh_live_board` / `pat board` rendering of placed vs paper tickets,
+    settled payouts, pending exposure, and realized net P&L."""
+    from typer.testing import CliRunner
+
+    data_root = tmp_path / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data_root))
+
+    rid_r1 = "jra:2026-12-12:NAK:01"
+    rid_r2 = "jra:2026-12-12:NAK:02"
+    synthetic_html = (
+        '<div class="refund_area">'
+        '<dl><dt>単勝</dt><dd><div class="line">'
+        '<div class="num">5</div><div class="yen">420円</div></div></dd></dl>'
+        "<dl><dt>複勝</dt><dd>"
+        '<div class="line"><div class="num">5</div><div class="yen">170円</div></div>'
+        '<div class="line"><div class="num">2</div><div class="yen">290円</div></div>'
+        "</dd></dl>"
+        '<dl><dt>枠連</dt><dd><div class="line">'
+        '<div class="num">2 - 4</div><div class="yen">910円</div></div></dd></dl>'
+        '<dl><dt>馬連</dt><dd><div class="line">'
+        '<div class="num">5 - 2</div><div class="yen">1,580円</div></div></dd></dl>'
+        '<dl><dt>3連複</dt><dd><div class="line">'
+        '<div class="num">11 - 2 - 5</div><div class="yen">4,350円</div></div></dd></dl>'
+        "</div>"
+    )
+    divs_r1 = pat.parse_jra_official_dividends(synthetic_html, rid_r1)
+    by_pool = {(r["pool"], r["combination"]): r["dividend"] for r in divs_r1}
+    assert by_pool[("WIN", "5")] == 420.0
+    assert by_pool[("PLACE", "2")] == 290.0
+    assert by_pool[("BRACKET_QUINELLA", "2,4")] == 910.0
+    assert by_pool[("QUINELLA", "2,5")] == 1580.0
+    assert by_pool[("TRIO", "2,5,11")] == 4350.0
+
+    # Also verify Shift_JIS (cp932) raw JRADB bytes AND UTF-8 raw bytes parse identically
+    divs_cp932 = pat.parse_jra_official_dividends(synthetic_html.encode("cp932"), rid_r1)
+    divs_utf8 = pat.parse_jra_official_dividends(synthetic_html.encode("utf-8"), rid_r1)
+    assert {(r["pool"], r["combination"]): r["dividend"] for r in divs_cp932} == by_pool
+    assert {(r["pool"], r["combination"]): r["dividend"] for r in divs_utf8} == by_pool
+
+    # Record 1 paper ticket, 2 placed R1 tickets (1 WON TRIO, 1 LOST WIN), and 1 pending R2 ticket
+    limits = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=("playbook_v4",),
+        pools=pat.BENCH_POOLS,
+    )
+    monkeypatch.setattr(pat, "load_placer_limits", lambda: limits)
+    blog = pat.BetLog(
+        pat.bet_log_path(DAY),
+        day=DAY,
+        limits=pat.Limits(
+            day_cap_yen=None, flat_stake_yen=None, min_stake_yen=100, max_stake_yen=4_000
+        ),
+    )
+    t_iso = jst(DAY, 9, 47, 0).isoformat()
+    blog.record(
+        {
+            "race_id": rid_r1,
+            "pool": "WIN",
+            "combination": "5",
+            "stake_yen": 300,
+            "placed_utc": t_iso,
+            "source": "placer",
+            "attempt": "paper",
+            "decision": "playbook_v4",
+            "test": False,
+        }
+    )
+    blog.record(
+        {
+            "race_id": rid_r1,
+            "pool": "TRIO",
+            "combination": "2,5,11",
+            "stake_yen": 200,
+            "placed_utc": t_iso,
+            "source": "placer",
+            "attempt": "placed",
+            "decision": "playbook_v4",
+            "test": False,
+            "note": "受付番号 0912",
+        }
+    )
+    blog.record(
+        {
+            "race_id": rid_r1,
+            "pool": "WIN",
+            "combination": "1",
+            "stake_yen": 500,
+            "placed_utc": t_iso,
+            "source": "placer",
+            "attempt": "placed",
+            "decision": "playbook_v4",
+            "test": False,
+            "note": "受付番号 0912",
+        }
+    )
+    blog.record(
+        {
+            "race_id": rid_r2,
+            "pool": "BRACKET_QUINELLA",
+            "combination": "1,3",
+            "stake_yen": 400,
+            "placed_utc": t_iso,
+            "source": "placer",
+            "attempt": "placed",
+            "decision": "playbook_v4",
+            "test": False,
+            "note": "受付番号 0944",
+        }
+    )
+
+    mirror = tmp_path / "mirror" / "board.md"
+    payload, md_path = pat.refresh_live_board(
+        DAY,
+        dividends_rows=divs_r1,
+        fetch_live_results=False,
+        mirror_path=mirror,
+        now=jst(DAY, 10, 10, 0),
+    )
+    ps = payload["placed_summary"]
+    assert ps["n_tickets"] == 3
+    assert ps["n_settled"] == 2
+    assert ps["n_won"] == 1
+    assert ps["n_pending"] == 1
+    assert ps["total_staked_yen"] == 1_100
+    assert ps["settled_staked_yen"] == 700
+    assert ps["settled_paid_yen"] == 8_700  # 200 / 100 * 4350
+    assert ps["realized_net_yen"] == 8_000
+    assert md_path.is_file() and mirror.is_file()
+    md_txt = md_path.read_text("utf-8")
+    assert "PLACED #0912" in md_txt
+    assert "**WON**" in md_txt and "**LOST**" in md_txt and "**PENDING**" in md_txt
+    assert "+¥8,000" in md_txt
+
+    runner = CliRunner()
+    res_cli = runner.invoke(pat.pat_app, ["board", "--day", DAY.isoformat(), "--no-fetch-results"])
+    assert res_cli.exit_code == 0, res_cli.output
+    assert "HorseTrack Live Board" in res_cli.output
+
+
+def test_adaptive_pass2_schedule_and_two_pass_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify `compute_adaptive_pass2_schedule` (accounting for measured model compute p95, JRA
+    sentinel HTTP p95, open-card PAT fill+confirm p95, submit click-to-receipt transmission, and
+    strict `<= post - 66s` BET causality) and `execute_two_pass_race` (Pass 1 at T-3 for
+    WIN/BRACKET_QUINELLA/TRIO + Pass 2 pre-positioned 1Hz polling with early T-2 fire or D_score
+    deadline fire conditioned on Pass 1 `prior_t3_slips`)."""
+    data_root = tmp_path / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data_root))
+
+    rid = "jra:2026-12-12:NAK:05"
+    post_utc = jst(DAY, 12, 15, 0)
+    sched_fast = pat.compute_adaptive_pass2_schedule(
+        post_utc,
+        close_s=60.0,
+        t_model_compute_p95_s=0.35,
+        t_sentinel_http_p95_s=0.45,
+        t_pat_fill_confirm_p95_s=0.55,
+        t_pat_submit_s=1.80,
+        t_safety_s=3.65,
+    )
+    assert sched_fast.close_utc == post_utc - timedelta(seconds=60)
+    assert (
+        sched_fast.last_poll_deadline_utc
+        < sched_fast.score_deadline_utc
+        < sched_fast.fill_deadline_utc
+        < sched_fast.click_deadline_utc
+        <= post_utc - timedelta(seconds=66)
+        < sched_fast.close_utc
+    )
+
+    # Slower model compute + PAT fill steps back score_deadline_utc and last_poll_deadline_utc
+    sched_slow = pat.compute_adaptive_pass2_schedule(
+        post_utc,
+        close_s=60.0,
+        t_model_compute_p95_s=1.80,
+        t_sentinel_http_p95_s=0.90,
+        t_pat_fill_confirm_p95_s=1.60,
+        t_pat_submit_s=2.00,
+        t_safety_s=3.50,
+    )
+    assert sched_slow.fill_deadline_utc < sched_fast.fill_deadline_utc
+    assert sched_slow.score_deadline_utc < sched_fast.score_deadline_utc
+    assert sched_slow.last_poll_deadline_utc < sched_fast.last_poll_deadline_utc
+
+    # Two-pass live execution with pre-positioned card & early T-2 sentinel short-circuit
+    from pat_fakes import FakeClock
+
+    from horsetrack.countries.japan.bets.log import PLACED
+
+    keychain = FakeKeychain(subprocess.run, {SERVICES[k]: SECRETS[k] for k in SERVICES})
+    monkeypatch.setattr(subprocess, "run", keychain)
+
+    class FakeBasketDriver:
+        def __init__(self, *, close_shown: datetime) -> None:
+            self.close_shown = close_shown
+            self._race_id: str | None = None
+            self.staged: list[pat.BasketTicket] = []
+            self._seq = 500
+            self._purchases: list[pat.Purchase] = []
+
+        def login(self, credentials: pat.Credentials) -> None:
+            pass
+
+        def open_race_card(self, race_id: str) -> None:
+            self._race_id = race_id
+            self.staged = []
+
+        def fill_basket_ticket(self, ticket: pat.BasketTicket) -> None:
+            self.staged.append(ticket)
+
+        def reach_basket_confirm(self, total_yen: int) -> pat.BasketShown:
+            return pat.BasketShown(
+                lines=tuple(
+                    pat.BasketLineShown(
+                        t.race_id, t.pool, t.combination, t.stake_yen, close_utc=self.close_shown
+                    )
+                    for t in self.staged
+                ),
+                total_yen=total_yen,
+                close_utc=self.close_shown,
+            )
+
+        def submit(self) -> str:
+            self._seq += 1
+            rec_no = f"{self._seq:04d}"
+            for t in self.staged:
+                self._purchases.append(
+                    pat.Purchase(
+                        t.race_id,
+                        t.pool,
+                        pat.basket_to_log_combination(t.combination),
+                        t.stake_yen,
+                        rec_no,
+                    )
+                )
+            self.staged = []
+            return rec_no
+
+        def cancel(self) -> None:
+            self.staged = []
+
+        def history(self) -> list[pat.Purchase]:
+            return list(self._purchases)
+
+        def close(self) -> None:
+            pass
+
+    clk = FakeClock(jst(DAY, 12, 11, 50))
+    drv = FakeBasketDriver(close_shown=jst(DAY, 12, 14, 0))
+    limits = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=("playbook_v4",),
+        pools=pat.BENCH_POOLS,
+    )
+    pat.arm_day(DAY, now=clk.now())
+    placer = pat.Placer(DAY, driver=drv, clock=clk, limits=limits)
+
+    open_calls: list[str] = []
+    orig_open = drv.open_race_card
+
+    def _tracked_open(r_id: str) -> None:
+        open_calls.append(r_id)
+        orig_open(r_id)
+
+    drv.open_race_card = _tracked_open  # type: ignore[method-assign]
+
+    seen_calls: list[tuple[str, int, int]] = []
+
+    def _fake_scorer(
+        r_id: str,
+        *,
+        pass_horizon: str,
+        as_of_utc: datetime,
+        odds_rows: list[dict[str, object]],
+        prior_t3_slips: list[dict[str, object]] | None = None,
+    ) -> list[dict[str, object]]:
+        seen_calls.append((pass_horizon, len(odds_rows), len(prior_t3_slips or ())))
+        if pass_horizon == "T-3":
+            return [
+                {
+                    "race_id": r_id,
+                    "pool": "WIN",
+                    "ticket_key": "h01",
+                    "combination": "1",
+                    "horse_ids": "h01",
+                    "stake_yen": 500,
+                    "sd_ticket": 2.1,
+                    "se_meta_est": 0.05,
+                    "payout_rate_race": 0.80,
+                },
+                {
+                    "race_id": r_id,
+                    "pool": "TRIO",
+                    "ticket_key": "1,2,3",
+                    "combination": "1,2,3",
+                    "horse_ids": "h01|h02|h03",
+                    "stake_yen": 300,
+                    "sd_ticket": 6.5,
+                    "se_meta_est": 0.12,
+                    "payout_rate_race": 0.75,
+                },
+            ]
+        assert as_of_utc >= jst(DAY, 12, 13, 10)
+        return [
+            {
+                "race_id": r_id,
+                "pool": "QUINELLA",
+                "ticket_key": "1,2",
+                "combination": "1,2",
+                "horse_ids": "h01|h02",
+                "stake_yen": 400,
+                "sd_ticket": 3.2,
+                "se_meta_est": 0.07,
+                "payout_rate_race": 0.775,
+            }
+        ]
+
+    # Poll 1 sees T-3 stamp (12:12); Poll 2 lands T-2 stamp (12:13) -> instant fire!
+    polls_seq = [
+        pat.MultiPoolBoard(
+            stamp_utc=jst(DAY, 12, 12, 0),
+            rows=(
+                {
+                    "race_id": rid,
+                    "pool": "QUINELLA",
+                    "combination": "1,2",
+                    "odds": 9.5,
+                    "fetched_utc": jst(DAY, 12, 13, 5).isoformat(),
+                    "source_update_utc": jst(DAY, 12, 12, 0).isoformat(),
+                },
+            ),
+            requests=1,
+            pair_refreshed=False,
+        ),
+        pat.MultiPoolBoard(
+            stamp_utc=jst(DAY, 12, 13, 0),
+            rows=(
+                {
+                    "race_id": rid,
+                    "pool": "QUINELLA",
+                    "combination": "1,2",
+                    "odds": 10.4,
+                    "fetched_utc": jst(DAY, 12, 13, 48).isoformat(),
+                    "source_update_utc": jst(DAY, 12, 13, 0).isoformat(),
+                },
+            ),
+            requests=3,
+            pair_refreshed=True,
+        ),
+    ]
+    poll_idx = [0]
+
+    def _fake_sentinel() -> pat.MultiPoolBoard:
+        clk.sleep(0.20)
+        i = min(poll_idx[0], len(polls_seq) - 1)
+        poll_idx[0] += 1
+        if i == 0:
+            clk.sleep(
+                41.8
+            )  # advance to 12:13:48 JST (T-1:12, past static T-1:20 but before D_click!)
+        return polls_seq[i]
+
+    attempts = pat.execute_two_pass_race(
+        placer,
+        race_id=rid,
+        post_utc=post_utc,
+        decision="playbook_v4",
+        has_pass2=True,
+        load_race_odds=lambda: [
+            {
+                "race_id": rid,
+                "pool": "WIN",
+                "combination": "1",
+                "odds": 3.4,
+                "fetched_utc": jst(DAY, 12, 11, 55).isoformat(),
+                "source_update_utc": jst(DAY, 12, 11, 0).isoformat(),
+            }
+        ],
+        score_pass=_fake_scorer,
+        sentinel_reader=_fake_sentinel,
+        tracker=pat.AdaptiveLatencyTracker(),
+    )
+    assert len(attempts) == 2
+    assert attempts[0].outcome == PLACED and attempts[0].total_yen == 800
+    assert attempts[1].outcome == PLACED and attempts[1].total_yen == 400
+    # Pass 1 passed 0 prior slips; Pass 2 received the 2 committed T-3 slips + merged sentinel rows!
+    assert seen_calls[0] == ("T-3", 1, 0)
+    assert seen_calls[1][0] == "BET" and seen_calls[1][1] >= 2 and seen_calls[1][2] == 2
+    # Pass 2 reused the pre-positioned race card instead of redundant cold open during D_fill!
+    assert len(open_calls) <= 2

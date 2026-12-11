@@ -11,8 +11,15 @@ logged and timed. It is the one module that may log in to the account or submit 
 JRA's terms were reviewed before any live placement: the comment "JRA 即PAT terms review: automated
 placement (2026-12-04)" on [#1111](https://github.com/rjeskuri/HorseTrackBetting/issues/1111).
 
-**Claude never arms a day, never runs an armed submission and never types a credential.** The
-owner does all three.
+**No agent ever arms a day or runs an armed submission autonomously, and never types, reads or
+echoes a credential.** Under D19 as amended 2026-12-11 (#1372), the owner may arm (`pat arm --day D
+[--yes]`), disarm back to paper mode (`pat disarm --day D`), or stop (`touch .../pat-kill-D`) a race
+day either locally at the Mac or remotely from their phone (via remote phone SSH/Tailscale shell or
+by explicit per-day instruction from the owner over a remote/mobile session). A running `pat
+playbook` process hot-reloads `is_armed(D)` and `betting.yaml` `placer_whitelist` before every race,
+so starting `pat playbook` unarmed on the Mac before leaving and arming/disarming remotely from a
+phone transitions cleanly between paper and live submissions without restarting Chromium or
+re-prompting the macOS Keychain.
 
 ## The close C and the cutoff D (#1146)
 
@@ -135,8 +142,10 @@ before.
 
 Checked before the slip is opened and again just before the submit (D19 as amended 2026-12-01):
 
-- **Armed:** `pat arm --day D` wrote `pat-armed-D.json` for that day, and its JST day has not
-  ended. Otherwise every attempt is paper. Another day's record, or a file that is not a
+- **Armed:** `pat arm --day D [--yes]` wrote `pat-armed-D.json` for that day (locally or remotely
+  from the owner's phone), and its JST day has not ended; `pat disarm --day D` removes
+  `pat-armed-D.json` and reverts subsequent races to paper mode without setting the permanent day
+  kill switch. Otherwise every attempt is paper. Another day's record, or a file that is not a
   well-formed record of the day, does not arm.
 - **Stake:** a test bet stakes `placer_test_stake_yen` (¥100). For a played bet (`test=False`), when
   `flat_stake_yen` is finite it must equal `flat_stake_yen`; when `flat_stake_yen` is `null`
@@ -208,9 +217,12 @@ horsetrack japan bets pat check --venue NAK --race 1 --horse 1 --hold 120
 # 3. Optional paper rehearsal of the whole flow (unarmed: every attempt is paper).
 horsetrack japan bets pat run --day 2026-12-05 --venue NAK
 
-# 4. Arm the day (prompts), then run it. The browser is headed so the owner can watch.
-horsetrack japan bets pat arm --day 2026-12-05
-caffeinate -i horsetrack japan bets pat run --day 2026-12-05
+# 4. Arm the day (locally, or remotely from phone with --yes), then run the 5-pool playbook loop
+#    (or start `pat playbook` unarmed before leaving and run `pat arm --day ... --yes` /
+#    `pat disarm --day ...` remotely from your phone at any point during the card).
+horsetrack japan bets pat arm --day 2026-12-12 --yes
+caffeinate -dims horsetrack japan bets pat playbook --day 2026-12-12 --decision playbook_v4
+horsetrack japan bets pat disarm --day 2026-12-12
 
 # 5. The latencies of every attempt.
 horsetrack japan bets pat timing --day 2026-12-05
