@@ -385,7 +385,7 @@ def _build_exotic_candidates_and_gate1(
     """Build `T-3` `0a`-upgraded `FORECAST` & `TRIO` OOF candidates across `scored_quarters`
     and run **Gate 1** (paired per-race multi-class winner log-loss vs `#1307` legacy blend)."""
     years = sorted({int(str(q)[:4]) for q in quarters_with_burnin})
-    lag = load_board_lag("teamnave")
+    lags = {p: load_board_lag(pool=p) for p in ("FORECAST", "TRIO")}
 
     race_post_by_year: dict[int, dict[str, pd.Timestamp]] = {y: {} for y in years}
     dev_days_by_year: dict[int, set[date]] = {y: set() for y in years}
@@ -393,7 +393,10 @@ def _build_exotic_candidates_and_gate1(
         if rid not in cards_t3 or bool(m.get("is_jump", False)):
             continue
         d_obj = m["race_date_obj"]
-        if is_holdout_day(COUNTRY, d_obj) or vendor_gap(d_obj) is not None:
+        if (
+            is_holdout_day(COUNTRY, d_obj)
+            or vendor_gap(d_obj, str(m["venue"]), int(m["race_no"])) is not None
+        ):
             continue
         pt = m.get("post_ts")
         if pt is None or pd.isna(pt):
@@ -416,7 +419,7 @@ def _build_exotic_candidates_and_gate1(
                 rp,
                 dev_days=dev_days_by_year[yr],
                 decisions=("T-3",),
-                lag=lag,
+                lag=lags[pool],
             )
             p_df = yb.priced_d["T-3"]
             if not p_df.empty:
@@ -987,6 +990,18 @@ def run_study(
             for row in cdf.drop_duplicates("race_id").to_dict("records"):
                 card_first[str(row["race_id"])] = row
 
+        spine_post: dict[str, Any] = {}
+        spath = frame_dir() / "runners" / "spine" / f"{year}.parquet"
+        if spath.is_file():
+            s_names = set(pq.read_schema(spath).names)
+            if {"race_id", "post_utc"}.issubset(s_names):
+                sdf = wrr._read(
+                    spath, ["race_id", "post_utc"], ds.field("race_id").isin(rids_y)
+                ).drop_duplicates("race_id")
+                for s_rid, s_pt in zip(sdf["race_id"].astype(str), sdf["post_utc"], strict=True):
+                    if pd.notna(s_pt):
+                        spine_post[s_rid] = s_pt
+
         for rid, grp in runs.groupby("race_id", sort=False):
             rid_s = str(rid)
             crow = card_first.get(rid_s, {})
@@ -1002,8 +1017,11 @@ def run_study(
             rno_i = (
                 int(rno_v) if rno_v is not None and pd.notna(rno_v) else int(rid_s.split(":")[-1])
             )
-            p_raw = crow.get(
-                "post_utc", grp["post_utc"].iloc[0] if "post_utc" in grp.columns else None
+            p_raw = spine_post.get(
+                rid_s,
+                crow.get(
+                    "post_utc", grp["post_utc"].iloc[0] if "post_utc" in grp.columns else None
+                ),
             )
             p_ts = pd.to_datetime(p_raw, utc=True, errors="coerce") if p_raw is not None else pd.NaT
 
