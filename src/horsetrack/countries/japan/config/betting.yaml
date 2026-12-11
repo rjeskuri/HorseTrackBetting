@@ -1,17 +1,20 @@
-# The race-day limits the manual bet log checks and flags (countries/japan/bets/log.py, #453).
-# Owner's answer on #453 (2026-11-27): at most 30,000 yen staked per race day, a flat 1,000 yen per bet.
-# A bet past the cap or off the flat stake is still recorded, and flagged. Changing either value is an
-# owner decision, not a code change.
-day_cap_yen: 30000
-flat_stake_yen: 1000
+# The race-day and per-ticket limits the manual bet log checks and flags (countries/japan/bets/log.py, #453).
+# Owner decision 2026-12-11 (#1372, amending D19): uncapped race-day scaling (day_cap_yen: null) and
+# variable concave-impact covariance staking on the JRA 100-yen grid from 100 yen to 10,000 yen per ticket
+# (flat_stake_yen: null, min_stake_yen: 100, max_stake_yen: 10000). A hand-placed bet outside the configured
+# stake range is still recorded as a fact, and flagged off_flat. Changing these values is an owner decision.
+day_cap_yen: null
+flat_stake_yen: null
+min_stake_yen: 100
+max_stake_yen: 10000
 # Research scoring's race-day cap (betting/day_cap.py). D19 as amended 2026-12-05 (owner, #1162):
 # none. A watch-confirm (protocol 1), mining-confirmation, plans or hedge family records it when
-# frozen and keeps it; day_cap.py names the studies that still cap. The limits above are unchanged.
+# frozen and keeps it; day_cap.py names the studies that still cap.
 research_day_cap_yen: null
 
-# The 即PAT placer (countries/japan/bets/pat.py, #1111) reads the two limits above and the keys below.
+# The 即PAT placer (countries/japan/bets/pat.py, #1111) reads the limits above and the keys below.
 # Owner decision 2026-12-04 (#1111): 100 yen a placer test bet, at most 6 test bets a day; played bets
-# stay at the flat 1,000 yen.
+# on whitelisted options take 100-yen multiples in [min_stake_yen, max_stake_yen] (amended 2026-12-11).
 placer_test_stake_yen: 100
 placer_max_tests_per_day: 6
 # The placer's times (#1146): C, 即PAT's close, is post - placer_close_s. JRA's 即PAT sales table

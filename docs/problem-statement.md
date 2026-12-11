@@ -583,6 +583,17 @@ family frozen with the cap keeps it, so its records reproduce. The live placer's
 `countries/japan/config/betting.yaml`, unchanged until the owner edits it, and the placer keeps its test limits.
 Everything else in D19 is unchanged.
 
+Amended 2026-12-11 (owner; ticket #1372): played staking moves to uncapped race-day scaling (`day_cap_yen: null`,
+`flat_stake_yen: null` in `countries/japan/config/betting.yaml`) with variable per-ticket stakes on the JRA ¥100 grid
+from `min_stake_yen: 100` to `max_stake_yen: 10000`, sized mathematically on the fly via concave own-stake price-impact
+and intra-race + epistemic covariance utility across the locked 4-pool playbook (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
+`QUINELLA`), while higher-variance exotics (`FORECAST`, `TRIO`) remain shadow-tested until they clear paired
+incremental meeting-bootstrap and StepM gates. Hand-placed bets outside `[min_stake_yen, max_stake_yen]` are still
+recorded as facts and flagged `off_flat`. All 2026-12-01 即PAT safety guardrails remain intact (Keychain-only
+credentials, paper-by-default unless armed for the day, per-ticket `min_stake_yen..max_stake_yen` validation,
+test-bet limits of ¥100 and 6/day, one submission per key, purchase-history reconciliation with day kill switch,
+`placer_whitelist` owner-only, and hash-chained bet logging).
+
 ## 7. Out of scope
 
 What the brief fixes:
@@ -601,6 +612,9 @@ What the brief fixes:
     a kill switch and no blind retry; only the owner's whitelisted options; every attempt in the hash-chained bet log;
     JRA's 即PAT terms reviewed before any live placement. Hand placement stays allowed, and the rest of D19 as amended
     2026-11-27 is unchanged.
+  - Amended 2026-12-11 (owner; ticket #1372): played staking in `countries/japan/config/betting.yaml` uses uncapped
+    race-day scaling (`day_cap_yen: null`, `flat_stake_yen: null`) with variable ¥100-grid stakes in
+    `[min_stake_yen: 100, max_stake_yen: 10000]` under the same 2026-12-01 即PAT guardrails.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
@@ -680,7 +694,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D16 | Evidence that adopts a model (the adoption threshold) | Nothing adopted or rejected: every option, model and member is a leaderboard row ranked by its shrunk return per ¥100 at the final price, with its CI and the variants searched; log-loss gain, encompassing weight and full-stack gain are reported diagnostics (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D17 | Multiple-testing policy | Shrinkage of the ranking (#78 within a study, per pool across studies) and the variants searched beside every row; SPA, StepM and FDR reported diagnostics only; every variant registered before scoring (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D18 | Two families of betting rules with separate evidence standards, or one | One leaderboard: a loss-avoidance rule and its stated alternative are each a row, the paired difference beside them; no holdout return needed before play (amended 2026-11-27, epic #447) | 6. Adoption rule |
-| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (top-ranked options, flat stakes by hand, at most ¥30,000 per race day, every bet logged and joined to the final dividends); no Kelly; code may place played bets under the 2026-12-01 guardrails; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) | 6. Adoption rule |
+| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (uncapped race-day scaling `day_cap_yen: null`, `flat_stake_yen: null` with variable ¥100-grid stakes in ¥100–¥10,000 sized by concave-impact covariance utility across the locked 4-pool playbook, every bet logged and joined to the final dividends); code may place played bets under the 2026-12-01 guardrails; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) (amended 2026-12-11, owner) | 6. Adoption rule |
 | D20 | NAR tracks in or out of scope | Later, as an extension with its own ticket; this statement is JRA-only | 7. Out of scope |
 | D21 | Licensed-source figures in the public repo; amending this statement | Never; factual corrections logged without sign-off, decision changes need owner sign-off | 8. Governance |
 
@@ -730,3 +744,9 @@ any change to a decision needs owner sign-off on a ticket.
   covers the protocol-1 watch-confirm (and placebo), mining-confirmation, plans and hedge families frozen from then on;
   protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
   cross-pool-lead and absorption-interactions still cap at ¥30,000.
+- 2026-12-11: D19 amended by the owner (ticket #1372): "Update the betting yaml for uncapped scaling 10000 stakes.
+  Update any decision documents to match what our best models are showing." `countries/japan/config/betting.yaml` sets
+  `day_cap_yen: null`, `flat_stake_yen: null`, `min_stake_yen: 100`, and `max_stake_yen: 10000` for variable
+  concave-impact covariance staking on the JRA ¥100 grid across the locked 4-pool playbook (`WIN`, `PLACE`,
+  `BRACKET_QUINELLA`, `QUINELLA`), while keeping all 2026-12-01 即PAT safety guardrails, test-bet limits (¥100,
+  6/day), and D14/D21 boundaries unchanged.

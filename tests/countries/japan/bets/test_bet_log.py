@@ -1594,12 +1594,29 @@ def test_a_submission_is_flagged_past_the_cap_at_its_reservation_only():
 # ---------------------------------------------------------------- the committed config
 
 
-def test_the_committed_config_caps_a_race_day_at_30000_yen():
+def test_the_committed_config_uses_uncapped_scaling_up_to_10000_yen():
     limits = load_limits()
-    assert limits.day_cap_yen == 30_000 and type(limits.day_cap_yen) is int
-    assert limits.flat_stake_yen == 1_000 and type(limits.flat_stake_yen) is int  # owner, 11-27
-    assert limits == Limits(day_cap_yen=30_000, flat_stake_yen=1_000)
+    assert limits.day_cap_yen is None
+    assert limits.flat_stake_yen is None  # owner, 2026-12-11
+    assert limits.min_stake_yen == 100 and type(limits.min_stake_yen) is int
+    assert limits.max_stake_yen == 10_000 and type(limits.max_stake_yen) is int
+    assert limits == Limits(
+        day_cap_yen=None, flat_stake_yen=None, min_stake_yen=100, max_stake_yen=10_000
+    )
 
+    log, _ = open_log(limits=limits)
+    assert log.check(1_000) == CapCheck(fits=True, staked_yen=0, remaining_yen=None, off_flat=False)
+    assert log.check(100).off_flat is False
+    assert log.check(10_000).off_flat is False
+    assert log.check(10_100).off_flat is True
+    for i in range(31):
+        rec = log.record(bet(1_000, race=1 + i % 12, combination=str(1 + i % 18)))
+        assert rec["over_cap"] is False and rec["off_flat"] is False
+    assert log.staked_yen() == 31_000
+
+
+def test_explicit_finite_day_cap_and_flat_stake_still_flag_over_cap_and_off_flat():
+    limits = Limits(day_cap_yen=30_000, flat_stake_yen=1_000)
     log, _ = open_log(limits=limits)
     assert log.check(1_000) == CapCheck(
         fits=True, staked_yen=0, remaining_yen=30_000, off_flat=False

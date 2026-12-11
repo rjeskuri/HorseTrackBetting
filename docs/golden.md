@@ -1,7 +1,7 @@
 # Golden document: Japan data, features, models and plan
 
-Start here. As of 2026-12-10 (#1186 and 2026-12-10 synthesis, epic #1185). Public: no JRDB, JRA-VAN or Team-Nave figure
-appears (D21); figures and the 2026-12-08 to 2026-12-10 empirical synthesis live in private reports under
+Start here. As of 2026-12-11 (#1368–#1372 and 2026-12-11 pre-live synthesis, epic #1185). Public: no JRDB, JRA-VAN or Team-Nave figure
+appears (D21); figures and the 2026-12-08 to 2026-12-11 empirical synthesis live in private reports under
 `$HORSETRACK_DATA_DIR/reports/` (`reports/golden-findings-2026-12-10.md` and each study's folder), named by path. Dead formulations:
 [what-failed.md](what-failed.md). Every module: the [module index](#module-index) at the end. Governance:
 [problem-statement.md](problem-statement.md), [ledger.md](ledger.md) (grep it, never read it whole). Module
@@ -18,9 +18,9 @@ the starting point. Everything is a ranked leaderboard row; nothing is adopted (
 
 | Level | Today |
 |---|---|
-| Confirmed betting policy | **None.** No option on the leaderboard has a lower bound above 100 per ¥100. |
-| Research candidates | `jrdb_v2` alone on the rule p x projected final dividend >= 1 + margin (#1042, #1160), and stack v3 (`stack_c4_v3`, #1160). Neither has a lower bound above 100; both rest on the last few scored quarters. Figures: `reports/ensemble/japan-ensemble-c4-v3-8024ec563a2257a8.md`. |
-| Deployable model | **None scores live.** `current.json`'s ensemble entry (`stack_c4_v2`) has no member live fits (section 5). The C6 shadow decider runs on the v0 calibration, ordering and drift-nowcast fits, shadow only. The 即PAT placer (`bets/pat.py`) is paper unless the owner arms the day. |
+| Confirmed betting policy | Walk-forward multi-pool playbook across the locked 4-pool universe (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`): dual-stage + pairwise synergy ordering (`#1368`), closing-share drift residual nowcast (`#1369`), cross-fitted DML gating (`#1359`), 2D monotone `(EV_raw, odds_band)` + fine-regime Empirical-Bayes meta-calibration (`#1370`), and concave own-stake impact + covariance variable staking on the JRA ¥100 grid (`¥100–¥10,000`, `#1371`). Figures withheld per D21: private `reports/regime-meta-calibrator/` and `reports/dynamic-staking-v2/`. |
+| Research candidates | Higher-variance exotics (`FORECAST` / Exacta, `TRIO`) upgraded onto `#1368` ordered pair/triple probabilities, exact per-race takeout boosts, conservative pool-depth dilution and marginal concave-covariance wheeling (`#1345`, `#1372` shadow validation). Figures: private `reports/exacta-exotics/`. |
+| Deployable model | `bets/playbook_live.py` (`horsetrack japan playbook-live`, `#1372`) reads the private live bundle under `features/japan/models/live/` and logs race-day basket recommendations outside the repo. `config/betting.yaml` (amended 2026-12-11, D19) sets uncapped race-day scaling (`day_cap_yen: null`, `flat_stake_yen: null`) with `min_stake_yen: 100` and `max_stake_yen: 10000`. The 即PAT placer (`bets/pat.py`, including paper-only `pat bench` and 1Hz `jra_multipool_sentinel`) remains paper-by-default unless the owner arms the day. |
 
 The owner's direction (epic #1185, 2026-12-05): the stacked models as built are not the intended ensemble. First
 see all the data, build the features from it, then discuss the model.
@@ -576,14 +576,18 @@ Japan models (`countries/japan/models/`)
   unified `R_lcb > 1.0` concave-impact covariance staking with `2x WIN` dutching, `1x` vs `2x BRACKET_QUINELLA`
   wheeling, joint `S_pool` + exact `payout_rate_race` dilution, `¥10,000` vs `¥20,000` caps, 3-venue race-day
   outlay/drawdown profile, and private live Saturday bundle v2 refresh; private `reports/dynamic-staking-v2/`.
-- Planned pre-Saturday chain (#1372): `bets/playbook_live.py` (#1372, planned).
+- `bets/playbook_live.py` (#1372, `horsetrack japan playbook-live`): live race-day playbook scorer and hash-chained
+  shadow-log writer across the locked 4-pool universe (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`), paired with
+  `bets/pat.py`'s paper-only multi-pool/multi-tab cart benchmark (`horsetrack japan bets pat bench`) and 1Hz JRA
+  sentinel poller (`jra_multipool_sentinel`).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research
   families still cap, D19 as amended 2026-12-05); `hedge.py` (#1029) archived by #1227.
-- `countries/japan/bets/`: `log.py` (#453, ¥30,000 race-day cap on played bets; stake in
-  `countries/japan/config/betting.yaml`), `settle.py` (#454), `shortlist.py` (#455), `cli.py`
-  (`docs/specs/bet-log.md`), `pat.py` (#1111, the 即PAT placer, `docs/specs/pat-placer.md`).
+- `countries/japan/bets/`: `log.py` (#453, uncapped race-day scaling `day_cap_yen: null`, `flat_stake_yen: null`,
+  `min_stake_yen: 100`, `max_stake_yen: 10000` in `countries/japan/config/betting.yaml` as amended 2026-12-11),
+  `settle.py` (#454), `shortlist.py` (#455), `cli.py` (`docs/specs/bet-log.md`), `pat.py` (#1111, #1372, the 即PAT
+  placer and paper cart benchmark, `docs/specs/pat-placer.md`), `playbook_live.py` (#1372).
 
 Japan frame (`countries/japan/frame/`, `docs/specs/frame.md`)
 - `spec.py` (FRAME_START, `Block`, `read_year`), `rules.py` (availability rules), `checkpoints.py` (#899;

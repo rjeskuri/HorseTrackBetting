@@ -77,10 +77,31 @@ def _yen(amount: float) -> str:
 
 
 def _left(limits: Limits, staked: int) -> str:
+    assert limits.day_cap_yen is not None
     remaining = limits.day_cap_yen - staked
     if remaining < 0:
         return f"¥0 left, {_yen(-remaining)} past the cap"
     return f"{_yen(remaining)} left"
+
+
+def _cap_summary(limits: Limits, staked: int) -> str:
+    if limits.day_cap_yen is None:
+        return f"staked {_yen(staked)} (day cap: uncapped)"
+    return (
+        f"staked {_yen(staked)} of the {_yen(limits.day_cap_yen)} day cap, {_left(limits, staked)}"
+    )
+
+
+def _off_flat_text(limits: Limits, stake: int, *, prefix: str) -> str:
+    if limits.flat_stake_yen is not None:
+        if prefix:
+            return f"{prefix}: not the flat stake of {_yen(limits.flat_stake_yen)}"
+        return f"{_yen(stake)} is off the flat stake of {_yen(limits.flat_stake_yen)}"
+    hi = "uncapped" if limits.max_stake_yen is None else _yen(limits.max_stake_yen)
+    rng = f"{_yen(limits.min_stake_yen)}–{hi}"
+    if prefix:
+        return f"{prefix}: outside the configured stake range {rng}"
+    return f"{_yen(stake)} is outside the configured stake range {rng}"
 
 
 @bets_app.command("check")
@@ -95,12 +116,9 @@ def check_command(
         answer = _log(day, limits).check(stake)
     except _ERRORS as exc:
         _refused(exc)
-    typer.echo(
-        f"{day.isoformat()}: staked {_yen(answer.staked_yen)} of the "
-        f"{_yen(limits.day_cap_yen)} day cap, {_left(limits, answer.staked_yen)}"
-    )
+    typer.echo(f"{day.isoformat()}: {_cap_summary(limits, answer.staked_yen)}")
     if answer.off_flat:
-        typer.echo(f"{_yen(stake)} is off the flat stake of {_yen(limits.flat_stake_yen)}")
+        typer.echo(_off_flat_text(limits, stake, prefix=""))
     if not answer.fits:
         typer.echo(f"{_yen(stake)} does not fit: it would take the day over the cap")
         raise typer.Exit(EXIT_OVER_CAP)
@@ -152,14 +170,11 @@ def record_command(
     )
     try:  # the bet is written: a failed re-read must not read as a refusal
         staked = log.staked_yen()
-        typer.echo(
-            f"the day staked {_yen(staked)} of the {_yen(limits.day_cap_yen)} day cap, "
-            f"{_left(limits, staked)}"
-        )
+        typer.echo(f"the day {_cap_summary(limits, staked)}")
     except _ERRORS as exc:
         typer.echo(f"the bet is recorded; the day's total could not be read: {exc}", err=True)
     if stored["off_flat"]:
-        typer.echo(f"off_flat: not the flat stake of {_yen(limits.flat_stake_yen)}")
+        typer.echo(_off_flat_text(limits, stake, prefix="off_flat"))
     if stored["over_cap"]:
         typer.echo("over_cap: this bet takes the day over the day's cap; it is kept")
         raise typer.Exit(EXIT_OVER_CAP)
@@ -243,9 +258,9 @@ def shortlist_command(
         staked = _log(day, limits).staked_yen()
         # the head needs the staked total and the cap left; no stake is being asked about
         check = CapCheck(
-            fits=staked <= limits.day_cap_yen,
+            fits=True if limits.day_cap_yen is None else staked <= limits.day_cap_yen,
             staked_yen=staked,
-            remaining_yen=limits.day_cap_yen - staked,
+            remaining_yen=None if limits.day_cap_yen is None else limits.day_cap_yen - staked,
             off_flat=False,
         )
         # a reader: the registry folder of a fresh data root is not created

@@ -900,11 +900,12 @@ def upside_ratios(
     return {c: model[c] / v for c, v in crowd.items() if c in model}
 
 
-def flat_stake_shipped() -> int:
-    """betting.yaml's flat stake, read from the shipped file itself."""
+def flat_stake_shipped() -> int | None:
+    """betting.yaml's flat stake (or None when scaling), read from the shipped file itself."""
     import yaml
 
     from horsetrack.core import config as core_config
 
     path = Path(core_config._COUNTRIES) / "japan" / "config" / "betting.yaml"
-    return int(yaml.safe_load(path.read_text(encoding="utf-8"))["flat_stake_yen"])
+    val = yaml.safe_load(path.read_text(encoding="utf-8")).get("flat_stake_yen")
+    return None if val is None else int(val)

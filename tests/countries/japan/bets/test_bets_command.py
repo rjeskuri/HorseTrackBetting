@@ -55,7 +55,7 @@ from horsetrack.countries.japan.bets.log import BetLog, bet_log_path, load_limit
 UTC = timezone.utc
 REPO = Path(__file__).resolve().parents[4]
 BETTING = REPO / "src" / "horsetrack" / "countries" / "japan" / "config" / "betting.yaml"
-CAP = yaml.safe_load(BETTING.read_text(encoding="utf-8"))["day_cap_yen"]
+CAP = 30_000  # finite cap fixture for over-cap CLI tests (#453); shipped betting.yaml is uncapped
 POOL_KINDS = {  # the jra config's pools and their kinds (ordered_*, *_bracket, ...)
     pool: spec["kind"]
     for pool, spec in yaml.safe_load((BETTING.parent / "jra.yaml").read_text(encoding="utf-8"))[
@@ -171,10 +171,33 @@ def written_in_repo(before: dict[Path, tuple[int, int]]) -> list[Path]:
     )
 
 
+@pytest.fixture
+def capped_betting_yaml(tmp_path, monkeypatch):
+    import shutil
+
+    from horsetrack.core import config as core_config
+
+    countries = tmp_path / "countries-capped"
+    shutil.copytree(
+        Path(core_config._COUNTRIES) / "japan" / "config", countries / "japan" / "config"
+    )
+    cfg_path = countries / "japan" / "config" / "betting.yaml"
+    raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    raw["day_cap_yen"] = CAP
+    raw["flat_stake_yen"] = 1_000
+    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(core_config, "_COUNTRIES", countries)
+    core_config.load_country_yaml.cache_clear()
+    core_config.load_source.cache_clear()
+    yield
+    core_config.load_country_yaml.cache_clear()
+    core_config.load_source.cache_clear()
+
+
 # ---------------------------------------------------------------- check
 
 
-def test_check_exits_1_past_the_cap(D):
+def test_check_exits_1_past_the_cap(D, capped_betting_yaml):
     assert CAP == 30_000  # the owner's answer on #453: 29,900 staked leaves 100
     before = repo_files()
     seed(DAY, 29_900)
@@ -200,7 +223,7 @@ def test_check_exits_1_past_the_cap(D):
     ],
     ids=lambda value: value.isoformat() if isinstance(value, date) else None,
 )
-def test_check_answers_from_the_days_staked_total(D, day, prior, stake):
+def test_check_answers_from_the_days_staked_total(D, capped_betting_yaml, day, prior, stake):
     assert is_holdout_day("japan", day) is (day == HELD)
     seed(day, prior)
     path = bet_log_path(day)
@@ -217,7 +240,7 @@ def test_check_answers_from_the_days_staked_total(D, day, prior, stake):
 # ---------------------------------------------------------------- record
 
 
-def test_record_keeps_an_over_cap_bet_and_exits_1(D):
+def test_record_keeps_an_over_cap_bet_and_exits_1(D, capped_betting_yaml):
     before = repo_files()
     n = seed(DAY, 29_900)
     code, out = bets(

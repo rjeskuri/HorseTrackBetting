@@ -454,18 +454,23 @@ def test_the_shipped_config_holds_the_owners_placer_limits():
     assert raw["placer_test_stake_yen"] == TEST_STAKE
     assert raw["placer_max_tests_per_day"] == MAX_TESTS
     assert (raw["placer_close_s"], raw["placer_margin_s"]) == (CLOSE_S, MARGIN_S)  # #1146
+    assert (raw["day_cap_yen"], raw["flat_stake_yen"]) == (None, None)  # owner, 2026-12-11
+    assert (raw["min_stake_yen"], raw["max_stake_yen"]) == (100, 10_000)
     limits = pat.load_placer_limits()
     assert (
         limits.day_cap_yen,
         limits.flat_stake_yen,
+        limits.min_stake_yen,
+        limits.max_stake_yen,
         limits.test_stake_yen,
         limits.max_tests_per_day,
         limits.close_s,
         limits.margin_s,
-    ) == (raw["day_cap_yen"], raw["flat_stake_yen"], TEST_STAKE, MAX_TESTS, CLOSE_S, MARGIN_S)
-    assert (raw["day_cap_yen"], raw["flat_stake_yen"]) == (CAP, FLAT)
-    # the manual bet log reads the same file and still gets its two limits
-    assert load_limits() == Limits(day_cap_yen=CAP, flat_stake_yen=FLAT)
+    ) == (None, None, 100, 10_000, TEST_STAKE, MAX_TESTS, CLOSE_S, MARGIN_S)
+    # the manual bet log reads the same file and gets the uncapped scaling limits
+    assert load_limits() == Limits(
+        day_cap_yen=None, flat_stake_yen=None, min_stake_yen=100, max_stake_yen=10_000
+    )
 
 
 CREDENTIAL_VARS = (
@@ -827,7 +832,7 @@ def test_the_poller_never_sends_more_than_one_request_a_second(read_s, lag, k):
 def test_a_stake_other_than_the_test_or_flat_stake_is_refused(test, stake, outcome):
     arm()
     clock = FakeClock(t_minus(1, 180))
-    placer, driver = make(clock)
+    placer, driver = make(clock, placer_limits())
 
     result, _ = attempt_race(placer, clock, 1, stake=stake, test=test)
 
@@ -1069,7 +1074,7 @@ def test_the_day_cap_counts_every_bet_in_the_log(seeded, outcomes):
     seed_manual(seeded)
     arm()
     clock = FakeClock(t_minus(1, 180))
-    placer, driver = make(clock)
+    placer, driver = make(clock, placer_limits())
 
     got = [attempt_race(placer, clock, n, horse=n)[0].outcome for n in (1, 2)]
 
@@ -1197,7 +1202,11 @@ def test_a_crash_after_submitting_leaves_a_reservation_that_blocks_a_second_subm
     first_clock = FakeClock(t_minus(1, 180))
     mode = "missing" if left_open == "unconfirmed" else "true"
     first, first_driver = make(
-        first_clock, account=account, history_mode=mode, on_submit=_copy_log_at_click(at_click)
+        first_clock,
+        placer_limits(),
+        account=account,
+        history_mode=mode,
+        on_submit=_copy_log_at_click(at_click),
     )
     first_result, _ = attempt_race(first, first_clock, 1, horse=5)
     assert len(first_driver.submitted) == 1 and len(at_click) == 1
@@ -1219,7 +1228,7 @@ def test_a_crash_after_submitting_leaves_a_reservation_that_blocks_a_second_subm
     assert log_of().staked_yen() == 29_800 + TEST_STAKE  # reserved, once
 
     clock = FakeClock(t_minus(1, 180))  # a new process, from race 1's T-3
-    fresh, driver = make(clock, account=account)
+    fresh, driver = make(clock, placer_limits(), account=account)
     got = [attempt_race(fresh, clock, n, horse=5)[0].outcome for n in (1, 2, 3)]
 
     # race 1: its key is reserved; race 2 takes the day to the cap exactly; race 3 is past it
@@ -1408,7 +1417,7 @@ def test_every_attempt_is_in_the_chained_log_and_only_a_placed_bet_counts_and_se
     staked = 2 * FLAT + TEST_STAKE  # the hand-placed bets and the one placed
     assert log_of().staked_yen() == staked
     check = log_of().check(TEST_STAKE)
-    assert (check.staked_yen, check.remaining_yen, check.fits) == (staked, CAP - staked, True)
+    assert (check.staked_yen, check.remaining_yen, check.fits) == (staked, None, True)
 
     # every combination 5 would have won; only the one placed is paid
     dividends = pd.DataFrame(

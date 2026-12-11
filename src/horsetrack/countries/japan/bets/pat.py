@@ -70,6 +70,7 @@ from horsetrack.countries.japan.bets.log import (
     BetLog,
     Limits,
     _refusal,
+    _stake_refusal,
     bet_log_path,
     stake_deltas,
     submission_key,
@@ -163,13 +164,15 @@ def _scrub(text: str, credentials: Credentials) -> str:
 
 @dataclass(frozen=True)
 class PlacerLimits:
-    day_cap_yen: int
-    flat_stake_yen: int
+    day_cap_yen: int | None
+    flat_stake_yen: int | None
     test_stake_yen: int
     max_tests_per_day: int
     close_s: int  # C, 即PAT's close: post - close_s
     margin_s: int  # D, the cutoff: C - margin_s
     whitelist: tuple[str, ...] = ()  # the options (decisions) a played bet may be; owner-only
+    min_stake_yen: int = 100
+    max_stake_yen: int | None = 10_000
 
 
 @dataclass(frozen=True)
@@ -367,21 +370,39 @@ def _whole(raw: Mapping[str, Any], key: str) -> int:
     return value
 
 
+def _whole_or_none(raw: Mapping[str, Any], key: str) -> int | None:
+    if key in raw and raw[key] is None:
+        return None
+    return _whole(raw, key)
+
+
 def load_placer_limits() -> PlacerLimits:
-    """The day cap and flat stake, the test stake, the day's test bets, 即PAT's close and the
+    """The day cap and stake limits, the test stake, the day's test bets, 即PAT's close and the
     cutoff's margin, and the owner's whitelist, from countries/japan/config/betting.yaml."""
     raw = load_country_yaml(COUNTRY, "betting")
     whitelist = raw.get("placer_whitelist") or []
     if not isinstance(whitelist, list) or not all(isinstance(x, str) for x in whitelist):
         raise ValueError(f"betting.yaml's placer_whitelist must be a list of text: {whitelist!r}")
+    day_cap = _whole_or_none(raw, "day_cap_yen")
+    flat_stake = _whole_or_none(raw, "flat_stake_yen")
+    min_stake = 100 if raw.get("min_stake_yen") is None else _whole(raw, "min_stake_yen")
+    max_stake = _whole_or_none(raw, "max_stake_yen") if "max_stake_yen" in raw else None
+    Limits(
+        day_cap_yen=day_cap,
+        flat_stake_yen=flat_stake,
+        min_stake_yen=min_stake,
+        max_stake_yen=max_stake,
+    )
     return PlacerLimits(
-        day_cap_yen=_whole(raw, "day_cap_yen"),
-        flat_stake_yen=_whole(raw, "flat_stake_yen"),
+        day_cap_yen=day_cap,
+        flat_stake_yen=flat_stake,
         test_stake_yen=_whole(raw, "placer_test_stake_yen"),
         max_tests_per_day=_whole(raw, "placer_max_tests_per_day"),
         close_s=_whole(raw, "placer_close_s"),
         margin_s=_whole(raw, "placer_margin_s"),
         whitelist=tuple(whitelist),
+        min_stake_yen=min_stake,
+        max_stake_yen=max_stake,
     )
 
 
@@ -592,7 +613,12 @@ class Placer:
     # -------------------------------------------------- state on disk
 
     def _log(self) -> BetLog:
-        limits = Limits(self.limits.day_cap_yen, self.limits.flat_stake_yen)
+        limits = Limits(
+            self.limits.day_cap_yen,
+            self.limits.flat_stake_yen,
+            min_stake_yen=self.limits.min_stake_yen,
+            max_stake_yen=self.limits.max_stake_yen,
+        )
         return BetLog(bet_log_path(self.day), day=self.day, limits=limits)
 
     def _killed(self) -> bool:
@@ -624,13 +650,23 @@ class Placer:
         limits = self.limits
         if test and stake != limits.test_stake_yen:
             return f"the stake ¥{stake} is not the test stake ¥{limits.test_stake_yen}"
-        if not test and stake != limits.flat_stake_yen:
-            return f"the stake ¥{stake} is not the flat stake ¥{limits.flat_stake_yen}"
+        if not test:
+            if limits.flat_stake_yen is not None:
+                if stake != limits.flat_stake_yen:
+                    return f"the stake ¥{stake} is not the flat stake ¥{limits.flat_stake_yen}"
+            else:
+                bad_unit = _stake_refusal(stake)
+                if bad_unit is not None:
+                    return f"the stake ¥{stake} {bad_unit}"
+                if stake < limits.min_stake_yen:
+                    return f"the stake ¥{stake} is below the ¥{limits.min_stake_yen} minimum stake"
+                if limits.max_stake_yen is not None and stake > limits.max_stake_yen:
+                    return f"the stake ¥{stake} exceeds the ¥{limits.max_stake_yen} maximum stake"
         if not test and selection.reason not in limits.whitelist:
             return f"the option {selection.reason!r} is not on the owner's placer_whitelist"
         records = self._log().read()  # the whole chain, verified
         staked = sum(stake_deltas(records))  # an open or unconfirmed submission reserves its stake
-        if staked + stake > limits.day_cap_yen:
+        if limits.day_cap_yen is not None and staked + stake > limits.day_cap_yen:
             return f"¥{staked} staked today + ¥{stake} is past the ¥{limits.day_cap_yen} day cap"
         tests = self._tests_submitted(records)
         if test and tests >= limits.max_tests_per_day:

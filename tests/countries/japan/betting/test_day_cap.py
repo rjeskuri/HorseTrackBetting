@@ -376,17 +376,21 @@ def test_the_committed_config_sets_no_research_cap_and_leaves_the_placers_limits
     assert day_cap().research_cap_yen() is None
     assert day_cap().CAP_YEN == 30_000, "the cap of the families frozen before the amendment"
 
-    assert load_limits() == Limits(day_cap_yen=30_000, flat_stake_yen=1_000)
+    assert load_limits() == Limits(
+        day_cap_yen=None, flat_stake_yen=None, min_stake_yen=100, max_stake_yen=10_000
+    )
     placer = load_placer_limits()
     assert (
         placer.day_cap_yen,
         placer.flat_stake_yen,
+        placer.min_stake_yen,
+        placer.max_stake_yen,
         placer.test_stake_yen,
         placer.max_tests_per_day,
         placer.close_s,
         placer.margin_s,
         tuple(placer.whitelist),
-    ) == (30_000, 1_000, 100, 6, 60, 20, ())
+    ) == (None, None, 100, 10_000, 100, 6, 60, 20, ())
 
 
 def test_research_cap_yen_reads_betting_yaml_at_each_call(tmp_path):
@@ -398,9 +402,16 @@ def test_research_cap_yen_reads_betting_yaml_at_each_call(tmp_path):
             got = day_cap().research_cap_yen()
             assert got == value and type(got) is type(value), (value, got)
             # a research cap, whatever its value, is not the owner's played limit
-            assert load_limits() == Limits(day_cap_yen=30_000, flat_stake_yen=1_000), value
+            assert load_limits() == Limits(
+                day_cap_yen=None, flat_stake_yen=None, min_stake_yen=100, max_stake_yen=10_000
+            ), value
             placer = load_placer_limits()
-            assert (placer.day_cap_yen, placer.flat_stake_yen) == (30_000, 1_000), value
+            assert (
+                placer.day_cap_yen,
+                placer.flat_stake_yen,
+                placer.min_stake_yen,
+                placer.max_stake_yen,
+            ) == (None, None, 100, 10_000), value
     for i, value in enumerate((0, -5000, 1500.5, "30000", "none", True, False, [], ABSENT)):
         with research_config(tmp_path / f"bad{i}", value), pytest.raises(ValueError):
             day_cap().research_cap_yen()

@@ -214,7 +214,9 @@ def _premises() -> None:
 _premises()
 
 
-def check_plan(got: dict, row, tickets: set, *, provisional: bool, stake: int, where="") -> None:
+def check_plan(
+    got: dict, row, tickets: set, *, provisional: bool, stake: int | None, where=""
+) -> None:
     assert set(got) >= {"plan", "reason"}, (where, sorted(got))
     assert got["reason"] is None, (where, got["reason"])
     plan = got["plan"]
@@ -241,7 +243,8 @@ def check_plan(got: dict, row, tickets: set, *, provisional: bool, stake: int, w
         horses = [int(h) for h in t["combination"].split(",")]
         assert [h["no"] for h in t["horses"]] == horses, (where, t)
         assert [h["name"] for h in t["horses"]] == [NAMES[h] for h in horses], (where, t)
-    assert plan["cost_yen"] == len(tickets) * stake, (where, plan["cost_yen"], len(tickets))
+    expected_cost = None if stake is None else len(tickets) * stake
+    assert plan["cost_yen"] == expected_cost, (where, plan["cost_yen"], len(tickets))
 
 
 # --------------------------------------------------------------------------- the chosen plan
