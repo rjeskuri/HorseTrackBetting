@@ -408,30 +408,46 @@ def _build_exotic_candidates_and_gate1(
 
     boards_by_pool: dict[str, list[pd.DataFrame]] = {"FORECAST": [], "TRIO": []}
     finals_by_pool: dict[str, list[pd.DataFrame]] = {"FORECAST": [], "TRIO": []}
-    for pool in ("FORECAST", "TRIO"):
-        for yr in years:
-            rp = race_post_by_year.get(yr, {})
-            if not rp:
-                continue
-            yb = eer._load_tn_exotic_boards_year(
-                pool,
-                yr,
-                rp,
-                dev_days=dev_days_by_year[yr],
-                decisions=("T-3",),
-                lag=lags[pool],
+    board_tasks = [
+        (pool, yr, race_post_by_year[yr], dev_days_by_year[yr], lags[pool])
+        for pool in ("FORECAST", "TRIO")
+        for yr in years
+        if race_post_by_year.get(yr)
+    ]
+    if len(board_tasks) > 1 and sys.platform == "linux":
+        log(f"[v3-exotics] loading {len(board_tasks)} Team-Nave (pool, year) boards in parallel...")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(board_tasks))) as ex_b:
+            loaded_yb = list(
+                ex_b.map(
+                    lambda t: (
+                        t[0],
+                        eer._load_tn_exotic_boards_year(
+                            t[0], t[1], t[2], dev_days=t[3], decisions=("T-3",), lag=t[4]
+                        ),
+                    ),
+                    board_tasks,
+                )
             )
-            p_df = yb.priced_d["T-3"]
-            if not p_df.empty:
-                s_df = yb.scratched_d["T-3"]
-                if not s_df.empty:
-                    p_df = p_df.merge(
-                        s_df.assign(_scr=True), on=["race_id", "combination"], how="left"
-                    )
-                    p_df = p_df[p_df["_scr"].isna()].drop(columns=["_scr"])
-                boards_by_pool[pool].append(p_df)
-            if not yb.final_odds.empty:
-                finals_by_pool[pool].append(yb.final_odds)
+    else:
+        loaded_yb = [
+            (
+                t[0],
+                eer._load_tn_exotic_boards_year(
+                    t[0], t[1], t[2], dev_days=t[3], decisions=("T-3",), lag=t[4]
+                ),
+            )
+            for t in board_tasks
+        ]
+    for pool, yb in loaded_yb:
+        p_df = yb.priced_d["T-3"]
+        if not p_df.empty:
+            s_df = yb.scratched_d["T-3"]
+            if not s_df.empty:
+                p_df = p_df.merge(s_df.assign(_scr=True), on=["race_id", "combination"], how="left")
+                p_df = p_df[p_df["_scr"].isna()].drop(columns=["_scr"])
+            boards_by_pool[pool].append(p_df)
+        if not yb.final_odds.empty:
+            finals_by_pool[pool].append(yb.final_odds)
 
     leg_by_race: dict[str, tuple[np.ndarray, tuple[float, float], np.ndarray]] = {}
     if legacy_runners_t3 is not None and not legacy_runners_t3.empty:
@@ -628,16 +644,16 @@ def _build_exotic_candidates_and_gate1(
             sub_h["p_leg_b"] = p_blend_leg[sc_hit]
             sub_h = sub_h.drop_duplicates("race_id", keep="first")
             m_cl = pd.Series(
-                sub_h["race_date"].astype(str) + ":" + sub_h["venue"].astype(str),
-                index=sub_h["race_id"].astype(str),
+                (sub_h["race_date"].astype(str) + ":" + sub_h["venue"].astype(str)).to_numpy(),
+                index=sub_h["race_id"].astype(str).to_numpy(),
             )
             ll_0a = pd.Series(
                 -np.log(np.clip(sub_h["p_0a_b"].to_numpy(float), 1e-12, 1.0)),
-                index=sub_h["race_id"].astype(str),
+                index=sub_h["race_id"].astype(str).to_numpy(),
             )
             ll_qp = pd.Series(
                 -np.log(np.clip(sub_h["q_pool"].to_numpy(float), 1e-12, 1.0)),
-                index=sub_h["race_id"].astype(str),
+                index=sub_h["race_id"].astype(str).to_numpy(),
             )
             iv_qp = paired_bootstrap(
                 ll_qp - ll_0a, m_cl, n_boot=n_boot, level=level, seed=BOOTSTRAP_SEED + 31
@@ -660,11 +676,11 @@ def _build_exotic_candidates_and_gate1(
                 sh_l = sub_h.loc[ok_l]
                 ll_0a_l = pd.Series(
                     -np.log(np.clip(sh_l["p_0a_b"].to_numpy(float), 1e-12, 1.0)),
-                    index=sh_l["race_id"].astype(str),
+                    index=sh_l["race_id"].astype(str).to_numpy(),
                 )
                 ll_1307 = pd.Series(
                     -np.log(np.clip(sh_l["p_leg_b"].to_numpy(float), 1e-12, 1.0)),
-                    index=sh_l["race_id"].astype(str),
+                    index=sh_l["race_id"].astype(str).to_numpy(),
                 )
                 iv_1307 = paired_bootstrap(
                     ll_1307 - ll_0a_l,
