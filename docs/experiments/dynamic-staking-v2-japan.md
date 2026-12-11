@@ -33,7 +33,7 @@ Ticket #1371 (epic #1185). Family `japan-dynamic-staking-v2` (hypothesis `E1371`
 
 ## Execution
 
-Protocol, solver, settlement, runner, live bundle refresh, and CLI implemented under `#1371` for family `japan-dynamic-staking-v2` (12 frozen variants, development days only, zero holdout days opened). Private scored run outputs, paper replay ledgers, live bundle artifacts, and registry entries remain under `$HORSETRACK_DATA_DIR` (D21).
+Frozen as `japan-dynamic-staking-v2`, spec sha256 `af7c90956b5f8ff42e19237ce33145114f6340df5aabd8ebb9837752c5de993e` (scored run across `2022Q1–2026Q3`, 2026-12-10, 12 frozen variants, exit 0; development days only, zero holdout days opened). Private scored run outputs, paper replay ledgers, refreshed `live/2026-12-12-playbook/` bundle artifacts, and registry entries remain under `$HORSETRACK_DATA_DIR` (D21).
 
 ## Results
 
