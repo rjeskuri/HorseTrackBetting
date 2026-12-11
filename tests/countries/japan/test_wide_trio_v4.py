@@ -4,6 +4,8 @@ dilution settlement, and `¥40,000` bankroll-constrained concave-Kelly scaling (
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -203,3 +205,222 @@ def test_solve_40k_bankroll_scaling_parameters() -> None:
     assert 60_000.0 <= scaled["tau_yen"] <= 110_000.0
     assert 3_000 <= scaled["max_stake_yen"] <= 5_500
     assert scaled["max_stake_yen"] % 100 == 0
+
+
+def test_playbook_live_respects_bundle_trim_mode_and_40k_stake_cap(tmp_path: Path) -> None:
+    """`playbook_live.score_live_race` defaults `max_stake_yen` from `bundle.live_spec` (e.g.
+    `¥4,000`) when not overridden and applies `trim_mode='domain_structural'` before solving
+    stakes so trimmed cells reallocate cleanly to active sibling pools."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    from itertools import combinations
+
+    from horsetrack.countries.japan.bets import playbook_live as pl
+    from horsetrack.countries.japan.studies import dynamic_staking_v2 as ds2
+    from horsetrack.countries.japan.studies import regime_meta_calibrator as rmc
+
+    bundle_dir = tmp_path / "bundle"
+    (bundle_dir / "T-3").mkdir(parents=True, exist_ok=True)
+    (bundle_dir / "BET").mkdir(parents=True, exist_ok=True)
+
+    cont_cols = (
+        "flow_align",
+        "agree_score",
+        "payout_rate_boost",
+        "intraday_draw_ae",
+        "intraday_front_ae",
+        "kappa_pair_oof",
+    )
+    stride = 1 + 1 + len(rmc.HINGE_KNOTS)
+    n_cat = (
+        len(rmc.SUB_REGIMES)
+        + len(rmc.FINE_CLASSES)
+        + len(rmc.WEIGHT_TYPES)
+        + len(rmc.FILLY_LEVELS)
+        + len(rmc.RNO_BANDS)
+        + len(rmc.VENUE_TIERS)
+        + len(rmc.FIELD_BANDS)
+    )
+    p_dim = len(rmc.ODDS_BANDS) * stride + n_cat + len(cont_cols)
+    theta = np.zeros(p_dim, dtype=float)
+    for b_i, slp in enumerate((0.88, 0.82, 0.65, 0.35)):
+        theta[b_i * stride] = 1.0
+        theta[b_i * stride + 1] = slp
+    h_inv = np.eye(p_dim, dtype=float) * 0.0004
+    weights = {
+        p: {
+            "architecture": rmc.ARCH_CONT_2D_FULL_0AB,
+            "n_train": 600,
+            "fitted": True,
+            "mu_pool": 0.80 if p in ("WIN", "PLACE") else 0.775,
+            "sigma_resid_sq": 0.25,
+            "hinge_knots": list(rmc.HINGE_KNOTS),
+            "softplus_tau": float(rmc.SOFTPLUS_TAU),
+            "odds_bands": list(rmc.ODDS_BANDS),
+            "cont_cols": list(cont_cols),
+            "cont_means": [0.0] * len(cont_cols),
+            "cont_stds": [1.0] * len(cont_cols),
+            "cont_active": [True] * len(cont_cols),
+            "theta": [round(float(v), 6) for v in theta],
+            "h_inv": [[round(float(x), 8) for x in row] for row in h_inv],
+            "h_inv_diag": [round(float(v), 8) for v in np.diag(h_inv)],
+        }
+        for p in ds2.LOCKED_POOLS
+    }
+    depth_tbl = {p: {"default": 150_000_000.0} for p in ds2.LOCKED_POOLS}
+    (bundle_dir / "pool_depths_vhat.json").write_text(json.dumps(depth_tbl), encoding="utf-8")
+    for dec in ("T-3", "BET"):
+        (bundle_dir / dec / "regime_meta_calibrator.json").write_text(
+            json.dumps(weights), encoding="utf-8"
+        )
+        (bundle_dir / dec / "dual_stage_ordering_manifest.json").write_text(
+            json.dumps({"decision": dec, "median_gammas": [0.85, 0.72]}), encoding="utf-8"
+        )
+
+    spec = {
+        "family_id": "japan-dynamic-staking-v3",
+        "staking_version": "v3",
+        "pools": list(ds2.LOCKED_POOLS),
+        "excluded_pools": ["WIDE", "TRIO", "FORECAST"],
+        "two_pass_clock": {"T-3": list(ds2.LOCKED_POOLS)},
+        "min_stake_yen": 100,
+        "stake_step_yen": 100,
+        "max_stake_yen": 4_000,
+        "max_tickets_per_race": 6,
+        "max_win_dutch": 2,
+        "risk_scale_yen": 80_000.0,
+        "aggressive_risk_scale_yen": 80_000.0,
+        "moderate_risk_scale_yen": 60_000.0,
+        "recommended": {
+            "policy": ds2.POLICY_CONCAVE_KELLY_AGGRESSIVE,
+            "risk_scale_yen": 80_000.0,
+            "max_stake_yen": 4_000,
+            "max_win_dutch": 2,
+            "max_waku_dutch": 2,
+            "kappa_lcb": 0.0,
+        },
+    }
+    spec_path = bundle_dir / "live-spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    (bundle_dir / "manifest.json").write_text(json.dumps({"live_spec": spec}), encoding="utf-8")
+
+    def _rows_for(rid: str, ts_iso: str) -> list[dict[str, object]]:
+        rows: list[dict[str, object]] = []
+        w_map = {1: 3.4, 2: 4.6, 3: 6.2, 4: 8.5, 5: 11.0, 6: 16.0, 7: 24.0, 8: 38.0, 9: 55.0}
+        for h_no, od in w_map.items():
+            rows.append(
+                {
+                    "snapshot_utc": ts_iso,
+                    "fetched_utc": ts_iso,
+                    "source_update_utc": ts_iso,
+                    "race_id": rid,
+                    "pool": "WIN",
+                    "combination": str(h_no),
+                    "odds": od,
+                    "status_raw": "11時06分現在",
+                }
+            )
+            rows.append(
+                {
+                    "snapshot_utc": ts_iso,
+                    "fetched_utc": ts_iso,
+                    "source_update_utc": ts_iso,
+                    "race_id": rid,
+                    "pool": "PLACE",
+                    "combination": str(h_no),
+                    "odds": 2.1 if h_no <= 2 else 3.5,
+                    "odds_hi": 2.7 if h_no <= 2 else 4.8,
+                    "status_raw": "11時06分現在",
+                }
+            )
+        for a, b in combinations(range(1, 9), 2):
+            rows.append(
+                {
+                    "snapshot_utc": ts_iso,
+                    "fetched_utc": ts_iso,
+                    "source_update_utc": ts_iso,
+                    "race_id": rid,
+                    "pool": "BRACKET_QUINELLA",
+                    "combination": f"{a},{b}",
+                    "odds": 14.0 if (a, b) == (1, 2) else 45.0,
+                    "status_raw": "11時06分現在",
+                }
+            )
+        for a, b in combinations(range(1, 10), 2):
+            rows.append(
+                {
+                    "snapshot_utc": ts_iso,
+                    "fetched_utc": ts_iso,
+                    "source_update_utc": ts_iso,
+                    "race_id": rid,
+                    "pool": "QUINELLA",
+                    "combination": f"{a},{b}",
+                    "odds": 16.0 if (a, b) == (1, 2) else 50.0,
+                    "status_raw": "11時06分現在",
+                }
+            )
+        return rows
+
+    scores = {1: 2.3, 2: 1.9, 3: 0.4, 4: 0.1, 5: -0.3, 6: -0.6, 7: -1.0, 8: -1.3, 9: -1.5}
+    post = datetime(2026, 12, 12, 2, 0, tzinfo=timezone.utc)
+    ts_iso = (post - timedelta(seconds=185)).isoformat()
+    rid_c1 = "jra:2026-12-12:NAK:08"
+    rows_c1 = _rows_for(rid_c1, ts_iso)
+    meta_c1 = {
+        "surface": "dirt",
+        "race_class": "C1",
+        "race_class_raw": "3歳以上1勝クラス",
+        "is_jump": False,
+        "brackets": {i: min(i, 8) for i in range(1, 10)},
+        "horse_ids": {i: f"h{i:02d}" for i in range(1, 10)},
+    }
+
+    bundle_untrimmed = pl.load_playbook_bundle(bundle_dir)
+    slips_untrimmed = pl.score_live_race(
+        rid_c1,
+        post_utc=post,
+        odds_rows=rows_c1,
+        bundle=bundle_untrimmed,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        runner_scores=scores,
+        race_meta=meta_c1,
+    )
+    assert slips_untrimmed
+    assert all(s["max_stake_yen"] == 4_000 and s["stake_yen"] <= 4_000 for s in slips_untrimmed)
+    assert any(s["pool"] == "BRACKET_QUINELLA" for s in slips_untrimmed)
+
+    # Enable domain_structural fat-trim
+    spec["trim_mode"] = "domain_structural"
+    spec["recommended"]["trim_mode"] = "domain_structural"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    bundle_trimmed = pl.load_playbook_bundle(bundle_dir)
+
+    slips_trimmed = pl.score_live_race(
+        rid_c1,
+        post_utc=post,
+        odds_rows=rows_c1,
+        bundle=bundle_trimmed,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        runner_scores=scores,
+        race_meta=meta_c1,
+    )
+    assert slips_trimmed
+    assert all(s["pool"] != "BRACKET_QUINELLA" for s in slips_trimmed)
+    assert all(s["stake_yen"] <= 4_000 for s in slips_trimmed)
+
+    rid_r1_mdn = "jra:2026-12-12:NAK:01"
+    rows_r1 = _rows_for(rid_r1_mdn, ts_iso)
+    meta_r1_mdn = dict(meta_c1, race_class="maiden", race_class_raw="2歳未勝利", debut_share=0.50)
+    slips_r1_mdn = pl.score_live_race(
+        rid_r1_mdn,
+        post_utc=post,
+        odds_rows=rows_r1,
+        bundle=bundle_trimmed,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        runner_scores=scores,
+        race_meta=meta_r1_mdn,
+    )
+    assert slips_r1_mdn == []
