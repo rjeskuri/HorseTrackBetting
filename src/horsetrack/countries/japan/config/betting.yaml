@@ -23,6 +23,16 @@ placer_max_tests_per_day: 6
 # C - placer_margin_s: no submit click starts after D; the margin covers the click to the receipt.
 placer_close_s: 60
 placer_margin_s: 20
-# D19's owner's whitelist (amended 2026-12-01): the options (a played bet's decision) the placer may
-# submit as played bets. Only the owner edits this list; empty, the placer submits no played bet.
+# D19's owner's pool authorization & whitelist (amended 2026-12-01 and 2026-12-11, #1372): automated
+# 即PAT placement is authorized across all eight JRA bet types listed in placer_pools below, for any
+# option on placer_whitelist. Only the owner edits placer_whitelist; empty, the placer submits no played bet.
+placer_pools:
+  - WIN
+  - PLACE
+  - BRACKET_QUINELLA
+  - QUINELLA
+  - QUINELLA_PLACE
+  - FORECAST
+  - TRIO
+  - TIERCE
 placer_whitelist: []

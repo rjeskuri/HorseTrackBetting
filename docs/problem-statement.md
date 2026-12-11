@@ -585,14 +585,18 @@ Everything else in D19 is unchanged.
 
 Amended 2026-12-11 (owner; ticket #1372): played staking moves to uncapped race-day scaling (`day_cap_yen: null`,
 `flat_stake_yen: null` in `countries/japan/config/betting.yaml`) with variable per-ticket stakes on the JRA ¥100 grid
-from `min_stake_yen: 100` to `max_stake_yen: 10000`, sized mathematically on the fly via concave own-stake price-impact
-and intra-race + epistemic covariance utility across the locked 4-pool playbook (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
-`QUINELLA`), while higher-variance exotics (`FORECAST`, `TRIO`) remain shadow-tested until they clear paired
-incremental meeting-bootstrap and StepM gates. Hand-placed bets outside `[min_stake_yen, max_stake_yen]` are still
-recorded as facts and flagged `off_flat`. All 2026-12-01 即PAT safety guardrails remain intact (Keychain-only
-credentials, paper-by-default unless armed for the day, per-ticket `min_stake_yen..max_stake_yen` validation,
-test-bet limits of ¥100 and 6/day, one submission per key, purchase-history reconciliation with day kill switch,
-`placer_whitelist` owner-only, and hash-chained bet logging).
+from `min_stake_yen: 100` to `max_stake_yen: 10000` (proportionally scaled down when the owner deposits a smaller
+test bankroll for a day, e.g. `tau = ¥80,000, max_stake_yen = ¥4,000` for a `¥40,000` Saturday deposit), sized
+mathematically on the fly via concave own-stake price-impact and intra-race + epistemic covariance utility. Automated
+bet placement through the owner's own 即PAT account (as well as manual placement) is authorized across **all JRA bet
+types** (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE` / `WIDE`, `FORECAST` / Exacta, `TRIO`, and
+`TIERCE` / Trifecta; `placer_pools` in `countries/japan/config/betting.yaml`), removing any `WIN`-only or fixed 4-pool
+placement restriction so any bet type that clears the live EV-LCB and covariance solver gates may be placed.
+Hand-placed bets outside `[min_stake_yen, max_stake_yen]` are still recorded as facts and flagged `off_flat`. All
+2026-12-01 即PAT safety guardrails remain intact (Keychain-only credentials, paper-by-default unless armed for the day
+by the owner, per-ticket `min_stake_yen..max_stake_yen` validation, test-bet limits of ¥100 and 6/day, one submission
+per key, purchase-history reconciliation with day kill switch, `placer_whitelist` owner-only, and hash-chained bet
+logging).
 
 ## 7. Out of scope
 
@@ -614,7 +618,9 @@ What the brief fixes:
     2026-11-27 is unchanged.
   - Amended 2026-12-11 (owner; ticket #1372): played staking in `countries/japan/config/betting.yaml` uses uncapped
     race-day scaling (`day_cap_yen: null`, `flat_stake_yen: null`) with variable ¥100-grid stakes in
-    `[min_stake_yen: 100, max_stake_yen: 10000]` under the same 2026-12-01 即PAT guardrails.
+    `[min_stake_yen: 100, max_stake_yen: 10000]`, and automated 即PAT placement (as well as manual placement) is
+    authorized across all JRA bet types (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`,
+    `TRIO`, `TIERCE`) under the same 2026-12-01 即PAT guardrails.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
@@ -745,8 +751,9 @@ any change to a decision needs owner sign-off on a ticket.
   protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
   cross-pool-lead and absorption-interactions still cap at ¥30,000.
 - 2026-12-11: D19 amended by the owner (ticket #1372): "Update the betting yaml for uncapped scaling 10000 stakes.
-  Update any decision documents to match what our best models are showing." `countries/japan/config/betting.yaml` sets
-  `day_cap_yen: null`, `flat_stake_yen: null`, `min_stake_yen: 100`, and `max_stake_yen: 10000` for variable
-  concave-impact covariance staking on the JRA ¥100 grid across the locked 4-pool playbook (`WIN`, `PLACE`,
-  `BRACKET_QUINELLA`, `QUINELLA`), while keeping all 2026-12-01 即PAT safety guardrails, test-bet limits (¥100,
-  6/day), and D14/D21 boundaries unchanged.
+  Update any decision documents to match what our best models are showing" and "automatic bet placement can happen
+  across all bet types." `countries/japan/config/betting.yaml` sets `day_cap_yen: null`, `flat_stake_yen: null`,
+  `min_stake_yen: 100`, `max_stake_yen: 10000`, and `placer_pools` covering all eight JRA bet types (`WIN`, `PLACE`,
+  `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`) for variable concave-impact
+  covariance staking and automated 即PAT placement on the JRA ¥100 grid, while keeping all 2026-12-01 即PAT safety
+  guardrails, test-bet limits (¥100, 6/day), and D14/D21 boundaries unchanged.

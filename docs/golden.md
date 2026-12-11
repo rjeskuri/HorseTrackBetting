@@ -235,10 +235,12 @@ stages (all empirical figures, confidence intervals, SPA/StepM tests and variant
    via `takeout.race_takeout`.
 3. **Why the immediate race-day playbook locked four pools and moved from flat either/or picks to 2D calibration and
    covariance staking (`#1346`, `#1358`–`#1360`, `#1364`, `#1365`, `#1370`–`#1372`):**
-   - **4-pool playbook universe (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`):** owner scope (2026-12-10) locked
-     the immediate Saturday race-day universe to the four `20%–22.5%`-takeout single- and pair-outcome pools,
-     keeping `WIDE`, `FORECAST` (Exacta) and `TRIO` on the research track so higher-takeout (`25%`) or higher
-     per-ticket payoff dispersion does not dilute multi-venue capital allocation.
+   - **Multi-pool playbook universe & all-pool automated placement (`#1346` -> `#1372`):** initial race-day scope
+     (2026-12-10) focused on the four `20%–22.5%`-takeout pools (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`);
+     on 2026-12-11 (`#1372`, amending D19), the owner authorized automated 即PAT placement across **all eight JRA bet
+     types** (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE` / `WIDE`, `FORECAST`, `TRIO`, `TIERCE`)
+     so any bet type clearing the causal EV-LCB and 7-pool concave-covariance utility gates (`wide_trio_v4`) may enter
+     the live race-day basket.
    - **Causal two-pass (`T-3 -> BET`) multi-pool and within-pool combinations (`#1358`, `#1360`, `#1364`):** rather
      than forcing an either/or single-pool bet per race, two-pass routing commits `T-3`-eligible tickets (`WIN`,
      `BRACKET_QUINELLA` under late-flow/adverse-selection gates) and evaluates `BET` additions (`PLACE`, `QUINELLA`)
@@ -577,9 +579,10 @@ Japan models (`countries/japan/models/`)
   wheeling, joint `S_pool` + exact `payout_rate_race` dilution, `¥10,000` vs `¥20,000` caps, 3-venue race-day
   outlay/drawdown profile, and private live Saturday bundle v2 refresh; private `reports/dynamic-staking-v2/`.
 - `bets/playbook_live.py` (#1372, `horsetrack japan playbook-live`): live race-day playbook scorer and hash-chained
-  shadow-log writer across the locked 4-pool universe (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`), paired with
-  `bets/pat.py`'s paper-only multi-pool/multi-tab cart benchmark (`horsetrack japan bets pat bench`) and 1Hz JRA
-  sentinel poller (`jra_multipool_sentinel`).
+  shadow-log writer across all active JRA bet types (4-pool core `WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA` plus
+  validated `QUINELLA_PLACE` / `TRIO` overlays under D19's 2026-12-11 all-pool automated placement authorization),
+  paired with `bets/pat.py`'s paper-only multi-pool/multi-tab cart benchmark (`horsetrack japan bets pat bench`) and
+  1Hz JRA sentinel poller (`jra_multipool_sentinel`).
 
 Japan betting and bets
 - `countries/japan/betting/`: `formations.py` (#139), `plans.py` (#815), `day_cap.py` (#1066: which research

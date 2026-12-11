@@ -1888,7 +1888,7 @@ def score_live_race(
     pass_horizon: str,
     as_of_utc: datetime,
     policy: str = "aggressive",
-    max_stake_yen: int = 10_000,
+    max_stake_yen: int | None = None,
     kappa_lcb: float | None = None,
     prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
     runner_scores: Mapping[int | str, float] | None = None,
@@ -1909,7 +1909,12 @@ def score_live_race(
         raise ValueError(
             f"unknown pass_horizon {pass_horizon!r}; expected one of {tuple(PASS_HORIZONS)}"
         )
-    user_policy, ds2_policy, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
+    eff_max_stake = (
+        int(bundle.live_spec.get("max_stake_yen", 10_000))
+        if max_stake_yen is None
+        else max_stake_yen
+    )
+    user_policy, ds2_policy, cap_yen = _validate_policy_and_cap(policy, eff_max_stake)
     override_kappa = _validate_kappa_lcb(kappa_lcb)
     race_date_str, venue, race_no = _parse_race_id_parts(race_id)
     post_dt = _utc_dt(post_utc)
@@ -2651,6 +2656,29 @@ def score_live_race(
             0.0,
         )
 
+    trim_mode = str(
+        rec.get("trim_mode", bundle.live_spec.get("trim_mode", "none")) or "none"
+    ).strip()
+    if trim_mode and trim_mode != "none":
+        from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
+
+        trim_rule = wtv4.fit_embargoed_trim_rule_oof(
+            pd.DataFrame(), target_quarter="2099Q4", trim_mode=trim_mode
+        )
+        is_r12_dmdn = bool(race_no <= 2 and sub_regime == "maiden_high_debut:dirt")
+        cands = wtv4.filter_race_candidates_by_trim_rule(
+            cands, trim_rule, is_r12_dirt_maiden=is_r12_dmdn
+        )
+        if cands.empty:
+            return _ret_empty()
+        if override_kappa is None and isinstance(raw_k_pool, Mapping):
+            kappa_vec = np.array(
+                [float(raw_k_pool.get(str(p), eff_kappa_lcb)) for p in cands["pool"]],
+                dtype=float,
+            )
+        else:
+            kappa_vec = np.full(len(cands), eff_kappa_lcb, dtype=float)
+
     max_tickets = int(bundle.live_spec.get("max_tickets_per_race", ds2.DEFAULT_MAX_TICKETS))
     max_win_dutch = int(
         rec.get("max_win_dutch", bundle.live_spec.get("max_win_dutch", ds2.DEFAULT_MAX_WIN_DUTCH))
@@ -3016,7 +3044,7 @@ def score_live_day(
     day_dir: Path | None = None,
     venues: Sequence[str] | None = None,
     policy: str = "aggressive",
-    max_stake_yen: int = 10_000,
+    max_stake_yen: int | None = None,
     kappa_lcb: float | None = None,
     log_path: Path | None = None,
     dry_run: bool = False,
@@ -3038,7 +3066,10 @@ def score_live_day(
     is never re-scored on later polls and its committed slips are reused verbatim in both
     `result["tickets"]` and `BET`-pass covariance conditioning.
     """
-    user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
+    if max_stake_yen is not None:
+        user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
+    else:
+        user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(policy, 10_000)
     override_kappa = _validate_kappa_lcb(kappa_lcb)
     as_of_dt = _utc_dt(as_of_utc)
 
@@ -3047,6 +3078,10 @@ def score_live_day(
         _assert_outside_repo(target_log)
 
     active_bundle = bundle if bundle is not None else load_playbook_bundle(bundle_dir)
+    if max_stake_yen is None:
+        user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(
+            policy, int(active_bundle.live_spec.get("max_stake_yen", 10_000))
+        )
     resolved_day_dir = snapshot.jra_day_dir(race_date, day_dir)
     active_venues = _discover_venues(resolved_day_dir, venues)
 
@@ -3354,9 +3389,12 @@ def playbook_live_command(
         typer.Option("--policy", help="Staking policy: aggressive, moderate, or flat_1000."),
     ] = "aggressive",
     max_stake_yen: Annotated[
-        int,
-        typer.Option("--max-stake-yen", help="Per-ticket cap in yen (10000 or 20000, ¥100 step)."),
-    ] = 10_000,
+        int | None,
+        typer.Option(
+            "--max-stake-yen",
+            help="Per-ticket cap in yen (¥100 step; defaults to bundle live-spec).",
+        ),
+    ] = None,
     kappa_lcb: Annotated[
         float | None,
         typer.Option(
