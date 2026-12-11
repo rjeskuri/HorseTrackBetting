@@ -1660,6 +1660,11 @@ def solve_race_stakes_v4(
 
     cov_cols = [c for c in ("pool", "ticket_key", "sd_ticket", "horse_ids") if c in sub_df.columns]
     prior_cross_vec = np.zeros(m_s, dtype=float)
+    if prior_df is not None and precomputed_cov is not None:
+        raise ValueError(
+            "solve_race_stakes_v4 cannot combine precomputed_cov with non-empty prior_tickets; "
+            "pass precomputed_cov=None so joint cross-covariance is computed"
+        )
     if prior_df is not None and precomputed_cov is None:
         p_cov = pd.DataFrame(
             {

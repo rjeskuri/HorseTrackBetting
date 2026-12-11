@@ -36,6 +36,9 @@ the day's card (`{"card": <the day's spine rows>}`).
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -551,6 +554,27 @@ def _take(values: pd.Series, index: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------------------------
 
 
+_LIVE_BLOCK_OVERLAY: ContextVar[dict[str, pd.DataFrame] | None] = ContextVar(
+    "_LIVE_BLOCK_OVERLAY", default=None
+)
+
+
+@contextmanager
+def live_block_overlay(blocks: Mapping[str, pd.DataFrame]) -> Iterator[None]:
+    """Temporarily overlay live race-day runner block rows (`card`, `card_going`, `card_weights`)
+    for races not yet ingested into historical `frame/runners/<block>/<year>.parquet` files."""
+    token = _LIVE_BLOCK_OVERLAY.set({str(k): v.copy() for k, v in blocks.items()})
+    try:
+        yield
+    finally:
+        _LIVE_BLOCK_OVERLAY.reset(token)
+
+
+def get_live_block_overlay(block: str) -> pd.DataFrame | None:
+    active = _LIVE_BLOCK_OVERLAY.get()
+    return None if active is None else active.get(block)
+
+
 def _block_rows(
     block: str, columns: list[str], keys: pd.DataFrame, years: set[int], *, required: bool
 ) -> pd.DataFrame:
@@ -560,10 +584,11 @@ def _block_rows(
     keys = keys.loc[:, list(KEYS)].astype(str).reset_index(drop=True)
     wanted = pa.array(sorted(set(keys["race_id"])), pa.string())
     tables = []
+    overlay = get_live_block_overlay(block)
     for year in sorted(years):
         path = frame_dir() / "runners" / block / f"{year}.parquet"
         if not path.is_file():
-            if required:
+            if required and overlay is None:
                 build = f"horsetrack japan frame build --year {year} --block {block}"
                 raise FileNotFoundError(f"{path} is missing: `{build}`")
             continue
@@ -572,6 +597,12 @@ def _block_rows(
             path, columns=[*KEYS, *columns], filters=ds.field("race_id").isin(wanted)
         )
         tables.append(found.to_pandas())
+    if overlay is not None and not overlay.empty:
+        ov = overlay.copy().astype({k: str for k in KEYS if k in overlay.columns})
+        for col_req in [*KEYS, *columns]:
+            if col_req not in ov.columns:
+                ov[col_req] = np.nan
+        tables.append(ov[[*KEYS, *columns]])
     if not tables:
         return keys.reindex(columns=[*KEYS, *columns])
     found = pd.concat(tables, ignore_index=True).astype({k: str for k in KEYS})

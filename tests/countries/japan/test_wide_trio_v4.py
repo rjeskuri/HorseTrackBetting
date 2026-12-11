@@ -853,3 +853,184 @@ def test_v4_two_pass_prior_trio_covariance_and_live_feature_enrichment() -> None
     ):
         assert col_expected in mkt_live.columns
         assert mkt_live[col_expected].notna().any(), f"expected non-null {col_expected}"
+
+
+def test_council_remediation_jma_joa_asof_cards_and_v4_guard(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """Council remediation checks for Astra #6, #7, #8, #15 and Fable M7:
+    1. `resolve_live_track_going_and_weather` reads JMA `values.jsonl` via `venue_stations(venue)`.
+    2. `_update_live_jrdb_market_gaps` computes registered `jrdb_joa_base_odds_log_ratio` and
+       `jrdb_joa_cid_rank_gap` feature names.
+    3. `load_venue_cards(..., as_of_utc=...)` filters out snapshots after `as_of_utc`, and cached
+       `win_ln_share_t3` on a real 13-concept frame does NOT disable per-pass live weigh-in /
+       market refresh.
+    4. `solve_race_stakes_v4` rejects combining `precomputed_cov` with non-empty `prior_tickets`."""
+    import gzip
+    import json
+    from datetime import date, datetime, timezone
+
+    import pytest
+
+    from horsetrack.core import paths
+    from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+    from horsetrack.countries.japan.bets import playbook_live as pl
+    from horsetrack.countries.japan.jma import live as jma_live
+    from horsetrack.countries.japan.jma import stations as jma_stations
+
+    data_root = tmp_path / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(data_root))
+
+    # 1. JMA live values.jsonl via venue_stations("NAK")
+    nak_st = jma_stations.venue_stations("NAK")[0]
+    w_store = jma_live.default_store()
+    w_store.mkdir(parents=True, exist_ok=True)
+    rec_w = {
+        "station_id": nak_st,
+        "interval_end_utc": "2026-12-12T00:30:00+00:00",
+        "field": "precipitation_mm",
+        "value": 1.5,
+        "quality": 0,
+        "seen_utc": "2026-12-12T00:35:00+00:00",
+    }
+    (w_store / jma_live.VALUES_FILE).write_text(json.dumps(rec_w) + "\n", encoding="utf-8")
+    _g_map, w_map = lbf.resolve_live_track_going_and_weather(
+        date(2026, 12, 12),
+        as_of_utc=datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc),
+    )
+    assert "NAK" in w_map and w_map["NAK"]["precipitation_mm"] == 1.5
+
+    # 2. Registered JOA market-gap feature names
+    joa_df = pd.DataFrame(
+        {
+            "horse_no": [1, 2, 3],
+            "jrdb_joa_base_odds": [4.0, 6.0, 10.0],
+            "jrdb_joa_cid": [65.0, 58.0, 51.0],
+            "jrdb_joa_ls_index": [60.0, 62.0, 49.0],
+        }
+    )
+    joa_upd = pl._update_live_jrdb_market_gaps(
+        joa_df, horse_nos=[1, 2, 3], win_odds={1: 2.0, 2: 6.0, 3: 5.0}
+    )
+    assert np.isclose(float(joa_upd["jrdb_joa_base_odds_log_ratio"].iloc[0]), np.log(4.0 / 2.0))
+    assert "jrdb_joa_cid_rank_gap" in joa_upd.columns
+    assert np.all(np.isfinite(joa_upd["jrdb_joa_cid_rank_gap"].to_numpy(float)))
+
+    # 3. Causal `as_of_utc` filter on `load_venue_cards` + live weigh-in refresh with cached t3
+    day_dir = tmp_path / "day"
+    day_dir.mkdir(parents=True, exist_ok=True)
+    rid_c = "jra:2026-12-12:NAK:06"
+    card_gz = day_dir / "NAK.cards.jsonl.gz"
+    card_lines = [
+        {
+            "table": "races",
+            "race_id": rid_c,
+            "snapshot_utc": "2026-12-12T01:00:00+00:00",
+            "surface": "turf",
+        },
+        {
+            "table": "racecard_runners",
+            "race_id": rid_c,
+            "horse_no": 1,
+            "horse_id": "2023100001",
+            "bracket": 1,
+            "snapshot_utc": "2026-12-12T01:00:00+00:00",
+            "horse_wt_kg": None,
+        },
+        {
+            "table": "racecard_runners",
+            "race_id": rid_c,
+            "horse_no": 1,
+            "horse_id": "2023100001",
+            "bracket": 1,
+            "snapshot_utc": "2026-12-12T03:00:00+00:00",
+            "horse_wt_kg": 484.0,
+            "is_scratched": True,
+        },
+    ]
+    with gzip.open(card_gz, "wt", encoding="utf-8") as fh:
+        for row_c in card_lines:
+            fh.write(json.dumps(row_c) + "\n")
+    early_cards = pl.load_venue_cards(
+        day_dir, "NAK", as_of_utc=datetime(2026, 12, 12, 2, 0, tzinfo=timezone.utc)
+    )
+    assert early_cards[rid_c]["runner_weights"] == {}
+    assert early_cards[rid_c]["scratched_runners"] == []
+    late_cards = pl.load_venue_cards(
+        day_dir, "NAK", as_of_utc=datetime(2026, 12, 12, 3, 5, tzinfo=timezone.utc)
+    )
+    assert late_cards[rid_c]["runner_weights"][1][0] == 484.0
+    assert late_cards[rid_c]["scratched_runners"] == [1]
+
+    cached_rf = pd.DataFrame(
+        [
+            {
+                "race_id": rid_c,
+                "horse_no": 1,
+                "horse_id": "2023100001",
+                "bracket": 1,
+                "win_ln_share_t3": -1.20,
+                "body_wt_kg": np.nan,
+                "_bw_newest_prev": 480.0,
+                "_bw_mean_shift": 0.0,
+                "_bw_spread": 4.0,
+                "_bw_count": 3,
+            },
+            {
+                "race_id": rid_c,
+                "horse_no": 2,
+                "horse_id": "2023100002",
+                "bracket": 2,
+                "win_ln_share_t3": -1.10,
+                "body_wt_kg": 466.0,
+            },
+        ]
+    )
+    aligned_cached = pl._align_live_runner_features(
+        cached_rf,
+        race_id=rid_c,
+        horse_nos=[1, 2],
+        horse_ids=["2023100001", "2023100002"],
+        brackets_list=[1, 2],
+        q_win_arr=np.array([0.55, 0.45]),
+        q_win_t10_map={},
+        bias=pl.IntradayTrackBias(0, 0.0, 0.0),
+        draw_ae_by_h={1: 0.0, 2: 0.0},
+        front_ae_by_h={1: 0.0, 2: 0.0},
+        venue="NAK",
+        race_no=6,
+        race_date_str="2026-12-12",
+        meta={"runner_weights": {1: (484.0, 99.0)}},
+        pass_horizon="BET",
+    )
+    # Exact body_weight.py formula uses `kg - _bw_newest_prev` (484 - 480 = +4.0, NOT 99.0)!
+    assert float(aligned_cached["body_wt_kg"].iloc[0]) == 484.0
+    assert float(aligned_cached["body_wt_change_kg"].iloc[0]) == 4.0
+    assert float(aligned_cached["body_wt_z"].iloc[0]) == 1.0
+
+    # 4. solve_race_stakes_v4 rejects precomputed_cov + prior_tickets combination
+    dummy_cands = pd.DataFrame(
+        [
+            {
+                "pool": "PLACE",
+                "ticket_key": "h01",
+                "horse_ids": "h01",
+                "odds_eff_d": 2.0,
+                "ev_meta_post": 1.15,
+                "se_meta_est": 0.05,
+                "sd_ticket": 1.2,
+                "v_hat_pool": 10_000_000.0,
+                "payout_rate_race": 0.80,
+                "is_jump": False,
+                "floor_bound": False,
+            }
+        ]
+    )
+    dummy_prior = pd.DataFrame([{"pool": "WIN", "ticket_key": "h01", "stake_yen": 500.0}])
+    with pytest.raises(ValueError, match="precomputed_cov"):
+        wtv4.solve_race_stakes_v4(
+            dummy_cands,
+            precomputed_cov=np.array([[1.0]]),
+            prior_tickets=dummy_prior,
+        )

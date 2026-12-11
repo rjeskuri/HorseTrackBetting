@@ -40,13 +40,16 @@ environment, a command line, a log, an exception or a screenshot (none is taken)
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
+import os
 import re
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -183,6 +186,7 @@ class PlacerLimits:
         "TRIO",
         "TIERCE",
     )
+    paper_only_whitelist: bool = False
 
 
 @dataclass(frozen=True)
@@ -341,18 +345,54 @@ def timing_path(day: date) -> Path:
     return _bets_dir() / "pat-timing" / f"{day.isoformat()}.jsonl"
 
 
-def arm_day(day: date, *, now: datetime) -> Path:
-    """Arm ``day`` until the end of its JST day: run locally or remotely (``pat arm``)."""
+def placer_lock_path(day: date) -> Path:
+    return bet_log_path(day).with_suffix(".placer.lock")
+
+
+@contextmanager
+def _acquire_placer_lock(day: date) -> Iterator[Path]:
+    """Acquire an exclusive non-blocking process/fd lock for `day` so two competing placer
+    sessions can never race past duplicate checks or double-submit to 即PAT (Astra #3)."""
+    lock_file = placer_lock_path(day)
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise PatError(
+            f"another 即PAT placer process already holds the day lock {lock_file}"
+        ) from None
+    try:
+        yield lock_file
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def arm_day(
+    day: date,
+    *,
+    now: datetime,
+    whitelist: Sequence[str] = (),
+) -> Path:
+    """Arm ``day`` until the end of its JST day (``pat arm``), optionally recording owner-approved
+    per-day ``whitelist`` option IDs (``--allow playbook_v4``) that auto-expire with the day."""
     expires = _day_end(day)
     if now >= expires:
         raise PatError(f"{day.isoformat()} has ended in Tokyo: it cannot be armed")
+    clean_wl = [str(opt).strip() for opt in whitelist if str(opt).strip()]
     path = arm_path(day)
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
+    record: dict[str, Any] = {
         "day": day.isoformat(),
         "expires_utc": expires.isoformat(),
         "armed_utc": now.astimezone(UTC).isoformat(),
     }
+    if clean_wl:
+        record["whitelist"] = list(dict.fromkeys(clean_wl))
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     return path
 
@@ -390,6 +430,20 @@ def is_armed(day: date, *, now: datetime) -> bool:
     return expires is not None and now < min(expires, _day_end(day))
 
 
+def armed_whitelist(day: date, *, now: datetime) -> tuple[str, ...]:
+    """Per-day owner-approved option IDs recorded in ``arm_path(day)`` while ``is_armed`` holds."""
+    if not is_armed(day, now=now):
+        return ()
+    try:
+        record = json.loads(arm_path(day).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    raw_wl = record.get("whitelist") if isinstance(record, dict) else None
+    if not isinstance(raw_wl, list):
+        return ()
+    return tuple(str(x).strip() for x in raw_wl if isinstance(x, str) and str(x).strip())
+
+
 # ---------------------------------------------------------------- limits
 
 
@@ -408,7 +462,9 @@ def _whole_or_none(raw: Mapping[str, Any], key: str) -> int | None:
 
 def load_placer_limits() -> PlacerLimits:
     """The day cap and stake limits, the test stake, the day's test bets, 即PAT's close and the
-    cutoff's margin, and the owner's whitelist, from countries/japan/config/betting.yaml."""
+    cutoff's margin, and the owner's whitelist, read fresh from betting.yaml."""
+    if hasattr(load_country_yaml, "cache_clear"):
+        load_country_yaml.cache_clear()
     raw = load_country_yaml(COUNTRY, "betting")
     whitelist = raw.get("placer_whitelist") or []
     if not isinstance(whitelist, list) or not all(isinstance(x, str) for x in whitelist):
@@ -453,18 +509,35 @@ def load_placer_limits() -> PlacerLimits:
     )
 
 
+def _effective_disk_limits(day: date, *, now: datetime) -> PlacerLimits:
+    """Load fresh on-disk ``betting.yaml`` limits plus any non-expired per-day ``pat arm --allow``
+    whitelist recorded in ``arm_path(day)``."""
+    base = load_placer_limits()
+    extra = armed_whitelist(day, now=now)
+    if not extra:
+        return base
+    merged = tuple(dict.fromkeys((*base.whitelist, *extra)))
+    return replace(base, whitelist=merged)
+
+
 def resolve_playbook_limits(
     day: date, *, decision: str, now: datetime
 ) -> tuple[PlacerLimits, bool]:
     """Reload ``betting.yaml`` and ``is_armed(day, now=now)`` dynamically before each race:
-    - When armed, enforces the exact on-disk ``placer_whitelist`` (zero paper-mode leakage).
-    - When unarmed, permits ``decision`` in-memory for paper rehearsal only."""
-    base_limits = load_placer_limits()
+    - When armed, enforces the exact on-disk ``placer_whitelist`` + per-day ``pat arm --allow``
+      authorization (zero paper-mode leakage).
+    - When unarmed, permits ``decision`` in-memory for paper rehearsal only, tagged with
+      ``paper_only_whitelist=True`` so ``attempt_basket`` reloads disk limits if remotely armed."""
     armed_now = is_armed(day, now=now)
+    base_limits = _effective_disk_limits(day, now=now) if armed_now else load_placer_limits()
     eff_limits = (
         base_limits
         if armed_now or decision in base_limits.whitelist
-        else replace(base_limits, whitelist=(*base_limits.whitelist, decision))
+        else replace(
+            base_limits,
+            whitelist=(*base_limits.whitelist, decision),
+            paper_only_whitelist=True,
+        )
     )
     return eff_limits, armed_now
 
@@ -672,6 +745,8 @@ class Placer:
         self.clock = clock
         self.limits = load_placer_limits() if limits is None else limits
         self._login_ok: datetime | None = None
+        self._holds_day_lock: bool = False
+        self.last_basket_timing: dict[str, Any] = {}
 
     # -------------------------------------------------- state on disk
 
@@ -1166,6 +1241,7 @@ class Placer:
         race_id = str(tickets[0].race_id) if tickets else ""
         total_yen = sum(int(t.stake_yen) for t in tickets)
         timing.update(outcome=outcome, reason=reason, receipt_no=receipt, total_yen=total_yen)
+        self.last_basket_timing = dict(timing)
         try:
             path = timing_path(self.day)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1264,139 +1340,130 @@ class Placer:
             "history_utc": None,
         }
 
-        reason = self._guard_basket(tk_tuple, decision, test)
-        if reason is not None:
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=REFUSED,
-                reason=reason,
-            )
+        lock_ctx = nullcontext() if self._holds_day_lock else _acquire_placer_lock(self.day)
+        with lock_ctx:
+            now_0 = self.clock.now()
+            armed = is_armed(self.day, now=now_0)
+            if armed and self.limits.paper_only_whitelist:
+                self.limits = _effective_disk_limits(self.day, now=now_0)
 
-        armed = is_armed(self.day, now=self.clock.now())
-        shown, failure = None, None
-        try:
-            self._login()
-            timing["login_ok_utc"] = _iso(self._login_ok)
-            start = self.clock.now()
-            timing["prefill_start_utc"] = _iso(start)
-            reuse_open_card = (
-                card_already_open
-                and getattr(self.driver, "_card_open", True)
-                and getattr(self.driver, "_race_id", None) == race_id
-            )
-            if not reuse_open_card:
-                self.driver.open_race_card(race_id)
-            for tk in tk_tuple:
-                self.driver.fill_basket_ticket(tk)
-            shown = self.driver.reach_basket_confirm(total_yen)
-            timing["slip_ready_utc"] = _iso(self.clock.now())
-        except PatError as exc:
-            failure = str(exc)
-        except Exception as exc:
-            failure = f"the basket was not filled ({type(exc).__name__})"
-        if failure is not None:
-            if self._login_ok is not None:
-                self._cancel()
-            self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=REFUSED,
-                reason=failure,
-            )
-            raise PatError(f"{race_id}: {failure}") from None
-
-        wrong = _basket_mismatch(shown, tk_tuple, close_utc=close_utc)
-        if wrong is not None:
-            self._cancel()
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=REFUSED,
-                reason=wrong,
-            )
-
-        late_reason = (
-            f"the cutoff {_iso(cut)} passed before the click" if self.clock.now() > cut else None
-        )
-        if not armed:
-            self._cancel()
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=PAPER,
-                reason=late_reason,
-            )
-        if late_reason is not None:
-            self._cancel()
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=CANCELLED,
-                reason=late_reason,
-            )
-
-        reason = self._guard_basket(tk_tuple, decision, test)
-        if reason is None and not is_armed(self.day, now=self.clock.now()):
-            reason = "the day's arming expired"
-        if reason is not None:
-            self._cancel()
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=REFUSED,
-                reason=reason,
-            )
-
-        written = None
-        try:
-            for intent in (PREPARED, SUBMITTING):
-                for tk in tk_tuple:
-                    self._log().record(self._basket_bet(tk, decision, test, intent))
-        except Exception as exc:
-            written = type(exc).__name__
-        if written is not None:
-            self._cancel()
-            raise PatError(
-                f"{race_id}: the basket intent was not written ({written}): nothing submitted"
-            ) from None
-
-        if self.clock.now() > cut:
-            self._cancel()
-            return self._finish_basket(
-                tk_tuple,
-                decision=decision,
-                test=test,
-                timing=timing,
-                outcome=REJECTED,
-                reason=f"not clicked: the cutoff {_iso(cut)} passed",
-            )
-
-        receipt, sub_failure, interrupted = None, None, None
-        timing["submit_utc"] = _iso(self.clock.now())
-        try:
-            receipt = str(self.driver.submit())
-            timing["receipt_utc"] = _iso(self.clock.now())
-            history = self.driver.history()
-            timing["history_utc"] = _iso(self.clock.now())
-            if not self._confirmed_basket(tk_tuple, receipt, history):
-                sub_failure = (
-                    f"投票内容照会 does not show all {len(tk_tuple)} lines of 受付番号 {receipt}"
+            reason = self._guard_basket(tk_tuple, decision, test)
+            if reason is not None:
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=REFUSED,
+                    reason=reason,
                 )
-        except PatRejected as exc:
-            if receipt is None:
+
+            shown, failure = None, None
+            try:
+                self._login()
+                timing["login_ok_utc"] = _iso(self._login_ok)
+                start = self.clock.now()
+                timing["prefill_start_utc"] = _iso(start)
+                reuse_open_card = (
+                    card_already_open
+                    and getattr(self.driver, "_card_open", True)
+                    and getattr(self.driver, "_race_id", None) == race_id
+                )
+                if not reuse_open_card:
+                    self.driver.open_race_card(race_id)
+                for tk in tk_tuple:
+                    self.driver.fill_basket_ticket(tk)
+                shown = self.driver.reach_basket_confirm(total_yen)
+                timing["slip_ready_utc"] = _iso(self.clock.now())
+            except PatError as exc:
+                failure = str(exc)
+            except Exception as exc:
+                failure = f"the basket was not filled ({type(exc).__name__})"
+            if failure is not None:
+                if self._login_ok is not None:
+                    self._cancel()
+                self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=REFUSED,
+                    reason=failure,
+                )
+                raise PatError(f"{race_id}: {failure}") from None
+
+            wrong = _basket_mismatch(shown, tk_tuple, close_utc=close_utc)
+            if wrong is not None:
+                self._cancel()
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=REFUSED,
+                    reason=wrong,
+                )
+
+            late_reason = (
+                f"the cutoff {_iso(cut)} passed before the click"
+                if self.clock.now() > cut
+                else None
+            )
+            armed_at_confirm = is_armed(self.day, now=self.clock.now())
+            if not armed and not armed_at_confirm:
+                self._cancel()
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=PAPER,
+                    reason=late_reason,
+                )
+            if not armed and armed_at_confirm:
+                if self.limits.paper_only_whitelist:
+                    self.limits = _effective_disk_limits(self.day, now=self.clock.now())
+            if late_reason is not None:
+                self._cancel()
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=CANCELLED,
+                    reason=late_reason,
+                )
+
+            if self.limits.paper_only_whitelist:
+                self.limits = _effective_disk_limits(self.day, now=self.clock.now())
+            reason = self._guard_basket(tk_tuple, decision, test)
+            if reason is None and not is_armed(self.day, now=self.clock.now()):
+                reason = "the day's arming expired"
+            if reason is not None:
+                self._cancel()
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=REFUSED,
+                    reason=reason,
+                )
+
+            written = None
+            try:
+                for intent in (PREPARED, SUBMITTING):
+                    for tk in tk_tuple:
+                        self._log().record(self._basket_bet(tk, decision, test, intent))
+            except Exception as exc:
+                written = type(exc).__name__
+            if written is not None:
+                self._cancel()
+                raise PatError(
+                    f"{race_id}: the basket intent was not written ({written}): nothing submitted"
+                ) from None
+
+            if self.clock.now() > cut:
                 self._cancel()
                 return self._finish_basket(
                     tk_tuple,
@@ -1404,38 +1471,65 @@ class Placer:
                     test=test,
                     timing=timing,
                     outcome=REJECTED,
-                    reason=str(exc) or "即PAT refused the purchase",
+                    reason=f"not clicked: the cutoff {_iso(cut)} passed",
                 )
-            sub_failure = f"投票内容照会 raised {type(exc).__name__}"
-        except Exception as exc:
-            step = "the submit" if receipt is None else "投票内容照会"
-            sub_failure = f"{step} raised {type(exc).__name__}"
-        except BaseException as exc:
-            sub_failure, interrupted = f"interrupted ({type(exc).__name__}) after the click", exc
 
-        if sub_failure is None:
-            return self._finish_basket(
+            receipt, sub_failure, interrupted = None, None, None
+            timing["submit_utc"] = _iso(self.clock.now())
+            try:
+                receipt = str(self.driver.submit())
+                timing["receipt_utc"] = _iso(self.clock.now())
+                history = self.driver.history()
+                timing["history_utc"] = _iso(self.clock.now())
+                if not self._confirmed_basket(tk_tuple, receipt, history):
+                    sub_failure = (
+                        f"投票内容照会 does not show all {len(tk_tuple)} "
+                        f"lines of 受付番号 {receipt}"
+                    )
+            except PatRejected as exc:
+                if receipt is None:
+                    self._cancel()
+                    return self._finish_basket(
+                        tk_tuple,
+                        decision=decision,
+                        test=test,
+                        timing=timing,
+                        outcome=REJECTED,
+                        reason=str(exc) or "即PAT refused the purchase",
+                    )
+                sub_failure = f"投票内容照会 raised {type(exc).__name__}"
+            except Exception as exc:
+                step = "the submit" if receipt is None else "投票内容照会"
+                sub_failure = f"{step} raised {type(exc).__name__}"
+            except BaseException as exc:
+                sub_failure, interrupted = (
+                    f"interrupted ({type(exc).__name__}) after the click",
+                    exc,
+                )
+
+            if sub_failure is None:
+                return self._finish_basket(
+                    tk_tuple,
+                    decision=decision,
+                    test=test,
+                    timing=timing,
+                    outcome=PLACED,
+                    reason=None,
+                    receipt=receipt,
+                )
+            self._trip(race_id, sub_failure)
+            res_unconf = self._finish_basket(
                 tk_tuple,
                 decision=decision,
                 test=test,
                 timing=timing,
-                outcome=PLACED,
-                reason=None,
+                outcome=UNCONFIRMED,
+                reason=sub_failure,
                 receipt=receipt,
             )
-        self._trip(race_id, sub_failure)
-        res_unconf = self._finish_basket(
-            tk_tuple,
-            decision=decision,
-            test=test,
-            timing=timing,
-            outcome=UNCONFIRMED,
-            reason=sub_failure,
-            receipt=receipt,
-        )
-        if interrupted is not None:
-            raise interrupted
-        return res_unconf
+            if interrupted is not None:
+                raise interrupted
+            return res_unconf
 
     def _open_submissions(self, records: list[dict]) -> list[dict]:
         """The day's open submissions, each its key's last submission line: a ``submitting`` with
@@ -1463,31 +1557,59 @@ class Placer:
         except Exception as exc:  # unread: nothing is reconciled, every one stays reserved
             log.warning("投票内容照会 was not read (%s): nothing reconciled", type(exc).__name__)
             history = []
-        claimed = {
-            receipt
-            for r in records
-            if r.get("source") == PLACER and r.get("attempt") == PLACED
-            for receipt in _receipts(r.get("note"))
-        }
+        claimed_entries: Counter[tuple[str, str, str, int, str]] = Counter()
+        for r in records:
+            if r.get("source") == PLACER and r.get("attempt") == PLACED:
+                for receipt_r in _receipts(r.get("note")):
+                    claimed_entries[
+                        (
+                            str(r["race_id"]),
+                            str(r["pool"]),
+                            str(r["combination"]).strip(),
+                            int(r["stake_yen"]),
+                            str(receipt_r).strip(),
+                        )
+                    ] += 1
+        history_counts: Counter[tuple[str, str, str, int, str]] = Counter(
+            (
+                str(p.race_id),
+                str(p.pool),
+                str(p.combination).strip(),
+                int(p.stake_yen),
+                str(p.receipt_no or "").strip(),
+            )
+            for p in history
+        )
         tripped = None
         for line in pending:
             receipts = _receipts(line.get("note"))
-            want = (line["race_id"], line["pool"], line["combination"], line["stake_yen"])
-            found = [
-                p
-                for p in history
-                if (p.race_id, p.pool, str(p.combination).strip(), int(p.stake_yen)) == want
-                and str(p.receipt_no).strip() not in claimed
-                and (not receipts or str(p.receipt_no).strip() in receipts)
-            ]
-            if len(found) == 1 and len(receipts) <= 1:
-                receipt = str(found[0].receipt_no).strip()
-                claimed.add(receipt)
+            want = (
+                str(line["race_id"]),
+                str(line["pool"]),
+                str(line["combination"]).strip(),
+                int(line["stake_yen"]),
+            )
+            unclaimed_receipts: list[str] = []
+            total_unclaimed = 0
+            for (r_id, pl_n, cmb, stk, rec_no), h_cnt in history_counts.items():
+                if (r_id, pl_n, cmb, stk) != want:
+                    continue
+                if receipts and rec_no not in receipts:
+                    continue
+                rem = h_cnt - claimed_entries[(r_id, pl_n, cmb, stk, rec_no)]
+                if rem > 0:
+                    unclaimed_receipts.append(rec_no)
+                    total_unclaimed += rem
+            if total_unclaimed == 1 and len(receipts) <= 1:
+                receipt = unclaimed_receipts[0]
+                claimed_entries[(*want, receipt)] += 1
                 note = f"reconciled from 投票内容照会; 受付番号 {receipt}"
                 self._log().record({**self._again(line, PLACED), "note": note})
                 log.info("%s: reconciled as placed (受付番号 %s)", line["race_id"], receipt)
             elif line["attempt"] == SUBMITTING:
-                why = f"not reconciled: 投票内容照会 shows {len(found)} unclaimed entries of it"
+                why = (
+                    f"not reconciled: 投票内容照会 shows {total_unclaimed} unclaimed entries of it"
+                )
                 self._log().record({**self._again(line, UNCONFIRMED), "note": why})
                 tripped = (line["race_id"], why)
         if tripped is not None:
@@ -2172,21 +2294,10 @@ class PlaywrightDriver:
             if race_id.count(":") >= 3
             else datetime.now(JST).date()
         )
-
-        def go() -> BasketShown:
-            if _vis(self._page, SELECTORS["total_input"]).count() == 0:
-                _vis(self._page, SELECTORS["finish"]).first.click()
-            _vis(self._page, SELECTORS["total_input"]).first.wait_for(state="visible")
-            expected_k = _STAGED_LINES_BY_PAGE.get(id(self._page), 0)
-            if expected_k > 0 and _is_real_ipat_card(self._page):
-                _vis(self._page, LINE_STAKE).nth(expected_k - 1).wait_for(
-                    state="visible", timeout=3_000
-                )
-            self._page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
-            _vis(self._page, SELECTORS["total_input"]).first.fill(str(total_yen))
-            return _read_basket_shown_on_page(self._page, day)
-
-        return self._step("reach basket confirm screen", go)
+        return self._step(
+            "reach basket confirm screen",
+            lambda: _reach_basket_confirm_on_page(self._page, total_yen, day),
+        )
 
 
 # ---------------------------------------------------------------- the commands
@@ -2217,23 +2328,32 @@ def _fail(exc: Exception) -> None:
 @pat_app.command("arm")
 def arm_command(
     day: Annotated[str, typer.Option("--day", help=DAY_HELP)],
+    allow: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow",
+            help="Owner-authorized decision option ID(s) for this day only (e.g. playbook_v4).",
+        ),
+    ] = None,
     yes: Annotated[
         bool, typer.Option("--yes", help="Arm without the prompt (for remote/SSH).")
     ] = False,
 ) -> None:
     """Arm a race day for real submissions until the end of its JST day (local or remote phone)."""
     race_day = _day(day)
+    allow_list = [a.strip() for a in (allow or []) if a.strip()]
     if not yes:
         typer.confirm(
             f"Arm {race_day.isoformat()}: `pat playbook` / `pat run` will submit real 即PAT bets?",
             abort=True,
         )
     try:
-        path = arm_day(race_day, now=datetime.now(UTC))
+        path = arm_day(race_day, now=datetime.now(UTC), whitelist=allow_list)
         stop = kill_switch_path(race_day)
     except (PatError, OSError, RuntimeError) as exc:
         _fail(exc)
-    typer.echo(f"armed {race_day.isoformat()} until the end of its JST day: {path}")
+    wl_note = f" (allowed: {', '.join(allow_list)})" if allow_list else ""
+    typer.echo(f"armed {race_day.isoformat()}{wl_note} until the end of its JST day: {path}")
     typer.echo(
         f"to revert to paper mode: horsetrack japan bets pat disarm --day {race_day.isoformat()}"
     )
@@ -2596,10 +2716,25 @@ _TRIO_SELECT_JS = r"""(args) => {
   for (const el of boxes) {
     if (el.checked) el.click();
   }
-  const numOf = (el) => {
+  const numOf = (el, colIdx) => {
+    if (typeof window !== 'undefined' && window.angular) {
+      try {
+        const sc = window.angular.element(el).scope();
+        const r = sc && sc.racer;
+        if (r && r.horseNum != null && !Number.isNaN(Number(r.horseNum))) {
+          return Number(r.horseNum);
+        }
+      } catch (_e) {}
+    }
     const src = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
     const mBracket = src.match(/\[([0-9]{1,2})\]/);
     if (mBracket) return Number(mBracket[1]);
+    if (colIdx) {
+      const mCol = (el.name || el.id || '').match(
+        new RegExp(`^(?:racer|horse|col)${colIdx}_?([0-9]{1,2})$`, 'i')
+      );
+      if (mCol) return Number(mCol[1]);
+    }
     const mTail = (el.name || el.id || '').match(/([0-9]{1,2})$/);
     return mTail ? Number(mTail[1]) : -1;
   };
@@ -2609,9 +2744,9 @@ _TRIO_SELECT_JS = r"""(args) => {
   });
   const c1 = colOf(1), c2 = colOf(2), c3 = colOf(3);
   if (c1.length > 0 && c2.length > 0 && c3.length > 0) {
-    const e1 = c1.find((el) => numOf(el) === a);
-    const e2 = c2.find((el) => numOf(el) === b);
-    const e3 = c3.find((el) => numOf(el) === c);
+    const e1 = c1.find((el) => numOf(el, 1) === a);
+    const e2 = c2.find((el) => numOf(el, 2) === b);
+    const e3 = c3.find((el) => numOf(el, 3) === c);
     if (!e1 || !e2 || !e3) return { ok: false, stage: 'three_col_not_found' };
     e1.click();
     e2.click();
@@ -2643,10 +2778,26 @@ _PAIR_SELECT_JS = r"""(args) => {
   for (const el of boxes) {
     if (el.checked) el.click();
   }
-  const numOf = (el) => {
+  const numOf = (el, colIdx) => {
+    if (typeof window !== 'undefined' && window.angular) {
+      try {
+        const sc = window.angular.element(el).scope();
+        const r = sc && sc.racer;
+        if (r) {
+          const v = isWaku ? (r.stallNum ?? r.horseNum) : (r.horseNum ?? r.stallNum);
+          if (v != null && !Number.isNaN(Number(v))) return Number(v);
+        }
+      } catch (_e) {}
+    }
     const src = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
     const mBracket = src.match(/\[([0-9]{1,2})\]/);
     if (mBracket) return Number(mBracket[1]);
+    if (colIdx) {
+      const mCol = (el.name || el.id || '').match(
+        new RegExp(`^(?:racer|waku|frame|bracket|horse|col)${colIdx}_?([0-9]{1,2})$`, 'i')
+      );
+      if (mCol) return Number(mCol[1]);
+    }
     const mTail = (el.name || el.id || '').match(/([0-9]{1,2})$/);
     return mTail ? Number(mTail[1]) : -1;
   };
@@ -2663,8 +2814,8 @@ _PAIR_SELECT_JS = r"""(args) => {
       : /horse2|racer2_|col2/i.test(m);
   });
   if (col1.length > 0 && col2.length > 0) {
-    const e1 = col1.find((el) => numOf(el) === a);
-    const e2 = col2.find((el) => numOf(el) === b);
+    const e1 = col1.find((el) => numOf(el, 1) === a);
+    const e2 = col2.find((el) => numOf(el, 2) === b);
     if (!e1 || !e2) return { ok: false, stage: 'two_col_not_found' };
     e1.click();
     e2.click();
@@ -2735,13 +2886,14 @@ class MultiPoolBoard:
     rows: tuple[dict[str, Any], ...]
     requests: int
     pair_refreshed: bool
+    all_pools_ready: bool = True
 
 
-def _min_pool_stamp(
+def _pool_stamps_by_pool(
     rows: Sequence[Mapping[str, Any]],
     pools: Sequence[str],
     race_date: date,
-) -> datetime | None:
+) -> dict[str, datetime]:
     by_pool: dict[str, datetime] = {}
     for row in rows:
         pool = str(row.get("pool") or "")
@@ -2760,8 +2912,17 @@ def _min_pool_stamp(
             prev = by_pool.get(pool)
             if prev is None or st_utc > prev:
                 by_pool[pool] = st_utc
-    if any(p not in by_pool for p in pools):
-        return min(by_pool.values()) if by_pool else None
+    return by_pool
+
+
+def _min_pool_stamp(
+    rows: Sequence[Mapping[str, Any]],
+    pools: Sequence[str],
+    race_date: date,
+) -> datetime | None:
+    by_pool = _pool_stamps_by_pool(rows, pools, race_date)
+    if not pools or any(p not in by_pool for p in pools):
+        return None
     return min(by_pool[p] for p in pools)
 
 
@@ -2776,10 +2937,12 @@ def jra_multipool_sentinel(
     """Rate-limited 4-pool JRA reader for ``(race_date, venue, race_no)``:
     - Cold start fetches ``(WIN, PLACE, BRACKET_QUINELLA, QUINELLA)`` and caches JRADB page cnames.
     - Subsequent 1Hz ticks fetch ONLY ``(WIN, PLACE)`` (1 HTTP request on the 単勝・複勝 page).
-    - Whenever the 単勝・複勝 minute stamp advances (or if a pair pool lagged on the previous tick),
-      immediately fetches ``(BRACKET_QUINELLA, QUINELLA)`` (+2 requests) and returns the combined
-      4-pool rows with ``stamp_utc`` set to the conservative minimum stamp across all 4 pools."""
+    - Whenever the 単勝・複勝 minute stamp advances (or if a pair pool lagged or was missing on the
+      previous tick), immediately fetches ``(BRACKET_QUINELLA, QUINELLA)`` (+2 requests) and returns
+      the combined rows with ``all_pools_ready=True`` ONLY when every required pool has a valid
+      timestamped board."""
     target_pools = tuple(pools)
+    wp_pools = tuple(p for p in target_pools if p in ("WIN", "PLACE")) or ("WIN", "PLACE")
     pair_pools = tuple(p for p in target_pools if p not in ("WIN", "PLACE"))
     links: dict[tuple[date, str, int], dict[str, op.Link]] = {}
     cached_pairs: list[dict[str, Any]] = []
@@ -2796,40 +2959,51 @@ def jra_multipool_sentinel(
                 links=links,
                 raw_pages="none",
             )
-            wp_rows = [r for r in cap_all.rows if r.get("pool") in ("WIN", "PLACE")]
+            wp_rows = [r for r in cap_all.rows if r.get("pool") in wp_pools]
             pair_rows = [r for r in cap_all.rows if r.get("pool") in pair_pools]
             cached_pairs[:] = pair_rows
-            state["wp_stamp"] = _min_pool_stamp(wp_rows, ("WIN", "PLACE"), race_date)
-            state["pair_stamp"] = _min_pool_stamp(pair_rows, pair_pools, race_date)
-            stamps = [s for s in (state["wp_stamp"], state["pair_stamp"]) if s is not None]
-            eff_stamp = min(stamps) if len(stamps) == 2 else (stamps[0] if stamps else None)
+            state["wp_stamp"] = _min_pool_stamp(wp_rows, wp_pools, race_date)
+            state["pair_stamp"] = (
+                _min_pool_stamp(pair_rows, pair_pools, race_date)
+                if pair_pools
+                else state["wp_stamp"]
+            )
+            stamps_map = _pool_stamps_by_pool(cap_all.rows, target_pools, race_date)
+            all_ready = bool(target_pools) and all(p in stamps_map for p in target_pools)
+            eff_stamp = (
+                min(stamps_map[p] for p in target_pools)
+                if all_ready
+                else (min(stamps_map.values()) if stamps_map else None)
+            )
             return MultiPoolBoard(
                 stamp_utc=eff_stamp,
                 rows=tuple(cap_all.rows),
                 requests=cap_all.requests,
                 pair_refreshed=True,
+                all_pools_ready=all_ready,
             )
 
         cap_wp = capture.capture_meeting(
             fetcher,
             race_date,
             venue,
-            ("WIN", "PLACE"),
+            wp_pools,
             races=[race_no],
             links=links,
             raw_pages="none",
         )
-        wp_stamp = _min_pool_stamp(cap_wp.rows, ("WIN", "PLACE"), race_date)
+        wp_stamp = _min_pool_stamp(cap_wp.rows, wp_pools, race_date)
         prev_wp = state["wp_stamp"]
         prev_pair = state["pair_stamp"]
-        need_pairs = (
+        need_pairs = bool(pair_pools) and (
             not cached_pairs
+            or prev_pair is None
             or (wp_stamp is not None and (prev_wp is None or wp_stamp > prev_wp))
-            or (wp_stamp is not None and (prev_pair is None or prev_pair < wp_stamp))
+            or (wp_stamp is not None and prev_pair < wp_stamp)
         )
         total_reqs = cap_wp.requests
         refreshed = False
-        if need_pairs and pair_pools:
+        if need_pairs:
             cap_pairs = capture.capture_meeting(
                 fetcher,
                 race_date,
@@ -2844,13 +3018,20 @@ def jra_multipool_sentinel(
             total_reqs += cap_pairs.requests
             refreshed = True
         state["wp_stamp"] = wp_stamp
-        stamps = [s for s in (state["wp_stamp"], state["pair_stamp"]) if s is not None]
-        eff_stamp = min(stamps) if len(stamps) == 2 else (stamps[0] if stamps else None)
+        combined_rows = tuple([*cap_wp.rows, *cached_pairs])
+        stamps_map = _pool_stamps_by_pool(combined_rows, target_pools, race_date)
+        all_ready = bool(target_pools) and all(p in stamps_map for p in target_pools)
+        eff_stamp = (
+            min(stamps_map[p] for p in target_pools)
+            if all_ready
+            else (min(stamps_map.values()) if stamps_map else None)
+        )
         return MultiPoolBoard(
             stamp_utc=eff_stamp,
-            rows=tuple([*cap_wp.rows, *cached_pairs]),
+            rows=combined_rows,
             requests=total_reqs,
             pair_refreshed=refreshed,
+            all_pools_ready=all_ready,
         )
 
     return read
@@ -3172,7 +3353,19 @@ def _cancel_purchase_list_on_page(page: Any) -> None:
         _vis(page, SELECTORS["menu_bet"]).first.wait_for(state="visible")
         return
     if _is_real_ipat_card(page):
-        if _vis(page, LINE_STAKE).count() > 0:
+        for _ in range(3):
+            if page.locator(LINE_STAKE).count() == 0:
+                break
+            if _vis(page, LINE_STAKE).count() == 0:
+                fin_btn = _vis(page, 'button:has-text("入力終了"):not([disabled])')
+                if fin_btn.count() == 0:
+                    break
+                fin_btn.first.click(timeout=2_500)
+                try:
+                    _vis(page, LINE_STAKE).first.wait_for(state="visible", timeout=2_000)
+                except Exception:
+                    time.sleep(0.12)
+                    continue
             bulk = _vis(page, 'a:has-text("全て削除"), button:has-text("全て削除")')
             if bulk.count() > 0:
                 bulk.first.click(timeout=3_000)
@@ -3186,20 +3379,33 @@ def _cancel_purchase_list_on_page(page: Any) -> None:
                 modal_btn.first.wait_for(state="visible", timeout=2_500)
                 modal_btn.first.click(timeout=2_500)
                 try:
-                    _vis(page, ".ipat-error-window").wait_for(state="hidden", timeout=2_500)
+                    _vis(page, ".ipat-error-window").first.wait_for(state="hidden", timeout=2_500)
                 except Exception:
                     pass
-                _vis(page, LINE_STAKE).wait_for(state="hidden", timeout=2_500)
+                for _ in range(30):
+                    if page.locator(LINE_STAKE).count() == 0:
+                        break
+                    time.sleep(0.05)
+
         close_btn = _vis(page, 'button:has-text("閉じる"), a:has-text("閉じる")')
         if close_btn.count() > 0:
-            close_btn.first.click(timeout=3_000)
-            _vis(page, SELECTORS["total_input"]).wait_for(state="hidden", timeout=2_500)
+            try:
+                close_btn.first.click(timeout=2_000)
+            except Exception:
+                pass
+        for _ in range(40):
+            if _vis(page, SELECTORS["total_input"]).count() == 0:
+                break
+            time.sleep(0.05)
         try:
-            _vis(page, ".modal-backdrop").wait_for(state="hidden", timeout=2_000)
+            _vis(page, ".modal-backdrop").first.wait_for(state="hidden", timeout=1_500)
         except Exception:
             pass
+        time.sleep(0.12)
         _vis(page, 'select[ng-model="vm.cSelectedCourseId"]').first.wait_for(state="visible")
         _wait_angular_not_loading(page)
+        if page.locator(LINE_STAKE).count() > 0:
+            raise PatError("即PAT 購入予定リスト still holds staged rows after 全て削除")
         return
 
     for _ in range(12):
@@ -3253,13 +3459,22 @@ def _open_card_on_page(page: Any, *, venue_name: str, race_no: int) -> None:
     When already on `pw_890_i.cgi` with 購入予定リスト closed, switches course and race directly
     in-place without re-entering 通常投票 or paying the 4s notice wait."""
     _STAGED_LINES_BY_PAGE[id(page)] = 0
-    if _vis(page, SELECTORS["total_input"]).count() > 0:
+    if _vis(page, SELECTORS["total_input"]).count() > 0 or (
+        _is_real_ipat_card(page) and page.locator(LINE_STAKE).count() > 0
+    ):
         _cancel_purchase_list_on_page(page)
 
     if _vis(page, 'select[ng-model="vm.cSelectedCourseId"]').count() > 0:
         _select_venue_on_page(page, venue_name)
         _select_race_on_page(page, race_no)
         page.locator(SELECTORS["pool_select"]).first.wait_for(state="attached")
+        try:
+            page.locator('input[type="checkbox"][name^="racer"]').first.wait_for(
+                state="attached", timeout=4_000
+            )
+        except Exception:
+            pass
+        _wait_angular_not_loading(page)
         return
 
     if _vis(page, SELECTORS["menu_bet"]).count() == 0 and _vis(page, SELECTORS["home"]).count() > 0:
@@ -3303,6 +3518,14 @@ def _open_card_on_page(page: Any, *, venue_name: str, race_no: int) -> None:
         race_btn_loc.first.click()
 
     page.locator(SELECTORS["pool_select"]).first.wait_for(state="attached")
+    if _is_real_ipat_card(page):
+        try:
+            page.locator('input[type="checkbox"][name^="racer"]').first.wait_for(
+                state="attached", timeout=4_000
+            )
+        except Exception:
+            pass
+        _wait_angular_not_loading(page)
 
 
 def _select_pool_on_page(page: Any, pool: str, *, timeout_ms: int = TIMEOUT_MS) -> None:
@@ -3340,14 +3563,30 @@ def _fill_ticket_on_page(page: Any, ticket: BasketTicket) -> None:
         aliases = list(POOL_LABEL_ALIASES.get(ticket.pool, (POOL_LABELS[ticket.pool],)))
         if not _native_select_on_page(page, "select#bet-basic-type", "set", aliases):
             raise PatError(f"pool option not found for {ticket.pool}")
+        is_zorome_waku = (
+            ticket.pool == "BRACKET_QUINELLA"
+            and len(ticket.combination.split("-")) == 2
+            and ticket.combination.split("-")[0] == ticket.combination.split("-")[1]
+        )
+        want_method = "フォーメーション" if is_zorome_waku else NORMAL_METHOD_LABEL
         if (
             ticket.pool not in ("WIN", "PLACE")
             and _vis(page, "select#bet-basic-method").count() > 0
         ):
-            _native_select_on_page(page, "select#bet-basic-method", "prefix", NORMAL_METHOD_LABEL)
+            if not _native_select_on_page(page, "select#bet-basic-method", "prefix", want_method):
+                _native_select_on_page(
+                    page, "select#bet-basic-method", "prefix", NORMAL_METHOD_LABEL
+                )
 
         disabled_set = _vis(page, 'button:text-is("セット")[disabled]')
-        enabled_set = _vis(page, 'button:text-is("セット"):not([disabled])')
+        zorome_set_sel = (
+            'button:text-is("展開セット"):not([disabled]), button:text-is("セット"):not([disabled])'
+        )
+        enabled_set = (
+            _vis(page, zorome_set_sel)
+            if is_zorome_waku
+            else _vis(page, 'button:text-is("セット"):not([disabled])')
+        )
         units_str = str(ticket.stake_yen // UNIT_YEN)
         units_loc = _vis(page, SELECTORS["amount_units"]).first
 
@@ -3543,6 +3782,51 @@ def _read_basket_shown_on_page(page: Any, day: date) -> BasketShown:
         total_yen=list_total,
         close_utc=consensus_close,
     )
+
+
+def _reach_basket_confirm_on_page(page: Any, total_yen: int, day: date) -> BasketShown:
+    if _is_real_ipat_card(page):
+        expected_k = max(1, _STAGED_LINES_BY_PAGE.get(id(page), 1))
+        last_set_ns = _LAST_SET_CLICK_NS.get(id(page), 0)
+        if last_set_ns > 0:
+            since_set_s = (time.perf_counter_ns() - last_set_ns) / 1e9
+            if since_set_s < 0.160:
+                time.sleep(0.160 - since_set_s)
+        _wait_angular_not_loading(page)
+
+        shown = BasketShown(lines=(), total_yen=None, close_utc=None)
+        for attempt in range(3):
+            if _vis(page, SELECTORS["total_input"]).count() == 0:
+                _vis(page, SELECTORS["finish"]).first.click()
+            try:
+                _vis(page, SELECTORS["total_input"]).first.wait_for(state="visible", timeout=1_800)
+                _vis(page, LINE_STAKE).nth(expected_k - 1).wait_for(state="visible", timeout=1_800)
+            except Exception:
+                if attempt < 2:
+                    time.sleep(0.12)
+                    continue
+                raise
+            page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for(timeout=2_500)
+            _vis(page, SELECTORS["total_input"]).first.fill(str(total_yen))
+            time.sleep(0.06)
+            if (
+                _vis(page, SELECTORS["total_input"]).count() == 0
+                or _vis(page, LINE_STAKE).count() < expected_k
+            ):
+                time.sleep(0.12)
+                continue
+            shown = _read_basket_shown_on_page(page, day)
+            if len(shown.lines) >= expected_k and shown.total_yen is not None:
+                return shown
+            time.sleep(0.10)
+        return shown
+
+    if _vis(page, SELECTORS["total_input"]).count() == 0:
+        _vis(page, SELECTORS["finish"]).first.click()
+    _vis(page, SELECTORS["total_input"]).first.wait_for(state="visible")
+    page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
+    _vis(page, SELECTORS["total_input"]).first.fill(str(total_yen))
+    return _read_basket_shown_on_page(page, day)
 
 
 class PaperBasketDriver:
@@ -3763,19 +4047,17 @@ class PaperBasketDriver:
 
     def reach_basket_confirm(self, total_yen: int, *, tab: int = 0) -> BasketShown:
         page = self._page_at(tab)
-
-        def go() -> BasketShown:
-            if _vis(page, SELECTORS["total_input"]).count() == 0:
-                _vis(page, SELECTORS["finish"]).first.click()
-            _vis(page, SELECTORS["total_input"]).first.wait_for(state="visible")
-            expected_k = _STAGED_LINES_BY_PAGE.get(id(page), 0)
-            if expected_k > 0 and _is_real_ipat_card(page):
-                _vis(page, LINE_STAKE).nth(expected_k - 1).wait_for(state="visible", timeout=3_000)
-            page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
-            _vis(page, SELECTORS["total_input"]).first.fill(str(total_yen))
-            return self.read_basket_shown(tab=tab)
-
-        return self._step(f"reach paper basket confirm on tab {tab}", tab, go)
+        race_id = self._race_ids.get(tab, "")
+        day = (
+            date.fromisoformat(race_id.split(":")[1])
+            if race_id.count(":") >= 3
+            else datetime.now(JST).date()
+        )
+        return self._step(
+            f"reach paper basket confirm on tab {tab}",
+            tab,
+            lambda: _reach_basket_confirm_on_page(page, total_yen, day),
+        )
 
     def reload_tab(self, *, tab: int = 0) -> None:
         page = self._page_at(tab)
@@ -3935,6 +4217,23 @@ def run_pat_benchmark(
                 refill_samples.append((r1 - r0) / 1e6)
                 driver.cancel_basket(tab=0)
 
+            zorome_result: dict[str, Any] | None = None
+            if "BRACKET_QUINELLA" in avail_pools:
+                tk_z = [BasketTicket(primary_rid, "BRACKET_QUINELLA", "8-8", 100)]
+                z0 = time.perf_counter_ns()
+                driver.open_race_card(primary_rid, tab=0)
+                driver.fill_ticket(tk_z[0], tab=0)
+                shown_z = driver.reach_basket_confirm(100, tab=0)
+                z1 = time.perf_counter_ns()
+                z_err = _basket_mismatch(shown_z, tk_z)
+                driver.cancel_basket(tab=0)
+                zorome_result = {
+                    "combination": "8-8",
+                    "open_fill_confirm_ms": round((z1 - z0) / 1e6, 2),
+                    "ok": z_err is None,
+                    "mismatch": None if z_err is None else _scrub(z_err, credentials),
+                }
+
             park_result: dict[str, Any] | None = None
             if park_seconds > 0:
                 tk_p = _tickets_for_k(primary_rid, 2)
@@ -3979,7 +4278,7 @@ def run_pat_benchmark(
                 tab1 = driver.new_tab()
                 open_tabs.append(tab1)
                 if hasattr(driver, "_page_at"):
-                    driver._page_at(tab1).set_default_timeout(4_000)
+                    driver._page_at(tab1).set_default_timeout(8_000)
                 driver.open_race_card(rid_tab1, tab=tab1)
                 driver.fill_ticket(t_tab1[0], tab=tab1)
                 shown1 = driver.reach_basket_confirm(200, tab=tab1)
@@ -4051,6 +4350,7 @@ def run_pat_benchmark(
         "pool_shapes": pool_shapes,
         "basket_latencies_ms": basket_latencies,
         "refill_k2_ms": _latency_summary(refill_samples),
+        "zorome_waku_check": zorome_result,
         "park_check": park_result,
         "multi_tab": multi_tab,
     }
@@ -4277,6 +4577,117 @@ def _merge_odds_with_sentinel(
     return merged
 
 
+def recover_pass1_slips_from_logs(
+    day: date,
+    race_id: str,
+    *,
+    armed_now: bool,
+    limits: PlacerLimits | None = None,
+    pass1_pools: Sequence[str] = ("WIN", "BRACKET_QUINELLA", "TRIO"),
+) -> tuple[list[dict[str, Any]], bool]:
+    """Recover durable Pass-1 (`T-3`) committed slips for `race_id` across process restarts,
+    strictly separating paper rehearsal lines from real money exposure (Astra #2 + Fable M4):
+    - When `armed_now=True`: recovers ONLY real-money lines whose latest `submission_key` status is
+      `PLACED`, `UNCONFIRMED`, or `SUBMITTING` (never `PAPER`, `REFUSED`, `CANCELLED`, or
+      `REJECTED`).
+    - When `armed_now=False`: recovers `PAPER` lines for `race_id` in `pass1_pools`.
+    Enriches recovered slips with scoring covariance metadata (`sd_ticket`, `se_meta_est`,
+    `payout_rate_race`, `horse_ids`, `ticket_key`) from `playbook_log_path(day)` when present."""
+    from horsetrack.countries.japan.bets import playbook_live as pl_live
+
+    lim = load_placer_limits() if limits is None else limits
+    blog = BetLog(
+        bet_log_path(day),
+        day=day,
+        limits=Limits(
+            day_cap_yen=lim.day_cap_yen,
+            flat_stake_yen=lim.flat_stake_yen,
+            min_stake_yen=lim.min_stake_yen,
+            max_stake_yen=lim.max_stake_yen,
+        ),
+    )
+    records = blog.read()
+    pool_set = {str(p).upper() for p in pass1_pools}
+
+    shadow_meta: dict[tuple[str, str], dict[str, Any]] = {}
+    pl_path = pl_live.playbook_log_path(day)
+    if pl_path.is_file():
+        try:
+            for s_rec in pl_live.verify_playbook_log(pl_path):
+                if str(s_rec.get("race_id")) == race_id and str(s_rec.get("pass_horizon")) == "T-3":
+                    s_pool = str(s_rec.get("pool") or "")
+                    s_comb = basket_to_log_combination(str(s_rec.get("combination") or ""))
+                    shadow_meta[(s_pool, s_comb)] = dict(s_rec)
+        except Exception:
+            shadow_meta = {}
+
+    recovered: list[dict[str, Any]] = []
+    if armed_now:
+        last_by_key: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for rec in records:
+            if (
+                rec.get("source") == PLACER
+                and str(rec.get("race_id")) == race_id
+                and str(rec.get("pool")) in pool_set
+                and rec.get("attempt") in SUBMITTED
+            ):
+                last_by_key[submission_key(rec)] = rec
+        for rec in last_by_key.values():
+            if rec.get("attempt") in (PLACED, UNCONFIRMED, SUBMITTING):
+                p_name = str(rec["pool"])
+                c_str = basket_to_log_combination(str(rec["combination"]))
+                meta_s = dict(shadow_meta.get((p_name, c_str), {}))
+                meta_s.update(
+                    {
+                        "race_id": race_id,
+                        "pool": p_name,
+                        "combination": c_str,
+                        "stake_yen": int(rec["stake_yen"]),
+                    }
+                )
+                meta_s.setdefault("ticket_key", c_str)
+                recovered.append(meta_s)
+    else:
+        seen_paper: dict[tuple[str, str], dict[str, Any]] = {}
+        for rec in records:
+            if (
+                rec.get("source") == PLACER
+                and str(rec.get("race_id")) == race_id
+                and str(rec.get("pool")) in pool_set
+                and rec.get("attempt") == PAPER
+            ):
+                p_name = str(rec["pool"])
+                c_str = basket_to_log_combination(str(rec["combination"]))
+                seen_paper[(p_name, c_str)] = rec
+        for (p_name, c_str), rec in seen_paper.items():
+            meta_s = dict(shadow_meta.get((p_name, c_str), {}))
+            meta_s.update(
+                {
+                    "race_id": race_id,
+                    "pool": p_name,
+                    "combination": c_str,
+                    "stake_yen": int(rec["stake_yen"]),
+                }
+            )
+            meta_s.setdefault("ticket_key", c_str)
+            recovered.append(meta_s)
+
+    return recovered, len(recovered) > 0
+
+
+def _record_true_attempt_latencies(lat: AdaptiveLatencyTracker, timing: Mapping[str, Any]) -> None:
+    """Record unclipped `slip_ready_utc - prefill_start_utc` and `receipt_utc - submit_utc`
+    directly from `Placer.last_basket_timing` (Astra #10 + Fable M5)."""
+    p_start = _instant(str(timing.get("prefill_start_utc") or ""))
+    s_ready = _instant(str(timing.get("slip_ready_utc") or ""))
+    if p_start is not None and s_ready is not None and s_ready >= p_start:
+        lat.record_pat_fill_confirm((s_ready - p_start).total_seconds())
+    sub_at = _instant(str(timing.get("submit_utc") or ""))
+    rec_at = _instant(str(timing.get("receipt_utc") or ""))
+    if sub_at is not None and rec_at is not None and rec_at >= sub_at:
+        lat.record_pat_submit((rec_at - sub_at).total_seconds())
+
+
 def execute_two_pass_race(
     placer: Placer,
     *,
@@ -4292,15 +4703,15 @@ def execute_two_pass_race(
     refresh_limits: Callable[[], None] | None = None,
 ) -> list[BasketAttempt]:
     """Execute Two-Pass live placement for `race_id`:
-    - Pass 1 (`T-3`): pre-position card, score `WIN`, `BRACKET_QUINELLA`, `TRIO` at `post - 180s`,
-      submit basket, and lock `committed_t3_slips`.
+    - Pass 1 (`T-3`): recover any already-committed Pass-1 exposure from disk, otherwise
+      pre-position card, score `WIN`, `BRACKET_QUINELLA`, `TRIO` at `post - 180s`, submit basket,
+      and lock `committed_t3_slips`.
     - Pass 2 (`BET`): keep card pre-positioned on `race_id`, poll 1Hz `jra_multipool_sentinel` from
-      `T-2:05` up to `last_poll_deadline_utc` (short-circuiting immediately when `T-2` stamp
-      `post - 120s` lands across all 4 pools), score `PLACE`, `QUINELLA` conditioned on
-      `prior_t3_slips` cross-covariance, and fire before `click_deadline_utc`."""
+      `T-2:05` up to `last_poll_deadline_utc` (short-circuiting immediately ONLY when `T-2` stamp
+      `post - 120s` lands with `all_pools_ready=True`), score `PLACE`, `QUINELLA` conditioned on
+      mode-matched `prior_t3_slips` cross-covariance, and fire before `click_deadline_utc`."""
     lat = AdaptiveLatencyTracker() if tracker is None else tracker
     attempts: list[BasketAttempt] = []
-    committed_t3_slips: list[dict[str, Any]] = []
 
     if refresh_limits is not None:
         refresh_limits()
@@ -4308,9 +4719,16 @@ def execute_two_pass_race(
     if placer._killed() or placer.clock.now() >= sched0.score_deadline_utc:
         return attempts
 
+    armed_p1 = is_armed(placer.day, now=placer.clock.now())
+    committed_t3_slips, pass1_already_done = recover_pass1_slips_from_logs(
+        placer.day, race_id, armed_now=armed_p1, limits=placer.limits
+    )
+
     # --- Pass 1 (`T-3`) ---
     t3_due_utc = post_utc - PICK_BEFORE
-    if placer.clock.now() <= post_utc - timedelta(seconds=120.0) or not has_pass2:
+    if not pass1_already_done and (
+        placer.clock.now() <= post_utc - timedelta(seconds=120.0) or not has_pass2
+    ):
         pre_open_t3 = t3_due_utc - timedelta(seconds=12.0)
         if placer.clock.now() < pre_open_t3:
             placer._sleep_until(pre_open_t3)
@@ -4325,45 +4743,63 @@ def execute_two_pass_race(
                 placer.driver.open_race_card(race_id)
         except Exception as pre_exc:
             log.warning("%s: T-3 card pre-open deferred (%s)", race_id, type(pre_exc).__name__)
+            placer._login_ok = None
+            if hasattr(placer.driver, "_card_open"):
+                placer.driver._card_open = False
 
         placer._sleep_until(t3_due_utc)
         if placer._killed():
             return attempts
         if refresh_limits is not None:
             refresh_limits()
-        odds_t3 = [dict(r) for r in load_race_odds()]
-        now_t3 = placer.clock.now()
-        c0 = time.perf_counter()
-        slips_t3 = score_pass(
-            race_id,
-            pass_horizon="T-3",
-            as_of_utc=now_t3,
-            odds_rows=odds_t3,
-            prior_t3_slips=None,
-        )
-        c_dt = max(time.perf_counter() - c0, (placer.clock.now() - now_t3).total_seconds())
-        lat.record_model_compute(c_dt)
+        try:
+            odds_t3 = [dict(r) for r in load_race_odds()]
+            now_t3 = placer.clock.now()
+            c0 = time.perf_counter()
+            slips_t3 = score_pass(
+                race_id,
+                pass_horizon="T-3",
+                as_of_utc=now_t3,
+                odds_rows=odds_t3,
+                prior_t3_slips=None,
+            )
+            c_dt = max(time.perf_counter() - c0, (placer.clock.now() - now_t3).total_seconds())
+            lat.record_model_compute(c_dt)
+        except (PatError, ValueError, OSError, RuntimeError) as sc_exc:
+            log.warning("%s [T-3]: scoring fault isolated (%s)", race_id, sc_exc)
+            slips_t3 = []
+
         if slips_t3:
             b_t3 = [
                 BasketTicket(race_id, str(s["pool"]), str(s["combination"]), int(s["stake_yen"]))
                 for s in slips_t3
             ]
-            f0 = time.perf_counter()
-            now_f0 = placer.clock.now()
-            att_t3 = placer.attempt_basket(
-                b_t3,
-                post_utc=post_utc,
-                decision=decision,
-                test=False,
-                cutoff_utc=sched0.click_deadline_utc,
-                card_already_open=True,
-            )
-            f_dt = max(time.perf_counter() - f0, (placer.clock.now() - now_f0).total_seconds())
-            if len(b_t3) <= 3:
-                lat.record_pat_fill_confirm(min(f_dt, 2.5))
+            try:
+                att_t3 = placer.attempt_basket(
+                    b_t3,
+                    post_utc=post_utc,
+                    decision=decision,
+                    test=False,
+                    cutoff_utc=sched0.click_deadline_utc,
+                    card_already_open=True,
+                )
+            except PatError as att_exc:
+                log.warning("%s [T-3]: pre-click driver fault isolated (%s)", race_id, att_exc)
+                placer._login_ok = None
+                if hasattr(placer.driver, "_card_open"):
+                    placer.driver._card_open = False
+                att_t3 = BasketAttempt(
+                    race_id=race_id,
+                    tickets=tuple(b_t3),
+                    total_yen=sum(int(t.stake_yen) for t in b_t3),
+                    outcome=REFUSED,
+                    reason=str(att_exc),
+                )
+            _record_true_attempt_latencies(lat, placer.last_basket_timing)
             attempts.append(att_t3)
             if att_t3.outcome in (PLACED, PAPER, UNCONFIRMED):
                 committed_t3_slips = [dict(s) for s in slips_t3]
+                armed_p1 = att_t3.outcome in (PLACED, UNCONFIRMED)
             if on_attempt is not None:
                 on_attempt("T-3", att_t3)
 
@@ -4384,6 +4820,9 @@ def execute_two_pass_race(
             placer.driver.open_race_card(race_id)
     except Exception as pre2_exc:
         log.warning("%s: Pass-2 card pre-open deferred (%s)", race_id, type(pre2_exc).__name__)
+        placer._login_ok = None
+        if hasattr(placer.driver, "_card_open"):
+            placer.driver._card_open = False
 
     poll_start_utc = post_utc - timedelta(seconds=125.0)
     if placer.clock.now() < poll_start_utc:
@@ -4408,13 +4847,18 @@ def execute_two_pass_race(
             lat.record_sentinel_http(p_dt)
             if board is not None and board.rows:
                 latest_sentinel_rows = [dict(r) for r in board.rows]
-                if board.stamp_utc is not None and board.stamp_utc >= sched.t2_target_stamp_utc:
+                if (
+                    board.all_pools_ready
+                    and board.stamp_utc is not None
+                    and board.stamp_utc >= sched.t2_target_stamp_utc
+                ):
                     break
             sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
-            next_tick = placer.clock.now() + timedelta(seconds=1.0)
+            next_tick = max(now_p + timedelta(seconds=1.0), placer.clock.now())
             if next_tick > sched.last_poll_deadline_utc:
                 break
-            placer._sleep_until(next_tick)
+            if next_tick > placer.clock.now():
+                placer._sleep_until(next_tick)
     else:
         placer._sleep_until(sched.score_deadline_utc)
 
@@ -4424,42 +4868,232 @@ def execute_two_pass_race(
         refresh_limits()
     sched = lat.schedule_for(post_utc, close_s=float(placer.limits.close_s))
     now_bet = placer.clock.now()
-    if now_bet > sched.fill_deadline_utc:
+    if now_bet > sched.score_deadline_utc:
         return attempts
 
-    odds_bet = _merge_odds_with_sentinel(load_race_odds(), latest_sentinel_rows, race_id=race_id)
-    c2_0 = time.perf_counter()
-    slips_bet = score_pass(
-        race_id,
-        pass_horizon="BET",
-        as_of_utc=min(now_bet, sched.click_deadline_utc),
-        odds_rows=odds_bet,
-        prior_t3_slips=committed_t3_slips,
-    )
-    c2_dt = max(time.perf_counter() - c2_0, (placer.clock.now() - now_bet).total_seconds())
-    lat.record_model_compute(c2_dt)
+    armed_p2 = is_armed(placer.day, now=now_bet)
+    if armed_p2 != armed_p1:
+        committed_t3_slips, _ = recover_pass1_slips_from_logs(
+            placer.day, race_id, armed_now=armed_p2, limits=placer.limits
+        )
+
+    try:
+        odds_bet = _merge_odds_with_sentinel(
+            load_race_odds(), latest_sentinel_rows, race_id=race_id
+        )
+        c2_0 = time.perf_counter()
+        slips_bet = score_pass(
+            race_id,
+            pass_horizon="BET",
+            as_of_utc=min(now_bet, sched.click_deadline_utc),
+            odds_rows=odds_bet,
+            prior_t3_slips=committed_t3_slips,
+        )
+        c2_dt = max(time.perf_counter() - c2_0, (placer.clock.now() - now_bet).total_seconds())
+        lat.record_model_compute(c2_dt)
+    except (PatError, ValueError, OSError, RuntimeError) as sc2_exc:
+        log.warning("%s [BET]: scoring fault isolated (%s)", race_id, sc2_exc)
+        slips_bet = []
+
     if slips_bet:
         b_bet = [
             BasketTicket(race_id, str(s["pool"]), str(s["combination"]), int(s["stake_yen"]))
             for s in slips_bet
         ]
-        f2_0 = time.perf_counter()
-        now_f2 = placer.clock.now()
-        att_bet = placer.attempt_basket(
-            b_bet,
-            post_utc=post_utc,
-            decision=decision,
-            test=False,
-            cutoff_utc=sched.click_deadline_utc,
-            card_already_open=True,
-        )
-        f2_dt = max(time.perf_counter() - f2_0, (placer.clock.now() - now_f2).total_seconds())
-        lat.record_pat_fill_confirm(min(f2_dt, 2.5))
+        try:
+            att_bet = placer.attempt_basket(
+                b_bet,
+                post_utc=post_utc,
+                decision=decision,
+                test=False,
+                cutoff_utc=sched.click_deadline_utc,
+                card_already_open=True,
+            )
+        except PatError as att2_exc:
+            log.warning("%s [BET]: pre-click driver fault isolated (%s)", race_id, att2_exc)
+            placer._login_ok = None
+            if hasattr(placer.driver, "_card_open"):
+                placer.driver._card_open = False
+            att_bet = BasketAttempt(
+                race_id=race_id,
+                tickets=tuple(b_bet),
+                total_yen=sum(int(t.stake_yen) for t in b_bet),
+                outcome=REFUSED,
+                reason=str(att2_exc),
+            )
+        _record_true_attempt_latencies(lat, placer.last_basket_timing)
         attempts.append(att_bet)
         if on_attempt is not None:
             on_attempt("BET", att_bet)
 
     return attempts
+
+
+def _parse_jra_official_completed_runners(
+    html_body: bytes | str,
+    *,
+    race_id: str,
+    post_utc: datetime,
+    surface: str,
+) -> list[dict[str, Any]]:
+    """Parse official JRA `レース結果` finishing table rows (`finish_pos`, `horse_no`, `bracket`,
+    `win_odds`, `style_early_pct`) so development-day `intraday_draw_bias` and
+    `intraday_front_bias` update causally as earlier races finish (`post + 30 min <= cutoff`)."""
+    from bs4 import BeautifulSoup
+
+    doc = (
+        BeautifulSoup(html_body, "lxml")
+        if isinstance(html_body, str)
+        else op.soup(bytes(html_body))
+    )
+    rows_raw: list[dict[str, Any]] = []
+    for tr in doc.select("table tbody tr"):
+        tds = tr.find_all(["td", "th"])
+        if len(tds) < 4:
+            continue
+        place_txt = re.sub(r"\s+", "", tds[0].get_text() or "")
+        if not place_txt.isdigit():
+            continue
+        fin_pos = int(place_txt)
+        waku_el = tr.select_one("td.waku")
+        num_el = tr.select_one("td.num")
+        odds_el = tr.select_one("td.odds_popular, td.odds")
+        corner_el = tr.select_one("td.corner")
+        h_txt = re.sub(r"\s+", "", num_el.get_text() if num_el else tds[2].get_text())
+        if not h_txt.isdigit():
+            continue
+        h_no = int(h_txt)
+        brk_m = re.search(r"([1-8])", (waku_el.get_text() if waku_el else "") or str(waku_el or ""))
+        brk = int(brk_m.group(1)) if brk_m else min(h_no, 8)
+        od_val: float | None = None
+        if odds_el is not None:
+            od_m = re.search(r"([0-9]+(?:\.[0-9]+)?)", odds_el.get_text(" ") or "")
+            if od_m:
+                od_val = float(od_m.group(1))
+        first_corner: int | None = None
+        if corner_el is not None:
+            c_m = re.search(r"([0-9]{1,2})", corner_el.get_text(" ") or "")
+            if c_m:
+                first_corner = int(c_m.group(1))
+        rows_raw.append(
+            {
+                "finish_pos": fin_pos,
+                "horse_no": h_no,
+                "draw": h_no,
+                "bracket": brk,
+                "win_odds": od_val,
+                "first_corner": first_corner,
+            }
+        )
+    if len(rows_raw) < 2:
+        return []
+    fs = len(rows_raw)
+    parts_rid = race_id.split(":")
+    r_day_s, ven = parts_rid[1], parts_rid[2]
+    out: list[dict[str, Any]] = []
+    for item in rows_raw:
+        fc = item["first_corner"]
+        early_pct = (
+            float(fc - 1) / float(max(fs - 1, 1)) if (fc is not None and 1 <= fc <= fs) else None
+        )
+        out.append(
+            {
+                "race_id": race_id,
+                "race_date": r_day_s,
+                "venue": ven,
+                "surface": surface,
+                "post_utc": _iso(post_utc),
+                "completed": True,
+                "field_size": fs,
+                "horse_no": item["horse_no"],
+                "draw": item["draw"],
+                "bracket": item["bracket"],
+                "finish_pos": item["finish_pos"],
+                "win_odds": item["win_odds"],
+                "odds_d": item["win_odds"],
+                "style_early_pct": early_pct,
+            }
+        )
+    return out
+
+
+def _ingest_live_completed_results_for_bias(
+    fetcher: Fetcher,
+    *,
+    race_date: date,
+    day_dir: Path,
+    venues: Sequence[str],
+    posts_by_race: Mapping[str, datetime],
+    cards_by_race: Mapping[str, Mapping[str, Any]],
+    as_of_utc: datetime,
+) -> None:
+    """Persist completed official JRA runner results (`post_utc + 30 min <= as_of_utc`) to
+    `<day_dir>/completed_results.jsonl` on development days so `compute_intraday_track_bias` sees
+    real completed races intraday without waiting for evening compaction (Astra #13)."""
+    from horsetrack.core.eval.holdout import is_holdout_day
+
+    if is_holdout_day(COUNTRY, race_date):
+        return
+    eligible = {
+        rid: p_dt
+        for rid, p_dt in posts_by_race.items()
+        if p_dt + timedelta(minutes=30.0) <= as_of_utc
+    }
+    if not eligible:
+        return
+    out_file = day_dir / "completed_results.jsonl"
+    already_have: set[str] = set()
+    if out_file.is_file():
+        try:
+            for line in out_file.read_text("utf-8").splitlines():
+                if line.strip():
+                    obj = json.loads(line)
+                    if isinstance(obj, dict) and obj.get("race_id"):
+                        already_have.add(str(obj["race_id"]))
+        except Exception:
+            pass
+    missing = {rid for rid in eligible if rid not in already_have}
+    if not missing:
+        return
+    new_rows: list[dict[str, Any]] = []
+    for ven in sorted({v.strip().upper() for v in venues if v.strip()}):
+        if not any(r.startswith(f"jra:{race_date.isoformat()}:{ven}:") for r in missing):
+            continue
+        try:
+            _, race_list = capture._race_list(
+                fetcher, capture.RESULTS_MENU, "official_results_racelist", race_date, ven
+            )
+        except Exception:
+            continue
+        for r_no, row in op.race_rows(race_list):
+            rid_c = capture.race_id(race_date, ven, r_no)
+            if rid_c not in missing:
+                continue
+            res_lk = next(
+                (
+                    lk
+                    for a in row.find_all("a")
+                    if (lk := op.link_of(a)) is not None and lk.path == op.RESULTS_PATH
+                ),
+                None,
+            )
+            if res_lk is None:
+                continue
+            try:
+                page = capture._get(fetcher, "official_results", res_lk, race_date.year)
+                surf_c = str((cards_by_race.get(rid_c) or {}).get("surface") or "turf")
+                parsed_r = _parse_jra_official_completed_runners(
+                    page.body, race_id=rid_c, post_utc=eligible[rid_c], surface=surf_c
+                )
+            except Exception:
+                continue
+            if parsed_r:
+                new_rows.extend(parsed_r)
+    if new_rows:
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_file, "a", encoding="utf-8") as fh:
+            for r_obj in new_rows:
+                fh.write(json.dumps(r_obj, ensure_ascii=False) + "\n")
 
 
 @pat_app.command("playbook")
@@ -4504,178 +5138,272 @@ def playbook_pat_command(
     race_day = _day(day)
     clock = SystemClock()
     try:
-        eff_limits, armed_now = resolve_playbook_limits(
-            race_day, decision=decision, now=clock.now()
-        )
-        bundle = pl_live.load_playbook_bundle(bundle_dir)
-        active_clock = pl_live._resolve_active_clock(bundle)
-        has_pass2 = "BET" in active_clock
-        day_dir = snapshot.jra_day_dir(race_day, None)
-        with make_fetcher() as live_fetcher:
-            venues = [v.upper() for v in venue or capture.discover_venues(live_fetcher, race_day)]
-            races = {
-                capture.race_id(race_day, v, no): post
-                for v in venues
-                for no, post in capture.read_post_times(live_fetcher, race_day, v).items()
-            }
-            mode = (
-                "ARMED: real submissions"
-                if armed_now
-                else "paper (unarmed; remote arm hot-reloads)"
+        with _acquire_placer_lock(race_day):
+            eff_limits, armed_now = resolve_playbook_limits(
+                race_day, decision=decision, now=clock.now()
             )
-            clock_desc = "two-pass T-3 + adaptive BET" if has_pass2 else "single-pass T-3"
-            typer.echo(
-                f"{race_day.isoformat()}: {len(races)} races at {', '.join(venues)} "
-                f"[{bundle.live_spec.get('recommended', {}).get('variant', 'playbook')} | "
-                f"{clock_desc}]; {mode}"
-            )
-            typer.echo(
-                f"remote arm: horsetrack japan bets pat arm --day {race_day.isoformat()} --yes | "
-                f"disarm: horsetrack japan bets pat disarm --day {race_day.isoformat()} | "
-                f"stop: touch {kill_switch_path(race_day)}"
-            )
+            bundle = pl_live.load_playbook_bundle(bundle_dir)
+            active_clock = pl_live._resolve_active_clock(bundle)
+            has_pass2 = "BET" in active_clock
+            day_dir = snapshot.jra_day_dir(race_day, None)
+            odds_cache: dict[Path, tuple[int, int, dict[str, list[dict[str, Any]]]]] = {}
 
-            day_runner_feats = pl_live._resolve_day_runner_features(
-                race_day,
-                bundle=bundle,
-                day_dir=day_dir,
-                runner_features=None,
-                runner_features_path=None,
-            )
-            tracker = AdaptiveLatencyTracker()
-            results: list[BasketAttempt] = []
-            with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
-                placer = Placer(race_day, driver=driver, clock=clock, limits=eff_limits)
-                placer._reconcile()
-                if placer._killed():
-                    typer.echo(
-                        f"kill switch {kill_switch_path(race_day)} is set: stopping", err=True
-                    )
-                    raise typer.Exit(EXIT_REFUSED)
-                for rid, post_utc in sorted(races.items(), key=lambda item: (item[1], item[0])):
-                    if placer._killed():
-                        break
-                    ven_code, rno = _venue_and_race(rid)
-                    log_file = day_dir / f"{ven_code}.jsonl.gz"
+            with make_fetcher() as live_fetcher:
+                venues = [
+                    v.upper() for v in venue or capture.discover_venues(live_fetcher, race_day)
+                ]
+                races = {
+                    capture.race_id(race_day, v, no): post
+                    for v in venues
+                    for no, post in capture.read_post_times(live_fetcher, race_day, v).items()
+                }
+                mode = (
+                    "ARMED: real submissions"
+                    if armed_now
+                    else "paper (unarmed; remote arm hot-reloads)"
+                )
+                clock_desc = "two-pass T-3 + adaptive BET" if has_pass2 else "single-pass T-3"
+                typer.echo(
+                    f"{race_day.isoformat()}: {len(races)} races at {', '.join(venues)} "
+                    f"[{bundle.live_spec.get('recommended', {}).get('variant', 'playbook')} | "
+                    f"{clock_desc}]; {mode}"
+                )
+                day_iso = race_day.isoformat()
+                typer.echo(
+                    f"remote arm: horsetrack japan bets pat arm --day {day_iso} --yes | "
+                    f"disarm: horsetrack japan bets pat disarm --day {day_iso} | "
+                    f"stop: touch {kill_switch_path(race_day)}"
+                )
 
-                    def _refresh_lim() -> None:
-                        placer.limits, _ = resolve_playbook_limits(
-                            race_day, decision=decision, now=clock.now()
+                # When started overnight (>12 min before first post), sleep until T-10m of the
+                # first race, then refresh live JRA going + day runner features with fresh morning
+                # JRDB/JMA/card deliveries 7 full minutes before R1's T-3 pass.
+                def _try_going_live_refresh() -> None:
+                    try:
+                        from horsetrack.countries.japan.jra.going_measurements import (
+                            going_live_command,
                         )
 
-                    def _load_odds(
-                        lf: Path = log_file, target_rid: str = rid
-                    ) -> list[dict[str, Any]]:
-                        if not lf.is_file():
-                            return []
-                        return [r for r in odds_log.read_rows(lf) if r.get("race_id") == target_rid]
+                        going_live_command()
+                    except Exception as g_exc:
+                        log.warning("live going refresh skipped (%s)", g_exc)
 
-                    def _score_pass(
-                        target_rid: str,
-                        *,
-                        pass_horizon: str,
-                        as_of_utc: datetime,
-                        odds_rows: Sequence[Mapping[str, Any]],
-                        prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
-                        vc: str = ven_code,
-                        p_utc: datetime = post_utc,
-                    ) -> list[dict[str, Any]]:
-                        if not odds_rows:
-                            typer.echo(
-                                f"{target_rid} [{pass_horizon}]: no live odds rows yet; pass"
-                            )
-                            return []
-                        cards = pl_live.load_venue_cards(day_dir, vc)
-                        comp_res = pl_live._resolve_completed_results(
-                            race_day,
-                            day_dir=day_dir,
-                            venues=venues,
-                            posts_by_race=races,
-                            cards_by_race=cards,
-                        )
-                        slips = pl_live.score_live_race(
-                            target_rid,
-                            post_utc=p_utc,
-                            odds_rows=odds_rows,
-                            bundle=bundle,
-                            pass_horizon=pass_horizon,
-                            as_of_utc=as_of_utc,
-                            policy=policy,
-                            max_stake_yen=max_stake_yen,
-                            prior_t3_slips=prior_t3_slips,
-                            runner_features=day_runner_feats,
-                            race_meta=cards.get(target_rid),
-                            completed_results=comp_res,
-                        )
-                        if slips:
-                            try:
-                                pl_live.append_playbook_records(
-                                    pl_live.playbook_log_path(race_day), slips
-                                )
-                            except Exception as log_exc:
-                                log.warning(
-                                    "shadow playbook log append skipped for %s [%s]: %s",
-                                    target_rid,
-                                    pass_horizon,
-                                    log_exc,
-                                )
-                        else:
-                            typer.echo(
-                                f"{target_rid} [{pass_horizon}]: 0 positive-LCB tickets; pass"
-                            )
-                        return slips
-
-                    def _on_attempt(
-                        pass_h: str, res_b: BasketAttempt, target_rid: str = rid
-                    ) -> None:
-                        results.append(res_b)
-                        extra = f" ({res_b.reason})" if res_b.reason else ""
+                last_going_refresh_utc: list[datetime | None] = [None]
+                if races:
+                    first_post_utc = min(races.values())
+                    pre_r1_wake = first_post_utc - timedelta(minutes=10)
+                    if clock.now() < first_post_utc - timedelta(minutes=12):
                         typer.echo(
-                            f"{target_rid} [{pass_h}]: {len(res_b.tickets)} tickets "
-                            f"(¥{res_b.total_yen}) -> {res_b.outcome}{extra}"
+                            f"sleeping until {pre_r1_wake.astimezone(JST):%H:%M:%S} JST "
+                            "(T-10m before first race) for fresh morning going & feature build..."
                         )
-                        try:
-                            refresh_live_board(
+                        while clock.now() < pre_r1_wake:
+                            if kill_switch_path(race_day).exists():
+                                break
+                            rem_s = (pre_r1_wake - clock.now()).total_seconds()
+                            if rem_s <= 0:
+                                break
+                            clock.sleep(min(rem_s, 15.0))
+                        if not kill_switch_path(race_day).exists():
+                            _try_going_live_refresh()
+                            last_going_refresh_utc[0] = clock.now()
+
+                if last_going_refresh_utc[0] is None:
+                    _try_going_live_refresh()
+                    last_going_refresh_utc[0] = clock.now()
+
+                day_runner_feats = pl_live._resolve_day_runner_features(
+                    race_day,
+                    bundle=bundle,
+                    day_dir=day_dir,
+                    runner_features=None,
+                    runner_features_path=None,
+                )
+                tracker = AdaptiveLatencyTracker()
+                results: list[BasketAttempt] = []
+                with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:
+                    placer = Placer(race_day, driver=driver, clock=clock, limits=eff_limits)
+                    placer._holds_day_lock = True
+                    placer._reconcile()
+                    if placer._killed():
+                        typer.echo(
+                            f"kill switch {kill_switch_path(race_day)} is set: stopping", err=True
+                        )
+                        raise typer.Exit(EXIT_REFUSED)
+                    for rid, post_utc in sorted(races.items(), key=lambda item: (item[1], item[0])):
+                        if placer._killed():
+                            break
+                        ven_code, rno = _venue_and_race(rid)
+                        log_file = day_dir / f"{ven_code}.jsonl.gz"
+
+                        def _refresh_lim() -> None:
+                            try:
+                                placer.limits, _ = resolve_playbook_limits(
+                                    race_day, decision=decision, now=clock.now()
+                                )
+                            except Exception as lim_exc:
+                                log.warning(
+                                    "keeping previous limits after reload error (%s)", lim_exc
+                                )
+
+                        def _load_odds(
+                            lf: Path = log_file, target_rid: str = rid
+                        ) -> list[dict[str, Any]]:
+                            if not lf.is_file():
+                                return []
+                            st = lf.stat()
+                            prev_c = odds_cache.get(lf)
+                            if (
+                                prev_c is not None
+                                and prev_c[0] == st.st_mtime_ns
+                                and prev_c[1] == st.st_size
+                            ):
+                                return list(prev_c[2].get(target_rid, ()))
+                            by_r: dict[str, list[dict[str, Any]]] = {}
+                            for row_o in odds_log.read_rows(lf):
+                                r_key = str(row_o.get("race_id") or "")
+                                if r_key:
+                                    by_r.setdefault(r_key, []).append(row_o)
+                            odds_cache[lf] = (st.st_mtime_ns, st.st_size, by_r)
+                            return list(by_r.get(target_rid, ()))
+
+                        def _score_pass(
+                            target_rid: str,
+                            *,
+                            pass_horizon: str,
+                            as_of_utc: datetime,
+                            odds_rows: Sequence[Mapping[str, Any]],
+                            prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
+                            vc: str = ven_code,
+                            p_utc: datetime = post_utc,
+                        ) -> list[dict[str, Any]]:
+                            if not odds_rows:
+                                typer.echo(
+                                    f"{target_rid} [{pass_horizon}]: no live odds rows yet; pass"
+                                )
+                                return []
+                            all_cards: dict[str, dict[str, Any]] = {}
+                            for v_c in venues:
+                                all_cards.update(
+                                    pl_live.load_venue_cards(day_dir, v_c, as_of_utc=as_of_utc)
+                                )
+                            if pass_horizon == "T-3":
+                                prev_g = last_going_refresh_utc[0]
+                                if prev_g is None or (clock.now() - prev_g) >= timedelta(
+                                    minutes=15
+                                ):
+                                    _try_going_live_refresh()
+                                    last_going_refresh_utc[0] = clock.now()
+                                _ingest_live_completed_results_for_bias(
+                                    live_fetcher,
+                                    race_date=race_day,
+                                    day_dir=day_dir,
+                                    venues=venues,
+                                    posts_by_race=races,
+                                    cards_by_race=all_cards,
+                                    as_of_utc=as_of_utc,
+                                )
+                            comp_res = pl_live._resolve_completed_results(
                                 race_day,
+                                day_dir=day_dir,
                                 venues=venues,
                                 posts_by_race=races,
-                                fetch_live_results=True,
+                                cards_by_race=all_cards,
                             )
-                        except Exception as board_exc:
-                            log.warning(
-                                "live board refresh skipped after %s [%s]: %s",
+                            slips = pl_live.score_live_race(
                                 target_rid,
-                                pass_h,
-                                board_exc,
+                                post_utc=p_utc,
+                                odds_rows=odds_rows,
+                                bundle=bundle,
+                                pass_horizon=pass_horizon,
+                                as_of_utc=as_of_utc,
+                                policy=policy,
+                                max_stake_yen=max_stake_yen,
+                                prior_t3_slips=prior_t3_slips,
+                                runner_features=day_runner_feats,
+                                race_meta=all_cards.get(target_rid),
+                                completed_results=comp_res,
                             )
+                            if slips:
+                                try:
+                                    pl_live.append_playbook_records(
+                                        pl_live.playbook_log_path(race_day), slips
+                                    )
+                                except Exception as log_exc:
+                                    log.warning(
+                                        "shadow playbook log append skipped for %s [%s]: %s",
+                                        target_rid,
+                                        pass_horizon,
+                                        log_exc,
+                                    )
+                            else:
+                                typer.echo(
+                                    f"{target_rid} [{pass_horizon}]: 0 positive-LCB tickets; pass"
+                                )
+                            return slips
 
-                    sentinel = (
-                        jra_multipool_sentinel(live_fetcher, race_day, ven_code, rno)
-                        if has_pass2
-                        else None
-                    )
-                    execute_two_pass_race(
-                        placer,
-                        race_id=rid,
-                        post_utc=post_utc,
-                        decision=decision,
-                        has_pass2=has_pass2,
-                        load_race_odds=_load_odds,
-                        score_pass=_score_pass,
-                        sentinel_reader=sentinel,
-                        tracker=tracker,
-                        on_attempt=_on_attempt,
-                        refresh_limits=_refresh_lim,
-                    )
-        try:
-            refresh_live_board(
-                race_day,
-                venues=venues,
-                posts_by_race=races,
-                fetch_live_results=True,
-            )
-        except Exception as board_exc:
-            log.warning("final live board refresh skipped: %s", board_exc)
+                        def _on_attempt(
+                            pass_h: str, res_b: BasketAttempt, target_rid: str = rid
+                        ) -> None:
+                            results.append(res_b)
+                            extra = f" ({res_b.reason})" if res_b.reason else ""
+                            typer.echo(
+                                f"{target_rid} [{pass_h}]: {len(res_b.tickets)} tickets "
+                                f"(¥{res_b.total_yen}) -> {res_b.outcome}{extra}"
+                            )
+                            try:
+                                refresh_live_board(
+                                    race_day,
+                                    venues=venues,
+                                    posts_by_race=races,
+                                    fetch_live_results=True,
+                                )
+                            except Exception as board_exc:
+                                log.warning(
+                                    "live board refresh skipped after %s [%s]: %s",
+                                    target_rid,
+                                    pass_h,
+                                    board_exc,
+                                )
+
+                        c_now = pl_live.load_venue_cards(day_dir, ven_code).get(rid) or {}
+                        n_active_est = len(
+                            set(c_now.get("horse_ids") or ()) | set(c_now.get("brackets") or ())
+                        ) - len(c_now.get("scratched_runners") or ())
+                        sentinel_pools = (
+                            ("WIN", "PLACE", "QUINELLA")
+                            if (0 < n_active_est <= 8)
+                            else SENTINEL_TIER1_POOLS
+                        )
+                        sentinel = (
+                            jra_multipool_sentinel(
+                                live_fetcher, race_day, ven_code, rno, pools=sentinel_pools
+                            )
+                            if has_pass2
+                            else None
+                        )
+                        execute_two_pass_race(
+                            placer,
+                            race_id=rid,
+                            post_utc=post_utc,
+                            decision=decision,
+                            has_pass2=has_pass2,
+                            load_race_odds=_load_odds,
+                            score_pass=_score_pass,
+                            sentinel_reader=sentinel,
+                            tracker=tracker,
+                            on_attempt=_on_attempt,
+                            refresh_limits=_refresh_lim,
+                        )
+            try:
+                refresh_live_board(
+                    race_day,
+                    venues=venues,
+                    posts_by_race=races,
+                    fetch_live_results=True,
+                )
+            except Exception as board_exc:
+                log.warning("final live board refresh skipped: %s", board_exc)
     except (PatError, OSError, RuntimeError, ValueError) as exc:
         _fail(exc)
 
@@ -4820,7 +5548,12 @@ def fetch_jra_live_dividends(
     *,
     needed_races: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch and cache official JRA `払戻金` rows for completed races on `race_date`."""
+    """Fetch and cache official JRA `払戻金` rows for completed races on `race_date` (strictly
+    suppressed on D14 holdout days)."""
+    from horsetrack.core.eval.holdout import is_holdout_day
+
+    if is_holdout_day(COUNTRY, race_date):
+        return []
     b_dir = board_dir()
     b_dir.mkdir(parents=True, exist_ok=True)
     cache_file = b_dir / f"{race_date.isoformat()}-dividends.json"
@@ -4907,8 +5640,9 @@ def build_live_board_payload(
         ),
     ).read()
 
-    div_list: list[dict[str, Any]] = [dict(r) for r in (dividends_rows or ())]
+    div_list: list[dict[str, Any]] = []
     if not is_holdout_day(COUNTRY, race_date):
+        div_list = [dict(r) for r in (dividends_rows or ())]
         try:
             store_divs = bet_settle.day_dividends(race_date)
             if not store_divs.empty:
@@ -5132,15 +5866,18 @@ def refresh_live_board(
 ) -> tuple[dict[str, Any], Path]:
     """Compute, atomically write (`$HORSETRACK_DATA_DIR/bets/board/<day>.md` and `.json`), and
     optionally sync the mobile ticket & results board."""
+    from horsetrack.core.eval.holdout import is_holdout_day
     from horsetrack.countries.japan.logger.log_day import make_fetcher
 
-    live_divs: list[dict[str, Any]] = list(dividends_rows or ())
-    if fetch_live_results and not live_divs:
+    live_divs: list[dict[str, Any]] = (
+        [] if is_holdout_day(COUNTRY, race_date) else list(dividends_rows or ())
+    )
+    if fetch_live_results and not live_divs and not is_holdout_day(COUNTRY, race_date):
         limits = load_placer_limits()
         entries = BetLog(
-            COUNTRY,
-            race_date,
-            Limits(
+            bet_log_path(race_date),
+            day=race_date,
+            limits=Limits(
                 day_cap_yen=limits.day_cap_yen,
                 flat_stake_yen=limits.flat_stake_yen,
                 min_stake_yen=limits.min_stake_yen,
@@ -5216,7 +5953,7 @@ def board_command(
             sync_gh_issue=sync_gh_issue,
             mirror_path=mirror_path,
         )
-    except (PatError, OSError, RuntimeError, ValueError) as exc:
+    except (PatError, OSError, RuntimeError, ValueError, TypeError) as exc:
         _fail(exc)
     typer.echo(render_live_board_markdown(payload), nl=False)
     typer.echo(f"board: {md_path}")

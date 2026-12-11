@@ -1062,3 +1062,326 @@ def test_adaptive_pass2_schedule_and_two_pass_execution(
     assert seen_calls[1][0] == "BET" and seen_calls[1][1] >= 2 and seen_calls[1][2] == 2
     # Pass 2 reused the pre-positioned race card instead of redundant cold open during D_fill!
     assert len(open_calls) <= 2
+
+
+def test_council_remediation_whitelist_toctou_restart_lock_reconcile_and_d14(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Council remediation suite (Astra #1, #2, #3, #5, #9, #10, #12 + Fable H3, M1, M4, M5):
+    1. Remote arming between `resolve_playbook_limits` (unarmed) and `attempt_basket` with an empty
+       on-disk `placer_whitelist` reloads on-disk limits and refuses submission (no TOCTOU leak).
+    2. Durable Pass-1 restart recovery (`recover_pass1_slips_from_logs`) separates paper rehearsal
+       from real money exposure and restores committed Pass-1 tickets across mid-race restarts.
+    3. Exclusive single-placer file lock (`_acquire_placer_lock`) rejects competing placer sessions.
+    4. Multi-line single-receipt `投票内容照会` reconciliation (`_reconcile`) reconciles every line
+       sharing one `受付番号` instead of stranding lines 2..K.
+    5. D14 holdout gate (`2026-12-13`) suppresses all live dividend fetching and board settlement.
+    6. Sentinel early-fire requires all 4 pools (`all_pools_ready`), `AdaptiveLatencyTracker`
+       records true `slip_ready - prefill_start` and `receipt - submit`, and per-race pre-click
+       driver faults are isolated without crashing the loop."""
+    from pat_fakes import FakeClock
+
+    from horsetrack.countries.japan.bets.log import PLACED, SUBMITTING
+
+    data_root = tmp_path / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HORSETRACK_DATA_DIR", str(data_root))
+    keychain = FakeKeychain(subprocess.run, {SERVICES[k]: SECRETS[k] for k in SERVICES})
+    monkeypatch.setattr(subprocess, "run", keychain)
+
+    empty_disk_limits = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=(),
+        pools=pat.BENCH_POOLS,
+    )
+    monkeypatch.setattr(pat, "load_placer_limits", lambda: empty_disk_limits)
+
+    # 1. Whitelist TOCTOU: unarmed limits resolved, then owner arms before attempt_basket
+    clk = FakeClock(jst(DAY, 10, 12, 0))
+    lim_paper, armed0 = pat.resolve_playbook_limits(DAY, decision="playbook_v4", now=clk.now())
+    assert armed0 is False and lim_paper.paper_only_whitelist is True
+
+    class MiniDriver:
+        def __init__(self, close_shown: datetime, clock_ref: FakeClock | None = None) -> None:
+            self.close_shown = close_shown
+            self._clk = clk if clock_ref is None else clock_ref
+            self._race_id: str | None = None
+            self.submitted = 0
+            self.staged: list[pat.BasketTicket] = []
+            self.fail_fill_once = False
+            self.hist_items: list[pat.Purchase] = []
+
+        def login(self, credentials: pat.Credentials) -> None:
+            self._clk.sleep(0.05)
+
+        def open_race_card(self, race_id: str) -> None:
+            self._race_id = race_id
+            self.staged = []
+
+        def fill_basket_ticket(self, ticket: pat.BasketTicket) -> None:
+            if self.fail_fill_once:
+                self.fail_fill_once = False
+                raise pat.PatError("transient ticket fill timeout")
+            self._clk.sleep(0.12)
+            self.staged.append(ticket)
+
+        def reach_basket_confirm(self, total_yen: int) -> pat.BasketShown:
+            self._clk.sleep(0.08)
+            return pat.BasketShown(
+                lines=tuple(
+                    pat.BasketLineShown(
+                        t.race_id, t.pool, t.combination, t.stake_yen, close_utc=self.close_shown
+                    )
+                    for t in self.staged
+                ),
+                total_yen=total_yen,
+                close_utc=self.close_shown,
+            )
+
+        def submit(self) -> str:
+            self._clk.sleep(1.35)
+            self.submitted += 1
+            rec = f"08{self.submitted:02d}"
+            for t in self.staged:
+                self.hist_items.append(
+                    pat.Purchase(
+                        t.race_id,
+                        t.pool,
+                        pat.basket_to_log_combination(t.combination),
+                        t.stake_yen,
+                        rec,
+                    )
+                )
+            self.staged = []
+            return rec
+
+        def cancel(self) -> None:
+            self._clk.sleep(0.90)
+            self.staged = []
+
+        def history(self) -> list[pat.Purchase]:
+            return list(self.hist_items)
+
+    rid1 = "jra:2026-12-12:NAK:02"
+    post1 = jst(DAY, 10, 15, 0)
+    drv = MiniDriver(close_shown=jst(DAY, 10, 14, 0))
+    placer = pat.Placer(DAY, driver=drv, clock=clk, limits=lim_paper)
+
+    # Owner remotely arms while on-disk whitelist is STILL empty!
+    pat.arm_day(DAY, now=clk.now())
+    res_toctou = placer.attempt_basket(
+        [pat.BasketTicket(rid1, "WIN", "3", 300)],
+        post_utc=post1,
+        decision="playbook_v4",
+        test=False,
+    )
+    assert res_toctou.outcome == "refused"
+    assert drv.submitted == 0
+
+    # 2. Exclusive day lock rejects competing placer process
+    with pat._acquire_placer_lock(DAY):
+        with pytest.raises(pat.PatError, match="lock"):
+            with pat._acquire_placer_lock(DAY):
+                pass
+
+    # 3. Paper T-3 is NOT counted as real money exposure if owner arms + whitelists before BET
+    pat.disarm_day(DAY)
+    placer_p = pat.Placer(DAY, driver=drv, clock=clk, limits=lim_paper)
+    att_paper = placer_p.attempt_basket(
+        [pat.BasketTicket(rid1, "WIN", "3", 300)],
+        post_utc=post1,
+        decision="playbook_v4",
+        test=False,
+    )
+    assert att_paper.outcome == "paper"
+    whitelisted_disk = pat.replace(empty_disk_limits, whitelist=("playbook_v4",))
+    monkeypatch.setattr(pat, "load_placer_limits", lambda: whitelisted_disk)
+    pat.arm_day(DAY, now=clk.now())
+    rec_armed_after_paper, had_real = pat.recover_pass1_slips_from_logs(
+        DAY, rid1, armed_now=True, limits=whitelisted_disk
+    )
+    assert had_real is False and rec_armed_after_paper == []
+
+    # 4. Multi-line single-receipt reconciliation (`_reconcile`) recovers ALL lines sharing 0955
+    rid_rec = "jra:2026-12-12:NAK:03"
+    blog = pat.BetLog(
+        pat.bet_log_path(DAY),
+        day=DAY,
+        limits=pat.Limits(None, None, min_stake_yen=100, max_stake_yen=4_000),
+    )
+    for pool_r, comb_r, st_r in (("WIN", "4", 400), ("TRIO", "1,4,7", 200)):
+        blog.record(
+            {
+                "race_id": rid_rec,
+                "pool": pool_r,
+                "combination": comb_r,
+                "stake_yen": st_r,
+                "placed_utc": clk.now().isoformat(),
+                "source": "placer",
+                "attempt": SUBMITTING,
+                "decision": "playbook_v4",
+                "test": False,
+                "note": "受付番号 0955",
+            }
+        )
+    drv.hist_items.extend(
+        [
+            pat.Purchase(rid_rec, "WIN", "4", 400, "0955"),
+            pat.Purchase(rid_rec, "TRIO", "1,4,7", 200, "0955"),
+        ]
+    )
+    placer_rec = pat.Placer(DAY, driver=drv, clock=clk, limits=whitelisted_disk)
+    placer_rec._reconcile()
+    assert not pat.kill_switch_path(DAY).exists()
+    rec_after, had_real_rec = pat.recover_pass1_slips_from_logs(
+        DAY, rid_rec, armed_now=True, limits=whitelisted_disk
+    )
+    assert had_real_rec is True and len(rec_after) == 2
+
+    # Restart at T-2 on rid_rec skips re-betting Pass 1 and passes the 2 recovered T-3 slips to BET!
+    clk_restart = FakeClock(jst(DAY, 10, 43, 5))
+    post_rec = jst(DAY, 10, 45, 0)
+    drv_restart = MiniDriver(close_shown=jst(DAY, 10, 44, 0), clock_ref=clk_restart)
+    placer_restart = pat.Placer(DAY, driver=drv_restart, clock=clk_restart, limits=whitelisted_disk)
+    seen_restart: list[tuple[str, int]] = []
+    tracker_r = pat.AdaptiveLatencyTracker()
+
+    # Incomplete sentinel board (missing QUINELLA -> all_pools_ready=False) must NOT early-fire!
+    incomplete_board = pat.MultiPoolBoard(
+        stamp_utc=jst(DAY, 10, 43, 0),
+        rows=(
+            {
+                "race_id": rid_rec,
+                "pool": "WIN",
+                "combination": "4",
+                "odds": 3.1,
+                "fetched_utc": jst(DAY, 10, 43, 10).isoformat(),
+                "source_update_utc": jst(DAY, 10, 43, 0).isoformat(),
+            },
+        ),
+        requests=1,
+        pair_refreshed=False,
+        all_pools_ready=False,
+    )
+    complete_board = pat.MultiPoolBoard(
+        stamp_utc=jst(DAY, 10, 43, 0),
+        rows=(
+            {
+                "race_id": rid_rec,
+                "pool": "QUINELLA",
+                "combination": "1,4",
+                "odds": 8.2,
+                "fetched_utc": jst(DAY, 10, 43, 25).isoformat(),
+                "source_update_utc": jst(DAY, 10, 43, 0).isoformat(),
+            },
+        ),
+        requests=3,
+        pair_refreshed=True,
+        all_pools_ready=True,
+    )
+    s_calls = [0]
+
+    def _sentinel_restart() -> pat.MultiPoolBoard:
+        s_calls[0] += 1
+        clk_restart.sleep(0.15)
+        return incomplete_board if s_calls[0] == 1 else complete_board
+
+    atts_r = pat.execute_two_pass_race(
+        placer_restart,
+        race_id=rid_rec,
+        post_utc=post_rec,
+        decision="playbook_v4",
+        has_pass2=True,
+        load_race_odds=lambda: [],
+        score_pass=lambda r_id, *, pass_horizon, as_of_utc, odds_rows, prior_t3_slips=None: (
+            seen_restart.append((pass_horizon, len(prior_t3_slips or ())))
+            or [
+                {
+                    "race_id": r_id,
+                    "pool": "QUINELLA",
+                    "ticket_key": "1,4",
+                    "combination": "1,4",
+                    "horse_ids": "h01|h04",
+                    "stake_yen": 300,
+                }
+            ]
+        ),
+        sentinel_reader=_sentinel_restart,
+        tracker=tracker_r,
+    )
+    assert s_calls[0] == 2  # poll 1 did not early-fire because all_pools_ready was False!
+    assert seen_restart == [("BET", 2)]
+    assert len(atts_r) == 1 and atts_r[0].outcome == PLACED
+    # True fill+confirm latency (~0.20s) was recorded separately from submit (~1.35s)!
+    assert max(tracker_r._fill_s[-1], 0.0) < 0.60
+    assert tracker_r._submit_s[-1] >= 1.20
+
+    # 5. Pre-click transient driver error on Pass 1 is isolated without crashing two-pass loop
+    rid_fault = "jra:2026-12-12:NAK:04"
+    post_fault = jst(DAY, 11, 15, 0)
+    clk_fault = FakeClock(jst(DAY, 11, 11, 55))
+    drv_fault = MiniDriver(close_shown=jst(DAY, 11, 14, 0), clock_ref=clk_fault)
+    drv_fault.fail_fill_once = True
+    placer_fault = pat.Placer(DAY, driver=drv_fault, clock=clk_fault, limits=whitelisted_disk)
+    atts_fault = pat.execute_two_pass_race(
+        placer_fault,
+        race_id=rid_fault,
+        post_utc=post_fault,
+        decision="playbook_v4",
+        has_pass2=False,
+        load_race_odds=lambda: [],
+        score_pass=lambda r_id, **_: [
+            {
+                "race_id": r_id,
+                "pool": "WIN",
+                "ticket_key": "h02",
+                "combination": "2",
+                "stake_yen": 200,
+            }
+        ],
+    )
+    assert len(atts_fault) == 1 and atts_fault[0].outcome == "refused"
+
+    # 6. D14 holdout day (`2026-12-13`) never settles dividends on live board
+    hold_day = date(2026, 12, 13)
+    rid_hold = "jra:2026-12-13:NAK:01"
+    blog_hold = pat.BetLog(
+        pat.bet_log_path(hold_day),
+        day=hold_day,
+        limits=pat.Limits(None, None, min_stake_yen=100, max_stake_yen=4_000),
+    )
+    blog_hold.record(
+        {
+            "race_id": rid_hold,
+            "pool": "WIN",
+            "combination": "1",
+            "stake_yen": 500,
+            "placed_utc": jst(hold_day, 9, 50, 0).isoformat(),
+            "source": "placer",
+            "attempt": PLACED,
+            "decision": "playbook_v4",
+            "test": False,
+        }
+    )
+    hold_payload = pat.build_live_board_payload(
+        hold_day,
+        dividends_rows=[
+            {
+                "race_id": rid_hold,
+                "pool": "WIN",
+                "combination": "1",
+                "dividend": 350.0,
+                "is_refund": False,
+            }
+        ],
+        now=jst(hold_day, 10, 30, 0),
+    )
+    assert hold_payload["placed_summary"]["n_settled"] == 0
+    assert hold_payload["tickets"][0]["outcome"] == "UNSETTLED"
