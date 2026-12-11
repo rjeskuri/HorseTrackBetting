@@ -428,7 +428,7 @@ def _build_exotic_candidates_and_gate1(
                     p_df = p_df.merge(
                         s_df.assign(_scr=True), on=["race_id", "combination"], how="left"
                     )
-                    p_df = p_df[~p_df["_scr"].fillna(False)].drop(columns=["_scr"])
+                    p_df = p_df[p_df["_scr"].isna()].drop(columns=["_scr"])
                 boards_by_pool[pool].append(p_df)
             if not yb.final_odds.empty:
                 finals_by_pool[pool].append(yb.final_odds)
