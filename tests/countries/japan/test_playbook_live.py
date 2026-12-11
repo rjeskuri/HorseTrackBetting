@@ -1489,3 +1489,138 @@ def test_cli_playbook_live_dry_run_shadow_log_caps_and_d19_immutability(data_dir
     # 6. D19 immutability: betting.yaml and pat.py untouched
     assert _sha256_file(betting_yaml) == betting_sha_before
     assert _sha256_file(pat_py) == pat_sha_before
+
+
+def test_kappa_lcb_override_race_day_board_and_cli(data_dir: Path) -> None:
+    """`kappa_lcb` / `--kappa-lcb` overrides bundle `live_spec['recommended']['kappa_lcb']` across
+    `score_live_race`, `score_live_day`, `best_bets.build_best_bets`, and `playbook-live` CLI,
+    remaining 100% backward-compatible when omitted and rejecting negative/non-finite values."""
+    bundle_dir = _write_synthetic_bundle(data_dir)
+    bundle = pl.load_playbook_bundle(bundle_dir)
+    day_dir, posts = _setup_three_venue_day(data_dir)
+    post = posts[("NAK", 1)]
+    rid = _rid("NAK", 1)
+    meta = _default_race_meta(rid)
+    rows = _build_race_odds_rows(rid, post - timedelta(seconds=185))
+    scores = _strong_runner_scores()
+
+    slips_default = pl.score_live_race(
+        rid,
+        post_utc=post,
+        odds_rows=rows,
+        bundle=bundle,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        policy="aggressive",
+        max_stake_yen=10_000,
+        runner_scores=scores,
+        race_meta=meta,
+    )
+    slips_k05 = pl.score_live_race(
+        rid,
+        post_utc=post,
+        odds_rows=rows,
+        bundle=bundle,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        policy="aggressive",
+        max_stake_yen=10_000,
+        kappa_lcb=0.5,
+        runner_scores=scores,
+        race_meta=meta,
+    )
+    assert slips_default and slips_k05
+    assert all(s["kappa_lcb"] == pytest.approx(0.0) for s in slips_default)
+    assert all(s["kappa_lcb"] == pytest.approx(0.5) for s in slips_k05)
+
+    for s0, s5 in zip(
+        sorted(slips_k05, key=lambda x: (x["pool"], x["ticket_key"])),
+        sorted(
+            [
+                x
+                for x in slips_default
+                if (x["pool"], x["ticket_key"]) in {(y["pool"], y["ticket_key"]) for y in slips_k05}
+            ],
+            key=lambda x: (x["pool"], x["ticket_key"]),
+        ),
+        strict=True,
+    ):
+        assert s0["r_lcb"] < s5["r_lcb"]
+        assert s0["r_lcb"] == pytest.approx(s0["ev_meta_post"] - 0.5 * s0["se_meta_est"], abs=2e-5)
+    assert sum(s["stake_yen"] for s in slips_k05) <= sum(s["stake_yen"] for s in slips_default)
+
+    for bad_k in (-0.1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            pl.score_live_race(
+                rid,
+                post_utc=post,
+                odds_rows=rows,
+                bundle=bundle,
+                pass_horizon="T-3",
+                as_of_utc=post - timedelta(seconds=180),
+                kappa_lcb=bad_k,  # type: ignore[arg-type]
+                runner_scores=scores,
+                race_meta=meta,
+            )
+
+    # Board pass-through
+    now_nak = post - timedelta(seconds=60)
+    board_k05 = best_bets.build_best_bets(
+        RACE_DAY,
+        venue="NAK",
+        leaderboard=[],
+        models=None,
+        now=lambda: now_nak,
+        day_dir=day_dir,
+        playbook_bundle=bundle_dir,
+        playbook_kappa_lcb=0.5,
+    )
+    assert board_k05["playbook_tickets"]
+    assert all(t["kappa_lcb"] == pytest.approx(0.5) for t in board_k05["playbook_tickets"])
+
+    # CLI `--kappa-lcb 0.5` & invalid negative rejection
+    runner = CliRunner()
+    as_of_iso = _jst(11, 0).isoformat()
+    r_cli = runner.invoke(
+        cli_app,
+        [
+            "japan",
+            "playbook-live",
+            "--date",
+            RACE_DAY.isoformat(),
+            "--as-of",
+            as_of_iso,
+            "--policy",
+            "aggressive",
+            "--max-stake-yen",
+            "10000",
+            "--kappa-lcb",
+            "0.5",
+            "--day-dir",
+            str(day_dir),
+            "--dry-run",
+        ],
+    )
+    assert r_cli.exit_code == 0, r_cli.output
+    cli_payload = json.loads(r_cli.output)
+    assert cli_payload["kappa_lcb"] == pytest.approx(0.5)
+    assert cli_payload["tickets"]
+    assert all(t["kappa_lcb"] == pytest.approx(0.5) for t in cli_payload["tickets"])
+
+    r_bad_cli = runner.invoke(
+        cli_app,
+        [
+            "japan",
+            "playbook-live",
+            "--date",
+            RACE_DAY.isoformat(),
+            "--as-of",
+            as_of_iso,
+            "--kappa-lcb",
+            "-0.5",
+            "--day-dir",
+            str(day_dir),
+            "--dry-run",
+        ],
+    )
+    assert r_bad_cli.exit_code != 0
