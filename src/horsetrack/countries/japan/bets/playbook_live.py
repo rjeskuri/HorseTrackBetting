@@ -1692,7 +1692,7 @@ def _solve_v3_stakes_fallback(
         u1 = np.asarray(ord_card.u, dtype=float)
         u2 = ord_card.gammas[0] * u1
         u3 = ord_card.gammas[1] * u1
-        v3_card = ds3.DualStageRaceCard(
+        v3_card = ds3.DualStageOrderingCard(
             u1=u1,
             u2=u2,
             u3=u3,
@@ -1706,13 +1706,17 @@ def _solve_v3_stakes_fallback(
         return ds3.solve_race_stakes_v3(
             cands,
             ord_card=v3_card,
-            policy="flat_1000" if policy == ds2.POLICY_FLAT_1000 else "concave_kelly",
+            flat_1000=policy == ds2.POLICY_FLAT_1000,
             kappa_by_pool=kap_map,
             risk_scale_yen=risk_scale_yen,
             max_stake_yen=max_stake_yen,
             max_tickets=max_tickets,
-            max_win_dutch=max_win_dutch,
-            max_waku_dutch=max_waku_dutch,
+            pool_caps={
+                "WIN": int(max_win_dutch),
+                "BRACKET_QUINELLA": int(max_waku_dutch),
+                "PLACE": 1,
+                "QUINELLA": 1,
+            },
         )
     except ImportError:
         pass
@@ -2671,7 +2675,7 @@ def score_live_race(
             try:
                 from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
 
-                v3_card = ds3.DualStageRaceCard(
+                v3_card = ds3.DualStageOrderingCard(
                     u1=np.asarray(ds_out["u_1"], dtype=float),
                     u2=np.asarray(ds_out["u_2"], dtype=float),
                     u3=np.asarray(ds_out["u_3"], dtype=float),
@@ -2689,13 +2693,17 @@ def score_live_race(
                 stakes = ds3.solve_race_stakes_v3(
                     cands,
                     ord_card=v3_card,
-                    policy="flat_1000" if ds2_policy == ds2.POLICY_FLAT_1000 else "concave_kelly",
+                    flat_1000=ds2_policy == ds2.POLICY_FLAT_1000,
                     kappa_by_pool=kap_map,
                     risk_scale_yen=risk_tau,
                     max_stake_yen=cap_yen,
                     max_tickets=max_tickets,
-                    max_win_dutch=max_win_dutch,
-                    max_waku_dutch=max_waku_dutch,
+                    pool_caps={
+                        "WIN": int(max_win_dutch),
+                        "BRACKET_QUINELLA": int(max_waku_dutch),
+                        "PLACE": 1,
+                        "QUINELLA": 1,
+                    },
                 )
             except ImportError:
                 stakes = _solve_v3_stakes_fallback(
