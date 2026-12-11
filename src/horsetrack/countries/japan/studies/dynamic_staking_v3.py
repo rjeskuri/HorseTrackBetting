@@ -429,7 +429,8 @@ def fit_expanding_eb_pool_kappa(
         return default_map
 
     hit = sub["hit"].fillna(False).to_numpy(dtype=bool)
-    div = pd.to_numeric(sub["dividend_yen"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    div_col = "dividend_yen" if "dividend_yen" in sub.columns else "dividend"
+    div = pd.to_numeric(sub[div_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
     y = np.where(hit, div / 100.0, 0.0)
     e_sub = pd.to_numeric(sub["ev_meta_post"], errors="coerce").to_numpy(dtype=float)
     s_sub = pd.to_numeric(sub["se_meta_est"], errors="coerce").to_numpy(dtype=float)
@@ -704,7 +705,8 @@ def fit_v3_pool_meta_calibrator_oof(
 
         prior_df = work.loc[tr_m]
         hit_p = prior_df["hit"].fillna(False).to_numpy(dtype=bool)
-        div_p = pd.to_numeric(prior_df["dividend_yen"], errors="coerce").fillna(0.0).to_numpy(float)
+        div_col = "dividend_yen" if "dividend_yen" in prior_df.columns else "dividend"
+        div_p = pd.to_numeric(prior_df[div_col], errors="coerce").fillna(0.0).to_numpy(float)
         y = np.where(hit_p, div_p / 100.0, 0.0)
         odds_p = np.maximum(prior_df["odds_eff_d"].to_numpy(dtype=float), 1.1)
         w = 1.0 / np.maximum(odds_p - 1.0, 0.5)
@@ -1346,10 +1348,16 @@ def settle_dynamic_tickets_v3(
         return out
 
     hit = tickets["hit"].fillna(False).to_numpy(dtype=bool)
-    div = pd.to_numeric(tickets["dividend_yen"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
-    v_raw = (
-        pd.to_numeric(tickets["pool_total_yen"], errors="coerce").to_numpy(dtype=float)
+    div_col = "dividend_yen" if "dividend_yen" in tickets.columns else "dividend"
+    div = pd.to_numeric(tickets[div_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    pool_col = (
+        "pool_total_yen"
         if "pool_total_yen" in tickets.columns
+        else ("pool_yen" if "pool_yen" in tickets.columns else None)
+    )
+    v_raw = (
+        pd.to_numeric(tickets[pool_col], errors="coerce").to_numpy(dtype=float)
+        if pool_col is not None
         else np.full(len(tickets), np.nan, dtype=float)
     )
     if "v_hat_pool" in tickets.columns:

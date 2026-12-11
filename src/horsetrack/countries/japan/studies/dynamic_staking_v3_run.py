@@ -1131,9 +1131,24 @@ def run_study(
     )
     for dec_k in ("T-3", "BET"):
         df_d = cands_4p[dec_k]
-        df_d["post_utc"] = [
-            race_meta_map.get(str(r), {}).get("post_utc") for r in df_d["race_id"].astype(str)
+        rids_d = df_d["race_id"].astype(str).tolist()
+        df_d["venue"] = [
+            race_meta_map.get(r, {}).get("venue")
+            or (r.split(":")[2] if r.count(":") >= 2 else "TOK")
+            for r in rids_d
         ]
+        df_d["race_no"] = [
+            int(
+                race_meta_map.get(r, {}).get("race_no")
+                or (int(r.split(":")[-1]) if r.split(":")[-1].isdigit() else 6)
+            )
+            for r in rids_d
+        ]
+        df_d["post_utc"] = [race_meta_map.get(r, {}).get("post_utc") for r in rids_d]
+        if "dividend_yen" not in df_d.columns and "dividend" in df_d.columns:
+            df_d["dividend_yen"] = df_d["dividend"]
+        if "pool_total_yen" not in df_d.columns and "pool_yen" in df_d.columns:
+            df_d["pool_total_yen"] = df_d["pool_yen"]
 
     ev_cal_dir = mrr._resolve_export_dir(
         base_models / "ev_calibration_dml",
@@ -1143,11 +1158,18 @@ def run_study(
     )
     dml_parts: list[pd.DataFrame] = []
     for q in all_q_with_burn:
-        qf = ev_cal_dir / f"{q}.parquet"
+        qf = ev_cal_dir / q / "calibrated-candidates.parquet"
+        if not qf.is_file():
+            qf = ev_cal_dir / f"{q}.parquet"
         if qf.is_file():
             dq = pd.read_parquet(qf, columns=["race_id", "pool", "ticket_key", "conf_dml"])
             dq = dq[dq["pool"] == "WIN"].rename(columns={"ticket_key": "horse_id"})
             dml_parts.append(dq[["race_id", "horse_id", "conf_dml"]])
+    t3_win_dml = cands_4p["T-3"][cands_4p["T-3"]["pool"] == "WIN"][
+        ["race_id", "ticket_key", "conf_dml"]
+    ].rename(columns={"ticket_key": "horse_id"})
+    if not t3_win_dml.empty:
+        dml_parts.append(t3_win_dml)
     dml_runners_t3 = (
         pd.concat(dml_parts, ignore_index=True).drop_duplicates(["race_id", "horse_id"])
         if dml_parts
