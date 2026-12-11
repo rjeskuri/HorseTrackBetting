@@ -784,6 +784,17 @@ def _validate_policy_and_cap(policy: str, max_stake_yen: int) -> tuple[str, str,
     return user_pol, ds2_pol, int(max_stake_yen)
 
 
+def _validate_kappa_lcb(kappa_lcb: float | None) -> float | None:
+    if kappa_lcb is None:
+        return None
+    if isinstance(kappa_lcb, bool):
+        raise ValueError(f"kappa_lcb must be a finite float >= 0.0, got {kappa_lcb!r}")
+    val = float(kappa_lcb)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"kappa_lcb must be a finite float >= 0.0, got {kappa_lcb!r}")
+    return val
+
+
 def _parse_race_id_parts(race_id: str) -> tuple[str, str, int]:
     parts = str(race_id).split(":")
     if len(parts) != 4 or parts[0] != "jra":
@@ -1503,6 +1514,7 @@ def score_live_race(
     as_of_utc: datetime,
     policy: str = "aggressive",
     max_stake_yen: int = 10_000,
+    kappa_lcb: float | None = None,
     prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
     runner_scores: Mapping[int | str, float] | None = None,
     race_meta: Mapping[str, Any] | None = None,
@@ -1519,6 +1531,7 @@ def score_live_race(
             f"unknown pass_horizon {pass_horizon!r}; expected one of {tuple(PASS_HORIZONS)}"
         )
     user_policy, ds2_policy, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
+    override_kappa = _validate_kappa_lcb(kappa_lcb)
     race_date_str, venue, race_no = _parse_race_id_parts(race_id)
     post_dt = _utc_dt(post_utc)
     as_of_dt = _utc_dt(as_of_utc)
@@ -1934,8 +1947,8 @@ def score_live_race(
     cands["odds_band"] = [rmc.classify_odds_band(o) for o in cands["odds_eff_d"]]
 
     rec = bundle.live_spec.get("recommended") or {}
-    kappa_lcb = float(rec.get("kappa_lcb", 0.0))
-    cands["r_lcb"] = cands["ev_meta_post"] - kappa_lcb * cands["se_meta_est"]
+    eff_kappa_lcb = float(rec.get("kappa_lcb", 0.0)) if override_kappa is None else override_kappa
+    cands["r_lcb"] = cands["ev_meta_post"] - eff_kappa_lcb * cands["se_meta_est"]
     cands["conf_dml"] = np.where(
         np.isfinite(cands["ev_meta_post"]) & (cands["ev_meta_post"] > 1.0),
         cands["ev_meta_post"] - 1.0,
@@ -1961,7 +1974,7 @@ def score_live_race(
         prior_tickets=prior_df,
         ord_card=ord_card,
         policy=ds2_policy,
-        kappa_lcb=kappa_lcb,
+        kappa_lcb=eff_kappa_lcb,
         max_stake_yen=cap_yen,
         max_tickets=max_tickets,
         max_win_dutch=max_win_dutch,
@@ -2002,6 +2015,7 @@ def score_live_race(
                 "intraday_prior_races": int(bias.prior_races),
                 "policy": user_policy,
                 "max_stake_yen": cap_yen,
+                "kappa_lcb": round(eff_kappa_lcb, 4),
                 "as_of_utc": as_of_dt.isoformat(),
                 "board_timestamp_utc": str(row["board_timestamp_utc"]),
             }
@@ -2239,6 +2253,7 @@ def score_live_day(
     venues: Sequence[str] | None = None,
     policy: str = "aggressive",
     max_stake_yen: int = 10_000,
+    kappa_lcb: float | None = None,
     log_path: Path | None = None,
     dry_run: bool = False,
     runner_scores: Mapping[str, Any] | None = None,
@@ -2258,6 +2273,7 @@ def score_live_day(
     `result["tickets"]` and `BET`-pass covariance conditioning.
     """
     user_policy, _ds2_pol, cap_yen = _validate_policy_and_cap(policy, max_stake_yen)
+    override_kappa = _validate_kappa_lcb(kappa_lcb)
     as_of_dt = _utc_dt(as_of_utc)
 
     target_log = playbook_log_path(race_date) if log_path is None else Path(log_path)
@@ -2344,6 +2360,7 @@ def score_live_day(
                 as_of_utc=as_of_dt,
                 policy=user_policy,
                 max_stake_yen=cap_yen,
+                kappa_lcb=override_kappa,
                 runner_scores=r_scores,
                 race_meta=r_meta,
                 completed_results=resolved_results,
@@ -2366,6 +2383,7 @@ def score_live_day(
                 as_of_utc=as_of_dt,
                 policy=user_policy,
                 max_stake_yen=cap_yen,
+                kappa_lcb=override_kappa,
                 prior_t3_slips=locked_by_pass.get((rid, "T-3")),
                 runner_scores=r_scores,
                 race_meta=r_meta,
@@ -2385,12 +2403,18 @@ def score_live_day(
         appended = append_playbook_records(target_log, new_tickets)
         appended_count = len(appended)
 
+    eff_kappa_day = (
+        float((active_bundle.live_spec.get("recommended") or {}).get("kappa_lcb", 0.0))
+        if override_kappa is None
+        else override_kappa
+    )
     return {
         "race_date": race_date.isoformat(),
         "as_of_utc": as_of_dt.isoformat(),
         "venues": active_venues,
         "policy": user_policy,
         "max_stake_yen": cap_yen,
+        "kappa_lcb": round(eff_kappa_day, 4),
         "dry_run": bool(dry_run),
         "log_path": None if dry_run else str(target_log),
         "appended_count": appended_count,
@@ -2407,6 +2431,7 @@ def score_venue_upcoming_playbook(
     now_utc: datetime,
     bundle: PlaybookBundle,
     day_dir: Path | None = None,
+    kappa_lcb: float | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
     runner_scores: Mapping[str, Any] | None = None,
     runner_scores_path: Path | str | None = None,
@@ -2416,6 +2441,7 @@ def score_venue_upcoming_playbook(
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Read-only upcoming `T-3` / `BET` playbook tickets for one venue (for `/best-bets`)."""
+    override_kappa = _validate_kappa_lcb(kappa_lcb)
     resolved_day_dir = snapshot.jra_day_dir(race_date, day_dir)
     venue_u = str(venue).strip().upper()
     upcoming = [
@@ -2484,6 +2510,7 @@ def score_venue_upcoming_playbook(
                 as_of_utc=now_utc,
                 policy=user_pol,
                 max_stake_yen=cap_yen,
+                kappa_lcb=override_kappa,
                 runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "T-3"),
                 race_meta=r_meta,
                 completed_results=resolved_results,
@@ -2502,6 +2529,7 @@ def score_venue_upcoming_playbook(
                 as_of_utc=now_utc,
                 policy=user_pol,
                 max_stake_yen=cap_yen,
+                kappa_lcb=override_kappa,
                 prior_t3_slips=t3_slips,
                 runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "BET"),
                 race_meta=r_meta,
@@ -2538,6 +2566,14 @@ def playbook_live_command(
         int,
         typer.Option("--max-stake-yen", help="Per-ticket cap in yen (10000 or 20000, ¥100 step)."),
     ] = 10_000,
+    kappa_lcb: Annotated[
+        float | None,
+        typer.Option(
+            "--kappa-lcb",
+            help="Override epistemic LCB multiplier kappa_lcb (>= 0, e.g. 0.5). "
+            "Defaults to bundle live-spec.",
+        ),
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Score live slips without writing to the shadow log."),
@@ -2599,6 +2635,7 @@ def playbook_live_command(
             venues=venue,
             policy=policy,
             max_stake_yen=max_stake_yen,
+            kappa_lcb=kappa_lcb,
             log_path=log_path,
             dry_run=dry_run,
             max_board_age_s=max_board_age_s,

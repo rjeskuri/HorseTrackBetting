@@ -449,6 +449,7 @@ def _attach_playbook_tickets(
     now_utc: datetime,
     day_dir: Path | None,
     playbook_bundle: Any,
+    playbook_kappa_lcb: float | None = None,
     models: ShadowModels | None = None,
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
 ) -> None:
@@ -475,6 +476,7 @@ def _attach_playbook_tickets(
             now_utc=now_utc,
             bundle=bundle,
             day_dir=day_dir,
+            kappa_lcb=playbook_kappa_lcb,
             models=models,
             ensemble_inputs=ensemble_inputs,
         )
@@ -494,6 +496,7 @@ def build_best_bets(
     cache: MutableMapping | None = None,
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
     playbook_bundle: Any = None,
+    playbook_kappa_lcb: float | None = None,
 ) -> dict[str, Any]:
     """The best bets of `venue`'s next race as of now() (module docstring), and one plan per
     upcoming race (`plans`, #820): `ensemble_inputs(race_id, k)` gives a race's ensemble member
@@ -512,6 +515,7 @@ def build_best_bets(
         now_utc=now_utc,
         day_dir=day_dir,
         playbook_bundle=playbook_bundle,
+        playbook_kappa_lcb=playbook_kappa_lcb,
         models=models,
         ensemble_inputs=ensemble_inputs,
     )

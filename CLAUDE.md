@@ -75,6 +75,11 @@ The problem statement as amended 2026-11-27 (D15 to D19, epic #447) governs.
   2026-12-05; which studies still cap: `betting/day_cap.py`), and any D21 publication question.
 - D21 bars JRDB and JRA-VAN figures from the public repository (Team-Nave is withheld too): no
   needs-input answer or ticket approval permits one; only an amendment of D21 under its own rule could.
+  All agents (`claude` / Fable, `codex` / Astra, `gemini` / `agy`) are allowed to read private reports
+  (`$HORSETRACK_DATA_DIR/reports/`) and see private empirical figures (`HARNESS_CODEX_DATA=allow`,
+  `HARNESS_GEMINI_DATA=allow`, and `HARNESS_GPT_ATTACH_ROOTS` in `.claude/settings.json`); D21 bars
+  licensed figures only from the public git repository, never from council, architect, or review
+  briefs/attachments.
 - Every modeling PR carries an experiment report (`docs/experiment-report.md`): hypothesis, all variants
   with CIs (failures too), alternatives rejected and why, what it rules out, the leaderboard rows it
   adds, follow-ups filed as tickets.
