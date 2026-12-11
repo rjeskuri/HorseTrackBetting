@@ -315,28 +315,78 @@ class DualStageLiveModel:
     def _extract_ln_q(df: pd.DataFrame) -> np.ndarray:
         if "ln_q" in df.columns:
             lq = pd.to_numeric(df["ln_q"], errors="coerce").to_numpy(dtype=float)
-            if np.all(np.isfinite(lq)):
+            if np.any(np.isfinite(lq)):
                 return lq
-        return np.log(np.clip(wr.market_q(df), 1e-12, 1.0))
+        if "q" in df.columns:
+            q_col = pd.to_numeric(df["q"], errors="coerce").to_numpy(dtype=float)
+            if np.any(np.isfinite(q_col) & (q_col > 0.0)):
+                return np.where(
+                    np.isfinite(q_col) & (q_col > 0.0),
+                    np.log(np.clip(q_col, 1e-12, 1.0)),
+                    np.nan,
+                )
+        q_mkt = np.asarray(wr.market_q(df), dtype=float)
+        return np.where(
+            np.isfinite(q_mkt) & (q_mkt > 0.0),
+            np.log(np.clip(q_mkt, 1e-12, 1.0)),
+            np.nan,
+        )
 
     def score_runners(self, df: pd.DataFrame) -> pd.DataFrame:
+        out_cols = [
+            "race_id",
+            "horse_id",
+            "u_1",
+            "u_2",
+            "u_3",
+            "f_blend3",
+            "f_cofinish",
+            "agree_score",
+            "ln_q",
+        ]
         if df.empty:
-            return pd.DataFrame(
-                columns=[
-                    "race_id",
-                    "horse_id",
-                    "u_1",
-                    "u_2",
-                    "u_3",
-                    "f_blend3",
-                    "f_cofinish",
-                    "agree_score",
-                    "ln_q",
-                ]
-            )
-        x_df = self.transform_features(df)
-        ln_q = self._extract_ln_q(df)
+            return pd.DataFrame(columns=out_cols)
+
         rids = df["race_id"].astype(str).to_numpy()
+        hids = (
+            df["horse_id"].astype(str).to_numpy()
+            if "horse_id" in df.columns
+            else np.array([f"h{i + 1:02d}" for i in range(len(df))], dtype=object)
+        )
+        ln_q_raw = self._extract_ln_q(df)
+        ok = np.isfinite(ln_q_raw)
+        if "starter" in df.columns:
+            ok = ok & df["starter"].fillna(True).to_numpy(dtype=bool)
+
+        if not np.any(ok):
+            ln_q = np.full(len(df), -np.log(max(len(df), 2)), dtype=float)
+        elif not np.all(ok):
+            sub_in = df.loc[ok].copy()
+            sub_in["ln_q"] = ln_q_raw[ok]
+            if "starter" in sub_in.columns:
+                sub_in["starter"] = True
+            sub_out = self.score_runners(sub_in)
+            full = pd.DataFrame(
+                {
+                    "race_id": rids,
+                    "horse_id": hids,
+                    "u_1": np.full(len(df), np.nan, dtype=float),
+                    "u_2": np.full(len(df), np.nan, dtype=float),
+                    "u_3": np.full(len(df), np.nan, dtype=float),
+                    "f_blend3": np.full(len(df), np.nan, dtype=float),
+                    "f_cofinish": np.full(len(df), np.nan, dtype=float),
+                    "agree_score": np.zeros(len(df), dtype=float),
+                    "ln_q": ln_q_raw,
+                },
+                index=df.index,
+            )
+            for col_c in ("u_1", "u_2", "u_3", "f_blend3", "f_cofinish", "agree_score", "ln_q"):
+                full.loc[ok, col_c] = sub_out[col_c].to_numpy(dtype=float)
+            return full
+        else:
+            ln_q = ln_q_raw
+
+        x_df = self.transform_features(df)
         pr_ec = self.elastic.predict(x_df, rids, ln_q)
         pr_et = self.gbm_depth4_et.predict(x_df, rids, ln_q)
         pr_pl = self.gbm_pl_depth3.predict(x_df, rids, ln_q)
@@ -358,9 +408,7 @@ class DualStageLiveModel:
         return pd.DataFrame(
             {
                 "race_id": rids,
-                "horse_id": df["horse_id"].astype(str).to_numpy()
-                if "horse_id" in df.columns
-                else np.array([f"h{i + 1:02d}" for i in range(len(df))], dtype=object),
+                "horse_id": hids,
                 "u_1": u1,
                 "u_2": u2,
                 "u_3": u3,
