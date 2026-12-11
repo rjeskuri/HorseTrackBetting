@@ -25,6 +25,7 @@ Eliminates all five pre-live parity gaps between the study pipeline (`0a` `dual_
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -1115,7 +1116,7 @@ class PairFinalOddsLiveModel:
                 "bagging_freq": 1,
                 "lambda_l2": 20.0,
                 "max_bin": 63,
-                "num_threads": 1,
+                "num_threads": max(1, int(os.environ.get("HORSETRACK_GBM_THREADS", "1"))),
                 "verbose": -1,
                 "deterministic": True,
                 "force_col_wise": True,
@@ -1386,7 +1387,11 @@ class PlaceLiveModel:
                 "seed": 1342,
             }
         )
-        params = {**base_p, **pmod.GBM_FIXED}
+        params = {
+            **base_p,
+            **pmod.GBM_FIXED,
+            "num_threads": max(1, int(os.environ.get("HORSETRACK_GBM_THREADS", "1"))),
+        }
 
         splits = list(
             inner_folds(
@@ -1746,12 +1751,13 @@ def fit_live_parity_bundle_from_frames(
                     if c in r_train.columns and c not in ds_live.cat_vocabs
                 ]
                 if pl_feats:
+                    pl_grid = (50, 100, 200, 400) if len(r_train) >= 5_000 else (15, 30)
                     pl_fit = PlaceLiveModel.fit(
                         r_train,
                         features=pl_feats,
-                        rounds_grid=(15, 30),
-                        inner_splits=2,
-                        embargo_days=3,
+                        rounds_grid=pl_grid,
+                        inner_splits=3 if len(r_train) >= 5_000 else 2,
+                        embargo_days=7 if len(r_train) >= 5_000 else 3,
                     )
                     pl_fit.save(dec_dir)
         else:
