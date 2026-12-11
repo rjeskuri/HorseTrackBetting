@@ -1,9 +1,11 @@
 # The 即PAT placer
 
-Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111, #1146, #1158). A light placer of Win bets
-through the owner's own 即PAT account, built under D19 as amended 2026-12-01 (#1093): paper unless
+Code: `src/horsetrack/countries/japan/bets/pat.py` (#1111, #1146, #1158, #1372). Automated即PAT placer
+through the owner's own 即PAT account, built under D19 as amended 2026-12-01 (#1093) and 2026-12-11
+(#1372, authorizing automated placement across all eight JRA bet types: `WIN`, `PLACE`,
+`BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE` / `WIDE`, `FORECAST`, `TRIO`, `TIERCE`): paper unless
 the owner arms the day, a test bet decided on the latest board seen by a cutoff before 即PAT's
-close, the horse checked on the confirm screen, the intent durable before the click, every attempt
+close, the selection checked on the confirm screen, the intent durable before the click, every attempt
 logged and timed. It is the one module that may log in to the account or submit a bet.
 
 JRA's terms were reviewed before any live placement: the comment "JRA 即PAT terms review: automated
@@ -157,7 +159,9 @@ Checked before the slip is opened and again just before the submit (D19 as amend
 Owner decisions of 2026-12-04 (#1111) and 2026-12-11 (#1372), in
 `countries/japan/config/betting.yaml`: `day_cap_yen: null`, `flat_stake_yen: null`,
 `min_stake_yen: 100`, `max_stake_yen: 10000`, `placer_test_stake_yen: 100`,
-`placer_max_tests_per_day: 6`. #1146 adds `placer_close_s: 60` and `placer_margin_s: 20` (above).
+`placer_max_tests_per_day: 6`, and `placer_pools` covering all eight JRA pools (`WIN`, `PLACE`,
+`BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`). #1146 adds
+`placer_close_s: 60` and `placer_margin_s: 20` (above).
 #1372 (#1382) adds paper-only multi-pool/multi-tab cart benchmarking (`horsetrack japan bets pat
 bench`, driving `PaperBasketDriver`, which exposes no `submit` method and writes latencies under
 `$HORSETRACK_DATA_DIR/bets/pat-bench/<day>.jsonl`) and the 1Hz public JRA sentinel poller
