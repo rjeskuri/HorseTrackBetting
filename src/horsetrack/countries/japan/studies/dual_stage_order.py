@@ -1558,6 +1558,7 @@ def _batch_dual_probabilities(
             "u": u1,
             "u_1": u1,
             "u_2": u2,
+            "u_3": u3,
             "p_1": p1_out,
             "p_top2": pr2_out,
             "p_top3": pr3_out,
