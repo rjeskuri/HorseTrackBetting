@@ -823,7 +823,8 @@ def test_plans_are_one_per_upcoming_race_ranked_by_shrunk_return():
         for t in plan["tickets"]:
             names = [h["name"] for h in t["horses"]]
             assert names == [PLAN_NAMES[int(h)] for h in t["combination"].split(",")], where
-        assert plan["cost_yen"] == len(tickets) * stake, (where, plan["cost_yen"])
+        expected_cost = None if stake is None else len(tickets) * stake
+        assert plan["cost_yen"] == expected_cost, (where, plan["cost_yen"])
     shrunk = [e["plan"]["shrunk_per_100"] for e in plans if e["plan"] is not None]
     assert shrunk == sorted(shrunk, reverse=True) == [140.0, 130.0, 110.0], shrunk
     # the next race's best bets are still the payload's own

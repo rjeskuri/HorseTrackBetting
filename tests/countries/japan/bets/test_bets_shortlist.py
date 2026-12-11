@@ -493,11 +493,11 @@ def test_the_command_lists_the_top_ten_with_the_days_cap_and_played_bets(patched
     for k, block in got.items():  # the shrunk values, not 'n/a' and not the raw return
         assert figure(block, SHRUNK[k]), f"{k}: shrunk return missing:\n{block}"
         assert "n/a" not in block, block
-    # the day's own log gives the cap: 12,000 staked on DAY, not the 14,000 of both days
-    assert "remaining ¥18,000" in out, out
+    # the day's own log gives the staked total: 12,000 staked on DAY, not the 14,000 of both days
+    assert "uncapped" in out.lower(), out
     assert "12,000" in out
     flat_line = next((ln for ln in out.splitlines() if "flat stake" in ln), "")
-    assert whole(flat_line, 1_000) and "not set" not in flat_line, out  # betting.yaml's flat stake
+    assert "not set" in flat_line and whole(flat_line, 10_000), out  # betting.yaml's scaling range
     # played bets come from every settled file: o01 is 3 bets, 3,000 staked, 10,000 paid (333.3)
     o01 = got["o01"]
     assert whole(o01, 3) and whole(o01, 3_000) and figure(o01, 333.3), o01
@@ -535,7 +535,7 @@ def test_the_command_on_a_day_without_bets_shows_the_whole_cap_and_creates_nothi
     patched_rows(board_rows())
     code, out = shortlist_cmd("--date", DAY.isoformat(), "--top", "2")
     assert code == 0, out
-    assert "remaining ¥30,000" in out, out
+    assert "uncapped" in out.lower() and "staked ¥0" in out, out
     for block in blocks(out, IN_RANK_ORDER[:2]).values():
         assert re.search(r"\bnone\b|\bno bets\b|\bnot played\b", block, re.I), block
     assert not D.exists(), "no bets and nothing to write: the data dir is not even created"
@@ -652,7 +652,7 @@ def test_the_real_build_rows_path_on_a_fresh_data_root_creates_nothing(D):
     before_repo = snapshot(REPO, SKIP_DIRS)
     code, out = shortlist_cmd("--date", DAY.isoformat())
     assert code == 0, out
-    assert "remaining ¥30,000" in out, out
+    assert "uncapped" in out.lower() and "staked ¥0" in out, out
     assert not D.exists(), f"the command created {sorted(snapshot(D)) if D.exists() else D}"
     assert snapshot(REPO, SKIP_DIRS) == before_repo, "the repository changed"
 

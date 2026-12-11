@@ -86,14 +86,25 @@ def shortlist_text(
 ) -> str:
     """The head (staked total, cap left, flat stake) and one block per option, in rank order."""
     remaining = check.remaining_yen
-    if remaining >= 0:
-        left = f"remaining {_yen(remaining)}"
+    if limits.day_cap_yen is None or remaining is None:
+        head_line = f"{day.isoformat()}: staked {_yen(check.staked_yen)}, day cap uncapped"
     else:
-        left = f"remaining ¥0, {_yen(-remaining)} past the cap"
-    flat = "not set" if limits.flat_stake_yen is None else _yen(limits.flat_stake_yen)
+        if remaining >= 0:
+            left = f"remaining {_yen(remaining)}"
+        else:
+            left = f"remaining ¥0, {_yen(-remaining)} past the cap"
+        head_line = (
+            f"{day.isoformat()}: staked {_yen(check.staked_yen)} of the "
+            f"{_yen(limits.day_cap_yen)} day cap, {left}"
+        )
+    if limits.flat_stake_yen is not None:
+        flat = _yen(limits.flat_stake_yen)
+    elif limits.max_stake_yen is not None:
+        flat = f"not set (scaling {_yen(limits.min_stake_yen)}–{_yen(limits.max_stake_yen)})"
+    else:
+        flat = "not set"
     lines = [
-        f"{day.isoformat()}: staked {_yen(check.staked_yen)} of the {_yen(limits.day_cap_yen)} "
-        f"day cap, {left}",
+        head_line,
         f"flat stake: {flat}",
         "",
     ]

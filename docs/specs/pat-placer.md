@@ -136,14 +136,17 @@ Checked before the slip is opened and again just before the submit (D19 as amend
 - **Armed:** `pat arm --day D` wrote `pat-armed-D.json` for that day, and its JST day has not
   ended. Otherwise every attempt is paper. Another day's record, or a file that is not a
   well-formed record of the day, does not arm.
-- **Stake:** a test bet stakes `placer_test_stake_yen` (¥100); a played bet stakes the flat
-  `flat_stake_yen` (¥1,000). Any other stake is refused.
+- **Stake:** a test bet stakes `placer_test_stake_yen` (¥100). For a played bet (`test=False`), when
+  `flat_stake_yen` is finite it must equal `flat_stake_yen`; when `flat_stake_yen` is `null`
+  (2026-12-11 amendment, #1372), it must be a whole multiple of ¥100 within
+  `[min_stake_yen, max_stake_yen]` (`¥100–¥10,000`). Any other stake is refused.
 - **Owner's whitelist:** a played bet (`test=False`) is refused unless its decision is on
   `placer_whitelist` in `betting.yaml`, which ships empty and only the owner edits. Until the owner
   adds an option, the placer submits test bets only.
-- **Day cap:** the day's staked total in the bet log (hand-placed bets, and each placer
-  submission once: open, placed or unconfirmed) plus this stake is at most `day_cap_yen`
-  (¥30,000).
+- **Day cap:** when `day_cap_yen` is finite, the day's staked total in the bet log (hand-placed
+  bets, and each placer submission once: open, placed or unconfirmed) plus this stake must be at
+  most `day_cap_yen`; when `day_cap_yen` is `null` (2026-12-11 amendment, #1372), no race-day cap
+  refuses a bet.
 - **Test bets:** fewer than `placer_max_tests_per_day` (6) test submissions that stake that day
   (a rejected one released).
 - **One submission per bet:** no earlier submission that day (a `submitting`, `placed`,
@@ -151,9 +154,14 @@ Checked before the slip is opened and again just before the submit (D19 as amend
 - **Kill switch:** `pat-kill-D` does not exist. The placer writes it on an unconfirmed submission;
   the owner may touch it at any time to stop every later submission that day.
 
-Owner decisions of 2026-12-04 (#1111), in `countries/japan/config/betting.yaml`:
-`placer_test_stake_yen: 100`, `placer_max_tests_per_day: 6`; played bets stay at ¥1,000. #1146
-adds `placer_close_s: 60` and `placer_margin_s: 20` (above).
+Owner decisions of 2026-12-04 (#1111) and 2026-12-11 (#1372), in
+`countries/japan/config/betting.yaml`: `day_cap_yen: null`, `flat_stake_yen: null`,
+`min_stake_yen: 100`, `max_stake_yen: 10000`, `placer_test_stake_yen: 100`,
+`placer_max_tests_per_day: 6`. #1146 adds `placer_close_s: 60` and `placer_margin_s: 20` (above).
+#1372 (#1382) adds paper-only multi-pool/multi-tab cart benchmarking (`horsetrack japan bets pat
+bench`, driving `PaperBasketDriver`, which exposes no `submit` method and writes latencies under
+`$HORSETRACK_DATA_DIR/bets/pat-bench/<day>.jsonl`) and the 1Hz public JRA sentinel poller
+(`jra_multipool_sentinel`).
 
 ## Credentials
 

@@ -78,7 +78,7 @@ PREPARED, SUBMITTING, PLACED, REJECTED, UNCONFIRMED = (
 ATTEMPTS = ("paper", "refused", "cancelled", PREPARED, SUBMITTING, PLACED, REJECTED, UNCONFIRMED)
 STANDING = (PLACED, UNCONFIRMED)  # a submission's outcome whose money moved, or may have
 SUBMITTED = (SUBMITTING, *STANDING, REJECTED)  # the lines of a submission: its key is taken
-BETTING_KEYS = frozenset({"day_cap_yen", "flat_stake_yen"})
+BETTING_KEYS = frozenset({"day_cap_yen", "flat_stake_yen", "min_stake_yen", "max_stake_yen"})
 PLACER_CONFIG_PREFIX = "placer_"  # betting.yaml's keys of the placer, read by bets/pat.py
 RESEARCH_CONFIG_KEY = "research_day_cap_yen"  # research scoring's (betting/day_cap.py), no bet's
 ADDED = ("seq", "written_utc", "day_status", "over_cap", "off_flat")
@@ -110,22 +110,32 @@ class BetLogInRepo(RuntimeError):
 
 @dataclass(frozen=True)
 class Limits:
-    day_cap_yen: int
+    day_cap_yen: int | None
     flat_stake_yen: int | None
+    min_stake_yen: int = 100
+    max_stake_yen: int | None = None
 
     def __post_init__(self) -> None:
         cap, flat = self.day_cap_yen, self.flat_stake_yen
-        if type(cap) is not int or cap < 0:
-            raise ValueError(f"day_cap_yen must be a whole number of yen >= 0: {cap!r}")
+        lo, hi = self.min_stake_yen, self.max_stake_yen
+        if cap is not None and (type(cap) is not int or cap < 0):
+            raise ValueError(f"day_cap_yen must be null or a whole number of yen >= 0: {cap!r}")
         if flat is not None and _stake_refusal(flat) is not None:
             raise ValueError(f"flat_stake_yen {_stake_refusal(flat)}")
+        if _stake_refusal(lo) is not None:
+            raise ValueError(f"min_stake_yen {_stake_refusal(lo)}")
+        if hi is not None:
+            if _stake_refusal(hi) is not None:
+                raise ValueError(f"max_stake_yen {_stake_refusal(hi)}")
+            if hi < lo:
+                raise ValueError(f"max_stake_yen ({hi}) must be at least min_stake_yen ({lo})")
 
 
 @dataclass(frozen=True)
 class CapCheck:
     fits: bool
     staked_yen: int
-    remaining_yen: int
+    remaining_yen: int | None
     off_flat: bool
 
 
@@ -189,15 +199,21 @@ class _State:
 
 
 def load_limits() -> Limits:
-    """The committed day cap and flat stake, from countries/japan/config/betting.yaml (its
+    """The committed day cap and stake limits, from countries/japan/config/betting.yaml (its
     ``placer_*`` keys are the placer's, read by ``bets/pat.py``, and ``research_day_cap_yen`` is
     research scoring's, read by ``betting/day_cap.py``)."""
     raw = load_country_yaml(COUNTRY, "betting")
     own = {key for key in raw if not str(key).startswith(PLACER_CONFIG_PREFIX)}
     own.discard(RESEARCH_CONFIG_KEY)
     if not {"day_cap_yen"} <= own <= BETTING_KEYS:
-        raise ValueError(f"betting.yaml takes day_cap_yen and flat_stake_yen, got {sorted(own)}")
-    return Limits(day_cap_yen=raw["day_cap_yen"], flat_stake_yen=raw.get("flat_stake_yen"))
+        raise ValueError(f"betting.yaml takes {sorted(BETTING_KEYS)}, got {sorted(own)}")
+    min_stake = 100 if raw.get("min_stake_yen") is None else raw["min_stake_yen"]
+    return Limits(
+        day_cap_yen=raw["day_cap_yen"],
+        flat_stake_yen=raw.get("flat_stake_yen"),
+        min_stake_yen=min_stake,
+        max_stake_yen=raw.get("max_stake_yen"),
+    )
 
 
 def _check_day(day: Any) -> None:
@@ -504,16 +520,28 @@ class BetLog:
 
     def _off_flat(self, stake_yen: int) -> bool:
         flat = self._limits.flat_stake_yen
-        return flat is not None and stake_yen != flat
+        if flat is not None:
+            return stake_yen != flat
+        if stake_yen < self._limits.min_stake_yen:
+            return True
+        hi = self._limits.max_stake_yen
+        return hi is not None and stake_yen > hi
 
     def check(self, stake_yen: int) -> CapCheck:
         """The day's staked total, the cap left before ``stake_yen`` and whether it fits; writes
-        nothing. ``remaining_yen`` is negative once the day is past the cap."""
+        nothing. ``remaining_yen`` is None when uncapped, or negative once past a finite cap."""
         staked = self._load().staked_yen
         reason = _stake_refusal(stake_yen)
         if reason is not None:
             raise BetRefused(f"the stake {reason}")
         cap = self._limits.day_cap_yen
+        if cap is None:
+            return CapCheck(
+                fits=True,
+                staked_yen=staked,
+                remaining_yen=None,
+                off_flat=self._off_flat(stake_yen),
+            )
         return CapCheck(
             fits=staked + stake_yen <= cap,
             staked_yen=staked,
@@ -545,7 +573,11 @@ class BetLog:
                 "seq": state.next_seq,
                 "written_utc": datetime.now(timezone.utc).isoformat(),
                 "day_status": self._status(state),
-                "over_cap": added > 0 and state.staked_yen + added > self._limits.day_cap_yen,
+                "over_cap": (
+                    self._limits.day_cap_yen is not None
+                    and added > 0
+                    and state.staked_yen + added > self._limits.day_cap_yen
+                ),
                 "off_flat": self._off_flat(stake),
             }
             body = {"seq": state.next_seq, "prev_sha256": state.last_sha, "record": record}

@@ -125,8 +125,8 @@ Set by the log, never by the caller:
 | `seq` | integer | the line's `seq` |
 | `written_utc` | ISO UTC text | when the log wrote the record |
 | `day_status` | text | `holdout` or `development` (see Holdout days) |
-| `over_cap` | boolean | the day's staked total including this bet exceeds the day cap |
-| `off_flat` | boolean | a flat stake is set and this stake differs from it |
+| `over_cap` | boolean | a finite day cap is set and the day's staked total including this bet exceeds it (always `false` when `day_cap_yen` is `null`) |
+| `off_flat` | boolean | `flat_stake_yen` is set and this stake differs from it, or `flat_stake_yen` is `null` and this stake lies outside `[min_stake_yen, max_stake_yen]` |
 
 Records are stored as given, but for the combination's order: no keys dropped, no values coerced,
 no timestamps normalised. `record` returns the stored record and does not change the caller's dict.
@@ -158,19 +158,23 @@ Example, synthetic:
  "over_cap": false, "off_flat": false}
 ```
 
-## The day cap and the flat stake
+## The day cap and the stake range
 
-`Limits(day_cap_yen, flat_stake_yen)`; `load_limits()` reads `countries/japan/config/betting.yaml`
-(owner's answer on #453: `day_cap_yen: 30000`, `flat_stake_yen: 1000`; `flat_stake_yen` may be
-null for no flat stake). Changing either is an owner decision.
+`Limits(day_cap_yen, flat_stake_yen, min_stake_yen=100, max_stake_yen=None)`; `load_limits()` reads
+`countries/japan/config/betting.yaml`. As amended on 2026-12-11 (owner, #1372, D19):
+`day_cap_yen: null` (uncapped race-day scaling), `flat_stake_yen: null`, `min_stake_yen: 100`,
+`max_stake_yen: 10000` (previously `day_cap_yen: 30000`, `flat_stake_yen: 1000` on #453). Changing
+any limit is an owner decision.
 
 - `check(stake_yen)` returns `CapCheck(fits, staked_yen, remaining_yen, off_flat)` and writes
-  nothing: `staked_yen` is the day's total in the file, `remaining_yen` is the cap minus that total
-  before this stake (negative once the day is past the cap), `fits` is whether the total plus this
-  stake is at most the cap. A stake that is not whole hundreds raises `BetRefused`. `check` is the
-  gate before betting.
-- A placed bet is a fact: a bet that takes the day past the cap, or that differs from the flat
-  stake, is recorded and flagged `over_cap` or `off_flat`, never refused.
+  nothing: `staked_yen` is the day's total in the file; when `day_cap_yen` is finite,
+  `remaining_yen` is the cap minus that total before this stake (negative once the day is past the
+  cap) and `fits` is whether the total plus this stake is at most the cap; when `day_cap_yen` is
+  `null`, `remaining_yen` is `None` and `fits` is `True`. A stake that is not whole hundreds raises
+  `BetRefused`. `check` is the gate before betting.
+- A placed bet is a fact: a bet that takes the day past a finite cap, or that differs from a set
+  flat stake (or exceeds `max_stake_yen` when scaling), is recorded and flagged `over_cap` or
+  `off_flat`, never refused.
 - `staked_yen()` is the day's total, every bet in the file counted, whatever the limits; the cap and
   the flat stake are the `BetLog`'s limits. A placer submission counts once, from its reservation
   (see Placer lines).
@@ -359,5 +363,6 @@ run's reconciliation may add a `placed` or `unconfirmed` line to an open submiss
   refused, cancelled, prepared, submitting, rejected) the outcome `not-placed` and an unconfirmed
   one `unconfirmed`, with null `paid_yen` and `return_per_100`, and `totals` and
   `played_by_option` count neither.
-- `load_limits()` reads `day_cap_yen` and `flat_stake_yen` and leaves betting.yaml's `placer_*`
-  keys to the placer; any other key is still refused.
+- `load_limits()` reads `day_cap_yen`, `flat_stake_yen`, `min_stake_yen` and `max_stake_yen`, and
+  leaves betting.yaml's `placer_*` keys to the placer and `research_day_cap_yen` to research
+  scoring; any other key is still refused.
