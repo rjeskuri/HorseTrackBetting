@@ -87,8 +87,15 @@ def test_basket_ticket_canonicalizes_locked_4_pools_and_rejects_exotics() -> Non
     with pytest.raises(pat.PatError, match="distinct"):
         pat.BasketTicket(rid, "QUINELLA", "5-5", 100)
 
-    # Disallowed high-variance pools fail closed
-    for bad_pool in ("WIDE", "QUINELLA_PLACE", "TRIO", "FORECAST", "TIERCE"):
+    # TRIO canonicalizes 3 distinct horses in ascending order and refuses duplicates
+    t_tr = pat.BasketTicket(rid, "TRIO", "12, 03, 07", 200)
+    assert (t_tr.pool, t_tr.combination, t_tr.stake_yen) == ("TRIO", "3-7-12", 200)
+    assert pat.basket_to_log_combination(t_tr.combination) == "3,7,12"
+    with pytest.raises(pat.PatError, match="distinct"):
+        pat.BasketTicket(rid, "TRIO", "3-3-7", 100)
+
+    # Disallowed / unwired exotic pools fail closed
+    for bad_pool in ("WIDE", "QUINELLA_PLACE", "FORECAST", "TIERCE"):
         with pytest.raises(pat.PatError, match="pool"):
             pat.BasketTicket(rid, bad_pool, "1-2", 100)
 
@@ -105,6 +112,7 @@ def test_parse_basket_row_and_multiset_mismatch_verification() -> None:
         ("2 / 通常 中山（土）11R 複勝 12 締切時刻：15:24", 8),
         ("3 / 通常 中山（土）11R 枠連 2－2 締切時刻：15:24", 5),
         ("4 / 通常 中山（土）11R 馬連 05 - 14 締切時刻：15:24", 10),
+        ("5 / 通常 中山（土）11R ３連複 03－07－12 締切時刻：15:24", 3),
     ]
     parsed = tuple(pat._parse_basket_row(text, units, DAY) for text, units in rows)
     assert [(line.race_id, line.pool, line.combination, line.stake_yen) for line in parsed] == [
@@ -112,12 +120,20 @@ def test_parse_basket_row_and_multiset_mismatch_verification() -> None:
         (rid, "PLACE", "12", 800),
         (rid, "BRACKET_QUINELLA", "2-2", 500),
         (rid, "QUINELLA", "5-14", 1000),
+        (rid, "TRIO", "3-7-12", 300),
     ]
     assert all(line.close_utc == close for line in parsed)
 
-    shown = pat.BasketShown(lines=parsed, total_yen=3800, close_utc=close)
+    # Half-width 3連複 and kanji 三連複 also parse identically
+    row_hw = pat._parse_basket_row("中山11R 3連複 12-3-7 締切時刻：15:24", 2, DAY)
+    row_kj = pat._parse_basket_row("中山11R 三連複 12-3-7 締切時刻：15:24", 2, DAY)
+    assert row_hw.combination == "3-7-12"
+    assert row_kj.combination == "3-7-12"
+
+    shown = pat.BasketShown(lines=parsed, total_yen=4100, close_utc=close)
     # Reversed ticket order still matches exact multiset
     intended = [
+        pat.BasketTicket(rid, "TRIO", "3-7-12", 300),
         pat.BasketTicket(rid, "QUINELLA", "5-14", 1000),
         pat.BasketTicket(rid, "BRACKET_QUINELLA", "2-2", 500),
         pat.BasketTicket(rid, "PLACE", "12", 800),
@@ -211,7 +227,7 @@ def test_jra_multipool_sentinel_polls_1hz_win_place_and_fetches_pairs_only_on_ne
     monkeypatch.setattr(capture, "capture_meeting", fake_capture_meeting)
     reader = pat.jra_multipool_sentinel(DummyFetcher(), DAY, "NAK", 1)
 
-    # 1) Cold start: fetches all 4 locked pools at once
+    # 1) Cold start: fetches the default 4 tier-1 locked pools at once
     b1 = reader()
     assert b1.stamp_utc == stamp_t4
     assert b1.pair_refreshed is True
@@ -341,8 +357,204 @@ def test_pat_bench_cli_runs_paper_suite_masks_secrets_and_writes_report(
         assert sec not in dumped
         assert sec not in res.output
     assert payload["paper_only"] is True
-    assert set(payload["pool_shapes"]) == {"WIN", "PLACE", "BRACKET_QUINELLA", "QUINELLA"}
+    assert set(payload["pool_shapes"]) == {
+        "WIN",
+        "PLACE",
+        "BRACKET_QUINELLA",
+        "QUINELLA",
+        "TRIO",
+    }
     assert set(payload["basket_latencies_ms"]) >= {"K1", "K2", "K4", "K6"}
     assert payload["multi_tab"]["tabs_tested"] == 2
     assert payload["multi_tab"]["isolation"] == "tab_isolated"
     assert len(cancelled_tabs) >= 8
+
+
+def test_placer_attempt_basket_5pool_paper_armed_guardrails_and_history(
+    tmp_path, monkeypatch
+) -> None:
+    """`Placer.attempt_basket` executes 5-pool (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`,
+    `TRIO`) baskets with full D19 guardrails:
+    1. Multi-pool `parse_history` parses multi-line single-receipt `投票内容照会` blocks across all
+       5 pools in canonical store comma format.
+    2. Unarmed day: fills basket to confirm screen, verifies multiset + total + `締切時刻`, cancels
+       without calling `submit()`, logs `paper` lines (`stake_deltas == 0`).
+    3. Armed day without `placer_whitelist`: refuses before opening browser.
+    4. Armed day with `placer_whitelist=('playbook_v4',)` writes durable `prepared` + `submitting`
+       before `submit()`, verifies every line in `history()`, records `placed`, and trips the kill
+       switch (`unconfirmed`) if any line is missing from `history()`."""
+    from horsetrack.countries.japan.bets.log import PLACED, UNCONFIRMED, stake_deltas
+
+    data_dir = (tmp_path / "data").resolve()
+    monkeypatch.setenv(paths.DATA_DIR_VAR, str(data_dir))
+    keychain = FakeKeychain(subprocess.run, {SERVICES[k]: SECRETS[k] for k in SERVICES})
+    monkeypatch.setattr(subprocess, "run", keychain)
+
+    # 1. Verify multi-line 5-pool parse_history
+    hist_text = (
+        "受付番号：0492 中山（土）9R\n"
+        "  1. 単勝 07 1,500円\n"
+        "  2. 複勝 12 800円\n"
+        "  3. 枠連 2－2 500円\n"
+        "  4. 馬連 05－14 1,000円\n"
+        "  5. ３連複 03－07－12 300円\n"
+    )
+    parsed_hist = pat.parse_history(hist_text, DAY)
+    rid = "jra:2026-12-12:NAK:09"
+    assert [(p.receipt_no, p.race_id, p.pool, p.combination, p.stake_yen) for p in parsed_hist] == [
+        ("0492", rid, "WIN", "7", 1500),
+        ("0492", rid, "PLACE", "12", 800),
+        ("0492", rid, "BRACKET_QUINELLA", "2,2", 500),
+        ("0492", rid, "QUINELLA", "5,14", 1000),
+        ("0492", rid, "TRIO", "3,7,12", 300),
+    ]
+
+    post_utc = jst(DAY, 14, 25, 0)
+    close_utc = jst(DAY, 14, 24, 0)
+    tickets = [
+        pat.BasketTicket(rid, "WIN", "7", 1500),
+        pat.BasketTicket(rid, "PLACE", "12", 800),
+        pat.BasketTicket(rid, "BRACKET_QUINELLA", "2-2", 500),
+        pat.BasketTicket(rid, "QUINELLA", "5-14", 1000),
+        pat.BasketTicket(rid, "TRIO", "3-7-12", 300),
+    ]
+
+    class FakeClock:
+        def __init__(self, at: datetime) -> None:
+            self._now = at
+
+        def now(self) -> datetime:
+            return self._now
+
+        def sleep(self, seconds: float) -> None:
+            self._now = self._now + timedelta(seconds=float(seconds))
+
+    class FakeArmedBasketDriver:
+        def __init__(self) -> None:
+            self.logged_in = False
+            self.submitted = 0
+            self.cancelled = 0
+            self.staged: list[pat.BasketTicket] = []
+            self.drop_last_in_history = False
+            self.close_shown = close_utc
+
+        def login(self, credentials: pat.Credentials) -> None:
+            self.logged_in = True
+
+        def open_race_card(self, race_id: str) -> None:
+            self.staged = []
+
+        def fill_basket_ticket(self, ticket: pat.BasketTicket) -> None:
+            self.staged.append(ticket)
+
+        def reach_basket_confirm(self, total_yen: int) -> pat.BasketShown:
+            return pat.BasketShown(
+                lines=tuple(
+                    pat.BasketLineShown(
+                        t.race_id, t.pool, t.combination, t.stake_yen, close_utc=self.close_shown
+                    )
+                    for t in self.staged
+                ),
+                total_yen=total_yen,
+                close_utc=self.close_shown,
+            )
+
+        def submit(self) -> str:
+            self.submitted += 1
+            return "0492"
+
+        def cancel(self) -> None:
+            self.cancelled += 1
+            self.staged = []
+
+        def history(self) -> list[pat.Purchase]:
+            items = list(parsed_hist)
+            return items[:-1] if self.drop_last_in_history else items
+
+        def close(self) -> None:
+            pass
+
+    clk = FakeClock(jst(DAY, 14, 22, 15))
+    drv = FakeArmedBasketDriver()
+    limits_unwhitelisted = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=(),
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+    )
+    limits_whitelisted = pat.PlacerLimits(
+        day_cap_yen=None,
+        flat_stake_yen=None,
+        test_stake_yen=100,
+        max_tests_per_day=6,
+        close_s=60,
+        margin_s=20,
+        whitelist=("playbook_v4",),
+        min_stake_yen=100,
+        max_stake_yen=4_000,
+    )
+
+    # 2. Unarmed + whitelisted -> paper execution up to confirm screen, cancelled, zero stake
+    placer_paper = pat.Placer(DAY, driver=drv, clock=clk, limits=limits_whitelisted)
+    res_paper = placer_paper.attempt_basket(
+        tickets, post_utc=post_utc, decision="playbook_v4", test=False
+    )
+    assert res_paper.outcome == "paper"
+    assert drv.submitted == 0
+    assert drv.cancelled == 1
+    recs_after_paper = placer_paper._log().read()
+    assert len(recs_after_paper) == 5
+    assert sum(stake_deltas(recs_after_paper)) == 0
+
+    # 3. Armed without whitelist -> refused before browser fill
+    pat.arm_day(DAY, now=clk.now())
+    placer_no_wl = pat.Placer(DAY, driver=drv, clock=clk, limits=limits_unwhitelisted)
+    res_refused = placer_no_wl.attempt_basket(
+        tickets, post_utc=post_utc, decision="playbook_v4", test=False
+    )
+    assert res_refused.outcome == "refused"
+    assert "placer_whitelist" in (res_refused.reason or "")
+    assert drv.submitted == 0
+
+    # 4. Armed + whitelisted -> durable intent + submit + 5-line history verification -> placed
+    placer_armed = pat.Placer(DAY, driver=drv, clock=clk, limits=limits_whitelisted)
+    res_placed = placer_armed.attempt_basket(
+        tickets, post_utc=post_utc, decision="playbook_v4", test=False
+    )
+    assert res_placed.outcome == PLACED
+    assert res_placed.receipt_no == "0492"
+    assert drv.submitted == 1
+    recs_placed = placer_armed._log().read()
+    assert sum(stake_deltas(recs_placed)) == 4100
+    placed_lines = [r for r in recs_placed if r.get("attempt") == PLACED]
+    assert len(placed_lines) == 5
+    assert {r["pool"] for r in placed_lines} == {
+        "WIN",
+        "PLACE",
+        "BRACKET_QUINELLA",
+        "QUINELLA",
+        "TRIO",
+    }
+
+    # Duplicate submission of already-placed basket is refused
+    res_dup = placer_armed.attempt_basket(
+        tickets, post_utc=post_utc, decision="playbook_v4", test=False
+    )
+    assert res_dup.outcome == "refused"
+    assert drv.submitted == 1
+
+    # 5. Missing line in 投票内容照会 trips kill switch and records unconfirmed
+    rid2 = "jra:2026-12-12:NAK:10"
+    drv.close_shown = jst(DAY, 14, 59, 0)
+    drv.drop_last_in_history = True
+    tickets_r10 = [pat.BasketTicket(rid2, "TRIO", "1-2-3", 200)]
+    res_unconf = placer_armed.attempt_basket(
+        tickets_r10, post_utc=jst(DAY, 15, 0, 0), decision="playbook_v4", test=False
+    )
+    assert res_unconf.outcome == UNCONFIRMED
+    assert pat.kill_switch_path(DAY).exists()

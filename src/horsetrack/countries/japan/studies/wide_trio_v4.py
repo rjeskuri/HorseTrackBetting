@@ -75,6 +75,7 @@ WIDE_ODDS_BANDS: tuple[str, ...] = (
     "wd_16_35x",
     "wd_ge35x",
 )
+TRIO_ODDS_BANDS: tuple[str, ...] = ds3.TRIO_ODDS_BANDS
 
 V4_POOL_SHORTLIST_CAPS: dict[str, int] = {
     **ds3.POOL_SHORTLIST_CAPS,
@@ -1170,6 +1171,155 @@ def fit_v4_pool_meta_calibrator_oof(
     return work
 
 
+def fit_v4_pool_meta_calibrator_frozen_entry(
+    df_pool: pd.DataFrame,
+    *,
+    pool: str,
+    place_fine: bool = True,
+) -> dict[str, Any]:
+    """Fit full-development (`<= 2026-11-30`) `v4_2d_hinge_0ab` 2D smooth-monotone meta-calibrator
+    weights for `pool` (e.g. `TRIO`) in the frozen `regime_meta_calibrator.json` schema."""
+    p = str(pool)
+    if p not in V4_POOL_RATES:
+        raise ValueError(f"unsupported v4 pool: {p!r}")
+    base_rate = float(V4_POOL_RATES[p])
+    bands = pool_v4_odds_bands(p, place_fine=place_fine)
+    cont_cols = (
+        "flow_align",
+        "agree_score",
+        "payout_rate_boost",
+        "intraday_draw_ae",
+        "intraday_front_ae",
+        "kappa_pair_oof",
+    )
+    work = df_pool.copy().reset_index(drop=True)
+    if work.empty:
+        return {
+            "architecture": "v4_2d_hinge_0ab",
+            "n_train": 0,
+            "fitted": False,
+            "mu_pool": base_rate,
+            "sigma_resid_sq": 0.25,
+            "odds_bands": list(bands),
+            "cont_cols": list(cont_cols),
+        }
+
+    odds_eff = np.maximum(
+        1.05, pd.to_numeric(work["odds_eff_d"], errors="coerce").fillna(4.0).to_numpy(dtype=float)
+    )
+    work["odds_eff_d"] = odds_eff
+    work["v4_odds_band"] = _classify_v4_odds_bands_vec(p, odds_eff)
+    if "payout_rate_boost" not in work.columns:
+        pr = (
+            pd.to_numeric(work["payout_rate_race"], errors="coerce")
+            .fillna(base_rate)
+            .to_numpy(dtype=float)
+            if "payout_rate_race" in work.columns
+            else np.full(len(work), base_rate, dtype=float)
+        )
+        work["payout_rate_boost"] = pr - base_rate
+    for c in cont_cols:
+        if c not in work.columns:
+            work[c] = 0.0
+
+    dml_pos = pd.to_numeric(work["conf_dml"], errors="coerce").fillna(0.0).to_numpy(float) > 0.0
+    st = (
+        work["starter"].fillna(True).to_numpy(bool)
+        if "starter" in work.columns
+        else np.ones(len(work), dtype=bool)
+    )
+    rf = (
+        work["refunded"].fillna(False).to_numpy(bool)
+        if "refunded" in work.columns
+        else np.zeros(len(work), dtype=bool)
+    )
+    nj = (
+        ~work["is_jump"].fillna(False).to_numpy(bool)
+        if "is_jump" in work.columns
+        else np.ones(len(work), dtype=bool)
+    )
+    nf = (
+        ~work["floor_bound"].fillna(False).to_numpy(bool)
+        if "floor_bound" in work.columns
+        else np.ones(len(work), dtype=bool)
+    )
+    ev_raw_arr = pd.to_numeric(work["ev_raw"], errors="coerce").to_numpy(dtype=float)
+    base_elig = st & (~rf) & nj & nf & np.isfinite(ev_raw_arr) & (ev_raw_arr > 0.0)
+    tr_m = base_elig & dml_pos
+    if int(tr_m.sum()) < rmc.MIN_TRAIN_ROWS:
+        tr_m = base_elig
+    prior_df = work.loc[tr_m].reset_index(drop=True)
+    if len(prior_df) < rmc.MIN_TRAIN_ROWS:
+        return {
+            "architecture": "v4_2d_hinge_0ab",
+            "n_train": int(len(prior_df)),
+            "fitted": False,
+            "mu_pool": base_rate,
+            "sigma_resid_sq": 0.25,
+            "odds_bands": list(bands),
+            "cont_cols": list(cont_cols),
+        }
+
+    hit_p = prior_df["hit"].fillna(False).to_numpy(dtype=bool)
+    div_col = "dividend_yen" if "dividend_yen" in prior_df.columns else "dividend"
+    div_p = pd.to_numeric(prior_df[div_col], errors="coerce").fillna(0.0).to_numpy(float)
+    y = np.where(hit_p, div_p / 100.0, 0.0)
+    odds_p = np.maximum(prior_df["odds_eff_d"].to_numpy(dtype=float), 1.1)
+    w = 1.0 / np.maximum(odds_p - 1.0, 0.5)
+
+    c_means = np.zeros(len(cont_cols), dtype=float)
+    c_stds = np.ones(len(cont_cols), dtype=float)
+    c_act = np.zeros(len(cont_cols), dtype=bool)
+    for j, cname in enumerate(cont_cols):
+        rv = pd.to_numeric(prior_df[cname], errors="coerce").to_numpy(dtype=float)
+        ok = np.isfinite(rv)
+        if int(ok.sum()) >= 25:
+            sd_v = float(np.std(rv[ok]))
+            if sd_v > 1e-8:
+                c_means[j] = float(np.mean(rv[ok]))
+                c_stds[j] = sd_v
+                c_act[j] = True
+    c_stats = rmc._ContDesignStats(cont_cols, c_means, c_stds, c_act)
+
+    x_tr, lam, is_band_int, mono_idx = _build_v4_pool_2d_design(
+        prior_df, pool=p, place_fine=place_fine, cont_stats=c_stats
+    )
+    theta0 = np.where(is_band_int, base_rate, 0.0)
+    wx = x_tr * w[:, None]
+    xtwx = x_tr.T @ wx
+    h_mat = xtwx + np.diag(lam)
+    g_vec = x_tr.T @ (w * y) + lam * theta0
+    theta = rmc._solve_monotone_ridge(h_mat, g_vec, mono_idx)
+
+    resid = y - (x_tr @ theta)
+    try:
+        h_inv = np.linalg.solve(h_mat, np.eye(h_mat.shape[0], dtype=float))
+    except np.linalg.LinAlgError:
+        h_inv = np.linalg.pinv(h_mat)
+    df_eff = float(np.trace(h_inv @ xtwx))
+    sigma_resid_sq = float(
+        np.clip(np.sum(w * np.square(resid)) / max(float(len(y)) - df_eff, 1.0), 0.25, 36.0)
+    )
+    return {
+        "architecture": "v4_2d_hinge_0ab",
+        "place_fine": bool(place_fine),
+        "n_train": int(len(prior_df)),
+        "fitted": True,
+        "mu_pool": base_rate,
+        "sigma_resid_sq": round(sigma_resid_sq, 8),
+        "hinge_knots": list(rmc.HINGE_KNOTS),
+        "softplus_tau": float(rmc.SOFTPLUS_TAU),
+        "odds_bands": list(bands),
+        "cont_cols": list(cont_cols),
+        "cont_means": [round(float(v), 8) for v in c_means],
+        "cont_stds": [round(float(v), 8) for v in c_stds],
+        "cont_active": [bool(v) for v in c_act],
+        "theta": [round(float(v), 8) for v in theta],
+        "h_inv": [[round(float(x), 10) for x in row] for row in h_inv],
+        "h_inv_diag": [round(float(v), 10) for v in np.diag(h_inv)],
+    }
+
+
 def seven_pool_ticket_covariance_race(
     tickets: pd.DataFrame,
     *,
@@ -1786,6 +1936,15 @@ DOMAIN_STRUCTURAL_POOL_SUBREGIME_TRIM: frozenset[tuple[str, str]] = frozenset(
         ("BRACKET_QUINELLA", "open_graded:turf"),
     }
 )
+DOMAIN_STRUCTURAL_TRIO_POOL_SUBREGIME_TRIM: frozenset[tuple[str, str]] = (
+    DOMAIN_STRUCTURAL_POOL_SUBREGIME_TRIM | frozenset({("TRIO", "open_graded:turf")})
+)
+DOMAIN_STRUCTURAL_TRIO_POOL_ODDS_TRIM: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("TRIO", "tr_12_30x"),
+        ("TRIO", "tr_160_350x"),
+    }
+)
 
 
 def _norm_cdf_approx(z: float) -> float:
@@ -1908,6 +2067,13 @@ def fit_embargoed_trim_rule_oof(
             "pool_subregime": set(DOMAIN_STRUCTURAL_POOL_SUBREGIME_TRIM),
             "rno_band_subregime": set(),
             "pool_odds_band": set(),
+            "skip_r12_dirt_maiden": True,
+        }
+    if mode == "domain_structural_trio":
+        return {
+            "pool_subregime": set(DOMAIN_STRUCTURAL_TRIO_POOL_SUBREGIME_TRIM),
+            "rno_band_subregime": set(),
+            "pool_odds_band": set(DOMAIN_STRUCTURAL_TRIO_POOL_ODDS_TRIM),
             "skip_r12_dirt_maiden": True,
         }
     if history_df.empty:

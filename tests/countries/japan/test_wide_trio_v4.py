@@ -424,3 +424,209 @@ def test_playbook_live_respects_bundle_trim_mode_and_40k_stake_cap(tmp_path: Pat
         race_meta=meta_r1_mdn,
     )
     assert slips_r1_mdn == []
+
+
+def test_trio_v4_live_bundle_scoring_trimming_and_v4_solver(tmp_path: Path) -> None:
+    """`staking_version='v4'` live bundle loads 5 pools (`WIN`, `PLACE`, `BRACKET_QUINELLA`,
+    `QUINELLA`, `TRIO`), scores `TRIO_v2` (`psi_3_scale`, band `alpha_b`, drift ridge, `v4` 2D
+    meta-calibrator) via `solve_race_stakes_v4`, and trims `TRIO x tr_12_30x` +
+    `TRIO x open_graded:turf` under `trim_mode='domain_structural_trio'`."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    from itertools import combinations
+
+    from horsetrack.countries.japan.bets import playbook_live as pl
+    from horsetrack.countries.japan.studies import dynamic_staking_v2 as ds2
+    from horsetrack.countries.japan.studies import regime_meta_calibrator as rmc
+
+    bundle_dir = tmp_path / "bundle_v4"
+    (bundle_dir / "T-3").mkdir(parents=True, exist_ok=True)
+    (bundle_dir / "BET").mkdir(parents=True, exist_ok=True)
+
+    cont_cols = (
+        "flow_align",
+        "agree_score",
+        "payout_rate_boost",
+        "intraday_draw_ae",
+        "intraday_front_ae",
+        "kappa_pair_oof",
+    )
+    stride = 1 + 1 + len(rmc.HINGE_KNOTS)
+    n_cat = (
+        len(rmc.SUB_REGIMES)
+        + len(rmc.FINE_CLASSES)
+        + len(rmc.WEIGHT_TYPES)
+        + len(rmc.FILLY_LEVELS)
+        + len(rmc.RNO_BANDS)
+        + len(rmc.VENUE_TIERS)
+        + len(rmc.FIELD_BANDS)
+    )
+
+    def _entry_for_bands(bands: tuple[str, ...], mu: float, arch: str) -> dict[str, object]:
+        p_dim = len(bands) * stride + n_cat + len(cont_cols)
+        theta = np.zeros(p_dim, dtype=float)
+        for b_i in range(len(bands)):
+            theta[b_i * stride] = 1.02
+            theta[b_i * stride + 1] = 0.70
+        h_inv = np.eye(p_dim, dtype=float) * 0.0004
+        return {
+            "architecture": arch,
+            "n_train": 800,
+            "fitted": True,
+            "mu_pool": mu,
+            "sigma_resid_sq": 0.25,
+            "hinge_knots": list(rmc.HINGE_KNOTS),
+            "softplus_tau": float(rmc.SOFTPLUS_TAU),
+            "odds_bands": list(bands),
+            "cont_cols": list(cont_cols),
+            "cont_means": [0.0] * len(cont_cols),
+            "cont_stds": [1.0] * len(cont_cols),
+            "cont_active": [True] * len(cont_cols),
+            "theta": [round(float(v), 6) for v in theta],
+            "h_inv": [[round(float(x), 8) for x in row] for row in h_inv],
+            "h_inv_diag": [round(float(v), 8) for v in np.diag(h_inv)],
+        }
+
+    weights_t3: dict[str, object] = {
+        p: _entry_for_bands(
+            rmc.ODDS_BANDS,
+            0.80 if p in ("WIN", "PLACE") else 0.775,
+            rmc.ARCH_CONT_2D_FULL_0AB,
+        )
+        for p in ds2.LOCKED_POOLS
+    }
+    weights_t3["TRIO"] = _entry_for_bands(wtv4.TRIO_ODDS_BANDS, 0.75, "v4_2d_hinge_0ab")
+    weights_bet = {k: v for k, v in weights_t3.items() if k != "TRIO"}
+
+    five_pools = [*ds2.LOCKED_POOLS, "TRIO"]
+    depth_tbl = {p: {"default": 150_000_000.0} for p in five_pools}
+    (bundle_dir / "pool_depths_vhat.json").write_text(json.dumps(depth_tbl), encoding="utf-8")
+    (bundle_dir / "T-3" / "regime_meta_calibrator.json").write_text(
+        json.dumps(weights_t3), encoding="utf-8"
+    )
+    (bundle_dir / "BET" / "regime_meta_calibrator.json").write_text(
+        json.dumps(weights_bet), encoding="utf-8"
+    )
+    for dec in ("T-3", "BET"):
+        (bundle_dir / dec / "dual_stage_ordering_manifest.json").write_text(
+            json.dumps({"decision": dec, "median_gammas": [0.85, 0.72]}), encoding="utf-8"
+        )
+    trio_live = {
+        "place_eta": 0.0,
+        "psi_3_scale": 0.35,
+        "drift_beta": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "alphas_by_band": {b: 0.25 for b in wtv4.TRIO_ODDS_BANDS},
+        "kappa_by_band": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        "sigma_drift_by_band": [0.10, 0.10, 0.10, 0.10, 0.10, 0.10],
+    }
+    (bundle_dir / "T-3" / "trio_v4_live.json").write_text(json.dumps(trio_live), encoding="utf-8")
+
+    spec = {
+        "family_id": "japan-wide-trio-v4",
+        "staking_version": "v4",
+        "pools": five_pools,
+        "excluded_pools": ["WIDE", "FORECAST", "TIERCE"],
+        "two_pass_clock": {"T-3": five_pools},
+        "min_stake_yen": 100,
+        "stake_step_yen": 100,
+        "max_stake_yen": 4_000,
+        "max_tickets_per_race": 7,
+        "max_win_dutch": 2,
+        "max_trio_wheel": 2,
+        "risk_scale_yen": 80_000.0,
+        "aggressive_risk_scale_yen": 80_000.0,
+        "moderate_risk_scale_yen": 60_000.0,
+        "trim_mode": "domain_structural_trio",
+        "recommended": {
+            "policy": ds2.POLICY_CONCAVE_KELLY_AGGRESSIVE,
+            "risk_scale_yen": 80_000.0,
+            "max_stake_yen": 4_000,
+            "max_win_dutch": 2,
+            "max_waku_dutch": 2,
+            "max_trio_wheel": 2,
+            "trim_mode": "domain_structural_trio",
+            "kappa_lcb": 0.0,
+        },
+    }
+    (bundle_dir / "live-spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    (bundle_dir / "manifest.json").write_text(json.dumps({"live_spec": spec}), encoding="utf-8")
+
+    bundle = pl.load_playbook_bundle(bundle_dir)
+    post = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+    ts_iso = (post - timedelta(seconds=185)).isoformat()
+    rid = "jra:2026-12-12:NAK:09"
+
+    rows: list[dict[str, object]] = []
+    w_map = {1: 3.2, 2: 4.1, 3: 5.0, 4: 7.5, 5: 12.0, 6: 18.0, 7: 26.0, 8: 40.0, 9: 60.0}
+    for h_no, od in w_map.items():
+        rows.append(
+            {
+                "snapshot_utc": ts_iso,
+                "fetched_utc": ts_iso,
+                "source_update_utc": ts_iso,
+                "race_id": rid,
+                "pool": "WIN",
+                "combination": str(h_no),
+                "odds": od,
+                "status_raw": "11時56分現在",
+            }
+        )
+    for a, b, c in combinations(range(1, 10), 3):
+        comb_k = f"{a},{b},{c}"
+        if (a, b, c) == (1, 2, 3):
+            od_t = 52.0  # 30-70x sweet spot -> should be emitted!
+        elif (a, b, c) == (1, 2, 4):
+            od_t = 19.0  # 12-30x TRIM_HIGH_CONF cell -> must be trimmed out!
+        else:
+            od_t = 240.0
+        rows.append(
+            {
+                "snapshot_utc": ts_iso,
+                "fetched_utc": ts_iso,
+                "source_update_utc": ts_iso,
+                "race_id": rid,
+                "pool": "TRIO",
+                "combination": comb_k,
+                "odds": od_t,
+                "status_raw": "11時56分現在",
+            }
+        )
+
+    scores = {1: 2.2, 2: 1.8, 3: 1.5, 4: 1.3, 5: -0.5, 6: -0.8, 7: -1.1, 8: -1.4, 9: -1.7}
+    meta_c2 = {
+        "surface": "turf",
+        "race_class": "C2",
+        "race_class_raw": "3歳以上2勝クラス",
+        "is_jump": False,
+        "brackets": {i: min(i, 8) for i in range(1, 10)},
+        "horse_ids": {i: f"h{i:02d}" for i in range(1, 10)},
+    }
+    slips = pl.score_live_race(
+        rid,
+        post_utc=post,
+        odds_rows=rows,
+        bundle=bundle,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        runner_scores=scores,
+        race_meta=meta_c2,
+    )
+    trio_slips = [s for s in slips if s["pool"] == "TRIO"]
+    assert trio_slips, "expected 30-70x TRIO_v2 overlay ticket to be emitted"
+    assert len(trio_slips) <= 2
+    assert any(s["combination"] == "1,2,3" for s in trio_slips)
+    assert all(s["combination"] != "1,2,4" for s in trio_slips), "12-30x TRIO cell must be trimmed"
+
+    # In open_graded:turf, TRIO is also trimmed by domain_structural_trio
+    meta_open = dict(meta_c2, race_class="open", race_class_raw="G3 中日新聞杯")
+    slips_open = pl.score_live_race(
+        rid,
+        post_utc=post,
+        odds_rows=rows,
+        bundle=bundle,
+        pass_horizon="T-3",
+        as_of_utc=post - timedelta(seconds=180),
+        runner_scores=scores,
+        race_meta=meta_open,
+    )
+    assert all(s["pool"] != "TRIO" for s in slips_open)

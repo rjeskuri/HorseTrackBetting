@@ -58,6 +58,8 @@ JST = timezone(timedelta(hours=9))
 DEFAULT_BUNDLE_NAME = "2026-12-12-playbook"
 LOCKED_POOLS: tuple[str, ...] = ds2.LOCKED_POOLS
 LOCKED_POOL_SET: frozenset[str] = frozenset(LOCKED_POOLS)
+V4_LIVE_POOLS: tuple[str, ...] = (*LOCKED_POOLS, "TRIO")
+V4_LIVE_POOL_SET: frozenset[str] = frozenset(V4_LIVE_POOLS)
 T3_PASS_POOLS: tuple[str, ...] = ds2.T3_PASS_POOLS
 BET_PASS_POOLS: tuple[str, ...] = ds2.BET_PASS_POOLS
 
@@ -85,6 +87,7 @@ DEFAULT_POOL_DEPTH_FALLBACK: dict[str, float] = {
     "PLACE": 150_000_000.0,
     "BRACKET_QUINELLA": 35_000_000.0,
     "QUINELLA": 95_000_000.0,
+    "TRIO": 30_000_000.0,
 }
 
 ZERO_SHA = "0" * 64
@@ -109,6 +112,7 @@ class PlaybookBundle:
     pair_drift_models: dict[str, Any] = field(default_factory=dict)
     place_models: dict[str, Any] = field(default_factory=dict)
     dml_models: dict[str, Any] = field(default_factory=dict)
+    trio_v4_models: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -137,12 +141,18 @@ def _read_json_required(path: Path) -> dict[str, Any]:
     return raw
 
 
-def _validate_pool_names(pools: Any, *, where: str) -> None:
+def _validate_pool_names(
+    pools: Any,
+    *,
+    where: str,
+    allowed_set: frozenset[str] = LOCKED_POOL_SET,
+    allowed_tuple: tuple[str, ...] = LOCKED_POOLS,
+) -> None:
     if not isinstance(pools, (list, tuple)) or not pools:
         raise ValueError(f"{where} must name a non-empty list of locked pools")
-    bad = sorted({str(p) for p in pools} - LOCKED_POOL_SET)
+    bad = sorted({str(p) for p in pools} - allowed_set)
     if bad:
-        raise ValueError(f"{where} contains disallowed pool(s) outside {LOCKED_POOLS}: {bad}")
+        raise ValueError(f"{where} contains disallowed pool(s) outside {allowed_tuple}: {bad}")
 
 
 def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
@@ -152,19 +162,37 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
         raise FileNotFoundError(f"playbook bundle directory not found: {resolved}")
 
     live_spec = _read_json_required(resolved / "live-spec.json")
-    _validate_pool_names(live_spec.get("pools"), where="live-spec.json pools")
+    staking_ver = str(live_spec.get("staking_version", "v2"))
+    allowed_set = V4_LIVE_POOL_SET if staking_ver == "v4" else LOCKED_POOL_SET
+    allowed_tuple = V4_LIVE_POOLS if staking_ver == "v4" else LOCKED_POOLS
+
+    _validate_pool_names(
+        live_spec.get("pools"),
+        where="live-spec.json pools",
+        allowed_set=allowed_set,
+        allowed_tuple=allowed_tuple,
+    )
+    excluded_set = {str(p) for p in (live_spec.get("excluded_pools") or ())}
+    overlap = sorted({str(p) for p in (live_spec.get("pools") or ())} & excluded_set)
+    if overlap:
+        raise ValueError(f"live-spec.json pools overlap excluded_pools: {overlap}")
     two_pass = live_spec.get("two_pass_clock")
     if isinstance(two_pass, Mapping):
         for dec_key, dec_pools in two_pass.items():
-            _validate_pool_names(dec_pools, where=f"live-spec.json two_pass_clock[{dec_key!r}]")
+            _validate_pool_names(
+                dec_pools,
+                where=f"live-spec.json two_pass_clock[{dec_key!r}]",
+                allowed_set=allowed_set,
+                allowed_tuple=allowed_tuple,
+            )
 
     pool_depths_raw = _read_json_required(resolved / "pool_depths_vhat.json")
     pool_depths_vhat: dict[str, dict[str, float]] = {}
     for pool_name, tiers in pool_depths_raw.items():
-        if str(pool_name) not in LOCKED_POOL_SET:
+        if str(pool_name) not in allowed_set:
             raise ValueError(
                 f"pool_depths_vhat.json contains disallowed pool {pool_name!r}; "
-                f"expected subset of {LOCKED_POOLS}"
+                f"expected subset of {allowed_tuple}"
             )
         if isinstance(tiers, Mapping):
             pool_depths_vhat[str(pool_name)] = {str(k): float(v) for k, v in tiers.items()}
@@ -176,11 +204,12 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
     pair_drift_models: dict[str, Any] = {}
     place_models: dict[str, Any] = {}
     dml_models: dict[str, Any] = {}
+    trio_v4_models: dict[str, dict[str, Any]] = {}
 
     for dec in ("T-3", "BET"):
         dec_dir = resolved / dec
         meta_dec = _read_json_required(dec_dir / "regime_meta_calibrator.json")
-        bad_meta = sorted(set(meta_dec) - LOCKED_POOL_SET)
+        bad_meta = sorted(set(meta_dec) - allowed_set)
         if bad_meta:
             raise ValueError(
                 f"{dec}/regime_meta_calibrator.json contains disallowed pools: {bad_meta}"
@@ -205,6 +234,8 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
             from horsetrack.countries.japan.bets import live_bundle_fit as lbf
 
             dml_models[dec] = lbf.load_dml_model_json(dec_dir / "dml_model.json")
+        if (dec_dir / "trio_v4_live.json").is_file():
+            trio_v4_models[dec] = _read_json_required(dec_dir / "trio_v4_live.json")
 
     return PlaybookBundle(
         bundle_dir=resolved,
@@ -217,6 +248,7 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
         pair_drift_models=pair_drift_models,
         place_models=place_models,
         dml_models=dml_models,
+        trio_v4_models=trio_v4_models,
     )
 
 
@@ -850,6 +882,7 @@ def _extract_live_boards(
     cutoff_utc: datetime,
     max_board_age_s: float | None,
     strict_cutoff_avail: bool = False,
+    allowed_pools: frozenset[str] = LOCKED_POOL_SET,
 ) -> tuple[
     dict[str, dict[str, tuple[float, float | None, datetime]]],
     frozenset[int],
@@ -863,7 +896,7 @@ def _extract_live_boards(
         if str(row.get("race_id") or "") != race_id:
             continue
         pool = str(row.get("pool") or "")
-        if pool not in LOCKED_POOL_SET:
+        if pool not in allowed_pools:
             continue
         comb = row.get("combination")
         if comb is None or comb == odds_log.POOL_TOTAL:
@@ -879,7 +912,7 @@ def _extract_live_boards(
             best[key] = (board_ts, avail, row)
 
     boards: dict[str, dict[str, tuple[float, float | None, datetime]]] = {
-        p: {} for p in LOCKED_POOLS
+        p: {} for p in allowed_pools
     }
     scratched: set[int] = set()
     pool_latest_ts: dict[str, datetime] = {}
@@ -917,20 +950,39 @@ def _extract_live_boards(
         if prev_ts is None or board_ts > prev_ts:
             pool_latest_ts[pool] = board_ts
 
-    # Drop scratched runners from WIN/PLACE and their QUINELLA pairs
+    # Drop scratched runners from WIN/PLACE and their QUINELLA/TRIO combinations
     if scratched:
         for p_single in ("WIN", "PLACE"):
-            for h in scratched:
-                boards[p_single].pop(str(h), None)
-        for comb_key in list(boards["QUINELLA"]):
-            try:
-                parts = [int(x) for x in comb_key.split(",")]
-            except ValueError:
+            if p_single in boards:
+                for h in scratched:
+                    boards[p_single].pop(str(h), None)
+        for multi_p in ("QUINELLA", "TRIO"):
+            if multi_p not in boards:
                 continue
-            if any(h in scratched for h in parts):
-                boards["QUINELLA"].pop(comb_key, None)
+            for comb_key in list(boards[multi_p]):
+                norm_sep = comb_key.replace("－", ",").replace("-", ",")
+                try:
+                    parts = [int(x) for x in norm_sep.split(",")]
+                except ValueError:
+                    continue
+                if any(h in scratched for h in parts):
+                    boards[multi_p].pop(comb_key, None)
 
     return boards, frozenset(scratched), pool_latest_ts
+
+
+def _parse_triple_key(comb: str) -> tuple[int, int, int] | None:
+    cleaned = comb.replace("－", ",").replace("-", ",")
+    parts = [p.strip() for p in cleaned.split(",")]
+    if len(parts) != 3:
+        return None
+    try:
+        a, b, c = sorted((int(parts[0]), int(parts[1]), int(parts[2])))
+    except ValueError:
+        return None
+    if a < 1 or a == b or b == c:
+        return None
+    return a, b, c
 
 
 def _parse_pair_key(comb: str, *, allow_equal: bool) -> tuple[int, int] | None:
@@ -982,7 +1034,7 @@ def _evaluate_frozen_meta_calibrator(
     n = len(pool_df)
     if n == 0:
         return np.zeros(0, dtype=float), np.zeros(0, dtype=float)
-    base_rate = float(lft.POOL_RATES[pool])
+    base_rate = float(lft.POOL_RATES.get(pool, 0.75))
     if not meta_entry or not bool(meta_entry.get("fitted", False)):
         return np.full(n, base_rate, dtype=float), np.full(n, 0.25, dtype=float)
 
@@ -995,7 +1047,24 @@ def _evaluate_frozen_meta_calibrator(
         stds=np.asarray(meta_entry.get("cont_stds", [1.0] * len(cont_cols)), dtype=float),
         active=np.asarray(meta_entry.get("cont_active", [False] * len(cont_cols)), dtype=bool),
     )
-    x_cur, _, _, _ = rmc._build_2d_design(work, architecture=arch, pool=pool, cont_stats=cont_stats)
+    if arch == "v4_2d_hinge_0ab":
+        from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
+
+        work["v4_odds_band"] = wtv4._classify_v4_odds_bands_vec(
+            pool, work["odds_eff_d"].to_numpy(dtype=float)
+        )
+        x_cur, _, _, _ = wtv4._build_v4_pool_2d_design(
+            work,
+            pool=pool,
+            place_fine=bool(meta_entry.get("place_fine", True)),
+            cont_stats=cont_stats,
+        )
+        max_ev_post = 2.00 if pool in ("FORECAST", "TRIO") else rmc.MAX_EV_POST
+    else:
+        x_cur, _, _, _ = rmc._build_2d_design(
+            work, architecture=arch, pool=pool, cont_stats=cont_stats
+        )
+        max_ev_post = rmc.MAX_EV_POST
     theta = np.asarray(meta_entry["theta"], dtype=float)
     if x_cur.shape[1] != len(theta):
         raise ValueError(
@@ -1006,7 +1075,7 @@ def _evaluate_frozen_meta_calibrator(
     ev_pred = x_cur @ theta
     ev_out = np.where(
         np.isfinite(ev_raw_cur),
-        np.clip(ev_pred, rmc.MIN_EV_POST, rmc.MAX_EV_POST),
+        np.clip(ev_pred, rmc.MIN_EV_POST, max_ev_post),
         np.nan,
     )
 
@@ -1021,7 +1090,11 @@ def _evaluate_frozen_meta_calibrator(
 
     sigma_resid_sq = float(meta_entry.get("sigma_resid_sq", 0.25))
     sig_drift = np.clip(np.nan_to_num(work["sigma_drift"].to_numpy(dtype=float), nan=0.0), 0.0, 2.0)
-    drift_var = np.square(sig_drift) if arch == rmc.ARCH_CONT_2D_FULL_0AB else np.zeros(n)
+    drift_var = (
+        np.square(sig_drift)
+        if arch in (rmc.ARCH_CONT_2D_FULL_0AB, "v4_2d_hinge_0ab")
+        else np.zeros(n)
+    )
     se_out = np.sqrt(np.maximum(sigma_resid_sq * np.maximum(lev, 1e-8) + drift_var, 1e-6))
     return ev_out, se_out
 
@@ -1950,6 +2023,8 @@ def score_live_race(
                 "for live 0a/DML scoring"
             )
 
+    staking_ver = str(bundle.live_spec.get("staking_version", "v2"))
+    allowed_live_pools = V4_LIVE_POOL_SET if staking_ver == "v4" else LOCKED_POOL_SET
     odds_list = list(odds_rows)
     boards, scratched, _pool_latest_ts = _extract_live_boards(
         odds_list,
@@ -1958,8 +2033,9 @@ def score_live_race(
         cutoff_utc=cutoff_utc,
         max_board_age_s=max_board_age_s,
         strict_cutoff_avail=strict_avail,
+        allowed_pools=allowed_live_pools,
     )
-    if not any(boards[p] for p in target_pools):
+    if not any(boards.get(p) for p in target_pools):
         return _ret_empty()
 
     # Optional T-10 (post - 600s) boards for live flow_align and 0b delta_ln_q_t10_t3
@@ -1971,6 +2047,7 @@ def score_live_race(
         cutoff_utc=t10_cutoff,
         max_board_age_s=None,
         strict_cutoff_avail=strict_avail,
+        allowed_pools=allowed_live_pools,
     )
 
     win_odds: dict[int, float] = {}
@@ -2601,11 +2678,174 @@ def score_live_race(
 
     _score_pair_pool("QUINELLA", allow_equal=False)
 
+    # --- TRIO (`TRIO_v2`, v4 bundles only) ---
+    if "TRIO" in target_pools and boards.get("TRIO") and n_runners >= 4:
+        from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
+
+        rate_tr = _race_payout_rate(
+            race_id, "TRIO", boost_calendar=boost_calendar, race_class_raw=race_class_raw
+        )
+        v_tr = _lookup_vhat(bundle, "TRIO", class_tier)
+        trio_cfg = bundle.trio_v4_models.get(pass_horizon) or {}
+        place_eta = float(trio_cfg.get("place_eta", 0.0))
+        psi_3_scale = float(trio_cfg.get("psi_3_scale", 0.35))
+        if ds_out is not None:
+            u1_t = np.asarray(ds_out["u_1"], dtype=float)
+            u2_t = np.asarray(ds_out["u_2"], dtype=float)
+            u3_t = np.asarray(ds_out["u_3"], dtype=float)
+            psi_t = np.asarray(ds_out["psi"], dtype=float)
+        else:
+            u1_t = np.asarray(u, dtype=float)
+            u2_t = float(gammas[0]) * u1_t
+            u3_t = float(gammas[1]) * u1_t
+            psi_t = np.zeros((n_runners, n_runners), dtype=float)
+
+        p_place_t: np.ndarray | None = None
+        if place_eta > 0.0:
+            pl_mod_t = bundle.place_models.get(pass_horizon)
+            if pl_mod_t is not None and rf_aligned is not None and k_places in (2, 3):
+                p_pl_base = (
+                    np.asarray(ds_out["p_top3"] if k_places == 3 else ds_out["p_top2"], dtype=float)
+                    if ds_out is not None
+                    else pm.top_k_from_u(u, k=k_places, gammas=gammas)
+                )
+                p_place_t = pl_mod_t.predict_race(
+                    rf_aligned, q_place=p_pl_base, p_top_k_0a=p_pl_base, k_places=k_places
+                )
+
+        upg_tr = wtv4.upgraded_top3_wide_and_trio_probs(
+            u1_t,
+            u2_t,
+            u3_t,
+            psi_t,
+            p_place=p_place_t,
+            place_eta=place_eta,
+            psi_3_scale=psi_3_scale,
+            horse_nos=horse_nos,
+        )["trio_str"]
+
+        tr_odds_map: dict[str, float] = {}
+        tr_ts_map: dict[str, datetime] = {}
+        for comb_tr, (o_tr, _hi_tr, ts_tr) in boards["TRIO"].items():
+            tr_tup = _parse_triple_key(comb_tr)
+            if tr_tup is None or any(h not in hno_to_hid for h in tr_tup):
+                continue
+            nk_tr = f"{tr_tup[0]},{tr_tup[1]},{tr_tup[2]}"
+            if nk_tr in upg_tr and float(o_tr) > 0.0:
+                tr_odds_map[nk_tr] = float(o_tr)
+                tr_ts_map[nk_tr] = ts_tr
+
+        if tr_odds_map:
+            tr_keys = sorted(tr_odds_map)
+            tr_odds_arr = np.array([tr_odds_map[k] for k in tr_keys], dtype=float)
+            is_tr_floor = bool(np.min(tr_odds_arr) <= 1.1 + 1e-9)
+            inv_tr = 1.0 / tr_odds_arr
+            q_tr_t3 = inv_tr / float(np.sum(inv_tr))
+            p_v2_arr = np.array([max(float(upg_tr[k]), 1e-12) for k in tr_keys], dtype=float)
+            p_v2_arr = p_v2_arr / float(np.sum(p_v2_arr))
+
+            tr_t10_inv: dict[str, float] = {}
+            for comb10_tr, (o10_tr, _hi10_tr, _ts10_tr) in boards_t10.get("TRIO", {}).items():
+                tup10 = _parse_triple_key(comb10_tr)
+                if tup10 is not None and float(o10_tr) > 0.0:
+                    nk10 = f"{tup10[0]},{tup10[1]},{tup10[2]}"
+                    if nk10 in tr_odds_map:
+                        tr_t10_inv[nk10] = 1.0 / float(o10_tr)
+            sum_t10_tr = sum(tr_t10_inv.values())
+
+            ln_qd_tr = np.log(np.clip(q_tr_t3, 1e-9, 1.0))
+            mom_tr = np.array(
+                [
+                    float(ln_qd_tr[i] - np.log(max(tr_t10_inv[k] / sum_t10_tr, 1e-9)))
+                    if (sum_t10_tr > 0.0 and k in tr_t10_inv)
+                    else 0.0
+                    for i, k in enumerate(tr_keys)
+                ],
+                dtype=float,
+            )
+            tr_design_df = pd.DataFrame(
+                {
+                    "ln_q_d": ln_qd_tr,
+                    "delta_ln_q_t10_t3": mom_tr,
+                    "xp_gap_d": np.log(np.clip(p_v2_arr, 1e-9, 1.0)) - ln_qd_tr,
+                    "field_size": np.full(len(tr_keys), float(n_runners), dtype=float),
+                }
+            )
+            raw_beta = trio_cfg.get("drift_beta") or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            beta_tr = np.asarray(raw_beta, dtype=float)
+            if len(beta_tr) != 6:
+                beta_tr = np.zeros(6, dtype=float)
+            pred_drift_tr = np.clip(wtv4._exotic_drift_design(tr_design_df) @ beta_tr, -0.45, 0.45)
+            rids_tr_vec = [race_id] * len(tr_keys)
+            q_now_tr = wtv4.apply_nowcast_share_shift(
+                q_tr_t3, pred_drift_tr, rids_tr_vec, target_sum=1.0
+            )
+            raw_alphas = trio_cfg.get("alphas_by_band") or {b: 0.35 for b in wtv4.TRIO_ODDS_BANDS}
+            alphas_tr = {str(k): float(v) for k, v in raw_alphas.items()}
+            p_blend_tr = wtv4.blend_band_probabilities(
+                q_now_tr,
+                p_v2_arr,
+                rids_tr_vec,
+                tr_odds_arr,
+                alphas_by_band=alphas_tr,
+                pool="TRIO",
+                target_sum=1.0,
+            )
+
+            b_idx_tr = ee._odds_band(tr_odds_arr, ee.TRIO_ODDS_EDGES)
+            raw_kb = trio_cfg.get("kappa_by_band") or [1.0] * len(wtv4.TRIO_ODDS_BANDS)
+            raw_sb = trio_cfg.get("sigma_drift_by_band") or [0.25] * len(wtv4.TRIO_ODDS_BANDS)
+            kb_arr = np.asarray(raw_kb, dtype=float)
+            sb_arr = np.asarray(raw_sb, dtype=float)
+            for idx_t, nk_tr in enumerate(tr_keys):
+                p_hit_tr = float(p_blend_tr[idx_t]) if np.isfinite(p_blend_tr[idx_t]) else 0.0
+                if p_hit_tr <= 0.0:
+                    continue
+                bi = min(int(b_idx_tr[idx_t]), len(kb_arr) - 1)
+                si = min(int(b_idx_tr[idx_t]), len(sb_arr) - 1)
+                kap_tr = float(kb_arr[bi]) if len(kb_arr) > 0 else 1.0
+                sig_tr = float(sb_arr[si]) if len(sb_arr) > 0 else 0.25
+                o_eff_tr = max(1.1, float(tr_odds_arr[idx_t]) * kap_tr)
+                ev_r_tr = p_hit_tr * o_eff_tr
+                if ev_r_tr < 0.65:
+                    continue
+                sd_t_tr = float(np.sqrt(max(p_hit_tr * (1.0 - p_hit_tr), 1e-12)) * o_eff_tr)
+                nos_tr = [int(x) for x in nk_tr.split(",")]
+                hids_tr = "|".join(hno_to_hid[n_i] for n_i in nos_tr)
+                ag_tr = float(np.mean([agree_by_h.get(n_i, 0.0) for n_i in nos_tr]))
+                cand_rows.append(
+                    _base_row(
+                        pool="TRIO",
+                        ticket_key=nk_tr,
+                        combination=nk_tr,
+                        hids_str=hids_tr,
+                        odds_eff=o_eff_tr,
+                        q_pool_d=float(q_tr_t3[idx_t]),
+                        ev_raw=ev_r_tr,
+                        sd_ticket=sd_t_tr,
+                        payout_rate_race=rate_tr,
+                        v_hat_pool=v_tr,
+                        draw_ae=0.0,
+                        front_ae=0.0,
+                        flow_align=float(-pred_drift_tr[idx_t]),
+                        agree_score=ag_tr,
+                        kappa_pair_oof=kap_tr,
+                        sigma_drift=sig_tr,
+                        board_ts=tr_ts_map[nk_tr],
+                        is_floor=is_tr_floor,
+                    )
+                )
+
     if not cand_rows:
         return _ret_empty()
 
     cands = pd.DataFrame(cand_rows)
-    lft.validate_locked_pools(cands)
+    if staking_ver == "v4":
+        bad_cands = sorted(set(cands["pool"].astype(str).unique()) - V4_LIVE_POOL_SET)
+        if bad_cands:
+            raise ValueError(f"disallowed pools in v4 live candidates: {bad_cands}")
+    else:
+        lft.validate_locked_pools(cands)
 
     # Apply frozen 2D smooth-monotone meta-calibrator per pool
     meta_dec = bundle.meta_calibrators.get(pass_horizon, {})
@@ -2662,6 +2902,14 @@ def score_live_race(
     if trim_mode and trim_mode != "none":
         from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
 
+        if "v4_odds_band" not in cands.columns:
+            v4_bands = np.empty(len(cands), dtype=object)
+            for p_u in cands["pool"].astype(str).unique():
+                pm_u = cands["pool"].to_numpy() == p_u
+                v4_bands[pm_u] = wtv4._classify_v4_odds_bands_vec(
+                    str(p_u), cands.loc[pm_u, "odds_eff_d"].to_numpy(dtype=float)
+                )
+            cands["v4_odds_band"] = v4_bands
         trim_rule = wtv4.fit_embargoed_trim_rule_oof(
             pd.DataFrame(), target_quarter="2099Q4", trim_mode=trim_mode
         )
@@ -2684,6 +2932,7 @@ def score_live_race(
         rec.get("max_win_dutch", bundle.live_spec.get("max_win_dutch", ds2.DEFAULT_MAX_WIN_DUTCH))
     )
     max_waku_dutch = int(rec.get("max_waku_dutch", ds2.DEFAULT_MAX_WAKU_DUTCH))
+    max_trio_wheel = int(rec.get("max_trio_wheel", bundle.live_spec.get("max_trio_wheel", 2)))
     mod_scale = float(bundle.live_spec.get("moderate_risk_scale_yen", ds2.MODERATE_RISK_SCALE_YEN))
     agg_scale = float(
         rec.get(
@@ -2696,8 +2945,58 @@ def score_live_race(
         _prior_slips_frame(prior_t3_slips, race_id=race_id) if pass_horizon == "BET" else None
     )
 
-    is_v3 = str(bundle.live_spec.get("staking_version", "v2")) == "v3"
-    if is_v3 and prior_df is None:
+    is_v4 = staking_ver == "v4"
+    is_v3 = staking_ver == "v3"
+    if is_v4 and prior_df is None:
+        from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
+        from horsetrack.countries.japan.studies import wide_trio_v4 as wtv4
+
+        risk_tau = mod_scale if ds2_policy == ds2.POLICY_CONCAVE_KELLY_MODERATE else agg_scale
+        if ds_out is not None:
+            v4_card = ds3.DualStageOrderingCard(
+                u1=np.asarray(ds_out["u_1"], dtype=float),
+                u2=np.asarray(ds_out["u_2"], dtype=float),
+                u3=np.asarray(ds_out["u_3"], dtype=float),
+                psi=np.asarray(ds_out["psi"], dtype=float),
+                horse_ids=tuple(horse_ids),
+                horse_nos=np.asarray(horse_nos, dtype=int),
+                brackets=np.asarray(brackets_list, dtype=int),
+                k_places=k_places,
+            )
+        else:
+            u1_fb = np.asarray(ord_card.u, dtype=float)
+            v4_card = ds3.DualStageOrderingCard(
+                u1=u1_fb,
+                u2=float(ord_card.gammas[0]) * u1_fb,
+                u3=float(ord_card.gammas[1]) * u1_fb,
+                psi=np.zeros((len(u1_fb), len(u1_fb)), dtype=float),
+                horse_ids=ord_card.horse_ids,
+                horse_nos=ord_card.horse_nos,
+                brackets=ord_card.brackets,
+                k_places=ord_card.k_places,
+            )
+        kap_map_v4 = (
+            {str(k): float(v) for k, v in raw_k_pool.items()}
+            if (override_kappa is None and isinstance(raw_k_pool, Mapping))
+            else float(eff_kappa_lcb)
+        )
+        stakes = wtv4.solve_race_stakes_v4(
+            cands,
+            ord_card=v4_card,
+            flat_1000=ds2_policy == ds2.POLICY_FLAT_1000,
+            kappa_by_pool=kap_map_v4,
+            risk_scale_yen=risk_tau,
+            max_stake_yen=cap_yen,
+            max_tickets=max_tickets,
+            pool_caps={
+                "WIN": int(max_win_dutch),
+                "BRACKET_QUINELLA": int(max_waku_dutch),
+                "PLACE": 1,
+                "QUINELLA": 1,
+                "TRIO": int(max_trio_wheel),
+            },
+        )
+    elif is_v3 and prior_df is None:
         risk_tau = mod_scale if ds2_policy == ds2.POLICY_CONCAVE_KELLY_MODERATE else agg_scale
         if ds_out is not None:
             try:
