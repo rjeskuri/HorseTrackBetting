@@ -26,7 +26,7 @@ import math
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -74,7 +74,7 @@ POLICY_ALIASES: dict[str, tuple[str, str]] = {
     "flat_1000": ("flat_1000", ds2.POLICY_FLAT_1000),
 }
 
-DEFAULT_POOL_BLEND_ALPHA = 0.40
+DEFAULT_POOL_BLEND_ALPHA = 0.60
 DEFAULT_MAX_BOARD_AGE_S = 300.0
 # Mirror dual_stage_order.{DEFAULT_BUFFER_MINUTES, DEFAULT_PRIOR_RACES_WEIGHT} locally
 # so importing playbook_live / horsetrack.cli does not pull in lightgbm at import time.
@@ -105,6 +105,10 @@ class PlaybookBundle:
     meta_calibrators: dict[str, dict[str, Any]]
     ordering_manifests: dict[str, dict[str, Any]]
     manifest: dict[str, Any]
+    dual_stage_models: dict[str, Any] = field(default_factory=dict)
+    pair_drift_models: dict[str, Any] = field(default_factory=dict)
+    place_models: dict[str, Any] = field(default_factory=dict)
+    dml_models: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -168,17 +172,39 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
     manifest = _read_json_required(resolved / "manifest.json")
     meta_calibrators: dict[str, dict[str, Any]] = {}
     ordering_manifests: dict[str, dict[str, Any]] = {}
+    dual_stage_models: dict[str, Any] = {}
+    pair_drift_models: dict[str, Any] = {}
+    place_models: dict[str, Any] = {}
+    dml_models: dict[str, Any] = {}
+
     for dec in ("T-3", "BET"):
-        meta_dec = _read_json_required(resolved / dec / "regime_meta_calibrator.json")
+        dec_dir = resolved / dec
+        meta_dec = _read_json_required(dec_dir / "regime_meta_calibrator.json")
         bad_meta = sorted(set(meta_dec) - LOCKED_POOL_SET)
         if bad_meta:
             raise ValueError(
                 f"{dec}/regime_meta_calibrator.json contains disallowed pools: {bad_meta}"
             )
         meta_calibrators[dec] = meta_dec
-        ordering_manifests[dec] = _read_json_required(
-            resolved / dec / "dual_stage_ordering_manifest.json"
-        )
+        ordering_manifests[dec] = _read_json_required(dec_dir / "dual_stage_ordering_manifest.json")
+        if (dec_dir / "dual_stage_live" / "meta.json").is_file():
+            from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+            dual_stage_models[dec] = lbf.DualStageLiveModel.load(dec_dir / "dual_stage_live")
+        if (dec_dir / "pair_final_odds_live" / "meta.json").is_file():
+            from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+            pair_drift_models[dec] = lbf.PairFinalOddsLiveModel.load(
+                dec_dir / "pair_final_odds_live"
+            )
+        if (dec_dir / "place_meta.json").is_file() and (dec_dir / "place_gbm.txt").is_file():
+            from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+            place_models[dec] = lbf.PlaceLiveModel.load(dec_dir)
+        if (dec_dir / "dml_model.json").is_file():
+            from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+            dml_models[dec] = lbf.load_dml_model_json(dec_dir / "dml_model.json")
 
     return PlaybookBundle(
         bundle_dir=resolved,
@@ -187,6 +213,10 @@ def load_playbook_bundle(bundle_dir: Path | None = None) -> PlaybookBundle:
         meta_calibrators=meta_calibrators,
         ordering_manifests=ordering_manifests,
         manifest=manifest,
+        dual_stage_models=dual_stage_models,
+        pair_drift_models=pair_drift_models,
+        place_models=place_models,
+        dml_models=dml_models,
     )
 
 
@@ -819,13 +849,15 @@ def _extract_live_boards(
     as_of_utc: datetime,
     cutoff_utc: datetime,
     max_board_age_s: float | None,
+    strict_cutoff_avail: bool = False,
 ) -> tuple[
     dict[str, dict[str, tuple[float, float | None, datetime]]],
     frozenset[int],
     dict[str, datetime],
 ]:
-    """Extract latest locked-pool prices for `race_id` with `avail <= as_of_utc` and
-    `board_ts <= cutoff_utc`, enforcing `max_board_age_s` freshness relative to `cutoff_utc`."""
+    """Extract latest locked-pool prices for `race_id` with `avail <= as_of_utc` (and
+    `avail <= cutoff_utc` when `strict_cutoff_avail=True`) and `board_ts <= cutoff_utc`."""
+    avail_cap = min(as_of_utc, cutoff_utc) if strict_cutoff_avail else as_of_utc
     best: dict[tuple[str, str], tuple[datetime, datetime, Mapping[str, Any]]] = {}
     for row in odds_rows:
         if str(row.get("race_id") or "") != race_id:
@@ -839,7 +871,7 @@ def _extract_live_boards(
         avail, board_ts = _row_timestamps(row)
         if avail is None or board_ts is None:
             continue
-        if avail > as_of_utc or board_ts > cutoff_utc:
+        if avail > avail_cap or board_ts > cutoff_utc:
             continue
         key = (pool, str(comb).strip())
         prev = best.get(key)
@@ -933,7 +965,7 @@ def _blend_single_winner_probs(
     po = np.array([max(float(p_order[k]), 1e-12) for k in keys], dtype=float)
     po = po / float(po.sum())
     a = float(np.clip(alpha, 0.0, 1.0))
-    logp = a * np.log(np.clip(q_pool, 1e-12, 1.0)) + (1.0 - a) * np.log(np.clip(po, 1e-12, 1.0))
+    logp = (1.0 - a) * np.log(np.clip(q_pool, 1e-12, 1.0)) + a * np.log(np.clip(po, 1e-12, 1.0))
     logp = logp - float(np.max(logp))
     pb = np.exp(logp)
     pb = pb / float(pb.sum())
@@ -1504,6 +1536,345 @@ def _prior_slips_frame(
     return pd.DataFrame(rows)
 
 
+def _resolve_active_clock(bundle: PlaybookBundle) -> dict[str, tuple[tuple[str, ...], float]]:
+    two_pass = bundle.live_spec.get("two_pass_clock")
+    if isinstance(two_pass, Mapping) and two_pass:
+        out: dict[str, tuple[tuple[str, ...], float]] = {}
+        for dec_k, pools_v in two_pass.items():
+            dk = str(dec_k)
+            if dk in PASS_HORIZONS and isinstance(pools_v, (list, tuple)) and pools_v:
+                out[dk] = (tuple(str(p) for p in pools_v), PASS_HORIZONS[dk][1])
+        if out:
+            return out
+    return dict(PASS_HORIZONS)
+
+
+def _align_live_runner_features(
+    runner_features: pd.DataFrame,
+    *,
+    race_id: str,
+    horse_nos: list[int],
+    horse_ids: list[str],
+    brackets_list: list[int],
+    q_win_arr: np.ndarray,
+    q_win_t10_map: Mapping[int, float],
+    bias: IntradayTrackBias,
+    draw_ae_by_h: Mapping[int, float],
+    front_ae_by_h: Mapping[int, float],
+    venue: str,
+    race_no: int,
+    race_date_str: str,
+    meta: Mapping[str, Any],
+) -> pd.DataFrame:
+    df = runner_features.copy()
+    if "race_id" in df.columns:
+        sub = df[df["race_id"].astype(str) == race_id]
+        if not sub.empty:
+            df = sub.copy()
+
+    by_hno: dict[int, pd.Series] = {}
+    by_hid: dict[str, pd.Series] = {}
+    if "horse_no" in df.columns:
+        for _, r_row in df.iterrows():
+            try:
+                by_hno[int(r_row["horse_no"])] = r_row
+            except (TypeError, ValueError):
+                pass
+    if "horse_id" in df.columns:
+        for _, r_row in df.iterrows():
+            by_hid[str(r_row["horse_id"])] = r_row
+
+    aligned_rows: list[dict[str, Any]] = []
+    n = len(horse_nos)
+    for i, (h_no, h_id, brk) in enumerate(zip(horse_nos, horse_ids, brackets_list, strict=True)):
+        src = by_hno.get(h_no)
+        if src is None:
+            src = by_hid.get(h_id)
+        rec = dict(src.to_dict()) if src is not None else {}
+        rec["race_id"] = race_id
+        rec["race_date"] = race_date_str
+        rec["venue"] = venue
+        rec["race_no"] = race_no
+        rec["horse_no"] = h_no
+        rec["horse_id"] = h_id
+        rec["bracket"] = brk
+        rec["field_size"] = n
+        rec.setdefault("surface", meta.get("surface", "turf"))
+        rec.setdefault("race_class", meta.get("race_class", ""))
+        rec.setdefault("race_class_raw", meta.get("race_class_raw", ""))
+        rec.setdefault("weight_type", meta.get("weight_type", "set"))
+        rec.setdefault("is_filly_only", 1.0 if bool(meta.get("is_filly_only", False)) else 0.0)
+        q_cur = float(np.clip(q_win_arr[i], 1e-12, 1.0))
+        ln_q_cur = float(np.log(q_cur))
+        rec["q"] = q_cur
+        rec["ln_q"] = ln_q_cur
+        rec["win_ln_share_t3"] = ln_q_cur
+        if h_no in q_win_t10_map and q_win_t10_map[h_no] > 0.0:
+            rec["win_ln_share_t10"] = float(np.log(max(q_win_t10_map[h_no], 1e-12)))
+        rec["intraday_prior_races"] = float(bias.prior_races)
+        rec["intraday_draw_bias"] = float(bias.draw_bias)
+        rec["intraday_front_bias"] = float(bias.front_bias)
+        rec["intraday_draw_ae"] = float(draw_ae_by_h.get(h_no, 0.0))
+        rec["intraday_front_ae"] = float(front_ae_by_h.get(h_no, 0.0))
+        aligned_rows.append(rec)
+    return pd.DataFrame(aligned_rows)
+
+
+def load_runner_features(path: Path | str) -> pd.DataFrame:
+    """Load per-runner live feature rows from Parquet, JSON, or JSONL(.gz)."""
+    resolved = Path(path)
+    if not resolved.is_file():
+        raise FileNotFoundError(f"runner features file not found: {resolved}")
+    suffixes = [s.lower() for s in resolved.suffixes]
+    if suffixes and suffixes[-1] == ".parquet":
+        return pd.read_parquet(resolved)
+    if suffixes[-2:] == [".jsonl", ".gz"] or (suffixes and suffixes[-1] == ".jsonl"):
+        return pd.DataFrame(list(_read_jsonl_objects(resolved)))
+    if suffixes and suffixes[-1] == ".json":
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return pd.DataFrame(raw)
+        if isinstance(raw, Mapping) and isinstance(raw.get("rows"), list):
+            return pd.DataFrame(raw["rows"])
+    raise ValueError(f"unsupported runner features format: {resolved}")
+
+
+def _resolve_day_runner_features(
+    race_date: date,
+    *,
+    bundle: PlaybookBundle,
+    day_dir: Path | None,
+    runner_features: pd.DataFrame | None,
+    runner_features_path: Path | str | None,
+) -> pd.DataFrame | None:
+    if runner_features is not None:
+        return runner_features
+    if runner_features_path is not None:
+        return load_runner_features(runner_features_path)
+    day_str = race_date.isoformat()
+    candidates: list[Path] = []
+    if day_dir is not None:
+        for ext in (".parquet", ".jsonl.gz", ".jsonl", ".json"):
+            candidates.append(day_dir / f"runner_features{ext}")
+            candidates.append(day_dir / f"runner_features_T-3{ext}")
+    for ext in (".parquet", ".jsonl.gz", ".jsonl", ".json"):
+        candidates.append(bundle.bundle_dir / f"runner_features_{day_str}{ext}")
+        candidates.append(bundle.bundle_dir / "T-3" / f"runner_features_{day_str}{ext}")
+    for cand in candidates:
+        if cand.is_file():
+            return load_runner_features(cand)
+    if bool(bundle.live_spec.get("require_full_parity", False)):
+        from horsetrack.countries.japan.bets import live_bundle_fit as lbf
+
+        loaded = lbf.build_live_day_runner_features(race_date, day_dir=day_dir, decision="T-3")
+        if not loaded.empty:
+            return loaded
+    return None
+
+
+def _solve_v3_stakes_fallback(
+    cands: pd.DataFrame,
+    *,
+    ord_card: cp.RaceOrderingCard,
+    policy: str,
+    kappa_vec: np.ndarray,
+    max_stake_yen: int,
+    max_tickets: int,
+    max_win_dutch: int,
+    max_waku_dutch: int,
+    risk_scale_yen: float,
+) -> np.ndarray:
+    """Self-contained 4-pool marginal concave-utility solver used if `dynamic_staking_v3` is
+    not yet imported on the branch; delegates directly to `dynamic_staking_v3` when present."""
+    try:
+        from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
+
+        u1 = np.asarray(ord_card.u, dtype=float)
+        u2 = ord_card.gammas[0] * u1
+        u3 = ord_card.gammas[1] * u1
+        v3_card = ds3.DualStageRaceCard(
+            u1=u1,
+            u2=u2,
+            u3=u3,
+            psi=np.zeros((len(u1), len(u1)), dtype=float),
+            horse_ids=ord_card.horse_ids,
+            horse_nos=ord_card.horse_nos,
+            brackets=ord_card.brackets,
+            k_places=ord_card.k_places,
+        )
+        kap_map = {str(p): float(kappa_vec[i]) for i, p in enumerate(cands["pool"].astype(str))}
+        return ds3.solve_race_stakes_v3(
+            cands,
+            ord_card=v3_card,
+            policy="flat_1000" if policy == ds2.POLICY_FLAT_1000 else "concave_kelly",
+            kappa_by_pool=kap_map,
+            risk_scale_yen=risk_scale_yen,
+            max_stake_yen=max_stake_yen,
+            max_tickets=max_tickets,
+            max_win_dutch=max_win_dutch,
+            max_waku_dutch=max_waku_dutch,
+        )
+    except ImportError:
+        pass
+
+    m = len(cands)
+    if m == 0:
+        return np.zeros(0, dtype=int)
+    ev = cands["ev_meta_post"].to_numpy(float)
+    se = cands["se_meta_est"].to_numpy(float)
+    dml = cands["conf_dml"].to_numpy(float)
+    fl = cands["floor_bound"].fillna(False).to_numpy(bool)
+    r_lcb = ev - kappa_vec * se
+    elig = (~fl) & np.isfinite(r_lcb) & (r_lcb > 1.0) & (dml > 0.0)
+    if not elig.any():
+        return np.zeros(m, dtype=int)
+
+    cap_by_pool = {
+        "WIN": int(max_win_dutch),
+        "BRACKET_QUINELLA": int(max_waku_dutch),
+        "PLACE": 1,
+        "QUINELLA": 1,
+    }
+    if policy == ds2.POLICY_FLAT_1000:
+        out_f = np.zeros(m, dtype=int)
+        order = sorted(
+            np.flatnonzero(elig).tolist(),
+            key=lambda i: (-r_lcb[i], str(cands["pool"].iloc[i]), str(cands["ticket_key"].iloc[i])),
+        )
+        counts: dict[str, int] = {}
+        picked = 0
+        for idx_i in order:
+            p_n = str(cands["pool"].iloc[idx_i])
+            if counts.get(p_n, 0) >= cap_by_pool.get(p_n, 1):
+                continue
+            out_f[idx_i] = min(1_000, max_stake_yen)
+            counts[p_n] = counts.get(p_n, 0) + 1
+            picked += 1
+            if picked >= max_tickets:
+                break
+        return out_f
+
+    cov_al, _ = cp.ticket_covariance_race(
+        cands,
+        u=ord_card.u,
+        gammas=ord_card.gammas,
+        horse_ids=ord_card.horse_ids,
+        horse_nos=ord_card.horse_nos,
+        brackets=ord_card.brackets,
+        k_places=ord_card.k_places,
+    )
+    om_ep = ds2._shared_anchor_epistemic_cov(cands, se)
+    omega = cov_al + om_ep
+    odds_e = np.maximum(1.1, cands["odds_eff_d"].to_numpy(float))
+    v_hat = np.maximum(100_000.0, cands["v_hat_pool"].to_numpy(float))
+    p_rate = cands["payout_rate_race"].to_numpy(float)
+    w_est = np.maximum((p_rate * v_hat) / odds_e, 100.0)
+    grid = np.arange(100, max_stake_yen + 100, 100, dtype=float)
+    inv_2tau = 1.0 / (2.0 * max(float(risk_scale_yen), 1_000.0))
+
+    solo_u = np.full(m, -np.inf, dtype=float)
+    for idx_i in np.flatnonzero(elig):
+        imp = np.minimum((1.0 + grid / v_hat[idx_i]) / (1.0 + grid / w_est[idx_i]), 1.0)
+        u_v = grid * (r_lcb[idx_i] * imp - 1.0) - inv_2tau * omega[idx_i, idx_i] * np.square(grid)
+        b_u = float(np.max(u_v))
+        if b_u > 0.0:
+            solo_u[idx_i] = b_u
+    pos_cand = [i for i in np.flatnonzero(elig).tolist() if solo_u[i] > 0.0]
+    if not pos_cand:
+        return np.zeros(m, dtype=int)
+    pos_cand.sort(
+        key=lambda i: (
+            -solo_u[i],
+            -r_lcb[i],
+            str(cands["pool"].iloc[i]),
+            str(cands["ticket_key"].iloc[i]),
+        )
+    )
+
+    s_vec = np.zeros(m, dtype=float)
+    counts = {}
+    active_set: list[int] = []
+    grid_full = np.arange(0, max_stake_yen + 100, 100, dtype=float)
+
+    def _u_tot(sv: np.ndarray) -> float:
+        nz = np.flatnonzero(sv > 0.0)
+        if len(nz) == 0:
+            return 0.0
+        ps: dict[str, float] = {}
+        for i in nz:
+            pn = str(cands["pool"].iloc[i])
+            ps[pn] = ps.get(pn, 0.0) + float(sv[i])
+        g_sum = 0.0
+        for i in nz:
+            pn = str(cands["pool"].iloc[i])
+            imp_i = min((1.0 + ps[pn] / v_hat[i]) / (1.0 + sv[i] / w_est[i]), 1.0)
+            g_sum += float(sv[i] * (r_lcb[i] * imp_i - 1.0))
+        sub_s = sv[nz]
+        pen = float(sub_s @ omega[np.ix_(nz, nz)] @ sub_s) * inv_2tau
+        return g_sum - pen
+
+    while len(active_set) < max_tickets:
+        cur_u = _u_tot(s_vec)
+        best_gain = 0.0
+        best_idx = -1
+        best_stake = 0.0
+        for idx_i in pos_cand:
+            if idx_i in active_set:
+                continue
+            pn = str(cands["pool"].iloc[idx_i])
+            if counts.get(pn, 0) >= cap_by_pool.get(pn, 1):
+                continue
+            s_other = float(sum(s_vec[j] for j in active_set if str(cands["pool"].iloc[j]) == pn))
+            imp_v = np.minimum(
+                (1.0 + (s_other + grid) / v_hat[idx_i]) / (1.0 + grid / w_est[idx_i]), 1.0
+            )
+            cross = float(np.dot(omega[idx_i, :], s_vec))
+            u_cand = grid * (r_lcb[idx_i] * imp_v - 1.0) - inv_2tau * (
+                omega[idx_i, idx_i] * np.square(grid) + 2.0 * cross * grid
+            )
+            k_best = int(np.argmax(u_cand))
+            trial = s_vec.copy()
+            trial[idx_i] = grid[k_best]
+            gain = _u_tot(trial) - cur_u
+            if gain > best_gain + 1e-9:
+                best_gain = gain
+                best_idx = idx_i
+                best_stake = float(grid[k_best])
+        if best_idx < 0:
+            break
+        active_set.append(best_idx)
+        s_vec[best_idx] = best_stake
+        pn_b = str(cands["pool"].iloc[best_idx])
+        counts[pn_b] = counts.get(pn_b, 0) + 1
+        for _ in range(12):
+            changed = False
+            for j in active_set:
+                old_v = s_vec[j]
+                pn_j = str(cands["pool"].iloc[j])
+                s_oth = float(
+                    sum(
+                        s_vec[q]
+                        for q in active_set
+                        if q != j and str(cands["pool"].iloc[q]) == pn_j
+                    )
+                )
+                imp_f = np.minimum(
+                    (1.0 + (s_oth + grid_full) / v_hat[j]) / (1.0 + grid_full / w_est[j]), 1.0
+                )
+                cr_j = float(np.dot(omega[j, :], s_vec) - omega[j, j] * old_v)
+                uf = grid_full * (r_lcb[j] * imp_f - 1.0) - inv_2tau * (
+                    omega[j, j] * np.square(grid_full) + 2.0 * cr_j * grid_full
+                )
+                new_v = float(grid_full[int(np.argmax(uf))])
+                if new_v != old_v:
+                    s_vec[j] = new_v
+                    changed = True
+            if not changed:
+                break
+
+    return np.round(s_vec).astype(int)
+
+
 def score_live_race(
     race_id: str,
     *,
@@ -1517,15 +1888,19 @@ def score_live_race(
     kappa_lcb: float | None = None,
     prior_t3_slips: Sequence[Mapping[str, Any]] | None = None,
     runner_scores: Mapping[int | str, float] | None = None,
+    runner_features: pd.DataFrame | None = None,
     race_meta: Mapping[str, Any] | None = None,
     completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
     boost_calendar: takeout.BoostCalendar | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
     models: Any = None,
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
-) -> list[dict[str, Any]]:
+    strict_cutoff_avail: bool | None = None,
+    return_candidates: bool = False,
+) -> Any:
     """Score one live JRA race at `pass_horizon` (`'T-3'` or `'BET'`) using strict `as_of_utc`
-    causality, frozen 2D meta-calibration, and dynamic concave-impact covariance staking v2."""
+    causality, shared `0a + 0b + Place + #1359 DML + #1370` parity models when bundled, and
+    dynamic concave-impact covariance staking (`v3` or `v2`)."""
     if pass_horizon not in PASS_HORIZONS:
         raise ValueError(
             f"unknown pass_horizon {pass_horizon!r}; expected one of {tuple(PASS_HORIZONS)}"
@@ -1537,23 +1912,58 @@ def score_live_race(
     as_of_dt = _utc_dt(as_of_utc)
     meta = dict(race_meta) if race_meta is not None else {}
 
+    def _ret_empty() -> Any:
+        return ([], pd.DataFrame()) if return_candidates else []
+
     if bool(meta.get("is_jump", False)):
-        return []
+        return _ret_empty()
 
-    target_pools, offset_s = PASS_HORIZONS[pass_horizon]
+    active_clock = _resolve_active_clock(bundle)
+    if pass_horizon not in active_clock:
+        return _ret_empty()
+    target_pools, offset_s = active_clock[pass_horizon]
     cutoff_utc = min(as_of_dt, post_dt - timedelta(seconds=offset_s))
+    strict_avail = (
+        bool(strict_cutoff_avail)
+        if strict_cutoff_avail is not None
+        else bool(bundle.live_spec.get("strict_cutoff_avail", False))
+    )
+    require_parity = bool(bundle.live_spec.get("require_full_parity", False))
+    if require_parity:
+        if pass_horizon not in bundle.dual_stage_models or pass_horizon not in bundle.dml_models:
+            raise ValueError(
+                "require_full_parity=True but bundle lacks dual_stage_live or dml_model "
+                f"at {pass_horizon}"
+            )
+        if runner_features is None or runner_features.empty:
+            raise ValueError(
+                "require_full_parity=True requires non-empty runner_features "
+                "for live 0a/DML scoring"
+            )
 
-    boards, scratched, pool_latest_ts = _extract_live_boards(
-        odds_rows,
+    odds_list = list(odds_rows)
+    boards, scratched, _pool_latest_ts = _extract_live_boards(
+        odds_list,
         race_id=race_id,
         as_of_utc=as_of_dt,
         cutoff_utc=cutoff_utc,
         max_board_age_s=max_board_age_s,
+        strict_cutoff_avail=strict_avail,
     )
     if not any(boards[p] for p in target_pools):
-        return []
+        return _ret_empty()
 
-    # Active runner roster from WIN, PLACE, meta, or runner_scores
+    # Optional T-10 (post - 600s) boards for live flow_align and 0b delta_ln_q_t10_t3
+    t10_cutoff = min(cutoff_utc, post_dt - timedelta(seconds=600.0))
+    boards_t10, _, _ = _extract_live_boards(
+        odds_list,
+        race_id=race_id,
+        as_of_utc=as_of_dt,
+        cutoff_utc=t10_cutoff,
+        max_board_age_s=None,
+        strict_cutoff_avail=strict_avail,
+    )
+
     win_odds: dict[int, float] = {}
     for comb, (o_val, _hi, _ts) in boards["WIN"].items():
         try:
@@ -1572,17 +1982,62 @@ def score_live_race(
         runner_set = {int(h) for h in meta["brackets"]}
     if not runner_set and isinstance(meta.get("horse_ids"), Mapping):
         runner_set = {int(h) for h in meta["horse_ids"]}
+    if not runner_set and runner_features is not None and "horse_no" in runner_features.columns:
+        runner_set = {
+            int(h)
+            for h in pd.to_numeric(runner_features["horse_no"], errors="coerce")
+            .dropna()
+            .astype(int)
+        }
     runner_set -= set(scratched)
     horse_nos = sorted(h for h in runner_set if h >= 1)
     n_runners = len(horse_nos)
     if n_runners < 2:
-        return []
+        return _ret_empty()
 
     raw_hids = meta.get("horse_ids") if isinstance(meta.get("horse_ids"), Mapping) else {}
+    if (
+        not raw_hids
+        and runner_features is not None
+        and {"horse_no", "horse_id"}.issubset(runner_features.columns)
+    ):
+        rf_sub = (
+            runner_features[runner_features["race_id"].astype(str) == race_id]
+            if "race_id" in runner_features.columns
+            else runner_features
+        )
+        raw_hids = {
+            int(hn): str(hi)
+            for hn, hi in zip(
+                pd.to_numeric(rf_sub["horse_no"], errors="coerce").fillna(0).astype(int),
+                rf_sub["horse_id"].astype(str),
+                strict=True,
+            )
+            if int(hn) >= 1
+        }
     horse_ids = [str(raw_hids.get(h, raw_hids.get(str(h), f"h{h:02d}"))) for h in horse_nos]
     hno_to_hid = dict(zip(horse_nos, horse_ids, strict=True))
 
     raw_brks = meta.get("brackets") if isinstance(meta.get("brackets"), Mapping) else {}
+    if (
+        not raw_brks
+        and runner_features is not None
+        and {"horse_no", "bracket"}.issubset(runner_features.columns)
+    ):
+        rf_sub = (
+            runner_features[runner_features["race_id"].astype(str) == race_id]
+            if "race_id" in runner_features.columns
+            else runner_features
+        )
+        raw_brks = {
+            int(hn): int(bk)
+            for hn, bk in zip(
+                pd.to_numeric(rf_sub["horse_no"], errors="coerce").fillna(0).astype(int),
+                pd.to_numeric(rf_sub["bracket"], errors="coerce").fillna(0).astype(int),
+                strict=True,
+            )
+            if int(hn) >= 1 and 1 <= int(bk) <= 8
+        }
     fallback_brks = shadow_feed._brackets(max(horse_nos)) or {}
     brackets_list = [
         int(raw_brks.get(h, raw_brks.get(str(h), fallback_brks.get(h, min(h, 8)))))
@@ -1593,44 +2048,6 @@ def score_live_race(
     for h_no, brk in zip(horse_nos, brackets_list, strict=True):
         brk_to_hids.setdefault(brk, []).append(hno_to_hid[h_no])
 
-    ord_manifest = bundle.ordering_manifests.get(pass_horizon, {})
-    raw_gammas = ord_manifest.get("median_gammas") or [1.0, 1.0]
-    gammas = (
-        float(raw_gammas[0]) if len(raw_gammas) >= 1 else 1.0,
-        float(raw_gammas[1]) if len(raw_gammas) >= 2 else 1.0,
-    )
-    k_places = 3 if n_runners >= 8 else (2 if n_runners >= 5 else 0)
-
-    effective_scores = runner_scores
-    if effective_scores is None and models is not None:
-        effective_scores = _scores_from_models(
-            models=models,
-            race_id=race_id,
-            venue=venue,
-            race_no=race_no,
-            post_dt=post_dt,
-            cutoff_utc=cutoff_utc,
-            horse_nos=horse_nos,
-            win_odds=win_odds,
-            place_odds=place_odds,
-            scratched=scratched,
-            meta=meta,
-            ensemble_inputs=ensemble_inputs,
-        )
-
-    u = _resolve_runner_utilities(
-        horse_nos, horse_ids, win_odds=win_odds, runner_scores=effective_scores
-    )
-    ord_card = cp.RaceOrderingCard(
-        u=u,
-        gammas=gammas,
-        horse_ids=tuple(horse_ids),
-        horse_nos=np.asarray(horse_nos, dtype=int),
-        brackets=np.asarray(brackets_list, dtype=int),
-        k_places=k_places,
-    )
-    p1, p2, _p3 = pm._ordering_stages(u, gammas)
-
     # Race context & strictly causal intraday (venue, surface) track bias
     surface = _norm_surface(meta.get("surface", "turf"))
     if surface == "other":
@@ -1640,6 +2057,18 @@ def score_live_race(
     weight_type = rmc.classify_weight_type(meta.get("weight_type", "set"))
     is_filly_only = 1.0 if bool(meta.get("is_filly_only", False)) else 0.0
     debut_share = float(meta.get("debut_share", 0.0))
+    if (
+        "debut_share" not in meta
+        and runner_features is not None
+        and "is_debut" in runner_features.columns
+    ):
+        rf_d = (
+            runner_features[runner_features["race_id"].astype(str) == race_id]
+            if "race_id" in runner_features.columns
+            else runner_features
+        )
+        if not rf_d.empty:
+            debut_share = float(pd.to_numeric(rf_d["is_debut"], errors="coerce").fillna(0.0).mean())
     sub_regime = sd.classify_sub_regime(race_class or (race_class_raw or ""), surface, debut_share)
     fine_class = rmc.classify_fine_class(race_class, race_class_raw)
     rno_band = rmc.classify_rno_band(race_no)
@@ -1672,8 +2101,174 @@ def score_live_race(
     draw_ae_by_h = {h: float(bias.draw_bias * z_inside[i]) for i, h in enumerate(horse_nos)}
     front_ae_by_h = {h: float(bias.front_bias * z_front[i]) for i, h in enumerate(horse_nos)}
 
+    # Compute normalized current & T-10 WIN implied shares
+    if win_odds:
+        inv_cur = np.array(
+            [
+                1.0 / win_odds[h] if h in win_odds and win_odds[h] > 0.0 else np.nan
+                for h in horse_nos
+            ],
+            dtype=float,
+        )
+        ok_c = np.isfinite(inv_cur) & (inv_cur > 0.0)
+        fill_c = float(np.min(inv_cur[ok_c])) if ok_c.any() else 1.0 / float(n_runners)
+        inv_cur = np.where(ok_c, inv_cur, fill_c)
+        q_win_arr = inv_cur / float(np.sum(inv_cur))
+    else:
+        q_win_arr = np.full(n_runners, 1.0 / float(n_runners), dtype=float)
+
+    q_win_t10_map: dict[int, float] = {}
+    if boards_t10["WIN"]:
+        inv_10 = {
+            int(c): 1.0 / float(v[0])
+            for c, v in boards_t10["WIN"].items()
+            if c.isdigit() and int(c) in runner_set and float(v[0]) > 0.0
+        }
+        s10 = sum(inv_10.values())
+        if s10 > 0.0:
+            q_win_t10_map = {h: v / s10 for h, v in inv_10.items()}
+
+    d_sign = -1.0 if pass_horizon == "T-3" else 1.0
+    flow_by_h: dict[int, float] = {}
+    for i, h in enumerate(horse_nos):
+        if h in q_win_t10_map and q_win_t10_map[h] > 0.0:
+            dln = float(np.log(max(q_win_arr[i], 1e-12)) - np.log(max(q_win_t10_map[h], 1e-12)))
+            flow_by_h[h] = d_sign * dln
+        else:
+            flow_by_h[h] = 0.0
+
+    ord_manifest = bundle.ordering_manifests.get(pass_horizon, {})
+    raw_gammas = ord_manifest.get("median_gammas") or [1.0, 1.0]
+    gammas = (
+        float(raw_gammas[0]) if len(raw_gammas) >= 1 else 1.0,
+        float(raw_gammas[1]) if len(raw_gammas) >= 2 else 1.0,
+    )
+    k_places = 3 if n_runners >= 8 else (2 if n_runners >= 5 else 0)
+
+    rf_aligned: pd.DataFrame | None = None
+    if runner_features is not None and not runner_features.empty:
+        rf_aligned = _align_live_runner_features(
+            runner_features,
+            race_id=race_id,
+            horse_nos=horse_nos,
+            horse_ids=horse_ids,
+            brackets_list=brackets_list,
+            q_win_arr=q_win_arr,
+            q_win_t10_map=q_win_t10_map,
+            bias=bias,
+            draw_ae_by_h=draw_ae_by_h,
+            front_ae_by_h=front_ae_by_h,
+            venue=venue,
+            race_no=race_no,
+            race_date_str=race_date_str,
+            meta=meta,
+        )
+        # If runner_features carried win_ln_share_t10 when boards_t10 was absent, populate flow_by_h
+        if not q_win_t10_map and "win_ln_share_t10" in rf_aligned.columns:
+            t10_col = pd.to_numeric(rf_aligned["win_ln_share_t10"], errors="coerce").to_numpy(float)
+            for i, h in enumerate(horse_nos):
+                if np.isfinite(t10_col[i]):
+                    flow_by_h[h] = d_sign * (
+                        float(np.log(max(q_win_arr[i], 1e-12))) - float(t10_col[i])
+                    )
+
+    ds_model = bundle.dual_stage_models.get(pass_horizon)
+    ds_out: dict[str, Any] | None = None
+    agree_by_h = {h: 0.0 for h in horse_nos}
+    if ds_model is not None and rf_aligned is not None:
+        ds_out = ds_model.score_race(rf_aligned)
+        u = np.asarray(ds_out["u_1"], dtype=float)
+        p1 = np.asarray(ds_out["p_1"], dtype=float)
+        p2 = np.zeros(n_runners, dtype=float)
+        agree_by_h = {h: float(ds_out["agree_score"][i]) for i, h in enumerate(horse_nos)}
+    else:
+        effective_scores = runner_scores
+        if effective_scores is None and models is not None:
+            effective_scores = _scores_from_models(
+                models=models,
+                race_id=race_id,
+                venue=venue,
+                race_no=race_no,
+                post_dt=post_dt,
+                cutoff_utc=cutoff_utc,
+                horse_nos=horse_nos,
+                win_odds=win_odds,
+                place_odds=place_odds,
+                scratched=scratched,
+                meta=meta,
+                ensemble_inputs=ensemble_inputs,
+            )
+        u = _resolve_runner_utilities(
+            horse_nos, horse_ids, win_odds=win_odds, runner_scores=effective_scores
+        )
+        p1, p2, _p3 = pm._ordering_stages(u, gammas)
+
+    ord_card = cp.RaceOrderingCard(
+        u=u,
+        gammas=gammas,
+        horse_ids=tuple(horse_ids),
+        horse_nos=np.asarray(horse_nos, dtype=int),
+        brackets=np.asarray(brackets_list, dtype=int),
+        k_places=k_places,
+    )
+
+    # Harville top-2 shares from q_win_arr for 0b cross-pool arbitrage feature
+    harv_qn: dict[str, float] = {}
+    harv_brk: dict[str, float] = {}
+    for i in range(n_runners):
+        for j in range(i + 1, n_runners):
+            qi, qj = float(q_win_arr[i]), float(q_win_arr[j])
+            p_ij = qi * qj / max(1.0 - qi, 1e-6) + qj * qi / max(1.0 - qj, 1e-6)
+            ha, hb = sorted((horse_nos[i], horse_nos[j]))
+            harv_qn[f"{ha},{hb}"] = p_ij
+            ba, bb = sorted((brackets_list[i], brackets_list[j]))
+            if 1 <= ba <= 8 and 1 <= bb <= 8:
+                harv_brk[f"{ba},{bb}"] = harv_brk.get(f"{ba},{bb}", 0.0) + p_ij
+    s_hq = sum(harv_qn.values()) or 1.0
+    harv_qn = {k: v / s_hq for k, v in harv_qn.items()}
+    s_hb = sum(harv_brk.values()) or 1.0
+    harv_brk = {k: v / s_hb for k, v in harv_brk.items()}
+
+    # QUINELLA aggregated to bracket shares for 0b arb_waku_vs_quin
+    quin_agg_brk: dict[str, float] = {}
+    if boards["QUINELLA"]:
+        inv_q_all: dict[tuple[int, int], float] = {}
+        for comb_q, (oq, _hiq, _tsq) in boards["QUINELLA"].items():
+            pr_q = _parse_pair_key(comb_q, allow_equal=False)
+            if pr_q is not None and pr_q[0] in hno_to_brk and pr_q[1] in hno_to_brk and oq > 0.0:
+                inv_q_all[pr_q] = 1.0 / float(oq)
+        sq = sum(inv_q_all.values())
+        if sq > 0.0:
+            for (ha, hb), iv in inv_q_all.items():
+                ba, bb = sorted((hno_to_brk[ha], hno_to_brk[hb]))
+                bk = f"{ba},{bb}"
+                quin_agg_brk[bk] = quin_agg_brk.get(bk, 0.0) + (iv / sq)
+
     blend_alpha = float(bundle.live_spec.get("pool_blend_alpha", DEFAULT_POOL_BLEND_ALPHA))
+    pfo_model = bundle.pair_drift_models.get(pass_horizon)
     cand_rows: list[dict[str, Any]] = []
+
+    def _agg_ticket_runner_metric(
+        hnos_ticket: Sequence[int], metric_map: Mapping[int, float]
+    ) -> float:
+        if not hnos_ticket:
+            return 0.0
+        if len(hnos_ticket) == 1:
+            return float(metric_map.get(hnos_ticket[0], 0.0))
+        if len(hnos_ticket) == 2:
+            return 0.5 * (
+                float(metric_map.get(hnos_ticket[0], 0.0))
+                + float(metric_map.get(hnos_ticket[1], 0.0))
+            )
+        idx_map = {h: i for i, h in enumerate(horse_nos)}
+        us = np.array([float(u[idx_map[h]]) for h in hnos_ticket if h in idx_map], dtype=float)
+        vs = np.array(
+            [float(metric_map.get(h, 0.0)) for h in hnos_ticket if h in idx_map], dtype=float
+        )
+        if len(us) == 0:
+            return 0.0
+        wu = np.exp(np.clip(us - float(np.max(us)), -20.0, 0.0))
+        return float(np.sum(wu * vs) / max(float(np.sum(wu)), 1e-12))
 
     def _base_row(
         *,
@@ -1689,6 +2284,10 @@ def score_live_race(
         v_hat_pool: float,
         draw_ae: float,
         front_ae: float,
+        flow_align: float,
+        agree_score: float,
+        kappa_pair_oof: float,
+        sigma_drift: float,
         board_ts: datetime,
         is_floor: bool = False,
     ) -> dict[str, Any]:
@@ -1715,18 +2314,18 @@ def score_live_race(
             "rno_band": rno_band,
             "venue_tier": venue_tier,
             "field_band": field_band,
-            "flow_align": 0.0,
-            "agree_score": 0.0,
+            "flow_align": float(flow_align),
+            "agree_score": float(agree_score),
             "intraday_draw_ae": float(draw_ae),
             "intraday_front_ae": float(front_ae),
-            "kappa_pair_oof": 0.0,
-            "sigma_drift": 0.0,
+            "kappa_pair_oof": float(kappa_pair_oof),
+            "sigma_drift": float(sigma_drift),
             "is_jump": False,
             "floor_bound": bool(is_floor),
             "board_timestamp_utc": board_ts.astimezone(UTC).isoformat(),
         }
 
-    # --- Pass 1: WIN & BRACKET_QUINELLA ---
+    # --- WIN ---
     if "WIN" in target_pools and win_odds:
         rate_win = _race_payout_rate(
             race_id, "WIN", boost_calendar=boost_calendar, race_class_raw=race_class_raw
@@ -1757,59 +2356,163 @@ def score_live_race(
                     v_hat_pool=v_win,
                     draw_ae=draw_ae_by_h[h],
                     front_ae=front_ae_by_h[h],
+                    flow_align=flow_by_h[h],
+                    agree_score=agree_by_h[h],
+                    kappa_pair_oof=0.0,
+                    sigma_drift=0.05 if ds_out is not None else 0.0,
                     board_ts=ts_h,
                 )
             )
 
-    if "BRACKET_QUINELLA" in target_pools and boards["BRACKET_QUINELLA"] and n_runners >= 9:
-        rate_brk = _race_payout_rate(
-            race_id,
-            "BRACKET_QUINELLA",
-            boost_calendar=boost_calendar,
-            race_class_raw=race_class_raw,
+    def _score_pair_pool(pair_pool: str, *, allow_equal: bool) -> None:
+        if pair_pool not in target_pools or not boards[pair_pool]:
+            return
+        if pair_pool == "BRACKET_QUINELLA" and n_runners < 9:
+            return
+        rate_p = _race_payout_rate(
+            race_id, pair_pool, boost_calendar=boost_calendar, race_class_raw=race_class_raw
         )
-        v_brk = _lookup_vhat(bundle, "BRACKET_QUINELLA", class_tier)
-        p_ord_brk = ee.pl_bracket_probs_race(u, brackets_list, gammas=gammas, min_runners=9)
-        brk_odds_map: dict[str, float] = {}
-        brk_ts_map: dict[str, datetime] = {}
-        for comb, (o_val, _hi, ts_b) in boards["BRACKET_QUINELLA"].items():
-            pair = _parse_pair_key(comb, allow_equal=True)
+        v_p = _lookup_vhat(bundle, pair_pool, class_tier)
+        if ds_out is not None:
+            p_ord_map = (
+                dict(ds_out["bracket_p_top2"])
+                if pair_pool == "BRACKET_QUINELLA"
+                else dict(ds_out["pair_p_top2"])
+            )
+        elif pair_pool == "BRACKET_QUINELLA":
+            p_ord_map = ee.pl_bracket_probs_race(u, brackets_list, gammas=gammas, min_runners=9)
+        else:
+            pair_ord = p1[:, None] * p2
+            sym2 = pair_ord + pair_ord.T
+            p_ord_map = {
+                f"{min(horse_nos[i], horse_nos[j])},{max(horse_nos[i], horse_nos[j])}": float(
+                    sym2[i, j]
+                )
+                for i in range(n_runners)
+                for j in range(i + 1, n_runners)
+            }
+
+        odds_map: dict[str, float] = {}
+        ts_map: dict[str, datetime] = {}
+        for comb, (o_val, _hi, ts_b) in boards[pair_pool].items():
+            pair = _parse_pair_key(comb, allow_equal=allow_equal)
             if pair is None:
                 continue
             norm_k = f"{pair[0]},{pair[1]}"
-            brk_odds_map[norm_k] = float(o_val)
-            brk_ts_map[norm_k] = ts_b
-        blended_brk = _blend_single_winner_probs(p_ord_brk, brk_odds_map, alpha=blend_alpha)
-        for norm_k, (p_b, q_b, o_val) in sorted(blended_brk.items()):
-            b1_s, b2_s = norm_k.split(",")
-            b1, b2 = int(b1_s), int(b2_s)
-            member_hnos = [h for h in horse_nos if hno_to_brk[h] in (b1, b2)]
-            member_hids = sorted(set(brk_to_hids.get(b1, []) + brk_to_hids.get(b2, [])))
-            draw_ae = float(np.mean([draw_ae_by_h[h] for h in member_hnos])) if member_hnos else 0.0
-            front_ae = (
-                float(np.mean([front_ae_by_h[h] for h in member_hnos])) if member_hnos else 0.0
+            odds_map[norm_k] = float(o_val)
+            ts_map[norm_k] = ts_b
+
+        eff_alpha = (
+            pfo_model.get_pair_blend_alpha(pair_pool, blend_alpha)
+            if pfo_model is not None
+            else blend_alpha
+        )
+        blended = _blend_single_winner_probs(p_ord_map, odds_map, alpha=eff_alpha)
+        if not blended:
+            return
+
+        # Optional 0b pair_final_odds live drift plug-in odds + uncertainty
+        plug_map: dict[str, tuple[float, float, float]] = {}
+        if pfo_model is not None:
+            t10_inv: dict[str, float] = {}
+            for comb10, (o10, _hi10, _ts10) in boards_t10[pair_pool].items():
+                pr10 = _parse_pair_key(comb10, allow_equal=allow_equal)
+                if pr10 is not None and o10 > 0.0:
+                    t10_inv[f"{pr10[0]},{pr10[1]}"] = 1.0 / float(o10)
+            s_t10 = sum(t10_inv.values())
+            pfo_rows: list[dict[str, Any]] = []
+            sorted_keys = sorted(blended)
+            for nk in sorted_keys:
+                _pb, qb, ov = blended[nk]
+                ln_qd = float(np.log(max(qb, 1e-12)))
+                ln_q10 = (
+                    float(np.log(max(t10_inv[nk] / s_t10, 1e-12)))
+                    if s_t10 > 0.0 and nk in t10_inv
+                    else ln_qd
+                )
+                harv_v = (
+                    harv_brk.get(nk, qb) if pair_pool == "BRACKET_QUINELLA" else harv_qn.get(nk, qb)
+                )
+                qagg_v = quin_agg_brk.get(nk, qb) if pair_pool == "BRACKET_QUINELLA" else qb
+                pfo_rows.append(
+                    {
+                        "race_id": race_id,
+                        "pool": pair_pool,
+                        "ticket_key": nk,
+                        "odds_d": ov,
+                        "ln_q_d": ln_qd,
+                        "delta_ln_q_t10_t3": ln_qd - ln_q10,
+                        "ln_q_harville_win_d": float(np.log(max(harv_v, 1e-12))),
+                        "ln_q_quin_agg_d": float(np.log(max(qagg_v, 1e-12))),
+                        "race_no": race_no,
+                        "weight_type": weight_type,
+                        "is_filly_only": is_filly_only,
+                        "field_size": n_runners,
+                        "venue": venue,
+                        "payout_rate_race": rate_p,
+                    }
+                )
+            pfo_pred = pfo_model.predict_pool_frame(pd.DataFrame(pfo_rows), pool=pair_pool)
+            for idx_k, nk in enumerate(sorted_keys):
+                o_pl = float(pfo_pred["o_plug_pair"].iloc[idx_k])
+                if pair_pool == "BRACKET_QUINELLA":
+                    v_w = max(v_p, 100_000.0)
+                    s_cap = float(rmc.CAPACITY_STAKE_YEN)
+                    denom_w = max((rate_p * v_w) / max(o_pl, 1.1) + s_cap, 1.0)
+                    o_pl = max(1.1, (rate_p * (v_w + s_cap)) / denom_w)
+                plug_map[nk] = (
+                    o_pl,
+                    float(pfo_pred["sigma_drift"].iloc[idx_k]),
+                    float(pfo_pred["kappa_pair_oof"].iloc[idx_k]),
+                )
+
+        for norm_k, (p_b, q_b, o_board) in sorted(blended.items()):
+            a_s, b_s = norm_k.split(",")
+            a_i, b_i = int(a_s), int(b_s)
+            if pair_pool == "BRACKET_QUINELLA":
+                member_hnos = [h for h in horse_nos if hno_to_brk[h] in (a_i, b_i)]
+                member_hids = sorted(set(brk_to_hids.get(a_i, []) + brk_to_hids.get(b_i, [])))
+                hids_str = "|".join(member_hids)
+            else:
+                if a_i not in hno_to_hid or b_i not in hno_to_hid:
+                    continue
+                member_hnos = [a_i, b_i]
+                hids_str = f"{hno_to_hid[a_i]}|{hno_to_hid[b_i]}"
+
+            o_eff, sig_d, kap_p = plug_map.get(
+                norm_k, (o_board, 0.05 if ds_out is not None else 0.0, 0.0)
             )
-            ev_r = p_b * o_val
-            sd_t = float(np.sqrt(max(p_b * (1.0 - p_b), 1e-12)) * o_val)
+            draw_ae = _agg_ticket_runner_metric(member_hnos, draw_ae_by_h)
+            front_ae = _agg_ticket_runner_metric(member_hnos, front_ae_by_h)
+            flow_al = _agg_ticket_runner_metric(member_hnos, flow_by_h)
+            ag_sc = _agg_ticket_runner_metric(member_hnos, agree_by_h)
+            ev_r = p_b * o_eff
+            sd_t = float(np.sqrt(max(p_b * (1.0 - p_b), 1e-12)) * o_eff)
             cand_rows.append(
                 _base_row(
-                    pool="BRACKET_QUINELLA",
+                    pool=pair_pool,
                     ticket_key=norm_k,
                     combination=norm_k,
-                    hids_str="|".join(member_hids),
-                    odds_eff=o_val,
+                    hids_str=hids_str,
+                    odds_eff=o_eff,
                     q_pool_d=q_b,
                     ev_raw=ev_r,
                     sd_ticket=sd_t,
-                    payout_rate_race=rate_brk,
-                    v_hat_pool=v_brk,
+                    payout_rate_race=rate_p,
+                    v_hat_pool=v_p,
                     draw_ae=draw_ae,
                     front_ae=front_ae,
-                    board_ts=brk_ts_map[norm_k],
+                    flow_align=flow_al,
+                    agree_score=ag_sc,
+                    kappa_pair_oof=kap_p,
+                    sigma_drift=sig_d,
+                    board_ts=ts_map[norm_k],
                 )
             )
 
-    # --- Pass 2: PLACE & QUINELLA ---
+    _score_pair_pool("BRACKET_QUINELLA", allow_equal=True)
+
+    # --- PLACE ---
     if "PLACE" in target_pools and place_odds and k_places in (2, 3):
         rate_pl = _race_payout_rate(
             race_id, "PLACE", boost_calendar=boost_calendar, race_class_raw=race_class_raw
@@ -1827,7 +2530,11 @@ def score_live_race(
         )
         is_pl_floor = floor_bound(lo_arr, pm.MIN_FLOOR_ODDS)
         shares = pm.recover_place_shares(lo_arr, hi_arr, places=k_places, rate=rate_pl)
-        p_pl_ord = pm.top_k_from_u(u, k=k_places, gammas=gammas)
+        p_pl_ord = (
+            np.asarray(ds_out["p_top3"] if k_places == 3 else ds_out["p_top2"], dtype=float)
+            if ds_out is not None
+            else pm.top_k_from_u(u, k=k_places, gammas=gammas)
+        )
         exp_d, sd_d = pm.expected_place_dividend_race(
             shares, u=u, k_places=k_places, gammas=gammas, rate=rate_pl
         )
@@ -1836,6 +2543,16 @@ def score_live_race(
             if np.all(np.isfinite(shares)) and np.all(shares > 0.0)
             else p_pl_ord
         )
+        pl_model = bundle.place_models.get(pass_horizon)
+        if pl_model is not None and rf_aligned is not None:
+            p_hit_vec = pl_model.predict_race(
+                rf_aligned, q_place=q_pl, p_top_k_0a=p_pl_ord, k_places=k_places
+            )
+        else:
+            p_hit_vec = np.clip(
+                (1.0 - blend_alpha) * q_pl + blend_alpha * p_pl_ord, 1e-6, 1.0 - 1e-6
+            )
+
         for i, h in enumerate(horse_nos):
             if h not in place_odds:
                 continue
@@ -1845,11 +2562,7 @@ def score_live_race(
                 d_i = min(d_i, float(hi_h))
             sd_div_i = float(sd_d[i]) if np.isfinite(sd_d[i]) and sd_d[i] >= 0.0 else 0.0
             q_i = float(q_pl[i]) if np.isfinite(q_pl[i]) else float(p_pl_ord[i])
-            p_hit = float(
-                np.clip(
-                    (1.0 - blend_alpha) * float(p_pl_ord[i]) + blend_alpha * q_i, 1e-6, 1.0 - 1e-6
-                )
-            )
+            p_hit = float(np.clip(p_hit_vec[i], 1e-6, 1.0 - 1e-6))
             ev_r = p_hit * d_i
             var_t = p_hit * (d_i * d_i + sd_div_i * sd_div_i) - ev_r * ev_r
             sd_t = float(np.sqrt(max(var_t, 1e-6)))
@@ -1868,61 +2581,19 @@ def score_live_race(
                     v_hat_pool=v_pl,
                     draw_ae=draw_ae_by_h[h],
                     front_ae=front_ae_by_h[h],
+                    flow_align=flow_by_h[h],
+                    agree_score=agree_by_h[h],
+                    kappa_pair_oof=0.0,
+                    sigma_drift=0.05 if ds_out is not None else 0.0,
                     board_ts=ts_h,
                     is_floor=is_pl_floor,
                 )
             )
 
-    if "QUINELLA" in target_pools and boards["QUINELLA"]:
-        rate_qn = _race_payout_rate(
-            race_id, "QUINELLA", boost_calendar=boost_calendar, race_class_raw=race_class_raw
-        )
-        v_qn = _lookup_vhat(bundle, "QUINELLA", class_tier)
-        pair_ord = p1[:, None] * p2
-        sym2 = pair_ord + pair_ord.T
-        p_ord_qn: dict[str, float] = {}
-        for i in range(n_runners):
-            for j in range(i + 1, n_runners):
-                a, b = sorted((horse_nos[i], horse_nos[j]))
-                p_ord_qn[f"{a},{b}"] = float(sym2[i, j])
-        qn_odds_map: dict[str, float] = {}
-        qn_ts_map: dict[str, datetime] = {}
-        for comb, (o_val, _hi, ts_q) in boards["QUINELLA"].items():
-            pair = _parse_pair_key(comb, allow_equal=False)
-            if pair is None:
-                continue
-            norm_k = f"{pair[0]},{pair[1]}"
-            qn_odds_map[norm_k] = float(o_val)
-            qn_ts_map[norm_k] = ts_q
-        blended_qn = _blend_single_winner_probs(p_ord_qn, qn_odds_map, alpha=blend_alpha)
-        for norm_k, (p_b, q_b, o_val) in sorted(blended_qn.items()):
-            h1_s, h2_s = norm_k.split(",")
-            h1, h2 = int(h1_s), int(h2_s)
-            hids_pair = f"{hno_to_hid[h1]}|{hno_to_hid[h2]}"
-            draw_ae = 0.5 * (draw_ae_by_h.get(h1, 0.0) + draw_ae_by_h.get(h2, 0.0))
-            front_ae = 0.5 * (front_ae_by_h.get(h1, 0.0) + front_ae_by_h.get(h2, 0.0))
-            ev_r = p_b * o_val
-            sd_t = float(np.sqrt(max(p_b * (1.0 - p_b), 1e-12)) * o_val)
-            cand_rows.append(
-                _base_row(
-                    pool="QUINELLA",
-                    ticket_key=norm_k,
-                    combination=norm_k,
-                    hids_str=hids_pair,
-                    odds_eff=o_val,
-                    q_pool_d=q_b,
-                    ev_raw=ev_r,
-                    sd_ticket=sd_t,
-                    payout_rate_race=rate_qn,
-                    v_hat_pool=v_qn,
-                    draw_ae=draw_ae,
-                    front_ae=front_ae,
-                    board_ts=qn_ts_map[norm_k],
-                )
-            )
+    _score_pair_pool("QUINELLA", allow_equal=False)
 
     if not cand_rows:
-        return []
+        return _ret_empty()
 
     cands = pd.DataFrame(cand_rows)
     lft.validate_locked_pools(cands)
@@ -1948,12 +2619,33 @@ def score_live_race(
 
     rec = bundle.live_spec.get("recommended") or {}
     eff_kappa_lcb = float(rec.get("kappa_lcb", 0.0)) if override_kappa is None else override_kappa
-    cands["r_lcb"] = cands["ev_meta_post"] - eff_kappa_lcb * cands["se_meta_est"]
-    cands["conf_dml"] = np.where(
-        np.isfinite(cands["ev_meta_post"]) & (cands["ev_meta_post"] > 1.0),
-        cands["ev_meta_post"] - 1.0,
-        0.0,
-    )
+    raw_k_pool = rec.get("kappa_by_pool") or bundle.live_spec.get("kappa_by_pool")
+    if override_kappa is None and isinstance(raw_k_pool, Mapping):
+        kappa_vec = np.array(
+            [float(raw_k_pool.get(str(p), eff_kappa_lcb)) for p in cands["pool"]], dtype=float
+        )
+    else:
+        kappa_vec = np.full(len(cands), eff_kappa_lcb, dtype=float)
+    cands["r_lcb"] = cands["ev_meta_post"] - kappa_vec * cands["se_meta_est"]
+
+    dml_model = bundle.dml_models.get(pass_horizon)
+    if dml_model is not None and rf_aligned is not None:
+        from horsetrack.countries.japan.studies import ev_calibration_dml as ecd_mod
+
+        rf_dml = rf_aligned.copy()
+        rf_dml["u"] = u
+        rf_dml["conf_dml"] = dml_model.score_runners(rf_dml)
+        cands = ecd_mod.attach_ticket_dml_confidence(
+            cands, rf_dml[["race_id", "horse_id", "u", "conf_dml"]]
+        )
+    elif require_parity:
+        raise ValueError("require_full_parity=True forbids conf_dml fallback stub")
+    else:
+        cands["conf_dml"] = np.where(
+            np.isfinite(cands["ev_meta_post"]) & (cands["ev_meta_post"] > 1.0),
+            cands["ev_meta_post"] - 1.0,
+            0.0,
+        )
 
     max_tickets = int(bundle.live_spec.get("max_tickets_per_race", ds2.DEFAULT_MAX_TICKETS))
     max_win_dutch = int(
@@ -1962,26 +2654,87 @@ def score_live_race(
     max_waku_dutch = int(rec.get("max_waku_dutch", ds2.DEFAULT_MAX_WAKU_DUTCH))
     mod_scale = float(bundle.live_spec.get("moderate_risk_scale_yen", ds2.MODERATE_RISK_SCALE_YEN))
     agg_scale = float(
-        bundle.live_spec.get("aggressive_risk_scale_yen", ds2.AGGRESSIVE_RISK_SCALE_YEN)
+        rec.get(
+            "risk_scale_yen",
+            bundle.live_spec.get("aggressive_risk_scale_yen", ds2.AGGRESSIVE_RISK_SCALE_YEN),
+        )
     )
 
     prior_df = (
         _prior_slips_frame(prior_t3_slips, race_id=race_id) if pass_horizon == "BET" else None
     )
 
-    stakes = ds2.solve_race_stakes_v2(
-        cands,
-        prior_tickets=prior_df,
-        ord_card=ord_card,
-        policy=ds2_policy,
-        kappa_lcb=eff_kappa_lcb,
-        max_stake_yen=cap_yen,
-        max_tickets=max_tickets,
-        max_win_dutch=max_win_dutch,
-        max_waku_dutch=max_waku_dutch,
-        moderate_risk_scale_yen=mod_scale,
-        aggressive_risk_scale_yen=agg_scale,
-    )
+    is_v3 = str(bundle.live_spec.get("staking_version", "v2")) == "v3"
+    if is_v3 and prior_df is None:
+        risk_tau = mod_scale if ds2_policy == ds2.POLICY_CONCAVE_KELLY_MODERATE else agg_scale
+        if ds_out is not None:
+            try:
+                from horsetrack.countries.japan.studies import dynamic_staking_v3 as ds3
+
+                v3_card = ds3.DualStageRaceCard(
+                    u1=np.asarray(ds_out["u_1"], dtype=float),
+                    u2=np.asarray(ds_out["u_2"], dtype=float),
+                    u3=np.asarray(ds_out["u_3"], dtype=float),
+                    psi=np.asarray(ds_out["psi"], dtype=float),
+                    horse_ids=tuple(horse_ids),
+                    horse_nos=np.asarray(horse_nos, dtype=int),
+                    brackets=np.asarray(brackets_list, dtype=int),
+                    k_places=k_places,
+                )
+                kap_map = (
+                    {str(k): float(v) for k, v in raw_k_pool.items()}
+                    if (override_kappa is None and isinstance(raw_k_pool, Mapping))
+                    else float(eff_kappa_lcb)
+                )
+                stakes = ds3.solve_race_stakes_v3(
+                    cands,
+                    ord_card=v3_card,
+                    policy="flat_1000" if ds2_policy == ds2.POLICY_FLAT_1000 else "concave_kelly",
+                    kappa_by_pool=kap_map,
+                    risk_scale_yen=risk_tau,
+                    max_stake_yen=cap_yen,
+                    max_tickets=max_tickets,
+                    max_win_dutch=max_win_dutch,
+                    max_waku_dutch=max_waku_dutch,
+                )
+            except ImportError:
+                stakes = _solve_v3_stakes_fallback(
+                    cands,
+                    ord_card=ord_card,
+                    policy=ds2_policy,
+                    kappa_vec=kappa_vec,
+                    max_stake_yen=cap_yen,
+                    max_tickets=max_tickets,
+                    max_win_dutch=max_win_dutch,
+                    max_waku_dutch=max_waku_dutch,
+                    risk_scale_yen=risk_tau,
+                )
+        else:
+            stakes = _solve_v3_stakes_fallback(
+                cands,
+                ord_card=ord_card,
+                policy=ds2_policy,
+                kappa_vec=kappa_vec,
+                max_stake_yen=cap_yen,
+                max_tickets=max_tickets,
+                max_win_dutch=max_win_dutch,
+                max_waku_dutch=max_waku_dutch,
+                risk_scale_yen=risk_tau,
+            )
+    else:
+        stakes = ds2.solve_race_stakes_v2(
+            cands,
+            prior_tickets=prior_df,
+            ord_card=ord_card,
+            policy=ds2_policy,
+            kappa_lcb=eff_kappa_lcb,
+            max_stake_yen=cap_yen,
+            max_tickets=max_tickets,
+            max_win_dutch=max_win_dutch,
+            max_waku_dutch=max_waku_dutch,
+            moderate_risk_scale_yen=mod_scale,
+            aggressive_risk_scale_yen=agg_scale,
+        )
 
     slips: list[dict[str, Any]] = []
     for idx_i, stake_val in enumerate(stakes):
@@ -2007,6 +2760,7 @@ def score_live_race(
                 "ev_meta_post": round(float(row["ev_meta_post"]), 6),
                 "se_meta_est": round(float(row["se_meta_est"]), 6),
                 "r_lcb": round(float(row["r_lcb"]), 6),
+                "conf_dml": round(float(row["conf_dml"]), 6),
                 "sd_ticket": round(float(row["sd_ticket"]), 6),
                 "payout_rate_race": round(float(row["payout_rate_race"]), 6),
                 "v_hat_pool": round(float(row["v_hat_pool"]), 1),
@@ -2015,13 +2769,15 @@ def score_live_race(
                 "intraday_prior_races": int(bias.prior_races),
                 "policy": user_policy,
                 "max_stake_yen": cap_yen,
-                "kappa_lcb": round(eff_kappa_lcb, 4),
+                "kappa_lcb": round(float(kappa_vec[idx_i]), 4),
                 "as_of_utc": as_of_dt.isoformat(),
                 "board_timestamp_utc": str(row["board_timestamp_utc"]),
             }
         )
 
     slips.sort(key=lambda s: (-int(s["stake_yen"]), str(s["pool"]), str(s["combination"])))
+    if return_candidates:
+        return slips, cands
     return slips
 
 
@@ -2257,10 +3013,12 @@ def score_live_day(
     log_path: Path | None = None,
     dry_run: bool = False,
     runner_scores: Mapping[str, Any] | None = None,
+    runner_features: pd.DataFrame | None = None,
     completed_results: pd.DataFrame | Sequence[Mapping[str, Any]] | None = None,
     boost_calendar: takeout.BoostCalendar | None = None,
     max_board_age_s: float = DEFAULT_MAX_BOARD_AGE_S,
     runner_scores_path: Path | str | None = None,
+    runner_features_path: Path | str | None = None,
     completed_results_path: Path | str | None = None,
     models: Any = None,
     ensemble_inputs: Callable[[str, int], pd.DataFrame | None] | None = None,
@@ -2306,12 +3064,14 @@ def score_live_day(
                 rid = row.get("race_id")
                 if isinstance(rid, str):
                     odds_by_race.setdefault(rid, []).append(row)
+        active_clock = _resolve_active_clock(active_bundle)
+        ordered_horizons = [h for h in ("T-3", "BET") if h in active_clock]
         for race_no, post_utc in sorted(posts.items()):
             post_dt = _utc_dt(post_utc)
             rid = f"jra:{race_date.isoformat()}:{venue}:{race_no:02d}"
             posts_by_race[rid] = post_dt
-            for h_idx, horizon in enumerate(("T-3", "BET")):
-                _pools, offset_s = PASS_HORIZONS[horizon]
+            for h_idx, horizon in enumerate(ordered_horizons):
+                _pools, offset_s = active_clock[horizon]
                 due_utc = post_dt - timedelta(seconds=offset_s)
                 if as_of_dt >= due_utc:
                     schedule.append((due_utc, h_idx, post_dt, venue, race_no, rid, horizon))
@@ -2324,6 +3084,13 @@ def score_live_day(
         day_dir=resolved_day_dir,
         runner_scores=runner_scores,
         runner_scores_path=runner_scores_path,
+    )
+    resolved_features = _resolve_day_runner_features(
+        race_date,
+        bundle=active_bundle,
+        day_dir=resolved_day_dir,
+        runner_features=runner_features,
+        runner_features_path=runner_features_path,
     )
     active_models = models if models is not None else _auto_load_shadow_models()
     resolved_results = _resolve_completed_results(
@@ -2362,6 +3129,7 @@ def score_live_day(
                 max_stake_yen=cap_yen,
                 kappa_lcb=override_kappa,
                 runner_scores=r_scores,
+                runner_features=resolved_features,
                 race_meta=r_meta,
                 completed_results=resolved_results,
                 boost_calendar=boost_calendar,
@@ -2386,6 +3154,7 @@ def score_live_day(
                 kappa_lcb=override_kappa,
                 prior_t3_slips=locked_by_pass.get((rid, "T-3")),
                 runner_scores=r_scores,
+                runner_features=resolved_features,
                 race_meta=r_meta,
                 completed_results=resolved_results,
                 boost_calendar=boost_calendar,
@@ -2490,6 +3259,14 @@ def score_venue_upcoming_playbook(
     raw_cap = int(rec.get("max_stake_yen", bundle.live_spec.get("max_stake_yen", 10_000)))
     cap_yen = max(ds2.MIN_STAKE_YEN, (raw_cap // ds2.STAKE_STEP_YEN) * ds2.STAKE_STEP_YEN)
 
+    active_clock_up = _resolve_active_clock(bundle)
+    resolved_features_up = _resolve_day_runner_features(
+        race_date,
+        bundle=bundle,
+        day_dir=resolved_day_dir,
+        runner_features=None,
+        runner_features_path=None,
+    )
     tickets: list[dict[str, Any]] = []
     for race_no, post_dt in upcoming:
         rid = f"jra:{race_date.isoformat()}:{venue_u}:{race_no:02d}"
@@ -2497,8 +3274,12 @@ def score_venue_upcoming_playbook(
         if not race_odds:
             continue
         r_meta = cards.get(rid)
-        t3_due = now_utc >= (post_dt - timedelta(seconds=PASS_HORIZONS["T-3"][1]))
-        bet_due = now_utc >= (post_dt - timedelta(seconds=PASS_HORIZONS["BET"][1]))
+        t3_due = "T-3" in active_clock_up and now_utc >= (
+            post_dt - timedelta(seconds=active_clock_up["T-3"][1])
+        )
+        bet_due = "BET" in active_clock_up and now_utc >= (
+            post_dt - timedelta(seconds=active_clock_up["BET"][1])
+        )
         t3_slips: list[dict[str, Any]] = []
         if t3_due:
             t3_slips = score_live_race(
@@ -2512,6 +3293,7 @@ def score_venue_upcoming_playbook(
                 max_stake_yen=cap_yen,
                 kappa_lcb=override_kappa,
                 runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "T-3"),
+                runner_features=resolved_features_up,
                 race_meta=r_meta,
                 completed_results=resolved_results,
                 max_board_age_s=max_board_age_s,
@@ -2532,6 +3314,7 @@ def score_venue_upcoming_playbook(
                 kappa_lcb=override_kappa,
                 prior_t3_slips=t3_slips,
                 runner_scores=_lookup_race_runner_scores(resolved_scores, rid, "BET"),
+                runner_features=resolved_features_up,
                 race_meta=r_meta,
                 completed_results=resolved_results,
                 max_board_age_s=max_board_age_s,
@@ -2609,6 +3392,14 @@ def playbook_live_command(
             "(JSON, JSONL(.gz), or Parquet).",
         ),
     ] = None,
+    runner_features: Annotated[
+        Path | None,
+        typer.Option(
+            "--runner-features",
+            help="Optional per-runner live feature rows file (Parquet, JSON, or JSONL(.gz)) "
+            "for shared 0a + Place + #1359 DML live inference parity.",
+        ),
+    ] = None,
     completed_results: Annotated[
         Path | None,
         typer.Option(
@@ -2640,6 +3431,7 @@ def playbook_live_command(
             dry_run=dry_run,
             max_board_age_s=max_board_age_s,
             runner_scores_path=runner_scores,
+            runner_features_path=runner_features,
             completed_results_path=completed_results,
         )
     except (ValueError, FileNotFoundError, LicensedOutputInRepo, RuntimeError, OSError) as exc:
