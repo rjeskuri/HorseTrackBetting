@@ -1044,7 +1044,7 @@ def test_make_fetcher_spaces_each_host_at_its_own_rate(monkeypatch, source, kwar
     entry = rates["hosts"].get(host) or rates.get("default") or rates["hosts"]["default"]
     rps = float(kwargs.get("requests_per_second", entry["requests_per_second"]))
     if source == "nar":
-        assert kwargs or rps == pytest.approx(0.1), entry  # the DoD's 10 s
+        assert kwargs or rps == pytest.approx(1.0), entry  # the owner's 1 s (2026-12-11; was 10 s)
         assert gaps == pytest.approx([1.0 / rps] * 5, abs=1e-9), gaps  # jitter 0: exactly
     else:
         jitter = float(entry.get("jitter", 0.0))

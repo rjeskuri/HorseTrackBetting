@@ -27,6 +27,11 @@ option (3), **nar.netkeiba.com, polite**, on the same footing as the JRA history
   for the day and alert;
 - keiba.go.jp's disallowed paths are not read. #37 and #38 build against nar.netkeiba.com.
 
+Amended 2026-12-11 (owner): the rate is **1 request a second** unless the site asks for slower (it publishes no
+robots.txt and no crawl delay), replacing the 10 s rule. The block policy stays, at the new rates: pause 15
+minutes, resume once at half rate (0.5 a second), stop for the day on a second block. Run one NAR logger at a time:
+the rate holds per process, not across machines. The request-cost figures below were worked at 10 s.
+
 ## The official source: keiba.go.jp (2026-11-24, not used)
 
 The 地方競馬情報サイト is run by the local organisers and the National Association of Racing.

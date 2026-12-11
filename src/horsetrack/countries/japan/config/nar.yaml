@@ -46,13 +46,14 @@ pools:
   TRIO: {labels: ["3連複"], legs: 3}
   TIERCE: {labels: ["3連単"], legs: 3}
 
-# Rate and block policy, verbatim from the research doc. Jitter stays 0: the Fetcher's jitter is
-# symmetric, so any positive value allows gaps under 10 s. The breaker opens on the first 403/429;
+# Rate and block policy (research doc; owner 2026-12-11: 1 request a second unless the site asks for slower,
+# replacing the first 10 s rule). Jitter stays 0: the Fetcher's jitter is
+# symmetric, so any positive value allows gaps under 1 s. The breaker opens on the first 403/429;
 # the logger's response to it is logger.yaml's `nar.on_block` (wait 15 minutes, resume once on a
-# fresh Fetcher at 0.05 requests a second, the same User-Agent; a second block stops the day).
+# fresh Fetcher at 0.5 requests a second, the same User-Agent; a second block stops the day).
 http:
   hosts:
-    default: {requests_per_second: 0.1, jitter: 0.0}
-    nar.netkeiba.com: {requests_per_second: 0.1, jitter: 0.0}
+    default: {requests_per_second: 1.0, jitter: 0.0}
+    nar.netkeiba.com: {requests_per_second: 1.0, jitter: 0.0}
   max_retries: 2
   circuit_breaker: {stop_on_status: [403, 429], max_consecutive_failures: 5}

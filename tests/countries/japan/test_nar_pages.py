@@ -527,7 +527,7 @@ def test_nar_yaml_has_the_spec_venues_pools_and_http_block():
     assert {lab: label_to_pool.get(lab) for lab in LABELS} == LABELS
 
     http = cfg["http"]
-    slow = {"requests_per_second": 0.1, "jitter": 0.0}
+    slow = {"requests_per_second": 1.0, "jitter": 0.0}
     assert http["hosts"]["default"] == slow
     assert http["hosts"]["nar.netkeiba.com"] == slow
     assert http["max_retries"] == 2

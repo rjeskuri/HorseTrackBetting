@@ -146,27 +146,27 @@ final: {from_s: 100, until_s: 55, interval_s: 1.5}
 results: {every_s: 60, until_min: 60}
 
 # NAR's schedule (ticket #38; night racing per docs/research/nar-data-access.md): nar.netkeiba.com
-# at nar.yaml's rate (0.1 requests a second, one host for every venue), so a round's budget is
-# every_s / 10 requests. Meetings run from about 10:40 to 21:00 JST, the nighters last. Keys left
+# at nar.yaml's rate (1 request a second since the owner's 2026-12-11 change, one host for every venue),
+# so a round's budget is every_s requests. Meetings run from about 10:40 to 21:00 JST, the nighters last. Keys left
 # out here are the top level's; tier 2, results and day_before are never inherited (NAR has none).
 nar:
-  # Win/Place/Wide first (D3): the b1 page (WIN, PLACE) and the b5 page (QUINELLA_PLACE).
-  pools: [WIN, PLACE, QUINELLA_PLACE]
+  # The pools the NAR parser reads: the b1 page (WIN, PLACE), b4 (QUINELLA) and b5 (QUINELLA_PLACE).
+  pools: [WIN, PLACE, QUINELLA, QUINELLA_PLACE]
   min_poll_interval_s: 20
-  # From 10:00 a 60 s round (6 requests) fits a hot race of each of two meetings' nearest posts.
+  # From 10:00 a 60 s round (60 requests) fits every hot race of every meeting.
   windows:
     - {from: "09:00", every_s: 300}
     - {from: "10:00", every_s: 60}
   # A venue whose post times are unknown ends here; the others at their last post + 10 min.
   stop: "21:15"
   after_last_race_min: 10
-  # A full cycle of a 12-race meeting is 25 requests (about 4 minutes): at most every 15 minutes.
-  hot_races: {within_min: 20, after_post_min: 5, all_every_s: 900}
-  # The race list (one page for every meeting), then per race one page per page type: b1, b5.
-  requests: {navigation: 1, per_race: 2}
+  # A full cycle of a 12-race meeting is 37 requests (under a minute): at most every 5 minutes.
+  hot_races: {within_min: 20, after_post_min: 5, all_every_s: 300}
+  # The race list (one page for every meeting), then per race one page per page type: b1, b4, b5.
+  requests: {navigation: 1, per_race: 3}
   max_wrong_meeting: 3
   # The owner's NAR block policy (docs/research/nar-data-access.md): on a 403/429, NAR alone pauses
-  # 15 minutes, then resumes once on a fresh Fetcher at half nar.yaml's rate (20 s between
+  # 15 minutes, then resumes once on a fresh Fetcher at half nar.yaml's rate (2 s between
   # requests); a second block stops NAR for the day (venues circuit_open, an ALERT each). Every
   # block appends a line to nar-block.txt, and a restart that finds one sends NAR nothing that day.
-  on_block: {cooldown_min: 15, resume_requests_per_second: 0.05}
+  on_block: {cooldown_min: 15, resume_requests_per_second: 0.5}
