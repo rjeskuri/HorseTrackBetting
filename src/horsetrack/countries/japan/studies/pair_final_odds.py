@@ -157,7 +157,17 @@ def resolve_race_payout_rate(
             race_class_raw=lbl,
         )
     except (ValueError, takeout.TakeoutUnknown):
-        base_r = 0.80 if str(pool) in ("WIN", "PLACE") else 0.775
+        base_r = {
+            "WIN": 0.80,
+            "PLACE": 0.80,
+            "BRACKET_QUINELLA": 0.775,
+            "QUINELLA": 0.775,
+            "QUINELLA_PLACE": 0.775,
+            "FORECAST": 0.75,
+            "TRIO": 0.75,
+            "TIERCE": 0.725,
+            "WIN5": 0.70,
+        }.get(str(pool), 0.775)
         return takeout.RaceTakeout(
             pool=str(pool),
             base_rate=base_r,
