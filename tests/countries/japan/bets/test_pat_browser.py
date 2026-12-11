@@ -996,3 +996,62 @@ def test_a_paper_attempt_whose_list_shows_another_close_is_refused_and_never_ask
     assert lists_shown(seen) == [line("06", 11, 7, 100)]
     assert "/list-cancelled.html" in visited(seen)
     assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []
+
+
+def test_open_win_slip_without_notice_skips_4s_wait_and_paper_basket_runs_multitab_chromium(
+    site, routes, page_vars, monkeypatch
+):
+    """Verify (1) open_win_slip races PROCEED against venue_select so notice='0' pays 0ms timeout
+    instead of NOTICE_WAIT_MS (4,000ms), and (2) PaperBasketDriver fills multi-line QUINELLA/PLACE
+    baskets and opens a second concurrent venue tab in real Chromium without ever asking to buy."""
+    import time
+
+    browser_or_skip()
+    base_url, seen = site
+    routes["/slip.html"] = "card.html"
+    page_vars["notice"] = "0"
+    monkeypatch.setattr(pat, "TIMEOUT_MS", TIMEOUT_OK)
+    monkeypatch.setattr(pat, "NOTICE_WAIT_MS", 4_000)
+
+    with pat.PlaywrightDriver(base_url=base_url, headless=True) as driver:
+        driver.login(pat.Credentials(**SECRETS))
+        t0 = time.perf_counter()
+        driver.open_win_slip(RACE)
+        elapsed_open = time.perf_counter() - t0
+        assert elapsed_open < 2.0, f"open_win_slip paid full NOTICE_WAIT_MS ({elapsed_open:.2f}s)"
+
+    seen.clear()
+    rid_nak = f"jra:{DAY.isoformat()}:NAK:01"
+    rid_hsn = f"jra:{DAY.isoformat()}:HSN:01"
+    with pat.PaperBasketDriver(base_url=base_url, headless=True) as bench:
+        bench.login(pat.Credentials(**SECRETS))
+        shapes = bench.probe_pool_shapes(rid_nak, tab=0)
+        assert set(shapes) == {"WIN", "PLACE", "BRACKET_QUINELLA", "QUINELLA"}
+        assert secrets_in(shapes) == []
+
+        # Multi-line 馬連 (QUINELLA) basket on Tab 0
+        qn_tickets = [
+            pat.BasketTicket(rid_nak, "QUINELLA", "2-5", 300),
+            pat.BasketTicket(rid_nak, "QUINELLA", "3-8", 400),
+        ]
+        bench.open_race_card(rid_nak, tab=0)
+        for tk in qn_tickets:
+            bench.fill_ticket(tk, tab=0)
+        shown0 = bench.reach_basket_confirm(700, tab=0)
+        assert pat._basket_mismatch(shown0, qn_tickets, close_utc=jst(DAY, 9, 59)) is None
+
+        # Open Tab 1 concurrently in the same BrowserContext on HSN 1R (複勝 PLACE)
+        tab1 = bench.new_tab()
+        pl_tickets = [pat.BasketTicket(rid_hsn, "PLACE", "6", 500)]
+        bench.open_race_card(rid_hsn, tab=tab1)
+        bench.fill_ticket(pl_tickets[0], tab=tab1)
+        shown1 = bench.reach_basket_confirm(500, tab=tab1)
+        assert pat._basket_mismatch(shown1, pl_tickets, close_utc=jst(DAY, 10, 9)) is None
+
+        # Tab 0's parked basket remains intact while Tab 1 is on 購入予定リスト & cancelled
+        assert pat._basket_mismatch(bench.read_basket_shown(tab=0), qn_tickets) is None
+        bench.cancel_basket(tab=tab1)
+        assert pat._basket_mismatch(bench.read_basket_shown(tab=0), qn_tickets) is None
+        bench.cancel_basket(tab=0)
+
+    assert [p for p in visited(seen) if p in NEVER_ASKED + HIDDEN_TARGETS] == []

@@ -45,7 +45,8 @@ import logging
 import re
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -1450,14 +1451,20 @@ class PlaywrightDriver:
         def go() -> None:
             self._to_menu()
             self._shown("menu_bet").first.click()
-            proceed = self._page.locator(f"{PROCEED} >> visible=true").first
-            try:  # a notice before the card (no deposit yet): このまま進む, never 戻る
-                proceed.wait_for(state="visible", timeout=NOTICE_WAIT_MS)
-                notice = True
+            either_card = (
+                f"{PROCEED}, {SELECTORS['venue_select']}, "
+                f"{SELECTORS['venue_button'].format(venue=name)}"
+            )
+            # Notice before the card (no deposit yet): このまま進む, never 戻る; 0ms when card shown
+            try:
+                self._page.locator(f"{either_card} >> visible=true").first.wait_for(
+                    state="visible", timeout=NOTICE_WAIT_MS
+                )
+                notice = self._page.locator(f"{PROCEED} >> visible=true").count() > 0
             except Exception:
                 notice = False
             if notice:
-                proceed.click()
+                self._page.locator(f"{PROCEED} >> visible=true").first.click()
             if self._first_of("venue_select", "venue_button", venue=name):
                 self._on("venue_select").first.select_option(label=name)
             else:
@@ -1828,3 +1835,1062 @@ def timing_command(day: Annotated[str, typer.Option("--day", help=DAY_HELP)]) ->
             f"{record.get('race_id')} {record.get('outcome')}: "
             + ", ".join(_figure(got[key]) for key in got)
         )
+
+
+# ---------------------------------------------------------------- dual deadlines & 1Hz sentinel
+
+BENCH_POOLS: tuple[str, ...] = ("WIN", "PLACE", "BRACKET_QUINELLA", "QUINELLA")
+POOL_LABELS: dict[str, str] = {
+    "WIN": "単勝",
+    "PLACE": "複勝",
+    "BRACKET_QUINELLA": "枠連",
+    "QUINELLA": "馬連",
+}
+LABEL_TO_POOL: dict[str, str] = {label: pool for pool, label in POOL_LABELS.items()}
+METHOD_SELECT = 'select#bet-method-type, select[name="method"]'
+NORMAL_METHOD_LABEL = "通常"
+
+_CLEAR_BOXES_JS = r"""() => {
+  for (const el of document.querySelectorAll('input[type="checkbox"]')) {
+    if (el.checked) el.click();
+  }
+}"""
+
+_PAIR_SELECT_JS = r"""(args) => {
+  const [a, b, isWaku] = args;
+  const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+  for (const el of boxes) {
+    if (el.checked) el.click();
+  }
+  const numOf = (el) => {
+    const src = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
+    const mBracket = src.match(/\[([0-9]{1,2})\]/);
+    if (mBracket) return Number(mBracket[1]);
+    const mTail = (el.name || el.id || '').match(/([0-9]{1,2})$/);
+    return mTail ? Number(mTail[1]) : -1;
+  };
+  const col1 = boxes.filter((el) => {
+    const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '');
+    return isWaku
+      ? /waku1|frame1|bracket1/i.test(m)
+      : /horse1|racer1_|col1/i.test(m);
+  });
+  const col2 = boxes.filter((el) => {
+    const m = (el.getAttribute('ng-model') || '') + ' ' + (el.name || '');
+    return isWaku
+      ? /waku2|frame2|bracket2/i.test(m)
+      : /horse2|racer2_|col2/i.test(m);
+  });
+  if (col1.length > 0 && col2.length > 0) {
+    const e1 = col1.find((el) => numOf(el) === a);
+    const e2 = col2.find((el) => numOf(el) === b);
+    if (!e1 || !e2) return { ok: false, stage: 'two_col_not_found' };
+    e1.click();
+    e2.click();
+    return { ok: Boolean(e1.checked && e2.checked), stage: 'two_col' };
+  }
+  const byNum = (n) =>
+    document.querySelector(`input[type="checkbox"][name="racer${n}"]`) ||
+    document.querySelector(`input[type="checkbox"][name="waku${n}"]`) ||
+    boxes.find((el) => numOf(el) === n);
+  if (a === b) {
+    const matches = boxes.filter((el) => numOf(el) === a);
+    if (matches.length >= 2) {
+      matches[0].click();
+      matches[1].click();
+      return { ok: Boolean(matches[0].checked && matches[1].checked), stage: 'dup_rows' };
+    }
+    return { ok: false, stage: 'same_bracket_requires_two_columns' };
+  }
+  const ea = byNum(a);
+  const eb = byNum(b);
+  if (!ea || !eb) return { ok: false, stage: 'single_col_not_found' };
+  ea.click();
+  eb.click();
+  return { ok: Boolean(ea.checked && eb.checked), stage: 'single_col' };
+}"""
+
+
+@dataclass(frozen=True)
+class DualDeadlines:
+    """Dual deadlines relative to 即PAT close C = post - close_s:
+    - fire_deadline_utc (D_fire): latest instant a frozen basket may initiate purchase confirmation.
+    - refill_deadline_utc (D_refill): latest instant a basket mutation/refill may start, stepped
+      back from D_fire (never directly from C) so the subsequent fire budget remains intact."""
+
+    close_utc: datetime
+    fire_deadline_utc: datetime
+    refill_deadline_utc: datetime
+
+
+def compute_dual_deadlines(
+    post_utc: datetime,
+    *,
+    close_s: float = 60.0,
+    margin_s: float = 20.0,
+    fire_s: float = 0.0,
+    refill_s: float = 0.0,
+    safety_s: float = 0.0,
+) -> DualDeadlines:
+    if post_utc.utcoffset() is None:
+        raise ValueError(f"post_utc must be aware: {post_utc!r}")
+    if close_s <= 0 or min(margin_s, fire_s, refill_s, safety_s) < 0:
+        raise ValueError("close_s must be > 0 and margin_s/fire_s/refill_s/safety_s must be >= 0")
+    close_utc = post_utc - timedelta(seconds=float(close_s))
+    fire_budget_s = max(float(margin_s), float(fire_s) + float(safety_s))
+    fire_deadline_utc = close_utc - timedelta(seconds=fire_budget_s)
+    refill_deadline_utc = fire_deadline_utc - timedelta(seconds=float(refill_s))
+    return DualDeadlines(
+        close_utc=close_utc.astimezone(UTC),
+        fire_deadline_utc=fire_deadline_utc.astimezone(UTC),
+        refill_deadline_utc=refill_deadline_utc.astimezone(UTC),
+    )
+
+
+@dataclass(frozen=True)
+class MultiPoolBoard:
+    """Synchronized 4-pool JRA official board snapshot read via 1Hz 単勝・複勝 sentinel polling."""
+
+    stamp_utc: datetime | None
+    rows: tuple[dict[str, Any], ...]
+    requests: int
+    pair_refreshed: bool
+
+
+def _min_pool_stamp(
+    rows: Sequence[Mapping[str, Any]],
+    pools: Sequence[str],
+    race_date: date,
+) -> datetime | None:
+    by_pool: dict[str, datetime] = {}
+    for row in rows:
+        pool = str(row.get("pool") or "")
+        if pool not in pools or row.get("combination") == op.POOL_TOTAL:
+            continue
+        raw_st = row.get("source_update_utc")
+        st_utc: datetime | None = None
+        if isinstance(raw_st, datetime):
+            st_utc = raw_st.astimezone(UTC) if raw_st.utcoffset() is not None else None
+        elif isinstance(raw_st, str):
+            st_utc = _instant(raw_st)
+        if st_utc is None and row.get("page_state"):
+            loc = op.local_clock(race_date, str(row["page_state"]))
+            st_utc = None if loc is None else loc.astimezone(UTC)
+        if st_utc is not None:
+            prev = by_pool.get(pool)
+            if prev is None or st_utc > prev:
+                by_pool[pool] = st_utc
+    if any(p not in by_pool for p in pools):
+        return min(by_pool.values()) if by_pool else None
+    return min(by_pool[p] for p in pools)
+
+
+def jra_multipool_sentinel(
+    fetcher: Fetcher,
+    race_date: date,
+    venue: str,
+    race_no: int,
+) -> Callable[[], MultiPoolBoard]:
+    """Rate-limited 4-pool JRA reader for ``(race_date, venue, race_no)``:
+    - Cold start fetches ``(WIN, PLACE, BRACKET_QUINELLA, QUINELLA)`` and caches JRADB page cnames.
+    - Subsequent 1Hz ticks fetch ONLY ``(WIN, PLACE)`` (1 HTTP request on the 単勝・複勝 page).
+    - Whenever the 単勝・複勝 minute stamp advances (or if a pair pool lagged on the previous tick),
+      immediately fetches ``(BRACKET_QUINELLA, QUINELLA)`` (+2 requests) and returns the combined
+      4-pool rows with ``stamp_utc`` set to the conservative minimum stamp across all 4 pools."""
+    links: dict[tuple[date, str, int], dict[str, op.Link]] = {}
+    cached_pairs: list[dict[str, Any]] = []
+    state: dict[str, datetime | None] = {"wp_stamp": None, "pair_stamp": None}
+
+    def read() -> MultiPoolBoard:
+        if not cached_pairs and state["wp_stamp"] is None:
+            cap_all = capture.capture_meeting(
+                fetcher,
+                race_date,
+                venue,
+                BENCH_POOLS,
+                races=[race_no],
+                links=links,
+                raw_pages="none",
+            )
+            wp_rows = [r for r in cap_all.rows if r.get("pool") in ("WIN", "PLACE")]
+            pair_rows = [
+                r for r in cap_all.rows if r.get("pool") in ("BRACKET_QUINELLA", "QUINELLA")
+            ]
+            cached_pairs[:] = pair_rows
+            state["wp_stamp"] = _min_pool_stamp(wp_rows, ("WIN", "PLACE"), race_date)
+            state["pair_stamp"] = _min_pool_stamp(
+                pair_rows, ("BRACKET_QUINELLA", "QUINELLA"), race_date
+            )
+            stamps = [s for s in (state["wp_stamp"], state["pair_stamp"]) if s is not None]
+            eff_stamp = min(stamps) if len(stamps) == 2 else (stamps[0] if stamps else None)
+            return MultiPoolBoard(
+                stamp_utc=eff_stamp,
+                rows=tuple(cap_all.rows),
+                requests=cap_all.requests,
+                pair_refreshed=True,
+            )
+
+        cap_wp = capture.capture_meeting(
+            fetcher,
+            race_date,
+            venue,
+            ("WIN", "PLACE"),
+            races=[race_no],
+            links=links,
+            raw_pages="none",
+        )
+        wp_stamp = _min_pool_stamp(cap_wp.rows, ("WIN", "PLACE"), race_date)
+        prev_wp = state["wp_stamp"]
+        prev_pair = state["pair_stamp"]
+        need_pairs = (
+            not cached_pairs
+            or (wp_stamp is not None and (prev_wp is None or wp_stamp > prev_wp))
+            or (wp_stamp is not None and (prev_pair is None or prev_pair < wp_stamp))
+        )
+        total_reqs = cap_wp.requests
+        refreshed = False
+        if need_pairs:
+            cap_pairs = capture.capture_meeting(
+                fetcher,
+                race_date,
+                venue,
+                ("BRACKET_QUINELLA", "QUINELLA"),
+                races=[race_no],
+                links=links,
+                raw_pages="none",
+            )
+            cached_pairs[:] = list(cap_pairs.rows)
+            state["pair_stamp"] = _min_pool_stamp(
+                cached_pairs, ("BRACKET_QUINELLA", "QUINELLA"), race_date
+            )
+            total_reqs += cap_pairs.requests
+            refreshed = True
+        state["wp_stamp"] = wp_stamp
+        stamps = [s for s in (state["wp_stamp"], state["pair_stamp"]) if s is not None]
+        eff_stamp = min(stamps) if len(stamps) == 2 else (stamps[0] if stamps else None)
+        return MultiPoolBoard(
+            stamp_utc=eff_stamp,
+            rows=tuple([*cap_wp.rows, *cached_pairs]),
+            requests=total_reqs,
+            pair_refreshed=refreshed,
+        )
+
+    return read
+
+
+# ---------------------------------------------------------------- 4-pool basket & paper benchmark
+
+
+def _canonical_basket_combination(pool: str, raw: str) -> str:
+    if pool not in POOL_LABELS:
+        raise PatError(f"unsupported PAT pool {pool!r}; allowed locked pools: {BENCH_POOLS}")
+    cleaned = str(raw).strip()
+    for ch in ("－", ",", "～", "~"):
+        cleaned = cleaned.replace(ch, "-")
+    if pool in ("WIN", "PLACE"):
+        if not re.fullmatch(r"[0-9]{1,2}", cleaned):
+            raise PatError(f"invalid {pool} runner combination: {raw!r}")
+        n = int(cleaned)
+        if not (1 <= n <= 18):
+            raise PatError(f"{pool} horse number out of 1..18: {n}")
+        return str(n)
+    parts = [p.strip() for p in cleaned.split("-") if p.strip()]
+    if len(parts) != 2 or not all(re.fullmatch(r"[0-9]{1,2}", p) for p in parts):
+        raise PatError(f"invalid {pool} pair combination: {raw!r}")
+    a, b = sorted((int(parts[0]), int(parts[1])))
+    if pool == "BRACKET_QUINELLA":
+        if not (1 <= a <= b <= 8):
+            raise PatError(f"BRACKET_QUINELLA brackets out of 1..8: {raw!r}")
+        return f"{a}-{b}"
+    if a == b or not (1 <= a < b <= 18):
+        raise PatError(f"QUINELLA requires two distinct horses in 1..18: {raw!r}")
+    return f"{a}-{b}"
+
+
+@dataclass(frozen=True)
+class BasketTicket:
+    race_id: str
+    pool: str
+    combination: str
+    stake_yen: int
+
+    def __post_init__(self) -> None:
+        _venue_and_race(self.race_id)
+        if self.pool not in POOL_LABELS:
+            raise PatError(f"disallowed PAT pool {self.pool!r}; allowed: {BENCH_POOLS}")
+        canon = _canonical_basket_combination(self.pool, self.combination)
+        object.__setattr__(self, "combination", canon)
+        if (
+            type(self.stake_yen) is not int
+            or self.stake_yen < UNIT_YEN
+            or (self.stake_yen % UNIT_YEN) != 0
+        ):
+            raise PatError(
+                f"basket stake must be an integer multiple of ¥{UNIT_YEN} >= ¥{UNIT_YEN}: "
+                f"{self.stake_yen!r}"
+            )
+
+
+@dataclass(frozen=True)
+class BasketLineShown:
+    race_id: str | None
+    pool: str | None
+    combination: str | None
+    stake_yen: int | None
+    close_utc: datetime | None = None
+
+
+@dataclass(frozen=True)
+class BasketShown:
+    lines: tuple[BasketLineShown, ...]
+    total_yen: int | None
+    close_utc: datetime | None = None
+
+
+_PAIR_ROW_RE = {
+    label: re.compile(rf"{label}\s*([0-9]{{1,2}})\s*[-－,～~]\s*([0-9]{{1,2}})(?![0-9])")
+    for pool, label in POOL_LABELS.items()
+    if pool in ("BRACKET_QUINELLA", "QUINELLA")
+}
+_SINGLE_ROW_RE = {
+    label: re.compile(rf"{label}\s*([0-9]{{1,2}})(?![0-9])")
+    for pool, label in POOL_LABELS.items()
+    if pool in ("WIN", "PLACE")
+}
+
+
+def _parse_basket_row(row_text: str, units: int | None, day: date) -> BasketLineShown:
+    codes = {name: code for code, name in _venue_names().items()}
+    venue = next((code for name, code in codes.items() if name in row_text), None)
+    race_m = re.search(r"(?<![0-9])([0-9]{1,2})R", row_text)
+    rid = (
+        capture.race_id(day, venue, int(race_m.group(1)))
+        if venue is not None and race_m is not None
+        else None
+    )
+    pool_found: str | None = None
+    comb_found: str | None = None
+    for label, pat_re in _PAIR_ROW_RE.items():
+        m = pat_re.search(row_text)
+        if m is not None:
+            pool_found = LABEL_TO_POOL[label]
+            try:
+                comb_found = _canonical_basket_combination(pool_found, f"{m.group(1)}-{m.group(2)}")
+            except PatError:
+                comb_found = None
+            break
+    if pool_found is None:
+        for label, pat_re in _SINGLE_ROW_RE.items():
+            m = pat_re.search(row_text)
+            if m is not None:
+                pool_found = LABEL_TO_POOL[label]
+                try:
+                    comb_found = _canonical_basket_combination(pool_found, m.group(1))
+                except PatError:
+                    comb_found = None
+                break
+    stake_yen = int(units) * UNIT_YEN if (units is not None and int(units) > 0) else None
+    return BasketLineShown(
+        race_id=rid,
+        pool=pool_found,
+        combination=comb_found,
+        stake_yen=stake_yen,
+        close_utc=_close_shown(row_text, day),
+    )
+
+
+def _basket_mismatch(
+    shown: Any,
+    tickets: Sequence[BasketTicket],
+    *,
+    close_utc: datetime | None = None,
+) -> str | None:
+    """Verify exact multiset equality of ``(race_id, pool, combination, stake_yen)``, exact
+    ``total_yen``, and (when ``close_utc`` is provided) every row's ``締切時刻`` within
+    ``CLOSE_TOLERANCE``."""
+    if not isinstance(shown, BasketShown):
+        return f"the confirm screen basket was not read ({type(shown).__name__})"
+    if not tickets:
+        return "intended basket is empty"
+    want_counts = Counter((t.race_id, t.pool, t.combination, t.stake_yen) for t in tickets)
+    got_counts = Counter(
+        (line.race_id, line.pool, line.combination, line.stake_yen) for line in shown.lines
+    )
+    wrong: list[str] = []
+    if got_counts != want_counts:
+        wrong.append(
+            f"lines {list(got_counts.elements())} != intended {list(want_counts.elements())}"
+        )
+    expected_total = sum(t.stake_yen for t in tickets)
+    if shown.total_yen != expected_total:
+        wrong.append(f"total ¥{shown.total_yen}, not ¥{expected_total}")
+    if close_utc is not None:
+        top_close_err = _close_disagrees(shown, close_utc)
+        if top_close_err is not None:
+            wrong.append(top_close_err)
+        else:
+            for line in shown.lines:
+                line_err = _close_disagrees(line, close_utc)
+                if line_err is not None:
+                    wrong.append(line_err)
+                    break
+    return f"the confirm screen basket mismatch: {'; '.join(wrong)}" if wrong else None
+
+
+class PaperBasketDriver:
+    """Strictly paper-only multi-tab, 4-pool 即PAT benchmark driver.
+
+    Structural safety invariant (D19 / Round-2 Council):
+    - Exposes NO ``submit`` method and references NO purchase confirmation selectors.
+    - JavaScript dialogs are dismissed except while ``cancel_basket`` executes ``取消``.
+    - Every credential value is scrubbed via ``_scrub`` from every diagnostic string or error."""
+
+    def __init__(self, base_url: str = PAT_BASE_URL, *, headless: bool = False):
+        self.base_url = base_url
+        self.headless = headless
+        self._playwright: Any = None
+        self._browser: Any = None
+        self._context: Any = None
+        self._pages: list[Any] = []
+        self._cancelling = False
+        self._race_ids: dict[int, str] = {}
+        self._menu_url: str | None = None
+        self._credentials: Credentials | None = None
+        self._last_dialog: str | None = None
+
+    def __enter__(self) -> PaperBasketDriver:
+        from playwright.sync_api import sync_playwright
+
+        self._playwright = sync_playwright().start()
+        failure = None
+        try:
+            self._browser = self._playwright.chromium.launch(headless=self.headless)
+            self._context = self._browser.new_context(locale="ja-JP", timezone_id="Asia/Tokyo")
+            first_page = self._context.new_page()
+            first_page.set_default_timeout(TIMEOUT_MS)
+            first_page.on("dialog", self._dialog)
+            self._pages = [first_page]
+        except Exception as exc:
+            failure = _first_line(exc)
+        if failure is not None:
+            self.close()
+            raise PatError(
+                f"Chromium did not start ({failure}): `uv run playwright install chromium`"
+            )
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        browser, playwright = self._browser, self._playwright
+        self._browser = self._playwright = self._context = None
+        self._pages = []
+        self._race_ids = {}
+        self._menu_url = None
+        self._credentials = self._last_dialog = None
+        if browser is not None:
+            browser.close()
+        if playwright is not None:
+            playwright.stop()
+
+    def _dialog(self, dialog: Any) -> None:
+        self._last_dialog = _clip(str(dialog.message or ""), DIALOG_CHARS)
+        if self._cancelling:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    def _page_at(self, tab: int) -> Any:
+        if not (0 <= tab < len(self._pages)):
+            raise PatError(f"paper benchmark tab {tab} is not open (open tabs: {len(self._pages)})")
+        return self._pages[tab]
+
+    def _mask(self, text: str) -> str:
+        return text if self._credentials is None else _scrub(text, self._credentials)
+
+    def _page_shape(self, tab: int = 0) -> str:
+        credentials = self._credentials
+        if credentials is None:
+            return "(withheld: no credentials to mask it with)"
+        try:
+            info = self._page_at(tab).evaluate(PAGE_SHAPE_JS)
+
+            def hide(text: Any) -> str:
+                return _scrub(str(text), credentials)
+
+            alert = None if self._last_dialog is None else hide(self._last_dialog)
+            inputs = [hide(x) for x in info["i"]]
+            rows = [hide(x) for x in info.get("r", [])]
+            links = [hide(x) for x in info["a"]]
+            frames = [hide(re.split(r"[?#]", str(x))[0]) for x in info["f"]]
+            return (
+                f"title={hide(info['t'])!r} path={hide(info['u'])} alert={alert!r} "
+                f"inputs={inputs} text={hide(info['x'])!r} rows={rows} links={links} "
+                f"frames={frames}"
+            )
+        except Exception as exc:
+            return f"(page unreadable: {type(exc).__name__})"
+
+    def _step(self, name: str, tab: int, action: Callable[[], Any], *, secret: bool = False) -> Any:
+        if not self._pages:
+            raise PatError(f"即PAT {name}: the browser is not open")
+        failure = None
+        try:
+            return action()
+        except PatError:
+            raise
+        except Exception as exc:
+            failure = type(exc).__name__ if secret else _first_line(exc)
+        if not secret:
+            failure = self._mask(f"{failure}; page: {self._page_shape(tab)}")
+        raise PatError(f"即PAT {name} failed: {failure}") from None
+
+    def _on(self, page: Any, key: str, **fmt: Any) -> Any:
+        return page.locator(SELECTORS[key].format(**fmt) if fmt else SELECTORS[key])
+
+    def _shown(self, page: Any, key: str, **fmt: Any) -> Any:
+        selector = SELECTORS[key].format(**fmt) if fmt else SELECTORS[key]
+        return page.locator(f"{selector} >> visible=true")
+
+    def _first_of(self, page: Any, first: str, second: str, **fmt: Any) -> bool:
+        either = f"{SELECTORS[first].format(**fmt)}, {SELECTORS[second].format(**fmt)}"
+        page.locator(f"{either} >> visible=true").first.wait_for(state="visible")
+        return self._on(page, first, **fmt).count() > 0
+
+    def _to_menu(self, page: Any) -> None:
+        if self._on(page, "menu_bet").count() == 0 and self._on(page, "home").count() > 0:
+            self._shown(page, "home").first.click()
+        page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(state="visible")
+
+    def login(self, credentials: Credentials) -> None:
+        self._credentials = credentials
+        stage = ["open"]
+        page = self._page_at(0)
+
+        def go() -> None:
+            page.goto(self.base_url)
+            stage[0] = "INET-ID field"
+            self._on(page, "inet_id").first.fill(credentials.inet_id)
+            stage[0] = "INET-ID login button"
+            self._on(page, "inet_id_next").first.click()
+            stage[0] = "subscriber-number field"
+            self._on(page, "subscriber_no").first.fill(credentials.subscriber_no)
+            stage[0] = "PIN field"
+            self._on(page, "pin").first.fill(credentials.pin)
+            stage[0] = "P-ARS field"
+            self._on(page, "pars").first.fill(credentials.pars)
+            stage[0] = "member login button"
+            self._on(page, "member_next").first.click()
+            stage[0] = "menu or notice after login"
+            if not self._first_of(page, "menu_bet", "notice_ok"):
+                self._on(page, "notice_ok").first.click()
+            stage[0] = "menu (通常投票)"
+            page.locator(f"{SELECTORS['menu_bet']} >> visible=true").first.wait_for(state="visible")
+            self._menu_url = page.url
+
+        failure = None
+        try:
+            self._step("paper login", 0, go, secret=True)
+        except PatError as exc:
+            failure = _scrub(f"{exc} at the {stage[0]}; page: {self._page_shape(0)}", credentials)
+        if failure is not None:
+            raise PatError(failure) from None
+
+    def new_tab(self) -> int:
+        if self._context is None or not self._pages:
+            raise PatError("cannot open a new tab before the browser context is started")
+        target_url = self._menu_url or self.base_url
+        page = self._context.new_page()
+        page.set_default_timeout(TIMEOUT_MS)
+        page.on("dialog", self._dialog)
+        self._pages.append(page)
+        tab = len(self._pages) - 1
+        self._step(f"open tab {tab}", tab, lambda: page.goto(target_url))
+        return tab
+
+    def open_race_card(self, race_id: str, *, tab: int = 0) -> None:
+        venue, race = _venue_and_race(race_id)
+        name = _venue_names()[venue]
+        page = self._page_at(tab)
+
+        def go() -> None:
+            self._to_menu(page)
+            self._shown(page, "menu_bet").first.click()
+            either_card = (
+                f"{PROCEED}, {SELECTORS['venue_select']}, "
+                f"{SELECTORS['venue_button'].format(venue=name)}"
+            )
+            try:
+                page.locator(f"{either_card} >> visible=true").first.wait_for(
+                    state="visible", timeout=NOTICE_WAIT_MS
+                )
+                notice = page.locator(f"{PROCEED} >> visible=true").count() > 0
+            except Exception:
+                notice = False
+            if notice:
+                page.locator(f"{PROCEED} >> visible=true").first.click()
+            if self._first_of(page, "venue_select", "venue_button", venue=name):
+                self._on(page, "venue_select").first.select_option(label=name)
+            else:
+                self._on(page, "venue_button", venue=name).first.click()
+            text = re.compile(RACE_TEXT.format(race=race))
+            if self._first_of(page, "race_select", "race_button"):
+                self._on(page, "race_select").first.select_option(label=f"{race}R")
+            else:
+                self._on(page, "race_button").filter(has_text=text).first.click()
+
+        self._step(f"open card {race_id} on tab {tab}", tab, go)
+        self._race_ids[tab] = race_id
+
+    def probe_pool_shapes(self, race_id: str, *, tab: int = 0) -> dict[str, str]:
+        """Switch ``select#bet-basic-type`` across all 4 locked pools and record credential-scrubbed
+        DOM shapes (inputs, links, rows; zero values) for real-site verification."""
+        self.open_race_card(race_id, tab=tab)
+        page = self._page_at(tab)
+        shapes: dict[str, str] = {}
+        for pool in BENCH_POOLS:
+            label = POOL_LABELS[pool]
+            try:
+                self._on(page, "pool_select").first.select_option(label=label, timeout=3_000)
+                shapes[pool] = self._page_shape(tab)
+            except Exception as exc:
+                shapes[pool] = self._mask(f"pool_option_unavailable({type(exc).__name__})")
+        return shapes
+
+    def fill_ticket(self, ticket: BasketTicket, *, tab: int = 0) -> None:
+        page = self._page_at(tab)
+        label = POOL_LABELS[ticket.pool]
+
+        def go() -> None:
+            self._on(page, "pool_select").first.select_option(label=label)
+            method_loc = page.locator(f"{METHOD_SELECT} >> visible=true")
+            if method_loc.count() > 0:
+                try:
+                    method_loc.first.select_option(label=NORMAL_METHOD_LABEL, timeout=1_500)
+                except Exception:
+                    pass
+            try:
+                page.evaluate(_CLEAR_BOXES_JS)
+            except Exception:
+                pass
+
+            if ticket.pool in ("WIN", "PLACE"):
+                horse_no = int(ticket.combination)
+                box = page.locator(f'input[type="checkbox"][name="racer{horse_no}"]')
+                field = page.locator(
+                    f"{SELECTORS['horse_input']}, {SELECTORS['horse_check'].format(horse=horse_no)}"
+                    " >> visible=true"
+                )
+                box.or_(field).first.wait_for(state="attached")
+                if box.count() > 0:
+                    if not box.first.is_checked():
+                        box.first.evaluate("e => e.click()")
+                    if not box.first.is_checked():
+                        raise PatError(f"horse {horse_no} checkbox did not stay checked")
+                elif self._first_of(page, "horse_input", "horse_check", horse=horse_no):
+                    self._shown(page, "horse_input").first.fill(str(horse_no))
+                else:
+                    self._shown(page, "horse_check", horse=horse_no).first.click()
+            else:
+                a_s, b_s = ticket.combination.split("-")
+                res = page.evaluate(
+                    _PAIR_SELECT_JS,
+                    [int(a_s), int(b_s), ticket.pool == "BRACKET_QUINELLA"],
+                )
+                if not isinstance(res, Mapping) or not res.get("ok"):
+                    stage_info = res.get("stage") if isinstance(res, Mapping) else "unknown"
+                    raise PatError(
+                        f"pair selection failed for {ticket.pool} "
+                        f"{ticket.combination} ({stage_info})"
+                    )
+
+            if self._first_of(page, "amount_yen", "amount_units"):
+                self._shown(page, "amount_yen").first.fill(str(ticket.stake_yen))
+            else:
+                self._shown(page, "amount_units").first.fill(str(ticket.stake_yen // UNIT_YEN))
+
+            if self._on(page, "set").count() == 0:
+                return
+            exact = page.locator(f"{SET_EXACT} >> visible=true")
+            target = exact.first if exact.count() > 0 else self._shown(page, "set").first
+            try:
+                target.click(timeout=SET_CLICK_MS)
+            except Exception:
+                target.evaluate("e => e.click()")
+
+        self._step(
+            f"paper fill {ticket.pool} {ticket.combination} ¥{ticket.stake_yen} on tab {tab}",
+            tab,
+            go,
+        )
+
+    def read_basket_shown(self, *, tab: int = 0) -> BasketShown:
+        """Read the currently displayed 購入予定リスト rows without clicking 入力終了 again."""
+        page = self._page_at(tab)
+        race_id = self._race_ids.get(tab, "")
+        day = (
+            date.fromisoformat(race_id.split(":")[1])
+            if race_id.count(":") >= 3
+            else datetime.now(JST).date()
+        )
+        body = page.locator("body")
+        text = body.inner_text()
+        line_inputs = page.locator(f"{LINE_STAKE} >> visible=true")
+        n_lines = line_inputs.count()
+        parsed_lines: list[BasketLineShown] = []
+        for idx in range(n_lines):
+            inp = line_inputs.nth(idx)
+            units_str = inp.input_value().strip()
+            units_val = int(units_str) if units_str.isdecimal() else None
+            row_txt = inp.locator("xpath=ancestor::tr[1]").inner_text()
+            parsed_lines.append(_parse_basket_row(row_txt, units_val, day))
+        closes = {line.close_utc for line in parsed_lines if line.close_utc is not None}
+        consensus_close = (
+            closes.pop()
+            if len(closes) == 1 and len(parsed_lines) > 0
+            else (_close_shown(text, day) if not parsed_lines else None)
+        )
+        return BasketShown(
+            lines=tuple(parsed_lines),
+            total_yen=_one_number(TOTAL_SHOWN, text),
+            close_utc=consensus_close,
+        )
+
+    def reach_basket_confirm(self, total_yen: int, *, tab: int = 0) -> BasketShown:
+        page = self._page_at(tab)
+
+        def go() -> BasketShown:
+            self._on(page, "finish").first.click()
+            self._on(page, "total_input").first.wait_for(state="visible")
+            page.locator("body").filter(has_text=TOTAL_SHOWN).wait_for()
+            self._on(page, "total_input").first.fill(str(total_yen))
+            return self.read_basket_shown(tab=tab)
+
+        return self._step(f"reach paper basket confirm on tab {tab}", tab, go)
+
+    def reload_tab(self, *, tab: int = 0) -> None:
+        page = self._page_at(tab)
+        self._step(f"reload tab {tab}", tab, lambda: page.reload())
+
+    def cancel_basket(self, *, tab: int = 0) -> None:
+        page = self._page_at(tab)
+
+        def go() -> None:
+            self._cancelling = True
+            try:
+                cancel = self._shown(page, "cancel")
+                if cancel.count() > 0:
+                    cancel.first.click()
+                home = self._shown(page, "home")
+                if home.count() > 0:
+                    home.first.wait_for(state="visible", timeout=5_000)
+                    home.first.click()
+                self._shown(page, "menu_bet").first.wait_for(state="visible")
+            finally:
+                self._cancelling = False
+
+        self._step(f"paper cancel on tab {tab}", tab, go)
+
+
+def _latency_summary(samples_ms: Sequence[float]) -> dict[str, float | int | None]:
+    if not samples_ms:
+        return {"n": 0, "p50_ms": None, "p95_ms": None, "max_ms": None}
+    ordered = sorted(float(x) for x in samples_ms)
+    n = len(ordered)
+    p50 = ordered[n // 2] if (n % 2 == 1) else 0.5 * (ordered[n // 2 - 1] + ordered[n // 2])
+    idx95 = min(n - 1, max(0, int(round(0.95 * (n - 1)))))
+    return {
+        "n": n,
+        "p50_ms": round(p50, 2),
+        "p95_ms": round(ordered[idx95], 2),
+        "max_ms": round(ordered[-1], 2),
+    }
+
+
+def _sample_basket(race_id: str, k: int) -> list[BasketTicket]:
+    templates = [
+        BasketTicket(race_id, "WIN", "1", 100),
+        BasketTicket(race_id, "WIN", "2", 200),
+        BasketTicket(race_id, "PLACE", "3", 100),
+        BasketTicket(race_id, "BRACKET_QUINELLA", "1-2", 100),
+        BasketTicket(race_id, "BRACKET_QUINELLA", "1-3", 100),
+        BasketTicket(race_id, "QUINELLA", "1-2", 100),
+    ]
+    return templates[: max(1, min(int(k), len(templates)))]
+
+
+def bench_dir() -> Path:
+    return _bets_dir() / "pat-bench"
+
+
+def run_pat_benchmark(
+    race_day: date,
+    *,
+    venues: Sequence[str],
+    race_no: int = 1,
+    reps: int = 3,
+    park_seconds: float = 0.0,
+    headless: bool = False,
+    clock: Clock | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """Execute the strictly paper-only PAT benchmark suite (4-pool DOM probe, K=1..6 basket fill
+    and refill latencies, optional parked-cart check, and multi-tab concurrency matrix) and save
+    its credential-scrubbed JSON report under ``$HORSETRACK_DATA_DIR/bets/pat-bench/``."""
+    _bets_dir()
+    clk = SystemClock() if clock is None else clock
+    clean_venues = [v.strip().upper() for v in venues if v.strip()]
+    if not clean_venues:
+        raise PatError("pat bench requires at least one --venue code (e.g. --venue NAK)")
+    primary_rid = capture.race_id(race_day, clean_venues[0], int(race_no))
+
+    credentials = read_credentials()
+    t0_ns = time.perf_counter_ns()
+    with PaperBasketDriver(PAT_BASE_URL, headless=headless) as driver:
+        login_start = time.perf_counter_ns()
+        driver.login(credentials)
+        login_ms = (time.perf_counter_ns() - login_start) / 1e6
+
+        pool_shapes = driver.probe_pool_shapes(primary_rid, tab=0)
+        avail_pools = {
+            p for p, sh in pool_shapes.items() if not sh.startswith("pool_option_unavailable(")
+        }
+
+        def _tickets_for_k(rid: str, k: int) -> list[BasketTicket]:
+            raw = _sample_basket(rid, k)
+            out: list[BasketTicket] = []
+            for idx, t in enumerate(raw, start=1):
+                if t.pool in avail_pools:
+                    out.append(t)
+                else:
+                    out.append(BasketTicket(rid, "WIN", str(idx), t.stake_yen))
+            return out
+
+        basket_latencies: dict[str, Any] = {}
+        open_tabs = [0]
+        try:
+            for k in (1, 2, 4, 6):
+                open_samples: list[float] = []
+                fill_samples: list[float] = []
+                confirm_samples: list[float] = []
+                total_samples: list[float] = []
+                cancel_samples: list[float] = []
+                mismatches: list[str] = []
+                tickets_k = _tickets_for_k(primary_rid, k)
+                tot_yen = sum(t.stake_yen for t in tickets_k)
+                for _ in range(max(1, int(reps))):
+                    s0 = time.perf_counter_ns()
+                    driver.open_race_card(primary_rid, tab=0)
+                    s1 = time.perf_counter_ns()
+                    for tk in tickets_k:
+                        driver.fill_ticket(tk, tab=0)
+                    s2 = time.perf_counter_ns()
+                    shown = driver.reach_basket_confirm(tot_yen, tab=0)
+                    s3 = time.perf_counter_ns()
+                    err = _basket_mismatch(shown, tickets_k)
+                    if err is not None:
+                        mismatches.append(_scrub(err, credentials))
+                    driver.cancel_basket(tab=0)
+                    s4 = time.perf_counter_ns()
+
+                    open_samples.append((s1 - s0) / 1e6)
+                    fill_samples.append((s2 - s1) / 1e6)
+                    confirm_samples.append((s3 - s2) / 1e6)
+                    total_samples.append((s3 - s0) / 1e6)
+                    cancel_samples.append((s4 - s3) / 1e6)
+
+                basket_latencies[f"K{k}"] = {
+                    "lines": k,
+                    "open_ms": _latency_summary(open_samples),
+                    "fill_ms": _latency_summary(fill_samples),
+                    "confirm_ms": _latency_summary(confirm_samples),
+                    "card_ready_to_confirm_ms": _latency_summary(
+                        [f + c for f, c in zip(fill_samples, confirm_samples, strict=True)]
+                    ),
+                    "full_open_to_confirm_ms": _latency_summary(total_samples),
+                    "cancel_ms": _latency_summary(cancel_samples),
+                    "mismatches": mismatches,
+                }
+
+            # Refill benchmark (K=2 staged -> cancel + replace K=2 -> confirm -> cancel)
+            refill_samples: list[float] = []
+            tk_a = _tickets_for_k(primary_rid, 2)
+            tk_b = [
+                BasketTicket(primary_rid, tk_a[0].pool, "4", 100),
+                BasketTicket(primary_rid, tk_a[1].pool, "5", 200),
+            ]
+            for _ in range(max(1, int(reps))):
+                driver.open_race_card(primary_rid, tab=0)
+                for tk in tk_a:
+                    driver.fill_ticket(tk, tab=0)
+                driver.reach_basket_confirm(sum(t.stake_yen for t in tk_a), tab=0)
+                r0 = time.perf_counter_ns()
+                driver.cancel_basket(tab=0)
+                driver.open_race_card(primary_rid, tab=0)
+                for tk in tk_b:
+                    driver.fill_ticket(tk, tab=0)
+                driver.reach_basket_confirm(sum(t.stake_yen for t in tk_b), tab=0)
+                r1 = time.perf_counter_ns()
+                refill_samples.append((r1 - r0) / 1e6)
+                driver.cancel_basket(tab=0)
+
+            park_result: dict[str, Any] | None = None
+            if park_seconds > 0:
+                tk_p = _tickets_for_k(primary_rid, 2)
+                tot_p = sum(t.stake_yen for t in tk_p)
+                driver.open_race_card(primary_rid, tab=0)
+                for tk in tk_p:
+                    driver.fill_ticket(tk, tab=0)
+                driver.reach_basket_confirm(tot_p, tab=0)
+                clk.sleep(float(park_seconds))
+                p0 = time.perf_counter_ns()
+                after_park = (
+                    driver.read_basket_shown(tab=0)
+                    if hasattr(driver, "read_basket_shown")
+                    else driver.reach_basket_confirm(tot_p, tab=0)
+                )
+                p1 = time.perf_counter_ns()
+                park_err = _basket_mismatch(after_park, tk_p)
+                driver.cancel_basket(tab=0)
+                park_result = {
+                    "park_seconds": float(park_seconds),
+                    "recheck_ms": round((p1 - p0) / 1e6, 2),
+                    "survived": park_err is None,
+                    "mismatch": None if park_err is None else _scrub(park_err, credentials),
+                }
+
+            # Multi-tab concurrency experiment (1 BrowserContext, >=2 tabs)
+            tab1 = driver.new_tab()
+            open_tabs.append(tab1)
+            rid_tab0 = primary_rid
+            rid_tab1 = (
+                capture.race_id(race_day, clean_venues[1], int(race_no))
+                if len(clean_venues) >= 2
+                else capture.race_id(race_day, clean_venues[0], min(12, int(race_no) + 1))
+            )
+            t_tab0 = [BasketTicket(rid_tab0, "WIN", "1", 100)]
+            t_tab1 = [BasketTicket(rid_tab1, "WIN", "2", 200)]
+
+            driver.open_race_card(rid_tab0, tab=0)
+            driver.fill_ticket(t_tab0[0], tab=0)
+            shown0_before = driver.reach_basket_confirm(100, tab=0)
+
+            driver.open_race_card(rid_tab1, tab=tab1)
+            driver.fill_ticket(t_tab1[0], tab=tab1)
+            shown1 = driver.reach_basket_confirm(200, tab=tab1)
+
+            shown0_after_tab1 = (
+                driver.read_basket_shown(tab=0)
+                if hasattr(driver, "read_basket_shown")
+                else shown0_before
+            )
+            driver.cancel_basket(tab=tab1)
+            shown0_after_cancel1 = (
+                driver.read_basket_shown(tab=0)
+                if hasattr(driver, "read_basket_shown")
+                else shown0_after_tab1
+            )
+            driver.reload_tab(tab=0)
+            driver.cancel_basket(tab=0)
+
+            ok_before = _basket_mismatch(shown0_before, t_tab0) is None
+            ok_tab1 = _basket_mismatch(shown1, t_tab1) is None
+            ok_after_set1 = _basket_mismatch(shown0_after_tab1, t_tab0) is None
+            ok_after_cancel1 = _basket_mismatch(shown0_after_cancel1, t_tab0) is None
+            multi_tab = {
+                "tabs_tested": len(open_tabs),
+                "tab0_race_id": rid_tab0,
+                "tab1_race_id": rid_tab1,
+                "tab0_ok_initial": ok_before,
+                "tab1_ok": ok_tab1,
+                "tab0_intact_after_tab1_confirm": ok_after_set1,
+                "tab0_intact_after_tab1_cancel": ok_after_cancel1,
+                "isolation": (
+                    "tab_isolated"
+                    if (ok_before and ok_tab1 and ok_after_set1 and ok_after_cancel1)
+                    else "shared_or_clobbered"
+                ),
+            }
+        finally:
+            for t_idx in reversed(open_tabs):
+                try:
+                    driver.cancel_basket(tab=t_idx)
+                except Exception:
+                    pass
+
+    elapsed_ms = (time.perf_counter_ns() - t0_ns) / 1e6
+    report_raw = {
+        "day": race_day.isoformat(),
+        "generated_utc": datetime.now(UTC).isoformat(),
+        "paper_only": True,
+        "venues": clean_venues,
+        "race_no": int(race_no),
+        "reps": int(reps),
+        "login_ms": round(login_ms, 2),
+        "total_elapsed_ms": round(elapsed_ms, 2),
+        "pool_shapes": pool_shapes,
+        "basket_latencies_ms": basket_latencies,
+        "refill_k2_ms": _latency_summary(refill_samples),
+        "park_check": park_result,
+        "multi_tab": multi_tab,
+    }
+    serialized = _scrub(json.dumps(report_raw, ensure_ascii=False, indent=2), credentials)
+    del credentials
+    clean_payload = json.loads(serialized)
+
+    out_dir = bench_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out_path = out_dir / f"{race_day.isoformat()}-{stamp}.json"
+    out_path.write_text(json.dumps(clean_payload, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    return clean_payload, out_path
+
+
+@pat_app.command("bench")
+def bench_command(
+    day: Annotated[str | None, typer.Option("--day", help=DAY_HELP + " Default: today.")] = None,
+    venue: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--venue", help="Venue code(s) on sale (NAK, HSN, CKY); repeat for multi-tab."
+        ),
+    ] = None,
+    race: Annotated[int, typer.Option("--race", help="Race number on sale.")] = 1,
+    reps: Annotated[int, typer.Option("--reps", help="Repetitions per basket size K.")] = 3,
+    park_seconds: Annotated[
+        float,
+        typer.Option("--park-seconds", help="Optional parked-cart check duration in seconds."),
+    ] = 0.0,
+    headless: Annotated[bool, typer.Option("--headless", help="Hide the browser.")] = False,
+) -> None:
+    """Strictly paper-only PAT benchmark: probes 4-pool DOM selectors, times K=1..6 basket fills
+    and refills (already-open card -> confirm screen), tests multi-tab isolation, cancels every
+    cart, and writes sanitized JSON under $HORSETRACK_DATA_DIR/bets/pat-bench/. Never submits."""
+    race_day = _day(day)
+    venues = venue or ["NAK"]
+    try:
+        payload, out_path = run_pat_benchmark(
+            race_day,
+            venues=venues,
+            race_no=race,
+            reps=reps,
+            park_seconds=park_seconds,
+            headless=headless,
+        )
+    except (PatError, OSError, RuntimeError, ValueError) as exc:
+        _fail(exc)
+    typer.echo(
+        f"PAT paper benchmark ({race_day.isoformat()}, login {payload['login_ms']:.0f} ms, "
+        f"multi-tab={payload['multi_tab']['isolation']}):"
+    )
+    for k_key, stats in payload["basket_latencies_ms"].items():
+        cr = stats["card_ready_to_confirm_ms"]
+        fl = stats["full_open_to_confirm_ms"]
+        typer.echo(
+            f"  {k_key}: card_open->confirm p50={cr['p50_ms']}ms max={cr['max_ms']}ms | "
+            f"menu->confirm p50={fl['p50_ms']}ms max={fl['max_ms']}ms "
+            f"(mismatches={len(stats['mismatches'])})"
+        )
+    rf = payload["refill_k2_ms"]
+    typer.echo(f"  refill_K2: p50={rf['p50_ms']}ms max={rf['max_ms']}ms")
+    typer.echo(f"report: {out_path}")
