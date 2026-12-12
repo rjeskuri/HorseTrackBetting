@@ -5175,9 +5175,9 @@ def playbook_pat_command(
                     f"stop: touch {kill_switch_path(race_day)}"
                 )
 
-                # When started overnight (>12 min before first post), sleep until T-10m of the
-                # first race, then refresh live JRA going + day runner features with fresh morning
-                # JRDB/JMA/card deliveries 7 full minutes before R1's T-3 pass.
+                # When started overnight, wake at 09:00 JST (at least 45 min before first post) to
+                # pull live JRA going and build the full day runner feature frame (~75s), leaving a
+                # 40-minute buffer before R1's T-3 pass in case any morning feed needs attention.
                 def _try_going_live_refresh() -> None:
                     try:
                         from horsetrack.countries.japan.jra.going_measurements import (
@@ -5188,14 +5188,27 @@ def playbook_pat_command(
                     except Exception as g_exc:
                         log.warning("live going refresh skipped (%s)", g_exc)
 
+                try:
+                    refresh_live_board(
+                        race_day,
+                        venues=venues,
+                        posts_by_race=races,
+                        fetch_live_results=False,
+                    )
+                except Exception as init_b_exc:
+                    log.warning("initial live board write skipped: %s", init_b_exc)
+
                 last_going_refresh_utc: list[datetime | None] = [None]
                 if races:
                     first_post_utc = min(races.values())
-                    pre_r1_wake = first_post_utc - timedelta(minutes=10)
-                    if clock.now() < first_post_utc - timedelta(minutes=12):
+                    nine_am_utc = datetime(
+                        race_day.year, race_day.month, race_day.day, 9, 0, tzinfo=JST
+                    ).astimezone(UTC)
+                    pre_r1_wake = min(nine_am_utc, first_post_utc - timedelta(minutes=45))
+                    if clock.now() < pre_r1_wake - timedelta(minutes=2):
                         typer.echo(
                             f"sleeping until {pre_r1_wake.astimezone(JST):%H:%M:%S} JST "
-                            "(T-10m before first race) for fresh morning going & feature build..."
+                            "(>=45m before first race) for morning going & feature build..."
                         )
                         while clock.now() < pre_r1_wake:
                             if kill_switch_path(race_day).exists():
@@ -5212,6 +5225,7 @@ def playbook_pat_command(
                     _try_going_live_refresh()
                     last_going_refresh_utc[0] = clock.now()
 
+                t_feat0 = time.perf_counter()
                 day_runner_feats = pl_live._resolve_day_runner_features(
                     race_day,
                     bundle=bundle,
@@ -5219,6 +5233,25 @@ def playbook_pat_command(
                     runner_features=None,
                     runner_features_path=None,
                 )
+                n_rf = 0 if day_runner_feats is None else len(day_runner_feats)
+                n_rc = (
+                    0
+                    if (day_runner_feats is None or "race_id" not in day_runner_feats.columns)
+                    else int(day_runner_feats["race_id"].nunique())
+                )
+                typer.echo(
+                    f"morning feature build ready in {time.perf_counter() - t_feat0:.1f}s "
+                    f"({n_rf} runners across {n_rc} races); waiting for first pass..."
+                )
+                try:
+                    refresh_live_board(
+                        race_day,
+                        venues=venues,
+                        posts_by_race=races,
+                        fetch_live_results=False,
+                    )
+                except Exception as wake_b_exc:
+                    log.warning("post-wake live board write skipped: %s", wake_b_exc)
                 tracker = AdaptiveLatencyTracker()
                 results: list[BasketAttempt] = []
                 with PlaywrightDriver(PAT_BASE_URL, headless=headless) as driver:

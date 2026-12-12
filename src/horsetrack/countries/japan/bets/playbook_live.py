@@ -485,7 +485,7 @@ def _first_corner_early_pct(running_positions: Any, field_size: float) -> float:
         return 0.5
     c1 = pos_list[0]
     denom = max(float(field_size) - 1.0, 1.0)
-    return float(np.clip(1.0 - (c1 - 1.0) / denom, 0.0, 1.0))
+    return float(np.clip((c1 - 1.0) / denom, 0.0, 1.0))
 
 
 def _read_jsonl_objects(path: Path) -> list[dict[str, Any]]:
@@ -1892,7 +1892,12 @@ def _align_live_runner_features(
                     bw_cnt = pd.to_numeric(pd.Series([rec.get("_bw_count")]), errors="coerce").iloc[
                         0
                     ]
+                    old_wt_prev = pd.to_numeric(
+                        pd.Series([rec.get("body_wt_kg")]), errors="coerce"
+                    ).iloc[0]
                     rec["body_wt_kg"] = wt_live
+                    if np.isfinite(bw_cnt):
+                        rec["first_weigh_in"] = 1.0 if float(bw_cnt) == 0.0 else 0.0
                     if np.isfinite(bw_newest):
                         chg_exact = float(wt_live - float(bw_newest))
                         m_shift = float(bw_mshift) if np.isfinite(bw_mshift) else 0.0
@@ -1908,10 +1913,12 @@ def _align_live_runner_features(
                             rec["body_wt_z"] = dev_exact / float(bw_spread)
                         else:
                             rec["body_wt_z"] = math.nan
+                    elif np.isfinite(bw_cnt) and float(bw_cnt) == 0.0:
+                        rec["body_wt_change_kg"] = math.nan
+                        rec["body_wt_dev_kg"] = math.nan
+                        rec["body_wt_z"] = math.nan
                     else:
-                        old_wt = pd.to_numeric(
-                            pd.Series([rec.get("body_wt_kg")]), errors="coerce"
-                        ).iloc[0]
+                        old_wt = old_wt_prev
                         old_dev = pd.to_numeric(
                             pd.Series([rec.get("body_wt_dev_kg")]), errors="coerce"
                         ).iloc[0]

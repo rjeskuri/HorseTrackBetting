@@ -606,7 +606,7 @@ def _block_rows(
     if not tables:
         return keys.reindex(columns=[*KEYS, *columns])
     found = pd.concat(tables, ignore_index=True).astype({k: str for k in KEYS})
-    return keys.merge(found.drop_duplicates(list(KEYS)), on=list(KEYS), how="left")
+    return keys.merge(found.drop_duplicates(list(KEYS), keep="last"), on=list(KEYS), how="left")
 
 
 def _year_of(race_ids: np.ndarray) -> set[int]:

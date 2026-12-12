@@ -2494,7 +2494,7 @@ def _load_live_jrdb_day_frame(race_date: date) -> tuple[pd.DataFrame, dict[str, 
         return pd.Series(out_c, dtype=object)
 
     fam_frames: dict[str, pd.DataFrame] = {"kyi": kyi_df}
-    for fam in ("CYB", "KKA", "JOA"):
+    for fam in ("CYB", "CHA", "KKA", "JOA"):
         fpath = _find_jrdb_day_file(jrdb_raw, fam, yymmdd)
         if fpath is not None:
             try:
@@ -3468,8 +3468,9 @@ def build_live_day_runner_features(
         except (paths.DataDirNotSet, paths.DataDirInsideRepo, OSError):
             pass
 
-    # Update live race-day weigh-in body_weight features when announced on `<VENUE>.cards.jsonl.gz`
-    if "live_horse_wt_kg" in out_df.columns:
+    # Update live race-day weigh-in body_weight features only on the fallback path (when
+    # `built_live` ran, `body_weight.live` already computed exact priors + today's weights).
+    if built_live is None and "live_horse_wt_kg" in out_df.columns:
         live_wt = pd.to_numeric(out_df["live_horse_wt_kg"], errors="coerce").to_numpy(dtype=float)
         has_wt = np.isfinite(live_wt) & (live_wt > 200.0)
         if has_wt.any():

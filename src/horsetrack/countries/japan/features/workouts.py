@@ -590,7 +590,7 @@ def _aligned(frames: list, keys: pd.DataFrame, columns: list[str]) -> pd.DataFra
     if not frames:
         return keys.reindex(columns=[*KEYS, *columns])
     found = pd.concat(frames, ignore_index=True).astype({k: str for k in KEYS})
-    found = found.reindex(columns=[*KEYS, *columns]).drop_duplicates(list(KEYS))
+    found = found.reindex(columns=[*KEYS, *columns]).drop_duplicates(list(KEYS), keep="last")
     return keys.merge(found, on=list(KEYS), how="left")
 
 
