@@ -162,8 +162,16 @@ Checked before the slip is opened and again just before the submit (D19 as amend
   (a rejected one released).
 - **One submission per bet:** no earlier submission that day (a `submitting`, `placed`,
   `unconfirmed` or `rejected` line) of the same (race, pool, combination, decision).
-- **Kill switch:** `pat-kill-D` does not exist. The placer writes it on an unconfirmed submission;
-  the owner may touch it at any time to stop every later submission that day.
+- **Kill switch:** `pat-kill-D` does not exist. The placer writes it (`tripped <utc> by <race_id>:
+  ...`) on an unconfirmed submission; the owner may touch it at any time to stop every later
+  submission that day. Under D19 as amended 2026-12-12, on an already owner-armed day, when the
+  placer (not a manual owner `touch` or `pat disarm`) trips `pat-kill-D`, a supervising agent is
+  pre-authorized to diagnose the root cause, reconcile read-only against `投票内容照会` (accounting
+  for every open `submitting`/`unconfirmed` ticket with zero unexplained spend or wrong-selection
+  submission), apply a verified fix if needed, clear `pat-kill-D`, and automatically restart
+  `pat playbook` without waiting for owner re-approval. The prior bet key remains locked in the
+  hash-chained bet log and is never retried; any unreconciled submission, unintended bet, or manual
+  owner stop remains halted pending the owner.
 
 Owner decisions of 2026-12-04 (#1111) and 2026-12-11 (#1372), in
 `countries/japan/config/betting.yaml`: `day_cap_yen: null`, `flat_stake_yen: null`,

@@ -603,6 +603,27 @@ paper-by-default unless armed for the day by the owner, per-ticket `min_stake_ye
 limits of ¥100 and 6/day, one submission per key, purchase-history reconciliation with day kill switch,
 `placer_whitelist` owner-only, and hash-chained bet logging).
 
+Amended 2026-12-12 (owner): on a race day the owner has already armed (`pat-armed-<D>.json` active and unexpired),
+if the placer trips the day kill switch (`pat-kill-<D>`, written by the placer as `tripped ...`, never a manual owner
+`touch $HORSETRACK_DATA_DIR/bets/pat-kill-<D>` or `pat disarm`), a supervising agent is **pre-authorized to diagnose
+the fault, reconcile read-only against `投票内容照会`, apply a verified fix if needed, clear `pat-kill-<D>`, and
+automatically restart `pat playbook` without waiting for owner re-approval**, provided all of the following hold:
+
+- **Owner-armed day, no manual stop:** the day was armed by the owner (agents still never initiate arming on an
+  unarmed day) and the kill switch was tripped by the placer rather than manually touched or disarmed by the owner.
+- **Full read-only reconciliation & known root cause:** a read-only `投票内容照会` check accounts for every
+  `submitting`/`unconfirmed` line (either reconciled as `placed` under its exact `受付番号`, or confirmed absent with
+  no unlogged spend) and the cause is diagnosed (for example a DOM/SPA read-back race or transient browser/network
+  fault, never an unintended horse/stake submission or unexplained balance discrepancy).
+- **No blind retry:** the prior ticket's `(race, pool, combination, decision)` key remains locked in the hash-chained
+  bet log and is never retried; resumption only continues subsequent passes/races.
+- **Audit trail:** the diagnosis, reconciliation result, kill-switch clear, and restart are reported to the owner and
+  reflected on the live board.
+
+If any `unconfirmed` submission cannot be fully reconciled via `投票内容照会`, if money moved for an unintended
+selection or stake, or if the owner manually disarmed or touched `pat-kill-<D>`, the kill switch stays set and awaits
+the owner.
+
 ## 7. Out of scope
 
 What the brief fixes:
@@ -628,6 +649,11 @@ What the brief fixes:
     `TRIO`, `TIERCE`), and race-day arming/disarming (`pat arm --day <D> --yes`, `pat disarm --day <D>`) may be
     triggered either locally or remotely from the owner's phone (via remote shell or explicit per-day owner instruction
     over a remote/mobile session) under the same 2026-12-01 即PAT guardrails.
+  - Amended 2026-12-12 (owner): on an already owner-armed day, after a placer-tripped kill switch (`pat-kill-<D>`), a
+    supervising agent may diagnose, reconcile read-only via `投票内容照会`, apply a verified fix if needed, clear
+    `pat-kill-<D>`, and automatically restart `pat playbook` without waiting for owner re-approval, provided every open
+    submission is fully reconciled, no unintended bet occurred, the owner did not manually stop/disarm the day, and no
+    prior bet key is retried.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
