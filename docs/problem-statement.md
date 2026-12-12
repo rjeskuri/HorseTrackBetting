@@ -592,11 +592,16 @@ bet placement through the owner's own 即PAT account (as well as manual placemen
 types** (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE` / `WIDE`, `FORECAST` / Exacta, `TRIO`, and
 `TIERCE` / Trifecta; `placer_pools` in `countries/japan/config/betting.yaml`), removing any `WIN`-only or fixed 4-pool
 placement restriction so any bet type that clears the live EV-LCB and covariance solver gates may be placed.
-Hand-placed bets outside `[min_stake_yen, max_stake_yen]` are still recorded as facts and flagged `off_flat`. All
-2026-12-01 即PAT safety guardrails remain intact (Keychain-only credentials, paper-by-default unless armed for the day
-by the owner, per-ticket `min_stake_yen..max_stake_yen` validation, test-bet limits of ¥100 and 6/day, one submission
-per key, purchase-history reconciliation with day kill switch, `placer_whitelist` owner-only, and hash-chained bet
-logging).
+Hand-placed bets outside `[min_stake_yen, max_stake_yen]` are still recorded as facts and flagged `off_flat`. The
+owner may arm (`horsetrack japan bets pat arm --day <D> [--yes]`), disarm back to paper mode (`horsetrack japan bets pat
+disarm --day <D>`), or halt (`touch $HORSETRACK_DATA_DIR/bets/pat-kill-<D>`) a race day **either locally at the Mac or
+remotely from their phone** (via remote phone SSH/Tailscale shell or by explicit per-day owner instruction over a
+remote/mobile session; never autonomously by an agent), and a running `pat playbook` session hot-reloads arming state
+and `betting.yaml` `placer_whitelist` before each race without restarting the browser or re-reading Keychain. All
+2026-12-01 即PAT safety guardrails remain intact (Keychain-only credentials never typed or echoed in CLI/chat,
+paper-by-default unless armed for the day by the owner, per-ticket `min_stake_yen..max_stake_yen` validation, test-bet
+limits of ¥100 and 6/day, one submission per key, purchase-history reconciliation with day kill switch,
+`placer_whitelist` owner-only, and hash-chained bet logging).
 
 ## 7. Out of scope
 
@@ -618,9 +623,11 @@ What the brief fixes:
     2026-11-27 is unchanged.
   - Amended 2026-12-11 (owner; ticket #1372): played staking in `countries/japan/config/betting.yaml` uses uncapped
     race-day scaling (`day_cap_yen: null`, `flat_stake_yen: null`) with variable ¥100-grid stakes in
-    `[min_stake_yen: 100, max_stake_yen: 10000]`, and automated 即PAT placement (as well as manual placement) is
+    `[min_stake_yen: 100, max_stake_yen: 10000]`, automated 即PAT placement (as well as manual placement) is
     authorized across all JRA bet types (`WIN`, `PLACE`, `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`,
-    `TRIO`, `TIERCE`) under the same 2026-12-01 即PAT guardrails.
+    `TRIO`, `TIERCE`), and race-day arming/disarming (`pat arm --day <D> --yes`, `pat disarm --day <D>`) may be
+    triggered either locally or remotely from the owner's phone (via remote shell or explicit per-day owner instruction
+    over a remote/mobile session) under the same 2026-12-01 即PAT guardrails.
 
 OWNER DECISION (D20): Are NAR (local government) tracks in scope for Japan?
 
@@ -700,7 +707,7 @@ any change to a decision needs owner sign-off on a ticket.
 | D16 | Evidence that adopts a model (the adoption threshold) | Nothing adopted or rejected: every option, model and member is a leaderboard row ranked by its shrunk return per ¥100 at the final price, with its CI and the variants searched; log-loss gain, encompassing weight and full-stack gain are reported diagnostics (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D17 | Multiple-testing policy | Shrinkage of the ranking (#78 within a study, per pool across studies) and the variants searched beside every row; SPA, StepM and FDR reported diagnostics only; every variant registered before scoring (amended 2026-11-27, epic #447) | 6. Adoption rule |
 | D18 | Two families of betting rules with separate evidence standards, or one | One leaderboard: a loss-avoidance rule and its stated alternative are each a row, the paired difference beside them; no holdout return needed before play (amended 2026-11-27, epic #447) | 6. Adoption rule |
-| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (uncapped race-day scaling `day_cap_yen: null`, `flat_stake_yen: null` with variable ¥100-grid stakes in ¥100–¥10,000 sized by concave-impact covariance utility across the locked 4-pool playbook, every bet logged and joined to the final dividends); code may place played bets under the 2026-12-01 guardrails; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) (amended 2026-12-11, owner) | 6. Adoption rule |
+| D19 | Staking rungs, their entry evidence, method and caps | Three rungs: avoid, shadow, played (uncapped race-day scaling `day_cap_yen: null`, `flat_stake_yen: null` with variable ¥100-grid stakes in ¥100–¥10,000 sized by concave-impact covariance utility across all eight JRA bet types, every bet logged and joined to the final dividends); code may place played bets under the 2026-12-01 guardrails, and the owner may arm/disarm a race day locally or remotely via phone; research scoring has no race-day cap (amended 2026-11-27, epic #447) (amended 2026-12-01, owner) (amended 2026-12-05, owner) (amended 2026-12-11, owner) | 6. Adoption rule |
 | D20 | NAR tracks in or out of scope | Later, as an extension with its own ticket; this statement is JRA-only | 7. Out of scope |
 | D21 | Licensed-source figures in the public repo; amending this statement | Never; factual corrections logged without sign-off, decision changes need owner sign-off | 8. Governance |
 
@@ -751,9 +758,12 @@ any change to a decision needs owner sign-off on a ticket.
   protocol 2's uncapped scoring is #1148's, and board-shape, move-interaction, late-confirm, late-innovation,
   cross-pool-lead and absorption-interactions still cap at ¥30,000.
 - 2026-12-11: D19 amended by the owner (ticket #1372): "Update the betting yaml for uncapped scaling 10000 stakes.
-  Update any decision documents to match what our best models are showing" and "automatic bet placement can happen
-  across all bet types." `countries/japan/config/betting.yaml` sets `day_cap_yen: null`, `flat_stake_yen: null`,
+  Update any decision documents to match what our best models are showing", "automatic bet placement can happen across
+  all bet types", and "i want to be able to arm the betting tomorrow via phone remotely If I want, update the decison
+  dock for that." `countries/japan/config/betting.yaml` sets `day_cap_yen: null`, `flat_stake_yen: null`,
   `min_stake_yen: 100`, `max_stake_yen: 10000`, and `placer_pools` covering all eight JRA bet types (`WIN`, `PLACE`,
   `BRACKET_QUINELLA`, `QUINELLA`, `QUINELLA_PLACE`, `FORECAST`, `TRIO`, `TIERCE`) for variable concave-impact
-  covariance staking and automated 即PAT placement on the JRA ¥100 grid, while keeping all 2026-12-01 即PAT safety
-  guardrails, test-bet limits (¥100, 6/day), and D14/D21 boundaries unchanged.
+  covariance staking and automated 即PAT placement on the JRA ¥100 grid, and authorizes local or remote phone
+  arming/disarming (`pat arm --day <D> --yes`, `pat disarm --day <D>`, via remote phone SSH or explicit per-day owner
+  instruction over a remote/mobile session, hot-reloaded before each race), while keeping all 2026-12-01 即PAT safety
+  guardrails, Keychain-only credential handling, test-bet limits (¥100, 6/day), and D14/D21 boundaries unchanged.

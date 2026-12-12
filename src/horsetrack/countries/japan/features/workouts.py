@@ -558,18 +558,30 @@ def _prep(r_code: np.ndarray, r_day: np.ndarray, w: _Workouts, first_start: int 
 
 def _block_rows(block: object, years: list[int], columns: list[str], *, required: bool) -> list:
     """`columns` of `block`'s files of `years` as pandas frames (a missing optional file: none)."""
+    from horsetrack.countries.japan.features import form as form_feat
+
+    name = block.name  # type: ignore[attr-defined]
+    overlay = form_feat.get_live_block_overlay(name)
     frames = []
     for year in years:
         path = frame_dir() / block_file(block, year)  # type: ignore[arg-type]
         if not path.is_file():
-            if required:
-                name = block.name  # type: ignore[attr-defined]
+            if required and overlay is None:
                 build = f"horsetrack japan frame build --year {year} --block {name}"
                 raise FileNotFoundError(f"{path} is missing: `{build}`")
             continue
         add_input(path)
         names = set(pq.read_schema(path).names)
         frames.append(pq.read_table(path, columns=[c for c in columns if c in names]).to_pandas())
+    if overlay is not None and not overlay.empty:
+        ov = overlay.copy()
+        ov_years = ov["race_id"].astype(str).str.split(":").str[1].str[:4]
+        ov = ov.loc[ov_years.isin({str(y) for y in years})].copy()
+        if not ov.empty:
+            for col_req in columns:
+                if col_req not in ov.columns:
+                    ov[col_req] = np.nan
+            frames.append(ov[columns])
     return frames
 
 
@@ -578,7 +590,7 @@ def _aligned(frames: list, keys: pd.DataFrame, columns: list[str]) -> pd.DataFra
     if not frames:
         return keys.reindex(columns=[*KEYS, *columns])
     found = pd.concat(frames, ignore_index=True).astype({k: str for k in KEYS})
-    found = found.reindex(columns=[*KEYS, *columns]).drop_duplicates(list(KEYS))
+    found = found.reindex(columns=[*KEYS, *columns]).drop_duplicates(list(KEYS), keep="last")
     return keys.merge(found, on=list(KEYS), how="left")
 
 

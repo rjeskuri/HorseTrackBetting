@@ -1026,7 +1026,7 @@ def test_open_win_slip_without_notice_skips_4s_wait_and_paper_basket_runs_multit
     with pat.PaperBasketDriver(base_url=base_url, headless=True) as bench:
         bench.login(pat.Credentials(**SECRETS))
         shapes = bench.probe_pool_shapes(rid_nak, tab=0)
-        assert set(shapes) == {"WIN", "PLACE", "BRACKET_QUINELLA", "QUINELLA"}
+        assert set(shapes) == set(pat.BENCH_POOLS)
         assert secrets_in(shapes) == []
 
         # Multi-line 馬連 (QUINELLA) basket on Tab 0

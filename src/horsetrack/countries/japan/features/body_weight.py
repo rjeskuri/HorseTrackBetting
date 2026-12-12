@@ -199,24 +199,35 @@ def _past_runs(horse_ids: Iterable[str], last_year: int) -> pd.DataFrame:
 def _announcements(rows: pd.DataFrame) -> pd.DataFrame:
     """The card_weights rows (horse_wt_kg and its stamp) aligned to `rows` (missing: null), from
     the files of the rows' years narrowed to their races."""
+    from horsetrack.countries.japan.features import form as form_feat
+
     keys = rows.loc[:, list(KEYS)].astype(str).reset_index(drop=True)
     wanted = pa.array(sorted(set(keys["race_id"])), pa.string())
     years = sorted({int(r.split(":")[1][:4]) for r in keys["race_id"]})
+    overlay = form_feat.get_live_block_overlay(WEIGHTS_BLOCK.name)
     tables = []
     for year in years:
         path = frame_dir() / block_file(WEIGHTS_BLOCK, year)
         if not path.is_file():
-            build = f"horsetrack japan frame build --year {year} --block {WEIGHTS_BLOCK.name}"
-            raise FileNotFoundError(f"{path} is missing: `{build}`")
+            if overlay is None:
+                build = f"horsetrack japan frame build --year {year} --block {WEIGHTS_BLOCK.name}"
+                raise FileNotFoundError(f"{path} is missing: `{build}`")
+            continue
         add_input(path)
         found = pq.read_table(
             path, columns=[*KEYS, "horse_wt_kg", STAMP], filters=ds.field("race_id").isin(wanted)
         )
         tables.append(found.to_pandas())
+    if overlay is not None and not overlay.empty:
+        ov = overlay.copy().astype({k: str for k in KEYS if k in overlay.columns})
+        for col_req in [*KEYS, "horse_wt_kg", STAMP]:
+            if col_req not in ov.columns:
+                ov[col_req] = np.nan
+        tables.append(ov[[*KEYS, "horse_wt_kg", STAMP]])
     if not tables:
         return keys.reindex(columns=[*KEYS, "horse_wt_kg", STAMP])
     found = pd.concat(tables, ignore_index=True).astype({k: str for k in KEYS})
-    return keys.merge(found.drop_duplicates(list(KEYS)), on=list(KEYS), how="left")
+    return keys.merge(found.drop_duplicates(list(KEYS), keep="last"), on=list(KEYS), how="left")
 
 
 # ---------------------------------------------------------------------------------------------
