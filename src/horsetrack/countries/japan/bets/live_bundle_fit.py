@@ -3401,6 +3401,13 @@ def build_live_day_runner_features(
                 c for c in j_sub.columns if c not in out_df.columns or c in ("race_id", "horse_no")
             ]
             out_df = out_df.merge(j_sub[jrdb_only_cols], on=["race_id", "horse_no"], how="left")
+            seen_card_keys = set(m_keys)
+            j_keys = list(
+                zip(j_sub["race_id"].astype(str), j_sub["horse_no"].astype(int), strict=True)
+            )
+            missing_mask = [jk not in seen_card_keys for jk in j_keys]
+            if any(missing_mask):
+                out_df = pd.concat([out_df, j_sub.loc[missing_mask].copy()], ignore_index=True)
     elif not jrdb_day_df.empty:
         out_df = jrdb_day_df.copy()
     else:
